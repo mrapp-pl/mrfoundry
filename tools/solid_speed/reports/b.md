@@ -36,9 +36,9 @@ Cell updates over those of the present step at 4 mm (in brackets 2 mm), from `co
 | Case | live or held | graded | 2 fine layers | levels per block of 4 | of 8 |
 |---|---:|---:|---:|---:|---:|
 | plain, half | 0.177 (0.178) | 0.191 (0.185) | 0.229 (0.203) | 0.234 (0.189) | 0.29 to 0.30 (0.234) |
-| chill | 0.180 (0.181) | 0.195 (0.189) | 0.231 (0.206) | 0.240 (0.193) | 0.315 (0.240) |
 | copper chill | 0.026 (0.026) | 0.031 (0.028) | 0.032 (0.029) | 0.043 (0.028) | 0.091 (0.043) |
 | sleeve and open top | 0.189 (0.190) | 0.207 (0.199) | 0.252 (0.221) | 0.256 (0.204) | 0.304 (0.256) |
+| chill | 0.180 (0.181) | 0.195 (0.189) | 0.231 (0.206) | 0.240 (0.193) | 0.315 (0.240) |
 | all | 0.193 (0.194) | 0.211 (0.203) | 0.254 (0.224) | 0.264 (0.209) | 0.344 (0.264) |
 | thin sand | 0.252 (0.254) | 0.288 (0.271) | 0.380 (0.316) | 0.320 (0.280) | 0.601 (0.336) |
 
@@ -70,7 +70,6 @@ largest error of the three sand thermocouples; it falls in the first 10 s. Not s
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | plain | present | 0.007 | -0.05 | 0.27 | 0.40 | 0.94 | 0.06 / 0.93 | 0.39 | 0.9 |
 | | held | -0.079 | -0.30 | 1.37 | 2.06 | 0.88 | 0.11 / 0.98 | 2.62 | 8.0 |
-| | held, 2 fine layers | -0.018 | -0.07 | 0.29 | 0.40 | 0.98 | 0.07 / 1.13 | 0.70 | 0.9 |
 | | live | 0.062 | 0.10 | 0.23 | 0.37 | 0.83 | 0.06 / 1.01 | 1.29 | 2.9 |
 | | **live, graded** | 0.032 | -0.01 | 0.18 | 0.31 | 0.88 | 0.06 / 1.03 | 0.40 | 1.2 |
 | chill | present | 0.006 | -0.05 | 0.35 | 0.43 | 1.05 | 0.06 / 1.05 | 0.87 | 0.8 |
@@ -84,13 +83,13 @@ largest error of the three sand thermocouples; it falls in the first 10 s. Not s
 | | live, graded | 0.008 | 0.01 | 0.07 | 0.17 | 0.15 | 0.01 / 0.19 | 0.19 | 0.6 |
 
 - In every run and every step the balance is open by at most 1e-15 of the latent heat and no temperature is outside the initial
-  range. Each run has one isolated region, as the reference. In `plain` no cell melts again, as at present (counted there
-  only). 1, 2 and 3 threads give the same bits.
+  range. One isolated region each, as the reference. In `plain` and `all` no cell melts again, as at
+  present. 1, 2 and 3 threads give the same bits.
 - **Plate against the one-dimensional solution on the same cells** (4 voxels of 4 mm, h = 800 / 3000 W/(m2 K)), so only the time
   error: last solid -0.06 / -0.07 % at present, -0.20 / -0.25 % `held`, -0.004 / -0.008 % `live, graded`. First sand cell: 2.0 / 2.6 K,
   7.9 / 10.5 K, 2.5 / 3.2 K.
 - **The level of the sand beside the metal matters** for the first seconds in that sand: 8 to 12 K with `held`,
-  3 K with `live`, 1 K with graded levels or fine layers. `held` also makes the cell times 0.3 % too short, so it is not good enough.
+  3 K with `live`, 1 K with graded levels or fine layers. `held` also makes cell times 0.3 % too short: not good enough.
 
 ## Contract
 
@@ -133,19 +132,17 @@ and the conductivities in that range, at most 64 ticks. Mean work over a run at 
   longer at the start and 2.0 at the end. I estimate 0.13 instead of 0.18 for `plain` and 2.2 times fewer calls. **The present
   solver and the other prototypes could use it too.** For the proof: assume a floor temperature, step, and repeat the step if
   a metal cell ended below it. Not tested; it depends on the alloy.
-- Sand could save up to half of all work while it is cold and even, but needs levels from the state and a guard that wakes cells.
-- Whole-number ratios (sand 11 ticks, not 8) give 0.145 instead of 0.177 without any state (before grading).
+- Sand could save up to half of all work while it is cold and even, but needs levels from the state and a guard. Sand at 11 ticks
+  instead of 8 needs no state and gives 0.145 instead of 0.177 (before grading).
 
-## Decisions for partner A
+## Decisions for partner A, limits, commands
 
 1. Is a change of the last solidification time by about 0.03 % (0.01 % at 2 mm) and of single cells by up to 0.4 % acceptable as a new version?
 2. `live, graded`, or `live` with 3 K in the first sand cell and 4 to 16 % fewer updates?
 3. May `new` hold late sand between two steps, with `complete()` for whoever needs it?
 
-Limits: cubic cells, one alloy; not measured alone on the machine, nor with several threads. Shared tool: `profile_run.own_limits_s` leaves out
+Cubic cells, one alloy; not measured alone on the machine, nor with several threads. Shared tool: `profile_run.own_limits_s` leaves out
 the outer faces (no effect on the smallest limit here).
-
-## Commands
 
 ```text
 export SOLID_SPEED_SCRATCH=<a scratch directory>; P="uv run --no-sync python tools/solid_speed/local_steps.py"
