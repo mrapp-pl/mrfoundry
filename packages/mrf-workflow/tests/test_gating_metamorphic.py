@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 import trimesh
 
+from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.workflow import (
@@ -26,6 +27,7 @@ from mrfoundry.workflow import (
     VelocityLimitInput,
     calculate_gating,
 )
+from mrfoundry.workflow.gating import RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY
 
 # Rounding only: the largest deviation measured in these tests was below 1e-14.
 RTOL = 1e-12
@@ -167,6 +169,10 @@ def test_a_larger_casting_with_the_pour_time_from_its_mass(scale: float) -> None
     # The time goes with the root of the mass, so with scale**1.5.
     base = calculated(casting(), inputs())
     got = calculated(scaled_casting(scale), inputs(scale=scale))
+    # The ingate area goes with the scale and the surface of the casting with its square, so a
+    # small casting has no room for the ingates and gets one warning more.
+    if base["ingate_area_m2"] > scale * casting().area_m2:
+        got["warnings"].remove((WarningCode.OUT_OF_RANGE, RATIO_INGATE_AREA_ABOVE_SURFACE_QUANTITY))
     assert_changed_by(
         got,
         base,
