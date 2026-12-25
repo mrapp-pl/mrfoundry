@@ -1245,6 +1245,17 @@ def test_box_pairs_of_sheets_that_are_flat_but_for_rounding_keep_few_cells(
     assert entries <= 8 * (len(a) + len(b) + len(pairs))
 
 
+def test_short_boxes_far_from_the_origin_still_set_the_cell() -> None:
+    # A fine patch of boxes 0.5 mm wide in a body 0.2 m large, 1 km from the origin. That is only a
+    # few times the rounding there in single precision, but the lengths are real: cells as large as
+    # the few long boxes would put the whole patch in one of them.
+    sizes = np.concatenate([np.full((400, 3), 0.0005), np.full((10, 3), 0.2)])
+    boxes = np.stack([np.zeros_like(sizes), sizes], axis=1) + 1000.0
+    lo, hi = boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0)
+    cell_m = shells_module._cell_size(boxes, boxes, lo, hi, 0.0)
+    assert cell_m == pytest.approx(0.0005, rel=1e-3)
+
+
 @pytest.mark.slow
 def test_box_pairs_of_tall_boxes_over_a_large_dense_sheet_end(
     monkeypatch: pytest.MonkeyPatch,

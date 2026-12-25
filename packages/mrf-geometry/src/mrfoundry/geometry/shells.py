@@ -136,10 +136,10 @@ _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
 # on the cell entries of its broad phase. Software limits on memory use.
 _PAIR_CHUNK: Final = 2_000_000
 _MAX_CELL_ENTRIES: Final = 4_000_000
-# Length of a box, as a fraction of the largest coordinate, up to which it is taken as rounding
-# (also that of an STL in single precision) when the cell size is chosen. A software limit, for
-# speed only: the pairs do not depend on it.
-_FLAT_BOX: Final = 1e-6
+# Length of a box, as a fraction of the largest coordinate, up to which it is taken as rounding when
+# the cell size is chosen: a few times the rounding of an STL in single precision (2**-24). A
+# software limit, for speed only: the pairs do not depend on it.
+_FLAT_BOX: Final = 2.5e-7
 # Test points of a shell that the overlap test tries first, before all the others: most
 # overlaps show in them, and the test stops there. A software limit, for speed only.
 _FIRST_POINTS: Final = 4096
@@ -1008,7 +1008,11 @@ def _cell_size(
     lengths = np.concatenate([a[:, 1] - a[:, 0], b[:, 1] - b[:, 0]])
     cell = np.empty(3)
     floor = max(float((hi - lo).max()) / 1024.0, tolerance_m)
-    flat = _FLAT_BOX * max(float(np.abs(boxes).max(initial=0.0)) for boxes in (a, b))
+    # Never above the smallest cell: far from the origin real triangles are as short as rounding.
+    flat = min(
+        _FLAT_BOX * max(float(np.abs(boxes).max(initial=0.0)) for boxes in (a, b)),
+        floor,
+    )
     for axis in range(3):
         along = lengths[:, axis]
         along = along[along > flat]
