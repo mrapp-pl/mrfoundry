@@ -64,7 +64,15 @@ Not tested: particles (moving or on a grid), an artificially compressible finite
 hand and derived again independently before use; all eight held, several measures were corrected (that check left no record in the repository). Each prototype was written from
 the equations by one author and then repeated and attacked by another: 155 of 156 repeated records agreed in every
 digit apart from times; the start of the other one depends on the number of threads of a library. That
-was before the repairs of A (pressure inlet) and C (four defects); **the repaired code was not reviewed again**, only checked with the cases that had failed.
+was before some code was repaired. **This code was only tested on the cases that had failed; no second author reviewed it again:**
+
+| Repaired after the review | Tested with |
+|---|---|
+| A, `vof/solver.cpp`: the pressure inlet, which lost one velocity head, and the speeds along its opening | `python -m vof.study ducts` |
+| A, `vof/solver.cpp`: the new option `void_time_s` (off by default) | energy of the collapsing column, `vof/NOTES.md` |
+| C, `quasistatic/`: defects 1, 2, 7 and 8 of its review, and the new error for defect 9 | `python -m quasistatic.traps` |
+
+`report/preview.py`, written after an independent reading of this report, was not reviewed by a second author either.
 
 Three measures compare fill times between grids and methods: the mean change of the time at which metal comes to stay, the rank correlation,
 and the common part of the last tenth to fill (0.1 by chance). All are taken on blocks of 3 mm. **This hides differences inside
