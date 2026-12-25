@@ -30,8 +30,10 @@ def unit_was_assumed(loaded: LoadedProject, imported: ImportResult) -> bool:
         return False
     if step.parameters.get("unit_assumed") is True:
         return True
+    if not _no_unit_requested(step):
+        return False
     texts = _no_unit_texts(imported)
-    return _no_unit_requested(step) and any(w.message in texts for w in imported.warnings)
+    return any(warning.message in texts for warning in imported.warnings)
 
 
 def model_import_warnings(loaded: LoadedProject, imported: ImportResult) -> list[ImportWarning]:
