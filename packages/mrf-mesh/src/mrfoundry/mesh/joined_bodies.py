@@ -102,7 +102,7 @@ decides how many voxels are looked at."""
 _GAP_TOLERANCE: Final = 0.01
 """How much smaller than the true gap the given one may be, as a fraction. A numerical tolerance."""
 
-_EDGE_HALVINGS: Final = 4
+_EDGE_HALVINGS: Final = 8
 """How often an edge is halved at most to settle it without measuring it against the other body. A
 software limit: it changes the time, not the bound on the error."""
 
