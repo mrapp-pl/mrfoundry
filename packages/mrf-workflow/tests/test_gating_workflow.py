@@ -148,6 +148,102 @@ def _warning(result: Result[GatingCalculation], quantity: str) -> RuleWarning:
 
 
 # ---------------------------------------------------------------------------
+# The runner type
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("runner_type", list(rules.RunnerType))
+def test_the_runner_type_changes_nothing_but_the_warning(runner_type: rules.RunnerType) -> None:
+    without = calculate_gating(BOX, UP_Z, _inputs())
+    result = calculate_gating(BOX, UP_Z, _inputs(runner_type=runner_type))
+    assert repr(result.value) == repr(without.value)
+    assert result.source_keys == without.source_keys
+    if runner_type is rules.RunnerType.CENTRAL:
+        assert result.warnings == without.warnings
+    else:
+        warning = _warning(result, rules.RUNNER_TYPE_QUANTITY)
+        assert tuple(w for w in result.warnings if w is not warning) == without.warnings
+        rule = rules.check_series_runner_split(runner_type=runner_type, ingate_count=2)
+        assert (warning,) == rule.warnings
+
+
+def test_a_single_ingate_on_a_one_sided_runner_gives_no_warning() -> None:
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(runner_type="series_one_side", ingates=INGATES[:1])
+    )
+    assert WarningCode.SERIES_RUNNER_SPLIT not in [w.code for w in result.warnings]
+
+
+@pytest.mark.parametrize("all_dry", [False, True])
+def test_an_unknown_runner_type_is_an_error(all_dry: bool) -> None:
+    changes: dict[str, Any] = {"metal_level_m": 0.05} if all_dry else {}
+    if all_dry:
+        changes["ingates"] = (IngateInput((0.0, 0.05, 0.08)),)
+    with pytest.raises(ValueError, match="runner_type must be one of series_one_side, central"):
+        calculate_gating(BOX, UP_Z, _inputs(runner_type="ring", **changes))
+
+
+def test_the_runner_warning_counts_the_ingates_that_are_not_left_out() -> None:
+    dry = IngateInput((0.0, 0.05, 0.08))
+
+    def runner_warnings(*ingates: IngateInput) -> list[RuleWarning]:
+        inputs = _inputs(runner_type="series_one_side", metal_level_m=0.05, ingates=ingates)
+        warnings = calculate_gating(BOX, UP_Z, inputs).warnings
+        return [w for w in warnings if w.quantity == rules.RUNNER_TYPE_QUANTITY]
+
+    assert [w.value for w in runner_warnings(*INGATES, dry)] == [2.0]
+    assert runner_warnings(INGATES[0], dry) == []
+    assert runner_warnings(dry, dry) == []
+
+
+@pytest.mark.parametrize(
+    ("ratio", "system_type"),
+    [((1.0, 2.0, 2.0), "unpressurized"), ((2.0, 3.0, 1.0), "pressurized")],
+)
+def test_the_area_ratio_is_that_of_the_gating_ratio(
+    ratio: tuple[float, float, float], system_type: str
+) -> None:
+    """A ratio from a foundry profile comes in the same input, with other source keys."""
+    gating_ratio = GatingRatioInput(
+        ratio=ratio, system_type=system_type, source_keys=("profile:fake_foundry@r1#ratio",)
+    )
+    sizing = _sizing(calculate_gating(BOX, UP_Z, _inputs(gating_ratio=gating_ratio)))
+    assert sizing.ingate_to_runner_area_ratio == pytest.approx(ratio[2] / ratio[1])
+    # The mean velocity in the runner over that in the ingates.
+    assert sizing.velocities is not None
+    in_runner = sizing.flow_m3_per_s / sizing.areas.runner_m2
+    assert sizing.ingate_to_runner_area_ratio == pytest.approx(
+        in_runner / sizing.velocities.ingates[0].velocity_m_per_s
+    )
+
+
+def test_the_area_ratio_takes_entered_areas_and_the_runner_of_the_gating_ratio() -> None:
+    sizing = _sizing(calculate_gating(BOX, UP_Z, _inputs(ingates=_entered(3e-4, 5e-4))))
+    # The runner is twice the choke, whatever the entered areas are.
+    assert sizing.areas.runner_m2 == pytest.approx(2.0 * sizing.choke_area_m2)
+    expected = 8e-4 / (2.0 * sizing.choke_area_m2)
+    assert sizing.ingate_to_runner_area_ratio == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("entered", [False, True])
+def test_an_ingate_that_is_left_out_does_not_count_in_the_area_ratio(entered: bool) -> None:
+    area = 3e-4 if entered else None
+    points = ((0.0, 0.05, 0.0), (0.2, 0.05, 0.0), (0.0, 0.05, 0.08))
+    ingates = tuple(IngateInput(point, area) for point in points)
+    result = calculate_gating(BOX, UP_Z, _inputs(metal_level_m=0.05, ingates=ingates))
+    assert [placement.left_out for placement in result.value.ingates] == [False, False, True]
+    sizing = _sizing(result)
+    # From the ratio 1 : 2 : 2 each of the three ingates has a third of the ingate part.
+    expected = 6e-4 / sizing.areas.runner_m2 if entered else 2.0 / 3.0
+    assert sizing.ingate_to_runner_area_ratio == pytest.approx(expected)
+
+
+def test_without_an_open_ingate_there_is_no_area_ratio() -> None:
+    inputs = _inputs(metal_level_m=0.05, ingates=(IngateInput((0.0, 0.05, 0.08)),))
+    assert _sizing(calculate_gating(BOX, UP_Z, inputs)).ingate_to_runner_area_ratio is None
+
+
+# ---------------------------------------------------------------------------
 # By hand
 # ---------------------------------------------------------------------------
 

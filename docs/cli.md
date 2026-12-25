@@ -1241,6 +1241,17 @@ warning: the volume profile covers the casting alone: the risers fill together w
   also the warning that the gating system `chokes at the ingate`, even when `choke by the gating ratio`
   names the sprue bottom. With entered ingate areas (`area_m2`) another element can be the smallest: a
   warning then says so with its area.
+- `runner_type = "series_one_side"` (the ingates branch off one after another from a runner fed from
+  one end) or `runner_type = "central"` (a runner fed in the middle) is an optional key at the top of
+  the input file. It changes no number. With it there is an `input runner type` line and a line `total
+  ingate area over the runner area`. For more than one ingate on a runner fed from one end there is
+  also a warning that the flow may not split as calculated. The ratio is the total area of the ingates
+  that are not left out, entered or from the gating ratio, over the runner area. The runner area is
+  always the one from the gating ratio, so for another real runner the ratio is another one too. The
+  metal is slower in the runner than in the ingates by this ratio, and the head lost along the
+  runner, compared with the velocity head in the ingates, grows with its square: a ratio twice as
+  large makes it four times as large. The command gives no limit for the
+  ratio, because there is no source for one, and the ratio does not say which ingate is the fastest.
 - The entered areas of all ingates together cannot be larger than the whole surface of the casting.
   When they are, a warning gives both areas in m2 and cm2: `area_m2` was probably typed in cm2 or
   mm2. The numbers do not change, so the velocity can then be far too low and read `within the
@@ -1264,7 +1275,8 @@ warning: the volume profile covers the casting alone: the risers fill together w
   `area`, `flow` and `velocity` are then `null`. It also has the
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
-  marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
+  marked `(not used)`, and `null` is an input that was not given. Only with a `runner_type` in the
+  input file are there `runner_type` in `inputs` and `ingate_to_runner_area_ratio`. An existing file is replaced only
   with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
   case, also with a dot or a space at the end), or a link to such a file, is refused, also with
   `--force`, so that the result cannot replace another project. When the file cannot be written,

@@ -165,9 +165,25 @@ _MASS_BASES: Final[Mapping[str, str]] = {
     "gross_poured": "gross poured mass",
 }
 
+_RUNNER_TYPES: Final[Mapping[str, str]] = {
+    "series_one_side": "fed from one end, the ingates branch off one after another",
+    "central": "fed in the middle, between the ingates",
+}
+
+_AREA_RATIO_TEXT: Final = (
+    "ingates below the metal level over the runner area from the gating ratio; the head lost "
+    "along the runner, compared with the velocity head in the ingates, grows with the square of "
+    "this ratio"
+)
+"""What the ratio of the ingate area to the runner area says about the split of the flow. There is
+no source for a limit, so none is given."""
+
 _INPUT_DIGITS: Final = 12
 """Significant digits of an input: enough to show it as it was entered, few enough to hide the
 rounding of a unit conversion."""
+
+_RATIO_DIGITS: Final = 4
+"""Significant digits of the area ratio, as for the other values of the result."""
 
 _DENSITY_UNIT: Final = "kg/m3"
 _GRAVITY_UNIT: Final = "m/s2"
@@ -336,6 +352,8 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     # Every text is made before the first one is printed, so an error leaves no partial output.
     mold_top_text = _mold_top_text(mold_top)
     import_warnings = [warning.message for warning in imported.warnings]
+    sizing = result.value.sizing
+    area_ratio = None if sizing is None else sizing.ingate_to_runner_area_ratio
     lines = gating_lines(
         rows,
         inputs=inputs,
@@ -344,6 +362,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         gate_level_source=gate_level_source,
         source_keys=result.source_keys,
         warning_count=len(imported.warnings) + len(result.warnings),
+        ingate_to_runner_area_ratio=area_ratio,
     )
     render_page = partial(
         render_gating_page,
@@ -365,6 +384,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             source_keys=result.source_keys,
             import_warnings=import_warnings,
             warnings=result.warnings,
+            ingate_to_runner_area_ratio=area_ratio,
         ).encode("utf-8")
     if "HTML" in paths:
         contents["HTML"] = render_page().encode("utf-8")
@@ -485,11 +505,13 @@ def gating_lines(
     gate_level_source: str,
     source_keys: Iterable[str],
     warning_count: int,
+    ingate_to_runner_area_ratio: float | None = None,
 ) -> list[str]:
     """The printed lines of a result, one per row, without its warnings (only counted).
 
     ``inputs`` are those the result was calculated with. ``snap_distances_m`` has the distance every
-    ingate point was moved, in the order of the ingates.
+    ingate point was moved, in the order of the ingates. ``ingate_to_runner_area_ratio`` is printed
+    only when the inputs state a runner type.
     """
     lines = [
         f"model: {NOT_VALIDATED}",
@@ -509,6 +531,9 @@ def gating_lines(
         left_out=[ingate.left_out for ingate in rows.ingates],
     )
     lines += [f"{_label(row)}: {_shown(row.cell)}" for row in rows.rows]
+    if inputs.runner_type is not None and ingate_to_runner_area_ratio is not None:
+        ratio = format_significant(ingate_to_runner_area_ratio, _RATIO_DIGITS)
+        lines.append(f"total ingate area over the runner area: {ratio} ({_AREA_RATIO_TEXT})")
     lines += [
         f"ingate {ingate.number}: {_ingate_text(ingate, distance_m)}"
         for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
@@ -560,7 +585,8 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[
 
     Without ``sizing_used`` the steps after the pour time did not run, so their inputs are marked.
     ``left_out`` says which ingates the calculation leaves out: the area of such an ingate is
-    marked, and with all of them left out also the velocity limit and the flow split.
+    marked, and with all of them left out also the velocity limit, the flow split and the runner
+    type.
     """
     mu, ratio, limit = inputs.loss_coefficient, inputs.gating_ratio, inputs.velocity_limit
     head_method = (
@@ -594,6 +620,9 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[
         )
     elif velocities_used:
         for_velocities.append(("flow split", "not given, in proportion to the ingate areas"))
+    if inputs.runner_type is not None:
+        runner_type = str(inputs.runner_type)
+        for_velocities.append(("runner type", f"{_RUNNER_TYPES[runner_type]} ({runner_type})"))
     always = [
         ("solid density", _number(inputs.density_solid_kg_per_m3.value, _DENSITY_UNIT)),
         *(
@@ -683,6 +712,7 @@ def gating_json(
     source_keys: Iterable[str],
     import_warnings: Iterable[str],
     warnings: Iterable[RuleWarning],
+    ingate_to_runner_area_ratio: float | None = None,
 ) -> str:
     """The result as a JSON object (ASCII) and a newline.
 
@@ -690,9 +720,10 @@ def gating_json(
     without a unit, and ``null`` a value that does not exist or is not finite. In the
     ``valid_range`` of a warning, ``null`` is an open end. ``snap_distance`` is the distance the
     point of an ingate was moved to the casting surface. ``inputs`` has the inputs that are
-    not in ``values`` (:func:`_json_inputs`).
+    not in ``values`` (:func:`_json_inputs`). ``ingate_to_runner_area_ratio`` is there only when the
+    inputs state a runner type.
     """
-    document = {
+    document: dict[str, object] = {
         "model": NOT_VALIDATED,
         "validated_against_measured_pours": False,
         "stored_in_project": False,
@@ -735,6 +766,12 @@ def gating_json(
         "warnings": [_json_warning(warning) for warning in warnings],
         "source_keys": list(source_keys),
     }
+    if inputs.runner_type is not None:
+        ratio = ingate_to_runner_area_ratio
+        document["ingate_to_runner_area_ratio"] = {
+            "value": None if ratio is None else _finite_or_none(ratio),
+            "unit": "1",
+        }
     return json.dumps(document, indent=2, allow_nan=False) + "\n"
 
 
@@ -749,13 +786,13 @@ def _json_inputs(
     their source keys.
 
     ``used`` is ``false`` for an input of the steps that did not run, for the area of an ingate
-    that is ``left_out`` and, with all of them left out, for the velocity limit and the flow
-    split. ``null`` is an input that was not given.
+    that is ``left_out`` and, with all of them left out, for the velocity limit, the flow split and
+    the runner type. ``null`` is an input that was not given; ``runner_type`` is then not there.
     """
     mu, ratio, limit = inputs.loss_coefficient, inputs.gating_ratio, inputs.velocity_limit
     filters = inputs.filters
     velocities_used = sizing_used and not all(left_out)
-    return {
+    document: dict[str, object] = {
         "density_liquid": _json_sourced(
             inputs.density_liquid_kg_per_m3, _DENSITY_UNIT, used=sizing_used
         ),
@@ -811,6 +848,9 @@ def _json_inputs(
             )
         ],
     }
+    if inputs.runner_type is not None:
+        document["runner_type"] = {"value": str(inputs.runner_type), "used": velocities_used}
+    return document
 
 
 def _json_sourced(parameter: SourcedValue, unit: str, *, used: bool) -> dict[str, object]:

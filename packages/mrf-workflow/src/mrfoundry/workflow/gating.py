@@ -51,8 +51,22 @@ or a gating ratio that contradicts its system type. A mass outside the foundry's
 chart gives no pour time, because a chart is never extrapolated: the result then has the
 warning and everything that does not need a pour time, and its ``sizing`` is ``None``. The steps
 that need a pour time do not run in that case, so their inputs (``mu``, ``g``, the liquid
-density, the mold class, the gating ratio, the ingate areas, the flow split, the velocity limit
-and the filter data) are not checked either.
+density, the mold class, the gating ratio, the ingate areas, the flow split, the velocity limit,
+the runner type and the filter data) are not checked either.
+
+The runner type
+---------------
+
+:attr:`GatingInputs.runner_type` is optional and changes no number: the flow is split among the
+ingates as without it. With it the calculation also calls
+:func:`~mrfoundry.rules.gating.check_series_runner_split` for the ingates that are not left out, so
+the one-sided runner in the last limit below is then checked.
+
+How uneven the real split is depends on :attr:`GatingSizing.ingate_to_runner_area_ratio`. The metal
+is slower in the runner than in the ingates by this ratio, so the head lost along the runner,
+compared with the velocity head in the ingates, grows with its square. No limit for the ratio is
+given or checked, because there is no source for one, and the ratio alone does not say which ingate
+is the fastest.
 
 What the result is not
 ----------------------
@@ -133,8 +147,10 @@ from mrfoundry.rules.gating import (
     IngateVelocities,
     MassBasis,
     MoldClass,
+    RunnerType,
     SystemType,
     check_filter_choke,
+    check_series_runner_split,
     choke_area_m2,
     effective_head_m,
     filter_areas,
@@ -405,6 +421,8 @@ class GatingInputs:
         flow_split: The engineer's fraction of the flow per ingate, adding up to 1; ``None``
             to split the flow in proportion to the ingate areas.
         filters: Filter data, or ``None`` without a filter.
+        runner_type: How the runner feeds the ingates, ``series_one_side`` or ``central``;
+            ``None`` when it is not stated, and the runner is then not checked.
     """
 
     gate_level_m: float
@@ -422,6 +440,7 @@ class GatingInputs:
     riser_volumes_m3: Sequence[float] = ()
     flow_split: Sequence[float] | None = None
     filters: FilterInput | None = None
+    runner_type: RunnerType | str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +495,23 @@ class GatingSizing:
     velocities: IngateVelocities | None
     filters: FilterAreas | None
     loss_coefficient_head_method: EffectiveHeadMethod | None = None
+
+    @property
+    def ingate_to_runner_area_ratio(self) -> float | None:
+        """Total area of the ingates that carry metal over the area of the runner.
+
+        This is the mean velocity in a runner that carries the whole flow over the mean velocity in
+        the ingates. The module docstring says why it matters.
+
+        The ingates are those of :attr:`velocities`, so one that is left out does not count, and
+        entered areas count as they were entered. The runner area is always the one from the
+        gating ratio, because it is not an input: when the real runner is another one, so is the
+        ratio. With no area entered and no ingate left out, the ratio is the ingate part of the
+        gating ratio over its runner part. ``None`` when every ingate is left out.
+        """
+        if self.velocities is None:
+            return None
+        return _open_total_m2(self.velocities) / self.areas.runner_m2
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -622,7 +658,10 @@ def calculate_gating(
           choke. With entered areas the warning above says it;
         * ``out_of_range`` on :data:`ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY` when the entered
           areas of all ingates, also of those left out, are together larger than the surface area
-          of ``mesh``. No number changes.
+          of ``mesh``. No number changes;
+        * ``series_runner_split`` on :data:`~mrfoundry.rules.gating.RUNNER_TYPE_QUANTITY` when the
+          runner type is ``series_one_side`` and more than one ingate is not left out; the value
+          is the number of these ingates.
 
     Raises:
         ValueError: The metal level is not above the gate level or reaches no part of the
@@ -1099,6 +1138,13 @@ def _sizing(
             steps.warn(*_open_area_warnings(velocities, choke))
         if entered or any(left_out):
             smallest_element = _smallest_element(areas, velocities)
+    if inputs.runner_type is not None:
+        # Called also without an open ingate: the runner type is then still checked.
+        open_count = sum(not out for out in left_out)
+        series_split = check_series_runner_split(
+            runner_type=inputs.runner_type, ingate_count=max(open_count, 1)
+        )
+        steps.take(series_split)
 
     filters = None
     if inputs.filters is not None:

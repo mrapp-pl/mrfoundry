@@ -23,6 +23,7 @@ number: this module holds no example value, so that none is copied into a calcul
     mold_class = "sand"                 # or "permanent"
     riser_volumes_m3 = [..., ...]       # optional: leave out without risers
     flow_split = [..., ...]             # optional: one fraction per ingate, adding up to 1
+    runner_type = "series_one_side"     # optional; or "central"
 
     [density_liquid_kg_per_m3]          # a sourced value, see below
     value = ...
@@ -75,9 +76,10 @@ gives its ``missing_source`` warning. Whether a key is in a bibliography is not 
 The gate level is the one missing value that is not an error:
 :attr:`GatingInputFile.gate_level_m` is then ``None``, and the caller has to give a level to
 :meth:`GatingInputFile.to_inputs`. No other value is filled in. ``riser_volumes_m3``,
-``flow_split``, ``filters``, ``valid_range``, ``effective_head_method`` and ``area_m2`` may be
-left out because ``GatingInputs`` itself does not require them. ``effective_head_method`` says how
-the effective heads behind ``mu`` were obtained; without it, or with another method than
+``flow_split``, ``runner_type``, ``filters``, ``valid_range``, ``effective_head_method`` and
+``area_m2`` may be left out because ``GatingInputs`` itself does not require them. ``runner_type``
+changes no number: with it the calculation also checks the runner. ``effective_head_method`` says
+how the effective heads behind ``mu`` were obtained; without it, or with another method than
 ``fill_profile``, the calculation gives a warning.
 
 The two levels are heights along the mold top. ``mold_top`` is the direction they were entered for:
@@ -135,6 +137,7 @@ from mrfoundry.core.tomlfile import load_toml_file
 from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.project import UNIT_LENGTH_TOLERANCE, MoldOrientation
+from mrfoundry.rules.gating import RunnerType
 from mrfoundry.workflow import (
     ChartPourTime,
     FilterInput,
@@ -219,6 +222,7 @@ class GatingInputFile:
     flow_split: tuple[float, ...] | None
     filters: FilterInput | None
     mold_top: MoldOrientation | None = None
+    runner_type: str | None = None
 
     def to_inputs(self, *, gate_level_if_absent_m: float | None = None) -> GatingInputs:
         """Return the inputs of the calculation.
@@ -249,6 +253,7 @@ class GatingInputFile:
             riser_volumes_m3=self.riser_volumes_m3,
             flow_split=self.flow_split,
             filters=self.filters,
+            runner_type=self.runner_type,
         )
 
 
@@ -289,6 +294,7 @@ def _content(path: Path, values: Mapping[str, object]) -> GatingInputFile:
         "ingates",
         "riser_volumes_m3",
         "flow_split",
+        "runner_type",
         "filters",
     )
     return GatingInputFile(
@@ -309,6 +315,9 @@ def _content(path: Path, values: Mapping[str, object]) -> GatingInputFile:
         flow_split=root.numbers("flow_split") if root.has("flow_split") else None,
         filters=_filters(root.table("filters")) if root.has("filters") else None,
         mold_top=_mold_top(root) if root.has("mold_top") else None,
+        runner_type=(
+            root.choice("runner_type", tuple(RunnerType)) if root.has("runner_type") else None
+        ),
     )
 
 
@@ -362,6 +371,8 @@ def _text(content: GatingInputFile) -> str:
         lines.append(f"riser_volumes_m3 = {_numbers(content.riser_volumes_m3)}")
     if content.flow_split is not None:
         lines.append(f"flow_split = {_numbers(content.flow_split)}")
+    if content.runner_type is not None:
+        lines.append(f"runner_type = {_string(content.runner_type)}")
     lines += [
         f"density_liquid_kg_per_m3 = {_sourced(content.density_liquid_kg_per_m3)}",
         f"density_solid_kg_per_m3 = {_sourced(content.density_solid_kg_per_m3)}",

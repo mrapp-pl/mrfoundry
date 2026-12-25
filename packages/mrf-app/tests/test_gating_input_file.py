@@ -230,6 +230,31 @@ def test_no_nested_input_has_a_field_the_reader_does_not_know(kind: type, names:
     assert {field.name for field in dataclasses.fields(kind)} == names
 
 
+@pytest.mark.parametrize("runner_type", list(rules.RunnerType))
+def test_the_runner_type_is_optional_and_is_written_back(tmp_path: Path, runner_type: str) -> None:
+    without = _read(tmp_path, EXAMPLE)
+    assert without.runner_type is None
+    assert without.to_inputs().runner_type is None
+    write_gating_input_file(without)
+    assert "runner_type" not in without.path.read_text("utf-8")
+
+    text = _changed(
+        ('mold_class = "sand"\n', f'mold_class = "sand"\nrunner_type = "{runner_type}"\n')
+    )
+    content = _read(tmp_path, text)
+    assert content.to_inputs() == dataclasses.replace(EXAMPLE_INPUTS, runner_type=runner_type)
+    write_gating_input_file(content)
+    assert read_gating_input_file(content.path) == content
+
+
+@pytest.mark.parametrize("value", ['"ring"', "1"])
+def test_a_runner_type_that_is_not_one_of_the_choices_is_an_error(
+    tmp_path: Path, value: str
+) -> None:
+    text = _changed(('mold_class = "sand"\n', f'mold_class = "sand"\nrunner_type = {value}\n'))
+    assert _problem(tmp_path, text).startswith("runner_type: ")
+
+
 def test_a_validity_range_can_be_one_value(tmp_path: Path) -> None:
     text = _changed(("min = 0.4, max = 0.6", "min = 0.5, max = 0.5"))
     assert _read(tmp_path, text).loss_coefficient.valid_range == ValidityRange(

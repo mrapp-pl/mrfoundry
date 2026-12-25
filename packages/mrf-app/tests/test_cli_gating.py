@@ -33,7 +33,7 @@ from mrfoundry.core.validity import Result
 from mrfoundry.project import MoldOrientation, Project, load_project, save_project
 from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.report.gating_section import render_gating_section
-from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY, FilterCriterion, GatingElement
+from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY, FilterCriterion, GatingElement, RunnerType
 from mrfoundry.workflow import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
@@ -1824,3 +1824,68 @@ def test_entered_areas_larger_than_the_casting_are_in_every_output(
     (printed,) = pages  # the PDF is made from it
     for text in (page.read_text("utf-8"), printed):
         assert html.escape(message) in text
+
+
+# -- the runner type ---------------------------------------------------------------------
+
+_SECOND = "\n[[ingates]]\npoint_m = [0.12, 0.04, 0.0]\n"
+_RATIO_LABEL = "total ingate area over the runner area"
+
+
+def _with_runner(
+    project: Path, capsys: pytest.CaptureFixture[str], runner_type: str | None, text: str
+) -> tuple[str, str, dict[str, Any]]:
+    if runner_type is not None:
+        text = f'runner_type = "{runner_type}"\n{text}'
+    output = project.with_name("out.json")
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project, text), "--json", output, "--force"
+    )
+    assert code == cli.EXIT_OK, err
+    return out, err, json.loads(output.read_text("utf-8"))
+
+
+@pytest.mark.parametrize("runner_type", ["series_one_side", "central"])
+def test_the_runner_type_adds_its_lines_and_changes_no_other(
+    project: Path, capsys: pytest.CaptureFixture[str], runner_type: str
+) -> None:
+    text = INPUTS + _SECOND
+    plain_out, plain_err, plain = _with_runner(project, capsys, None, text)
+    assert "runner type" not in plain_out
+    assert _RATIO_LABEL not in plain_out
+    out, err, document = _with_runner(project, capsys, runner_type, text)
+
+    new = [line for line in out.splitlines() if line not in plain_out.splitlines()]
+    warned = runner_type == "series_one_side"
+    assert new[0].startswith("input runner type: fed ")
+    assert new[0].endswith(f"({runner_type})")
+    # The ratio 1 : 2 : 2 has as much ingate area as runner area.
+    assert new[1].startswith(f"{_RATIO_LABEL}: 1 (")
+    assert "square of this ratio" in new[1]
+    assert len(new) == 2 + warned  # and the number of warnings
+    assert len(err.splitlines()) == len(plain_err.splitlines()) + warned
+
+    assert document["inputs"].pop("runner_type") == {"value": runner_type, "used": True}
+    ratio = document.pop("ingate_to_runner_area_ratio")
+    assert ratio == {"value": pytest.approx(1.0), "unit": "1"}
+    if warned:
+        assert document["warnings"].pop()["code"] == "series_runner_split"
+    assert document == plain
+
+
+def test_without_velocities_the_runner_type_is_not_used_and_there_is_no_ratio(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dry = _changed(
+        ("metal_level_m = 0.17", "metal_level_m = 0.03"), (POINT, "point_m = [0.0, 0.04, 0.04]\n")
+    )
+    for text in (_changed((MANUAL, CHART)), dry):
+        out, _, document = _with_runner(project, capsys, "series_one_side", text)
+        assert "input runner type (not used): fed from one end" in out
+        assert _RATIO_LABEL not in out
+        assert document["inputs"]["runner_type"] == {"value": "series_one_side", "used": False}
+        assert document["ingate_to_runner_area_ratio"] == {"value": None, "unit": "1"}
+
+
+def test_every_runner_type_has_a_text() -> None:
+    assert set(cli_gating._RUNNER_TYPES) == set(RunnerType)
