@@ -588,9 +588,6 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis
   stored by an earlier version names no spacing; run **Analysis > Analyze** again to get one.
-- "The voxel volume was not checked against the model: the triangles of the surface mesh are not
-  consistently oriented ..." The import could not repair the orientation, see
-  [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not help.
 - "Only N voxels across the smallest dimension of the model (at least M are needed); the
   distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel
   spacing." Enter a thinnest wall that is not thicker than the model, or a finer spacing, in

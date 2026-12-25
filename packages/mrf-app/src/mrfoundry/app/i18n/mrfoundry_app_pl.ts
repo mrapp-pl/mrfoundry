@@ -872,7 +872,7 @@
     </message>
     <message>
         <source>The voxel volume was not checked against the model: the triangles of the surface mesh are not consistently oriented, so the volume of the model is not known. Where bodies overlap, the voxel grid is empty, whatever its spacing. Thin sections were not checked either, so thin parts can be missing from the grid and an estimated thinnest wall can be too large. Repair the orientation in CAD.</source>
-        <translation>Nie porównano objętości wokseli z modelem: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana. Tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela. Nie sprawdzono też cienkich przekrojów, więc na siatce może brakować cienkich części, a oszacowana najcieńsza ścianka może być za gruba. Popraw orientację w programie CAD.</translation>
+        <translation>Nie porównano objętości wokseli z modelem: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana. Tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela. Nie sprawdzono też cienkich przekrojów, więc na siatce może brakować cienkich części, a szacunek najcieńszej ścianki może być za duży. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>Part of the solid is not resolved by the voxel grid: the voxel volume differs from the volume of the model by {deviation} %, so walls thinner than a voxel may be missing. Give a finer voxel spacing or the thinnest wall thickness.</source>

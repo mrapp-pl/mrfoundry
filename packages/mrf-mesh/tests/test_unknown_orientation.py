@@ -186,7 +186,7 @@ def test_a_lost_wall_or_gap_is_searched_for_as_on_the_repaired_model(name: str) 
     assert found.fill_check.surface_resolved
 
 
-def test_an_empty_overlap_does_not_stop_the_search_for_a_lost_wall() -> None:
+def test_a_thin_wall_beside_an_empty_overlap_still_gets_its_voxels() -> None:
     fin: _Box = ((0.1, 0.0385, 0.03), (0.18, 0.0415, 0.1))
     with_fin = generate_voxel_grid(_boxes([*_TIE, fin], 6), max_cells=1_000_000)
     without = generate_voxel_grid(_boxes(_TIE, 6), max_cells=1_000_000)

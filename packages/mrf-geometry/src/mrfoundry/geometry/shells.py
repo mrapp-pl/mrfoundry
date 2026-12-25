@@ -418,9 +418,9 @@ class MaterialBoundary:
     is zero just off the triangle, on the side away from the material of its shell: by the
     same small offset as the test points. Where bodies overlap, the triangles of one body
     that lie inside another are not on the boundary of the union, nor is any point of them.
-    Without several shells every point is on the boundary, and so it is for a mesh that is
-    not consistently oriented: the parity rule then decides, and every triangle separates
-    the inside from the outside.
+    Without several shells every point is on the boundary. So it is for a mesh that is not
+    consistently oriented, whose shells do not tell the material side: the parity rule then
+    decides, and :class:`ParitySurface` tells where the surface separates.
 
     What the test needs of the whole surface is computed when it is first needed and kept:
     keep the object when a surface is asked about more than once.
