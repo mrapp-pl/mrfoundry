@@ -26,7 +26,7 @@ dependencies = [
 
 [project.scripts]
 mrf = "mrfoundry.app.cli_entry:main"
-mrf-app = "mrfoundry.app.main:main"
+mrf-app = "mrfoundry.app.app_entry:main"
 
 [build-system]
 # PySide6-Essentials provides pyside6-lrelease for the build hook (hatch_build.py).

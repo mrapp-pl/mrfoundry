@@ -23,7 +23,6 @@ from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project import LoadedProject, load_project_bytes
 from mrfoundry.project.archive import existing_regular_file, keep_owner_and_mode
-from mrfoundry.report import render_html
 
 __all__ = [
     "REPORT_FORMATS",
@@ -197,6 +196,9 @@ def read_project_once(project: Path) -> tuple[LoadedProject, str]:
 
 def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: str) -> str:
     """Return the report HTML of an already loaded project (the bytes of ``render_report_html``)."""
+    # Here, because the child processes of the window import this module and write no report.
+    from mrfoundry.report import render_html
+
     return render_html(
         loaded,
         project_sha256=project_sha256,
