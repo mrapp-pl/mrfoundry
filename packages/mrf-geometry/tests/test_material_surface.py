@@ -96,9 +96,10 @@ def test_a_gap_at_the_contact_tolerance(
     gap_m = gap * 1e-6 * math.hypot(0.1, 0.1, 0.16)
     solids = [CUBE.copy(), _box((0.03, 0.02, 0.1), (0.07, 0.08, 0.16))]
     solids[1].apply_translation((0.0, 0.0, gap_m))
-    for solid in solids:
-        solid.apply_scale(scale)
-    surface = material_surface(_bodies(*(solids[::-1] if riser_first else solids)))
+    mesh = _bodies(*(solids[::-1] if riser_first else solids))
+    surface = material_surface(
+        SurfaceMesh.from_arrays(scale * mesh.vertices_m, mesh.faces, merge_vertices=False)
+    )
     # The cube and the four sides and the top of the riser; the patch and the riser's foot (24
     # cm2 each) count only when the bodies do not touch.
     whole = 6 * 0.01 + 2 * 0.1 * 0.06 + 2 * 0.0024

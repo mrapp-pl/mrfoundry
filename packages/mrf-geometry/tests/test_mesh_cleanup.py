@@ -148,9 +148,10 @@ def test_coincident_copies_of_a_body_are_not_separated() -> None:
     mesh, separated = separate_touching_bodies(merged)
     assert separated == 0
     assert mesh is merged
-    assert [w.code for w in check_surface_mesh(mesh, source_unit="m")] == [
-        ImportWarningCode.NOT_WATERTIGHT
-    ]
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.NOT_WATERTIGHT
+    # All 12 edges of the box and the diagonals of its 6 faces are used by four triangles.
+    assert "(18 edges are not shared by exactly two triangles)" in warning.message
 
 
 def test_bodies_without_shared_edges_are_returned_unchanged() -> None:

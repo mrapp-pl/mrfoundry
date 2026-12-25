@@ -9,7 +9,11 @@ import pytest
 import trimesh
 
 from mrfoundry.geometry import SurfaceMesh
-from mrfoundry.geometry.surface_mesh import ImportWarningCode, check_surface_mesh
+from mrfoundry.geometry.surface_mesh import (
+    VOLUME_UNRELIABLE_CODES,
+    ImportWarningCode,
+    check_surface_mesh,
+)
 from mrfoundry.project import ProvenanceStep
 
 
@@ -97,6 +101,36 @@ def test_precompute_properties_leaves_the_volume_lazy_for_an_open_surface() -> N
     mesh.precompute_properties()
     assert mesh.is_watertight is False
     assert "volume_m3" not in mesh.__dict__
+
+
+def test_a_wrong_size_and_a_hole_are_both_reported() -> None:
+    # A cube of 100 m, probably read in the wrong unit, without one of its triangles.
+    box = trimesh.creation.box(extents=(100.0, 100.0, 100.0))
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces[1:])
+    assert [warning.code for warning in check_surface_mesh(mesh, source_unit="m")] == [
+        ImportWarningCode.IMPLAUSIBLE_SIZE,
+        ImportWarningCode.NOT_WATERTIGHT,
+    ]
+
+
+def test_the_volume_of_overlapping_bodies_is_named_and_not_trusted() -> None:
+    # Two cubes of 0.001 m3 that share half of it: the surface encloses the sum, 0.002 m3, and
+    # the union has 0.0015 m3.
+    cube = trimesh.creation.box(extents=(0.1, 0.1, 0.1))
+    mesh = SurfaceMesh.from_arrays(
+        np.vstack([cube.vertices, cube.vertices + np.array([0.05, 0.0, 0.0])]),
+        np.vstack([cube.faces, cube.faces + len(cube.vertices)]),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert "the volume enclosed by the surface (0.002 m3) is not that of the union" in (
+        warning.message
+    )
+    assert warning.code in VOLUME_UNRELIABLE_CODES
+
+
+def test_the_volume_is_not_trusted_after_a_wrong_orientation() -> None:
+    assert ImportWarningCode.INCONSISTENT_WINDING in VOLUME_UNRELIABLE_CODES
+    assert ImportWarningCode.INVERTED in VOLUME_UNRELIABLE_CODES
 
 
 def _cube_and_inverted_cube_m() -> SurfaceMesh:
