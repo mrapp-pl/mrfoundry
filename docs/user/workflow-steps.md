@@ -44,8 +44,11 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
   - Step 4 has the reason "No alloy is set in the project." until an alloy is chosen (row 4
     above).
   - Step 6 has the reason "No stored analysis fits the current model and modulus method; run the
-    analysis again." when the project holds analyses but none of them is current. Without any
-    stored analysis it is "Not set" with no reason.
+    analysis again." when the project holds analyses but none of them is current. When one of them
+    fits both and only the wrongly facing triangles make it outdated, the reason is "Analysis
+    stored before the import turned triangles facing the wrong way; run it again." and the Project
+    panel marks its modulus with a warning sign (⚠). Without any stored analysis step 6 is "Not
+    set" with no reason.
   - Step 10 stays "Not set" for good when the project has no STEP solid, and the reason says why
     (row 10 above): "The model is not a STEP file, so the project has no solid to export." in a
     project made from an STL file, and "The solid of the STEP model was not stored when the

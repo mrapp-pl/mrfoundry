@@ -3825,6 +3825,10 @@ wall [mm]</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong. Run the analysis again.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>
         <translation>Nie obliczono: analiza została zapisana przed dodaniem modułu</translation>
     </message>
@@ -4038,6 +4042,10 @@ wall [mm]</source>
     <message>
         <source>No stored analysis fits the current model and modulus method; run the analysis again.</source>
         <translation>Żadna zapisana analiza nie pasuje do obecnego modelu i metody modułu; uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Analysis stored before the import turned triangles facing the wrong way; run it again.</source>
+        <translation>Analizę zapisano, zanim import zaczął odwracać trójkąty o złej orientacji; uruchom ją ponownie.</translation>
     </message>
     <message>
         <source>The program does not size risers yet.</source>

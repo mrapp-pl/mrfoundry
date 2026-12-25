@@ -5,7 +5,8 @@ The panel is read only. It lists the steps of
 and name, its state (done, not set, not available yet, not tracked) and, where
 :func:`~mrfoundry.app.workflow_status.workflow_status` gives one, the reason. The states and
 reasons come from what the ``.mrcast`` project stores (see
-:mod:`mrfoundry.app.workflow_status`); this module only maps them to translated words.
+:mod:`mrfoundry.app.workflow_status`); this module maps them to translated words. For step 6 it
+also tells an analysis from before the import turned triangles from the other outdated ones.
 
 The window calls :meth:`WorkflowStepsPanel.set_project` whenever the open project
 changes: when a project is opened, created or saved, after an analysis is stored, and
@@ -13,6 +14,8 @@ after a change such as the mold top or the parting plane.
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (
@@ -25,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.analysis_version_text import predates_triangle_repair
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.app.workflow_status import (
     StepReason,
@@ -42,6 +46,27 @@ _STATE_COLUMN = 1
 _REASON_COLUMN = 2
 
 
+def _only_triangles_outdate_analysis(loaded: LoadedProject | None) -> bool:
+    """Whether step 6 is not done only because of triangles that the import turns today.
+
+    So it is when the step would be done without the import warning that tells such analyses
+    (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`): one of them fits the
+    current model and modulus method.
+    """
+    if loaded is None or not any(map(predates_triangle_repair, loaded.project.analyses)):
+        return False
+    analyses = [
+        record.model_copy(update={"warnings": []}) if predates_triangle_repair(record) else record
+        for record in loaded.project.analyses
+    ]
+    project = loaded.project.model_copy(update={"analyses": analyses})
+    step = WorkflowStep.MODULUS_ANALYSIS - 1
+    return (
+        workflow_status(loaded)[step].state is not StepState.DONE
+        and workflow_status(replace(loaded, project=project))[step].state is StepState.DONE
+    )
+
+
 class WorkflowStepsPanel(QDockWidget):
     """Dock widget with the state of the eleven workflow steps of the open project.
 
@@ -55,6 +80,7 @@ class WorkflowStepsPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._statuses: list[StepStatus] = workflow_status(None)
+        self._only_triangles_outdate_analysis = False
 
         body = QWidget(self)
         layout = QVBoxLayout(body)
@@ -80,6 +106,7 @@ class WorkflowStepsPanel(QDockWidget):
     def set_project(self, loaded: LoadedProject | None) -> None:
         """Show the state of the workflow steps of ``loaded`` (``None``: no project)."""
         self._statuses = workflow_status(loaded)
+        self._only_triangles_outdate_analysis = _only_triangles_outdate_analysis(loaded)
         self.retranslate_ui()
 
     @property
@@ -161,7 +188,12 @@ class WorkflowStepsPanel(QDockWidget):
         return texts[state]
 
     def reason_text(self, reason: StepReason) -> str:
-        """Return the translated reason why a step is not done."""
+        """Return the translated reason why a step of the shown project is not done."""
+        if reason is StepReason.ANALYSIS_NEEDS_RERUN and self._only_triangles_outdate_analysis:
+            return self.tr(
+                "Analysis stored before the import turned triangles facing the wrong way; "
+                "run it again."
+            )
         texts = {
             StepReason.MOLD_TOP_NOT_SET: self.tr(
                 "The parting plane needs the mold top of step 2 first."
