@@ -1,32 +1,45 @@
 """The read-only tools: summary of the model, modulus, hot spots, feeding zones and gating.
 
 Each tool calls one existing function of ``mrf-workflow`` or reads the open project. The
-numbers are the ones of that function; nothing is rounded, converted or calculated here.
+numbers are the ones of that function; nothing is rounded, converted or calculated here. The one
+exception is the change of a value between the two grids of ``grid_check``, a difference.
 """
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from types import ModuleType
 from typing import Final, Literal, cast
 
 from pydantic import Field
 
+from mrfoundry.analysis import convergence as analysis_convergence
 from mrfoundry.analysis import distance_analysis as analysis_distance_analysis
 from mrfoundry.analysis import feeding as analysis_feeding
+from mrfoundry.analysis import feeding_convergence as analysis_feeding_convergence
 from mrfoundry.analysis import fill_profile as analysis_fill_profile
 from mrfoundry.analysis import gating_inputs as analysis_gating_inputs
+from mrfoundry.analysis import hot_spot_convergence as analysis_hot_spot_convergence
 from mrfoundry.analysis import hot_spots as analysis_hot_spots
 from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis import zone_block as analysis_zone_block
+from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ZERO_ERROR_RTOL
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.feeding import (
     FEEDING_METHOD,
     FEEDING_METHOD_VERSION,
+    FeedingAnalysis,
     FeedingRoute,
     feeding_routes,
 )
-from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION
-from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION
+from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, compare_feeding_routes
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, hot_spot_convergence
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_METHOD,
+    HOT_SPOT_METHOD_VERSION,
+    HotSpotAnalysis,
+    zone_moduli,
+)
+from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION, RegionModulus, casting_modulus
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
 from mrfoundry.assistant.comparison import EVEN_FLOW_CODE, UNKNOWN_ERROR_CODE, comparison_tool
 from mrfoundry.assistant.tool_data import (
@@ -49,6 +62,7 @@ from mrfoundry.assistant.tool_data import (
     logged_warning,
 )
 from mrfoundry.assistant.tools import (
+    SelectedRisers,
     Tool,
     ToolContext,
     ToolRefusedError,
@@ -62,6 +76,7 @@ from mrfoundry.geometry.surface_mesh import (
     ImportWarning,
     ImportWarningCode,
 )
+from mrfoundry.mesh import MAX_CELLS, CellLimitError, VoxelGrid
 from mrfoundry.mesh import fill_check as mesh_fill_check
 from mrfoundry.mesh import generate as mesh_generate
 from mrfoundry.mesh import joined_bodies as mesh_joined_bodies
@@ -93,13 +108,16 @@ __all__ = [
     "FEEDING_ROUTES",
     "FEEDING_ZONES",
     "GATING_CALCULATION",
+    "GRID_CHECK",
     "INCONSISTENT_MODULUS_CODE",
     "MODEL_SUMMARY",
     "MODULUS_AND_HOT_SPOTS",
     "OLDER_ANALYSIS_CODE",
     "OLD_MODULUS_METHOD_CODE",
+    "OTHER_VALUES_CODE",
     "PROGRAM_QUANTITIES",
     "PROGRAM_WARNING_CODES",
+    "ROUTES_NOT_CHECKED_CODE",
     "read_only_registry",
 ]
 
@@ -112,9 +130,16 @@ INCONSISTENT_MODULUS_CODE: Final = "inconsistent_modulus"
 OLDER_ANALYSIS_CODE: Final = "older_analysis"
 """Code of the warning that the values do not come from the last analysis of the project."""
 
+OTHER_VALUES_CODE: Final = "other_values_than_the_analysis"
+"""Code of the warning that a grid check does not get the values of the stored analysis."""
+
+ROUTES_NOT_CHECKED_CODE: Final = "feeding_routes_not_checked"
+"""Code of the warning that a grid check leaves out the feeding routes."""
+
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
     | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
+    | {OTHER_VALUES_CODE, ROUTES_NOT_CHECKED_CODE}
     | {UNKNOWN_ERROR_CODE, EVEN_FLOW_CODE}
 )
 """Every code that a warning of these tools has. A stored analysis can hold any other text."""
@@ -133,10 +158,13 @@ def _quantities(module: ModuleType) -> Iterable[str]:
 PROGRAM_QUANTITIES: Final = frozenset(
     quantity
     for module in (
+        analysis_convergence,
         analysis_distance_analysis,
         analysis_feeding,
+        analysis_feeding_convergence,
         analysis_fill_profile,
         analysis_gating_inputs,
+        analysis_hot_spot_convergence,
         analysis_hot_spots,
         analysis_modulus,
         analysis_zone_block,
@@ -413,13 +441,15 @@ def _select_analysis(
         raise ToolRefusedError("no analysis of the project stored a distance field")
     if requested > len(analyses):
         raise ToolRefusedError(
-            f"the project has no analysis {requested}, the last is {len(analyses)}"
+            f"the project has no analysis with the requested number, the last is {len(analyses)}"
         )
     return requested, analyses[requested - 1]
 
 
 def _hot_spots(
-    inputs: AnalysisInput, context: ToolContext
+    inputs: AnalysisInput,
+    context: ToolContext,
+    check_grid: Callable[[VoxelGrid], None] | None = None,
 ) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, float | None, tuple[LoggedWarning, ...]]:
     number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
     imported = context.imported
@@ -433,7 +463,11 @@ def _hot_spots(
             "in the project; run the analysis again"
         )
     field = load_distance_field(context.loaded, record)
+    if check_grid is not None:  # before the slow part
+        check_grid(field.grid)
+    context.raise_if_cancelled()
     result = analyze_hot_spots(field, imported.mesh)
+    context.raise_if_cancelled()
     # The stored ones last: a project can hold any number of them, also copies of the others.
     warnings = _warnings(
         imported.warnings,
@@ -793,9 +827,8 @@ def _route_output(
     )
 
 
-def _feeding_routes(inputs: AnalysisInput, context: ToolContext) -> ToolResult[FeedingRoutes]:
-    _model_reference(context)
-    number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
+def _risers_of(number: int, record: AnalysisRecord, context: ToolContext) -> SelectedRisers:
+    """Return the selected zones with a riser, if they are zones of this analysis."""
     risers = context.risers
     if risers is None or not risers.zones:
         raise ToolRefusedError(
@@ -807,13 +840,24 @@ def _feeding_routes(inputs: AnalysisInput, context: ToolContext) -> ToolResult[F
             f"the zones with a riser were not selected for analysis {number}, where the same "
             "numbers can mean other zones; the engineer selects them again"
         )
-    _, _, result, shortfall_m, warnings = _hot_spots(inputs, context)
+    return risers
+
+
+def _routes(result: FeedingZoneAnalysis, risers: SelectedRisers) -> FeedingAnalysis:
     if not math.isclose(result.min_prominence_m, risers.min_prominence_m):
         raise ToolRefusedError(
             "the zones with a riser were selected with another hot spot threshold, where the same "
             "numbers can mean other zones; the engineer selects them again"
         )
-    feeding = feeding_routes(result.hot_spots, risers.zones)
+    return feeding_routes(result.hot_spots, risers.zones)
+
+
+def _feeding_routes(inputs: AnalysisInput, context: ToolContext) -> ToolResult[FeedingRoutes]:
+    _model_reference(context)
+    number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
+    risers = _risers_of(number, record, context)  # before the slow part
+    _, _, result, shortfall_m, warnings = _hot_spots(inputs, context)
+    feeding = _routes(result, risers)
     numbers = {(neck.zone_a, neck.zone_b): i for i, neck in enumerate(result.necks, 1)}
     return ToolResult(
         output=FeedingRoutes(
@@ -847,6 +891,426 @@ FEEDING_ROUTES: Final = Tool(
     input_model=AnalysisInput,
     output_model=FeedingRoutes,
     function=_feeding_routes,
+    side_effects=False,
+)
+
+
+# --- Grid check ----------------------------------------------------------------------------
+
+
+_COARSE: Final = "on the grid with the spacing of the analysis"
+_FINE: Final = "on the grid with half that spacing"
+_CHANGE: Final = (
+    "The value on the finer grid minus the other one, 0 when they differ by no more than the "
+    "rounding error."
+)
+_CONFIRMED: Final = (
+    "Whether the change is small enough that both grids can be right. True is no proof: both can "
+    "be wrong in the same way. Null when no bound is known."
+)
+
+
+class CheckedModulus(ToolOutput):
+    coarse_modulus_m: Meters | None = Field(description=f"Modulus {_COARSE}.")
+    fine_modulus_m: Meters | None = Field(description=f"Modulus {_FINE}.")
+    modulus_change_m: Meters | None = Field(description=_CHANGE)
+
+
+class CheckedZone(CheckedModulus):
+    zone: Count = Field(description="Label of the zone in the analysis.")
+    coarse_inscribed_radius_m: Meters = Field(description=f"Radius at the hot spot {_COARSE}.")
+    fine_inscribed_radius_m: Meters = Field(description=f"Radius at the hot spot {_FINE}.")
+    inscribed_radius_change_m: Meters | None = Field(description=_CHANGE)
+    hot_spot_shift_m: Meters = Field(
+        description="Distance between the positions of the hot spot on the two grids."
+    )
+    is_position_confirmed: bool = Field(description=_CONFIRMED)
+
+
+class CoarseOnlyHotSpot(ToolOutput):
+    zone: Count = Field(description="Label of the hot spot and its zone in the analysis.")
+    position_m: Point
+    coarse_inscribed_radius_m: Meters
+
+
+class FineOnlyHotSpot(ToolOutput):
+    position_m: Point
+    fine_inscribed_radius_m: Meters
+
+
+class CheckedNeck(ToolOutput):
+    zone_a: Count
+    zone_b: Count
+    coarse_neck_radius_m: Meters | None = Field(
+        description=f"Radius of the neck {_COARSE}; null when the zones do not touch there."
+    )
+    fine_neck_radius_m: Meters | None = Field(
+        description=f"Radius of the neck {_FINE}; null when the zones do not touch there."
+    )
+    neck_radius_change_m: Meters | None = Field(description=_CHANGE)
+    coarse_is_metal_certain: bool = Field(
+        description=f"Whether metal between the two zones is certain {_COARSE}. False when they "
+        "do not touch, when the neck is so narrow that it can be a gap, or when no bound for its "
+        "radius is known."
+    )
+    fine_is_metal_certain: bool = Field(description=f"The same {_FINE}.")
+    is_widest_way_confirmed: bool | None = Field(
+        description="Whether both grids join the two zones, directly or through other zones, and "
+        "the widest way between them changes so little that both can be right. It says nothing "
+        "about this neck itself. True is no proof. Null when no bound is known."
+    )
+
+
+class CheckedRoute(ToolOutput):
+    zone: Count = Field(description="A zone without a riser.")
+    coarse_is_connected_to_riser: bool
+    fine_is_connected_to_riser: bool
+    coarse_is_metal_certain: bool | None = Field(
+        description=f"Whether metal is certain at every neck of the route {_COARSE}. False when "
+        "one is so narrow that it can be a gap, or when no bound is known. Null without a route."
+    )
+    fine_is_metal_certain: bool | None = Field(description=f"The same {_FINE}.")
+    is_same_route: bool | None = Field(
+        description="Whether both routes pass the same zones. Null unless both grids have one."
+    )
+    coarse_max_deficit_m: Meters | None = Field(
+        description=f"Largest deficit of the route {_COARSE}; null without a route."
+    )
+    fine_max_deficit_m: Meters | None = Field(
+        description=f"Largest deficit of the route {_FINE}; null without a route."
+    )
+    max_deficit_change_m: Meters | None = Field(description=_CHANGE)
+    do_grids_agree: bool | None = Field(
+        description="Whether both grids join the zone to a riser and the change of the deficit is "
+        "small enough that both can be right. True is no proof. Null when neither grid joins the "
+        "zone to a riser, or when no bound is known."
+    )
+
+
+class GridCheck(ToolOutput):
+    analysis_number: Count
+    coarse_spacing_m: Point = Field(description="Voxel edge lengths of the analysis.")
+    fine_spacing_m: Point = Field(description="Half of them, up to rounding to whole voxels.")
+    coarse_inside_voxels: Count = Field(description="Voxels inside the casting.")
+    fine_inside_voxels: Count
+    hot_spot_method: str
+    hot_spot_method_version: str
+    casting: CheckedModulus = Field(description="The whole casting.")
+    coarse_hot_spot_count: Count
+    fine_hot_spot_count: Count
+    hot_spot_count_change: Count = Field(description=_CHANGE)
+    matched_zones: tuple[CheckedZone, ...] = Field(
+        description="Only the zones that both grids have."
+    )
+    coarse_only_hot_spots: tuple[CoarseOnlyHotSpot, ...] = Field(
+        description="Hot spots of the analysis that the finer grid does not have."
+    )
+    fine_only_hot_spots: tuple[FineOnlyHotSpot, ...] = Field(
+        description="Hot spots that only the finer grid has. It also finds less prominent ones, "
+        "since the threshold is one voxel diagonal."
+    )
+    checked_necks: tuple[CheckedNeck, ...]
+    riser_zones: tuple[Count, ...] | None = Field(
+        description="Zones with a riser, selected by the engineer. Null when none are selected "
+        "for this analysis; then the feeding routes are not checked."
+    )
+    checked_routes: tuple[CheckedRoute, ...] | None = Field(
+        description="Only the zones without a riser that both grids have. Null when the routes "
+        "were not checked; a warning says why, unless no zones with a riser are selected."
+    )
+
+
+def _modulus_change_m(coarse_m: float | None, fine_m: float | None) -> float | None:
+    if coarse_m is None or fine_m is None:
+        return None
+    return 0.0 if math.isclose(coarse_m, fine_m, rel_tol=ZERO_ERROR_RTOL) else fine_m - coarse_m
+
+
+def _length_change_m(change_m: float | None, check: HotSpotConvergence) -> float | None:
+    """Return the change of a radius or deficit, 0 within the rounding errors of the fields."""
+    if change_m is None:
+        return None
+    # A deficit is a difference of two radii, so each field counts twice.
+    rounding_m = 2 * sum(
+        one.max_distance_m * one.field.rounding_rtol(one.max_distance_m)
+        for one in (check.study.coarse, check.study.fine)
+    )
+    return 0.0 if abs(change_m) <= rounding_m else change_m
+
+
+_CHECK_IN_PROGRAM: Final = (
+    "the engineer can run the check in the Feeding zones panel of the program"
+)
+_TOO_MANY_CELLS: Final = (
+    "too many for the program; run the analysis with a larger voxel spacing first"
+)
+
+
+def _check_size(grid: VoxelGrid, max_voxels: int) -> None:
+    """Refuse a check that is too large for the application, before any slow step.
+
+    All voxels count, not only those inside the casting: the time and the memory of a sparse
+    casting go with the box around it, and a thin wall can have many more voxels inside on the
+    finer grid than on the other one.
+    """
+    estimate = round(math.prod(grid.shape) * REFINEMENT_FACTOR**3)
+    size = f"the grid with half the voxel spacing would have about {estimate} voxels"
+    if estimate > MAX_CELLS:  # the panel of the program has this limit as well
+        raise ToolRefusedError(f"{size}, and more than {MAX_CELLS} are {_TOO_MANY_CELLS}")
+    if estimate > max_voxels:
+        raise ToolRefusedError(
+            f"{size}, and at most {max_voxels} are allowed from here; {_CHECK_IN_PROGRAM}"
+        )
+
+
+def _other_values_warnings(
+    record: AnalysisRecord,
+    stored: HotSpotAnalysis,
+    checked: HotSpotAnalysis,
+    modulus: RegionModulus,
+) -> tuple[LoggedWarning, ...]:
+    """Find a check that does not repeat the stored analysis, e.g. one of an older version."""
+
+    def is_same(first: float | None, second: float | None) -> bool:
+        if first is None or second is None:
+            return first is second
+        return math.isclose(first, second)
+
+    pairs = zip(stored.hot_spots, checked.hot_spots, strict=False)
+    if (
+        len(stored.hot_spots) == len(checked.hot_spots)
+        and all(is_same(a.inscribed_radius_m, b.inscribed_radius_m) for a, b in pairs)
+        and (record.modulus is None or is_same(record.modulus.modulus_m, modulus.modulus_m))
+    ):
+        return ()
+    return (
+        LoggedWarning(
+            code=OTHER_VALUES_CODE,
+            message=(
+                "the grid check does not get the values of the stored analysis at the same voxel "
+                "spacing, so its zones can have other numbers; run the analysis again"
+            ),
+        ),
+    )
+
+
+def _on_fine_grid(warning: RuleWarning) -> LoggedWarning:
+    """Return a warning about the finer grid, whose zones have numbers of their own."""
+    logged = logged_warning(warning)
+    message = (
+        f"on the grid with half the voxel spacing, with its own zone numbers: {logged.message}"
+    )
+    return logged.model_copy(update={"message": message})
+
+
+def _checked_zones(
+    check: HotSpotConvergence,
+    coarse_moduli: tuple[RegionModulus, ...],
+    fine_moduli: tuple[RegionModulus, ...],
+) -> tuple[CheckedZone, ...]:
+    zones = []
+    for match in check.comparison.matches:
+        coarse = coarse_moduli[match.coarse_zone - 1].modulus_m
+        fine = fine_moduli[match.fine_zone - 1].modulus_m
+        zones.append(
+            CheckedZone(
+                zone=match.coarse_zone,
+                coarse_modulus_m=coarse,
+                fine_modulus_m=fine,
+                modulus_change_m=_modulus_change_m(coarse, fine),
+                coarse_inscribed_radius_m=match.coarse_inscribed_radius_m,
+                fine_inscribed_radius_m=match.fine_inscribed_radius_m,
+                inscribed_radius_change_m=_length_change_m(match.radius_change_m, check),
+                hot_spot_shift_m=match.shift_m,
+                is_position_confirmed=match.position_converged,
+            )
+        )
+    return tuple(zones)
+
+
+def _checked_necks(check: HotSpotConvergence) -> tuple[CheckedNeck, ...]:
+    def is_certain(analysis: HotSpotAnalysis, zones: tuple[int, int]) -> bool:
+        return any(
+            {one.zone_a, one.zone_b} == set(zones) and one.connection_shown is True
+            for one in analysis.connections
+        )
+
+    return tuple(
+        CheckedNeck(
+            zone_a=neck.coarse_zones[0],
+            zone_b=neck.coarse_zones[1],
+            coarse_neck_radius_m=neck.coarse_radius_m,
+            fine_neck_radius_m=neck.fine_radius_m,
+            neck_radius_change_m=_length_change_m(neck.radius_change_m, check),
+            coarse_is_metal_certain=is_certain(check.coarse, neck.coarse_zones),
+            fine_is_metal_certain=is_certain(check.fine, neck.fine_zones),
+            is_widest_way_confirmed=neck.converged,
+        )
+        for neck in check.comparison.necks
+    )
+
+
+def _is_metal_certain(route: FeedingRoute) -> bool | None:
+    """Return whether every neck of a route is certain to be metal, ``None`` without a route."""
+    return all(neck.connection_shown is True for neck in route.necks) if route.fed else None
+
+
+def _inversion_warnings(comparison: FeedingRouteComparison) -> tuple[LoggedWarning, ...]:
+    """Return the warnings of the routes on which only the finer grid decides about an inversion.
+
+    A thicker zone behind a thinner one needs more than padding of the necks. The comparison of
+    the deficits does not look at that.
+    """
+
+    def state(route: FeedingRoute) -> tuple[bool, bool]:
+        return route.inversion is not None, route.undecided_inversion is not None
+
+    return tuple(
+        _on_fine_grid(warning)
+        for route in comparison.routes
+        if state(route.coarse) != state(route.fine)
+        for warning in route.fine.warnings
+    )
+
+
+def _checked_routes(
+    comparison: FeedingRouteComparison, check: HotSpotConvergence
+) -> tuple[CheckedRoute, ...] | None:
+    if comparison.not_compared is not None:
+        return None
+    return tuple(
+        CheckedRoute(
+            zone=route.coarse.zone,
+            coarse_is_connected_to_riser=route.coarse.fed,
+            fine_is_connected_to_riser=route.fine.fed,
+            coarse_is_metal_certain=_is_metal_certain(route.coarse),
+            fine_is_metal_certain=_is_metal_certain(route.fine),
+            is_same_route=route.same_route if route.coarse.fed and route.fine.fed else None,
+            coarse_max_deficit_m=route.coarse.max_deficit_m if route.coarse.fed else None,
+            fine_max_deficit_m=route.fine.max_deficit_m if route.fine.fed else None,
+            max_deficit_change_m=_length_change_m(route.deficit_change_m, check),
+            do_grids_agree=route.agrees if route.coarse.fed or route.fine.fed else None,
+        )
+        for route in comparison.routes
+    )
+
+
+def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridCheck]:
+    _model_reference(context)
+    limit = context.max_grid_check_voxels
+    if limit is None:
+        raise ToolRefusedError(f"no grid check is allowed from here; {_CHECK_IN_PROGRAM}")
+    number, record, result, _, stored_warnings = _hot_spots(
+        inputs, context, lambda grid: _check_size(grid, limit)
+    )
+    feeding: FeedingAnalysis | None = None
+    own_warnings: list[LoggedWarning] = []
+    if context.risers is not None and context.risers.zones:
+        try:
+            feeding = _routes(result, _risers_of(number, record, context))
+        except ToolRefusedError as exc:
+            text = f"the feeding routes were not checked: {exc}"
+            own_warnings.append(LoggedWarning(code=ROUTES_NOT_CHECKED_CODE, message=text))
+
+    mesh = context.imported.mesh
+    try:
+        check = hot_spot_convergence(
+            mesh, record.spacing_m, check_cancelled=context.raise_if_cancelled
+        )
+    except CellLimitError:
+        raise ToolRefusedError(
+            f"the voxels of the grid with half the voxel spacing are {_TOO_MANY_CELLS}"
+        ) from None
+    context.raise_if_cancelled()
+    volume_m3 = result.reference_volume_m3
+    coarse, fine = (
+        casting_modulus(one.grid, mesh, reference_volume_m3=volume_m3)
+        for one in (check.study.coarse, check.study.fine)
+    )
+    context.raise_if_cancelled()
+    coarse_moduli, fine_moduli = (
+        zone_moduli(one, mesh, reference_volume_m3=volume_m3) for one in (check.coarse, check.fine)
+    )
+    routes = None if feeding is None else compare_feeding_routes(feeding, check.comparison)
+
+    of_fine = [*check.study.fine.warnings, *check.fine.warnings]
+    own_warnings += _other_values_warnings(record, result.hot_spots, check.coarse, coarse)
+    new = [
+        *own_warnings,
+        *(
+            _on_fine_grid(one) if any(one is other for other in of_fine) else logged_warning(one)
+            for one in check.warnings
+        ),
+        *map(logged_warning, coarse.warnings),
+        *(logged_warning(one) for zone in coarse_moduli for one in zone.warnings),
+        *map(_on_fine_grid, fine.warnings),
+        *(_on_fine_grid(one) for zone in fine_moduli for one in zone.warnings),
+        *map(logged_warning, () if feeding is None else feeding.warnings),
+        *map(logged_warning, () if routes is None else routes.warnings),
+        *(() if routes is None else _inversion_warnings(routes)),
+        *stored_warnings,  # the stored ones last
+    ]
+    comparison = check.comparison
+    coarse_count, fine_count = len(check.coarse.hot_spots), len(check.fine.hot_spots)
+    return ToolResult(
+        output=GridCheck(
+            analysis_number=number,
+            coarse_spacing_m=check.study.coarse.grid.spacing_m,
+            fine_spacing_m=check.study.fine.grid.spacing_m,
+            coarse_inside_voxels=check.study.coarse.grid.inside_count,
+            fine_inside_voxels=check.study.fine.grid.inside_count,
+            hot_spot_method=HOT_SPOT_METHOD,
+            hot_spot_method_version=HOT_SPOT_METHOD_VERSION,
+            casting=CheckedModulus(
+                coarse_modulus_m=coarse.modulus_m,
+                fine_modulus_m=fine.modulus_m,
+                modulus_change_m=_modulus_change_m(coarse.modulus_m, fine.modulus_m),
+            ),
+            coarse_hot_spot_count=coarse_count,
+            fine_hot_spot_count=fine_count,
+            hot_spot_count_change=fine_count - coarse_count,
+            matched_zones=_checked_zones(check, coarse_moduli, fine_moduli),
+            coarse_only_hot_spots=tuple(
+                CoarseOnlyHotSpot(
+                    zone=spot.zone,
+                    position_m=spot.position_m,
+                    coarse_inscribed_radius_m=spot.inscribed_radius_m,
+                )
+                for spot in comparison.unmatched_coarse
+            ),
+            fine_only_hot_spots=tuple(
+                FineOnlyHotSpot(
+                    position_m=spot.position_m, fine_inscribed_radius_m=spot.inscribed_radius_m
+                )
+                for spot in comparison.unmatched_fine
+            ),
+            checked_necks=_checked_necks(check),
+            riser_zones=None if feeding is None else feeding.riser_zones,
+            checked_routes=None if routes is None else _checked_routes(routes, check),
+        ),
+        warnings=tuple(dict.fromkeys(new)),
+        origins={
+            **_argument_origins(inputs),
+            **({} if feeding is None else {"/riser_zones": "entered"}),
+        },
+    )
+
+
+GRID_CHECK: Final = Tool(
+    name="grid_check",
+    version="1",
+    description=(
+        "Repeats a stored analysis with half its voxel spacing and gives the moduli, the hot "
+        "spots, the necks and, when zones with a riser are selected, the feeding routes on both "
+        "grids, each with its change. It is slow, so call it only when the engineer asks how "
+        "accurate the values are, how much they depend on the grid, or for a finer grid. The "
+        "change shows how much a value depends on the grid, not its error against the real "
+        "casting, and no change is no proof. A large model is refused; the engineer then runs the "
+        f"check in the program. {_GEOMETRIC_METHOD}"
+    ),
+    input_model=AnalysisInput,
+    output_model=GridCheck,
+    function=_grid_check,
     side_effects=False,
 )
 
@@ -1188,7 +1652,14 @@ def read_only_registry(log: CallLog | None = None) -> ToolRegistry:
     With the ``log`` of the conversation, there is also the tool that compares results in it.
     """
     registry = ToolRegistry(
-        [MODEL_SUMMARY, MODULUS_AND_HOT_SPOTS, FEEDING_ZONES, FEEDING_ROUTES, GATING_CALCULATION]
+        [
+            MODEL_SUMMARY,
+            MODULUS_AND_HOT_SPOTS,
+            FEEDING_ZONES,
+            FEEDING_ROUTES,
+            GRID_CHECK,
+            GATING_CALCULATION,
+        ]
     )
     if log is not None:
         registry.register(comparison_tool(log))

@@ -1513,10 +1513,11 @@ def check_filter_choke(
 def check_series_runner_split(*, runner_type: RunnerType | str, ingate_count: int) -> Result[bool]:
     """Check for several ingates on a one-side series runner.
 
-    On a runner fed from one end the farthest ingate may be the fastest, so the even split
-    of :func:`ingate_velocities` may underestimate its velocity. The rule itself has low
-    confidence (one source not read, another that does not confirm the order), and the
-    warning says so.
+    On a runner fed from one end the flow may not split as :func:`ingate_velocities`
+    calculates it, by the ingate areas or by an entered flow split, and the velocity of an
+    ingate may be underestimated. The rule that the farthest ingate is the fastest has low
+    confidence (one source not read, another that does not confirm the order), so the
+    warning does not say that it is that one, and says that the confidence is low.
 
     Returns:
         ``True`` with a ``series_runner_split`` warning on :data:`RUNNER_TYPE_QUANTITY` for
@@ -1537,8 +1538,8 @@ def check_series_runner_split(*, runner_type: RunnerType | str, ingate_count: in
                 quantity=RUNNER_TYPE_QUANTITY,
                 value=float(count),
                 message=(
-                    f"{count} ingates on a runner fed from one side: the farthest ingate may "
-                    "be the fastest, and the even flow split may underestimate its velocity "
+                    f"{count} ingates on a runner fed from one side: the flow may not split "
+                    "as calculated, and the first or the farthest ingate may be faster than shown "
                     "(a rule of low confidence in the literature)"
                 ),
             )

@@ -1075,6 +1075,10 @@
         <translation>Obszary, które nie zakrzepły do końca symulacji: {count}. Nie wiadomo, gdzie zakrzepną jako ostatnie.</translation>
     </message>
     <message>
+        <source>Hot spots whose feeding zone touches a face where the casting is cut: {count}. The geometric analysis takes that face for a cooling surface, so the radius and the solidification modulus there can be too small and the place can be wrong. Compare the hot spots of the whole casting with its simulation.</source>
+        <translation>Gorące węzły, których strefa zasilania dochodzi do powierzchni przecięcia odlewu: {count}. Analiza geometryczna traktuje tę powierzchnię jako chłodzącą, więc promień i moduł krzepnięcia mogą być tam za małe, a położenie błędne. Porównaj gorące węzły całego odlewu z jego symulacją.</translation>
+    </message>
+    <message>
         <source>The comparison of the hot spots with the simulation depends on whether liquid cells that touch only at an edge or a corner count as connected.</source>
         <translation>Porównanie gorących węzłów z symulacją zależy od tego, czy ciekłe komórki stykające się tylko krawędzią lub narożem uznaje się za połączone.</translation>
     </message>
@@ -1216,6 +1220,10 @@
     <message>
         <source>{name} was not saved.</source>
         <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
     </message>
     <message>
         <source>Cannot save gating inputs</source>
@@ -1599,7 +1607,7 @@
     </message>
     <message>
         <source>The bottom of the casting is at {low} mm, its top at {high} mm.</source>
-        <translation>Dół odlewu jest na wysokości {low} mm, a góra na {high} mm.</translation>
+        <translation>Spód odlewu jest na wysokości {low} mm, a wierzch na {high} mm.</translation>
     </message>
     <message>
         <source>The mold top was {before} when the levels were entered, and is {now} now. The same numbers mean other heights in the casting. Correct the levels, or confirm that they are right.</source>
@@ -1654,7 +1662,7 @@
     </message>
     <message>
         <source>This model is not validated against measured pours. It is a quasi-steady hydraulic calculation, not a filling simulation.</source>
-        <translation>Ten model nie został zweryfikowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
+        <translation>Ten model nie został zwalidowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
     </message>
     <message>
         <source>Not stored in the project: saving the project does not save this result.</source>
