@@ -15,6 +15,8 @@ What is here today:
   leaves the range of the initial and outer temperatures.
 - `mrfoundry.solid.update_step`: one explicit time step, in NumPy. Another implementation can
   replace it (`update_step=`); the rest of the run stays the same.
+- `simulate_solidification(..., stop_requested=...)`: ends a run after a step at the request of the
+  caller and returns the result up to that time, with a warning.
 - `mrfoundry.solid.observers`: a look at every step of a run (`observers=`), for results that the
   output times are too coarse for.
 - `mrfoundry.solid.liquid_regions`: an observer that follows the connected regions of metal that
