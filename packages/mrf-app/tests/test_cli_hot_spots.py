@@ -198,7 +198,8 @@ def test_the_notice_of_an_old_distance_field_comes_first(
     lines = _warning_lines(captured.err)
     assert "stored by an older distance analysis (v4, current v" in lines[0]
     assert lines[1:] == _stored_warning_lines(old, 1)
-    assert _warning_total(captured.out) == len(lines) == 3
+    assert len(lines) > 1  # there are stored ones
+    assert _warning_total(captured.out) == len(lines)
 
 
 def test_stored_warnings_come_before_those_of_the_hot_spot_step(

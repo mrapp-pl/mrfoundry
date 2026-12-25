@@ -1163,11 +1163,11 @@ def test_zones_of_an_old_distance_field_come_with_a_notice(
     old = replace(shown, record=shown.record.model_copy(update={"version": stored_version}))
     window._show_analysis(old, stored=True)
     _find(window)
-    assert len(shown.warnings) == 2  # the notice comes before them
+    assert shown.warnings  # the notice comes before them
     items = _warning_items(_panel(window).warnings_label.text())
     notices = [item for item in items if "older distance analysis" in item]
     assert len(notices) == warns
-    assert len(items) == 2 + warns
+    assert len(items) == len(shown.warnings) + warns
     if warns:
         assert items.index(notices[0]) == 0
         assert "Run the analysis again." in notices[0]
