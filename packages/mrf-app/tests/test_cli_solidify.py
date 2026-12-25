@@ -732,8 +732,11 @@ def test_a_second_ctrl_c_ends_without_a_result(
 
 @posix_only
 def test_a_real_terminal_shows_the_question_the_progress_and_stops_on_ctrl_c(bench: Bench) -> None:
+    if sys.platform == "win32":  # skipped there; mypy must not look for os functions it lacks
+        return
     bench.write("stop_when_solid = false\n" + INPUTS.replace("= 1000.0\n", "= 100000.0\n", 1))
     ours, theirs = os.openpty()
+    process: subprocess.Popen[bytes] | None = None
     try:
         process = subprocess.Popen(
             [sys.executable, "-m", "mrfoundry.app.cli", *bench.argv("-o", bench.results)],
@@ -752,6 +755,9 @@ def test_a_real_terminal_shows_the_question_the_progress_and_stops_on_ctrl_c(ben
         out = process.stdout.read().decode()
         code = process.wait(PROCESS_TIMEOUT_S)
     finally:
+        if process is not None and process.poll() is None:
+            process.kill()  # a failed or interrupted test must not leave the run behind
+            process.wait()
         os.close(ours)
     assert code == -signal.SIGINT
     assert b"generating the voxel grid..." in shown
@@ -812,6 +818,8 @@ def test_a_ctrl_c_during_the_save_keeps_the_finished_result(
 def test_a_place_that_cannot_hold_the_file_is_refused_before_the_run(
     bench: Bench, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
+    if sys.platform == "win32":  # skipped there; mypy must not look for os functions it lacks
+        return
     fifo = bench.folder / "fifo"
     os.mkfifo(fifo)
     place = {"fifo": fifo}.get(kind, bench.folder / "link.h5")
@@ -1016,6 +1024,8 @@ def test_a_folder_that_stays_behind_does_not_hide_the_result(
 def test_a_folder_whose_path_is_too_long_for_the_save_is_refused_before_the_run(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    if sys.platform == "win32":  # skipped there; mypy must not look for os functions it lacks
+        return
     longest = os.pathconf(bench.folder, "PC_PATH_MAX") - 1  # its zero at the end counts
     folder = bench.folder
     while len(str(folder)) < longest - 20:  # room for r.h5, not for a file of the save
