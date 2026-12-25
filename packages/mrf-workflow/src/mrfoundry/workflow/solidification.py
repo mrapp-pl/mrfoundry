@@ -111,7 +111,7 @@ import math
 import os
 import statistics
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -184,6 +184,7 @@ __all__ = [
     "OUTPUT_BYTES_PER_CELL",
     "POUR_TEMPERATURE_PARAMETER",
     "PROFILE_MATERIALS_QUANTITY",
+    "RISER_COMPARISON_LIMITS",
     "RUN_BYTES_PER_CELL",
     "STAGE_MATERIAL_DOMAIN",
     "STAGE_RUN_ESTIMATE",
@@ -200,6 +201,7 @@ __all__ = [
     "MoldAssemblyBody",
     "PreparedSolidification",
     "RegionTimes",
+    "RiserComparison",
     "RunEstimate",
     "RunLimits",
     "RunProgress",
@@ -208,6 +210,7 @@ __all__ = [
     "SolidificationInputs",
     "SolidificationRun",
     "StopRequest",
+    "compare_risers_with_casting",
     "prepare_solidification",
     "run_solidification",
 ]
@@ -590,6 +593,77 @@ class BodyTimes:
     volume_m3: float
     last_solidification_time_s: float | None
     unfinished_volume_m3: float
+
+
+RISER_COMPARISON_LIMITS: Final = (
+    "This compares each riser with the last voxel of the whole casting, not with the part of the "
+    "casting it feeds. It does not check the riser necks, the feeding distance or centerline "
+    "porosity, so it does not show that a riser feeds the casting."
+)
+"""What a :class:`RiserComparison` leaves out. Show it with the numbers."""
+
+
+@dataclass(frozen=True)
+class RiserComparison:
+    """How long before or after the casting one riser became solid.
+
+    A plain difference of two times, not a verdict and without a threshold; see
+    :data:`RISER_COMPARISON_LIMITS`.
+
+    Attributes:
+        name: name of the riser.
+        solid_after_casting_s: last solidification time of the riser minus that of the casting:
+            positive when the riser is solid after the last cell of the casting, negative when it
+            is solid before it. ``None`` when one of the two times is not known, because the riser
+            or the casting was not solid at the end of the run or has no cell.
+    """
+
+    name: str
+    solid_after_casting_s: float | None
+
+    def describe(self) -> str:
+        """The comparison as one sentence, with the time rounded to three digits."""
+        after_s = self.solid_after_casting_s
+        if after_s is None:
+            return (
+                f"Riser {self.name!r}: cannot be compared, because it or the casting was not solid "
+                "at the end of the run or has no voxel."
+            )
+        if after_s == 0.0:
+            return f"Riser {self.name!r}: solid at the same time as the last voxel of the casting."
+        order = "after" if after_s > 0.0 else "before"
+        shown = f"{float(f'{abs(after_s):.3g}'):g}"
+        return f"Riser {self.name!r}: solid {shown} s {order} the last voxel of the casting."
+
+
+def compare_risers_with_casting(bodies: Iterable[BodyTimes]) -> tuple[RiserComparison, ...]:
+    """Compare the last solidification time of each riser with that of the whole casting.
+
+    Args:
+        bodies: the times of the metal bodies, such as :attr:`SolidificationRun.bodies`.
+
+    Returns:
+        One comparison per riser, in the order given. Show :data:`RISER_COMPARISON_LIMITS` with
+        them.
+    """
+    given = tuple(bodies)
+    casting_s = [
+        body.last_solidification_time_s
+        for body in given
+        if body.category is MaterialCategory.CASTING and body.volume_m3 > 0.0
+    ]
+    known_s = [time_s for time_s in casting_s if time_s is not None]
+    last_s = max(known_s) if known_s and len(known_s) == len(casting_s) else None
+    return tuple(
+        RiserComparison(
+            body.name,
+            None
+            if last_s is None or body.last_solidification_time_s is None
+            else body.last_solidification_time_s - last_s,
+        )
+        for body in given
+        if body.category is MaterialCategory.RISER
+    )
 
 
 @dataclass(frozen=True, eq=False)

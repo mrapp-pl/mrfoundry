@@ -89,6 +89,7 @@ from mrfoundry.workflow.project_merge import (
     merge_stored_analyses,
 )
 from mrfoundry.workflow.solidification import (
+    RISER_COMPARISON_LIMITS,
     STAGE_MATERIAL_DOMAIN,
     STAGE_RUN_ESTIMATE,
     STAGE_SOLIDIFICATION,
@@ -99,6 +100,7 @@ from mrfoundry.workflow.solidification import (
     MoldAssemblyBody,
     PreparedSolidification,
     RegionTimes,
+    RiserComparison,
     RunEstimate,
     RunLimits,
     RunProgress,
@@ -107,6 +109,7 @@ from mrfoundry.workflow.solidification import (
     SolidificationInputs,
     SolidificationRun,
     StopRequest,
+    compare_risers_with_casting,
     prepare_solidification,
     run_solidification,
 )
@@ -127,6 +130,7 @@ __all__ = [
     "MODEL_IDENTITY_FIELDS",
     "OPEN_INGATE_AREA_QUANTITY",
     "POURED_MASS_QUANTITY",
+    "RISER_COMPARISON_LIMITS",
     "RISER_VOLUME_QUANTITY",
     "STAGE_DISTANCE_FIELD",
     "STAGE_GRID_GENERATION",
@@ -171,6 +175,7 @@ __all__ = [
     "ProjectMismatchError",
     "ProjectSetting",
     "RegionTimes",
+    "RiserComparison",
     "RunEstimate",
     "RunLimits",
     "RunProgress",
@@ -197,6 +202,7 @@ __all__ = [
     "calculate_gating",
     "check_hot_spots",
     "check_same_model",
+    "compare_risers_with_casting",
     "create_project_from_import",
     "format_megabytes",
     "import_casting_model",

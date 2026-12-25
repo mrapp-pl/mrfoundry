@@ -75,20 +75,24 @@ from mrfoundry.solid import (
     simulate_solidification,
 )
 from mrfoundry.workflow import (
+    RISER_COMPARISON_LIMITS,
     STAGE_GRID_GENERATION,
     STAGE_MATERIAL_DOMAIN,
     STAGE_MODEL_IMPORT,
     STAGE_RUN_ESTIMATE,
     STAGE_SOLIDIFICATION,
     BodyRole,
+    BodyTimes,
     MissingInputsError,
     MoldAssemblyBody,
+    RiserComparison,
     RunLimits,
     RunProgress,
     RunRefusedError,
     SolidificationInputs,
     SolidificationRun,
     SourcedValue,
+    compare_risers_with_casting,
     create_project_from_import,
     import_casting_model,
     prepare_solidification,
@@ -471,6 +475,70 @@ def test_each_riser_has_its_own_time_in_any_order_of_the_bodies() -> None:
         assert 1.5 * times[0] < times[1] < times[2]
         found.append(times)
     assert found[0] == found[1]
+
+
+def test_a_run_tells_which_riser_is_solid_before_the_casting() -> None:
+    run = plate_run(riser("large", 0.005, 0.035), riser("small", 0.09, 0.02))
+    large, small = compare_risers_with_casting(run.bodies)
+    assert (large.name, small.name) == ("large", "small")
+    assert large.solid_after_casting_s is not None
+    assert small.solid_after_casting_s is not None
+    assert small.solid_after_casting_s < 0.0 < large.solid_after_casting_s
+
+
+def solid_at(category: MaterialCategory, name: str, time_s: float | None) -> BodyTimes:
+    return BodyTimes(name, category, 1e-3, time_s, 1e-4 if time_s is None else 0.0)
+
+
+def test_risers_are_compared_with_the_last_cell_of_the_whole_casting() -> None:
+    casting, riser_, gating = (
+        MaterialCategory.CASTING,
+        MaterialCategory.RISER,
+        MaterialCategory.GATING,
+    )
+    bodies = [
+        solid_at(riser_, "a", 130.0),
+        solid_at(casting, "casting", 80.0),
+        solid_at(casting, "boss", 100.0),
+        BodyTimes("hidden boss", casting, 0.0, None, 0.0),  # no cell, so no part of the casting
+        solid_at(gating, "gating", 900.0),
+        solid_at(riser_, "b", 90.0),
+        solid_at(riser_, "c", 100.0),
+        solid_at(riser_, "d", None),
+        BodyTimes("e", riser_, 0.0, None, 0.0),
+    ]
+    assert compare_risers_with_casting(bodies) == (
+        RiserComparison("a", 30.0),
+        RiserComparison("b", -10.0),
+        RiserComparison("c", 0.0),
+        RiserComparison("d", None),
+        RiserComparison("e", None),
+    )
+    # One part of the casting was not solid at the end: its last time is not known.
+    bodies[1] = solid_at(casting, "casting", None)
+    assert {c.solid_after_casting_s for c in compare_risers_with_casting(bodies)} == {None}
+    assert compare_risers_with_casting(bodies[:1]) == (RiserComparison("a", None),)
+    assert compare_risers_with_casting([]) == ()
+
+
+@pytest.mark.parametrize(
+    ("after_s", "text"),
+    [
+        (1234.5, "solid 1230 s after the last voxel of the casting"),
+        (-2.7361, "solid 2.74 s before the last voxel of the casting"),
+        (0.0, "solid at the same time as the last voxel"),
+        (None, "cannot be compared"),
+    ],
+)
+def test_the_comparison_reads_as_a_plain_number(after_s: float | None, text: str) -> None:
+    said = RiserComparison("small", after_s).describe()
+    assert said.startswith("Riser 'small': ")
+    assert text in said
+
+
+def test_the_limits_of_the_comparison_name_what_it_does_not_cover() -> None:
+    for left_out in ("whole casting", "necks", "feeding distance", "centerline porosity"):
+        assert left_out in RISER_COMPARISON_LIMITS
 
 
 def test_one_body_has_the_time_of_its_region() -> None:

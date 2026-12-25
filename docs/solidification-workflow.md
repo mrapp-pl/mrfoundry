@@ -153,6 +153,20 @@ for body in run.bodies:
 - The time is `None` when part of the body was not solid at the end of the run, or when it has no voxel (`volume_m3` is 0; the run warns about it).
 - Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own.
 
+`compare_risers_with_casting` tells how long before or after the last voxel of the casting each riser became solid:
+
+```python
+for riser in compare_risers_with_casting(run.bodies):
+    print(riser.describe())  # Riser 'small': solid 2.74 s before the last voxel of the casting.
+print(RISER_COMPARISON_LIMITS)
+```
+
+`solid_after_casting_s` is the plain difference in seconds, negative when the riser is solid first, and `None` when the riser or the casting was not solid at the end of the run or has no voxel. It is not a verdict:
+
+- It compares with the whole casting, not with the part that the riser feeds. A small riser on a thin part can be solid before a thick part that another riser feeds, and still do its work.
+- It does not cover the riser necks, the feeding distance or centerline porosity. A riser that is solid after the casting can still fail to feed it, for example because its neck froze early.
+- It is not in the results file, because it follows from the times of the bodies there.
+
 ## Limits of the model
 
 - Half a casting in a box with sand on all sides gives a time that is too short, because the cut face gives off heat to that sand: 28 % for a bar of 80 x 40 x 40 mm cut across its length, 40 to 50 % for a cube, little for a long bar. The program cannot tell that a model is a half, so it warns only when `outer.sides` has a `SymmetryPlane` for a side with sand. Give half a casting as described in "Half a casting".
