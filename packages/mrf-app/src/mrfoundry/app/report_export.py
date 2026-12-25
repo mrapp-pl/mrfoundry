@@ -260,6 +260,9 @@ def write_report_bytes(
     _reject_folder_target(target, output, link_target=link_target, error_prefix=error_prefix)
     try:
         existing = existing_regular_file(target)
+    except PermissionError as error:
+        # The process may not look into the folder, so it cannot create a file there either.
+        raise _folder_error(error, target.parent, output, link_target, error_prefix) from error
     except OSError as error:
         raise _write_error(error, output, error_prefix) from error
     handle, temporary = _create_report_temp_file(
@@ -313,11 +316,18 @@ def _create_report_temp_file(
     try:
         return create_temp_file(folder, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX)
     except OSError as error:
-        its = "the folder of its link target" if link_target else "its folder"
-        # ``create_temp_file`` sets no ``strerror`` when it finds no free name.
-        reason = error.strerror or str(error)
-        msg = f"{error_prefix}no file can be created in {its} {str(folder)!r}: {reason}"
-        raise type(error)(error.errno, msg, os.fspath(output)) from error
+        raise _folder_error(error, folder, output, link_target, error_prefix) from error
+
+
+def _folder_error(
+    error: OSError, folder: Path, output: Path, link_target: bool, error_prefix: str
+) -> OSError:
+    """``error`` with its class and ``errno``, naming ``output`` and the folder of its file."""
+    its = "the folder of its link target" if link_target else "its folder"
+    # ``create_temp_file`` sets no ``strerror`` when it finds no free name.
+    reason = error.strerror or str(error)
+    msg = f"{error_prefix}no file can be created in {its} {str(folder)!r}: {reason}"
+    return type(error)(error.errno, msg, os.fspath(output))
 
 
 def _resolve_write_target(output: Path) -> Path:
