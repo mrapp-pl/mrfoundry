@@ -65,7 +65,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, TextIO
+from typing import TYPE_CHECKING, Any, NamedTuple, TextIO
 
 if TYPE_CHECKING:
     from mrfoundry.geometry import SurfaceMesh
@@ -161,6 +161,7 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         _check_hot_spots(demo, log)
         _check_step(log)
         _check_native(log)
+        _trial_h5py(log)
         _check_refs_bib(log)
         _check_user_guide(log)
         _check_report(log)
@@ -429,6 +430,96 @@ def _check_native(log: _Log) -> None:
     if total != 5:
         raise RuntimeError(f"mrfoundry.native.add(2, 3) returned {total}")
     log(f"native module: {Path(str(compiled.__file__)).name}, C++ {native.cpp_standard}")
+
+
+def _trial_h5py(log: _Log) -> None:
+    """Trial build only (#2453): log what h5py and VTK's HDF5 do in this process; never raise.
+
+    Everything is imported by name, so PyInstaller does not see these imports: the log shows
+    what the bundle holds without them.
+    """
+    try:
+        loaded = sorted(name for name in sys.modules if name == "h5py" or "vtkIOHDF" in name)
+        log(f"trial: already imported: {loaded}")
+        h5py = importlib.import_module("h5py")
+        log(f"trial: h5py {h5py.__version__}, HDF5 {h5py.version.hdf5_version}, {h5py.__file__}")
+        with tempfile.TemporaryDirectory() as folder:
+            _trial_filters(h5py, Path(folder) / "filters.h5", log)
+            _trial_vtkhdf(h5py, Path(folder) / "image.vtkhdf", log)
+    except Exception as error:
+        log(f"trial: h5py FAILED: {type(error).__name__}: {error}")
+    names = ("hdf5", "zlib", "libz", "aec", "szip", "h5py", "iohdf")
+    for path in _trial_loaded_files():
+        base = Path(path).name.lower()
+        if any(name in base for name in names) or base == "z.dll":
+            log(f"trial: loaded {path}")
+    log("trial: end")
+
+
+def _trial_filters(h5py: Any, path: Path, log: _Log) -> None:
+    """Write and read back one dataset for each filter."""
+    numpy = importlib.import_module("numpy")
+    data = numpy.arange(4096, dtype="f8").reshape(16, 256)
+    for name in ("gzip", "lzf", "szip"):
+        try:
+            with h5py.File(path, "w") as file:
+                file.create_dataset("d", data=data, compression=name)
+            with h5py.File(path, "r") as file:
+                same = bool((file["d"][...] == data).all())
+            log(f"trial: filter {name}: same data read back: {same}")
+        except Exception as error:
+            log(f"trial: filter {name} FAILED: {type(error).__name__}: {error}")
+
+
+def _trial_vtkhdf(h5py: Any, path: Path, log: _Log) -> None:
+    """Write an image with h5py (HDF5 of the wheel) and read it with VTK's own HDF5."""
+    numpy = importlib.import_module("numpy")
+    values = numpy.arange(24, dtype="f8")
+    with h5py.File(path, "w") as file:
+        root = file.create_group("VTKHDF")
+        root.attrs["Version"] = (1, 0)
+        root.attrs["Type"] = numpy.bytes_("ImageData")
+        root.attrs["WholeExtent"] = (0, 3, 0, 2, 0, 1)
+        root.attrs["Origin"] = (0.0, 0.0, 0.0)
+        root.attrs["Spacing"] = (1.0, 1.0, 1.0)
+        root.attrs["Direction"] = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        root.create_dataset("PointData/v", data=values.reshape(2, 3, 4), compression="gzip")
+    reader = importlib.import_module("vtkmodules.vtkIOHDF").vtkHDFReader()
+    reader.SetFileName(str(path))
+    reader.Update()
+    array = reader.GetOutputDataObject(0).GetPointData().GetArray("v")
+    if array is None:
+        log("trial: VTK FAILED: no array read")
+        return
+    read = [array.GetValue(i) for i in range(array.GetNumberOfTuples())]
+    log(f"trial: VTK read the file of h5py: same data: {read == values.tolist()}")
+    with h5py.File(path, "r") as file:  # h5py again, after VTK used its own HDF5
+        same = bool((file["VTKHDF/PointData/v"][...].ravel() == values).all())
+    log(f"trial: h5py after VTK: same data: {same}")
+
+
+def _trial_loaded_files() -> list[str]:
+    """Paths of the native files loaded in this process."""
+    if sys.platform != "win32":
+        lines = Path("/proc/self/maps").read_text(encoding="utf-8").splitlines()
+        return sorted({line.split()[-1] for line in lines if ".so" in line})
+    ctypes = importlib.import_module("ctypes")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    handles = (ctypes.c_void_p * 4096)()
+    needed = ctypes.c_ulong()
+    enumerate_modules = kernel.K32EnumProcessModules
+    enumerate_modules.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
+    enumerate_modules(
+        kernel.GetCurrentProcess(), handles, ctypes.sizeof(handles), ctypes.byref(needed)
+    )
+    kernel.GetModuleFileNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_ulong]
+    found = []
+    for handle in handles[: needed.value // ctypes.sizeof(ctypes.c_void_p)]:
+        buffer = ctypes.create_unicode_buffer(32768)
+        kernel.GetModuleFileNameW(handle, buffer, len(buffer))
+        found.append(buffer.value)
+    return sorted(found)
 
 
 def _qt_platform_name() -> str:

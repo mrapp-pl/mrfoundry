@@ -20,6 +20,7 @@ dependencies = [
     "mrf-analysis",
     "mrf-rules",
     "mrf-cad",
+    "mrf-solid[results]",  # trial only (#2453)
     "mrf-workflow",
     "mrf-report",
 ]
