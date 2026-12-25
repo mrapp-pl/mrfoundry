@@ -1,12 +1,14 @@
-"""An analysis from before the import turned triangles is not shown as current (issue #2752).
+"""An analysis from before the import turned triangles is not shown as current (issue #2752), and
+its warnings do not ask for a repair in CAD that a new analysis makes needless (issue #2774).
 
 The stored project is made as an older version made it: the import leaves the turned triangle, so
 the overlap of the two invented boxes is empty in the grid.
 """
 
 import json
+import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,16 +24,20 @@ from mrfoundry.app.analysis_version_text import (
     UNTURNED_TRIANGLES_QUANTITY,
     old_distance_analysis_warnings,
     predates_triangle_repair,
+    without_unturned_triangles,
 )
 from mrfoundry.app.report_export import render_loaded_report_html
 from mrfoundry.app.workflow_status import StepReason, StepState, WorkflowStep, workflow_status
 from mrfoundry.geometry import model_readers
+from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
 from mrfoundry.geometry.triangle_orientation import OrientedSurface
 from mrfoundry.mesh import GENERATOR_VERSION
-from mrfoundry.project import AnalysisRecord, load_project
+from mrfoundry.project import AnalysisRecord, AnalysisWarning, load_project
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
 
 OLD_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
 SPACING = ["--spacing-mm", "4"]
@@ -39,18 +45,20 @@ CAUSE = "before the program turned triangles that face the wrong way at import; 
 NOTE = (
     f"stored {CAUSE}the modulus, the hot spots and the necks can be wrong; run the analysis again"
 )
+REPORT_NOTE = (
+    f"{NOTE} first, and repair the orientation in CAD only if the new analysis still asks for it"
+)
 CLI_NOTE = f"  analysis note: {NOTE} (mrf analyze)"
 HOT_SPOTS_NOTE = "warning: the analysis was stored before mrFOUNDRY turned triangles"
 STEP_6 = "workflow step 6 modulus_analysis: "
 
 
-def _boxes(target: Path, *, turned: bool) -> Path:
+def _boxes(target: Path, *, turned: int) -> Path:
     first = trimesh.creation.box((100.0, 60.0, 40.0)).subdivide()
     second = trimesh.creation.box((60.0, 60.0, 40.0)).subdivide()
     second.apply_translation((60.0, 0.0, 30.0))
     faces = np.array(first.faces)
-    if turned:
-        faces[0] = faces[0][::-1]
+    faces[:turned] = faces[:turned, ::-1]
     first = trimesh.Trimesh(first.vertices, faces, process=False)
     both = trimesh.util.concatenate([first, second])
     assert isinstance(both, trimesh.Trimesh)
@@ -69,8 +77,11 @@ def _with_grid_version(project: Path, version: Any) -> None:
             archive.writestr(name, content)
 
 
-def _stored(folder: Path, *, turned: bool) -> Path:
-    """The boxes, imported and analyzed without turning triangles, on a grid of version 16."""
+def _stored(folder: Path, *, turned: int) -> Path:
+    """The boxes, imported and analyzed without turning triangles, on a grid of version 16.
+
+    ``turned`` triangles of one box face the wrong way.
+    """
     stl, project = _boxes(folder / "two.stl", turned=turned), folder / "two.mrcast"
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(model_readers, "orient_triangles", OrientedSurface)
@@ -82,13 +93,19 @@ def _stored(folder: Path, *, turned: bool) -> Path:
 
 @pytest.fixture(scope="module")
 def old(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return _stored(tmp_path_factory.mktemp("turned"), turned=True)
+    return _stored(tmp_path_factory.mktemp("turned"), turned=1)
 
 
 @pytest.fixture(scope="module")
 def sound(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """As old, but no triangle was turned: the results are the same today."""
-    return _stored(tmp_path_factory.mktemp("sound"), turned=False)
+    return _stored(tmp_path_factory.mktemp("sound"), turned=0)
+
+
+@pytest.fixture(scope="module")
+def unrepaired(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """As old, but half of a box faces the wrong way, which the import does not turn today."""
+    return _stored(tmp_path_factory.mktemp("unrepaired"), turned=24)
 
 
 @pytest.fixture(scope="module")
@@ -203,7 +220,7 @@ def test_hot_spots_warn_first_about_the_old_analysis(
 def test_the_report_has_a_note_at_the_old_analysis_only(
     old: Path, sound: Path, repeated: Path
 ) -> None:
-    row = f"<th>Analysis note</th><td>{NOTE}</td>"
+    row = f"<th>Analysis note</th><td>{REPORT_NOTE}</td>"
     for project, count in ((old, 1), (sound, 0), (repeated, 1)):
         for fmt in ("html", "pdf"):
             report = render_loaded_report_html(load_project(project), "0" * 64, fmt)
@@ -287,3 +304,140 @@ def test_the_texts_are_translated(qapp: "QApplication", polish: None, old: Path)
     info, zones = _panel_texts(old)
     assert "Zapisano, zanim program zaczął odwracać przy imporcie trójkąty" in info
     assert "Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty" in zones
+
+
+# -- the advice of the stored warnings (issue #2774) -------------------------------------
+
+REPAIR_ADVICE = ("repair the orientation", "repair the model", "not consistently oriented")
+GAP = "eparate bodies of the model lie less than one voxel diagonal"
+TURNED = ImportWarning(ImportWarningCode.TRIANGLES_TURNED, "turned")
+
+
+def _asks_for_a_repair(text: str) -> bool:
+    return any(advice in text.lower() for advice in REPAIR_ADVICE)
+
+
+def test_hot_spots_leave_out_the_warnings_that_a_new_analysis_makes_needless(
+    old: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, err = _run("hot-spots", old, capsys)
+    warnings = err.splitlines()
+    assert warnings[0].startswith(HOT_SPOTS_NOTE)
+    assert not _asks_for_a_repair(err)
+    assert GAP in warnings[1]  # it can have another cause
+    assert "was turned to match" in err  # of reading the model now
+    assert f"warnings: {len(warnings)}" in out.splitlines()
+
+
+def test_hot_spots_keep_the_advice_when_the_import_cannot_turn_the_triangles(
+    unrepaired: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = _record(unrepaired)
+    assert predates_triangle_repair(record)
+    err = _run("hot-spots", unrepaired, capsys)[1]
+    assert err.startswith(HOT_SPOTS_NOTE)
+    for warning in record.warnings:
+        assert f"warning: {warning.message}" in err.splitlines()
+    assert _asks_for_a_repair(err)
+
+
+def test_only_warnings_about_the_orientation_are_left_out(old: Path, repeated: Path) -> None:
+    record = _record(old)
+    kept = without_unturned_triangles(record.warnings, record, [TURNED])
+    assert [w.quantity for w in kept] == ["body_gap_width"]
+
+    def warning(quantity: str, code: str = "out_of_range", value: float | None = None) -> Any:
+        return AnalysisWarning(code=code, message="m", quantity=quantity, value=value)
+
+    others = (
+        warning("import", "implausible_size"),
+        warning("modulus_reference_volume", value=-1.0),  # more overlap than volume
+        warning("modulus_volume_counted_undetermined_cells"),
+        warning("unresolved_surface_fraction", value=0.2),
+    )
+    assert without_unturned_triangles(others, record, [TURNED]) == others
+
+    unknown = warning("modulus_unattributed_surface_unknown_orientation", value=0.2)
+    assert without_unturned_triangles([unknown], record, [TURNED]) == ()
+    # The triangles are not turned now, or the analysis has no notice.
+    assert without_unturned_triangles([unknown], record, []) == (unknown,)
+    assert without_unturned_triangles([unknown], _record(repeated), [TURNED]) == (unknown,)
+    assert without_unturned_triangles([unknown], None, [TURNED]) == (unknown,)
+
+
+@pytest.fixture
+def open_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[Path], "MainWindow"]]:
+    """Opens a project, shows its first analysis and finds the hot spots in it."""
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    windows: list[MainWindow] = []
+
+    def finish(window: "MainWindow") -> None:
+        deadline = time.monotonic() + 120.0
+        while window.is_busy:
+            assert time.monotonic() < deadline, "the background job did not finish"
+            qapp.processEvents()
+            time.sleep(0.001)
+
+    def open_project(project: Path) -> "MainWindow":
+        settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+        window = create_main_window(qapp, settings, language="en", view_3d=False)
+        windows.append(window)
+        assert window.open_project(project)
+        finish(window)
+        assert window.show_stored_analysis(0)
+        assert window.find_hot_spots()
+        finish(window)
+        return window
+
+    yield open_project
+    for window in windows:
+        dispose_window(qapp, window)
+
+
+@pytest.mark.gui
+def test_the_window_leaves_out_the_same_warnings(
+    open_window: Callable[[Path], "MainWindow"], old: Path, unrepaired: Path
+) -> None:
+    window = open_window(old)
+    field, zones = window.field_panel.warnings_text(), window.feeding_zone_panel.warnings_text()
+    assert f"Stored {CAUSE}" in window.field_panel.info_text()
+    assert len(field.splitlines()) == 2
+    assert GAP in field
+    assert "• The analysis was stored before mrFOUNDRY turned triangles" in zones.splitlines()[1]
+    assert GAP in zones
+    assert not _asks_for_a_repair(field + zones)
+    # The lines about the volume still come from all stored warnings.
+    assert "Volume V: counted in whole voxels" in window.field_panel.info_text()
+
+    window = open_window(unrepaired)
+    field, zones = window.field_panel.warnings_text(), window.feeding_zone_panel.warnings_text()
+    assert len(field.splitlines()) == 1 + len(_record(unrepaired).warnings)
+    assert "Repair the orientation in CAD" in field
+    assert "Repair the orientation in CAD" in zones
+
+
+@pytest.mark.gui
+def test_the_field_panel_does_not_say_that_there_were_no_warnings(
+    qapp: "QApplication", old: Path
+) -> None:
+    from mrfoundry.app.field_analysis import ShownAnalysis
+    from mrfoundry.app.field_panel import FieldPanel
+    from mrfoundry.workflow import load_distance_field
+
+    loaded = load_project(old)
+    record = loaded.project.analyses[0]
+    warnings = [w for w in record.warnings if w.quantity != "body_gap_width"]
+    record = record.model_copy(update={"warnings": warnings})
+    shown = ShownAnalysis.from_record(record, load_distance_field(loaded, record))
+    panel = FieldPanel()
+    panel.set_result(shown, [TURNED])
+    assert panel.warnings_text() == ""
+    panel.set_result(shown)
+    assert len(panel.warnings_text().splitlines()) == 1 + len(warnings)

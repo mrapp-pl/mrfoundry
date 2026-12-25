@@ -250,7 +250,8 @@ def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -
     window._shown = shown
     window._shown_is_stored = stored
     newly_shown = window.field_panel.isHidden()
-    window.field_panel.set_result(shown)
+    imported = window._import_result
+    window.field_panel.set_result(shown, () if imported is None else imported.warnings)
     window.field_panel.show()
     if newly_shown:
         window._fit_field_panel_height()
