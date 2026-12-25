@@ -5,8 +5,9 @@ d4223fb1). "Native" is the explicit step of PR #2662, on the same machine and th
 stays the reference and the default in any case.
 
 **DRAFT, not ready for a decision.** The independent review was cut short. What it found so far is in
-[review-d3.md](review-d3.md); it refuted three statements of the first draft, corrected here. The review
-of session A5 is open.
+[review-d3.md](review-d3.md); it refuted three statements of the first draft, corrected here. The outside review of
+session A5 also stopped early (branch `study/implicit-step-outside-review`, 7d0c511a,
+`review-outside.md`); its results are used below.
 
 ## What it gives
 
@@ -64,7 +65,12 @@ time grows with the fifth power of the fineness).
   in single steps from made-up states with narrow freezing ranges. The repair is known, not made.
 - **Observers** work, but see only the ends of the steps. Isolated regions were the same as in the
   native runs; their starts differed by up to 0.6 s.
-- **Order of the last zones and Niyama:** the tail of Niyama moves by 1 to 4 %. At 1 mm at most 0.4 %
+- **Niyama is wrong for an alloy that freezes at one temperature, and nothing says so:** 16 to 20 % off
+  in the median, p99 109 to 149 % (outside review, 2.5 mm; halving the explicit step moves the median by
+  0.15 to 1.9 %). The cause is not known. With a range of 2 K: median 0.25 %, p99 5 to 6 %, single cells
+  up to 40 %.
+- **Not tested: cells that freeze within one or two steps.** The fewest steps in a cell were 9.
+- **Niyama with a wide range:** in the brackets its tail moves by 1 to 4 %. At 1 mm at most 0.4 %
   of the cells change side of a threshold (quantiles, not values from a source).
 - **Range of temperatures:** guaranteed for the first-order formula only. Sand was up to 0.3 K colder
   than its start.
@@ -96,12 +102,13 @@ too, because the time to freeze and the explicit step both grow with the square 
 not run). With a copper-like chill: always. Below that the explicit step is fast enough and closer to
 the reference. It stays the reference and the default.
 
-**Before that:** repair the `ValueError` and the stopping test, measure again on cases nobody has seen,
+**Before that:** repair the `ValueError` and the stopping test, find the cause of the Niyama error at 0 K, measure again on cases nobody has seen,
 and finish the independent review.
 
 For partner A to decide:
 
 1. Are two time schemes in one product acceptable, if every result says which one made it? This needs
    an ADR.
-2. Is a Niyama tail that moves by up to about 4 % acceptable, or should Niyama ask for the explicit step?
+2. Is a Niyama tail that moves by up to about 4 % acceptable for wide freezing ranges? For alloys that
+   freeze at one temperature Niyama has to ask for the explicit step until the cause is found.
 3. Does the option come now, or after the area of voxel walls (#2408), which changes results by more?

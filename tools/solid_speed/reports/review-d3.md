@@ -57,6 +57,5 @@ fifty times smaller); the implicit step is off by at most 2.1 % there.
 
 The wheel at 1 mm; warm castings beyond the five; a conductive mold with a perfect contact in the exact
 solution (the script ended with an error of its own); a freezing temperature without a range against an
-exact solution; real voxelizer grids; Windows. The outside review of session A5 (0 and 2 K, energy at
-the worst moment, thin wall beside a thick block, cells warmer than their neighbors, the warning of
-#2707) had not reported when this was written.
+exact solution; real voxelizer grids; Windows. The outside review of session A5 (branch
+`study/implicit-step-outside-review`, 7d0c511a) covers other points; it stopped early as well.

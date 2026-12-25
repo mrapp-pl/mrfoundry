@@ -15,7 +15,9 @@ the native step.
 
 ## Next steps, in this order
 
-1. Read what session A5 found.
+1. Find why Niyama is 16 to 20 % off (median) for an alloy that freezes at one temperature: finding of
+   session A5, `review-outside.md` on `study/implicit-step-outside-review` (7d0c511a). Also test cells
+   that freeze within one or two steps, which nobody has done.
 2. Repair the `ValueError` (an enthalpy slightly outside its table; how the solver reads states).
 3. Repair the stopping test for the black cells: the reader's script `t8_syn.py` shows 76 of 600 steps over
    the tolerance and should show none.
