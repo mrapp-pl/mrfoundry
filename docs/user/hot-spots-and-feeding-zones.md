@@ -246,10 +246,10 @@ more than half a voxel diagonal. A zone with more than 10 % of such volume warns
 of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is
 joined best. Equal parts of the casting can get different zones, so do not rely on the volume and
 the modulus of these zones. A finer voxel spacing may not change that."
-[`mrf hot-spots`](../cli.md#mrf-hot-spots) also names the other zones, eight at most. Their volume and modulus
-depend on the choice too, although only the zone that got the metal warns. For a riser, calculate
-the modulus of the thick part by hand. No warning is no proof that the zones are shared out evenly:
-equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) also names the other zones, eight at most. Their volume
+and modulus depend on the choice too, although only the zone that got the metal warns. For a riser,
+calculate the modulus of the thick part by hand. No warning is no proof that the zones are shared
+out evenly: equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
 
 **Many zones with the same warning.** When more than four zones have one of the last two warnings,
 the list shows it once for all of them, with the zones in front ("Zones 1, 2, 3, 4, 5, 6, 7, 8 and
