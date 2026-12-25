@@ -7,23 +7,31 @@ messages, a read past the time limit is stopped, and a crash of the process is r
 from __future__ import annotations
 
 import gc
+import os
 import re
+import signal
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeTorus
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.Standard import Standard_ConstructionError, Standard_Failure, Standard_OutOfMemory
+from OCP.StdFail import StdFail_NotDone
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import (
     STEP_READ_TIMEOUT_S,
     StepError,
     StepReadCrashError,
+    StepReader,
     StepReadTimeoutError,
     read_step,
     read_step_with_unit,
@@ -32,7 +40,8 @@ from mrfoundry.cad import (
     write_step,
 )
 from mrfoundry.cad.step_read import _read_step_in_process
-from mrfoundry.cad.step_read_process import _StepReader
+from mrfoundry.cad.step_read_process import _picklable, _shape_from_brep, _StepReader
+from mrfoundry.geometry.model_readers import ModelImportError
 
 # The context of the box's shape representation as write_step writes it, and the same
 # context without a length unit (see test_step_unit_contexts.py).
@@ -426,3 +435,164 @@ def test_a_stopped_read_prints_nothing(tmp_path: Path, capfd: pytest.CaptureFixt
     captured = capfd.readouterr()
     assert captured.out == ""
     assert captured.err == ""
+
+
+# A torus, one number of which is damaged: OCCT does not come to an end on it (#2652).
+_TORUS_VECTOR = "#68 = VECTOR('',#69,1.);"
+_ENDLESS_VECTOR = "#68 = VECTOR('',#69,1.E300);"
+
+# Starts a read of the file in ``sys.argv[1]`` and prints the process ids of itself and of the
+# reader once the read has run for a while without an answer.
+_ENDLESS_READ_SCRIPT = """
+import os, sys, time
+from mrfoundry.cad.step_read_process import _StepReader
+if __name__ == "__main__":
+    reader = _StepReader()
+    assert reader._connection.recv() == "ready"
+    reader._connection.send((sys.argv[1], None, None))
+    if reader._connection.poll(2.0):
+        sys.exit(f"the read came to an end: {reader._connection.recv()!r}")
+    print(os.getpid(), reader._process.pid, flush=True)
+    time.sleep(600.0)
+"""
+
+# How long the reader may go on after its parent was killed.
+_ORPHAN_END_WAIT_S = 10.0
+
+
+def _damaged_torus(tmp_path: Path) -> Path:
+    path = _written(tmp_path, BRepPrimAPI_MakeTorus(0.05, 0.01).Shape(), "torus.step")
+    text = path.read_text(encoding="latin-1")
+    assert text.count(_TORUS_VECTOR) == 1
+    text = text.replace(_TORUS_VECTOR, _ENDLESS_VECTOR)
+    path.write_text(text, encoding="latin-1", newline="")
+    return path
+
+
+@contextmanager
+def _watched_process(pid: int) -> Iterator[int]:
+    """What :func:`multiprocessing.connection.wait` takes to wait for the end of process ``pid``,
+    which need not be a child. The process is killed at the end of the block.
+
+    A process id alone does not tell the end: an orphan can stay as a zombie in a container.
+    """
+    if sys.platform == "win32":
+        import _winapi
+
+        handle = _winapi.OpenProcess(_winapi.PROCESS_ALL_ACCESS, False, pid)
+        try:
+            yield handle
+        finally:
+            with suppress(OSError):  # it has ended
+                _winapi.TerminateProcess(handle, 1)
+            _winapi.CloseHandle(handle)
+    else:
+        descriptor = os.pidfd_open(pid)
+        try:
+            yield descriptor
+        finally:
+            with suppress(ProcessLookupError):
+                signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+            os.close(descriptor)
+
+
+@pytest.mark.skipif(sys.platform not in ("linux", "win32"), reason="needs a pidfd or a handle")
+def test_the_reader_ends_when_its_parent_is_killed_during_a_read(tmp_path: Path) -> None:
+    path = _damaged_torus(tmp_path)
+    script = tmp_path / "endless.py"
+    script.write_text(_ENDLESS_READ_SCRIPT, encoding="utf-8")
+    with subprocess.Popen(
+        [sys.executable, str(script), str(path)], stdout=subprocess.PIPE, text=True
+    ) as parent:
+        try:
+            assert parent.stdout is not None
+            # Not ``parent.pid``: in a virtual environment on Windows that is only a launcher.
+            parent_pid, reader_pid = map(int, parent.stdout.readline().split())
+            with _watched_process(reader_pid) as reader:
+                assert not wait([reader], 0.0)
+                os.kill(parent_pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                parent.wait()
+                assert wait([reader], _ORPHAN_END_WAIT_S), "the reader outlived its parent"
+        finally:
+            parent.kill()
+
+
+def test_a_reader_outlives_the_thread_that_started_it(tmp_path: Path) -> None:
+    # The app reads in worker threads and keeps the reader for the next one; only the end of the
+    # whole program may end it.
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    readers: list[_StepReader] = []
+
+    def start() -> None:
+        reader = _StepReader()
+        readers.append(reader)
+        assert reader._connection.poll(_READER_START_WAIT_S)
+
+    thread = threading.Thread(target=start)
+    thread.start()
+    thread.join()
+    (reader,) = readers
+    try:
+        assert not wait([reader._process.sentinel], 1.0)
+        assert isinstance(reader.read(path, None, STEP_READ_TIMEOUT_S), tuple)
+    finally:
+        reader.close()
+
+
+def test_a_shape_that_cannot_be_restored_is_an_import_error_that_names_the_file(
+    tmp_path: Path,
+) -> None:
+    # The reader process builds a shape of this file and writes it, but OCCT cannot read it
+    # back in the program (#2653).
+    path = _damaged_torus(tmp_path)
+    text = path.read_text(encoding="latin-1")
+    assert text.count("LENGTH_MEASURE(1.E-04)") == 1
+    text = text.replace("LENGTH_MEASURE(1.E-04)", "LENGTH_MEASURE(1.E20)")
+    path.write_text(text, encoding="latin-1", newline="")
+    with pytest.raises(ModelImportError, match=r"could not be restored \(Standard_") as caught:
+        StepReader().read(path, None)
+    assert isinstance(caught.value.__cause__, StepError)
+    assert str(caught.value).endswith(f": {path}")
+    assert "\n" not in str(caught.value)
+
+
+# The classes have no common base class of OCCT and come from several modules of OCP.
+@pytest.mark.parametrize(
+    "error_type",
+    [Standard_Failure, Standard_ConstructionError, Standard_OutOfMemory, StdFail_NotDone],
+)
+def test_an_occt_error_of_the_reader_process_becomes_a_step_error(
+    error_type: type[Exception],
+) -> None:
+    error = _picklable(error_type("first line\nsecond line\n"), "part.step")
+    assert type(error) is StepError
+    assert str(error) == (
+        f"OCCT cannot read the file ({error_type.__name__}: first line second line): part.step"
+    )
+
+
+def test_an_occt_error_without_a_text_is_named_by_its_type() -> None:
+    error = _picklable(StdFail_NotDone(""), "part.step")
+    assert str(error) == "OCCT cannot read the file (StdFail_NotDone): part.step"
+
+
+@pytest.mark.parametrize("error", [MemoryError("full"), ValueError("bad"), StepError("broken")])
+def test_other_errors_of_the_reader_process_stay_as_they_are(error: Exception) -> None:
+    assert _picklable(error, "part.step") is error
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [(Standard_ConstructionError("zero norm"), StepError), (MemoryError(), MemoryError)],
+    ids=["occt", "memory"],
+)
+def test_only_an_occt_error_while_restoring_becomes_a_step_error(
+    monkeypatch: pytest.MonkeyPatch, raised: Exception, expected: type[Exception]
+) -> None:
+    def fail(shape: object, stream: object) -> None:
+        raise raised
+
+    monkeypatch.setattr(step_read_process, "BinTools", SimpleNamespace(Read_s=fail))
+    with pytest.raises(expected) as caught:
+        _shape_from_brep(b"", Path("part.step"))
+    assert type(caught.value) is expected
