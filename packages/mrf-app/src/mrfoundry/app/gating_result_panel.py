@@ -102,7 +102,7 @@ _QUANTITY_MIN_WIDTH_PX = 160
 _CELL_MARGIN_PX = 4
 """Space around the text of a heading that spans the table."""
 _VALUE_COLUMNS = 3
-_INGATE_COLUMNS = 7
+_INGATE_COLUMNS = 8
 _TEXT_DIGITS = 6
 """Significant digits of a number in a warning, as in the messages of the calculation."""
 _EXACT_DIGITS = 17
@@ -489,8 +489,9 @@ class GatingResultPanel(QDockWidget):
         if self._rows is None:
             return ""
         return self.tr(
-            "Ingates (the level is relative to the reference gate level, the flow and the "
-            "velocity are means over the pour):"
+            "Ingates (the distance is how far the entered point was moved to the casting surface, "
+            "the level is relative to the reference gate level, the flow and the velocity are "
+            "means over the pour):"
         )
 
     # -- tables ------------------------------------------------------------------------
@@ -533,6 +534,7 @@ class GatingResultPanel(QDockWidget):
         table.setHorizontalHeaderLabels(
             [
                 self.tr("Ingate"),
+                self.tr("Distance\n(mm)"),
                 self.tr("Level\n(mm)"),
                 self.tr("Area\n(cm²)"),
                 self.tr("Flow\n(cm³/s)"),
@@ -547,6 +549,7 @@ class GatingResultPanel(QDockWidget):
         table.setRowCount(len(ingates))
         for line, ingate in enumerate(ingates):
             cells = (
+                ingate.snap_distance,
                 ingate.level_above_gate,
                 ingate.area,
                 ingate.flow,

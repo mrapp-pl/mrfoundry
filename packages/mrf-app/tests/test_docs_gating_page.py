@@ -44,7 +44,7 @@ _POLL_INTERVAL_S = 0.001
 _SETTLE_PASSES = 10
 _INPUT_HEADER = ["Section", "Field", "Value", "Source key"]
 _RESULT_COLUMNS = ["Ratio 1 : 2 : 2", "Ratio 1 : 2 : 3", "Unit"]
-_INGATE_COLUMNS = {"Area": 2, "Flow": 3, "Velocity": 4, "Velocity check": 6}
+_INGATE_COLUMNS = {"Area": 3, "Flow": 4, "Velocity": 5, "Velocity check": 7}
 """The column of the ingate table for each row of the page."""
 
 
