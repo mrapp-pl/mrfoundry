@@ -283,11 +283,19 @@ class CellDistance:
             center = centers_m[start : start + _CUT_VOXELS]
             points = center[:, None] + _CELL_CORNERS * self._half_m
             _, nearest = self._tree.nearest(points.reshape(-1, 3), threads=self._threads)
+            # Each triangle of a voxel once: often two or three are nearest to all its corners.
+            nearest = np.sort(nearest.reshape(-1, corners), axis=1)
+            first_use = np.ones(nearest.shape, dtype=bool)
+            first_use[:, 1:] = nearest[:, 1:] != nearest[:, :-1]
+            triangles = np.repeat(self._triangles_m[nearest[first_use]], corners, axis=0)
+            to = points[np.nonzero(first_use)[0]].reshape(-1, 3)
             # Every corner to every triangle, axes: voxel, triangle, corner.
-            triangles = np.repeat(self._triangles_m[nearest], corners, axis=0)
-            to = np.repeat(points, corners, axis=0).reshape(-1, 3)
-            way = np.linalg.norm(closest_point(triangles, to) - to, axis=1)
-            way = way.reshape(len(center), corners, corners)
+            way = np.full((len(center), corners, corners), np.inf)
+            way[first_use] = np.linalg.norm(closest_point(triangles, to) - to, axis=1).reshape(
+                -1, corners
+            )
+            single = first_use.sum(axis=1) == 1
+            way[single, 1] = way[single, 0]
             pairs = 0.5 * (way[:, first] + way[:, second])
             highest[start : start + _CUT_VOXELS] = pairs.max(axis=2).min(axis=1)
         return highest
