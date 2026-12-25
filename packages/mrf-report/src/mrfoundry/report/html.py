@@ -25,6 +25,7 @@ import os
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Context, Decimal
 from importlib import metadata
 from pathlib import Path, PurePosixPath
@@ -47,6 +48,7 @@ from mrfoundry.project import (
     CastingModelRef,
     LoadedProject,
     ModulusRecord,
+    ProvenanceStep,
     load_project_bytes,
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
@@ -273,7 +275,10 @@ def _summary_section(loaded: LoadedProject) -> str:
         ("Warnings in all analyses", _exact(total)),
     ]
     # Only when there is something to count, so a clean project reads as before.
-    if import_codes := _import_warning_codes(loaded):
+    if newer := _newer_import_warnings(loaded):
+        count = _exact(len(newer.kept_codes) + len(newer.warnings))
+        rows.append(("Import warnings", f"{count} (read again by analysis {newer.number})"))
+    elif import_codes := _import_warning_codes(loaded):
         rows.append(("Import warnings", _exact(len(import_codes))))
     if mismatches := sum(_model_hash_mismatch(r, loaded) is not None for r in project.analyses):
         rows.append(("Analyses with a different model hash", _exact(mismatches)))
@@ -302,9 +307,8 @@ def _import_section(loaded: LoadedProject) -> str:
     ]
     rows.extend((_cad_label(name), _cad_file(loaded, name)) for name in loaded.cad_files)
     out = ["<h2>Model import</h2>", _table(rows)]
-    if import_codes := _import_warning_codes(loaded):
-        items = [_import_warning_item(code, loaded) for code in import_codes]
-        out.append(_notice_block("Import warnings", items))
+    if import_block := _import_warnings_block(loaded):
+        out.append(import_block)
     steps = loaded.provenance.steps
     if steps:
         out.append(
@@ -512,18 +516,26 @@ def _warning_digits(warning: AnalysisWarning) -> int:
     return _ROUND_TRIP_DIGITS
 
 
-def _notice_block(title: str, items: list[str]) -> str:
-    """A framed block like the analysis warnings (same frame, for browser and PDF)."""
+def _notice_block(title: str, items: list[str], *, note: str = "") -> str:
+    """A framed block like the analysis warnings (same frame, for browser and PDF).
+
+    ``note`` is HTML that follows the list.
+    """
     return (
         f'<table class="warnings" style="{_WARNINGS_FRAME}">'
         f'<tr><td style="{_WARNINGS_CELL}">'
-        f"<h3>{_e(title)} ({len(items)})</h3><ul>{''.join(items)}</ul></td></tr></table>"
+        f"<h3>{_e(title)} ({len(items)})</h3><ul>{''.join(items)}</ul>{note}</td></tr></table>"
     )
+
+
+def _import_step(loaded: LoadedProject) -> ProvenanceStep | None:
+    """The last stored import step."""
+    return next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
 
 
 def _import_parameter(loaded: LoadedProject, name: str) -> str | int | float | bool | None:
     """A parameter of the stored import step, ``None`` without it."""
-    step = next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
+    step = _import_step(loaded)
     return None if step is None else step.parameters.get(name)
 
 
@@ -531,6 +543,80 @@ def _import_warning_codes(loaded: LoadedProject) -> list[str]:
     """Warning codes the stored import step recorded (empty: none, or no import step)."""
     raw = _import_parameter(loaded, "warnings")
     return [c for c in raw.split(",") if c] if isinstance(raw, str) else []
+
+
+@dataclass(frozen=True)
+class _NewerImportWarnings:
+    """The import warnings of an analysis that differ from those of the older import step."""
+
+    number: int  # of the analysis in the report
+    record: AnalysisRecord
+    kept_codes: list[str]  # of the import step, see _IMPORT_STEP_ONLY_CODES
+    warnings: list[AnalysisWarning]
+
+
+def _newer_import_warnings(loaded: LoadedProject) -> _NewerImportWarnings | None:
+    """The import warnings of the newest analysis, when they replace those of the import step.
+
+    An analysis reads the stored model again and stores the warnings of that read; the import
+    step keeps those of the version that imported the model. ``None`` when the codes are the same,
+    and when no analysis of the stored model (same SHA-256) is newer than the import step.
+    """
+    step = _import_step(loaded)
+    reference = loaded.project.casting_model
+    if step is None or reference is None:
+        return None
+    newer = [
+        (record.created_at, number, record)
+        for number, record in enumerate(loaded.project.analyses, start=1)
+        if record.created_at > step.timestamp
+    ]
+    # The model is hashed only when there is an analysis to compare it with.
+    digest = _member_sha256(loaded, reference.path) if newer else None
+    same_model = [entry for entry in newer if entry[2].input_model.sha256 == digest]
+    if not same_model:
+        return None
+    _, number, record = max(same_model, key=lambda entry: entry[:2])
+    warnings = [w for w in record.warnings if w.quantity == _IMPORT_QUANTITY]
+    codes = [w.code for w in warnings]
+    stored = _import_warning_codes(loaded)
+    kept = [c for c in stored if c in _IMPORT_STEP_ONLY_CODES and c not in codes]
+    if sorted(kept + codes) == sorted(stored):
+        return None
+    return _NewerImportWarnings(number, record, kept, warnings)
+
+
+def _import_warnings_block(loaded: LoadedProject) -> str:
+    """The box "Import warnings", or an empty text when there is nothing to show."""
+    codes = _import_warning_codes(loaded)
+    newer = _newer_import_warnings(loaded)
+    if newer is None:
+        items = [_import_warning_item(code, loaded) for code in codes]
+        return _notice_block("Import warnings", items) if items else ""
+    source = (
+        f"Analysis {newer.number} ({_e(newer.record.created_at.isoformat())}) is newer than the "
+        "import and read the stored model again."
+    )
+    recorded = f"The import step recorded: {_e(', '.join(codes) or 'no warning')}."
+    items = [_import_warning_item(code, loaded) for code in newer.kept_codes]
+    items.extend(
+        f"<li><strong>{_e(w.code)}</strong>: {_e(_warning_message(w))}</li>" for w in newer.warnings
+    )
+    if not items:
+        return (
+            f"<p><strong>Import warnings</strong>: none. {source} It found no import warning. "
+            f"{recorded}</p>"
+        )
+    if not newer.warnings:
+        source += " It found no import warning; the warning above is about the import itself."
+    elif newer.kept_codes:
+        source += (
+            f" The warnings above are from that analysis; {_e(', '.join(newer.kept_codes))} is "
+            "about the import itself."
+        )
+    else:
+        source += " The warnings above are from that analysis."
+    return _notice_block("Import warnings", items, note=f'<p class="note">{source} {recorded}</p>')
 
 
 def _import_warning_item(code: str, loaded: LoadedProject) -> str:
@@ -572,6 +658,9 @@ _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
+# Import warning codes about the request at the import, not about the model. An analysis reads the
+# model in the unit the project stores, so it never gives them, and they stay true.
+_IMPORT_STEP_ONLY_CODES: Final = frozenset({"unit_ignored"})
 # One English sentence per mrfoundry.geometry.surface_mesh.ImportWarningCode value, the
 # English source texts of mrfoundry.app.model_panel.ModelPanel.message_for_code (the report
 # depends on neither package); a test in mrf-app keeps the two equal. A stored code that is
@@ -700,7 +789,7 @@ def _assumptions_section(loaded: LoadedProject) -> str:
 def _unit_origin_row(loaded: LoadedProject) -> _Row:
     """Where the model's length unit comes from, read from the stored import step."""
     what = "Where the unit comes from"
-    step = next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
+    step = _import_step(loaded)
     if step is None:
         return ("Model", what, _NOT_RECORDED, f"provenance step '{_IMPORT_STEP}' (absent)")
     reader = step.parameters.get("reader")

@@ -52,7 +52,7 @@ A table, row by row:
 | Alloy | The alloy of the project, or `not set` when the project has none. |
 | Stored analyses | The number of stored analyses. |
 | Warnings in all analyses | The **total number of warnings in all analyses**. A non-zero total is the quick signal to read the warning boxes below. |
-| Import warnings | The number of warning codes the stored `import` step recorded. Shown only when there is at least one; the codes are in the "Import warnings" block of "Model import" (when the project has a casting model). |
+| Import warnings | The number of warning codes the stored `import` step recorded. Shown only when there is at least one; the codes are in the "Import warnings" block of "Model import" (when the project has a casting model). When a newer analysis found other import warnings, the number is that of the block and the row names the analysis, for example `1 (read again by analysis 2)`; it can then be 0. |
 | Analyses with a different model hash | The number of analyses whose input model has the same path as the stored model but a different SHA-256. Shown only when there is at least one; each such analysis has a "Model hash differs" block. |
 
 A project without import warnings and without a different model hash has neither of the last
@@ -90,8 +90,20 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   `unit_unknown`. A known code, for example `not_watertight`, is followed by the English text of
   the message the app shows for it after an import; a code the report does not know is shown
   alone, as stored. The box is absent when the import step recorded no warning, and when the
-  project has no stored import step. The "Assumptions" section explains what `unit_unknown` and
-  `unit_ignored` mean for the length unit.
+  project has no stored import step.
+
+  An analysis reads the stored model again and stores the import warnings of that read, while the
+  import step keeps those of the version that imported the model. When the newest analysis of the
+  stored model (same SHA-256) is newer than the import step and its import warnings have other
+  codes, the box shows the warnings of that analysis. Under them it names the analysis, its time
+  and the codes the import step recorded. When that analysis has no import warning, the text
+  "Import warnings: none" with the same information replaces the box. `unit_ignored` always comes
+  from the import step: it is about the unit chosen at the import, which an analysis does not know.
+  The project file is not changed, so the import step under "Workflow steps" still shows the codes
+  as stored.
+
+  The "Assumptions" section explains what `unit_unknown` and `unit_ignored` mean for the length
+  unit.
 - **Workflow steps**: one row per recorded step (`import`, `analysis`, ...) with its time and its
   scalar parameters (for the import step: the source file name and its SHA-256, the reader, the
   requested and source unit, ...) and, when there are any, the archive paths the step produced.
