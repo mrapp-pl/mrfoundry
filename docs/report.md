@@ -133,7 +133,7 @@ and when the project has no casting model. The "Project" table counts these anal
 
 | Row | Meaning |
 | --- | --- |
-| Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v5`. |
+| Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v6`. |
 | Run at (UTC) | When it ran. |
 | Input model, Input model SHA-256 | The model file the analysis used and its hash. It should equal the hash in "Model import"; if not, the analysis belongs to another model. |
 | Input length unit | The unit of the input and its scale to meters. |
