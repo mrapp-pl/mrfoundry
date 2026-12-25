@@ -73,6 +73,7 @@ from typing import TYPE_CHECKING, Final, TextIO
 from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
 from mrfoundry.app.cli_project_edit import _mold_top_text
+from mrfoundry.app.model_unit import unit_was_assumed
 from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT
@@ -331,6 +332,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     # Every text is made before the first one is printed, so an error leaves no partial output.
     mold_top_text = _mold_top_text(mold_top)
     import_warnings = [warning.message for warning in imported.warnings]
+    unit_assumed = unit_was_assumed(loaded)
     lines = gating_lines(
         rows,
         inputs=inputs,
@@ -349,6 +351,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         model_sha256=imported.sha256,
         model_length_unit=imported.source_unit,
         model_scale_to_m=imported.scale_to_m,
+        model_unit_assumed=unit_assumed,
         mold_top=mold_top_text,
         gate_level_source=_GATE_LEVEL_SOURCES[gate_level_source],
         build_commit=versions[BUILD_COMMIT_KEY],
@@ -364,6 +367,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             model_sha256=imported.sha256,
             model_length_unit=imported.source_unit,
             model_scale_to_m=imported.scale_to_m,
+            model_unit_assumed=unit_assumed,
             build_commit=versions[BUILD_COMMIT_KEY],
             app_version=versions[APP_VERSION_KEY],
             inputs=inputs,
@@ -682,6 +686,7 @@ def gating_json(
     model_sha256: str,
     model_length_unit: str,
     model_scale_to_m: float,
+    model_unit_assumed: bool,
     build_commit: str,
     app_version: str,
     inputs: GatingInputs,
@@ -698,8 +703,9 @@ def gating_json(
     ``valid_range`` of a warning, ``null`` is an open end. ``snap_distance`` is the distance the
     point of an ingate was moved to the casting surface. ``inputs`` has the inputs that are
     not in ``values`` (:func:`_json_inputs`). ``casting_model`` is the file the calculation was made
-    with: its path in the project, the SHA-256 of its content, the length unit it was read in and
-    the length of one such unit. ``program`` is the program that calculated.
+    with: its path in the project, the SHA-256 of its content, the length unit it was read in,
+    whether the import assumed that unit, and the length of one such unit. ``program`` is the
+    program that calculated.
     """
     document = {
         "project_name": project_name,
@@ -707,6 +713,7 @@ def gating_json(
             "path": model_path,
             "sha256": model_sha256,
             "length_unit": model_length_unit,
+            "length_unit_assumed": model_unit_assumed,
             "scale_to_meters": {"value": model_scale_to_m, "unit": "m"},
         },
         "program": {"build_commit": build_commit, "app_version": app_version},

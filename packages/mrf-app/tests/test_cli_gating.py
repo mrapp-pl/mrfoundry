@@ -999,6 +999,7 @@ def test_two_versions_of_a_model_with_one_name_give_files_that_name_their_model(
             "path": "input/ring.stl",
             "sha256": digest,
             "length_unit": "mm",
+            "length_unit_assumed": False,
             "scale_to_meters": {"value": 0.001, "unit": "m"},
         }
         assert document["program"] == {
@@ -1042,7 +1043,12 @@ def test_one_stl_file_imported_in_two_units_gives_files_that_name_the_unit(
             found += re.findall("<th[^>]*>Input length unit</th><td>(.*?)</td>", content)
     same = {"path": "input/block.stl", "sha256": _sha256(model)}
     assert models == [
-        same | {"length_unit": unit, "scale_to_meters": {"value": scale, "unit": "m"}}
+        same
+        | {
+            "length_unit": unit,
+            "length_unit_assumed": False,
+            "scale_to_meters": {"value": scale, "unit": "m"},
+        }
         for unit, scale in (("mm", 0.001), ("cm", 0.01))
     ]
     assert printed == [
@@ -1050,6 +1056,32 @@ def test_one_stl_file_imported_in_two_units_gives_files_that_name_the_unit(
         "cm (scale to meters 0.01 m per original unit)",
     ]
     assert [re.sub("<.*?>", "", row) for row in rows] == printed
+
+
+def test_a_unit_that_the_import_assumed_is_marked_in_every_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], pages: list[str]
+) -> None:
+    """The case of issue #2753: an STL file has no unit, and ``mrf import`` ran without --unit."""
+    model, inputs = tmp_path / "block.stl", tmp_path / "inputs.toml"
+    trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [120.0, 80.0, 40.0]]).export(model)
+    inputs.write_text(_changed((POINT, "point_m = [0.0, 0.04, 0.0]\n")), encoding="utf-8")
+    project, output, page = (tmp_path / f"block.{end}" for end in ("mrcast", "json", "html"))
+    argv: list[str | Path] = ["gating", project, "--inputs", inputs, "--json", output]
+    argv += ["--html", page, "--pdf", tmp_path / "block.pdf"]
+    models: list[dict[str, object]] = []
+    texts: list[str] = []
+    for unit in ([], ["--unit", "mm"]):
+        assert _main(capsys, "import", model, "-o", project, *unit, "--force")[0] == cli.EXIT_OK
+        _set_mold(capsys, project, "--top", "+z")
+        code, _, err = _main(capsys, *argv, "--force")
+        assert code == cli.EXIT_OK, err
+        models.append(json.loads(output.read_text("utf-8"))["casting_model"])
+        texts += [page.read_text("utf-8"), pages[-1]]
+    assert [found.pop("length_unit_assumed") for found in models] == [True, False]
+    assert models[0] == models[1]
+    assert models[0]["length_unit"] == "mm"
+    assert [text.count("<td>mm, assumed (scale to meters ") for text in texts] == [1, 1, 0, 0]
+    assert [text.count("<td>mm (scale to meters ") for text in texts] == [0, 0, 1, 1]
 
 
 def test_the_json_file_has_the_inputs_in_si_with_their_source_keys(
@@ -1380,6 +1412,7 @@ def test_the_pdf_file_is_made_from_the_print_variant_of_the_page(
         model_sha256=_sha256(project.with_name("block.stl")),
         model_length_unit="mm",
         model_scale_to_m=0.001,
+        model_unit_assumed=False,
         mold_top="+z",
         gate_level_source="the input file",
         build_commit=build_versions()[BUILD_COMMIT_KEY],

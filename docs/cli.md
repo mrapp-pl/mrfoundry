@@ -100,8 +100,8 @@ ends in `.mrcast`, in any letter case, is used as given. The `created` line prin
 file actually written, and `--force` and the check for an existing file apply to that name.
 
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters, and a
-`note:` on stderr says so. The project records that this unit was assumed: `mrf info` and the
-[report](report.md#assumptions) then say `mm, assumed`. A STEP file declares its own unit, and
+`note:` on stderr says so. The project records that this unit was assumed: `mrf info`, the
+[report](report.md#assumptions) and the page of `mrf gating` then say `mm, assumed`. A STEP file declares its own unit, and
 `--unit` is then ignored with a `warning:` if it differs. A STEP file that declares no length unit
 is read in the `--unit` given, and a `warning:` on stderr reads `<file> declares no length unit; the
 requested unit '<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
@@ -1321,10 +1321,14 @@ warning: the volume profile covers the casting alone: the risers fill together w
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. `project_name`, `casting_model`
-  (the `path` of the model file in the project, its `sha256`, the `length_unit` it was read in and
-  `scale_to_meters`, the length of one such unit) and `program` (`build_commit` and
-  `app_version`) say what the result belongs to: two versions of a model with the same file name
+  (the `path` of the model file in the project, its `sha256`, the `length_unit` it was read in,
+  `scale_to_meters`, the length of one such unit, and `length_unit_assumed`) and `program`
+  (`build_commit` and `app_version`) say what the result belongs to: two versions of a model with the same file name
   have different hashes, and one STL file imported with two `--unit` values has two length units.
+  `length_unit_assumed` is `true` when `mrf import` read an STL file without `--unit`, so that the
+  unit is a guess, and otherwise `false`, also for a project from an older program that did not
+  record it. It is `false` for a STEP file that declares no length unit too: a warning in
+  `import_warnings` says that.
   There is no date, so the same project, inputs and program give the same
   file. An existing file is replaced only with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
   case, also with a dot or a space at the end), or a link to such a file, is refused, also with
@@ -1332,7 +1336,8 @@ warning: the volume profile covers the casting alone: the risers fill together w
   nothing is printed but the `error:` line (exit code 1).
 - `--html` also writes the calculation to one self-contained HTML page with the styles of the
   project report; nothing in it is loaded from the network. It shows the same result and warnings
-  as the terminal, with the project name, the model file with its SHA-256 and length unit, the inputs with their
+  as the terminal, with the project name, the model file with its SHA-256 and length unit
+  (`mm, assumed` when `length_unit_assumed` is `true`), the inputs with their
   sources and validity ranges, the limits of the model, and the build commit and the app version of
   the program that wrote the page. The page says that the model is not validated against measured
   pours and that the calculation is not stored in the project. A result without a pour time gives a page too.
