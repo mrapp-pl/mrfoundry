@@ -37,9 +37,14 @@ of the 26 voxels around it, or where none of them is in the mask, the nearest on
   label itself (label 0, a part of the casting that belongs to no region), the volume is
   *unattributed*. Otherwise a region would get metal from the skin of its neighbor.
 
-Every voxel gives its whole fraction to exactly one label, 0 included. So the volumes of all
-regions and the unattributed volume add up to the volume of the casting, up to the rounding of
-the sum.
+* **Separate bodies keep their own metal** (:mod:`mrfoundry.mesh.body_parts`, issue #2598). The
+  nearest voxel is one of the same body, and a voxel that holds metal of two bodies is split
+  between them by the fraction of each. Without this, two equal 60 mm cubes with a gap of 0.5 mm
+  had zone volumes 7 % too large and too small.
+
+Every voxel gives the whole fraction of a body to exactly one label, 0 included. So the
+volumes of all regions and the unattributed volume add up to the volume of the casting, up to the
+rounding of the sum.
 
 When the fractions cannot be used
 ---------------------------------
@@ -118,6 +123,7 @@ All quantities are SI. Nothing here is a physical constant.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -129,6 +135,7 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.geometry.shells import find_shells, overlapping_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import MAX_COORDINATE_BAND_VOXELS, GridLayout
+from mrfoundry.mesh.body_parts import BodyPart, body_parts
 from mrfoundry.mesh.surface_attribution import checked_labels, checked_triangles, joined_surface
 from mrfoundry.mesh.volume_fractions import CutCellFractions, FractionTile, cut_cell_fraction_tiles
 from mrfoundry.mesh.voxel_grid import VoxelGrid, checked_total_volume_m3
@@ -254,6 +261,56 @@ def attribute_volumes(
     fractions do not depend on the labels and are computed once.
     """
     arrays = [checked_labels(grid, labels) for labels in label_arrays]
+    parts = _body_parts(grid, arrays, surface)
+    if not parts:
+        return _attribute(grid, arrays, surface)
+    by_part = [
+        _attribute(part.grid, [part.labels(labels) for labels in arrays], part.surface)
+        for part in parts
+    ]
+    # One calculation never mixes the two methods.
+    reasons = [volumes[0].fallback for volumes in by_part if volumes[0].fallback is not None]
+    if reasons:
+        return tuple(count_volume(grid, labels, reasons[0]) for labels in arrays)
+    return tuple(_together(volumes) for volumes in zip(*by_part, strict=True))
+
+
+def _body_parts(
+    grid: VoxelGrid,
+    arrays: Sequence[NDArray[np.integer[Any]]],
+    surface: SurfaceMesh | ArrayLike,
+) -> tuple[BodyPart, ...]:
+    """The separate bodies of the casting; none when it is taken as a whole."""
+    given = surface if isinstance(surface, SurfaceMesh) else checked_triangles(surface)
+    joined = joined_surface(given)
+    if not arrays or joined is None or _reaches_out_of(grid, joined[0]):
+        return ()
+    return body_parts(grid, arrays, joined[0])
+
+
+def _together(volumes: Sequence[VolumeAttribution]) -> VolumeAttribution:
+    """The volumes of the bodies of one casting, all taken from the fractions, added up."""
+    by_label: dict[int, float] = {}
+    for volume in volumes:
+        for label, cells in volume.cells_by_label.items():
+            by_label[label] = by_label.get(label, 0.0) + cells
+    return VolumeAttribution(
+        method=VolumeMethod.CUT_CELL_FRACTIONS,
+        fallback=None,
+        cells_by_label=dict(sorted(by_label.items())),
+        unattributed_cells=math.fsum(volume.unattributed_cells for volume in volumes),
+        total_cells=math.fsum(volume.total_cells for volume in volumes),
+        overlap_cells=math.fsum(volume.overlap_cells or 0.0 for volume in volumes),
+        cell_volume_m3=volumes[0].cell_volume_m3,
+    )
+
+
+def _attribute(
+    grid: VoxelGrid,
+    arrays: Sequence[NDArray[np.integer[Any]]],
+    surface: SurfaceMesh | ArrayLike,
+) -> tuple[VolumeAttribution, ...]:
+    """:func:`attribute_volumes` of labels already validated, without telling bodies apart."""
     sums = [_Cells.of_labels(labels) for labels in arrays]
     tiles = _fraction_tiles(grid, surface)
     if isinstance(tiles, VolumeFallback):
