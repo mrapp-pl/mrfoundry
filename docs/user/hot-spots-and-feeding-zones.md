@@ -122,6 +122,10 @@ than one voxel diagonal apart points to it. A separate body so thin that no voxe
 has no zone of its own. When the model has two or more zones, its metal and its surface are in none
 of them.
 
+Bodies that overlap and share a curved surface, each with its own triangles, cool through it once.
+Before modulus method version 10 the program lost or doubled a part of that surface: a ball of 30 mm
+radius drawn twice, one copy turned by 90°, had a modulus of about 24 mm instead of 10 mm.
+
 The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
 between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
 surface has no voxel near it and is missing from the cooling area, so the modulus is too large. The

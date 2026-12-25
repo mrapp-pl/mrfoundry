@@ -628,7 +628,7 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See
   [How the volume is taken](hot-spots-and-feeding-zones.md#how-the-volume-is-taken).
 - "The bodies of the surface mesh cannot be told apart. ..." Join the bodies of the model into one
-  in the CAD program, or repair the orientation of the triangles.
+  in the CAD program, or close the surface and repair the orientation of the triangles.
 - "The surface of the casting is large for this voxel spacing: ..." The area of a small feeding zone
   and its modulus are less certain. A finer spacing does not help; a coarser one
   removes the warning, but the borders are then as coarse as its voxels.
