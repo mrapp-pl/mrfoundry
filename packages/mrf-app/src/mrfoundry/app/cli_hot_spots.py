@@ -51,8 +51,8 @@ neck_radius_uncertainty_m`), or that this is not known.
 
 With a field of an older version of the distance analysis, a ``convergence note:`` line after the
 results of the check says that it calculates new fields, and a ``padding note:`` line after the
-routes that the padding of the necks can be too small. Both are repeated on stderr after the warnings
-(:mod:`mrfoundry.app.analysis_version_text`).
+routes that the padding of the necks can be too small. Both are repeated on stderr after the
+warnings (:mod:`mrfoundry.app.analysis_version_text`).
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
 The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
