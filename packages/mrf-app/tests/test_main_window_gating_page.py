@@ -239,6 +239,27 @@ def test_the_warnings_of_reading_the_model_are_in_the_page(shown: _Session) -> N
     assert "<li>A fictitious warning &lt;of the import&gt;.</li>" in output.read_text("utf-8")
 
 
+def test_the_page_names_the_length_unit_chosen_at_the_import(session: _Session) -> None:
+    """The box of the other tests, from a file in centimeters."""
+    model = session.folder / "box.stl"
+    box = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [20.0, 10.0, 10.0]])
+    box.export(model, file_type="stl")
+    assert session.window.create_project(model, "cm", session.project)
+    session.finish_job()
+    assert session.window.set_mold_top("+z")
+    session.save_project()
+    session.load()
+    session.calculate()
+    output = session.folder / "window.html"
+    assert session.window.export_gating_page(output)
+    page = output.read_text("utf-8")
+    scale = '<span data-si="0.01 m" title="0.01 m">0.01 m</span>'
+    row = f"<th>Input length unit</th><td>cm (scale to meters {scale} per original unit)</td>"
+    assert page.count(row) == 1
+    expected = session.cli_page().read_text("utf-8")
+    assert page == expected.replace(_FROM_FILE, _FROM_PANEL)
+
+
 def test_the_hash_is_that_of_the_model_the_result_was_calculated_with(shown: _Session) -> None:
     """Not of the file on the disk, which somebody can replace while the result is shown."""
     model = shown.folder / "box.stl"
@@ -291,6 +312,8 @@ def test_the_pdf_is_made_from_the_print_variant(
         project_name="box",
         model_path="input/box.stl",
         model_sha256=hashlib.sha256((shown.folder / "box.stl").read_bytes()).hexdigest(),
+        model_length_unit="mm",
+        model_scale_to_m=0.001,
         mold_top="+z",
         gate_level_source="the panel Gating inputs",
         build_commit=build_versions()[BUILD_COMMIT_KEY],
