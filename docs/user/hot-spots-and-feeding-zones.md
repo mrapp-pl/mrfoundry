@@ -324,8 +324,8 @@ comparison warnings are:
 - **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a
   neck changes by N mm, more than the two voxel sizes allow; it depends on the grid. Use the finer
   voxel spacing." In front of it stands, for example, "Neck between zones 1 and 2 at h (zones 1 and 2
-  at h/2)". When the widest way between the two zones leads through other zones, it starts with
-  "Narrowest neck on the widest way between zones" instead.
+  at h/2)". When the widest way between the two zones leads through other zones, it is "Narrowest neck
+  on the widest way between zones 1 and 2 at h (zones 1 and 2 at h/2)" instead.
 
 With one of the first three warnings the app says "Result: the hot spots depend on the grid."; when
 only a neck differs, it says "Result: the necks depend on the grid." All of them mean the same thing:
