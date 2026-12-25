@@ -110,14 +110,17 @@ def test_the_report_export_question_keeps_the_name(window: "MainWindow", shown: 
 
 
 def test_the_save_dialog_boxes_keep_the_name(
-    window: "MainWindow", shown: list[str], tmp_path: Path
+    window: "MainWindow", shown: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    file = tmp_path / _NAME
-    file.write_bytes(b"")
-    folder = tmp_path / f"folder {_NAME}"
-    folder.mkdir()
+    from mrfoundry.app import main_window
+
+    # Windows cannot create a file with such a name, so only the checks are replaced.
+    file = Path(_NAME)
+    folder = Path(f"folder {_NAME}")
+    monkeypatch.setattr(main_window, "path_exists", lambda path: path in (file, folder))
+    monkeypatch.setattr(main_window, "path_is_dir", lambda path: path == folder)
     for final in (file, folder):
-        assert not window._confirm_added_suffix_overwrite(tmp_path / "chosen", final)
+        assert not window._confirm_added_suffix_overwrite(Path("chosen"), final)
     assert shown == [
         f"{file.name} already exists. Do you want to replace it?",
         f"A folder named {folder.name} already exists. Choose another name.",
