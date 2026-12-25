@@ -13,7 +13,7 @@ uv run ruff check, uv run ruff format --check, uv run mypy, uv run pytest -m "no
 
 ## Checklist
 
-- [ ] Numeric path touched (`mrf-rules`, `mrf-analysis`, `data/`, `tests/golden/`): needs a human partner's approval before merge
+- [ ] Numeric path touched (`mrf-rules`, `mrf-analysis`, `data/`, `tests/golden/`): needs the review that `.github/CODEOWNERS` describes before merge
 - [ ] Results carry units and a validity range; out of range gives a warning
 - [ ] Tool contract changed: both partners agreed
 - [ ] Architectural decision: new ADR in `mrfoundry-internal`
