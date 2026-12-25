@@ -170,7 +170,8 @@ modulus. They matter for the zones too. For example, a gap narrower than a voxel
 closed can join two sections into one zone, and the hot spot step cannot see that. Those of the
 grid and of the modulus are explained in [troubleshooting.md](troubleshooting.md#analysis-warnings).
 After them come the warnings of the hot spot step, described below. The same text is listed once.
-[`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too.
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too. When the
+distance field was stored by an older analysis version, a warning about that comes before all others.
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
@@ -412,7 +413,8 @@ opens at the bottom of the window. It shows:
   spots, in mm):", as a table with "Zone A", "Zone B" and "Neck radius (mm)", or "Necks: no two
   zones touch.";
 - the warnings, as "Warnings:" and a list, or "No warnings.": those of the analysis first, then
-  those of the hot spot step (see [Warnings](#warnings)).
+  those of the hot spot step (see [Warnings](#warnings)). A warning that the distance field is of an
+  older analysis version comes before them.
 
 Numbers have four significant digits, with two exceptions. The coordinates of the hot spot are
 rounded to at most half the voxel spacing of their axis, like the layer position in the Distance

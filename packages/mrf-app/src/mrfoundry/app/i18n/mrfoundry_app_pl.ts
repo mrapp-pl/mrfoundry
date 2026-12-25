@@ -707,8 +707,8 @@
         <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
-        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the necks, the feeding routes and the padding advice taken from it can be wrong. Run the analysis again.</source>
-        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, przewężenia, drogi zasilania i zalecane pogrubienie mogą być błędne. Uruchom analizę ponownie.</translation>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones, the necks, the feeding routes and the padding advice taken from it can be wrong. Run the analysis again.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>

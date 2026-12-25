@@ -821,7 +821,9 @@ or counted in whole voxels, as the `modulus volume:` line of `mrf analyze` does.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
-the necks and the routes found in it can be wrong, and `mrf analyze` should be run again. Then come the
+the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
+should be run again. The convergence check calculates its own fields at h and h/2 with the current
+version, so its numbers can differ from those of the stored field above them. Then come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
 on the grid or an unlikely length unit), then those of reading the model again, then those of the
 hot spots and of the two checks. A warning with the same text is printed once. Too few voxels across

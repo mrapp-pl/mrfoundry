@@ -27,7 +27,7 @@ from mrfoundry.project import (
     load_project,
     save_project,
 )
-from mrfoundry.report import render_html
+from mrfoundry.report import render_html, render_project_file
 
 REPORT_DOC = Path(__file__).resolve().parents[3] / "docs" / "report.md"
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
@@ -118,6 +118,13 @@ def _sample_report(tmp_path: Path, *, modulus_m: float = 0.007, for_print: bool 
         current_modulus_version="2",
         current_analysis_version="99",
     )
+
+
+def test_the_analysis_note_needs_the_current_version(tmp_path: Path) -> None:
+    _sample_report(tmp_path)
+    path = tmp_path / "sample.mrcast"
+    assert "Analysis note" in render_project_file(path, current_analysis_version="99")
+    assert "Analysis note" not in render_project_file(path)  # nothing is left of the last call
 
 
 def _titles(report: str) -> set[str]:

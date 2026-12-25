@@ -47,8 +47,9 @@ def old_distance_analysis_warnings(record: AnalysisRecord | None) -> tuple[Analy
             code="old_distance_analysis",
             message=(
                 f"the distance field was stored by an older distance analysis (v{stored}, current "
-                f"v{ANALYSIS_VERSION}): the hot spot radii, the necks, the feeding routes and the "
-                "padding advice taken from it can be wrong; run the analysis again (mrf analyze)"
+                f"v{ANALYSIS_VERSION}): the hot spot radii, the shape factors, the feeding zones, "
+                "the necks, the feeding routes and the padding advice taken from it can be wrong; "
+                "run the analysis again (mrf analyze)"
             ),
             quantity=OLD_DISTANCE_ANALYSIS_QUANTITY,
             value=float(int(stored)),

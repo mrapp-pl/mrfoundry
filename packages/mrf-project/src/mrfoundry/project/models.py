@@ -441,9 +441,11 @@ def _is_older_version(version: str, current_version: str) -> bool:
     Versions are whole numbers written as text (``"1"``, ``"2"``). A version that is not a
     whole number cannot be compared and is never reported as older.
     """
+    if not (version.isascii() and version.isdigit()):
+        return False
     try:
         return int(version) < int(current_version)
-    except ValueError:
+    except ValueError:  # more digits than Python converts
         return False
 
 

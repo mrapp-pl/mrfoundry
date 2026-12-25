@@ -1,6 +1,6 @@
 """A stored distance field of an older analysis version is flagged where it is used (#2579).
 
-The repo file ``v2_with_analysis.mrcast`` holds a field of version 1 of the analysis; its hot
+The repo file ``v2_with_analysis.mrcast`` holds a field of version 4 of the analysis; its hot
 spot radius of 13.33 mm is measured to voxel centers and not to the surface of the casting.
 """
 
@@ -52,7 +52,13 @@ def test_only_an_older_version_is_reported() -> None:
     (warning,) = old_distance_analysis_warnings(_record(OLD))
     assert warning.quantity == OLD_DISTANCE_ANALYSIS_QUANTITY
     assert (warning.value, warning.valid_min) == (float(OLD), float(ANALYSIS_VERSION))
-    for fine in (_record(ANALYSIS_VERSION), _record(NEWER), _record("x"), None):
+    for fine in (
+        _record(ANALYSIS_VERSION),
+        _record(NEWER),
+        _record("x"),
+        _record("-" + "9" * 400),
+        None,
+    ):
         assert outdated_analysis_version(fine) is None
         assert old_distance_analysis_warnings(fine) == ()
 

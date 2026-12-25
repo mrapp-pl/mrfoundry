@@ -471,8 +471,8 @@ def _old_distance_analysis_warnings(record: AnalysisRecord) -> tuple[LoggedWarni
             code=OLD_DISTANCE_ANALYSIS_CODE,
             message=(
                 "the distance field was stored by an older version of the distance analysis: the "
-                "hot spot radii, the necks, the feeding routes and the padding taken from it can "
-                "be wrong; run the analysis again"
+                "hot spot radii, the shape factors, the feeding zones, the necks, the feeding "
+                "routes and the padding taken from it can be wrong; run the analysis again"
             ),
         ),
     )

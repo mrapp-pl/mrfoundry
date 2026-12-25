@@ -665,8 +665,9 @@ class FieldPanel(QDockWidget):
         ):
             return self.tr(
                 "The distance field was stored by an older distance analysis (v{stored}, current "
-                "v{current}): the radii of the hot spots, the necks, the feeding routes and the "
-                "padding advice taken from it can be wrong. Run the analysis again."
+                "v{current}): the radii of the hot spots, the shape factors, the feeding zones, "
+                "the necks, the feeding routes and the padding advice taken from it can be wrong. "
+                "Run the analysis again."
             ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
             minimum = warning.valid_min

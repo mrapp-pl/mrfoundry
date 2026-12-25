@@ -1156,18 +1156,20 @@ def test_zones_of_an_old_distance_field_come_with_a_notice(
     window: MainWindow, tmp_path: Path, stored_version: str, warns: bool
 ) -> None:
     """Issue #2579: the zones of a stored field of an older version looked like any other."""
-    _project_of(window, tmp_path, _DUMBBELL_BOXES, _SPACING_MM)
+    _project_of(window, tmp_path, _TWO_CUBES, 4.5)
     shown = window.shown_analysis
     assert shown is not None
     assert shown.record is not None
     old = replace(shown, record=shown.record.model_copy(update={"version": stored_version}))
     window._show_analysis(old, stored=True)
     _find(window)
+    assert len(shown.warnings) == 2  # the notice comes before them
     items = _warning_items(_panel(window).warnings_label.text())
     notices = [item for item in items if "older distance analysis" in item]
     assert len(notices) == warns
+    assert len(items) == 2 + warns
     if warns:
-        assert items[0] == notices[0]
+        assert items.index(notices[0]) == 0
         assert "Run the analysis again." in notices[0]
 
 

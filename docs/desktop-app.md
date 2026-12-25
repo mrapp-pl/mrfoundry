@@ -589,7 +589,8 @@ the zone number at each hot spot; choosing a table row makes its sphere opaque a
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
 warnings), the necks between touching zones and the warnings: those of the shown analysis, as in
-the Distance field panel, then those of the step, the same text once.
+the Distance field panel, then those of the step, the same text once. A warning that the distance
+field is of an older analysis version comes before them.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
 

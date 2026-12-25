@@ -331,4 +331,5 @@ def test_analysis_is_older_than_a_newer_version() -> None:
     assert _record(version="9").is_older_than("10")  # numbers, not text
     assert not _record(version="5").is_older_than("5")
     assert not _record(version="6").is_older_than("5")
-    assert not _record(version="draft").is_older_than("5")
+    for no_number in ("draft", "-1", "4.0", " 4", "4\n", "-" + "9" * 400, "0" * 5000 + "4"):
+        assert not _record(version=no_number).is_older_than("5")

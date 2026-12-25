@@ -134,7 +134,7 @@ and when the project has no casting model. The "Project" table counts these anal
 | Row | Meaning |
 | --- | --- |
 | Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v5`. |
-| Analysis note | Shown only when the analysis ran with an older version of the distance analysis than the current one: "computed with an older distance analysis (v4, current v5); run the analysis again". The distance field and the hot spots found in it can then be wrong. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
+| Analysis note | Shown only when the analysis ran with an older version of the distance analysis than the current one: "computed with an older distance analysis (v4, current v5); run the analysis again". The largest distance below, and the hot spots that the program finds in the stored distance field, can then be wrong. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Run at (UTC) | When it ran. |
 | Input model, Input model SHA-256 | The model file the analysis used and its hash. It should equal the hash in "Model import"; if not, the analysis belongs to another model. |
 | Input length unit | The unit of the input and its scale to meters. |
