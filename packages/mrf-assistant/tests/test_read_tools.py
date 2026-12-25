@@ -35,6 +35,7 @@ from mrfoundry.assistant.provider import (
 )
 from mrfoundry.assistant.read_tools import (
     INCONSISTENT_MODULUS_CODE,
+    OLD_DISTANCE_ANALYSIS_CODE,
     OLD_MODULUS_METHOD_CODE,
     OLDER_ANALYSIS_CODE,
     OTHER_VALUES_CODE,
@@ -448,6 +449,19 @@ def test_modulus_of_an_older_method_has_a_warning(dumbbell: ToolContext) -> None
     ]
     assert OLD_MODULUS_METHOD_CODE not in codes[0]
     assert codes[1][-1] == OLD_MODULUS_METHOD_CODE
+
+
+@pytest.mark.parametrize("tool", ["modulus_and_hot_spots", "feeding_zones"])
+def test_field_of_an_older_analysis_has_a_warning(dumbbell: ToolContext, tool: str) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    old = analysis.model_copy(update={"version": "4"})
+    codes = [
+        [w.code for w in _run(context, tool).warnings]
+        for context in (dumbbell, _with_analyses(dumbbell, old))
+    ]
+    assert OLD_DISTANCE_ANALYSIS_CODE not in codes[0]
+    assert codes[1].count(OLD_DISTANCE_ANALYSIS_CODE) == 1
+    assert OLD_DISTANCE_ANALYSIS_CODE in PROGRAM_WARNING_CODES
 
 
 @pytest.mark.parametrize(

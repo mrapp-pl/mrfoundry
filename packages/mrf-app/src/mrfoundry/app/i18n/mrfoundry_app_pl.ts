@@ -739,6 +739,14 @@
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Computed with an older distance analysis (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones, the necks, the feeding routes and the padding advice taken from it can be wrong. Run the analysis again.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
         <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
@@ -1165,6 +1173,10 @@
     <message>
         <source>The entered areas of all ingates together are larger than the whole surface of the casting. Ingates of this size cannot exist: check the unit in which the areas were entered. An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
         <translation>Podane pola przekroju wszystkich wlewów doprowadzających są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju. Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
+    <message>
+        <source>The areas of all ingates together from the gating ratio are larger than the whole surface of the casting. Ingates of this size cannot exist: check the inputs and their units, above all the riser volumes, the mass of the gating system, the density of the liquid metal, the pour time and the size of the casting model. The calculated areas have no meaning until the wrong input is corrected.</source>
+        <translation>Pola przekroju wszystkich wlewów doprowadzających wynikające z przełożenia układu są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź dane i ich jednostki, przede wszystkim objętości nadlewów, masę układu wlewowego, gęstość ciekłego metalu, czas zalewania i wymiary modelu odlewu. Obliczone pola nie mają znaczenia, dopóki błędna dana nie zostanie poprawiona.</translation>
     </message>
 </context>
 <context>
@@ -2061,6 +2073,10 @@
     <message>
         <source>The entered areas of all ingates together, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit in which the areas were entered (cm² in the input panel, m² in the input file). An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
         <translation>Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
+    <message>
+        <source>The areas of all ingates together from the gating ratio, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the inputs and their units, above all the riser volumes, the mass of the gating system, the density of the liquid metal, the pour time and the size of the casting model. The calculated areas have no meaning until the wrong input is corrected.</source>
+        <translation>Pola przekroju wszystkich wlewów doprowadzających wynikające z przełożenia układu, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź dane i ich jednostki, przede wszystkim objętości nadlewów, masę układu wlewowego, gęstość ciekłego metalu, czas zalewania i wymiary modelu odlewu. Obliczone pola nie mają znaczenia, dopóki błędna dana nie zostanie poprawiona.</translation>
     </message>
     <message>
         <source>The ingates below the metal level, with their areas from the gating ratio {total} cm² in total, are narrower than the calculated choke of {choke} cm². They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>
