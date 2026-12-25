@@ -97,8 +97,9 @@ def builds(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
 def reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bool]]:
     """Record, for each model read, the reader and whether it ran on the main (GUI) thread.
 
-    The readers are patched, not the registry, so a read that does not go through the registry
-    of the window is recorded too.
+    The readers of the registry are patched, not the registry of the window, so a read through
+    another registry is recorded too. A direct read with ``mrfoundry.cad.StepReader`` is not:
+    import-linter keeps ``mrfoundry.cad`` out of the window's modules.
     """
     from mrfoundry.app.model_readers import _LazyStepReader
     from mrfoundry.geometry.model_readers import StlReader
