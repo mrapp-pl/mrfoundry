@@ -496,11 +496,18 @@ def test_cli_report_on_a_full_disk_names_the_report(
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
-def test_a_file_that_is_not_regular_is_not_replaced(tmp_path: Path) -> None:
+def test_a_file_that_is_not_regular_is_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Issue #2574. The pipe stands for a device, which a write must never replace.
     pipe = tmp_path / "r.html"
     if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
         os.mkfifo(pipe)
+
+    def no_temp_file(*_: object, **__: object) -> tuple[int, str]:
+        raise AssertionError("a temporary file was created")  # in /dev for a device
+
+    monkeypatch.setattr(report_export, "create_temp_file", no_temp_file)
     with pytest.raises(OSError, match=r"cannot write the report: .*not a regular file") as caught:
         report_export.write_report_bytes(pipe, b"new")
     assert caught.value.errno == errno.EINVAL
