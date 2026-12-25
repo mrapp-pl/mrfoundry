@@ -40,10 +40,11 @@ disturbance as long as the heat has not reached them. The run warns when the tem
 outer mold cell has changed by more than :data:`BOX_HEATING_TOLERANCE` of the difference between
 pouring and mold temperature before all metal is solid:
 
-* **The box is too small** when the change goes beyond every temperature given for an outer face.
-  Only the metal can do that. It does no harm where the side is a real surface of the mold.
-* **The given temperatures act on the mold** when the change stays between the mold temperature and
-  those given. It can come from them, but an effect of the metal can hide in it.
+* **The box is too small** when a cell has changed by more than that beyond what the temperatures
+  given for outer faces can do at its distance from them. Only the metal can do that. It does no
+  harm where the side is a real surface of the mold.
+* **The given temperatures act on the mold** when they can explain the change of every cell. An
+  effect of the metal can hide in it.
 
 Where a side is held at a temperature or cooled by convection, the cell next to it hardly changes,
 however near the metal is. There the heat through the side counts instead
@@ -415,6 +416,38 @@ class _Span:
     end_s: float
 
 
+def _reach(
+    problem: ConductionProblem, faces: OuterFaces, cells: NDArray[np.intp], time_s: float
+) -> FloatArray:
+    """The most that a change of temperature behind ``faces`` can have reached ``cells`` after
+    ``time_s``, as a share of that change; an upper estimate.
+
+    A half space whose surface jumps by one has changed by ``erfc(d / (2 sqrt(a t)))`` at the depth
+    ``d``. Taken here are the largest diffusivity ``a`` of any material and the least distance to
+    the planes of the faces, which count as covered completely. The factor 2 allows for an insulated
+    opposite side, which throws the heat back.
+    """
+    low_k, high_k = problem.temperature_range_k
+    diffusivity_m2_per_s = max(
+        problem.conductivity_tables[number].maximum_w_per_m_k(low_k, high_k)
+        / table.minimum_heat_capacity_j_per_m3_k(low_k, high_k)
+        for number, table in problem.enthalpy_tables.items()
+    )
+    length_m = 2.0 * math.sqrt(diffusivity_m2_per_s * time_s)
+    if length_m == 0.0:
+        return np.zeros(cells.size, dtype=np.float64)
+    layers = np.unique(np.unravel_index(faces.cells, problem.shape)[faces.axis]).tolist()
+    spacing_m = problem.spacing_m[faces.axis]
+    # The face lies half a cell from the center of its cell, on either side.
+    distances_m = [
+        max(0.0, min(abs(layer - own) for own in layers) - 0.5) * spacing_m
+        for layer in range(problem.shape[faces.axis])
+    ]
+    share = np.array([min(1.0, 2.0 * math.erfc(d / length_m)) for d in distances_m])
+    reached: FloatArray = share[np.unravel_index(cells, problem.shape)[faces.axis]]
+    return reached
+
+
 class _SideHeat:
     """The heat that left through each of some outer mold faces."""
 
@@ -497,10 +530,16 @@ class _Run:
         self.time_s = 0.0
         self.step_count = 0
         self.outputs: list[OutputState] = []
-        self.outer_warming_k = 0.0
-        """Largest warming of an outer mold cell while some metal was not solid."""
-        self.outer_cooling_k = 0.0
-        """Largest cooling of an outer mold cell in that time, as a change: not above zero."""
+        # Where the change is matters only when a given temperature can be the cause.
+        self._watched = setup.outer_mold_cells if self.given_outer_faces else None
+        size = 1 if self._watched is None else self._watched.size
+        self.outer_warming_k = np.zeros(size, dtype=np.float64)
+        """Largest warming of each outer mold cell while some metal was not solid; that of all
+        together when no outer temperature is given that can change the mold."""
+        self.outer_cooling_k = np.zeros(size, dtype=np.float64)
+        """Largest cooling of each in that time, as a change: not above zero."""
+        self.watched_s = 0.0
+        """How long the outer mold was watched: until all metal was solid, or the run ended."""
         self.side_heats = [_SideHeat(self._problem, faces) for faces in setup.outer_mold_faces]
         """The heat through the outer mold faces that are not adiabatic, while some metal was not
         solid."""
@@ -515,23 +554,36 @@ class _Run:
         return self._setup.warnings
 
     @property
-    def given_outer_temperatures_k(self) -> tuple[float, ...]:
-        """The temperatures given for outer faces that can change the mold, in rising order.
+    def given_outer_faces(self) -> tuple[OuterFaces, ...]:
+        """The outer faces whose given temperature can change the mold.
 
         A temperature given for open metal counts only outside the range from the mold to the
         pouring temperature: within it, it only takes the metal closer to the mold.
         """
         low_k, high_k = sorted((self._mold_start_k, self._pour_k))
         return tuple(
-            sorted(
-                {
-                    faces.temperature_k
-                    for faces in self._problem.outer_faces
-                    if not low_k <= faces.temperature_k <= high_k
-                    or not np.isin(faces.cells[0], self.metal_cells)
-                }
+            faces
+            for faces in self._problem.outer_faces
+            if not math.isclose(faces.temperature_k, self._mold_start_k)
+            and (
+                not low_k <= faces.temperature_k <= high_k
+                or not np.isin(faces.cells[0], self.metal_cells)
             )
         )
+
+    def given_changes_k(self) -> tuple[FloatArray, FloatArray]:
+        """The most that the given outer temperatures can have warmed and cooled each outer mold
+        cell until :attr:`watched_s`, an upper estimate (:func:`_reach`)."""
+        warming_k = np.zeros_like(self.outer_warming_k)
+        cooling_k = np.zeros_like(self.outer_cooling_k)
+        differences_k = [0.0]
+        for faces in self.given_outer_faces:
+            difference_k = faces.temperature_k - self._mold_start_k
+            differences_k.append(difference_k)
+            reach = _reach(self._problem, faces, self._setup.outer_mold_cells, self.watched_s)
+            (warming_k if difference_k > 0.0 else cooling_k)[:] += difference_k * reach
+        # Several sides together cannot do more than the one with the largest difference.
+        return np.minimum(warming_k, max(differences_k)), np.maximum(cooling_k, min(differences_k))
 
     @property
     def is_solid(self) -> bool:
@@ -589,13 +641,14 @@ class _Run:
             for side_heat in self.side_heats:
                 side_heat.add(old.temperature_k, span.length_s)
         outer = new.temperature_k.reshape(-1)[self._setup.outer_mold_cells]
-        if outer.size and not was_solid:
-            self.outer_warming_k = max(
-                self.outer_warming_k, float(np.max(outer)) - self._mold_start_k
-            )
-            self.outer_cooling_k = min(
-                self.outer_cooling_k, float(np.min(outer)) - self._mold_start_k
-            )
+        if not was_solid:
+            outer -= self._mold_start_k  # the picked cells are a copy
+            together = self._watched is None
+            warming_k = np.max(outer, initial=0.0) if together else outer
+            cooling_k = np.min(outer, initial=0.0) if together else outer
+            np.maximum(self.outer_warming_k, warming_k, out=self.outer_warming_k)
+            np.minimum(self.outer_cooling_k, cooling_k, out=self.outer_cooling_k)
+            self.watched_s = span.end_s
         self._probe_times.append(span.end_s)
         for probe, values in zip(self._probes, self._probe_values, strict=True):
             values.append(probe.temperature_k(new.temperature_k))
@@ -752,14 +805,14 @@ def _box_warnings(
     mold_k = initial.mold_temperature_k
     limit_k = BOX_HEATING_TOLERANCE * abs(initial.pour_temperature_k - mold_k)
     accepted = ValidityRange(min=-limit_k, max=limit_k, unit="K")
-    given_k = [at_k for at_k in run.given_outer_temperatures_k if not math.isclose(at_k, mold_k)]
-    low_k = min([0.0, *(at_k - mold_k for at_k in given_k)])
-    high_k = max([0.0, *(at_k - mold_k for at_k in given_k)])
+    given_k = sorted({faces.temperature_k for faces in run.given_outer_faces})
     by_metal: list[float] = []
     by_given: list[float] = []
-    for change_k in (run.outer_warming_k, run.outer_cooling_k):
+    changes_k = (run.outer_warming_k, run.outer_cooling_k)
+    for changed_k, from_given_k in zip(changes_k, run.given_changes_k(), strict=True):
+        change_k = max(changed_k.tolist(), key=abs, default=0.0)
         if not accepted.contains(change_k):
-            beyond = not low_k - limit_k <= change_k <= high_k + limit_k
+            beyond = np.any(np.abs(changed_k) > np.abs(from_given_k) + limit_k)
             (by_metal if beyond else by_given).append(change_k)
     open_metal = any(w.quantity == OPEN_METAL_QUANTITY for w in run.setup_warnings)
     too_small = (

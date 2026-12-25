@@ -66,7 +66,12 @@ from mrfoundry.solid.grid_check import (
     heated_layer_warnings,
 )
 from mrfoundry.solid.run_setup import set_up_run
-from mrfoundry.solid.solver import _heat_per_cooling_area_j_per_m2, _SideHeat
+from mrfoundry.solid.solver import (
+    _heat_per_cooling_area_j_per_m2,
+    _reach,
+    _Run,
+    _SideHeat,
+)
 
 type Points = dict[float, float]
 type Array = NDArray[np.float64]
@@ -1436,6 +1441,50 @@ def test_an_open_riser_leaves_only_the_real_sides_of_the_box(
     assert -50.0 < warning.value < -limit_k  # from the side at 650 K, not from the shaft
     assert "cooled by up to" in warning.message
     assert "part of the input" in warning.message
+
+
+# --- which side the given temperatures can reach (issue #2549) ---------------------------------
+
+
+def outer_changes(**sides: float) -> tuple[Array, Array, Array]:
+    """Warming and cooling of the outer mold cells after 1 s, and the most the sides can do."""
+    setup = set_up_run(box((2, 3, 2), 4), cube_materials(), FILL, held(**sides))
+    settings = RunSettings(end_time_s=1.0)
+    run = _Run(setup, NumpyUpdateStep(setup.problem), (), FILL, settings, 0.05, ())
+    run.execute()
+    assert not run.is_solid
+    warming_k, cooling_k = run.given_changes_k()
+    return run.outer_warming_k + run.outer_cooling_k, warming_k, cooling_k
+
+
+@pytest.mark.parametrize("at_k", [600.0, 200.0])
+def test_a_side_changes_no_cell_by_more_than_the_estimate(at_k: float) -> None:
+    # The same run with the side at the temperature of the mold shows what the metal does.
+    changed_k, warming_k, cooling_k = outer_changes(z_max=at_k)
+    # A side 1 mK off, so that the cells are still watched one by one.
+    without_k, _, _ = outer_changes(z_max=MOLD_K + 1e-3)
+    by_side_k = np.abs(changed_k - without_k)
+    estimate_k = np.abs(warming_k + cooling_k)
+    assert by_side_k.max() > 25.0
+    assert np.all(by_side_k <= estimate_k + 1e-3)
+    assert estimate_k.min() < 0.1 * abs(at_k - MOLD_K)  # not simply everything
+
+
+def test_the_reach_of_a_side_by_hand() -> None:
+    # Everything has the diffusivity 1e-4 m2/s; after 1 s the length 2 sqrt(a t) is 2 cm.
+    setup = set_up_run(
+        bar([SAND] * 5 + [METAL], 0.01),
+        by_id(alloy(), mold(), interface(1500.0)),
+        FILL,
+        held(x_min=400.0),
+    )
+    [faces] = setup.problem.outer_faces
+    reach = _reach(setup.problem, faces, np.arange(5), 1.0)
+    # At least 0, 0.5, 1.5, 2.5 and 3.5 cells from the side.
+    expected = [1.0, 2 * math.erfc(0.25), 2 * math.erfc(0.75), 2 * math.erfc(1.25)]
+    np.testing.assert_allclose(reach[:4], np.minimum(expected, 1.0), rtol=1e-12)
+    assert reach[4] == pytest.approx(2 * math.erfc(1.75))
+    assert not _reach(setup.problem, faces, np.arange(5), 0.0).any()
 
 
 # --- heat through held and convective sides of the mold box (issue #2532) ---------------------

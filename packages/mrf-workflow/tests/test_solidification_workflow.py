@@ -1821,6 +1821,31 @@ def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("air_k", "too_small"), [(300.0, True), (400.0, True), (500.0, True), (900.0, False)]
+)
+def test_warm_air_above_the_mold_does_not_explain_hot_sides(air_k: float, too_small: bool) -> None:
+    run = run_solidification(
+        CUBE.mesh,
+        inputs(
+            open_casting_top=True,
+            up=(0.0, 0.0, 1.0),
+            outer=OuterConditions(
+                {Side.Z_MAX: Convection(20.0, air_k, "fictitious")}, open_metal=Adiabatic()
+            ),
+            settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+            spacing_m=0.01,
+            sand_thickness_m=0.03,
+            mold_above_open_top_m=0.0,
+        ),
+    )
+    [warning] = [w for w in run.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    assert warning.value is not None
+    assert warning.value > 100.0
+    # Air at 900 K could heat the sides that much, although it does not.
+    assert ("too small" in warning.message) == too_small
+
+
 def test_a_held_side_and_the_end_of_the_mold_are_judged_apart() -> None:
     def box_warnings(sand_m: float, upper: Any, held_k: float) -> list[tuple[float, str]]:
         run = run_solidification(

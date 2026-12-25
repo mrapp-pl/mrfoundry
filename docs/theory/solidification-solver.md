@@ -207,6 +207,16 @@ The same mirror explains the error of a mold box that is too small: the heat tha
 back. The run warns when the outer mold cells warm too much (`BOX_HEATING_TOLERANCE` in
 `solver.py`). Cells at a symmetry plane do not count there.
 
+A temperature that is given for a side can also change the outer cells, and the metal is not to blame
+for that. The run therefore estimates for every outer cell how much the given temperatures can have
+done at its distance `d` from their side, up to the time `t` at which all metal is solid. In a half
+space whose surface jumps by `dT` the temperature at the depth `d` has changed by
+`dT * erfc(d / (2 * sqrt(a * t)))` (TODO(source): a textbook reference). `_reach` in `solver.py` takes
+twice that, because an insulated opposite side throws the heat back, and never more than `dT`. It uses
+the largest diffusivity `a` of any material in the run and adds up the sides. This is more than the
+sides can really do. If a cell has changed by clearly more, the metal did it, and the warning says
+that the box is too small. Otherwise it says that the conditions can be the cause.
+
 A side that is held at a temperature or cooled by convection acts the other way: it draws off heat
 that the sand would have kept, and the metal freezes too soon. The outer cells then stay near the
 temperature of the side, however close the metal is, so the run looks at the heat through the side as
