@@ -106,6 +106,7 @@ from mrfoundry.workflow.solidification import (
     MOLD_TEMPERATURE_PARAMETER,
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
+    SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
     _shown_height_m,
@@ -402,6 +403,50 @@ def test_metal_that_is_not_solid_at_the_end_has_no_last_time() -> None:
     assert region.last_solidification_time_s is None
     assert 0.0 < region.unfinished_volume_m3 <= region.volume_m3
     assert "metal_not_solid_volume_m3" in quantities(run)
+
+
+def joined(name: str, role: BodyRole, *meshes: SurfaceMesh) -> MoldAssemblyBody:
+    """One body with the surfaces of all ``meshes``, as from one file."""
+    offsets = np.cumsum([0, *(len(mesh.vertices_m) for mesh in meshes)])
+    faces = [mesh.faces + offset for mesh, offset in zip(meshes, offsets, strict=False)]
+    vertices = np.concatenate([mesh.vertices_m for mesh in meshes])
+    mesh = SurfaceMesh.from_arrays(vertices, np.concatenate(faces), merge_vertices=False)
+    return MoldAssemblyBody(name, role, mesh)
+
+
+def separate_risers(*bodies: MoldAssemblyBody) -> list[AnalysisWarning]:
+    prepared = prepare_solidification(CUBE.mesh, inputs(bodies=bodies))
+    return [w for w in prepared._warnings if w.quantity == SEPARATE_RISERS_QUANTITY]
+
+
+LEFT = box((0.0, 0.0, 0.04), (0.01, 0.04, 0.06))
+RIGHT = box((0.03, 0.0, 0.04), (0.04, 0.04, 0.06))
+
+
+def test_separate_risers_in_one_model_give_one_warning_per_model() -> None:
+    [warning] = separate_risers(joined("both", BodyRole.RISER, LEFT, RIGHT))
+    assert warning.value == 2.0
+    assert "riser 'both' holds 2 separate bodies" in warning.message
+    assert "one common solidification time, that of the last one" in warning.message
+
+
+def test_no_warning_for_risers_that_are_one_body_or_cannot_be_told_apart() -> None:
+    assert not separate_risers(
+        MoldAssemblyBody("left", BodyRole.RISER, LEFT),
+        MoldAssemblyBody("right", BodyRole.RISER, RIGHT),
+    )
+    assert not separate_risers(joined("runner", BodyRole.GATING, LEFT, RIGHT))
+    # Two shells that touch, and the wall of a cavity, are one body.
+    middle = box((0.01, 0.0, 0.04), (0.03, 0.04, 0.06))
+    assert not separate_risers(joined("touching", BodyRole.RISER, LEFT, middle))
+    hole = box((0.015, 0.01, 0.045), (0.025, 0.03, 0.055))
+    hollow = SurfaceMesh.from_arrays(hole.vertices_m, hole.faces[:, ::-1], merge_vertices=False)
+    assert not separate_risers(joined("hollow", BodyRole.RISER, middle, hollow))
+    # One triangle turned round: the orientation no longer tells metal from a cavity.
+    faces = RIGHT.faces.copy()
+    faces[0] = faces[0, ::-1]
+    turned = SurfaceMesh.from_arrays(RIGHT.vertices_m, faces, merge_vertices=False)
+    assert not separate_risers(joined("turned", BodyRole.RISER, LEFT, turned))
 
 
 def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:

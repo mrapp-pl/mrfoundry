@@ -127,6 +127,8 @@ from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, Ther
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.separate_bodies import separate_bodies
+from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
     DomainBody,
@@ -184,6 +186,7 @@ __all__ = [
     "POUR_TEMPERATURE_PARAMETER",
     "PROFILE_MATERIALS_QUANTITY",
     "RUN_BYTES_PER_CELL",
+    "SEPARATE_RISERS_QUANTITY",
     "STAGE_MATERIAL_DOMAIN",
     "STAGE_RUN_ESTIMATE",
     "STAGE_SOLIDIFICATION",
@@ -296,6 +299,9 @@ MOLD_HEIGHT_QUANTITY: Final = "mold_height_above_open_top_m"
 
 UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
 """Quantity of the warning that a side has no sand, but the casting does not reach it."""
+
+SEPARATE_RISERS_QUANTITY: Final = "separate_bodies_in_riser"
+"""Quantity of the warning that one riser consists of separate bodies, which share one time."""
 
 _TRACKED_DISTRIBUTIONS = (
     "mrf-core",
@@ -819,6 +825,7 @@ def prepare_solidification(
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
+        *(_rule_warning(w) for w in _separate_risers_warnings(inputs.bodies)),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -1594,6 +1601,37 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
             ),
         ),
     )
+
+
+def _separate_risers_warnings(bodies: Sequence[MoldAssemblyBody]) -> tuple[RuleWarning, ...]:
+    """Risers whose surface holds more than one separate body: they get one time (#2699).
+
+    A gating system often has several bodies, so it gives no warning. Neither does a surface that
+    is not consistently oriented, because its bodies cannot be told apart reliably.
+    """
+    warnings = []
+    for body in bodies:
+        if body.role is not BodyRole.RISER:
+            continue
+        structure = find_shells(body.surface_mesh)
+        if not structure.oriented or len(structure.shells) < 2:
+            continue
+        count = int(separate_bodies(body.surface_mesh, structure).max()) + 1
+        if count < 2:
+            continue
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=SEPARATE_RISERS_QUANTITY,
+                value=float(count),
+                message=(
+                    f"the model of riser {body.name!r} holds {count} separate bodies. They have "
+                    "one common solidification time, that of the last one, so a riser that is "
+                    "solid earlier does not show. Give each riser a file of its own"
+                ),
+            )
+        )
+    return tuple(warnings)
 
 
 def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
