@@ -698,7 +698,7 @@ _RATIO_ABOVE_SURFACE = {
         r"larger than the whole surface of the casting, 1000 cm²\. .*above all the riser volumes"
     ),
     "pl": (
-        r"• Pola przekroju wszystkich wlewów doprowadzających obliczone ze stosunku przekrojów, "
+        r"• Pola przekroju wszystkich wlewów doprowadzających wynikające z przełożenia układu, "
         r"łącznie (?P<total>[\d,]+) cm², są większe niż cała powierzchnia odlewu, 1000 cm²\. "
         r".*przede wszystkim objętości nadlewów"
     ),
