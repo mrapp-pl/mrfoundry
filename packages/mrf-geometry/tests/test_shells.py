@@ -61,6 +61,13 @@ def test_single_solid_is_one_body() -> None:
     assert np.all(weights == 1)
 
 
+def test_the_volume_of_a_shell_far_from_the_origin() -> None:
+    """A cube of 1 l at 2 km: the coordinates are rounded to 2.3e-13 m, 2e-12 of its side."""
+    mesh = _mesh(_box_100mm(2000.0, -2000.0, 2000.0))
+    (shell,) = find_shells(mesh).shells
+    assert shell.volume_m3 == pytest.approx(0.001, rel=1e-10)
+
+
 def test_boxes_overlapping_by_half_are_reported() -> None:
     # Issue #23: two 100 mm boxes overlapping by 50 mm.
     mesh = _mesh(_box_100mm(), _box_100mm(dx_m=0.05))
@@ -116,6 +123,35 @@ def test_overlap_with_flush_side_faces_is_reported(second: Part, first_box_first
     mesh = _mesh(*parts)
     assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
     assert _codes(mesh) == {ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+@pytest.mark.parametrize("scale", [0.01, 1.0, 50.0])
+@pytest.mark.parametrize(
+    ("first", "second", "limit"),
+    [
+        # Flush cubes: only the test points see the overlap, 1e-6 of the diagonal inside.
+        (((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.0, 0.0, 0.1), (0.1, 0.1, 0.2)), 1e-6),
+        # Bars across each other: no test point lies in the overlap, which ends 1e-9 of the
+        # diagonal from the upper edges of the first bar.
+        (((-0.5, -0.05, 0.0), (0.5, 0.05, 0.1)), ((-0.05, -0.5, 0.1), (0.05, 0.5, 0.2)), 1e-9),
+    ],
+    ids=["flush-cubes", "bars"],
+)
+def test_the_least_overlap_is_a_fraction_of_the_size_of_the_model(
+    first: tuple[ArrayLike, ArrayLike],
+    second: tuple[ArrayLike, ArrayLike],
+    limit: float,
+    scale: float,
+) -> None:
+    corners = np.array([first, second])
+    diagonal_m = float(np.linalg.norm(np.ptp(corners.reshape(-1, 3), axis=0)))
+    for part, expected in ((0.5, ()), (2.0, (0, 1))):
+        vertices, faces = _box(*second)
+        sunk = (vertices - (0.0, 0.0, part * limit * diagonal_m), faces)
+        mesh = _mesh(_box(*first), sunk)
+        # Scaled afterwards: corners closer than the merge tolerance must stay apart.
+        mesh = SurfaceMesh.from_arrays(scale * mesh.vertices_m, mesh.faces, merge_vertices=False)
+        assert overlapping_shells(mesh, find_shells(mesh)) == expected
 
 
 def test_one_axis_overlaps_of_a_flush_box_are_all_reported() -> None:
