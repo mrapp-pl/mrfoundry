@@ -3,8 +3,8 @@
 State on 2026-12-25. This is the text for one comment in #2480, written together with the author of `study/true-volumes-and-areas`.
 
 **Before it is posted**
-- The author of the 2D and round cases has agreed to the four points of the proposal, but has not checked this text.
-- Their numbers are my tabulation with their script `order_table.py` on the data in their commit c6a8b0f6 (07:13 UTC). Their runs were planned until 09:30 UTC, so later cases may be missing.
+- The author of the 2D and round cases has agreed to the four points of the proposal, also with the final numbers, but has not checked this text and will not do so.
+- All numbers are final. Those of the 2D and round cases are from commit d75c3f0f of that branch (`STATE.md`, `order_table.py`).
 - The numbers of the blocks are final (`blocks_result.txt`, `blocks_ref1_result.txt`).
 
 **After the answer of partner A:** if a warning is wanted, it belongs to the result of the solidification run, with the limit as one named value, tests and a method note.
@@ -21,8 +21,8 @@ The question was whether a coarse grid can say "the riser freezes last" when it 
 |---|---|---|---|---|
 | Blocks in 3D, half with a neck | automatic | 48 | 0 | 0 |
 | Blocks in 3D, half with a neck | given, 2 to 6 voxels across the thinnest size | 480 | 7, in 6 castings | 0 |
-| Sections in 2D and round castings | automatic | 76 | 0 | 0 |
-| Round castings | given, 2 to 6 voxels across the thinnest size | 390 | 0 | 0 |
+| Sections in 2D and round castings | automatic | 107 | 0 | 0 |
+| Round castings | given, 2 to 6 voxels across the thinnest size | 700 | 0 | 3, all with 2 voxels |
 
 **What the two rules do**
 
@@ -32,11 +32,11 @@ The question was whether a coarse grid can say "the riser freezes last" when it 
 | the volume error of the riser is more than 5 % above that of the casting | 7 of 7 | 146 of 473 | 11 of 60 |
 | the same with 10 % | 7 of 7 | 89 of 473 | 5 of 60 |
 
-In the 2D sections and round castings no run was wrong, so every warning there is without need. On the automatic grid the 4-voxel rule never warns, the volume rule warns in 17 of 76 runs (6 of 76 with 10 %). On the given grids it is 156 of 390 for the 4-voxel rule, 109 of 390 and 50 of 390 for the volume rule.
+In the 2D sections and round castings no riser was wrongly later, so every warning there is without need. On the automatic grid the 4-voxel rule never warns, the volume rule (5 %) warns in 22 of 107 runs. On the given grids the 4-voxel rule warns without need in 280 runs, the volume rule in 198, and with 10 % in 93.
 
 **What this does not show**
 - There were only 7 wrong runs, and we wanted at least 30. Finding 7 of 7 still allows a rule that misses about one in three.
-- No wrong run among 48 castings on the automatic grid still allows a true rate of up to about 6 %, and none among 76 sections and round castings one of up to about 4 %. The two sets were drawn in different ways, so they are not added.
+- No wrong run among 48 castings on the automatic grid still allows a true rate of up to about 6 %, and none among 107 sections and round castings one of up to about 3 %. The two sets were drawn in different ways, so they are not added.
 - All castings are close to simple blocks, with a riser at least about 0.6 times as wide as the casting is high. For thinner risers nothing is shown.
 - No warning never means that the order is right.
 
