@@ -311,6 +311,26 @@ def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
     assert "Finding hot spots took" not in text  # the figures are those of the whole check
 
 
+def test_both_questions_say_that_the_computation_cannot_be_canceled(analyzed: MainWindow) -> None:
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
+
+    panel = _panel(analyzed)
+
+    def questions() -> list[str]:
+        return [
+            panel.cost_warning_text(hot_spot_step_cost(6_000_000)),
+            panel.convergence_cost_text(convergence_check_cost(800_000)),
+        ]
+
+    for text in questions():
+        assert "The computation cannot be canceled once it has started." in text
+        assert text.endswith("Continue?")  # the question itself stays last
+    analyzed.set_language("pl")
+    for text in questions():
+        assert "Rozpoczętych obliczeń nie można anulować." in text
+        assert text.endswith("Kontynuować?")
+
+
 def test_a_large_step_runs_after_the_user_agrees(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -22,6 +22,9 @@ The dialog starts with the last choice of the project, read from the provenance 
 whose text the dialog's own parser would reject is not prefilled: that option starts
 unchecked.
 
+It also says that a running analysis cannot be canceled, because the app has no way to stop the
+job (:mod:`mrfoundry.app.background_jobs`) and a long one can only be waited for.
+
 The dialog is always as high as its wrapped texts need at its width, up to the height of the
 screen. On a lower screen the texts and fields scroll, and the message about an invalid length
 and the buttons stay below them.
@@ -262,6 +265,8 @@ class AnalysisResolutionDialog(QDialog):
         # then narrows the dialog without making it higher, which clips the text.
         self.spacing_hint_label = QLabel()
         self.spacing_hint_label.setWordWrap(True)
+        self.no_cancel_label = QLabel()
+        self.no_cancel_label.setWordWrap(True)
         self.wall_check = QCheckBox()
         self.spacing_check = QCheckBox()
         for check in (self.wall_check, self.spacing_check):
@@ -286,6 +291,7 @@ class AnalysisResolutionDialog(QDialog):
         body_layout.addWidget(self.spacing_check)
         body_layout.addWidget(self.spacing_edit)
         body_layout.addWidget(self.spacing_hint_label)
+        body_layout.addWidget(self.no_cancel_label)
         self.scroll_area = _ScrollArea(body)
         layout = QVBoxLayout(self)
         layout.addWidget(self.scroll_area)
@@ -471,6 +477,9 @@ class AnalysisResolutionDialog(QDialog):
                 "An explicit voxel spacing is the largest voxel edge: each axis gets the largest "
                 "edge not above it that fits the model, so the edges used can be smaller."
             )
+        )
+        self.no_cancel_label.setText(
+            self.tr("The analysis cannot be canceled once it has started.")
         )
         self.wall_check.setText(self.tr("Given &thinnest wall thickness (mm):"))
         self.spacing_check.setText(self.tr("Explicit &voxel spacing (mm):"))
