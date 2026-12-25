@@ -41,6 +41,7 @@ from OCP.GeomAbs import (
     GeomAbs_Cone,
     GeomAbs_Cylinder,
     GeomAbs_Line,
+    GeomAbs_OffsetSurface,
     GeomAbs_Plane,
     GeomAbs_Sphere,
     GeomAbs_SurfaceOfExtrusion,
@@ -118,9 +119,13 @@ _FREE_FORM_AREA_RTOL: Final = 1e-7
 ``STEP_VERIFY_RTOL``, so that two areas of the same shape agree within that. A numerical
 tolerance, not a physical constant."""
 
-_AREA_MAX_POINTS: Final = 10_000_000
-"""After how many points of a face :func:`area_m2` stops splitting and takes what it has, so that
-the integration always ends. The first pass, split at the knots only, is always complete."""
+_AREA_MAX_POINTS: Final = 3_000_000
+"""After about how many points of a shape :func:`area_m2` stops splitting and takes what it has,
+so that the integration always ends. Each face has an equal share, but at least
+:data:`_AREA_MIN_POINTS`. The first pass, split at the knots only, is always complete."""
+
+_AREA_MIN_POINTS: Final = 300_000
+"""The share of a face in a shape with many faces."""
 
 _AREA_POINTS_AT_ONCE: Final = 100_000
 """About how many points of a face :func:`area_m2` evaluates in one step, to bound the memory."""
@@ -686,6 +691,12 @@ class _AreaDensity:
 
     def __init__(self, surface: BRepAdaptor_Surface) -> None:
         kind = surface.GetType()
+        base = surface
+        offset_m = 0.0
+        if kind == GeomAbs_OffsetSurface:
+            # The surface it is offset from tells the density, and is much faster to evaluate.
+            base, offset_m = surface.BasisSurface(), surface.OffsetValue()
+            kind = base.GetType()
         u_knots = _interval_ends(surface.NbUIntervals, surface.UIntervals)
         v_knots = _interval_ends(surface.NbVIntervals, surface.VIntervals)
         constant_in_u = kind in _ELEMENTARY_SURFACES or kind == GeomAbs_SurfaceOfRevolution
@@ -693,9 +704,9 @@ class _AreaDensity:
         poles: _Floats | None = None
         if kind in (GeomAbs_BSplineSurface, GeomAbs_BezierSurface):
             if kind == GeomAbs_BSplineSurface:
-                spline = surface.BSpline()
+                spline = base.BSpline()
             else:
-                spline = GeomConvert.SurfaceToBSplineSurface_s(surface.Bezier())
+                spline = GeomConvert.SurfaceToBSplineSurface_s(base.Bezier())
             u_basis, v_basis, poles = _spline_parts(spline)
             constant_in_u = _is_translated_line(poles)
             constant_in_v = _is_translated_line(poles.swapaxes(0, 1))
@@ -710,6 +721,15 @@ class _AreaDensity:
                 self._poles = poles.swapaxes(0, 1)
             else:
                 self._p_basis, self._q_basis = v_basis, u_basis
+        self._offset_m = offset_m if self.p_is_u else -offset_m  # the normal is along p x q
+        if offset_m and not self._agrees_with_surface():
+            self._poles = None
+
+    def _agrees_with_surface(self) -> bool:
+        """Whether the poles give the density of the surface itself, at a few points."""
+        p = self.p_knots[0] + np.ptp(self.p_knots) * np.array([0.21, 0.47, 0.83])
+        q = self.q_knots[0] + np.ptp(self.q_knots) * np.array([0.17, 0.59, 0.88])
+        return bool(np.allclose(self.at(p, q), self._from_surface(p, q), rtol=1e-6))
 
     def at(self, p: _Floats, q: _Floats) -> _Floats:
         """Density at ``(p[i, k], q[i])``, or at ``(p[k], q[i])`` for a one-dimensional ``p``."""
@@ -730,31 +750,69 @@ class _AreaDensity:
 
     def _from_poles(self, p: _Floats, q: _Floats) -> _Floats:
         assert self._poles is not None
-        # First the poles of the curves q = const and of their derivative by q, then the points.
-        columns, values, slopes = self._q_basis.at(q)
+        # First the poles of the curves q = const and of their derivatives by q, then the points.
+        columns, by_q = self._q_basis.at(q)
         near = self._poles[columns]
-        curves = np.einsum("id,idnc->inc", values, near)
-        curves_dq = np.einsum("id,idnc->inc", slopes, near)
-        columns, values, slopes = self._p_basis.at(p)
+        orders = 3 if self._offset_m else 2
+        curves = [np.einsum("id,idnc->inc", by_q[order], near) for order in range(orders)]
+        columns, by_p = self._p_basis.at(p)
         if p.ndim == 1:
-            picked, picked_dq = curves[:, columns], curves_dq[:, columns]
+            picked = [curve[:, columns] for curve in curves]
             formula = "kd,ikdc->ikc"
         else:
             row = np.arange(len(q))[:, None, None]
-            picked, picked_dq = curves[row, columns], curves_dq[row, columns]
+            picked = [curve[row, columns] for curve in curves]
             formula = "ikd,ikdc->ikc"
-        point = np.einsum(formula, values, picked)
-        along_p = np.einsum(formula, slopes, picked)
-        along_q = np.einsum(formula, values, picked_dq)
-        weight = point[..., 3:]
-        position = point[..., :3] / weight
-        a = (along_p[..., :3] - position * along_p[..., 3:]) / weight
-        b = (along_q[..., :3] - position * along_q[..., 3:]) / weight
-        x = a[..., 1] * b[..., 2] - a[..., 2] * b[..., 1]
-        y = a[..., 2] * b[..., 0] - a[..., 0] * b[..., 2]
-        z = a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
-        density: _Floats = np.sqrt(x * x + y * y + z * z)
+
+        def derivative(p_order: int, q_order: int) -> tuple[_Floats, _Floats]:
+            """Of the weighted point, and of the weight."""
+            both = np.einsum(formula, by_p[p_order], picked[q_order])
+            return both[..., :3], both[..., 3:]
+
+        point, weight = derivative(0, 0)
+        point = point / weight
+        a, a_weight = derivative(1, 0)
+        a = (a - point * a_weight) / weight
+        b, b_weight = derivative(0, 1)
+        b = (b - point * b_weight) / weight
+        normal = _cross(a, b)
+        density: _Floats = np.sqrt((normal * normal).sum(axis=-1))
+        if not self._offset_m:
+            return density
+
+        # The offset moves the point along the unit normal n, so the derivatives a and b change
+        # by the offset times those of n.
+        length = np.where(density > 0.0, density, np.inf)[..., None]  # no normal at a pole
+        unit = normal / length
+        aa, aa_weight = derivative(2, 0)
+        aa = (aa - 2.0 * a * a_weight - point * aa_weight) / weight
+        bb, bb_weight = derivative(0, 2)
+        bb = (bb - 2.0 * b * b_weight - point * bb_weight) / weight
+        ab, ab_weight = derivative(1, 1)
+        ab = (ab - a * b_weight - b * a_weight - point * ab_weight) / weight
+        moved = []
+        for side, change in (
+            (a, _cross(aa, b) + _cross(a, ab)),
+            (b, _cross(ab, b) + _cross(a, bb)),
+        ):
+            along = (change * unit).sum(axis=-1, keepdims=True)
+            turn = (change - along * unit) / length
+            moved.append(side + self._offset_m * turn)
+        normal = _cross(moved[0], moved[1])
+        density = np.sqrt((normal * normal).sum(axis=-1))
         return density
+
+
+def _cross(a: _Floats, b: _Floats) -> _Floats:
+    """``numpy.cross`` on the last axis, but faster."""
+    return np.stack(
+        (
+            a[..., 1] * b[..., 2] - a[..., 2] * b[..., 1],
+            a[..., 2] * b[..., 0] - a[..., 0] * b[..., 2],
+            a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0],
+        ),
+        axis=-1,
+    )
 
 
 class _BSplineBasis:
@@ -763,8 +821,9 @@ class _BSplineBasis:
     def __init__(self, knots: _Floats, degree: int, period: float) -> None:
         self._knots, self._degree, self._period = knots, degree, period
 
-    def at(self, x: _Floats) -> tuple[NDArray[np.intp], _Floats, _Floats]:
-        """Index, value and slope of the ``degree + 1`` functions, on a new last axis.
+    def at(self, x: _Floats) -> tuple[NDArray[np.intp], list[_Floats]]:
+        """Index of the ``degree + 1`` functions, on a new last axis, and their derivatives of
+        order 0, 1 and 2.
 
         The recursion of Cox and de Boor. Outside the knots the end pieces go on.
         """
@@ -776,9 +835,11 @@ class _BSplineBasis:
         span = np.clip(span, degree, len(knots) - degree - 2)
         values = [np.ones(x.shape)]
         slopes = [np.zeros(x.shape)]
+        bends = [np.zeros(x.shape)]
         for order in range(1, degree + 1):
             raised = [np.zeros(x.shape) for _ in range(order + 1)]
-            slopes = [np.zeros(x.shape) for _ in range(order + 1)]
+            lower_slopes, slopes = slopes, [np.zeros(x.shape) for _ in range(order + 1)]
+            bends = [np.zeros(x.shape) for _ in range(order + 1)]
             for i, value in enumerate(values):
                 low, high = knots[span + 1 - order + i], knots[span + 1 + i]
                 share = value / (high - low)
@@ -786,9 +847,13 @@ class _BSplineBasis:
                 raised[i + 1] += (x - low) * share
                 slopes[i] -= order * share
                 slopes[i + 1] += order * share
+                if order == degree:
+                    bend = order * lower_slopes[i] / (high - low)
+                    bends[i] -= bend
+                    bends[i + 1] += bend
             values = raised
         index = span[..., None] + np.arange(-degree, 1)
-        return index, np.stack(values, axis=-1), np.stack(slopes, axis=-1)
+        return index, [np.stack(part, axis=-1) for part in (values, slopes, bends)]
 
 
 def _spline_parts(spline: Geom_BSplineSurface) -> tuple[_BSplineBasis, _BSplineBasis, _Floats]:
@@ -840,7 +905,7 @@ def _interval_ends(count: Callable[..., int], fill: Callable[..., None]) -> _Flo
 
 
 def _to_array(values: Array1_double) -> _Floats:
-    # Iterating over an OCCT array is has a fixed cost of about 0.2 ms.
+    # Iterating over an OCCT array has a fixed cost of about 0.2 ms.
     return np.array([values.Value(i) for i in range(values.Lower(), values.Upper() + 1)])
 
 
@@ -955,20 +1020,21 @@ def _strip_integrals(density: _AreaDensity, ends: _Floats, q: _Floats, weights: 
     return sums * size
 
 
-def _strip_ends(density: _AreaDensity, allowed_m2: float) -> _Floats:
-    """The knots along ``p``, with more points between them where the rule needs them."""
+def _strip_ends(density: _AreaDensity, allowed_m2: float, max_strips: int) -> _Floats:
+    """The knots along ``p``, with more points between them where the rule needs them.
+
+    No points are added that would give more than ``max_strips`` strips.
+    """
     ends = density.p_knots
     q_ends = density.q_knots
     middle = (q_ends[:-1] + q_ends[1:]) / 2.0
     offset = np.diff(q_ends) * 0.4
     q = np.concatenate((middle - offset, middle, middle + offset))
     q_size = float(q_ends[-1] - q_ends[0])
-    used = 0
     while True:
         error = np.abs(_strip_integrals(density, ends, q, _GAUSS_ERROR_WEIGHTS)).max(axis=0)
         poor = np.flatnonzero(error * q_size > allowed_m2 / len(error))
-        used += len(q) * len(error) * len(_GAUSS_NODES)
-        if not len(poor) or used > _AREA_MAX_POINTS:
+        if not len(poor) or len(error) + len(poor) > max_strips:
             return ends
         ends = np.sort(np.concatenate((ends, (ends[poor] + ends[poor + 1]) / 2.0)))
 
@@ -993,7 +1059,7 @@ def _strips_m2(density: _AreaDensity, ends: _Floats, p: _Floats, q: _Floats) -> 
     return strips
 
 
-def _face_area_m2(face: TopoDS_Face, allowed_m2: float) -> float | None:
+def _face_area_m2(face: TopoDS_Face, allowed_m2: float, max_points: int) -> float | None:
     """Area of ``face`` with an error near ``allowed_m2``, or ``None``: see :func:`_outlines`.
 
     Like OCCT's fixed rule: by Green's theorem the area is the integral, along the edges, of
@@ -1004,14 +1070,18 @@ def _face_area_m2(face: TopoDS_Face, allowed_m2: float) -> float | None:
     outlines = _outlines(face, density)
     if outlines is None:
         return None
-    ends = density.p_knots
-    if not density.is_constant_in_p:
-        ends = _strip_ends(density, allowed_m2)
     if density.is_constant_in_p:
         outlines = [[outline for wire in outlines for outline in wire]]  # nothing to save below
     wires = [_smooth_parts(wire, density) for wire in outlines]
+    face_allowed_m2 = allowed_m2
     allowed_m2 /= max(1, sum(len(parts) for parts in wires))
-    max_points = _AREA_MAX_POINTS // max(1, len(wires))
+    ends = density.p_knots
+    if not density.is_constant_in_p:
+        # So that the first pass along the edges takes a quarter of the points at most.
+        edge_points = sum(len(parts) for parts in wires) * len(_GAUSS_NODES)
+        strips = max_points // (4 * max(1, edge_points) * len(_GAUSS_NODES))
+        ends = _strip_ends(density, face_allowed_m2, strips)
+    max_points //= max(1, len(wires))
     closed = _has_wires(face)
     area = math.fsum(
         _enclosed_area_m2(density, ends, parts, closed, allowed_m2, max_points)
@@ -1073,8 +1143,9 @@ def _enclosed_area_m2(
         values = strips.reshape(t.shape) * size[:, None]
         totals = values @ _GAUSS_WEIGHTS
         poor = np.abs(values @ _GAUSS_ERROR_WEIGHTS) > allowed_m2
-        points_used += t.size * len(from_wire) * len(_GAUSS_NODES)
-        if points_used > max_points:
+        points_per_part = len(from_wire) * len(_GAUSS_NODES) ** 2
+        points_used += len(parts) * points_per_part
+        if points_used + 2 * int(poor.sum()) * points_per_part > max_points:
             poor[:] = False
         split: list[_Part] = []
         for i, (outline, start, end) in enumerate(parts):
@@ -1112,13 +1183,14 @@ def _free_form_area_m2(shape: TopoDS_Shape) -> float | None:
     mean_m2 = math.fsum(abs(face_m2) for face_m2 in fixed_m2) / len(faces)
     if not (math.isfinite(mean_m2) and mean_m2 > 0.0):
         return None
+    max_points = max(_AREA_MAX_POINTS // len(faces), _AREA_MIN_POINTS)
     areas_m2: list[float] = []
     for face, face_fixed_m2 in zip(faces, fixed_m2, strict=True):
         # These add up to the precision of the whole; a small face need not be as exact.
         allowed_m2 = _FREE_FORM_AREA_RTOL * (abs(face_fixed_m2) + mean_m2) / 2.0
         face_m2: float | None = None
         try:
-            face_m2 = _face_area_m2(face, allowed_m2)
+            face_m2 = _face_area_m2(face, allowed_m2, max_points)
         except Exception as exc:
             # OCCT exceptions have no common base class but Exception; see :func:`_occt_errors`.
             if not type(exc).__module__.startswith("OCP."):

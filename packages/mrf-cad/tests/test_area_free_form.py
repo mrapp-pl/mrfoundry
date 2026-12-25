@@ -244,6 +244,35 @@ def test_an_offset_face() -> None:
     assert area_m2(face) == pytest.approx(expected_m2, rel=2e-6)
 
 
+@pytest.mark.parametrize("offset_m", [0.002, -0.002, 0.2])
+@pytest.mark.parametrize("build", [_ball, _torus_with_hole])
+def test_an_offset_spline_is_evaluated_from_its_poles(
+    build: Callable[[], TopoDS_Shape], offset_m: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One call of OCCT for each point took 7 s for a face with 21 x 4 knots."""
+    nurbs = solids._to_face(TopExp_Explorer(_to_nurbs(build()), TopAbs_FACE).Current())
+    surface = Geom_OffsetSurface(BRep_Tool.Surface_s(nurbs), offset_m)
+    face = BRepBuilderAPI_MakeFace(surface, 1e-6).Face()
+    mirror = gp_Trsf()
+    mirror.SetMirror(gp_Ax2(gp_Pnt(0.1, 0.2, 0.3), gp_Dir(1, 2, 3)))
+    mirrored = BRepBuilderAPI_Transform(face, mirror, True).Shape()
+    calls = 0
+    from_surface = solids._AreaDensity._from_surface
+
+    def counted(self: solids._AreaDensity, *args: NDArray[np.float64]) -> NDArray[np.float64]:
+        nonlocal calls
+        calls += 1
+        return from_surface(self, *args)
+
+    monkeypatch.setattr(solids._AreaDensity, "_from_surface", counted)
+    from_poles_m2, mirrored_m2 = area_m2(face), area_m2(mirrored)
+    assert calls == 2  # the check at a few points, once for each face
+
+    monkeypatch.setattr(solids._AreaDensity, "_agrees_with_surface", lambda self: False)
+    assert from_poles_m2 == pytest.approx(area_m2(face), rel=1e-9)
+    assert mirrored_m2 == pytest.approx(from_poles_m2, rel=1e-9)
+
+
 def test_the_area_does_not_depend_on_place_side_or_direction() -> None:
     body = _to_nurbs(_cone_with_blind_hole())
     expected_m2 = area_m2(body)
@@ -403,5 +432,6 @@ def test_the_integration_ends_when_it_does_not_reach_the_precision(
     body = _to_nurbs(_torus_with_hole())
     monkeypatch.setattr(solids, "_FREE_FORM_AREA_RTOL", 0.0)
     monkeypatch.setattr(solids, "_AREA_MAX_POINTS", 100_000)
+    monkeypatch.setattr(solids, "_AREA_MIN_POINTS", 100_000)
 
     assert area_m2(body) == pytest.approx(area_m2(_torus_with_hole()), rel=STEP_VERIFY_RTOL)
