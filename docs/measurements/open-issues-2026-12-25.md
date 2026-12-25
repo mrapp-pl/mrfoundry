@@ -33,7 +33,7 @@
 | #2490 junction of bars that freezes last | The user guide says it (#2537). The cross with bars of 28 mm still gets no hot spot and no warning; partner A decides whether to warn. |
 | #2418 modulus of a riser on a neck | The help and `docs/cli.md` say it. Missing: the decision whether the rules calculate the ring around the neck. |
 | #1060 short thin rib | No longer silent: every case I ran gives a warning (rib 5 mm long on 40 mm, 4 mm long on 196 mm, bar 15 x 20 x 100 mm in four positions). The estimate is still wrong (4 instead of 3 voxels, or the whole cube), and its strict xfail is still there. The fix changes a definition, so it needs partner A. The slow web now takes 17 s instead of 42 s. |
-| #1067 exact distance field | In use since #2383, analysis version 5, oracle tests pass. Missing: models whose bodies nearly touch keep the old field, and #2383 measured 33 to 244 s for the distance step in its three slowest cases, against a limit of 30 s. |
+| #1067 exact distance field | In use since #2383, analysis version 5, oracle tests pass. The three slow cases of #2383 (33, 164 and 244 s) are fixed by #2483: measured again with 4 threads, they take about 3, 17 and 25 s. Still above the limit of 30 s near 100 million cells: a finely meshed torus (34 s) and a block with finely meshed oblique faces (59 s), both measured while other jobs ran. Also missing: models whose bodies nearly touch keep the old field. |
 | #1069 hot spots on the exact field | The false warning on the tilted plate is gone. Missing: the decision on the threshold, which makes the number of hot spots depend on the grid. |
 | #1070 exact volume fractions | The modulus uses them (#2550). Missing: a rule for voxels in which the surfaces of two bodies cross, where the volume is still counted in whole voxels. |
 | #22 inscribed radius at junctions | L and T now meet half a voxel (-0.31 and -0.39). X is still 0.71 voxel too low; that is #1068. |
@@ -57,7 +57,7 @@ Small parts of issues in other lists that need no decision either:
 
 3. #2209: the module text of `hot_spots.py` still says that a bar is split evenly "whatever the orientation of the casting in the grid". Correct it, and add a test with a turned symmetric casting.
 4. #2208: a test with a junction beside a thicker section, which records what the program does today.
-5. #1067: make the distance step faster for models with many triangles.
+5. #1067: make the distance step faster for finely meshed flat faces that are oblique to the grid.
 
 ## (d) Waits for a decision or a source
 
