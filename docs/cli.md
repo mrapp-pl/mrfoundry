@@ -257,7 +257,8 @@ change written between that second read and the end of the save is still lost.
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
 line that names the options to use follows them, for the first of these cases that applies:
 
-- a gap narrower than a voxel is closed on the grid (only a finer `--spacing-mm` helps),
+- a gap narrower than a voxel is closed on the grid (only a finer `--spacing-mm` helps,
+  and only for gaps wide enough for a voxel),
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
   `--thinnest-wall-mm`),
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a

@@ -276,7 +276,8 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
     elif UNRESOLVED_GAP_QUANTITY in quantities:
         print(
             "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
-            "spacing with --spacing-mm (the thinnest wall does not change this)",
+            "spacing with --spacing-mm, which opens only gaps wide enough for a voxel (the "
+            "thinnest wall does not change this)",
             file=err,
         )
     elif quantities & UNRESOLVED_SOLID_QUANTITIES:

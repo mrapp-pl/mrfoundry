@@ -82,11 +82,12 @@ From an estimate on a grid with largest voxel edge ``h`` the next spacing is
   any spacing, so the search ended at the cell limit (issue #2571: two overlapping blocks
   with a longest edge of 120 mm took 99 million cells). The fill check still reports it, and
   the thinnest wall is then not determined. Two faces count as one within the offset of the
-  test points (``_INSIDE_OFFSET_FRACTION`` in :mod:`mrfoundry.geometry.shells`). Faces a
-  little farther apart, by design or by rounding far from the origin, and thin overlaps are
-  still searched for, up to the cell limit. The unresolved share itself does not tell whether
-  to go on: a wall can stay lost for several passes, with a rising share, before one brings
-  it back (a 5 mm fin on a 200 mm block: 6.2 %, 7.2 % and 7.7 %, then 0);
+  test points (``_INSIDE_OFFSET_FRACTION`` in :mod:`mrfoundry.geometry.shells`). An
+  overlap a little thicker than that, by design or by rounding far from the origin, is still
+  searched for, up to the cell limit; faces that far apart are a gap. The unresolved share
+  itself does not tell whether to go on: a wall can stay lost for several passes, with a rising
+  share, before one brings it back (a 5 mm fin on a 200 mm block: 6.2 %, 7.2 % and 7.7 %, then
+  0). A closed gap counts here only where a finer grid can open it ("Closed gaps" below);
 * at most ``t / N``, and at most ``h /`` :data:`CONFIRMED_REFINEMENT_RATIO`, while more
   than the tolerated share of the surface lies on sections with fewer than ``N`` voxels
   across them (the thin-section measure of :mod:`mrfoundry.mesh.fill_check`, threshold
@@ -131,6 +132,27 @@ the surface lies on sections thinner than ``t - u``
 (:func:`~mrfoundry.mesh.fill_check.sections_thinner_than`): such a section has no ridge at
 all, so no refinement shows it to the estimate (a 12 mm web 6 mm tall between two 30 mm
 flanges, or the 20 mm back wall of a C section where it joins the arms beside a slot).
+
+Closed gaps. Two bodies that touch along a curved face with facets that do not match leave slits
+about as deep as the chords of the facets. The search for them ended at the cell limit, and they
+were still closed there (issue #2673: a 40 mm neck in a 100 mm block, tessellated to 0.17 mm, took
+99.9 million cells of 0.22 mm). So a closed gap refines the grid only when
+:func:`~mrfoundry.mesh.fill_check.finer_grid_opens_gaps` holds: more than the tolerated share of
+the surface lies in closed gaps at least as wide as the shortest voxel edge within the cell limit,
+or one of the grids the search would take passes the gap measure at the points now in a closed gap.
+The width alone is not enough: a gap much narrower than a voxel is open on a grid whose voxel
+centers happen to fall into it (a slot of 0.2 mm between two 40 mm blocks, on 7.7 mm voxels).
+Otherwise the search still takes the grids of a search for the gap, but ends at the first one that
+lost no wall, has ``N`` voxels across every section by the thin-section measure, and across the
+estimate. It does not wait for the estimate to settle: slits that are open in some voxels only
+change it from grid to grid, and with a closed gap the thinnest wall is not determined anyway. So
+where the search for the gap would end on a grid that shows it, the search goes on, and where it
+would not, the same warning on closed gaps comes earlier. Two things are not covered. The grids
+looked at halve the spacing each time, but the estimate on one of them can ask for a finer next one.
+And where slits keep the gap measure from passing, a gap narrower than the finest voxel beside them
+is not searched for, though a grid might show it by chance; it counts in the warning. Where the
+triangles are not consistently oriented the thin sections are not known, so the estimate has to
+settle as usual.
 
 Measured accuracy with the default parameters, each number checked by the tests of
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
@@ -615,7 +637,7 @@ class _Refinement:
     selected: _Pass
     passes: tuple[EstimatePass, ...]
     stable: bool
-    stopped_at_gaps: bool
+    stopped_at_gaps: bool = False
     """Whether the search ended at gaps that no finer grid opens, without a settled estimate."""
 
 

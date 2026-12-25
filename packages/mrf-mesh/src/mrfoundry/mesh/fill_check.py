@@ -75,6 +75,9 @@ point and made the fill check 2.5 to 4 times slower than the rest of the pass (r
 #306: the default path on a hollow sphere of 100 mm with a 6 mm wall took 0.74 s on main,
 3.62 s with the test on every point and 1.16 s now).
 
+A closed gap does not always mean that a finer grid is worth a try:
+:func:`finer_grid_opens_gaps` tells the automatic spacing when it is (issue #2673).
+
 The surface, the gap and the thin-section measure can also be located on the model
 (:func:`locate_fill_check`, issue #1147): each sample point is attributed to the triangle it
 lies on, so every triangle gets its own counts and a flag per measure. The points, the
@@ -826,7 +829,11 @@ def _gaps_narrower_than(
     width_m: float,
 ) -> NDArray[np.bool_]:
     """Which points on the surface have an opposite face closer than ``width_m`` outside the
-    material (the ball test of :func:`finer_grid_opens_gaps`)."""
+    material (the ball test of :func:`finer_grid_opens_gaps`).
+
+    Only the nearest face is looked at. Within a radius of the rim of a gap it can be a side
+    face of the other body, and the point then counts as wide: a search too many, not one too
+    few."""
     outward = sides.outward(points, face)
     radius_m = 0.5 * width_m
     corners = triangles_m.reshape(-1, 3)
@@ -1181,7 +1188,8 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                     f"voxel outside the solid within one voxel (at most "
                     f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so gaps narrower than a "
                     "voxel are closed on the grid, which joins the metal on both sides; give a "
-                    "finer voxel spacing, or merge separate bodies that should touch in CAD"
+                    "finer voxel spacing, which opens only gaps wide enough for a voxel, or merge "
+                    "separate bodies that should touch in CAD"
                 ),
             )
         )
