@@ -9,6 +9,8 @@ without a riser and why, and which cells of each region froze last::
     simulate_solidification(..., observers=[regions])
     regions.result.isolated_regions
 
+``mrfoundry.workflow.run_solidification`` takes the same ``observers``.
+
 What a region is
 ----------------
 

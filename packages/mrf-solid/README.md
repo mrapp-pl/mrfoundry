@@ -62,7 +62,8 @@ result.warnings  # must be shown with the result (rule 11)
 save_solidification_result(result, "results.h5")
 ```
 
-The regions come from an observer passed to the same call:
+The regions come from an observer passed to the same call, or to
+`mrfoundry.workflow.run_solidification`, which also gives the warnings of the workflow:
 
 ```python
 regions = LiquidRegions()  # connectivity=6, every_steps=1

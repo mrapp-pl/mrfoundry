@@ -77,6 +77,17 @@ the caller, without a result, even when all steps are done.
 With ``stop_when_solid`` a run rarely takes all the steps it may take, so show ``solid_share``. The
 run is over when the function returns, not when a report has a certain value.
 
+Observers
+---------
+
+``observers`` see every step (:mod:`mrfoundry.solid.observers`), for example
+:class:`~mrfoundry.solid.Niyama` and :class:`~mrfoundry.solid.LiquidRegions`. They do not change
+the times and temperatures. Their warnings are in the ``warnings`` of the run, their settings in its
+provenance; their results are read from the observers once the run has returned. A run that is
+stopped finishes them, a run that is cancelled or fails does not. They see nothing of the
+preparation, so a run that is refused or cancelled there leaves them as they were, and the estimate
+and the limits count neither their time nor their memory.
+
 Open tops
 ---------
 
@@ -152,6 +163,7 @@ from mrfoundry.solid import (
     RunSettings,
     Side,
     SolidificationResult,
+    StepObserver,
     SymmetryPlane,
     ThermalState,
     Thermocouple,
@@ -573,11 +585,11 @@ class SolidificationRun:
         domain: the domain of the run with its bodies and interface areas.
         estimate: the estimate made before it.
         timings_s: wall-clock time of each stage.
-        warnings: every warning of the import, the inputs, the grid, the domain and the solver
-            (rule 11), in the form a project stores them.
+        warnings: every warning of the import, the inputs, the grid, the domain, the solver and
+            the observers (rule 11), in the form a project stores them.
         source_keys: keys of the sources of the two temperatures and the material properties.
-        provenance: JSON-serializable record of the model, the inputs, the materials, the grid
-            and the solver.
+        provenance: JSON-serializable record of the model, the inputs, the materials, the grid,
+            the solver and the observers.
     """
 
     result: SolidificationResult
@@ -630,6 +642,7 @@ class PreparedSolidification:
     def run(
         self,
         *,
+        observers: Sequence[StepObserver] = (),
         check_cancelled: CancelCheck | None = None,
         report_stage: StageReporter | None = None,
         report_progress: RunProgressReporter | None = None,
@@ -638,19 +651,24 @@ class PreparedSolidification:
         """Simulate the solidification.
 
         Args:
+            observers: see every step and add their warnings (module docstring, "Observers").
             check_cancelled: called before the run and before every time step; raises to stop.
             report_stage: called with :data:`STAGE_SOLIDIFICATION`.
             report_progress: called with the progress (module docstring).
             stop_requested: asked after a step whether to end the run with the result so far.
+
+        Raises:
+            ValueError: two observers share a name, or an observer cannot work with this run.
         """
+        observers = _checked_observers(observers)
         _check_callable(report_progress=report_progress, stop_requested=stop_requested)
         stages = _Stages(check_cancelled, report_stage, dict(self._timings_s))
         stages.start(STAGE_SOLIDIFICATION)
-        progress = None
         if report_progress is not None:
             assert self.estimate.time_steps is not None  # known for a run that was not refused
             end_time_s = self._inputs.settings.end_time_s
             progress = _Progress(report_progress, end_time_s, self.estimate.time_steps)
+            observers = (*observers, progress)
         result = _simulate(
             self.domain,
             self._inputs,
@@ -658,7 +676,7 @@ class PreparedSolidification:
             self._pour,
             self._mold,
             lambda problem: _CheckedStep(self._update_step(problem), check_cancelled),
-            progress,
+            observers,
             stop_requested,
         )
         stages.stop()
@@ -688,6 +706,7 @@ def run_solidification(
     resolver: ProfileResolver | None = None,
     limits: RunLimits | None = None,
     update_step: UpdateStepFactory = NativeUpdateStep,
+    observers: Sequence[StepObserver] = (),
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
     report_progress: RunProgressReporter | None = None,
@@ -699,6 +718,7 @@ def run_solidification(
     The arguments and errors are those of :func:`prepare_solidification` and
     :meth:`PreparedSolidification.run`.
     """
+    observers = _checked_observers(observers)
     _check_callable(report_progress=report_progress, stop_requested=stop_requested)
     prepared = prepare_solidification(
         model,
@@ -712,6 +732,7 @@ def run_solidification(
         now=now,
     )
     return prepared.run(
+        observers=observers,
         check_cancelled=check_cancelled,
         report_stage=report_stage,
         report_progress=report_progress,
@@ -1224,7 +1245,7 @@ def _simulate(
     pour: _Temperature,
     mold: _Temperature,
     update_step: UpdateStepFactory,
-    progress: _Progress | None = None,
+    observers: Sequence[StepObserver] = (),
     stop_requested: StopRequest | None = None,
 ) -> SolidificationResult:
     result = simulate_solidification(
@@ -1234,11 +1255,11 @@ def _simulate(
         settings=inputs.settings,
         outer=inputs.outer,
         thermocouples=inputs.thermocouples,
-        observers=() if progress is None else (progress,),
+        observers=observers,
         update_step=update_step,
         stop_requested=stop_requested,
     )
-    # Watching a run changes nothing in it, so its record does not mention it.
+    # Reporting the progress changes nothing in a run, so its record does not mention it.
     result.provenance["observers"].pop(_Progress.name, None)
     return result
 
@@ -1246,7 +1267,7 @@ def _simulate(
 class _Progress:
     """Observer that reports how far the run is."""
 
-    name: Final = "progress"
+    name: Final = "mrfoundry.workflow.progress"
 
     def __init__(self, report: RunProgressReporter, end_time_s: float, max_step_count: int) -> None:
         self._report = report
@@ -1294,6 +1315,17 @@ class _Progress:
                 max_remaining_s=per_step_s * (self._max_step_count - self._step_count),
             )
         )
+
+
+def _checked_observers(observers: Sequence[StepObserver]) -> tuple[StepObserver, ...]:
+    """The observers of the caller. Wrong names are an error before the grid is made."""
+    observers = tuple(observers)
+    names = [observer.name for observer in observers]
+    if len(set(names)) != len(names):
+        raise ValueError(f"every observer needs its own name, got {names}")
+    if _Progress.name in names:
+        raise ValueError(f"the observer name {_Progress.name!r} is taken by report_progress")
+    return observers
 
 
 def _check_callable(**functions: object) -> None:

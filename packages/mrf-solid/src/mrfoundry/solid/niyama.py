@@ -12,6 +12,7 @@ K^0.5*s^0.5/m. :class:`Niyama` is an observer of the run (:mod:`mrfoundry.solid.
     simulate_solidification(..., observers=[niyama])
     niyama.result
 
+``mrfoundry.workflow.run_solidification`` takes the same ``observers``.
 ``mrfoundry.core.units.niyama_per_m_to_per_mm`` converts to the unit used in the literature,
 for reports.
 

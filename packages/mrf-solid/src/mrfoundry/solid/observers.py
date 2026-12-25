@@ -1,11 +1,10 @@
 """A look at every step of a run (ADR 0014).
 
 Some results need every step and not only the output times: the gradient at the moment a cell
-freezes, or the time at which the liquid falls apart into separate regions. A
-:class:`StepObserver` computes one of them. It is passed to
-:func:`mrfoundry.solid.simulate_solidification` in ``observers`` and sees each step after it is
-taken. It must not change the run: the states are read-only, and nothing else it is given may be
-written to either.
+freezes, or the time at which the liquid falls apart into separate regions. A :class:`StepObserver`
+computes one of them. It is passed in ``observers`` to ``mrfoundry.workflow.run_solidification`` or
+:func:`mrfoundry.solid.simulate_solidification` and sees each step after it is taken. It must not
+change the run: the states are read-only, and nothing else it is given may be written to either.
 
 The calls
 ---------

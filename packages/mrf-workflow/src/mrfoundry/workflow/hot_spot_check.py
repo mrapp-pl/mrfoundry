@@ -6,8 +6,8 @@ casting surface as the last to freeze. A solidification run calculates where met
 and reports where they disagree::
 
     six, corners = LiquidRegions(), LiquidRegions(connectivity=26, name="liquid_regions_26")
-    run = simulate_solidification(..., observers=[six, corners])
-    check = check_hot_spots(find_hot_spots(field), run, [six.result, corners.result])
+    run = run_solidification(..., observers=[six, corners])
+    check = check_hot_spots(find_hot_spots(field), run.result, [six.result, corners.result])
 
 Neither side is the truth. The geometry knows no chill, no hot sand and no material; the run is
 as good as its grid and its properties. Agreement is no sign of a sound casting.
