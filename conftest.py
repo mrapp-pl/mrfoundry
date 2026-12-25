@@ -157,6 +157,49 @@ def _no_unexpected_modal_dialog(request: pytest.FixtureRequest) -> Iterator[None
         yield
 
 
+def _fail_on_held_modifier() -> None:
+    """Fail when Qt takes a keyboard modifier as held, and release it first.
+
+    Qt keeps the modifiers of the last key or mouse event of ``QTest``. After
+    ``QTest.keyClick`` with Ctrl+Shift, ``QApplication.keyboardModifiers()`` stays at Shift, and
+    the later tests of the process then select table rows as if a user held Shift. The release
+    comes before the failure, so only the test that left the modifier fails.
+
+    Nothing happens without a ``QApplication``: a machine without a usable Qt platform has a
+    plain ``QCoreApplication`` or none, and may not be able to import ``QtWidgets`` at all.
+    """
+    if "PySide6.QtWidgets" not in sys.modules:
+        return
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    if not isinstance(QApplication.instance(), QApplication):
+        return
+    held = QApplication.keyboardModifiers()
+    if held == Qt.KeyboardModifier.NoModifier:
+        return
+    # A key event without modifiers resets the state; the widget only has to receive it.
+    QTest.keyRelease(QWidget(), Qt.Key.Key_Shift)
+    pytest.fail(
+        f"the test left a keyboard modifier held: {held.name}. Send "
+        "QTest.keyRelease(widget, Qt.Key.Key_Shift) after the event that uses the modifier."
+    )
+
+
+@pytest.fixture
+def fail_on_held_modifier() -> Callable[[], None]:
+    """The check that runs after every test, for the test of the check itself."""
+    return _fail_on_held_modifier
+
+
+@pytest.fixture(autouse=True)
+def _no_held_modifier() -> Iterator[None]:
+    """Fail the test that leaves a keyboard modifier held, not the tests after it."""
+    yield
+    _fail_on_held_modifier()
+
+
 @pytest.fixture
 def pdf_fonts(qapp: "QApplication") -> None:
     """Skip a test that renders a PDF when this Qt platform has no fonts.

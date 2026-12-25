@@ -11,8 +11,9 @@ import pytest
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, Shortcut, key_sequences, shared_keys
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import Qt
     from PySide6.QtGui import QKeySequence
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.main_window import MainWindow
 
@@ -271,6 +272,37 @@ def test_the_table_is_in_the_order_of_the_window_menus(window: "MainWindow") -> 
     assert table_actions == sorted(table_actions, key=menu_order.index)
 
 
+def _click_ctrl_shift(widget: "QWidget", key: "Qt.Key") -> None:
+    """Click Ctrl+Shift+``key`` and leave no modifier held for the next event or test."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    ctrl_shift = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+    QTest.keyClick(widget, key, ctrl_shift)
+    QTest.keyRelease(widget, Qt.Key.Key_Shift)  # Qt keeps Shift as held after the click
+
+
+@pytest.mark.gui
+def test_a_modifier_left_held_fails_the_test_and_is_released(
+    qapp: "QApplication", fail_on_held_modifier: Callable[[], None]
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+
+    widget = QWidget()
+    fail_on_held_modifier()  # nothing is held yet
+    ctrl_shift = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+    QTest.keyClick(widget, Qt.Key.Key_O, ctrl_shift)
+    with pytest.raises(pytest.fail.Exception, match="held: ShiftModifier"):
+        fail_on_held_modifier()
+    assert qapp.keyboardModifiers() == Qt.KeyboardModifier.NoModifier
+    fail_on_held_modifier()
+
+    _click_ctrl_shift(widget, Qt.Key.Key_O)
+    assert qapp.keyboardModifiers() == Qt.KeyboardModifier.NoModifier
+
+
 @pytest.mark.gui
 def test_a_disabled_action_keeps_its_key_and_the_key_does_nothing(
     window: "MainWindow", qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
@@ -279,7 +311,6 @@ def test_a_disabled_action_keeps_its_key_and_the_key_does_nothing(
     from PySide6.QtGui import QKeySequence
     from PySide6.QtTest import QTest
 
-    ctrl_shift = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
     # No STEP solid: Export STEP is disabled and keeps its key.
     window._update_actions()
     assert not window.export_step_action.isEnabled()
@@ -292,7 +323,7 @@ def test_a_disabled_action_keeps_its_key_and_the_key_does_nothing(
     window.show()
     window.activateWindow()
     assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
-    QTest.keyClick(window, Qt.Key.Key_O, ctrl_shift)
+    _click_ctrl_shift(window, Qt.Key.Key_O)
     assert fired == [True]  # the key works while the action is enabled
 
     # While a job runs, Open model is disabled: it keeps its key, and the key does nothing.
@@ -300,7 +331,7 @@ def test_a_disabled_action_keeps_its_key_and_the_key_does_nothing(
     window._update_actions()
     assert not window.open_model_action.isEnabled()
     assert window.open_model_action.shortcuts() == [QKeySequence("Ctrl+Shift+O")]
-    QTest.keyClick(window, Qt.Key.Key_O, ctrl_shift)
+    _click_ctrl_shift(window, Qt.Key.Key_O)
     qapp.processEvents()
     assert fired == [True]
     # The shortcut list can still be opened while a job runs.
