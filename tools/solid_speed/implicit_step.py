@@ -133,7 +133,17 @@ from mrfoundry.solid import (
 from mrfoundry.solid.conduction import step_limit
 from mrfoundry.solid.run_setup import set_up_run
 
-COMPILE = "g++ -O3 -std=c++20 -ffp-contract=off -pthread -shared -fPIC -Wall -Wextra".split()
+COMPILE = [
+    "g++",
+    "-O3",
+    "-std=c++20",
+    "-ffp-contract=off",
+    "-pthread",
+    "-shared",
+    "-fPIC",
+    "-Wall",
+    "-Wextra",
+]
 PHASES = ("setup", "sweep", "residual", "coarse", "prolong", "finish", "lines")
 
 
@@ -363,7 +373,7 @@ class ImplicitStep:
         self.highest_k = max(self.highest_k, report.highest_k)
         for name, wall_s in zip(PHASES, report.phase_s, strict=True):
             self.phase_s[name] += wall_s
-        return heat_j
+        return float(heat_j)
 
 
 class SampledStep:
