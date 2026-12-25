@@ -44,6 +44,8 @@ class ClaimWords:
     """Only names a question: ``which riser freezes``, ``whether it is right``."""
     asking: str
     """The first word of a question that the assistant asks: "Is that fine?" claims nothing."""
+    stating: str
+    """With one of these a question claims something: "shall I size the riser that ..."."""
     pointers: str
     """Points to a warning or repeats what it says: ``see the warning``."""
     negations: str
@@ -54,8 +56,6 @@ class ClaimWords:
     """The words of the other lists that a disclaimer may have, such as ``correct``."""
     permitted_when_pointing: str
     """The words of the other lists that a pointer may have, such as ``warnings``."""
-    permitted_when_affirmed: str
-    """The words of the other lists that any clause without a negation may have: ``overlap``."""
     verdicts: str
     """The start of an answer that is a verdict by itself: ``yes``, ``go ahead``."""
     yes: str
@@ -63,6 +63,9 @@ class ClaimWords:
     questions_about_freezing: str
     """What makes a question of the engineer one that a "yes" would answer with a claim."""
     questions_about_trust: str
+    needs_freezing_statement: str
+    """In a question of the engineer: the program adds its statement on freezing to the answer."""
+    needs_trust_statement: str
     text_around: str
     """Speaks about another part of the answer, so it could turn a statement of the program."""
 

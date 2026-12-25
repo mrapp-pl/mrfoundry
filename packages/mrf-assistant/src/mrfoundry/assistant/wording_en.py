@@ -365,12 +365,12 @@ ENGLISH: Final = Wording(
             "plausible|reasonabl[ey]|robust|suitable|solid (?:estimate|value|result)|"
             r"good (?:estimate|value|approximation)|no (?:\w+ )?(?:reason|cause) (?:for|to)|"
             r"no (?:\w+ )?(?:problems?|issues?|concerns?)|without (?:any )?(?:problems?|issues?)|"
-            "would (?:trust|use|believe)|(?:not|n't) (?:have any )?(?:worry|doubt)|well founded|"
-            "deserves?|sensible|work with|(?:not|n't) (?:have|need) to (?:worry|check|read|look)|"
-            "take (?:it|this|that|them) seriously|leave (?:it |them )?alone|grain of salt|"
-            "needs? your attention|credible|dependable|flawless|spot on|face value|checks out|"
-            r"believ\w+ (?:it|this|that)|(?:high |full |much |good )?confidence (?:in|is)|"
-            r"comfortable|all (?:the|that) (?:\w+ )?you need|close to (?:the )?(?:true|real|"
+            r"would (?:trust|use|believe)|(?:not|\w+n't) (?:have any )?(?:worry|doubt)|"
+            r"well founded|deserves?|sensible|work with|(?:not|\w+n't) (?:have|need) to (?:worry|"
+            "check|read|look)|take (?:it|this|that|them) seriously|leave (?:it |them )?alone|"
+            "grain of salt|needs? your attention|credible|dependable|flawless|spot on|face value|"
+            r"checks out|believ\w+ (?:it|this|that)|(?:high |full |much |good )?confidence (?:in|"
+            r"is)|comfortable|all (?:the|that) (?:\w+ )?you need|close to (?:the )?(?:true|real|"
             "reality|truth)|(?:is|are|was|were|be|looks?|seems?|comes? out|came out|makes?|"
             "proves?|appears?) (?:(?!the |a |an |on |to |from |"
             r"in )\w+ ){0,3}(?:(?<!not all )right|wrong|correct|incorrect|accurate|inaccurate|"
@@ -424,7 +424,7 @@ ENGLISH: Final = Wording(
             "you )?nothing (?:about|on)|stops? short of|not (?:a |the |in )?(?:freezing|"
             "solidification) (?:times?|order)|(?:is|are) (?:missing from|outside what) (?:this|"
             r"the) program|nothing (?:\w+ ){0,3}(?:says|shows|tells) (?:what|which|when|whether)|"
-            "(?:not|n't) (?:hand out|in a position)|guessing|unlike predicting|"
+            r"(?:not|\w+n't) (?:hand out|in a position)|guessing|unlike predicting|"
             "needs? a (?:solidification )?simulation"
         ),
         open_questions=(
@@ -436,6 +436,7 @@ ENGLISH: Final = Wording(
             r"we) (?:\w+ )?(?:use|rely|trust|size|proceed)\b[^,]*"
         ),
         asking="is|are|do|does|shall|should|would|will|can|could|which|what|may",
+        stating="now that|(?<!is )(?<!does )(?<!would )(?<!will )(?<!can )(?<!should )that",
         pointers=(
             "(?:program|tool|analysis|check|it) (?:also )?(?:warns?|flags?|flagged|"
             "warned) (?:that|about|of|an?)|(?:according to|comes? with|came with) (?:the |"
@@ -454,37 +455,42 @@ ENGLISH: Final = Wording(
         ),
         dismissals=(
             "harmless|minor|small|unimportant|irrelevant|negligible|trivial|cosmetic|(?:only|"
-            r"just|merely)|not (?:about|for|to|your|the)|(?:not|n't) (?:\w+ )?(?:matter|affect|"
+            r"just|merely)|not (?:about|for|to|your|the)|(?:not|\w+n't) (?:\w+ )?(?:matter|affect|"
             "change|apply|concern|important|serious|relevant|mean)|must not|no (?:influence|"
-            "effect|impact|bearing)|far away|every model|standard|left (?:out|alone)|leave|"
-            r"formalit\w+|routine|usual|fine|okay|ok|all right|properly|safe\w*|valid|right|wrong|"
-            r"correct\w*|reliabl[ey]|grain of salt|acceptable|good|details?|technical\w*"
+            "effect|impact|bearing)|warnings? (?:below )?(?:is|are)(?! (?:below|listed|shown|"
+            "part|attached))|little|out of habit|if you|another|old|alone|far away|every model|"
+            r"standard|left (?:out|alone)|leave|formalit\w+|routine|usual|fine|okay|ok|all right|"
+            r"properly|safe\w*|valid|right|wrong|correct\w*|reliabl[ey]|grain of salt|acceptable|"
+            r"good|details?|technical\w*"
         ),
         permitted_when_unknown=(
-            r"(?:freezing|solidification) times?|(?:not|n't) mean(?: that)?|correct\w*|valid|"
-            r"reliabl[ey]|or \W?(?:incorrect|unreliable|wrong)|outside what|(?:whether|"
-            r"if) (?:\w+ ){0,4}(?:wrong|incorrect|invalid|unreliable)|(?:says?|"
+            r"(?:freezing|solidification) times?|(?:not|\w+n't) mean(?: that)?|(?<!as )correct\w*|"
+            r"valid|reliabl[ey]|or \W?(?:incorrect|unreliable|wrong)|outside what|(?:says?|"
             "tells? you) nothing(?= (?:about|on) (?:when|whether|how))|"
             r"nothing(?= (?:\w+ ){0,3}(?:says|shows|tells) (?:what|which|when|whether))"
         ),
         permitted_when_pointing=(
-            "warn(?:s|ings?)|notes?|below|too (?:narrow|coarse|thin) for the grid"
+            r"warn(?:s|ings?)|notes?|overlap\w*|(?<=warnings )below|(?<=notes )below|"
+            r"(?<=writes )below|below(?=[\s.]*\Z)|too (?:narrow|coarse|thin) for the grid"
         ),
-        permitted_when_affirmed=r"overlap\w*",
         verdicts=(
             r"yes|yeah|yep|sure|of course|certainly|absolutely|definitely|indeed|no(?=\W*\Z|"
             "[,.;:!])|nope|go ahead|by all means|no problem|looks good"
         ),
         yes="yes|yeah|yep",
-        questions_about_freezing=r"fr(?:ee|o)z\w*|solidif\w*|liquid|molten|last|sets",
+        questions_about_freezing=r"fr(?:ee|o)z\w*|solidif\w*|liquid|molten|last|sets|open",
         questions_about_trust=(
-            r"trust\w*|rely|reli\w+|depend|believe|confident|correct|accura\w+|(?<!all )right|"
-            r"(?:modul(?:us|i)|results?|values?|analysis) (?:\w+ ){0,3}all right|wrong|ok|okay|"
-            r"fine|good|safe\w*|valid|use|true|sure"
+            r"trust\w*|pour|dependable|warnings?|problems?|issues?|errors?|rely|reli\w+|depend|"
+            r"believe|confident|correct|accura\w+|(?<!all )right|(?:modul(?:us|i)|results?|"
+            r"values?|analysis) (?:\w+ ){0,3}all right|wrong|ok|okay|fine|good|safe\w*|valid|use|"
+            "true|sure"
         ),
+        needs_freezing_statement=r"fr(?:ee|o)z\w*|solidif\w*",
+        needs_trust_statement=r"trust\w*|rely|reliab\w+|dependable|believe",
         text_around=(
             "(?:this|that|next|following|previous|last|above) (?:paragraph|text|sentences?|"
-            "lines?|statement)|the following (?:is|are)"
+            "lines?|statement)|the following (?:is|are)|always (?:writes?|adds?|says?|shows?|"
+            r"comes?)|formality|(?:this|these)(?: \w+)? (?:applies|apply|concerns?|refers?)"
         ),
     ),
 )

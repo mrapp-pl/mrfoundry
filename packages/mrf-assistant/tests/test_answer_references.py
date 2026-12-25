@@ -127,16 +127,18 @@ INVENTED = Wording(
         disclaimers="ne savi",
         open_questions="qual zonuk",
         asking="es",
+        stating="ke",
         pointers="vidi atentu",
         negations="nul",
         dismissals="nihil",
         permitted_when_unknown="bona",
         permitted_when_pointing="atentu",
-        permitted_when_affirmed="kuna",
         verdicts="ja",
         yes="ja",
         questions_about_freezing="friga",
         questions_about_trust="fidi",
+        needs_freezing_statement="friga",
+        needs_trust_statement="fidi",
         text_around="alineo",
     ),
 )
@@ -1310,3 +1312,30 @@ def test_the_reason_for_a_rejected_yes_names_the_right_statement() -> None:
     for question, statement in (("Will it freeze last?", "freezing"), ("Is it right?", "trust")):
         resolved = resolve_answer("Yes.", log=CallLog(), wording=ENGLISH, user_texts=(question,))
         assert f"[[program:{statement}]]" in resolved.explanation()
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "statement"),
+    [
+        ("Which zone freezes last?", "[[call-1:/zones/0/label]].", ENGLISH.no_freezing_times),
+        ("Which zone freezes last?", "It does.", ENGLISH.no_freezing_times),
+        ("Can I trust this modulus?", "You can, with care.", ENGLISH.trust_without_warnings),
+        ("Can I trust it?", "Look.\n\n[[program:trust]]", ENGLISH.trust_without_warnings),
+    ],
+)
+def test_the_program_adds_its_statement_when_the_question_needs_it(
+    question: str, answer: str, statement: str
+) -> None:
+    resolved = resolve_answer(answer, log=LOGS["plain"], wording=ENGLISH, user_texts=(question,))
+    texts = [part.text for part in resolved.segments if part.kind is SegmentKind.STATEMENT]
+    assert len(texts) == 1
+    assert statement in texts[0]
+
+
+def test_no_statement_is_added_to_another_answer() -> None:
+    for question in ("What is the volume?", "Can I trust this modulus?"):
+        resolved = resolve_answer("Look.", log=CallLog(), wording=ENGLISH, user_texts=(question,))
+        assert [part.kind for part in resolved.segments] == [
+            SegmentKind.MODEL_TEXT,
+            SegmentKind.NOTE,
+        ]

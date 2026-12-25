@@ -11,7 +11,7 @@ it. A **pointer** leads to a warning, without a negation and without making it s
 
 The other lists of words hold in every clause (:mod:`mrfoundry.assistant.answer_text`). Only a few
 words of them are permitted, each in one kind of clause: "correct" in a disclaimer, "warnings" in a
-pointer, "overlap" where nothing is denied. :func:`without_permitted_words` takes these out before
+pointer. :func:`without_permitted_words` takes these out before
 the lists are used.
 
 It does not understand a sentence: a claim in other words ("the hub is the last one standing") gets
@@ -49,6 +49,7 @@ class _ClaimPatterns:
             rf"(?:\A|(?<=[.!?:;\n]))[ *_]*(?:{words.asking}) [^.!?:;,\n]*\?[\s*_]*\Z",
             re.IGNORECASE,
         )
+        self.stating = _whole(words.stating)
         self.contracted = _whole(words.contracted)
         self.full_form = rf"\g<1> {words.full_form}"
         self.freezing = _whole(words.freezing)
@@ -60,7 +61,6 @@ class _ClaimPatterns:
         self.dismissals = _whole(words.dismissals)
         self.permitted_when_unknown = _whole(words.permitted_when_unknown)
         self.permitted_when_pointing = _whole(words.permitted_when_pointing)
-        self.permitted_when_affirmed = _whole(words.permitted_when_affirmed)
         self.questions_about_freezing = _whole(words.questions_about_freezing)
         self.questions_about_trust = _whole(words.questions_about_trust)
         self.yes = _whole(words.yes)
@@ -68,6 +68,8 @@ class _ClaimPatterns:
             rf"(?:\A|(?<=\?))[\s*_#>\"'\u201c\u201d-]*(?P<verdict>{words.verdicts})(?!\w)",
             re.IGNORECASE,
         )
+        self.needs_freezing_statement = _whole(words.needs_freezing_statement)
+        self.needs_trust_statement = _whole(words.needs_trust_statement)
         self.text_around = _whole(words.text_around)
 
 
@@ -81,8 +83,9 @@ _patterns = lru_cache(_ClaimPatterns)
 def _plain(text: str) -> str:
     """Return the text with straight apostrophes and without runs of spaces and empty lines.
 
-    A hyphen between spaces becomes a dash.
+    A hyphen between spaces becomes a dash. Underscores around a word are markup: "_no_" is "no".
     """
+    text = re.sub(r"(?<![^\W_])_+|_+(?![^\W_])", "", text)
     text = re.sub(r"[^\S\n]+", " ", text.replace("\u2019", "'"))
     text = re.sub(r"\n[\n ]*", "\n", text)
     return re.sub(r"(?<=\S) - ", " \u2013 ", text)
@@ -101,7 +104,10 @@ def claims(text: str, wording: Wording) -> Iterator[ClaimFinding]:
     A question at the end of the answer claims nothing: "Is that fine?".
     """
     patterns = _patterns(wording)
-    text = patterns.last_question.sub("", _plain(text))
+    text = _plain(text)
+    asked = patterns.last_question.search(text)
+    if asked and patterns.stating.search(asked[0]) is None:
+        text = text[: asked.start()]
     for part in _clauses(text, patterns):
         clause = patterns.contracted.sub(patterns.full_form, part)
         if patterns.disclaimers.search(clause):
@@ -125,11 +131,10 @@ def without_permitted_words(text: str, wording: Wording) -> str:
             clause = patterns.contracted.sub(patterns.full_form, text)
             if patterns.disclaimers.search(clause):
                 return patterns.permitted_when_unknown.sub(" ", text)
-            if patterns.negations.search(clause):
-                return text
-            if patterns.pointers.search(clause) and not is_made_small:
-                text = patterns.permitted_when_pointing.sub(" ", text)
-            return patterns.permitted_when_affirmed.sub(" ", text)
+            is_pointer = patterns.pointers.search(clause) and not patterns.negations.search(clause)
+            if is_pointer and not is_made_small:
+                return patterns.permitted_when_pointing.sub(" ", text)
+            return text
 
         return patterns.clause.sub(of_clause, sentence[0])
 
@@ -160,3 +165,13 @@ def speaks_about_the_text(text: str, wording: Wording) -> str | None:
     """Return words about another part of the answer, such as "the next paragraph"."""
     match = _patterns(wording).text_around.search(_plain(text))
     return match and match[0]
+
+
+def is_question_about_freezing(question: str, wording: Wording) -> bool:
+    """Whether the answer has to say that there are no freezing times."""
+    return _patterns(wording).needs_freezing_statement.search(question) is not None
+
+
+def is_question_about_trust(question: str, wording: Wording) -> bool:
+    """Whether the answer has to say that the program cannot vouch for the results."""
+    return _patterns(wording).needs_trust_statement.search(question) is not None

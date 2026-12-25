@@ -31,6 +31,9 @@ line, a sentence or a table cell, or after a colon, comma, dash or bracket. "Rai
 [[...]]" is rejected. Only parts may stand inside a sentence. Values that follow the name of
 their part on the same line are written without it: ``zone 1: modulus 16.2 mm``.
 
+The program adds a ``[[program:...]]`` statement itself when the question is about freezing or
+trust and the answer has none: no list of words finds every claim ("the riser in zone 1").
+
 Warnings (AGENTS.md rule 11): a value outside its validity range, and every value of a call with
 warnings, carries a mark. The warning stands under the line of the first such value, or under the
 table, whether the model mentions it or not.
@@ -50,9 +53,14 @@ from enum import StrEnum
 from itertools import islice
 from typing import Final
 
-from mrfoundry.assistant.answer_claims import speaks_about_the_text, verdict
+from mrfoundry.assistant.answer_claims import (
+    is_question_about_freezing,
+    is_question_about_trust,
+    speaks_about_the_text,
+    verdict,
+)
 from mrfoundry.assistant.answer_text import TextFinding, TextProblem, text_findings
-from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning
+from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.comparison import (
     COMPARE_VALUES,
     COMPARISON_PATHS,
@@ -313,6 +321,11 @@ def answer_check(
     return check
 
 
+def _has_result(record: ToolCallRecord) -> bool:
+    """Whether the call has a result of its own; a comparison only repeats those of others."""
+    return record.output is not None and record.tool_name != COMPARE_VALUES
+
+
 def resolve_answer(
     answer: str,
     *,
@@ -335,6 +348,13 @@ def resolve_answer(
 
     """
     answer = answer.replace("\r\n", "\n")
+    question = user_texts[-1] if user_texts else ""
+    # Whatever the model writes: "the riser in zone A" answers "which riser freezes last?" too.
+    if is_question_about_freezing(question, wording) and FREEZING_STATEMENT not in answer:
+        answer += f"\n\n[[{FREEZING_STATEMENT}]]"
+    has_result = any(_has_result(record) for record in log.records[first_call:])
+    if has_result and is_question_about_trust(question, wording) and TRUST_STATEMENT not in answer:
+        answer += f"\n\n[[{TRUST_STATEMENT}]]"
     pieces = _REFERENCE_RE.split(answer) if len(answer) <= MAX_ANSWER_LENGTH else []
     if not pieces or len(pieces) // 2 > MAX_REFERENCES:
         finding = ReferenceFinding(ReferenceProblem.TOO_LONG, answer[:MAX_FINDING_LENGTH])
@@ -364,7 +384,7 @@ def resolve_answer(
         findings.append(ReferenceFinding(ReferenceProblem.BROKEN, place))
     typed = re.sub(r"[\[\]]", " ", typed)
     findings += text_findings(typed, wording)
-    if said := verdict(typed, user_texts[-1] if user_texts else "", wording):
+    if said := verdict(typed, question, wording):
         problem = TextProblem.FREEZING if said.is_about_freezing else TextProblem.TRUST
         findings.append(TextFinding(problem, said.text))
     if PROGRAM_STATEMENTS & set(references) and (word := speaks_about_the_text(typed, wording)):
@@ -516,7 +536,7 @@ class _Resolver:
             return Segment(SegmentKind.STATEMENT, words.no_freezing_times)
         # A comparison has no result of its own, and one that was refused leaves none out.
         records = [record for record in self._current if record.tool_name != COMPARE_VALUES]
-        used = {record.tool_name for record in records if record.output is not None}
+        used = {record.tool_name for record in records if _has_result(record)}
         if not used:
             raise _RejectedError(ReferenceProblem.NO_RESULT)
         has_failure = any(record.tool_name not in used for record in records)
