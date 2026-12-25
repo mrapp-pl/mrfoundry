@@ -8,13 +8,13 @@ from mrfoundry.mesh import generate_voxel_grid
 E=1e-3; NUM={"plane":300,"disc":300,"box":90}; NEAR=8.
 lu3=lambda rng:float(np.exp(rng.uniform(math.log(5e-4),math.log(3e-3))))
 def alpha(c): return max(c["sand"].conductivity_w_per_m_k)/min(c["sand"].specific_heat_j_per_kg_k)/c["sand"].density_kg_per_m3
-def run_sp(ids,sp,c,g=None):
+def run_sp(ids,sp,c,g=None,end=1e7):
     st.POUR_K=c["pour"]; d=MaterialDomain(ids.astype(np.uint8),(0.,0.,0.),tuple(sp),a4.T_,DEFAULT_ALIGNMENT); box={}
     def factory(p): box["s"]=NativeUpdateStep(p) if g is None else Step(p,g); return box["s"]
     kw=dict(initial=st.InstantFill(pour_temperature_k=c["pour"],mold_temperature_k=300.),outer=st.OuterConditions({s:st.Adiabatic() for s in Side})); mats=st.solver_materials(c["metal"],c["sand"],c["h"]); dt=None
     if g is not None: st.simulate_solidification(d,mats,settings=st.RunSettings(1e-9),update_step=factory,**kw); dt=.5*box["s"].limit
-    t=st.simulate_solidification(d,mats,settings=st.RunSettings(1e7,time_step_s=dt,stop_when_solid=True),update_step=factory,**kw).solidification_time_s
-    return [float(t[ids==1].max()),float(t[ids==3].max())]
+    t=st.simulate_solidification(d,mats,settings=st.RunSettings(end,time_step_s=dt,stop_when_solid=True),update_step=factory,**kw).solidification_time_s
+    return [float(t[ids==1].max()),float(t[ids==3].max())]   # nan if not solid at the end
 def ids_of(kind,q,sp,org,n):
     """Material by voxel center; sizes in m. Casting centered in x and y with its bottom at z = 0."""
     L,W,H,l,w,h=[v*E for v in q]; x,y,z=[org[a]+(np.arange(n[a])+.5)*sp[a] for a in range(3)]; a=np.full(tuple(n),2)
@@ -80,10 +80,11 @@ def go(kind,part,parts,seed):
         if i%parts!=part or i in done: continue
         t0=time.time(); sp,off=auto(kind,q); rec=dict(i=i,q=q,u=E,sp=sp); dz=min(sp); ms=6
         if kind!="plane":   # the plane section freezes later than the body, so it tells cheaply that the sand would be too thick
-            org,n=frame(q,sp,off,6,True); t_=max(run_sp(ids_of("plane",q,sp,org,n),sp,c))
-            if math.ceil(3.5*math.sqrt(alpha(c)*t_)/dz)+1>18: open(out,"a").write(json.dumps(dict(rec,skipped="sand 2D"))+"\n"); continue
+            org,n=frame(q,sp,off,12,True); t_=max(run_sp(ids_of("plane",q,sp,org,n),sp,c,end=(18/3.5*dz)**2/alpha(c)))
+            if not math.ceil(3.5*math.sqrt(alpha(c)*(t_ if t_>0 else 1e12))/dz)+1<=18: open(out,"a").write(json.dumps(dict(rec,skipped="sand 2D"))+"\n"); continue
         while True:
-            org,n=frame(q,sp,off,ms,kind=="plane"); a=ids_of(kind,q,sp,org,n); s=run_sp(a,sp,c); need=math.ceil(3.5*math.sqrt(alpha(c)*max(s))/dz)+1
+            org,n=frame(q,sp,off,ms,kind=="plane"); a=ids_of(kind,q,sp,org,n); s=run_sp(a,sp,c,end=(12/3.5*dz)**2/alpha(c)); solid=all(v>0 for v in s); need=math.ceil(3.5*math.sqrt(alpha(c)*max(s))/dz)+1 if solid else 99
+            if not solid and ms<12: ms=12; continue
             if ms>=need or need>12: break
             ms=need
         if need>12: rec["skipped"]="sand"

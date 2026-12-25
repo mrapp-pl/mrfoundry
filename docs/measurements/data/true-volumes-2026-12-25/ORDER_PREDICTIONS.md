@@ -30,3 +30,9 @@ At this time 9 draws were finished and all of them had been skipped (sand, or fa
 - **Split:** blocks in 3D, with and without a neck, are done in `study/riser-margin`, so the family `box` is not run here. `plane` and `disc` stay.
 - **`disc` also gets given grids:** 2, 3, 4, 5 and 6 voxels across the thinnest size, two random positions each. They are reported apart from the automatic grid. The predictions 1 to 5 are about the automatic grid only.
 - Runs of one casting are not independent, so castings are counted too.
+
+**02:05 UTC, one counted disc case known (true margin 3.5, automatic grid 2.3):** the trial runs with too little sand could run for
+hours without freezing. They now end at the time beyond which the case is skipped anyway, and are repeated with 12 sand cells before
+a case is skipped. The rules, the limits and the predictions did not change.
+
+**05:55 UTC, 13 counted cases:** the runs stood still from about 02:10 to 05:45. Fixed now: they stop at 09:30 UTC, and every case finished by then counts.
