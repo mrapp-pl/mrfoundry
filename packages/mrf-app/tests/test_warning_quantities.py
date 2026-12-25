@@ -277,6 +277,53 @@ def test_every_emitted_quantity_has_a_polish_translation() -> None:
     assert not untranslated, f"no Polish translation for the warning of {untranslated}"
 
 
+def _separate_riser_warnings(*names: str) -> list[AnalysisWarning]:
+    """The warnings of the workflow for risers of two separate bodies with these names."""
+    from mrfoundry.geometry import t0
+    from mrfoundry.geometry.surface_mesh import SurfaceMesh
+    from mrfoundry.workflow import BodyRole, MoldAssemblyBody
+    from mrfoundry.workflow.distance_analysis import _rule_warning
+    from mrfoundry.workflow.solidification import _separate_risers_warnings
+
+    boxes = [((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)), ((2.0, 0.0, 0.0), (3.0, 1.0, 1.0))]
+    both = t0.boxes_union_mesh(boxes)
+    mesh = SurfaceMesh.from_arrays(both.vertices, both.faces)
+    bodies = [MoldAssemblyBody(name, BodyRole.RISER, mesh) for name in names]
+    return [_rule_warning(warning) for warning in _separate_risers_warnings(bodies)]
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+def test_the_warning_about_separate_risers_names_the_riser_in_both_languages() -> None:
+    from PySide6.QtCore import QCoreApplication, Qt, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    panel = _panel()
+    # Quotes, a backslash, braces, a line break and markup are part of a name.
+    names = ["left", "right", "it's", 'a "b\'s" \\', "{count}", "x\ny", "<b>bold</b> holds 9"]
+    warnings = _separate_riser_warnings(*names)
+    assert len(warnings) == len(names)
+    for name, warning in zip(names, warnings, strict=True):
+        text = panel.warning_message(warning)
+        assert text.startswith(f"The model of riser {name!r} holds 2 separate bodies. ")
+    # The name is shown as it is, not read as markup.
+    assert panel.warnings_label.textFormat() is Qt.TextFormat.PlainText
+
+    unnamed = warnings[0].model_copy(update={"message": _SENTINEL})
+    assert panel.warning_message(unnamed).startswith("The model of one riser holds 2 separate")
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        left, right = (panel.warning_message(warning) for warning in warnings[:2])
+        assert left.startswith("Model nadlewu 'left' zawiera osobne bryły (2). ")
+        assert right.startswith("Model nadlewu 'right' zawiera osobne bryły (2). ")
+        assert panel.warning_message(unnamed).startswith("Model jednego nadlewu zawiera")
+    finally:
+        QCoreApplication.removeTranslator(translator)
+
+
 @pytest.mark.gui
 @pytest.mark.usefixtures("qapp")
 def test_a_coordinate_band_of_123_voxels_has_no_exponent() -> None:
