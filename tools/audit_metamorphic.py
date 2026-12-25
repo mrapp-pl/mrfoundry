@@ -4,9 +4,9 @@ A metamorphic check needs no reference value: it changes the input in a way whos
 result follows from the equations, and compares the two results. Every casting and every number here
 is fictitious.
 
-``uv run python tools/audit_metamorphic.py KIND [NAME ...]``, with one of the kinds of ``CHECKS``, prints one
-line for each check: the largest deviation from what must hold, and ``FAIL`` when it is above the
-tolerance. The tolerances were written before the first run.
+``uv run python tools/audit_metamorphic.py KIND [NAME ...]``, with one of the kinds of ``CHECKS``,
+prints one line for each check: the largest deviation from what must hold, and ``FAIL`` when it is
+above the tolerance. The tolerances were written before the first run.
 
 What must hold, and how exactly
 -------------------------------
@@ -25,8 +25,8 @@ Geometry (voxel edge scaled with the casting):
 
 * scale by s: inscribed radii, necks, prominences and moduli go with s, areas with s**2, volumes
   with s**3; masks and zones stay. Exact for s = 2 and 1/1024, rounding for s = 1.7 and 0.3.
-* with the automatic voxel edge (``geometry-auto``), which must follow the casting, and with one that
-  does not fit the walls (``geometry-offgrid``), the same holds as with a fitting one;
+* with the automatic voxel edge (``geometry-auto``), which must follow the casting, and with one
+  that does not fit the walls (``geometry-offgrid``), the same holds as with a fitting one;
 * shift by whole voxels or by a fraction: nothing changes, because the grid starts at the bounding
   box. Exact for shifts that are exact in floating point, else rounding.
 * turn by 90 degrees, mirror: the mask turns with the casting, exactly. Volumes, areas and the
@@ -67,6 +67,27 @@ Solidification (voxel edge, sand and casting times s; contact coefficient h):
   that both have agree within rounding, with the time step of the whole. Changed after the first
   run: the step has to be given, and the warnings may differ, because the checks of the grid take
   half a wall for its thickness. ``docs/solidification-workflow.md`` ("Half a casting") says both.
+
+What was found on main f322ab9
+------------------------------
+
+No defect. These lines still say ``FAIL``; each has a known cause and is left visible:
+
+* A voxel center on a face counts as inside on the lower side and as outside on the upper side
+  (:mod:`mrfoundry.mesh.voxelization`), so a mirrored casting can lose or gain that layer. All
+  voxels that differ after a turn or mirror lie within 1e-13 voxels of a face. After the shift by
+  0.1, 0.7, -0.3 m they lie within 0.002 voxels, inside the coordinate band. ``wedge`` in ``solid``
+  fails for this reason only: its last time differs by up to 0.6 %.
+* The largest effect is on ``two_bodies`` with its automatic voxel edge: 8 % more voxels and a last
+  solidification time 6.8 % longer after mirroring. The cause is issue #2480 (inner walls do not
+  fit the automatic grid).
+* Deviations of 1e-16 to 5e-15 after an exact shift, when the voxel edge is no power of 2: the last
+  digit of the voxel edge. 5.5e-9 for the volume of ``ring``: the coordinate band.
+* ``blocks``, every triangle in 4: the zone moduli differ by 0.2 %. The surface at the border of two
+  zones is shared out by samples, which follow the triangles; the sum of the areas stays.
+* ``wedge``, voxel edge that does not fit: the warning ``hidden_section_thickness_m`` comes and goes
+  with the triangles. It needs more than 1 % of about 500 surface samples, and that share moves
+  between 0 and 1.8 %.
 """
 
 from __future__ import annotations
