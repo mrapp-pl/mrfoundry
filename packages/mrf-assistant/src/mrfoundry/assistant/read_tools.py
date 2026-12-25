@@ -1,6 +1,6 @@
-"""The read-only tools: summary of the model, modulus, hot spots, feeding zones and gating.
+"""The read-only tools: summary of the model, modulus, hot spots, feeding zones, mass and gating.
 
-Each tool calls one existing function of ``mrf-workflow`` or reads the open project. The
+Each tool calls existing functions of the program or reads the open project. The
 numbers are the ones of that function; nothing is rounded, converted or calculated here. The one
 exception is the change of a value between the two grids of ``grid_check``, a difference.
 """
@@ -23,6 +23,7 @@ from mrfoundry.analysis import hot_spots as analysis_hot_spots
 from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis import zone_block as analysis_zone_block
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ZERO_ERROR_RTOL
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.feeding import (
     FEEDING_METHOD,
@@ -32,6 +33,7 @@ from mrfoundry.analysis.feeding import (
     feeding_routes,
 )
 from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, compare_feeding_routes
+from mrfoundry.analysis.gating_inputs import mass_balance
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, hot_spot_convergence
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
@@ -79,6 +81,7 @@ from mrfoundry.geometry.surface_mesh import (
 from mrfoundry.mesh import MAX_CELLS, CellLimitError, VoxelGrid
 from mrfoundry.mesh import fill_check as mesh_fill_check
 from mrfoundry.mesh import generate as mesh_generate
+from mrfoundry.mesh import joined_bodies as mesh_joined_bodies
 from mrfoundry.mesh import resolution as mesh_resolution
 from mrfoundry.mesh import surface_attribution as mesh_surface_attribution
 from mrfoundry.project import (
@@ -88,6 +91,7 @@ from mrfoundry.project import (
     CastingModelRef,
 )
 from mrfoundry.rules import gating as rules_gating
+from mrfoundry.rules.sources import check_source_keys, missing_source_warning
 from mrfoundry.workflow import (
     ChartPourTime,
     FeedingZoneAnalysis,
@@ -95,6 +99,7 @@ from mrfoundry.workflow import (
     GatingInputs,
     GatingSizing,
     ManualPourTime,
+    SourcedValue,
     SqrtMassPourTime,
     analyze_hot_spots,
     calculate_gating,
@@ -102,8 +107,10 @@ from mrfoundry.workflow import (
 )
 from mrfoundry.workflow import gating as workflow_gating
 from mrfoundry.workflow import hot_spots as workflow_hot_spots
+from mrfoundry.workflow.gating import DENSITY_SOLID_QUANTITY
 
 __all__ = [
+    "CASTING_MASS",
     "FEEDING_ROUTES",
     "FEEDING_ZONES",
     "GATING_CALCULATION",
@@ -112,6 +119,7 @@ __all__ = [
     "MODEL_SUMMARY",
     "MODULUS_AND_HOT_SPOTS",
     "OLDER_ANALYSIS_CODE",
+    "OLD_DISTANCE_ANALYSIS_CODE",
     "OLD_MODULUS_METHOD_CODE",
     "OTHER_VALUES_CODE",
     "PROGRAM_QUANTITIES",
@@ -122,6 +130,9 @@ __all__ = [
 
 OLD_MODULUS_METHOD_CODE: Final = "old_modulus_method"
 """Code of the warning that a stored modulus comes from an older version of its method."""
+
+OLD_DISTANCE_ANALYSIS_CODE: Final = "old_distance_analysis"
+"""Code of the warning that a stored distance field comes from an older version of the analysis."""
 
 INCONSISTENT_MODULUS_CODE: Final = "inconsistent_modulus"
 """Code of the warning that a stored modulus is not its stored volume over its cooling area."""
@@ -138,6 +149,7 @@ ROUTES_NOT_CHECKED_CODE: Final = "feeding_routes_not_checked"
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
     | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
+    | {OLD_DISTANCE_ANALYSIS_CODE}
     | {OTHER_VALUES_CODE, ROUTES_NOT_CHECKED_CODE}
     | {UNKNOWN_ERROR_CODE, EVEN_FLOW_CODE}
 )
@@ -169,6 +181,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         analysis_zone_block,
         mesh_fill_check,
         mesh_generate,
+        mesh_joined_bodies,
         mesh_resolution,
         mesh_surface_attribution,
         rules_gating,
@@ -479,7 +492,11 @@ def _hot_spots(
         record,
         result,
         _max_radius_shortfall_m(field),
-        (*_older_analysis_warnings(number, last), *warnings),
+        (
+            *_older_analysis_warnings(number, last),
+            *_old_distance_analysis_warnings(record),
+            *warnings,
+        ),
     )
 
 
@@ -499,6 +516,21 @@ def _older_analysis_warnings(number: int, last: int) -> tuple[LoggedWarning, ...
             message=(
                 f"the values come from analysis {number}; the last analysis of the project is "
                 f"analysis {last}"
+            ),
+        ),
+    )
+
+
+def _old_distance_analysis_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
+    if not record.is_older_than(ANALYSIS_VERSION):
+        return ()
+    return (
+        LoggedWarning(
+            code=OLD_DISTANCE_ANALYSIS_CODE,
+            message=(
+                "the distance field was stored by an older version of the distance analysis: the "
+                "hot spot radii, the shape factors, the feeding zones, the necks, the feeding "
+                "routes and the padding taken from it can be wrong; run the analysis again"
             ),
         ),
     )
@@ -1313,6 +1345,123 @@ GRID_CHECK: Final = Tool(
 )
 
 
+# --- Mass ----------------------------------------------------------------------------------
+
+_NO_VOLUME_REASONS: Final = {
+    ImportWarningCode.NOT_WATERTIGHT: (
+        "the surface is open or has edges that more than two triangles share"
+    ),
+    ImportWarningCode.INCONSISTENT_WINDING: (
+        "neighboring triangles of the surface have opposite orientation"
+    ),
+    ImportWarningCode.INVERTED: "normals of the surface point inwards",
+    ImportWarningCode.OVERLAPPING_SHELLS: "bodies overlap or lie inside one another",
+    ImportWarningCode.SELF_CROSSING: "the surface of a body runs through itself",
+}
+"""Why a surface does not give the volume of the casting. The messages of the import are not
+repeated: some of them hold the volume that is wrong."""
+
+
+class CastingMass(ToolOutput):
+    density_solid_kg_per_m3: KilogramsPerCubicMeter = Field(
+        description="Density of the solid metal, as the engineer entered it."
+    )
+    density_solid_source_keys: SourceKeys = Field(
+        description="Empty when the engineer gave no source."
+    )
+    casting_volume_m3: CubicMeters
+    casting_mass_kg: Kilograms
+
+
+def _entered_density(context: ToolContext) -> SourcedValue:
+    alone = context.density_solid_kg_per_m3
+    of_gating = None if context.gating is None else context.gating.inputs.density_solid_kg_per_m3
+    if alone is not None and of_gating is not None and alone.value != of_gating.value:
+        raise ToolRefusedError(
+            "the program holds two densities of the solid metal, one of them with the gating "
+            "inputs; the engineer has to say in the program which one is right"
+        )
+    entered = [density for density in (alone, of_gating) if density is not None]
+    if not entered:
+        raise ToolRefusedError(
+            "the density of the solid metal is not entered; the engineer can enter it with its "
+            "source in the gating inputs of the program. A density from the conversation cannot "
+            "be used"
+        )
+    try:
+        checked = [
+            check_source_keys(density.source_keys, parameter=DENSITY_SOLID_QUANTITY)
+            for density in entered
+        ]
+    except (TypeError, ValueError):
+        # Its message can hold a text that the engineer entered.
+        raise ToolRefusedError(
+            "a source key of the density of the solid metal cannot be used; check it in the program"
+        ) from None
+    # The same value can have a source in one place only.
+    keys = dict.fromkeys(key for keys in checked for key in keys)
+    return SourcedValue(entered[0].value, tuple(keys))
+
+
+def _casting_mass(_inputs: NoInput, context: ToolContext) -> ToolResult[CastingMass]:
+    _model_reference(context)
+    density = _entered_density(context)
+    imported = context.imported
+    no_volume = "the surface does not give the volume of the casting, so there is no mass"
+    found = {
+        warning.code
+        for warning in imported.warnings
+        if warning.code in VOLUME_UNRELIABLE_CODES
+        or warning.code is ImportWarningCode.NOT_WATERTIGHT
+    }
+    if found:
+        reasons = "; ".join(reason for code, reason in _NO_VOLUME_REASONS.items() if code in found)
+        raise ToolRefusedError(f"{no_volume}: {reasons}. Repair the model in CAD first")
+    try:
+        # Without risers and gating: the other results of the balance are not those of the pour.
+        masses = mass_balance(
+            imported.mesh,
+            density_solid_kg_per_m3=density.value,
+            riser_volumes_m3=(),
+            gating_mass_kg=0.0,
+        ).value
+    except (TypeError, ValueError):
+        # Its message can hold the wrong volume.
+        raise ToolRefusedError(
+            "no mass can be calculated from this surface and this density; check both in the "
+            "program"
+        ) from None
+    missing = missing_source_warning(quantity=DENSITY_SOLID_QUANTITY, value=density.value)
+    return ToolResult(
+        output=CastingMass(
+            density_solid_kg_per_m3=masses.density_solid_kg_per_m3,
+            density_solid_source_keys=_keys(density.source_keys),
+            casting_volume_m3=masses.casting_volume_m3,
+            casting_mass_kg=masses.casting_mass_kg,
+        ),
+        warnings=_warnings(imported.warnings, () if density.source_keys else (missing,)),
+        source_keys=density.source_keys,
+        origins={"/density_solid_kg_per_m3": "entered"},
+    )
+
+
+CASTING_MASS: Final = Tool(
+    name="casting_mass",
+    version="1",
+    description=(
+        "Mass of the casting: the volume of the model as imported times the density of the solid "
+        "metal that the engineer entered in the program. It takes no numbers from the caller: a "
+        "density in the conversation cannot be used, so ask the engineer to enter it. The whole "
+        "model counts, also risers or gating in it. It gives neither the poured mass nor the "
+        "yield; the gating calculation does."
+    ),
+    input_model=NoInput,
+    output_model=CastingMass,
+    function=_casting_mass,
+    side_effects=False,
+)
+
+
 # --- Gating --------------------------------------------------------------------------------
 
 
@@ -1656,6 +1805,7 @@ def read_only_registry(log: CallLog | None = None) -> ToolRegistry:
             FEEDING_ZONES,
             FEEDING_ROUTES,
             GRID_CHECK,
+            CASTING_MASS,
             GATING_CALCULATION,
         ]
     )

@@ -52,7 +52,9 @@ W/(m2 K); "perfect" means no contact resistance.
   (`tools/tests/test_radial_solidification.py`).
 - **It gives the reference values of the issues again:** all eleven of #2408 and #2409 that were computed, within 0.1
   %.
-- **TODO(source):** the comparison with the Neumann solution of freezing waits for a page of a handbook.
+- **An exact solution of freezing** that needs no handbook, with the local times:
+  [Freezing against an exact solution](freezing-reference.md). TODO(source): the Neumann solution itself still waits for
+  a page of a handbook.
 
 ## What to expect from N voxels across the wall
 
@@ -218,7 +220,7 @@ from the surface.
 | | 32 | 22 | 50 | 44 | 22 |
 
 A thermocouple in the sand near the casting is the least reliable output on a coarse grid. The mean differences per
-contact are in the raw output.
+contact are in the raw output. The run warns when a thermocouple is too near to another material to interpolate.
 
 ## Time step
 
@@ -464,6 +466,7 @@ one thread per process. Measured on 2026-12-24 at commit 1a6bf5c. After later ch
 - Real materials, and any comparison with a measured casting.
 - Walls thinner than their neighbors, joints and whole castings. All solids here are single bodies.
 - Temperature gradients, which feeding criteria need. Local solidification times have
-  [a page of their own](local-solidification-time.md).
+  [a page of their own](local-solidification-time.md). For a flat front the local times and the Niyama value are on
+  [another page](freezing-reference.md).
 - Open metal surfaces, chills, sleeves and more than one sand.
 - A heat transfer coefficient that depends on the temperature: the solver refuses it.

@@ -529,5 +529,6 @@ fictitious materials:
 - **Latent heat only:** 1, 2 and 4 cells gave the closed formula above within 0.02 %.
 
 Smaller versions of several of these are in
-`packages/mrf-solid/tests/test_solidification_solver.py`. A comparison with an analytic solution of
-freezing is still open: it needs a page of a handbook (TODO(source)).
+`packages/mrf-solid/tests/test_solidification_solver.py`. `packages/mrf-solid/tests/test_freezing_reference.py`
+compares it with an [exact solution of freezing](freezing-reference.md) that we derived. The Neumann
+solution itself is still open: it needs a page of a handbook (TODO(source)).
