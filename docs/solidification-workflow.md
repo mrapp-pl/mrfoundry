@@ -19,10 +19,12 @@ run = run_solidification(
     resolver=profile_resolver,
     limits=RunLimits(max_memory_bytes=..., max_duration_s=...),
     check_cancelled=...,
+    report_progress=...,
+    stop_requested=...,
 )
 ```
 
-`prepare_solidification` takes the same arguments, stops before the run and gives the estimate; its `run()` starts the run.
+`prepare_solidification` takes the same arguments except `report_progress` and `stop_requested`, stops before the run and gives the estimate. The `run()` of its result starts the run and takes those two. Give it `check_cancelled` and `report_stage` again: it does not remember them.
 
 ## Inputs
 
@@ -40,7 +42,7 @@ The mold covers all metal unless `open_top` of a riser or gating body, or `open_
 
 If it is left out, the sand thickness on that side sets the height, and the run warns (`mold_height_above_open_top_m`). A top that is really level with the mold then freezes too soon, because the mold above it takes up heat: by about 10 % for a block of 80 mm with 80 mm of sand (fictitious materials, issue #2503). A finer grid does not help. A time that is too short is on the safe side for a riser, but not for an open casting.
 
-Two faces of the mold give off no heat unless `outer.sides` has a condition for them: the wall of the shaft above an open top (`Side.OUTSIDE`) and the upper side of the mold. Without them the metal freezes too late: by less than 2 % when the mold stands 40 mm or more above the top, but by up to 16 % when it is level with the top (blocks of 80 mm with an adiabatic top, heat transfer coefficients of the mold from 10 to 100 W/(m² K)). With three sets of fictitious materials the error at 100 W/(m² K) was 3 %, 8 % and 16 %, so it depends strongly on the materials. A time that is too long is on the unsafe side for a riser, so give the upper side a condition when the mold ends at or near the top, for example `OuterConditions({Side.Z_MAX: Convection(...)}, open_metal=...)`. The run warns when the sand at the end of the box gets warm (`outer_mold_temperature_rise_k`). It leaves out the upper side when both `mold_above_open_top_m` and a `Convection` for that side are given, because the mold really ends there; otherwise it always warns beside a level top. That side cannot be a `SymmetryPlane` then.
+Two faces of the mold give off no heat unless `outer.sides` has a condition for them: the wall of the shaft above an open top (`Side.OUTSIDE`) and the upper side of the mold. Without them the metal freezes too late: by less than 2 % when the mold stands 40 mm or more above the top, but by up to 16 % when it is level with the top (blocks of 80 mm with an adiabatic top, heat transfer coefficients of the mold from 10 to 100 W/(m² K)). With three sets of fictitious materials the error at 100 W/(m² K) was 3 %, 8 % and 16 %, so it depends strongly on the materials. A time that is too long is on the unsafe side for a riser, so give the upper side a condition when the mold ends at or near the top, for example `OuterConditions({Side.Z_MAX: Convection(...)}, open_metal=...)`. The run warns when the sand at the end of the box warms up or cools (`outer_mold_temperature_rise_k`). It leaves out the upper side when both `mold_above_open_top_m` and a `Convection` for that side are given, because the mold really ends there; the number in the warning is then that of the other sides. Otherwise it usually warns beside a level top. That side cannot be a `SymmetryPlane` then.
 
 Radiation and covers are not modeled. Hot open metal loses much of its heat by radiation, so without it in the coefficient the metal freezes sooner than calculated.
 
@@ -74,7 +76,11 @@ inputs = SolidificationInputs(
 
 A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. With `stop_when_solid`, steps and duration are those up to the end time, so an end time far above the real freezing time can refuse a run that would be short: give one not far above the time you expect. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
 
-`check_cancelled` is called before each stage and before every time step, also those of the estimate. It raises to stop, and that exception reaches the caller.
+`check_cancelled` is called before each stage and before every time step, also those of the estimate. It must raise to stop, and that exception reaches the caller; what it returns is ignored, so `event.is_set` cancels nothing. A cancel that comes during the step in which the run ends has no effect. `report_stage` is called with the name of each stage and is the only sign of life before the first step.
+
+`report_progress` is called with a `RunProgress` after the first step, then at most every 0.2 s, and after the last step. It holds the simulated time, the number of steps taken and the largest possible number, the solid share of the metal, and about how long the rest of the steps would take. With `stop_when_solid` the run usually ends much earlier, so show the solid share. The run is over when the function returns: in a run that ended early, the last report still names a remaining time. These functions are called in the thread of the run, which waits for them; an error they raise ends the run without a result.
+
+`stop_requested` is asked after every step but the last. When it returns `True`, the run ends there and returns a result up to that time. The warning `stopped_at_s` and `run.result.stopped_by_caller` mark it; cells that were not fully solid have no solidification time, and solid metal could still have melted again later. If a cancel and a stop are requested in the same step, the stop wins. Before the first step there is nothing to keep: a stop asked for then takes effect after that step.
 
 ### Speed
 
@@ -116,7 +122,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | A body is too thin for a voxel at a cut side | `mrfoundry.mesh.material_domain` | `thin_end_at_cut_side` | `test_an_end_that_is_too_thin_for_the_grid_gives_a_warning` in `packages/mrf-mesh/tests/test_material_domain.py` |
 | One metal body is cut where another one has its middle | `mrfoundry.mesh.material_domain` | `whole_body_at_cut_side` | `test_a_whole_casting_beside_a_cut_riser_gives_a_warning` |
 
-The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
+The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, a run that the caller stopped, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
 
 ## Limits of the model
 
