@@ -25,7 +25,10 @@ reviewed it. It puts the momentum into the native kernel, where a stage costs 1.
 passes the rule against 0.5 and fails it against 1. With observers, plain at 4 mm: prototype 1.35,
 patch 2.29, factor 1 alone 1.94.
 
-**So half of the gain needs no new method.** Safety factor 1 gives about 2 times with no code. The
+**So about 2 times needs no new method,** only safety factor 1. But the default of 0.5 has a reason: up to
+0.5 no pattern of cells can swing from step to step, above it that is possible
+(`docs/theory/solidification-solver.md`). In a half space with a freezing range of 2 K the Niyama p99
+is 86 % at factor 1 and 5 % at 0.5. The
 last time then differs by +0.014 %, against +0.006 % at 0.5; the cell times p99 by 0.55 %, against 0.24 %.
 
 ## Claims
@@ -75,7 +78,8 @@ grid itself is 0.4 to 8.2 % off. At most 1.14 % of the cells change side of a Ni
 
 ## Advice
 
-- Take safety factor 1 first.
+- The reviewer would take safety factor 1 first. That gives up the guarantee against swinging, so it is a
+  decision for partner A.
 - G would be worth building only inside the native kernel, and only for voxels of 2 mm and finer or
   with copper-like chills. Its gain grows about as 1/voxel (from the count; 1 mm was not run here).
 - For plain castings the reviewer prefers G to local steps: every stage is a full state, and the
