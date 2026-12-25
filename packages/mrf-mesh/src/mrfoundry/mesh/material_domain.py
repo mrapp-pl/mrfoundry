@@ -1422,7 +1422,8 @@ def generate_material_domain(
     # Only consistently oriented triangles tell the surface towards the mold from the faces
     # where bodies, or the shells of one body, touch.
     surface = _joined_surface([(given[index].surface_mesh, metal[index].faces) for index in metal])
-    # The joined surface has no import of its own.
+    # The joined surface has no import of its own. The largest deflection holds for all bodies, so a
+    # coarse one can hide a thin crossing in another one.
     deflection_m = max(
         (recorded_deflection_m(given[index].surface_mesh) for index in metal), default=0.0
     )

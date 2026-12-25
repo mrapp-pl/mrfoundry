@@ -208,7 +208,8 @@ def crossed_shells(
 
     Args:
         mesh: The surface mesh the shells were found in.
-        structure: Its shells. Without a consistent orientation no shell is flagged, because
+        structure: Its shells, from :func:`~mrfoundry.geometry.shells.find_shells`, in the order
+            given there. Without a consistent orientation no shell is flagged, because
             there is no count then.
         deflection_m: As in :func:`find_self_crossings`; by default what the import of ``mesh``
             recorded. A mesh rebuilt from another one has no record, so the caller must pass it on:
@@ -256,9 +257,13 @@ class _Counted:
     @property
     def thickness_m(self) -> NDArray[np.float64]:
         """Mean length of the crossing along the rays that met it."""
-        return np.divide(
-            self.wrong, self.footprint, out=np.zeros(len(self.wrong)), where=self.footprint > 0.0
-        )
+        with np.errstate(invalid="ignore"):  # both beyond the range of the numbers
+            return np.divide(
+                self.wrong,
+                self.footprint,
+                out=np.zeros(len(self.wrong)),
+                where=self.footprint > 0.0,
+            )
 
     @property
     def weighted_thickness_m(self) -> NDArray[np.float64]:
@@ -455,9 +460,10 @@ def _measure(
     times = np.where(enclosed > 0, enclosed - 1, -enclosed)
     moment = np.add.reduceat(times * length**2, heads)
     count = len(noise_m)
-    return np.array(
-        [
-            np.bincount(shell_of_ray, value * area, minlength=count)
-            for value in (repeated, inside_out, met, moment)
-        ]
-    )
+    with np.errstate(over="ignore"):  # a volume beyond the range of the numbers
+        return np.array(
+            [
+                np.bincount(shell_of_ray, value * area, minlength=count)
+                for value in (repeated, inside_out, met, moment)
+            ]
+        )
