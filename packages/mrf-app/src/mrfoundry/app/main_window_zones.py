@@ -40,9 +40,8 @@ from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
     STAGE_HOT_SPOT_CONVERGENCE,
     run_feeding_routes,
-    run_hot_spot_convergence,
 )
-from mrfoundry.app.feeding_zone_job import analyze_shown_feeding_zones
+from mrfoundry.app.feeding_zone_job import hot_spot_convergence_job, shown_feeding_zones_job
 from mrfoundry.app.feeding_zone_panel import NO_ZONE
 from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import ShownAnalysis
@@ -101,7 +100,7 @@ def find_hot_spots(window: "MainWindow") -> bool:
             return False
     return window._start_job(
         JOB_HOT_SPOTS,
-        partial(analyze_shown_feeding_zones, shown, mesh, None),
+        shown_feeding_zones_job(shown, mesh, None),
         on_success=partial(_on_hot_spots_succeeded, window, shown),
         on_failure=partial(_on_hot_spots_failed, window),
         first_stage=STAGE_HOT_SPOTS,
@@ -166,8 +165,7 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
             return False
     return window._start_job(
         JOB_HOT_SPOT_CONVERGENCE,
-        partial(
-            run_hot_spot_convergence,
+        hot_spot_convergence_job(
             shown,
             mesh,
             analysis.requested_min_prominence_m,

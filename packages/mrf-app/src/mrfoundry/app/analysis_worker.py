@@ -8,8 +8,8 @@ The jobs run in :class:`mrfoundry.app.background_jobs.JobWorker`, the window's b
 thread, which keeps the window responsive; :data:`AnalysisWorker` is that worker.
 
 :func:`project_analysis_job` and :func:`model_analysis_job` give the same two jobs with the same
-results, but run them in a child process, where they can be canceled (:mod:`.child_jobs`). The
-window does not use them yet.
+results, but run them in a child process, where they can be canceled (:mod:`.child_jobs`).
+The window starts these two.
 """
 
 from __future__ import annotations
@@ -123,7 +123,8 @@ def project_analysis_job(
     """
 
     def finish(run: DistanceAnalysisRun) -> ProjectAnalysis:
-        loaded = load_project(project)
+        # The path the child saved to: a relative ``project`` could name another file by now.
+        loaded = load_project(run.project_path)
         require_same_model(loaded, held)
         return ProjectAnalysis(run=run, loaded=loaded)
 

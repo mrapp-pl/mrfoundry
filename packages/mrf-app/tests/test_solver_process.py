@@ -83,6 +83,111 @@ def test_progress_is_delivered_in_order_and_the_result_returned() -> None:
     assert result == "counted to 50"
 
 
+def test_the_child_runs_its_exit_functions_but_does_not_free_its_modules(tmp_path: Path) -> None:
+    # Freeing them takes up to half a second, for which the parent would wait (#2793).
+    exit_file, freed_file = tmp_path / "exit", tmp_path / "freed"
+    run_in_child_process(jobs.note_how_the_process_ends, (str(exit_file), str(freed_file)))
+
+    assert exit_file.exists()
+    assert not freed_file.exists()
+
+
+def test_the_child_has_the_current_folder_of_the_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    assert os.path.samefile(run_in_child_process(jobs.current_folder), tmp_path)
+    assert os.path.samefile(os.getcwd(), tmp_path)
+
+
+@pytest.fixture
+def deleted_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The current folder is one that was deleted (#2802)."""
+    if sys.platform == "win32":
+        pytest.skip("Windows does not delete the current folder of a program")
+    folder = tmp_path / "started here"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    folder.rmdir()
+
+
+def _assert_in_the_deleted_folder() -> None:
+    """The program is still there, where a relative path names no file."""
+    with pytest.raises(FileNotFoundError):
+        os.getcwd()
+    assert not solver_process._CURRENT_FOLDER_LOCK.locked()
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_job_runs_when_the_current_folder_was_deleted() -> None:
+    assert run_in_child_process(jobs.current_folder) == os.sep
+    _assert_in_the_deleted_folder()
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_the_program_is_back_in_the_deleted_folder_before_the_arguments_are_sent() -> None:
+    # Sending large ones takes seconds, in which other threads could use a relative path.
+    seen: list[bool] = []
+    run_in_child_process(jobs.ignore_argument, (jobs.NotesTheFolderWhenPickled(seen),))
+
+    assert seen == [False]
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_failed_start_leaves_the_program_in_the_deleted_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises((AttributeError, pickle.PicklingError)):
+        SolverProcess(lambda report: None)
+    _assert_in_the_deleted_folder()
+
+    def fail(*args: Any) -> None:
+        raise OSError("no process")
+
+    # Before anything is pickled.
+    monkeypatch.setattr("multiprocessing.spawn.get_preparation_data", fail)
+    with pytest.raises(OSError, match="no process"):
+        SolverProcess(jobs.count_to, (1,))
+    _assert_in_the_deleted_folder()
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_no_child_is_started_when_the_program_cannot_go_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(descriptor: int) -> None:
+        raise OSError("cannot go back")
+
+    monkeypatch.setattr(os, "fchdir", fail)
+    with pytest.raises(OSError, match="cannot go back"):
+        SolverProcess(jobs.sleep_quietly)
+
+    assert _solver_children() == []
+    assert not solver_process._CURRENT_FOLDER_LOCK.locked()
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_path_is_not_made_absolute_in_the_folder_of_a_start() -> None:
+    outcome: list[Any] = []
+
+    def make_absolute() -> None:
+        try:
+            outcome.append(solver_process.absolute_path(Path("part.mrcast")))
+        except FileNotFoundError as error:
+            outcome.append(error)
+
+    thread = threading.Thread(target=make_absolute)
+    with solver_process._FolderForStart():
+        assert os.getcwd() == os.sep
+        thread.start()
+        thread.join(0.2)
+        assert outcome == []  # it waits
+    thread.join()
+
+    assert isinstance(outcome[0], FileNotFoundError)
+
+
 def test_progress_may_be_ignored() -> None:
     assert run_in_child_process(jobs.count_to, (3,)) == "counted to 3"
 

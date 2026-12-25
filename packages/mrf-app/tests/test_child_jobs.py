@@ -13,10 +13,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from functools import partial
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -278,6 +280,34 @@ def test_the_child_loads_neither_qt_nor_the_3d_view_nor_occt() -> None:
 
     assert "mrfoundry.app.child_jobs" in modules
     assert not {"PySide6", "pyvista", "vtkmodules", "OCP"} & set(modules)
+    assert "mrfoundry.report" not in modules  # no job writes a report
+
+
+def test_the_child_of_the_program_mrf_app_does_not_load_qt(tmp_path: Path) -> None:
+    """The child runs the main script again, which is here the one an installer makes."""
+    (entry,) = (e for e in metadata.entry_points(group="console_scripts") if e.name == "mrf-app")
+    script = tmp_path / "program.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""
+            import sys
+            from {entry.module} import {entry.attr}
+            if __name__ == "__main__":
+                sys.path.append({_TESTS_DIRECTORY!r})
+                import child_job_helpers
+                from mrfoundry.app.child_jobs import ChildJob
+                modules = ChildJob(child_job_helpers.loaded_modules, (), list)(print)
+                assert "{entry.module}" in modules, "the child did not run this script"
+                print([name for name in ("PySide6", "mrfoundry.app.main") if name in modules])
+            """
+        ),
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        [sys.executable, script], capture_output=True, text=True, check=False, timeout=120
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip() == "[]"
 
 
 def test_the_job_worker_of_the_window_runs_a_child_job(shown: ShownAnalysis) -> None:
@@ -290,6 +320,77 @@ def test_the_job_worker_of_the_window_runs_a_child_job(shown: ShownAnalysis) -> 
 
     assert stages[0] == STAGE_HOT_SPOTS
     assert len(results[0].zones) == 2
+
+
+# --- the current folder -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def deleted_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The current folder is one that was deleted (#2802)."""
+    if sys.platform == "win32":
+        pytest.skip("Windows does not delete the current folder of a program")
+    folder = tmp_path / "started here"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    folder.rmdir()
+
+
+@pytest.mark.parametrize("kind", ["stl", "step"])
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_project_is_analyzed_when_the_current_folder_was_deleted(
+    stored_projects: dict[str, Path], tmp_path: Path, kind: str
+) -> None:
+    project = _copy(stored_projects[kind], tmp_path / "work")
+
+    project_analysis_job(project, load_project(project), COARSE)(_no_stage)
+
+    assert len(load_project(project).project.analyses) == 1
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_the_jobs_without_a_project_run_when_the_current_folder_was_deleted(
+    shown: ShownAnalysis,
+) -> None:
+    analysis = model_analysis_job(DUMBBELL, COARSE)(_no_stage)
+    assert analysis.analysis.field.surface_mesh is DUMBBELL
+    assert len(shown_feeding_zones_job(shown, DUMBBELL, 0.004)(_no_stage).zones) == 2
+    convergence = hot_spot_convergence_job(shown, DUMBBELL, None)(_no_stage)
+    _assert_same(run_hot_spot_convergence(shown, DUMBBELL, None, _no_stage), convergence)
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_relative_path_in_a_deleted_folder_does_not_name_another_project(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A project of the same name and model in the folder that the child gets instead.
+    monkeypatch.setattr(solver_process, "_FALLBACK_FOLDER", str(project.parent))
+    before = _snapshot(project.parent)
+    job = project_analysis_job(Path(project.name), load_project(project), COARSE)
+
+    with pytest.raises(FileNotFoundError) as caught:
+        job(_no_stage)
+
+    assert caught.value.filename == project.name
+    assert _snapshot(project.parent) == before
+
+
+def test_a_relative_path_names_the_project_in_the_folder_where_the_job_was_made(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = _copy(project, tmp_path / "other")
+    before = other.read_bytes()
+    held = load_project(project)
+    monkeypatch.chdir(project.parent)
+    job = project_analysis_job(Path(project.name), held, COARSE)
+    monkeypatch.chdir(other.parent)
+
+    result = job(_no_stage)
+
+    assert os.path.samefile(result.run.project_path, project)
+    assert len(result.loaded.project.analyses) == 1
+    assert len(load_project(project).project.analyses) == 1
+    assert other.read_bytes() == before
 
 
 # --- cancel -------------------------------------------------------------------------------------
