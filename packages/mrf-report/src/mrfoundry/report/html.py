@@ -317,7 +317,7 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         ("Voxel spacing (x, y, z)", " x ".join(_mm(h) for h in record.spacing_m)),
         ("Thinnest wall", _wall(record)),
         ("Largest distance", _mm(record.max_distance_m)),
-        *_modulus_rows(record.modulus),
+        *_modulus_rows(record.modulus, record.warnings),
         (
             "Voxels required across the wall",
             _exact(
@@ -500,9 +500,10 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "orientation in CAD."
         ),
         "overlapping_shells": (
-            "Separate bodies of the model overlap; the analysis uses their union, but the "
-            "volume of the surface counts the overlap more than once. Merge the bodies in "
-            "CAD if they form one casting."
+            "Separate bodies of the model overlap; the analysis uses their union, but the volume "
+            "of the surface is not that of the union. If a body inside another one is meant as a "
+            "void, its normals must point into the void, or it is filled with metal; do not merge "
+            "it. Merge the other bodies in CAD if they form one casting."
         ),
         "unit_ignored": "The file declares its own length unit; the chosen unit was ignored.",
         "unit_unknown": (
@@ -526,6 +527,11 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
 _UNRESOLVED_SOLID_QUANTITIES = frozenset(
     {"voxel_volume_deviation", "unresolved_surface_fraction", "unresolved_gap_fraction"}
 )
+# Mirror mrfoundry.app.modulus_text.FIRST_EXACT_VOLUME_VERSION and the values of
+# mrfoundry.analysis.modulus.MODULUS_VOLUME_COUNTED_QUANTITIES (the report does not depend on
+# mrf-analysis); a test in mrf-app keeps them equal.
+_FIRST_EXACT_VOLUME_VERSION = "8"
+_VOLUME_COUNTED_QUANTITY_PREFIX = "modulus_volume_counted_"
 _Row = tuple[str, str, str, str]
 
 
@@ -583,7 +589,12 @@ def _unit_origin_row(loaded: LoadedProject) -> _Row:
     raw = step.parameters.get("warnings")
     codes = {c for c in raw.split(",") if c} if isinstance(raw, str) else set()
     fields = "import step: reader, requested_unit, warnings"
-    if reader == "stl" and requested is not None:
+    if reader == "stl" and requested is not None and step.parameters.get("unit_assumed") is True:
+        text = (
+            f"{_e(requested)}, assumed: an STL file has no unit, and mrf import ran without --unit"
+        )
+        fields = "import step: reader, requested_unit, unit_assumed"
+    elif reader == "stl" and requested is not None:
         origin = "given with --unit or in the app"
         if requested == "mm":
             origin += ", or the millimeter default of mrf import"
@@ -1189,7 +1200,19 @@ def _area(area_m2: float) -> str:
     return _scaled(area_m2, m2_to_cm2(area_m2), "m2", "cm2")
 
 
-def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
+def _modulus_volume_method(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> str:
+    """Whether the stored volume is exact or counted in whole voxels, with where the reason is."""
+    if modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION):
+        return "counted in whole voxels"
+    prefix = _VOLUME_COUNTED_QUANTITY_PREFIX
+    if any((w.quantity or "").startswith(prefix) for w in warnings):
+        return "counted in whole voxels (the warnings give the reason)"
+    return "exact, from the part of every voxel that is metal"
+
+
+def _modulus_rows(
+    modulus: ModulusRecord | None, warnings: Iterable[AnalysisWarning]
+) -> list[tuple[str, str]]:
     """Rows of the stored solidification modulus; every value is as stored, not recomputed."""
     if modulus is None:
         return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
@@ -1204,6 +1227,10 @@ def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
                 f"v{_e(current)}); run the analysis again",
             )
         )
+    # Without a voxel in the casting there is no volume, so no method that gave it.
+    volume_method: list[tuple[str, str]] = []
+    if modulus.volume_m3 > 0.0:
+        volume_method.append(("Modulus volume method", _modulus_volume_method(modulus, warnings)))
     return [
         (
             "Solidification modulus",
@@ -1212,6 +1239,7 @@ def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
         ("Modulus method", f"{_e(modulus.method)} v{_e(modulus.version)}, {_e(modulus.region)}"),
         *note,
         ("Modulus volume V", _volume(modulus.volume_m3)),
+        *volume_method,
         ("Modulus cooling area A", _area(modulus.cooling_area_m2)),
         ("Modulus contact area", _area(modulus.contact_area_m2)),
         ("Modulus unattributed area", _area(modulus.unattributed_area_m2)),

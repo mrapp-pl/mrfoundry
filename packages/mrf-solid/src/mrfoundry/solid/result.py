@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -11,9 +11,18 @@ from numpy.typing import NDArray
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh import MaterialDomain
 
-__all__ = ["OutputState", "SolidificationResult", "ThermocoupleRecord", "TimeStepRecord"]
+__all__ = [
+    "STOPPED_QUANTITY",
+    "OutputState",
+    "SolidificationResult",
+    "ThermocoupleRecord",
+    "TimeStepRecord",
+]
 
 type FloatArray = NDArray[np.float64]
+
+STOPPED_QUANTITY: Final = "stopped_at_s"
+"""Quantity of the warning that the caller stopped the run before its end time."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -47,10 +56,11 @@ class ThermocoupleRecord:
     Attributes:
         name: name of the thermocouple.
         position_m: its position.
-        cell: the cell it lies in.
+        cell: the cell it lies in; on a face, the last of the cells whose material it shows.
         material: the material of that cell.
-        interpolated: ``False`` where the value is that of the cell, because another material
-            is near (:mod:`mrfoundry.solid.probes`).
+        interpolated: ``False`` where the value is that of the cell, or on a face the mean of the
+            cells of that material there, because another material is near
+            (:mod:`mrfoundry.solid.probes`).
         time_s: times, strictly increasing.
         temperature_k: temperatures at those times.
     """
@@ -102,11 +112,15 @@ class SolidificationResult:
         thermocouples: the curves of the virtual thermocouples, in the order given.
         time_step: the time step and its limit.
         end_time_s: time at the end of the run; earlier than asked for when the run stopped
-            because all metal was solid.
+            because all metal was solid or because the caller asked for it.
         assumptions: what the model leaves out, one sentence each. A report states them.
         warnings: warnings (rule 11), those of the domain and the materials included.
         source_keys: BibTeX keys of the material properties used.
         provenance: JSON-serializable record of the inputs, the materials and the solver.
+        workflow_provenance: what a workflow knew about the run and the solver does not: the
+            sources of the two temperatures, the hashes of the model and the estimate
+            (``docs/solidification-results-format.md``, section 3). The solver leaves it out;
+            ``mrfoundry.workflow.save_solidification_run`` puts it in the results file.
     """
 
     domain: MaterialDomain
@@ -121,6 +135,7 @@ class SolidificationResult:
     warnings: tuple[RuleWarning, ...]
     source_keys: tuple[str, ...]
     provenance: dict[str, Any]
+    workflow_provenance: dict[str, Any] | None = None
 
     @property
     def local_freezing_time_s(self) -> FloatArray:
@@ -136,3 +151,8 @@ class SolidificationResult:
     def has_warnings(self) -> bool:
         """Whether the run carries at least one warning."""
         return bool(self.warnings)
+
+    @property
+    def stopped_by_caller(self) -> bool:
+        """Whether the caller stopped the run before its end time."""
+        return any(warning.quantity == STOPPED_QUANTITY for warning in self.warnings)

@@ -20,9 +20,10 @@ change, ADR 0011 follow-ups).
 Checks of the mesh and of the voxel volume
 ------------------------------------------
 
-The zone moduli take their volume from the voxels and their cooling area from the mesh,
-so the mesh has to be the one the distance field was computed from, and the zone moduli
-carry the voxel-volume error of the grid (:mod:`mrfoundry.analysis.modulus`, "Accuracy").
+The zone moduli take their zones from the voxels, and their volume and cooling area from the
+mesh, so the mesh has to be the one the distance field was computed from. For some models, and
+for a mesh of another solid, the volume is a voxel count instead, and the zone moduli carry the
+voxel-volume error of the grid (:mod:`mrfoundry.analysis.modulus`, "Volume" and "Accuracy").
 A zone has no reference volume of its own, so the step checks the whole casting:
 
 * Every voxel inside the solid has its center inside the mesh (the voxel fill of
@@ -49,13 +50,24 @@ A zone has no reference volume of its own, so the step checks the whole casting:
   several shells an inverted body counts as a body, as in the voxel fill
   (:func:`~mrfoundry.geometry.shells.find_shells`); the import warns about it.
 * The zones fill the union of the bodies, but the volume enclosed by a mesh whose bodies
-  overlap counts the overlap once per body. The overlap is taken off as the grid counts it
-  (:func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`), the reference of the
-  whole-casting modulus. A distance field does not keep that count, so a mesh of several
-  shells is filled again on the grid of the field. Where the overlap is not known (the
-  triangles are not consistently oriented) or the grid counts more of it than the bodies have
-  volume, there is no reference, and a warning with the quantity
+  overlap counts the overlap once per body. The overlap is taken off, from the volume
+  fractions (:func:`~mrfoundry.analysis.modulus.region_reference_volume_m3`) or, for a voxel
+  count, as the grid counts it
+  (:func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`), as for the reference of the
+  whole-casting modulus. A distance field does not keep the count of the grid, so for a voxel
+  count a mesh of several shells is filled again on the grid of the field. Where the
+  triangles are not consistently oriented, so that neither the volume nor the overlap is known, or
+  the grid counts more overlap than the bodies have volume, there is no reference, and a warning
+  with the quantity
   :data:`~mrfoundry.analysis.modulus.MODULUS_REFERENCE_VOLUME_QUANTITY` says so.
+
+Thin walls in a zone
+--------------------
+
+A zone also holds the thin walls and bars that drain into its hot spot, and they lower its
+modulus. When the thick part of the zone alone has a clearly higher modulus, the zone warns with
+the quantity :data:`~mrfoundry.analysis.zone_block.ZONE_BLOCK_MODULUS_QUANTITY`
+(:mod:`mrfoundry.analysis.zone_block`). The modulus of the zone itself stays that of the whole.
 
 Shape-factor descriptor
 -----------------------
@@ -85,18 +97,19 @@ voxels across) and of the voxel volume:
   by an analysis of version 1 to 4, holds the distance to the nearest outside voxel center
   instead: it overestimates the distance to the surface by up to one voxel diagonal
   (:mod:`mrfoundry.analysis.hot_spots`, "Threshold"), so its ``r`` can be too high as well.
-* The zone modulus carries the voxel-volume error of its zone (see the volume check
-  above).
+* The zone modulus carries the volume error of its zone: with the volume fractions only the
+  place of its border to other zones, none in a casting with one zone; with a voxel count the
+  voxel-volume error (see the volume check above).
 
 So ``k`` lies between ``(1 - e/r) / (1 + d)`` and ``1 / (1 - d)`` times the ``k`` of the solid,
-with ``d`` the relative voxel-volume error of the zone and ``e`` half a voxel diagonal. Measured
+with ``d`` the relative volume error of the zone and ``e`` half a voxel diagonal. Measured
 with the default placement, no warning in any case (sphere of radius 50 mm; cylinder of radius
 20 mm and length 400 mm; plate 20 mm thick):
 
 * 20 voxels across the inscribed sphere (``e / r = 8.7 %``): sphere ``r`` -8.8 % (0.1 % of it
-  from the triangles) and ``k = 2.71`` against 3.0; cylinder ``r`` -7.1 % and ``k = 1.94``
+  from the triangles) and ``k = 2.74`` against 3.0; cylinder ``r`` -7.1 % and ``k = 1.95``
   against 2.1; plate ``r`` -5.0 % and ``k = 1.14`` against 1.2;
-* 19 voxels across: ``r`` within 0.2 % for all three, and ``k = 2.91``, 2.03 and 1.20.
+* 19 voxels across: ``r`` within 0.2 % for all three, and ``k = 3.00``, 2.10 and 1.20.
 
 The bias shrinks in proportion to the voxel size.
 
@@ -127,12 +140,19 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     RegionModulus,
+    VolumeAttribution,
+    region_reference_volume_m3,
+)
+from mrfoundry.analysis.zone_block import (
+    attribute_zones_and_blocks,
+    block_moduli,
+    block_modulus_warning,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.shells import count_shells, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import GridLayout, VoxelGrid, checked_total_volume_m3
+from mrfoundry.mesh import GridLayout, VoxelGrid
 from mrfoundry.mesh.voxelization import fill_material
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.distance_analysis import (
@@ -140,7 +160,7 @@ from mrfoundry.workflow.distance_analysis import (
     StageReporter,
     _rule_warning,
     union_reference_volume,
-    unknown_overlap_warning,
+    unknown_volume_warning,
 )
 
 __all__ = [
@@ -176,7 +196,7 @@ class FeedingZone:
             inscribed sphere.
         prominence_m: Prominence of the hot spot; ``None`` for the highest hot spot of a
             connected body.
-        volume_m3: Voxel volume of the zone.
+        volume_m3: Volume of the zone, the ``V`` of its modulus.
         modulus_m: Modulus ``V/A`` of the zone; ``None`` when it is undefined (a warning
             says why).
         cooling_area_m2: Casting surface attributed to the zone.
@@ -189,7 +209,7 @@ class FeedingZone:
             and on a field measured to the surface it is never high. On a field measured to
             the nearest outside voxel center it can also be high, by up to about one voxel
             diagonal, and by more next to gaps, holes and notches the grid does not resolve.
-            The voxel-volume error of the modulus adds to this (module docstring,
+            The volume error of the modulus adds to this (module docstring,
             "Accuracy of k").
         warnings: Warnings of the hot spot, of the zone modulus and of the voxel volume of
             the casting (rule 11).
@@ -242,9 +262,10 @@ class FeedingZoneAnalysis:
             warning on the voxel volume comes again here, as the zone moduli carry the same
             error, and so can its warning on too few voxels across the thinnest wall, which
             the hot spot analysis checks on the field itself (issue #983).
-        voxel_volume_m3: Voxel volume of all zones together.
+        voxel_volume_m3: Volume of all zones together, taken as that of each zone.
         reference_volume_m3: Volume enclosed by the surface mesh, overlaps of bodies
             counted once, or ``None`` when the mesh gives none (a warning says so).
+        volumes: The volume of the casting split among the zones, and how it was taken.
         requested_min_prominence_m: The prominence threshold the caller gave, as a
             ``float``, or ``None`` for the default of
             :func:`~mrfoundry.analysis.hot_spots.find_hot_spots`.
@@ -258,6 +279,7 @@ class FeedingZoneAnalysis:
     warnings: tuple[AnalysisWarning, ...]
     voxel_volume_m3: float
     reference_volume_m3: float | None
+    volumes: VolumeAttribution
     requested_min_prominence_m: float | None = None
 
     @property
@@ -290,6 +312,10 @@ class FeedingZoneAnalysis:
             "requested_min_prominence_m": self.requested_min_prominence_m,
             "min_prominence_m": self.min_prominence_m,
             "regional_maxima": self.hot_spots.regional_maxima,
+            "volume_method": self.volumes.method.value,
+            "volume_fallback": (
+                None if self.volumes.fallback is None else self.volumes.fallback.value
+            ),
             "voxel_volume_m3": self.voxel_volume_m3,
             "reference_volume_m3": self.reference_volume_m3,
             "zones": [zone.to_provenance() for zone in self.zones],
@@ -354,24 +380,39 @@ def analyze_hot_spots(
     if report_stage is not None:
         report_stage(STAGE_ZONE_MODULI)
     start = time.perf_counter()
-    reference_volume_m3, volume_warnings = _reference_volume(mesh, field.grid)
-    moduli = zone_moduli(hot_spots, mesh, reference_volume_m3=reference_volume_m3)
+    parts = attribute_zones_and_blocks(hot_spots, mesh)
+    volumes = parts.zone_volumes
+    reference_volume_m3, volume_warnings = _reference_volume(mesh, field.grid, volumes)
+    moduli = zone_moduli(
+        hot_spots,
+        mesh,
+        reference_volume_m3=reference_volume_m3,
+        attribution=parts.zone_surface,
+        volumes=volumes,
+    )
+    thick_parts = {
+        modulus.region: warning
+        for modulus, block in zip(moduli, block_moduli(hot_spots, mesh, parts), strict=True)
+        if (warning := block_modulus_warning(modulus.region, modulus.modulus_m, block.modulus_m))
+    }
     moduli_s = time.perf_counter() - start
 
-    voxel_volume_m3 = checked_total_volume_m3(
-        int(np.count_nonzero(hot_spots.zones)), field.grid.voxel_volume_m3, "voxel_volume_m3"
-    )
     zones = tuple(
-        _feeding_zone(spot, modulus, volume_warnings)
+        _feeding_zone(
+            spot,
+            modulus,
+            (*volume_warnings, *([thick_parts[spot.zone]] if spot.zone in thick_parts else [])),
+        )
         for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True)
     )
-    # The unattributed-surface and voxel-volume warnings are the same for every zone (the
-    # attribution and the volume check are shared), so each distinct warning is listed once.
+    # The warnings about the volume are the same for every zone (the volumes and their check are
+    # shared), so each distinct warning is listed once.
     unique = dict.fromkeys(
         (
             *hot_spots.warnings,
             *(w for modulus in moduli for w in modulus.warnings),
             *volume_warnings,
+            *thick_parts.values(),
         )
     )
     return FeedingZoneAnalysis(
@@ -383,8 +424,9 @@ def analyze_hot_spots(
         warnings=tuple(_rule_warning(w) for w in unique),
         # find_hot_spots has already refused a threshold that is not a finite real number.
         requested_min_prominence_m=None if min_prominence_m is None else float(min_prominence_m),
-        voxel_volume_m3=voxel_volume_m3,
+        voxel_volume_m3=volumes.attributed_volume_m3,
         reference_volume_m3=reference_volume_m3,
+        volumes=volumes,
     )
 
 
@@ -413,7 +455,7 @@ def _check_mesh_bounds(field: DistanceField, mesh: SurfaceMesh) -> None:
 
 
 def _reference_volume(
-    mesh: SurfaceMesh, grid: VoxelGrid
+    mesh: SurfaceMesh, grid: VoxelGrid, volumes: VolumeAttribution
 ) -> tuple[float | None, tuple[RuleWarning, ...]]:
     """The reference volume of the voxel-volume check, or ``None`` with the warning that the
     mesh gives none (module docstring). The check itself is made by
@@ -433,10 +475,13 @@ def _reference_volume(
                 ),
             ),
         )
+    if not mesh.to_trimesh().is_winding_consistent:
+        return None, (unknown_volume_warning("the zone moduli"),)
     structure = find_shells(mesh) if count_shells(mesh) > 1 else None
     if structure is not None:
+        # Triangles collapsed to an edge can pass the test above.
         if structure.face_weights is None:
-            return None, (unknown_overlap_warning("the zone moduli"),)
+            return None, (unknown_volume_warning("the zone moduli"),)
         # The volume of the bodies whichever way each faces, as the voxel fill takes them: the
         # signed volume of the mesh subtracts an inverted body.
         volume = structure.material_volume_m3
@@ -456,6 +501,9 @@ def _reference_volume(
         )
     if structure is None:
         return volume, ()
+    reference_m3 = region_reference_volume_m3(volume, volumes)
+    if reference_m3 is not None and reference_m3 > 0.0:
+        return reference_m3, ()
     # The overlap as the grid counts it. The fill of the mesh, not the mask of the field: the
     # check has to notice another mesh.
     layout = GridLayout(
@@ -475,11 +523,11 @@ def _reference_volume(
 
 
 def _feeding_zone(
-    spot: HotSpot, modulus: RegionModulus, volume_warnings: tuple[RuleWarning, ...]
+    spot: HotSpot, modulus: RegionModulus, other_warnings: tuple[RuleWarning, ...]
 ) -> FeedingZone:
     if modulus.region != spot.zone:  # pragma: no cover - zone_moduli keeps the zone order
         raise RuntimeError(f"modulus of region {modulus.region} given for zone {spot.zone}")
-    warnings: tuple[RuleWarning, ...] = (*spot.warnings, *modulus.warnings, *volume_warnings)
+    warnings: tuple[RuleWarning, ...] = (*spot.warnings, *modulus.warnings, *other_warnings)
     shape_factor = (
         spot.inscribed_radius_m / modulus.modulus_m
         if modulus.modulus_m is not None and modulus.modulus_m > 0.0
@@ -491,7 +539,7 @@ def _feeding_zone(
         index=spot.index,
         inscribed_radius_m=spot.inscribed_radius_m,
         prominence_m=spot.prominence_m,
-        volume_m3=spot.zone_volume_m3,
+        volume_m3=modulus.volume_m3,
         modulus_m=modulus.modulus_m,
         cooling_area_m2=modulus.cooling_area_m2,
         contact_area_m2=modulus.contact_area_m2,

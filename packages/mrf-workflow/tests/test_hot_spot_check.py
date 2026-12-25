@@ -30,7 +30,15 @@ from mrfoundry.mesh import (
     MaterialTable,
     VoxelGrid,
 )
-from mrfoundry.solid import LiquidRegion, LiquidRegionsResult, SolidificationResult
+from mrfoundry.solid import (
+    Adiabatic,
+    LiquidRegion,
+    LiquidRegionsResult,
+    OuterConditions,
+    Side,
+    SolidificationResult,
+    SymmetryPlane,
+)
 from mrfoundry.solid.liquid_regions import (
     LIQUID_REGIONS_VERSION,
     LastToFreeze,
@@ -905,6 +913,168 @@ def test_another_finding_with_the_same_verdict_is_a_difference(
     found = check_hot_spots(hot_spots(cube()), run_of(domain, six, more), [six, more])
     assert found.checks[0].verdict is found.checks[1].verdict
     assert found.connectivity_matters is True
+
+
+# --- half a casting -------------------------------------------------------------------------
+
+CUT = "hot_spot_check_zones_at_cut_face"
+
+
+def check_cut(
+    ids: NDArray[np.uint8],
+    *last: Last,
+    sides: Sequence[Side],
+    cell_m: float = CELL_M,
+    spots: HotSpotAnalysis | None = None,
+) -> HotSpotCheckResult:
+    """The check for a run with planes of symmetry on these sides of its box."""
+    domain = domain_of(ids, cell_m)
+    given = liquid(domain, *last)
+    outer = OuterConditions({side: SymmetryPlane() for side in sides})
+    run = replace(run_of(domain, given), provenance={"outer": outer.to_provenance()})
+    return check_hot_spots(hot_spots(ids, cell_m) if spots is None else spots, run, [given])
+
+
+def disagreements(found: HotSpotCheckResult) -> list[str]:
+    return [warning.message for warning in found.warnings if warning.quantity != CUT]
+
+
+def test_the_whole_cube_has_no_cut_face() -> None:
+    ids = sand(32, 32, 32)
+    ids[block((4, 4, 4), 24)] = CASTING
+    last = [(i, j, k) for i in (15, 16) for j in (15, 16) for k in (15, 16)]
+    found = check_cut(ids, (last, 81.8, 81.9), sides=[], cell_m=0.0025)
+    # 30 mm in the voxels. analyze_casting_model with the exact surface of the 60 mm cube has 28.8.
+    assert found.checks[0].pairs[0].inscribed_radius_m == pytest.approx(0.03, rel=1e-6)
+    assert found.checks[0].verdict is Verdict.AGREES
+    assert found.warnings == ()
+
+
+@pytest.mark.parametrize("side", [side for side in Side if side is not Side.OUTSIDE])
+def test_half_a_cube_warns_about_its_cut_face(side: Side) -> None:
+    axis, upper = "xyz".index(side[0]), side.endswith("max")
+    ids = sand(16, 32, 32)
+    ids[:12, 4:28, 4:28] = CASTING  # 24 cells of 2.5 mm, cut in half
+    last = np.zeros(ids.shape, dtype=bool)
+    last[0, 15:17, 15:17] = True  # as in a calculated run of the half
+    ids, last = (np.moveaxis(a[::-1] if upper else a, 0, axis).copy() for a in (ids, last))
+    cells = [(int(i), int(j), int(k)) for i, j, k in np.argwhere(last)]
+    found = check_cut(ids, (cells, 81.8, 81.9), sides=[side], cell_m=0.0025)
+    without = check_cut(ids, (cells, 81.8, 81.9), sides=[], cell_m=0.0025)
+    (spot,) = found.checks[0].unmatched_hot_spots
+    # 15 mm in the voxels; analyze_casting_model with the exact surface has 13.7.
+    assert spot.inscribed_radius_m == pytest.approx(0.015, rel=1e-6)
+    assert found.checks[0].verdict is without.checks[0].verdict is Verdict.DISAGREES
+    assert found.warnings[:-1] == without.warnings
+    warning = found.warnings[-1]
+    assert (warning.quantity, warning.value) == (CUT, 1.0)
+    assert f"plane of symmetry ({side.value})" in warning.message
+    assert "hot spot 1 touches it" in warning.message
+    assert CUT not in quantities(without)
+
+
+def test_a_plate_cut_along_its_middle_warns_although_nothing_disagrees() -> None:
+    ids = sand(6, 32, 32)
+    ids[:2, 4:28, 4:28] = CASTING  # half of a plate of 4 cells
+    last = [(0, j, k) for j in (15, 16) for k in (15, 16)]
+    found = check_cut(ids, (last, 5.0, 5.1), sides=[Side.X_MIN], cell_m=0.0025)
+    assert found.checks[0].verdict is not Verdict.DISAGREES
+    assert quantities(found)[-1] == CUT
+
+
+def two_cubes_with_a_neck() -> NDArray[np.uint8]:
+    """Cubes of 13 cells of 5 mm with a neck of 9 x 9 x 4 cells; the plane is at cell 18."""
+    ids = sand(36, 19, 19)
+    ids[3:16, 3:16, 3:16] = CASTING
+    ids[20:33, 3:16, 3:16] = CASTING
+    ids[16:20, 5:14, 5:14] = CASTING
+    return ids
+
+
+def test_the_cut_is_not_blamed_for_a_disagreement_that_the_whole_has_too() -> None:
+    whole = two_cubes_with_a_neck()
+    last = [(17, 9, 9), (18, 9, 9)], 80.0, 81.0
+    entire = check_cut(whole, last, sides=[], cell_m=0.005)
+    half = check_cut(whole[18:], ([(0, 9, 9)], 80.0, 81.0), sides=[Side.X_MIN], cell_m=0.005)
+    assert entire.checks[0].verdict is half.checks[0].verdict is Verdict.DISAGREES
+    assert not any("cut" in message or "cause" in message for message in disagreements(half))
+    (warning,) = (warning for warning in half.warnings if warning.quantity == CUT)
+    assert "cause" not in warning.message
+    assert CUT not in quantities(entire)
+
+
+def test_only_hot_spots_whose_zone_touches_the_cut_face_are_named() -> None:
+    ids = sand(33, 24, 24)
+    ids[:9, 3:21, 3:21] = CASTING
+    ids[block((21, 8, 8), 9)] = CASTING  # apart from the half, and with the smaller radius
+    at_cut, apart = sorted(hot_spots(ids).hot_spots, key=lambda spot: spot.position_m[0])
+    last = ([(4, 12, 12)], 80.0, 81.0), ([(25, 12, 12)], 50.0, 51.0)
+    found = check_cut(ids, *last, sides=[Side.X_MIN])
+    assert {pair.zone for pair in found.checks[0].pairs} == {at_cut.zone, apart.zone}
+    assert found.warnings[-1].value == 1.0
+    assert f"hot spot {at_cut.zone} touches" in found.warnings[-1].message
+
+
+def test_a_quarter_names_the_zones_at_both_planes_in_numeric_order() -> None:
+    ids = sand(17, 21, 37)
+    ids[block((10, 0, 1), 5)] = CASTING  # at the plane across y only
+    for j, k in itertools.product((7, 14), range(1, 36, 7)):
+        ids[block((0, j, k), 5)] = CASTING  # ten more at the plane across x only
+    found = check_cut(ids, ([(2, 9, 3)], 50.0, 51.0), sides=[Side.X_MIN, Side.Y_MIN])
+    warning = found.warnings[-1]
+    assert (warning.quantity, warning.value) == (CUT, 11.0)
+    assert "plane of symmetry (x_min, y_min)" in warning.message
+    assert "hot spot 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 touches" in warning.message
+
+
+def test_no_zone_at_the_plane_gives_no_warning() -> None:
+    found = check_cut(cube(), ([(7, 7, 7)], 50.0, 51.0), sides=[Side.X_MIN, Side.Z_MAX])
+    assert found.warnings == ()
+    # One layer of sand before the plane.
+    assert check_cut(cube()[2:], ([(5, 7, 7)], 50.0, 51.0), sides=[Side.X_MIN]).warnings == ()
+    assert check_cut(cube()[:13], ([(7, 7, 7)], 50.0, 51.0), sides=[Side.X_MAX]).warnings == ()
+
+
+def test_a_side_with_another_condition_is_no_cut_face() -> None:
+    ids = cube()[7:]
+    domain = domain_of(ids)
+    given = liquid(domain, ([(0, 7, 7)], 50.0, 51.0))
+    outer = OuterConditions({Side.X_MIN: Adiabatic()})
+    run = replace(run_of(domain, given), provenance={"outer": outer.to_provenance()})
+    assert CUT not in quantities(check_hot_spots(hot_spots(ids), run, [given]))
+
+
+@pytest.mark.parametrize("upper", [False, True])
+@pytest.mark.parametrize(("beyond", "warns"), [(0, True), (1, True), (2, False)])
+def test_metal_beyond_the_plane_has_no_cut_face(upper: bool, beyond: int, warns: bool) -> None:
+    # Two layers more are within what the grids explain, so these hot spots are not refused.
+    ids = cube()
+    part = slice(None, 12 - beyond) if upper else slice(3 + beyond, None)
+    x, y, z = ORIGIN_M
+    spots = find_hot_spots(
+        distance_field_m(
+            VoxelGrid(ids == CASTING, (x - (part.start or 0) * CELL_M, y, z), (CELL_M,) * 3)
+        )
+    )
+    middle = 7 - (part.start or 0)
+    side = Side.X_MAX if upper else Side.X_MIN
+    found = check_cut(ids[part], ([(middle, 7, 7)], 50.0, 51.0), sides=[side], spots=spots)
+    assert (CUT in quantities(found)) is warns
+
+
+def test_hot_spots_of_the_whole_are_refused_for_a_run_of_the_half() -> None:
+    last = [(0, 7, 7)], 50.0, 51.0
+    x, y, z = ORIGIN_M
+    whole = find_hot_spots(
+        distance_field_m(VoxelGrid(cube() == CASTING, (x - 0.07, y, z), (CELL_M,) * 3))
+    )
+    for sides, message in (
+        ([Side.X_MIN], r"symmetry \(x_min\) and the hot spots .* a run of the whole casting"),
+        ([Side.Y_MIN], "not of the same casting"),
+        ([], "not of the same casting"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            check_cut(cube()[7:], last, sides=sides, spots=whole)
 
 
 # --- provenance -----------------------------------------------------------------------------

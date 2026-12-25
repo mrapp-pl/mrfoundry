@@ -1103,7 +1103,7 @@ def test_the_panel_says_where_the_casting_lies_along_the_mold_top(session: _Sess
     assert note.text().endswith("The bottom of the casting is at -200 mm, its top at 0 mm.")
     window.set_language("pl")
     assert "w kierunku góry formy, \N{MINUS SIGN}X," in note.text()
-    assert note.text().endswith("Dół odlewu jest na wysokości -200 mm, a góra na 0 mm.")
+    assert note.text().endswith("Spód odlewu jest na wysokości -200 mm, a wierzch na 0 mm.")
 
 
 # -- results that are out of date ------------------------------------------------------

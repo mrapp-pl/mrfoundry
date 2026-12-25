@@ -700,6 +700,100 @@ def test_open_inverted_surface_is_not_flipped() -> None:
     assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
 
 
+def _overlap_text(*parts: Part) -> str:
+    warnings = check_surface_mesh(_mesh(*parts), source_unit="mm")
+    (text,) = (w.message for w in warnings if w.code is ImportWarningCode.OVERLAPPING_SHELLS)
+    return text
+
+
+BLOCK = _box([0.0, 0.0, 0.0], [0.12, 0.08, 0.04])
+
+
+@pytest.mark.parametrize(
+    "bodies",
+    [
+        pytest.param([BLOCK], id="in one body"),
+        pytest.param(
+            [
+                _box([0.0, 0.0, 0.0], [0.07, 0.08, 0.04]),
+                _box([0.05, 0.0, 0.0], [0.12, 0.08, 0.04]),
+            ],
+            id="in the union of two bodies",
+        ),
+    ],
+)
+def test_a_void_with_wrong_normals_is_named_before_the_advice_to_merge(bodies: list[Part]) -> None:
+    # Issue #2522: the void is filled as a second body, and merging the bodies deletes it.
+    text = _overlap_text(*bodies, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03]))
+    advice = (
+        "a void whose normals point the wrong way is filled with metal",
+        "its normals must point into the void: reverse them if they do not",
+        "do not merge it, which would delete it",
+        "merge the other bodies in CAD if they form one casting",
+    )
+    places = [text.index(part) for part in advice]
+    assert places == sorted(places)
+    assert text.startswith(f"{len(bodies) + 1} of the {len(bodies) + 1} closed shells")
+    assert "is not that of the union" in text
+    assert "first correct" not in text
+
+
+def test_an_inverted_body_around_a_sound_void_is_to_be_corrected_first() -> None:
+    # The normals of the void are right, and turning them would leave it filled.
+    vertices, faces = BLOCK
+    void = _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03], inward=True)
+    text = _overlap_text((vertices, faces[:, ::-1]), void, _box([0.2, 0.0, 0.0], [0.4, 0.2, 0.2]))
+    first = text.index("first correct the bodies whose normals point inwards")
+    assert first < text.index("its normals must point")
+
+
+def test_one_inverted_body_of_two_that_overlap_is_to_be_corrected_first() -> None:
+    # Sunk by less than half: deeper, it would be taken for a void.
+    vertices, faces = _box([0.1, 0.02, 0.01], [0.2, 0.06, 0.03])
+    text = _overlap_text(BLOCK, (vertices, faces[:, ::-1]))
+    assert text.startswith("2 of the 2 closed shells")
+    assert "first correct the bodies whose normals point inwards" in text
+    assert text.endswith("and import the model again")
+
+
+def test_an_inverted_body_that_overlaps_nothing_does_not_change_the_text() -> None:
+    vertices, faces = _box([0.3, 0.0, 0.0], [0.35, 0.05, 0.05])
+    text = _overlap_text(
+        BLOCK, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03]), (vertices, faces[:, ::-1])
+    )
+    assert text.startswith("2 of the 3 closed shells")
+    assert "first correct" not in text
+
+
+@pytest.mark.parametrize(
+    "bodies",
+    [
+        pytest.param(
+            [
+                _box([0.0, 0.0, 0.0], [0.07, 0.08, 0.04]),
+                _box([0.05, 0.0, 0.0], [0.12, 0.08, 0.04]),
+            ],
+            id="void in the union of two bodies",
+        ),
+        pytest.param([BLOCK, _box([0.05, 0.01, 0.005], [0.06, 0.07, 0.035])], id="rib"),
+    ],
+)
+def test_a_sound_void_that_overlaps_is_not_to_be_turned(bodies: list[Part]) -> None:
+    # Its volume is negative as it has to be: turning it would fill it again.
+    text = _overlap_text(*bodies, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03], inward=True))
+    assert "first correct" not in text
+    assert "reverse them if they do not" in text
+
+
+@pytest.mark.parametrize("low_m", [0.04, 0.02], ids=["loose", "on the wall of the void"])
+def test_a_body_in_a_sound_void_gives_no_warning(low_m: float) -> None:
+    void = _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True)
+    core = _box([low_m, 0.04, 0.04], [0.06, 0.06, 0.06])
+    hole = _box([0.045, 0.045, 0.045], [0.055, 0.055, 0.055], inward=True)
+    for inner in ((), (core,), (core, hole)):
+        assert _codes(_mesh(_box_100mm(), void, *inner)) == set()
+
+
 def test_double_sided_triangle_next_to_a_body_is_reported() -> None:
     # A closed shell of two opposite triangles encloses no volume; next to a real body the
     # whole surface still has a positive volume.
@@ -1125,6 +1219,41 @@ def test_box_pairs_of_tall_boxes_over_a_dense_sheet_keep_a_fine_grid(
     # The entries grow with the boxes and the pairs, not with their product.
     entries = sum(len(keys_a) + len(keys_b) for keys_a, keys_b in held)
     assert entries <= 8 * (len(a) + len(b) + len(pairs))
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2], ids=["x", "y", "z"])
+@pytest.mark.parametrize("rounding_m", [1e-17, 1e-8], ids=["double", "single"])
+def test_box_pairs_of_sheets_that_are_flat_but_for_rounding_keep_few_cells(
+    monkeypatch: pytest.MonkeyPatch, axis: int, rounding_m: float
+) -> None:
+    # Issue #2592: the end caps of a turned cylinder are as thick as the rounding of their
+    # corners. Their median set the cell, and each tall box took a thousand cells. Two sheets
+    # 0.1 m apart, as the caps are: the grid covers only the region where both sets lie.
+    held = _record_grid_pairs(monkeypatch)
+    rng = np.random.default_rng(2592 + axis)
+    a = _sheet(rng, 4000, points=False, axis=axis)
+    a[:, 0, axis] = np.where(np.arange(len(a)) % 2, 0.1, 0.0)
+    a[:, 1, axis] = a[:, 0, axis] + rng.uniform(0.0, rounding_m, len(a))
+    b = _tall_boxes(rng, 400, axis=axis)
+    pairs = {
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, 0.0)
+        for i, j in zip(pa, pb, strict=True)
+    }
+    assert pairs == _brute_force_pairs(a, b, 0.0)
+    entries = sum(len(keys_a) + len(keys_b) for keys_a, keys_b in held)
+    assert entries <= 8 * (len(a) + len(b) + len(pairs))
+
+
+def test_short_boxes_far_from_the_origin_still_set_the_cell() -> None:
+    # A fine patch of boxes 0.5 mm wide in a body 0.2 m large, 1 km from the origin. That is only a
+    # few times the rounding there in single precision, but the lengths are real: cells as large as
+    # the few long boxes would put the whole patch in one of them.
+    sizes = np.concatenate([np.full((400, 3), 0.0005), np.full((10, 3), 0.2)])
+    boxes = np.stack([np.zeros_like(sizes), sizes], axis=1) + 1000.0
+    lo, hi = boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0)
+    cell_m = shells_module._cell_size(boxes, boxes, lo, hi, 0.0)
+    assert cell_m == pytest.approx(0.0005, rel=1e-3)
 
 
 @pytest.mark.slow

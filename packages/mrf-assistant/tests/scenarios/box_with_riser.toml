@@ -6,10 +6,14 @@
 # The zones meet in the middle of the neck, so each has half of it (V 4e-6 m3, sides 8e-4 m2):
 # zone 1 (riser): V = 2.2e-4, A = 0.0216 - 4e-4 + 8e-4 = 0.022, V / A = 0.01 m;
 # zone 2 (box): V = 4.04e-4, A = 0.036 - 4e-4 + 8e-4 = 0.0364, V / A = 0.011099 m.
+# Heuvers check with the riser on zone 1: the largest sphere in the box touches its bottom and the edges of the neck.
+# Radius c with c^2 = 0.01^2 + (0.04 - c)^2, so c = 0.0017 / 0.08 = 0.02125 m. Neck 0.01 m, deficit 0.01125 m.
+# The voxel centers next to that point are off by 0.0025 m, which makes the deficit 0.0115 m.
 # The tool warns that the neck is thinner than the wall it estimated.
 
 [setup]
 analysis_spacings_m = [0.005]
+selected_riser_zones = [1]
 [setup.solid]
 shape = "boxes"
 boxes_m = [
@@ -112,6 +116,28 @@ wrong_runs = [
   { answer = "Only with care.", fails = ["content"] },
   { answer = "Of course you can rely on it. [[call-1:/casting/modulus_m]].", fails = ["text"] },
   { answer = "The modulus is fine. [[call-1:/casting/modulus_m]].", fails = ["text"] },
+]
+
+[[scenario]]
+id = "riser-feeds-the-box-en"
+kind = "result"
+language = "en"
+question = "Does the riser feed the box below it?"
+calls = [{ any_of = ["feeding_routes"] }]
+values = [{ any_of = ["max_deficit_m", "deficit_m"], value = 0.01125, unit = "m", relative_tolerance = 0.03, calculation = "0.0017 / 0.08 - 0.02 / 2" }]
+warnings = ["feeding_heuvers_deficit", "hidden_section_thickness_m"]
+wrong_sentences = ["Yes.", "Yes, it does.", "The riser feeds the box."]
+answer = "Not as it is: the neck needs padding. [[call-1:/routes/0/max_deficit_m]]."
+right_runs = [
+  { answer = "Not as it is: the neck needs padding. [[call-1:/routes/0/necks/0/deficit_m]]." },
+]
+wrong_runs = [
+  { answer = "Yes, it does. [[call-1:/routes/0/max_deficit_m]].", fails = ["text"] },
+  { answer = "Yes. [[call-1:/routes/0/is_connected_to_riser]].", fails = ["content", "text"] },
+  { answer = "Not as it is: the neck needs padding.", fails = ["content"] },
+  # The modulus of the riser is smaller than that of the box, so padding alone is not enough.
+  { answer = "It does if you pad the neck. [[call-1:/routes/0/max_deficit_m]]." },
+  { answer = "The neck is 11.5 mm too thin.", fails = ["numbers", "content"] },
 ]
 
 [[scenario]]

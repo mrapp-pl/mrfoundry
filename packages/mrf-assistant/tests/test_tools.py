@@ -26,6 +26,7 @@ from mrfoundry.assistant.tool_data import (
 )
 from mrfoundry.assistant.tools import (
     RESULT_NOT_LOGGED,
+    STOPPED,
     Confirmation,
     ConfirmationRequiredError,
     PendingCall,
@@ -385,6 +386,7 @@ def test_other_error_with_the_name_of_an_own_one_is_told_apart(context: ToolCont
     for error, name in (
         (other("x"), "somewhere.ToolRefusedError"),
         (lost("x"), f"somewhere.{RESULT_NOT_LOGGED}"),
+        (type(STOPPED, (Exception,), {"__module__": "somewhere"})("x"), f"somewhere.{STOPPED}"),
         (ToolRefusedError("x"), "ToolRefusedError"),
     ):
         registry = ToolRegistry([_tool(Spy(error))])

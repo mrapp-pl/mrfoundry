@@ -106,6 +106,7 @@ class RunSetup:
         materials: the materials used, by id, interfaces included.
         outer_mold_cells: flat indices of the mold cells with an outer face, other than one on
             a symmetry plane or toward the shaft above an open metal surface.
+        outer_mold_faces: the faces of those cells that let heat pass, without those left out.
         warnings: warnings of the inputs.
         source_keys: BibTeX keys of the properties used.
     """
@@ -116,6 +117,7 @@ class RunSetup:
     initial_temperature_k: Mapping[int, float]
     materials: Mapping[str, ResolvedMaterial]
     outer_mold_cells: IndexArray
+    outer_mold_faces: tuple[OuterFaces, ...]
     warnings: tuple[RuleWarning, ...]
     source_keys: tuple[str, ...]
 
@@ -125,8 +127,11 @@ def set_up_run(
     materials: Mapping[str, ResolvedMaterial],
     initial: InstantFill,
     outer: OuterConditions,
+    mold_end: Side | None = None,
 ) -> RunSetup:
     """Check the inputs of a run and build its conduction problem.
+
+    ``mold_end`` is a side where the real mold ends, so that its cells may get warm.
 
     Raises:
         ValueError: for any input the run cannot use (module docstring).
@@ -158,7 +163,9 @@ def set_up_run(
             contact[metal.material_id, mold.material_id] = resistance
             contact[mold.material_id, metal.material_id] = resistance
 
-    faces, outer_mold_cells, open_metal_m2 = _outer_faces(domain, outer, notes)
+    faces, outer_mold_cells, outer_mold_faces, open_metal_m2 = _outer_faces(
+        domain, outer, notes, mold_end
+    )
     start_k = {
         entry.material_id: (
             initial.pour_temperature_k if entry.category.is_metal else initial.mold_temperature_k
@@ -200,6 +207,7 @@ def set_up_run(
         initial_temperature_k=start_k,
         materials=used,
         outer_mold_cells=outer_mold_cells,
+        outer_mold_faces=outer_mold_faces,
         warnings=tuple(dict.fromkeys(notes.warnings)),
         source_keys=tuple(dict.fromkeys(notes.source_keys)),
     )
@@ -346,8 +354,11 @@ def _require_coverage(
         )
 
 
-def _outer_layers(domain: MaterialDomain) -> Iterator[tuple[Side, int, NDArray[np.bool_]]]:
-    """The cells with an outer face, one mask over all cells per side and direction."""
+def _outer_layers(
+    domain: MaterialDomain, shafts: NDArray[np.bool_]
+) -> Iterator[tuple[Side, int, NDArray[np.bool_], NDArray[np.bool_]]]:
+    """The cells with an outer face, one mask over all cells per side and direction, and those of
+    them whose face is toward one of the ``shafts``."""
     inside = domain.material_ids != 0
     for axis, sides in zip(
         AXES,
@@ -358,12 +369,14 @@ def _outer_layers(domain: MaterialDomain) -> Iterator[tuple[Side, int, NDArray[n
             mask = np.zeros_like(inside)
             at = tuple(layer if a == axis else slice(None) for a in AXES)
             mask[at] = inside[at]
-            yield side, axis, mask
+            yield side, axis, mask, np.zeros_like(inside)
         low, high = lower_cells(axis), upper_cells(axis)
         for own, other in ((low, high), (high, low)):
             mask = np.zeros_like(inside)
             mask[own] = inside[own] & ~inside[other]
-            yield Side.OUTSIDE, axis, mask
+            to_shaft = np.zeros_like(inside)
+            to_shaft[own] = inside[own] & shafts[other]
+            yield Side.OUTSIDE, axis, mask, to_shaft
 
 
 def _shafts(domain: MaterialDomain, metal: NDArray[np.bool_]) -> NDArray[np.bool_]:
@@ -390,15 +403,17 @@ def _shafts(domain: MaterialDomain, metal: NDArray[np.bool_]) -> NDArray[np.bool
 
 
 def _outer_faces(
-    domain: MaterialDomain, outer: OuterConditions, notes: _Notes
-) -> tuple[tuple[OuterFaces, ...], IndexArray, float]:
-    """The outer faces that let heat pass, the outer mold cells and the open metal area."""
+    domain: MaterialDomain, outer: OuterConditions, notes: _Notes, mold_end: Side | None
+) -> tuple[tuple[OuterFaces, ...], IndexArray, tuple[OuterFaces, ...], float]:
+    """The outer faces that let heat pass, the outer mold cells, those of the faces that belong to
+    them (both without the shafts and the end of the mold) and the open metal area."""
     metal = domain.mask_of(*(category for category in MaterialCategory if category.is_metal))
     groups: list[OuterFaces] = []
+    mold_groups: list[OuterFaces] = []
     outer_mold = np.zeros(domain.shape, dtype=np.bool_)
     shafts = _shafts(domain, metal)
     open_metal_m2 = 0.0
-    for side, axis, layer in _outer_layers(domain):
+    for side, axis, layer, to_shaft in _outer_layers(domain, shafts):
         area_m2 = domain.cell_volume_m3 / domain.spacing_m[axis]
         for is_metal, mask in ((True, layer & metal), (False, layer & ~metal)):
             cells = np.flatnonzero(mask)
@@ -412,19 +427,19 @@ def _outer_faces(
                 )
             if isinstance(condition, SymmetryPlane):
                 continue  # neither an end of the mold box nor an open metal surface
+            box_side = np.zeros_like(mask)
             if is_metal:
                 open_metal_m2 += cells.size * area_m2
-            elif side is not Side.OUTSIDE:
-                outer_mold |= mask
-            else:
-                low, high = lower_cells(axis), upper_cells(axis)
-                for own, other in ((low, high), (high, low)):
-                    empty = (domain.material_ids[other] == 0) & ~shafts[other]
-                    outer_mold[own] |= mask[own] & empty
+            elif side is not mold_end:
+                box_side = mask & ~to_shaft
+                outer_mold |= box_side
             _note_source(condition, notes)
             if not isinstance(condition, Adiabatic):
                 groups.append(_faces(cells, axis, condition))
-    return tuple(groups), np.flatnonzero(outer_mold), open_metal_m2
+                box_cells = np.flatnonzero(box_side)
+                if box_cells.size:
+                    mold_groups.append(_faces(box_cells, axis, condition))
+    return tuple(groups), np.flatnonzero(outer_mold), tuple(mold_groups), open_metal_m2
 
 
 def _faces(

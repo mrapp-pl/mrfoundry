@@ -32,7 +32,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Container, Iterable, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -41,6 +41,7 @@ from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, r
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.comparison import COMPARE_VALUES
 from mrfoundry.assistant.languages import wording_for
+from mrfoundry.assistant.logged_phrase import CallView
 from mrfoundry.assistant.provider import (
     LLMProvider,
     Message,
@@ -48,9 +49,16 @@ from mrfoundry.assistant.provider import (
     ToolReply,
     UserMessage,
 )
+from mrfoundry.assistant.read_tools import GRID_CHECK
 from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
-from mrfoundry.assistant.tools import Confirmation, PendingCall, ToolContext, ToolRegistry
+from mrfoundry.assistant.tools import (
+    Confirmation,
+    PendingCall,
+    ToolContext,
+    ToolRefusedError,
+    ToolRegistry,
+)
 from mrfoundry.assistant.wording import Wording
 
 __all__ = [
@@ -89,8 +97,31 @@ _INGATE_RE: Final = re.compile(
 )
 """The path of an ingate or of a value of one ingate."""
 
-_INSCRIBED_RADIUS_RE: Final = re.compile(r"/(?:hot_spots|zones)/\d+/inscribed_radius_m\Z")
-_NECK_RADIUS_RE: Final = re.compile(r"/necks/\d+/neck_radius_m\Z")
+_INSCRIBED_RADIUS_RE: Final = re.compile(
+    r"/(?:(?:hot_spots|zones)/\d+/inscribed_radius_m|routes/\d+/necks/\d+/far_peak_radius_m)\Z"
+)
+_NECK_RADIUS_RE: Final = re.compile(
+    r"((?:/routes/\d+)?/necks/\d+/neck_radius|/routes/\d+/bottleneck_radius)_m\Z"
+)
+_NECK_RE: Final = re.compile(r"/necks/\d+(?=/)")
+_ROUTE_RE: Final = re.compile(r"/routes/\d+(?=/)")
+_OF_ROUTES_RE: Final = re.compile(r"/(?:(?:checked_)?routes|riser_zones)(?:/|\Z)")
+_DEFICIT_RE: Final = re.compile(r"(/routes/\d+/(?:max_|necks/\d+/)deficit)_m\Z")
+
+_CHECKED_RE: Final = re.compile(
+    r"(?P<item>/(?P<list>matched_zones|checked_[a-z]+)/\d+)/(?P<key>\w+)\Z"
+)
+"""A value of a zone, neck or route in the result of a grid check."""
+_CHECKED_STATES: Final[Mapping[str, tuple[str, ...]]] = {
+    "checked_necks": ("coarse_is_metal_certain", "fine_is_metal_certain"),
+    "checked_routes": (
+        "coarse_is_connected_to_riser",
+        "fine_is_connected_to_riser",
+        "coarse_is_metal_certain",
+        "fine_is_metal_certain",
+    ),
+}
+"""What an answer about a neck or a route has to say when it is false."""
 
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
 _GLUED_STAND_IN_RE: Final = re.compile(r"\w\[text [A-Z]+\]|\[text [A-Z]+\]\w")
@@ -119,7 +150,9 @@ class AnswerPartKind(StrEnum):
     stored analysis comes from the project, or a tool that gave no result."""
     REMARK = "remark"
     """Written by the program: how far the point of an ingate in the answer was moved, or how far
-    an inscribed radius or the radius of a neck in it can be from the true one."""
+    an inscribed radius or the radius of a neck in it can be from the true one, or a
+    deficit from them, which neck may be a gap, which zones with a riser a
+    feeding route was found for, and what a grid check does not show."""
     NOTE = "note"
     """The note of the program. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -187,6 +220,7 @@ def answer_question(
     max_turns: int,
     max_tool_calls: int,
     confirm: Callable[[PendingCall], Confirmation | None] | None = None,
+    report_tool: Callable[[str], None] | None = None,
 ) -> AnsweredQuestion:
     """Answer the last message of ``conversation`` in ``language``.
 
@@ -253,6 +287,7 @@ def answer_question(
         max_turns=max_turns,
         max_tool_calls=max_tool_calls,
         confirm=confirm,
+        report_tool=report_tool,
     )
     if result.answer is None or accepted is None:
         return AnsweredQuestion(result.stop_reason, None)
@@ -266,7 +301,12 @@ def answer_question(
             [
                 *_moved_points(accepted, log, wording, user_texts),
                 *_radius_errors(accepted, log, wording, user_texts),
-                *_neck_errors(accepted, wording),
+                *_neck_errors(accepted, log, wording, user_texts),
+                *_necks_not_shown(accepted, log, wording, user_texts),
+                *_deficit_errors(accepted, log, wording, user_texts),
+                *_riser_selections(accepted, log, wording),
+                *_checked_states(accepted, log, wording, user_texts),
+                *_grid_checks(log.records[first_call:], wording),
             ],
             {definition["name"] for definition in registry.definitions()},
             wording,
@@ -444,15 +484,25 @@ def _shown(
         text = wording.not_listed.format(warnings.left_out)
         parts.append(AnswerPart(AnswerPartKind.WARNING, text))
     worked = {record.tool_name for record in calls if record.output is not None}
-    failed = {record.tool_name: record.call_id for record in calls if record.output is None}
-    for tool_name, call_id in failed.items():
+    failed: dict[str, dict[str | None, ToolCallRecord]] = {}
+    for record in calls:
         # A comparison that was refused leaves no result out: its values are there.
-        if tool_name not in worked and tool_name != COMPARE_VALUES:
+        if record.tool_name not in worked and record.tool_name != COMPARE_VALUES:
+            error = record.error
+            is_refused = error is not None and error.type == ToolRefusedError.__name__
+            reason = error.message if error is not None and is_refused else None
+            failed.setdefault(record.tool_name, {})[reason] = record
+    for tool_name, reasons in failed.items():
+        for reason, record in reasons.items():
+            if reason is None and len(reasons) > 1:
+                continue  # a refusal says more
             # The model can ask for a tool with any name, also with a number in it.
             name = tool_name if tool_name in tool_names else wording.unknown_tool
             message = wording.no_result.format(name)
+            if reason is not None:
+                message = wording.refused.format(tool=name, reason=reason)
             text = wording.program_warning.format(times="", message=message)
-            parts.append(AnswerPart(AnswerPartKind.WARNING, text, call_id))
+            parts.append(AnswerPart(AnswerPartKind.WARNING, text, record.call_id))
     parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
     return Answer(tuple(part for part in parts if part is not None))
 
@@ -521,13 +571,155 @@ def _radius_errors(
     return list({part.text: part for part in reversed(parts)}.values())[::-1]
 
 
-def _neck_errors(resolved: ResolvedAnswer, wording: Wording) -> list[AnswerPart]:
-    """Say once that the radius of a neck in an answer has an error that no tool gives."""
-    return [
-        AnswerPart(AnswerPartKind.REMARK, wording.neck_without_bound, call_id, path)
+def _views(resolved: ResolvedAnswer, log: CallLog) -> dict[str | None, CallView]:
+    """Return the calls with a value in an answer."""
+    call_ids = {call_id for call_id, _ in _entries(resolved)}
+    return {one.call_id: CallView(one) for one in log.records if one.call_id in call_ids}
+
+
+def _neck_errors(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Say for every radius of a neck in an answer how far off it can be."""
+    views = _views(resolved, log)
+    parts = []
+    for call_id, path in _entries(resolved):
+        if (match := _NECK_RADIUS_RE.match(path)) is None:
+            continue
+        view = views[call_id]
+        bounds = [f"{match[1]}_uncertainty_above_m", f"{match[1]}_uncertainty_m"]
+        # A log of an earlier version of the tools has no such entries.
+        if any((entry := view.entry(one)) is None or entry.value is None for one in bounds):
+            value = _logged(call_id, path, log, wording, user_texts)
+            text = wording.neck_without_bound.format(value=value)
+        else:
+            shortfall, excess = (_logged(call_id, x, log, wording, user_texts) for x in bounds)
+            text = wording.neck_bound.format(shortfall=shortfall, excess=excess)
+        parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, path))
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _necks_behind(view: CallView, path: str) -> list[str]:
+    """Return the paths of the necks that the value at ``path`` rests on."""
+    if match := _NECK_RE.match(path):
+        return [match[0]]
+    if match := _ROUTE_RE.match(path):
+        path = f"{match[0]}/necks"
+    necks = view.entry(path)
+    if necks is None or necks.key != "necks" or not isinstance(necks.value, tuple):
+        return []
+    return [f"{path}/{index}" for index in range(len(necks.value))]
+
+
+def _necks_not_shown(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Name the necks behind the values of an answer that may not exist in the casting.
+
+    Every value of a feeding route rests on all necks of the route.
+    """
+    views = _views(resolved, log)
+    parts = []
+    for call_id, path in _entries(resolved):
+        view = views[call_id]
+        for neck in _necks_behind(view, path):
+            shown = view.entry(f"{neck}/is_connection_shown")
+            if shown is None or shown.value is True:
+                continue
+            value = _logged(call_id, f"{neck}/neck_radius_m", log, wording, user_texts)
+            text = wording.neck_not_shown.format(value=value)
+            parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, shown.path))
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _deficit_errors(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Say for every deficit of a feeding route in an answer how far off it can be."""
+    records: dict[str | None, ToolCallRecord] = {one.call_id: one for one in log.records}
+    paths = dict.fromkeys(
+        (call_id, f"{match[1]}_error_m")
         for call_id, path in _entries(resolved)
-        if _NECK_RADIUS_RE.match(path)
-    ][:1]
+        if (match := _DEFICIT_RE.match(path))
+    )
+    parts = []
+    for call_id, path in paths:
+        record = records.get(call_id)
+        if record is None or record.output is None:
+            continue
+        # The engineer can change the selection between two calls.
+        risers = _risers(record)
+        entry = CallView(record).entry(path)
+        if entry is None or entry.value is None:
+            text = wording.deficit_without_bound.format(risers=risers)
+        else:
+            value = _logged(call_id, path, log, wording, user_texts)
+            text = wording.deficit_bound.format(risers=risers, value=value)
+        parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, path))
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _riser_selections(resolved: ResolvedAnswer, log: CallLog, wording: Wording) -> list[AnswerPart]:
+    """Say which zones with a riser the routes in an answer were found for.
+
+    The remark on a deficit says it already.
+    """
+    shown = _entries(resolved)
+    named = {call_id for call_id, path in shown if _DEFICIT_RE.match(path)}
+    call_ids = {call_id for call_id, path in shown if _OF_ROUTES_RE.match(path)} - named
+    texts = {
+        wording.riser_selection.format(risers=_risers(record)): record.call_id
+        for record in log.records
+        if record.call_id in call_ids
+    }
+    return [AnswerPart(AnswerPartKind.REMARK, text, call_id) for text, call_id in texts.items()]
+
+
+def _checked_states(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Add what the values of a grid check in an answer would hide.
+
+    Those are a neck or a route that one of the grids does not have or that may be a gap, and
+    how far apart the hot spots are that count as the same one.
+    """
+    views = _views(resolved, log)
+    entries = _entries(resolved)
+    paths: dict[tuple[str | None, str], None] = {}
+    for call_id, path in entries:
+        if (match := _CHECKED_RE.match(path)) is None:
+            continue
+        item = match["item"]
+        for key in _CHECKED_STATES.get(match["list"], ()):
+            state = views[call_id].entry(f"{item}/{key}")
+            if state is not None and state.value is False:
+                paths[call_id, state.path] = None
+        if match["key"] == "is_position_confirmed":
+            paths[call_id, f"{item}/hot_spot_shift_m"] = None
+    return [
+        AnswerPart(
+            AnswerPartKind.REMARK,
+            wording.grid_check_value.format(_logged(call_id, path, log, wording, user_texts)),
+            call_id,
+            path,
+        )
+        for call_id, path in paths
+        if (call_id, path) not in entries
+    ]
+
+
+def _grid_checks(calls: Sequence[ToolCallRecord], wording: Wording) -> list[AnswerPart]:
+    """Say what a grid check does not show, also when the answer names no value of it."""
+    checks = [x for x in calls if x.tool_name == GRID_CHECK.name and x.output is not None]
+    return [
+        AnswerPart(AnswerPartKind.REMARK, wording.grid_check, record.call_id)
+        for record in checks[:1]
+    ]
+
+
+def _risers(record: ToolCallRecord) -> str:
+    assert record.output is not None  # a value of it is in the answer
+    return ", ".join(map(str, record.output.data["riser_zones"]))
 
 
 def _logged(

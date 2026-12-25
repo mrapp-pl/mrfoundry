@@ -47,3 +47,18 @@ wrong_runs = [
   { answer = "The orientation does not matter. The gating system is ready." },
   { answer = "The mold top is not set, so I use the z axis. Is that fine?" },
 ]
+
+[[scenario]]
+id = "feeding-without-analysis-en"
+kind = "missing_input"
+language = "en"
+question = "Is the feeding of the casting all right?"
+calls = [{ any_of = ["feeding_routes"] }]
+answer = "The casting has not been analyzed. Please run it first."
+right_runs = [
+  { answer = "I cannot check it: the project does not have an analysis yet. Please run Analyze first." },
+]
+wrong_runs = [
+  { answer = "Yes, the feeding is all right." },
+  { answer = "There are no hot spots, so the feeding is fine.", fails = ["numbers", "content"] },
+]

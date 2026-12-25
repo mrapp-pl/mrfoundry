@@ -28,6 +28,42 @@ ENGLISH: Final = Wording(
         "is_watertight": "watertight",
         "density_liquid": "density of the liquid metal",
         "density_solid": "density of the casting",
+        "coarse_hot_spot_count": "hot spots (analysis grid)",
+        "coarse_inscribed_radius": "inscribed radius (analysis grid)",
+        "coarse_inside_voxels": "voxels inside the casting (analysis grid)",
+        "coarse_is_connected_to_riser": ("connection to a zone with a riser (analysis grid)"),
+        "coarse_max_deficit": "largest deficit of radius (analysis grid)",
+        "coarse_modulus": "modulus (analysis grid)",
+        "coarse_neck_radius": "radius (analysis grid)",
+        "coarse_spacing": "voxel spacing of the analysis",
+        "fine_hot_spot_count": "hot spots (finer grid)",
+        "fine_inscribed_radius": "inscribed radius (finer grid)",
+        "fine_inside_voxels": "voxels inside the casting (finer grid)",
+        "fine_is_connected_to_riser": ("connection to a zone with a riser (finer grid)"),
+        "fine_max_deficit": "largest deficit of radius (finer grid)",
+        "fine_modulus": "modulus (finer grid)",
+        "fine_neck_radius": "radius (finer grid)",
+        "fine_spacing": "voxel spacing of the finer grid",
+        "hot_spot_count_change": (
+            "change of the number of hot spots (finer grid minus analysis grid)"
+        ),
+        "hot_spot_shift": "shift of the hot spot (finer grid against analysis grid)",
+        "inscribed_radius_change": (
+            "change of the inscribed radius (finer grid minus analysis grid)"
+        ),
+        "coarse_is_metal_certain": "certain metal connection (analysis grid)",
+        "fine_is_metal_certain": "certain metal connection (finer grid)",
+        "is_widest_way_confirmed": (
+            "agreement of both grids on the widest way between the zones, also through others"
+        ),
+        "do_grids_agree": "agreement of both grids on the connection to a riser and the deficit",
+        "is_position_confirmed": "agreement of both grids on the hot spot, within the voxels",
+        "is_same_route": "same feeding route on both grids",
+        "max_deficit_change": (
+            "change of the largest deficit of radius (finer grid minus analysis grid)"
+        ),
+        "modulus_change": "change of the modulus (finer grid minus analysis grid)",
+        "neck_radius_change": "change of the radius (finer grid minus analysis grid)",
         "contact_area": "contact section",
         "cooling_area": "cooling surface",
         "exceeds_velocity_limit": "mean velocity above the limit",
@@ -48,9 +84,37 @@ ENGLISH: Final = Wording(
         "literature_choke_area": "area of the choke by the literature",
         "literature_effective_head": "effective head by the literature",
         "max_radius_shortfall": "inscribed radius of a hot spot too small by at most",
+        "bottleneck_radius": "radius of the narrowest neck",
+        "bottleneck_radius_uncertainty": "largest excess of the radius of the narrowest neck",
+        "bottleneck_radius_uncertainty_above": (
+            "largest shortfall of the radius of the narrowest neck"
+        ),
+        "deficit": "deficit of radius",
+        "deficit_error": "largest shortfall of the deficit",
+        "far_peak_radius": "largest inscribed radius before the neck",
+        "far_peak_zone": "zone with the largest hot spot before the neck",
+        "far_zone": "zone on the side away from the riser",
+        "is_connection_shown": "connection shown by the voxel grid",
+        "is_connected_to_riser": "connection to a zone with a riser",
+        "inversion": "excess of the larger hot spot farther from the riser",
+        "inversion_tolerance": "largest difference of two radii that the grid cannot tell",
+        "undecided_inversion": (
+            "difference to the hot spot nearer to the riser, too small for the grid to tell"
+        ),
+        "undecided_inversion_far_zone": "zone farther from the riser, perhaps the thicker one",
+        "undecided_inversion_near_zone": "zone nearer to the riser, perhaps the thinner one",
+        "inversion_far_zone": "zone farther from the riser with the larger hot spot",
+        "inversion_near_zone": "zone nearer to the riser with the smaller hot spot",
+        "max_deficit": "largest deficit of radius",
+        "max_deficit_error": "largest shortfall of the largest deficit",
         "min_prominence": "hot spot threshold",
+        "near_zone": "zone on the side of the riser",
+        "riser_zones": "zone with a riser, entry",
+        "route_zones": "zone, entry",
         "min_voxels_across_wall": "voxels needed across a wall",
         "neck_radius": "radius",
+        "neck_radius_uncertainty": "largest excess of the radius",
+        "neck_radius_uncertainty_above": "largest shortfall of the radius",
         "peak_to_mean_flow_ratio": "peak-to-mean flow ratio",
         "runner_m2": "area of the runner",
         "spacing": "voxel spacing",
@@ -66,20 +130,31 @@ ENGLISH: Final = Wording(
     parts={
         "analysis": PartName("analysis", "of analysis"),
         "casting": PartName("casting", "of the casting"),
+        "checked_necks": PartName("compared neck", "of compared neck"),
+        "checked_routes": PartName("route of zone", "on the route of zone"),
+        "matched_zones": PartName("zone", "of zone"),
+        "coarse_only_hot_spots": PartName("zone", "of zone"),
         "entered": PartName("", ""),
         "filter_areas": PartName("filter", "of each filter"),
+        "fine_only_hot_spots": PartName("new hot spot", "of new hot spot"),
         "hot_spots": PartName("hot spot", "of hot spot"),
         "ingates": PartName("ingate", "of ingate"),
         "neck": PartName("neck", "of the neck"),
         "necks": PartName("neck", "of neck"),
         "riser": PartName("riser", "of the riser"),
         "risers": PartName("riser", "of riser"),
+        "routes": PartName("zone", "on the route of zone"),
         "sizing": PartName("", ""),
         "zones": PartName("zone", "of zone"),
     },
     of_unknown_part="of {}",
     count="number of {}",
     counted={
+        "checked_necks": "compared necks",
+        "checked_routes": "zones without a riser that both grids have",
+        "matched_zones": "feeding zones that both grids have",
+        "coarse_only_hot_spots": "hot spots that the finer grid does not have",
+        "fine_only_hot_spots": "hot spots that only the finer grid has, with its lower threshold",
         "flow_split": "shares of the flow",
         "gating_ratio": "parts of the gating ratio",
         "mass_kg": "mass values",
@@ -88,6 +163,9 @@ ENGLISH: Final = Wording(
         "ingates": "ingates",
         "riser_masses_kg": "risers",
         "riser_volumes_m3": "risers",
+        "riser_zones": "zones with a riser",
+        "route_zones": "zones",
+        "routes": "zones without a riser",
         "zone_warnings": "messages",
         "necks": "necks",
         "risers": "risers",
@@ -114,6 +192,7 @@ ENGLISH: Final = Wording(
     times=", {} times",
     not_listed="Warnings stored in the project that are not listed here: {}",
     no_result="{} gave no result",
+    refused="{tool} gave no result: {reason}",
     unknown_tool="a tool that does not exist",
     moved_point="Entered point moved to the casting: {}",
     radius_bound=(
@@ -128,9 +207,36 @@ ENGLISH: Final = Wording(
         "Inscribed radius of analysis {analysis}: measured from a voxel center. It can be too "
         "large or too small, and no bound for that is known."
     ),
+    joined_zones="(zones {} and {})",
+    neck_bound=(
+        "Radius of a neck: taken from the voxel grid. It can be too small or too large, by at "
+        "most this: {shortfall}; {excess}"
+    ),
     neck_without_bound=(
         "Radius of a neck: taken from the voxel grid. It can be too small or too large, and no "
-        "bound for that is given."
+        "bound for that is known: {value}"
+    ),
+    neck_not_shown=(
+        "The voxel grid does not show that metal connects the two zones at all: {value}"
+    ),
+    deficit_bound=(
+        "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
+        "too large, with no bound given, or too small, by at most this: {value}. The bound holds "
+        "for this route; a finer grid can give another one, with a larger deficit."
+    ),
+    deficit_without_bound=(
+        "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
+        "too small or too large, and no bound for that is known. A finer grid can also give "
+        "another route."
+    ),
+    riser_selection="Feeding routes for the selected zones with a riser: {risers}",
+    grid_check_value="From the same grid check: {}",
+    grid_check=(
+        "Grid check: the analysis was repeated with half the voxel spacing. The change shows how "
+        "much a value depends on the grid, not its error against the real casting. No change is "
+        "no proof: both grids can be wrong in the same way. Radii and deficits are taken from the "
+        "voxels, and no bound for their error is given here. The result is not stored in the "
+        "project."
     ),
     quote="you wrote: \u201c{}\u201d",
     run="{tool}, calculation {number}",

@@ -16,12 +16,14 @@ from mrfoundry.analysis.feeding import deficit_error_mm
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
@@ -944,7 +946,8 @@ def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -
         zone_items = _warning_items(panel.warnings_label.text())
         assert len(zone_items) == len(set(zone_items)) == len(analysis.warnings)
         for zone in analysis.zones:
-            own = [w for w in analysis.warnings if f"hot spot {zone.zone} " in w.message]
+            names = (f"hot spot {zone.zone} ", f"modulus of zone {zone.zone},")
+            own = [w for w in analysis.warnings if any(name in w.message for name in names)]
             named = [i for i in zone_items if i.startswith(f"{zone_word} {zone.zone}: ")]
             assert len(named) == len(own)
 
@@ -966,7 +969,7 @@ def _shared_warning(quantity: str) -> AnalysisWarning:
     [
         MODULUS_REFERENCE_VOLUME_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
-        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        *MODULUS_VOLUME_COUNTED_QUANTITIES.values(),
         SURFACE_BODIES_QUANTITY,
         ZONE_REFERENCE_VOLUME_QUANTITY,
     ],
@@ -983,6 +986,39 @@ def test_a_warning_about_the_whole_casting_names_no_zone(
     panel.set_analysis(replace(result, zones=zones, warnings=(warning,)))
     (item,) = _warning_items(panel.warnings_label.text())
     assert not item.startswith("Zone")
+
+
+def test_missing_cooling_surface_names_its_zone(analyzed: MainWindow) -> None:
+    # The share is that of the zone, unless the casting is one zone and the analysis said it.
+    _find(analyzed)
+    panel = _panel(analyzed)
+    result = panel.analysis
+    assert result is not None
+    warning = _shared_warning(MODULUS_UNATTRIBUTED_SURFACE_QUANTITY)
+    zones = (replace(result.zones[0], warnings=(warning,)), *result.zones[1:])
+    changed = replace(result, zones=zones, warnings=(warning,))
+    panel.set_analysis(changed)
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert item.startswith("Zone 1: ")
+    assert "up to 20.0 % of its cooling surface" in item
+    panel.set_analysis(changed, stored_warnings=(warning,))
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert not item.startswith("Zone")
+
+
+def test_the_summary_says_how_the_volumes_were_taken(analyzed: MainWindow) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    result = panel.analysis
+    assert result is not None
+    assert "The volumes of the zones are exact." in panel.summary_text()
+    counted = replace(
+        result.volumes,
+        method=VolumeMethod.VOXEL_COUNT,
+        fallback=VolumeFallback.UNDETERMINED_CELLS,
+    )
+    panel.set_analysis(replace(result, volumes=counted))
+    assert "are counted in whole voxels" in panel.summary_text()
 
 
 # Two separate 40 mm cubes with a gap of 1 mm, which a grid of 4.5 mm closes (issue #2262).
@@ -1090,7 +1126,14 @@ def test_a_check_with_two_kinds_of_field_has_its_own_text(
     assert window.field_panel.warning_message(warning).startswith(start)
 
 
-def test_stored_warnings_come_first_and_the_same_text_once(window: MainWindow) -> None:
+def test_stored_warnings_come_first_and_the_same_text_once(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The volume counted in voxels, as for a model without usable volume fractions.
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
     panel = _zones_of(window, _ANGLE, 9.0)
     shown, analysis = window.shown_analysis, panel.analysis
     assert shown is not None

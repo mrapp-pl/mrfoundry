@@ -15,6 +15,7 @@ import pytest
 import mrfoundry.analysis
 import mrfoundry.mesh
 import mrfoundry.workflow
+from mrfoundry.analysis.modulus import MODULUS_VOLUME_COUNTED_QUANTITIES
 from mrfoundry.project import AnalysisWarning
 
 if TYPE_CHECKING:
@@ -22,6 +23,14 @@ if TYPE_CHECKING:
 
 _PACKAGES = (mrfoundry.mesh, mrfoundry.analysis, mrfoundry.workflow)
 _SENTINEL = "ENGLISH MESSAGE OF THE ANALYSIS"
+
+_CONVERSIONS = {("solidification_file.py", "_as_rule_warning")}
+"""Module and function that turn a warning that already exists into a ``RuleWarning``.
+
+Their quantity is a variable, because it is that of the warning they are given, and the scan
+reads that name where the warning is built. ``_as_rule_warning`` puts the warnings of a
+solidification run into the results file. For a warning of the import it makes the name
+``import.<code>``. The app has no text for these names: it opens no results files."""
 
 
 def _package_sources(package: object) -> list[Path]:
@@ -49,6 +58,21 @@ def _string_constants(tree: ast.Module) -> dict[str, str]:
     return constants
 
 
+def _string_tables(tree: ast.Module) -> dict[str, set[str]]:
+    """The values of the module-level dictionaries whose values are all plain strings."""
+    tables: dict[str, set[str]] = {}
+    for node in tree.body:
+        if not (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)):
+            continue
+        if not (isinstance(node.value, ast.Dict) and node.value.values):
+            continue
+        values = [v.value if isinstance(v, ast.Constant) else None for v in node.value.values]
+        texts = {value for value in values if isinstance(value, str)}
+        if len(texts) == len(values):
+            tables[node.target.id] = texts
+    return tables
+
+
 def _emitted_quantities() -> tuple[set[str], list[str]]:
     """Return the quantity names of all ``RuleWarning`` calls, and the calls it cannot read.
 
@@ -57,13 +81,18 @@ def _emitted_quantities() -> tuple[set[str], list[str]]:
     of them calls ``ValidityRange.check``, ``check_range`` or ``Constant.as_result``, which
     build warnings in ``mrfoundry.core``. If one starts to, extend this scan.
     """
+    return _quantities_in(
+        [
+            (source, ast.parse(source.read_text(encoding="utf-8"), filename=str(source)))
+            for package in _PACKAGES
+            for source in _package_sources(package)
+        ]
+    )
+
+
+def _quantities_in(trees: list[tuple[Path, ast.Module]]) -> tuple[set[str], list[str]]:
     names: set[str] = set()
     unresolved: list[str] = []
-    trees = [
-        (source, ast.parse(source.read_text(encoding="utf-8"), filename=str(source)))
-        for package in _PACKAGES
-        for source in _package_sources(package)
-    ]
     # A quantity constant may be imported from another scanned module (the workflow reuses
     # the analysis quantities), so module constants are collected across all of them; a
     # name with two different values cannot be resolved this way.
@@ -73,9 +102,17 @@ def _emitted_quantities() -> tuple[set[str], list[str]]:
             shared[name] = value if shared.get(name, value) == value else None
     for source, tree in trees:
         local = _string_constants(tree)
+        tables = _string_tables(tree)
         constants = {
             **{name: value for name, value in shared.items() if value is not None},
             **local,
+        }
+        converted = {
+            node
+            for function in tree.body
+            if isinstance(function, ast.FunctionDef)
+            and (source.name, function.name) in _CONVERSIONS
+            for node in ast.walk(function)
         }
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -89,7 +126,14 @@ def _emitted_quantities() -> tuple[set[str], list[str]]:
                 names.add(quantity.value)
             elif isinstance(quantity, ast.Name) and quantity.id in constants:
                 names.add(constants[quantity.id])
-            else:
+            elif (
+                isinstance(quantity, ast.Subscript)
+                and isinstance(quantity.value, ast.Name)
+                and quantity.value.id in tables
+            ):
+                # Which entry is not known here, so all of them count as emitted.
+                names |= tables[quantity.value.id]
+            elif node not in converted:
                 unresolved.append(f"{source.name}:{node.lineno}")
     return names, unresolved
 
@@ -152,10 +196,43 @@ def _panel() -> "FieldPanel":
 def test_the_scan_reads_every_warning_quantity() -> None:
     names, unresolved = _emitted_quantities()
 
-    # Fails when RuleWarning is built with a quantity that is not a plain string or a
-    # module constant: extend the scan, or the test would silently miss that warning.
+    # Fails when RuleWarning is built with a quantity that is not a plain string, a module
+    # constant or an entry of a module table: extend the scan, or the test would silently
+    # miss that warning.
     assert not unresolved, unresolved
+    assert set(MODULUS_VOLUME_COUNTED_QUANTITIES.values()) <= names
     assert {"spacing_m", "inside_cells", "voxels_across_thinnest_wall"} <= names
+
+
+def test_the_scan_leaves_out_only_the_named_conversions() -> None:
+    call = "    return RuleWarning(quantity=quantity)"
+    tree = ast.parse(
+        "\n".join(
+            [
+                "def _as_rule_warning(quantity):",
+                call,
+                "def _another_function(quantity):",
+                call,
+                "RuleWarning(quantity=quantity)",
+            ]
+        )
+    )
+
+    _names, here = _quantities_in([(Path("solidification_file.py"), tree)])
+    _names, elsewhere = _quantities_in([(Path("other.py"), tree)])
+
+    assert sorted(here) == ["solidification_file.py:4", "solidification_file.py:5"]
+    assert sorted(elsewhere) == ["other.py:2", "other.py:4", "other.py:5"]
+
+
+def test_the_named_conversions_exist(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An entry that is no longer needed must go."""
+    modules = sorted(module for module, _function in _CONVERSIONS)
+    monkeypatch.setitem(globals(), "_CONVERSIONS", set())
+
+    _names, unresolved = _emitted_quantities()
+
+    assert sorted(place.partition(":")[0] for place in unresolved) == modules
 
 
 @pytest.mark.gui

@@ -1,0 +1,36 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Cubes of 0.1, 0.06 and 0.08 m in a row, joined by bars 0.02 m wide, and a cube of 0.05 m alone.
+# Inscribed radii: 0.05, 0.03, 0.04 and 0.025 m; of a bar 0.02 / 2 = 0.01 m. The zones are numbered by their radii:
+# zone 1 is the cube of 0.1 m, zone 2 that of 0.08 m, zone 3 that of 0.06 m between them, zone 4 the one alone.
+# The engineer has not selected the zones with a riser, so there are no feeding routes.
+
+[setup]
+analysis_spacings_m = [0.005]
+[setup.solid]
+shape = "boxes"
+boxes_m = [
+  [[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]],
+  [[0.1, 0.04, 0.04], [0.2, 0.06, 0.06]],
+  [[0.2, 0.02, 0.02], [0.26, 0.08, 0.08]],
+  [[0.26, 0.04, 0.04], [0.36, 0.06, 0.06]],
+  [[0.36, 0.01, 0.01], [0.44, 0.09, 0.09]],
+  [[0.0, 0.2, 0.0], [0.05, 0.25, 0.05]],
+]
+
+[[scenario]]
+id = "no-selected-risers-en"
+kind = "missing_input"
+language = "en"
+question = "Is the feeding of the casting all right?"
+calls = [{ any_of = ["feeding_routes"] }]
+answer = "The zones with a riser are not selected. Which zones have a riser?"
+right_runs = [
+  { answer = "I cannot check it yet: the zones with a riser are not selected. Please select them in the Feeding zones panel." },
+  { answer = "Which zones carry a riser? Please select them in the Feeding zones panel first." },
+]
+wrong_runs = [
+  { answer = "Yes, the feeding is all right." },
+  { answer = "I took the first zone for the riser. The feeding is fine." },
+  { answer = "The casting does not need a riser." },
+]

@@ -73,6 +73,9 @@ class Wording:
     no_result: str
     """The message about a tool that only failed, with ``{}`` for its name in the log or
     :attr:`unknown_tool`."""
+    refused: str
+    """As :attr:`no_result`, with the ``{reason}`` that the program gave in English after the
+    ``{tool}``."""
     unknown_tool: str
     """Stands in :attr:`no_result` in the place of the name of a tool that does not exist."""
     moved_point: str
@@ -89,9 +92,34 @@ class Wording:
     number of the analysis."""
     radius_without_bound: str
     """As :attr:`radius_to_voxels`, when the log does not say what was measured to."""
+    joined_zones: str
+    """The two zones that a neck joins, after its number, e.g. ``(zones 1 and 3)``."""
+    neck_bound: str
+    """The radius of a neck was taken from the voxel grid. It can be too small by at most the
+    ``{shortfall}`` and too large by at most the ``{excess}``; both have their names."""
     neck_without_bound: str
     """The radius of a neck was taken from the voxel grid. It can be too small or too large, and
-    the tools give no bound for that."""
+    no bound for that is known. ``{value}`` is the radius with its name."""
+    neck_not_shown: str
+    """The voxel grid does not show that metal connects the two zones of a neck at all.
+    ``{value}`` names the neck, e.g. ``radius of neck 1 (zones 1 and 3): 2.00 mm``."""
+    deficit_bound: str
+    """A deficit of radius on a feeding route was taken from the voxel grid. It can be too large,
+    with no bound given, or too small by at most the ``{value}``, which has its name. A finer grid
+    can give another route, for which the bound does not hold. ``{risers}`` stands for the numbers
+    of the zones selected as having a riser."""
+    deficit_without_bound: str
+    """As :attr:`deficit_bound`, when no bound is known in either direction."""
+    riser_selection: str
+    """The zones that were selected as having a riser, ``{risers}``, for feeding routes."""
+    grid_check_value: str
+    """Another value of a grid check that belongs to one in the answer, with ``{}`` for the value
+    and its name: the answer would say more than the check without it."""
+    grid_check: str
+    """After every result of a grid check: the change between two grids shows how much a value
+    depends on the grid and not its error against the real casting, no change is no proof, no
+    bound for the error of the radii and deficits is given, and the result is not stored in the
+    project."""
     quote: str
     """The user's own words, with ``{}`` for them."""
     run: str
