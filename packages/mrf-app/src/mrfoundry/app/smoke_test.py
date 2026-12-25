@@ -40,6 +40,14 @@ its computation stack works there, and how long that takes.
   ``*.dist-info``) fails the run. The log line starts with ``versions:``. The recorded build
   identity (commit and app version) must be there too; its log line starts with ``build:``.
 
+* Child process: the analysis of a small STEP project runs as the window runs it, as a job of
+  ``mrfoundry.app.child_jobs`` in a child process, and must be stored in the project file. In
+  the bundle that child is the same executable, started again, and it starts the STEP reader
+  process in turn. A second analysis is canceled as soon as the child has its temporary copy of
+  the model, which can be before that reader starts: the project file must keep its bytes. Neither
+  analysis may leave a temporary file. A child that does not start or hangs fails the run soon
+  after :data:`CHILD_PROCESS_LIMIT_S`. The log line starts with ``child process:``.
+
 * When VTK cannot get an OpenGL 3.2 context (a computer or CI runner without a GPU driver),
   the main window is built without the 3D view, the log says why, and the test still
   passes: that is the app's normal behavior on such a computer.
@@ -63,16 +71,32 @@ import os
 import platform
 import sys
 import tempfile
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, TextIO
 
 if TYPE_CHECKING:
+    from mrfoundry.app.child_jobs import ChildJob
     from mrfoundry.geometry import SurfaceMesh
     from mrfoundry.workflow import CastingModelAnalysis
 
 SMOKE_TEST_TIMEOUT_S = 120.0
 """Watchdog limit for the whole smoke test (software limit, not a physical value)."""
+
+CHILD_PROCESS_LIMIT_S = 60.0
+"""How long both analyses in a child process may take together (software limit).
+
+Below :data:`SMOKE_TEST_TIMEOUT_S`, so that the log names a child that hangs. The process can
+live up to about 30 s longer than that log line, when the child hangs in the save.
+"""
+
+_CHILD_END_WAIT_S = 10.0
+"""How long the smoke test waits for a job it ended at that limit (software limit)."""
+
+_CHILD_POLL_S = 0.01
+"""The pause between two looks at a job; reading a STEP file in the child takes much longer."""
 
 _LOG_START_S = time.perf_counter()
 """Reference time of the log: when this module was imported.
@@ -164,6 +188,7 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         _check_refs_bib(log)
         _check_user_guide(log)
         _check_report(log)
+        _check_child_process(log)
     except Exception as error:
         log(f"FAILED: {type(error).__name__}: {error}")
         return 1
@@ -538,3 +563,127 @@ def _check_report(log: _Log) -> None:
         f"report: HTML {len(html_bytes)} bytes, PDF {len(pdf_bytes)} bytes "
         f"(starts with {_PDF_MAGIC.decode('ascii')}), {time.perf_counter() - start_s:.3f} s"
     )
+
+
+def _check_child_process(log: _Log) -> None:
+    """Analyze a project in the child process of the window, then cancel it; raise on failure.
+
+    The first analysis must be stored in the project file. The second one is canceled while the
+    child holds a temporary copy of the model, and must leave no trace.
+    """
+    from mrfoundry.app.analysis_resolution import AUTOMATIC
+    from mrfoundry.app.analysis_worker import project_analysis_job
+    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.app.solver_process import JobCancelledError
+
+    # Allowed edge to mrfoundry.cad (ignore_imports in pyproject.toml, ADR 0008).
+    from mrfoundry.cad import make_box_with_cylinder, write_step
+    from mrfoundry.project import load_project
+    from mrfoundry.workflow import (
+        create_project_from_import,
+        import_casting_model,
+    )
+
+    deadline_s = time.perf_counter() + CHILD_PROCESS_LIMIT_S
+    previous_tempdir = tempfile.tempdir
+    # Errors of the removal are ignored: a child that hangs can hold a file open on Windows, and
+    # the log must name the hang.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+        folder, temporary = Path(directory) / "project", Path(directory) / "temporary"
+        folder.mkdir()
+        temporary.mkdir()
+        model = folder / "smoke-test.step"
+        write_step(make_box_with_cylinder(), model)
+        project = folder / "smoke-test.mrcast"
+        imported = import_casting_model(model, registry=build_reader_registry())
+        create_project_from_import(imported, project)
+
+        before = _folder_content(folder)
+
+        def has_model_file() -> bool:
+            return any(path.is_file() for path in temporary.rglob("*"))
+
+        try:
+            # The job hands this folder to its child, so nothing of another program is in it.
+            tempfile.tempdir = str(temporary)
+            start_s = time.perf_counter()
+            stored_job = project_analysis_job(project, load_project(project), AUTOMATIC)
+            _run_child_job(stored_job, "first", deadline_s)
+            stored_s = time.perf_counter() - start_s
+            held = load_project(project)
+            results = [analysis.results_file for analysis in held.project.analyses]
+            if len(results) != 1 or results[0] not in held.files:
+                raise RuntimeError("the analysis of the child process is not in the project file")
+
+            stored_bytes = project.read_bytes()
+            start_s = time.perf_counter()
+            canceled_job = project_analysis_job(project, held, AUTOMATIC)
+            try:
+                _run_child_job(canceled_job, "second", deadline_s, cancel_when=has_model_file)
+            except JobCancelledError:
+                canceled_s = time.perf_counter() - start_s
+            else:
+                raise RuntimeError("the second analysis in the child process was not canceled")
+        finally:
+            tempfile.tempdir = previous_tempdir
+        after = _folder_content(folder)
+        if after.get(project.name) != stored_bytes:
+            raise RuntimeError("the canceled analysis changed the project file")
+        left = sorted({*(after.keys() - before.keys()), *(p.name for p in temporary.iterdir())})
+        if left:
+            raise RuntimeError(f"temporary files are left in the folders: {', '.join(left)}")
+    log(
+        f"child process: analysis stored in {stored_s:.3f} s, second analysis canceled in "
+        f"{canceled_s:.3f} s, project file unchanged, no temporary file left"
+    )
+
+
+def _folder_content(folder: Path) -> dict[str, bytes]:
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
+
+
+def _run_child_job(
+    job: "ChildJob[object]",
+    name: str,
+    deadline_s: float,
+    cancel_when: Callable[[], bool] | None = None,
+) -> None:
+    """Run ``job`` in a worker thread, as the window does, and cancel it from this thread.
+
+    The cancel comes when ``cancel_when`` is true. Raises ``JobCancelledError`` when the job was
+    canceled and ``RuntimeError`` for any other error; ``name`` says which analysis it is. A job
+    that still runs at ``deadline_s`` (of ``time.perf_counter``) is canceled and is such an error
+    too. That does not end a child that is storing its result, which ends at the exit of this
+    process, or one that is still being started. The thread is a daemon: one that is stuck in the
+    start of the child must not keep this process alive.
+    """
+    from mrfoundry.app.solver_process import JobCancelledError
+
+    errors: list[Exception] = []
+    stages: list[str] = []
+
+    def run() -> None:
+        try:
+            job(stages.append)
+        except Exception as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=run, name="smoke-test-child-job", daemon=True)
+    worker.start()
+    while worker.is_alive() and time.perf_counter() < deadline_s:
+        if cancel_when is not None and cancel_when():
+            job.cancel()  # a refused cancel shows as a job that was not canceled
+            cancel_when = None
+        worker.join(_CHILD_POLL_S)
+    if worker.is_alive():
+        job.cancel()
+        worker.join(_CHILD_END_WAIT_S)
+        reached = f"the last stage was {stages[-1]!r}" if stages else "it reported no stage"
+        raise RuntimeError(f"the {name} child process did not finish in time; {reached}")
+    if errors:
+        error = errors[0]
+        if isinstance(error, JobCancelledError):
+            raise error
+        raise RuntimeError(
+            f"the {name} analysis in the child process failed: {type(error).__name__}: {error}"
+        ) from error

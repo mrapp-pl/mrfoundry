@@ -18,8 +18,9 @@ file loads OCP, which takes about a second (see :mod:`mrfoundry.app.model_reader
 
 Only a job that runs in a child process, a :class:`~mrfoundry.app.child_jobs.ChildJob`, can be
 canceled while it runs (:meth:`JobWorker.cancel`); a job that runs in the thread itself cannot. The
-window starts no job of the first kind yet and offers no cancel. It does not wait for a running
-job when it closes: it refuses to close while any job runs (see ``MainWindow.closeEvent``).
+analysis, the hot spot step and the convergence check are of the first kind, and the window offers
+a cancel while one of them runs (``MainWindow.cancel_job``). It does not wait for a running job
+when it closes: it refuses to close while any job runs (see ``MainWindow.closeEvent``).
 """
 
 from __future__ import annotations
