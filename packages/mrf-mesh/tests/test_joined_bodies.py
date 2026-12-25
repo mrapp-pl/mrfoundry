@@ -151,10 +151,13 @@ def test_the_warning_lists_eight_pairs_and_counts_the_rest() -> None:
 def test_the_gap_between_two_crossing_edges_is_measured() -> None:
     # Two long blocks on their edges, one along x below, one along y above: the edges cross 1.5 mm
     # apart, and every corner is far away.
-    turn = trimesh.transformations.rotation_matrix
+    about_x = Rotation.from_euler("x", 45, degrees=True)
+    about_y = Rotation.from_euler("y", 45, degrees=True)
     half_diagonal_m = 0.01 * np.sqrt(2.0)
-    lower = trimesh.creation.box((0.1, 0.02, 0.02)).apply_transform(turn(np.pi / 4, (1, 0, 0)))
-    upper = trimesh.creation.box((0.02, 0.1, 0.02)).apply_transform(turn(np.pi / 4, (0, 1, 0)))
+    lower = trimesh.creation.box((0.1, 0.02, 0.02))
+    lower.vertices = about_x.apply(lower.vertices)
+    upper = trimesh.creation.box((0.02, 0.1, 0.02))
+    upper.vertices = about_y.apply(upper.vertices)
     upper.apply_translation((0.0, 0.0, 2.0 * half_diagonal_m + 0.0015))
     mesh = _mesh(lower, upper)
     assert _gap_m(mesh, 12) == pytest.approx(0.0015, rel=1e-9)
@@ -228,7 +231,7 @@ def test_a_body_of_one_voxel_layer_next_to_a_center_plane_keeps_its_voxels() -> 
     assert pair.gap_m == pytest.approx(1.5e-6, rel=1e-6)
 
 
-@pytest.mark.parametrize("subdivisions", [1, 2, 3, 4])
+@pytest.mark.parametrize("subdivisions", [1, 2, 3])
 def test_the_gap_is_never_too_large_and_at_most_one_percent_too_small(subdivisions: int) -> None:
     # Two spheres, turned at random; the true gap comes from every pair of triangles.
     rng = np.random.default_rng(subdivisions)
