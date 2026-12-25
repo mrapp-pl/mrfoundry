@@ -23,16 +23,16 @@ to pour") or a wrong frame around a true value ("modulus of the riser you need: 
 - Show :attr:`AnswerPartKind.FILE_TEXT` and quotes as such, and no part as Markdown or HTML: a
   part named ``flange <v2>`` would hide everything after its name.
 - Keep the warnings next to the values they follow, and the note always in view.
-- Show the results and warnings of the call log when there is no answer.
+- When there is no answer, also after an exception, show the results of the call log and the parts
+  of :func:`warnings_without_an_answer`.
 
 :attr:`Answer.text` is for a log or a terminal and separates the parts less clearly.
 """
 
-import json
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Container, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -227,8 +227,8 @@ def answer_question(
 
     The other arguments are those of :func:`~mrfoundry.assistant.tool_loop.run_tool_loop`. The
     model may quote every message of the engineer in the conversation. After an exception the
-    same conversation can be used to go on; the warnings of the calls that ran until then are in
-    :func:`warnings_without_an_answer`.
+    same conversation can be used to go on; :func:`warnings_without_an_answer`
+    returns the warnings of the calls that ran until then.
 
     Raises:
         UnsupportedLanguageError: before the model is asked, if answers in this language cannot
@@ -238,6 +238,7 @@ def answer_question(
     wording = wording_for(language)
     user_texts = [message.text for message in conversation if isinstance(message, UserMessage)]
     first_call = _first_call(conversation, log)
+    stored = _stored_warnings(context)  # before a tool can change the project
     accepted: ResolvedAnswer | None = None
 
     def check(answer: str) -> str | None:
@@ -294,7 +295,7 @@ def answer_question(
             accepted,
             log.records[first_call:],
             stand_ins,
-            _stored_warnings(context),
+            stored,
             [
                 *_moved_points(accepted, log, wording, user_texts),
                 *_radius_errors(accepted, log, wording, user_texts),
@@ -322,8 +323,12 @@ def warnings_without_an_answer(
     """Return the warnings of the calls for the last message of the engineer.
 
     For a question without an answer: :func:`answer_question` raised an exception or gave
-    ``None``. The warnings are those that an answer would show, with the tools that gave no
-    result. Call it with the same arguments and before the conversation goes on.
+    ``None``. The warnings are those that an answer would show, followed by a line for every tool
+    that gave no result.
+
+    Call it before the next message of the engineer is added; after that it returns the warnings
+    of the new question. The other arguments are the same as before: with another project, a stored
+    warning would look like one of the program.
 
     Raises:
         UnsupportedLanguageError: as :func:`answer_question`.
@@ -361,29 +366,15 @@ def _replies(conversation: Sequence[Message]) -> list[ToolReply]:
 def _first_call(conversation: Sequence[Message], log: CallLog) -> int:
     """Return the index in ``log`` of the first call for the last message of the engineer.
 
-    There are such calls already when the application goes on after an exception. The reply to an
-    interrupted call has no id, so as many calls before the first known one count as well, but
-    none that an earlier question got a reply to.
+    There are such calls already when the application goes on after an exception.
     """
-    present = _ids(_replies(conversation))
-    asked = [i for i, message in enumerate(conversation) if isinstance(message, UserMessage)]
-    earlier = _ids(
-        reply
-        for message in conversation[: asked[-1] if asked else 0]
-        if isinstance(message, ToolMessage)
-        for reply in message.replies
-    )
-    records = log.records
-    first = next((i for i, record in enumerate(records) if record.call_id in present), len(log))
-    for _ in range(present.count(None)):
-        if first and records[first - 1].call_id not in earlier:
-            first -= 1
+    first = len(log)
+    for message in reversed(conversation):
+        if isinstance(message, UserMessage):
+            break
+        if isinstance(message, ToolMessage):
+            first = message.log_length
     return first
-
-
-def _ids(replies: Iterable[ToolReply]) -> list[str | None]:
-    """Return the ids of the calls; ``None`` for one that was interrupted or not run."""
-    return [json.loads(reply.content).get("call_id") for reply in replies]
 
 
 def _words(text: str) -> str:
