@@ -30,7 +30,7 @@ plain castings and the block with a rib pass in all 60 pairs (-0.3 to +0.9 %).
 - 450 random castings in whole millimeters on the automatic grid and on half of it: 149 have the
   total volume within 1 % on both. In 127 of these a wall is off by more than 1 %, in 27 by more than
   5 %. Six were solved: -2.5 to +4.3 % in the last time, one rib +22.9 %.
-- Session A9 found the same in 600 other castings (sizes only, preliminary): 254 have the volume
+- Session A9 found the same in 600 other castings (sizes only, see #2480): 254 have the volume
   within 1 % on h and 2h. 200 of them are plain blocks. Of the other 54, 8 have a wall more than 5 %
   off on h and 23 on h or 2h. In one box the volumes are +0.05 and -0.14 %, but on 2h the base is
   +17.9 % and the wall -18.5 %.
