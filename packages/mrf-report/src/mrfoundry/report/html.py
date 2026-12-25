@@ -555,24 +555,39 @@ class _NewerImportWarnings:
     warnings: list[AnalysisWarning]
 
 
+def _by_an_older_program(record: AnalysisRecord) -> bool:
+    """Whether an older program than the one that renders the report ran the analysis.
+
+    It is told by the versions of the distance analysis and of the modulus method, each only when
+    the caller gave the current one, and by triangles that the program did not turn yet. An
+    analysis without a modulus was stored before the modulus was computed.
+    """
+    analysis, modulus = _CURRENT_ANALYSIS_VERSION.get(), _CURRENT_MODULUS_VERSION.get()
+    if analysis is not None and record.is_older_than(analysis):
+        return True
+    if modulus is not None and (record.modulus is None or record.modulus.is_older_than(modulus)):
+        return True
+    predates = _PREDATES_TRIANGLE_REPAIR.get()
+    return predates is not None and predates(record)
+
+
 def _newer_import_warnings(loaded: LoadedProject) -> _NewerImportWarnings | None:
     """The import warnings of the newest analysis, when they replace those of the import step.
 
     An analysis reads the stored model again and stores the warnings of that read; the import
     step keeps those of the version that imported the model. ``None`` when the codes are the same,
     and when no analysis of the stored model (same SHA-256) is newer than the import step. An
-    analysis that asks to be run again because it does not know turned triangles does not count:
-    an older program may have run it after the import.
+    analysis by an older program does not count, also when it ran after the import: it does not
+    know every warning that the import gave.
     """
     step = _import_step(loaded)
     reference = loaded.project.casting_model
     if step is None or reference is None:
         return None
-    predates = _PREDATES_TRIANGLE_REPAIR.get()
     newer = [
         (record.created_at, number, record)
         for number, record in enumerate(loaded.project.analyses, start=1)
-        if record.created_at > step.timestamp and not (predates and predates(record))
+        if record.created_at > step.timestamp and not _by_an_older_program(record)
     ]
     # The model is hashed only when there is an analysis to compare it with.
     digest = _member_sha256(loaded, reference.path) if newer else None

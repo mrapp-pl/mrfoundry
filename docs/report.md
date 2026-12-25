@@ -95,13 +95,16 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   An analysis reads the stored model again and stores the import warnings of that read, while the
   import step keeps those of the version that imported the model. When the newest analysis of the
   stored model (same SHA-256) is newer than the import step and its import warnings have other
-  codes, the box shows the warnings of that analysis. An analysis whose "Analysis note" says that it
-  was stored before the program turned triangles that face the wrong way does not count. Under them it names the analysis, its time
-  and the codes the import step recorded. When that analysis has no import warning, the text
-  "Import warnings: none" with the same information replaces the box. `unit_ignored` always comes
-  from the import step: it is about the unit chosen at the import, which an analysis does not know.
-  The project file is not changed, so the import step under "Workflow steps" still shows the codes
-  as stored.
+  codes, the box shows the warnings of that analysis. Under them it names the analysis, its time and
+  the codes the import step recorded. When that analysis has no import warning, the text "Import
+  warnings: none" with the same information replaces the box. `unit_ignored` always comes from the
+  import step: it is about the unit chosen at the import, which an analysis does not know. The
+  project file is not changed, so the import step under "Workflow steps" still shows the codes as
+  stored. An analysis by an older program does not count, because it does not know every warning of
+  today's import: one with an older distance analysis or an older modulus method than the program
+  that makes the report, one stored before the modulus was computed, and one whose "Analysis note"
+  says that it was stored before the program turned triangles that face the wrong way. The next
+  newest analysis is used then, or else the import step.
 
   The "Assumptions" section explains what `unit_unknown` and `unit_ignored` mean for the length
   unit.

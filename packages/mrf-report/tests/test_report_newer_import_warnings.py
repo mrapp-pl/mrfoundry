@@ -1,4 +1,4 @@
-"""The box "Import warnings" after a newer analysis read the model again (issue #2754).
+"""The box "Import warnings" after a newer analysis read the model again (issues #2754, #2773).
 
 All values are fictitious.
 """
@@ -15,6 +15,7 @@ from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
+    ModulusRecord,
     Project,
     Provenance,
     ProvenanceStep,
@@ -35,12 +36,16 @@ def _warning(code: str, message: str = "fictitious", quantity: str = "import") -
 
 
 def _analysis(
-    *warnings: AnalysisWarning, hours: float = 1.0, sha256: str = MODEL_SHA
+    *warnings: AnalysisWarning,
+    hours: float = 1.0,
+    sha256: str = MODEL_SHA,
+    version: str = "5",
+    modulus_version: str | None = None,
 ) -> AnalysisRecord:
-    """An analysis that ran ``hours`` after the import."""
+    """An analysis that ran ``hours`` after the import (``modulus_version=None``: no modulus)."""
     return AnalysisRecord(
         name="mrfoundry.analysis.distance_field",
-        version="5",
+        version=version,
         created_at=IMPORTED + timedelta(hours=hours),
         input_model=AnalysisInputRef(
             path=MODEL_PATH, sha256=sha256, source_unit="mm", scale_to_m=0.001
@@ -50,6 +55,17 @@ def _analysis(
         max_distance_m=0.02,
         min_voxels_across_wall=4.0,
         warnings=list(warnings),
+        modulus=None if modulus_version is None else _modulus(modulus_version),
+    )
+
+
+def _modulus(version: str) -> ModulusRecord:
+    return ModulusRecord(
+        method="volume_over_area",
+        version=version,
+        modulus_m=0.007,
+        volume_m3=2.0e-4,
+        cooling_area_m2=2.8e-2,
     )
 
 
@@ -61,11 +77,13 @@ def _report(
     for_print: bool = False,
     parameters: dict[str, str | None] | None = None,
     first_codes: str | None = None,
+    current: tuple[str | None, str | None] = (None, None),
 ) -> str:
     """The report of a project whose import step recorded ``codes`` (``None``: no step).
 
     ``old`` is the analysis that was stored before the import turned triangles, ``parameters``
-    more parameters of the import step, ``first_codes`` the warnings of an import before it.
+    more parameters of the import step, ``first_codes`` the warnings of an import before it,
+    ``current`` the versions of the distance analysis and of the modulus method of the program.
     """
     steps = [
         ProvenanceStep(
@@ -87,6 +105,8 @@ def _report(
         load_project(path),
         project_sha256="0" * 64,
         for_print=for_print,
+        current_analysis_version=current[0],
+        current_modulus_version=current[1],
         predates_triangle_repair=lambda record: record == old,
     )
 
@@ -248,6 +268,43 @@ def test_an_analysis_by_an_older_program_does_not_replace_the_box(tmp_path: Path
     assert "<li><strong>triangles_turned</strong>" in _import_part(report)
     assert "inconsistent_winding" not in _import_part(report)
     assert _count_row(report) == "1"
+
+
+@pytest.mark.parametrize(
+    ("version", "modulus_version"),
+    [
+        pytest.param("5", "7", id="older modulus method"),
+        pytest.param("4", "9", id="older distance analysis"),
+        pytest.param("5", None, id="before the modulus"),
+    ],
+)
+def test_an_older_version_does_not_replace_a_warning(
+    tmp_path: Path, version: str, modulus_version: str | None
+) -> None:
+    outdated = _analysis(hours=3, version=version, modulus_version=modulus_version)
+    alone = _report(tmp_path, "self_crossing", current=("5", "9"))
+    report = _report(tmp_path, "self_crossing", outdated, current=("5", "9"))
+    assert "<li><strong>self_crossing</strong>" in _import_part(report)
+    assert _import_part(report) == _import_part(alone)
+    assert _count_row(report) == "1"
+
+    # An older analysis by the program of today is used instead.
+    good = _analysis(_warning("triangles_turned", TURNED), hours=2, modulus_version="9")
+    report = _report(tmp_path, "self_crossing", good, outdated, current=("5", "9"))
+    assert TURNED in _import_part(report)
+    assert _count_row(report) == "1 (read again by analysis 1)"
+
+
+@pytest.mark.parametrize(("version", "modulus_version"), [("5", "9"), ("6", "10")])
+def test_a_current_or_newer_version_replaces_the_warnings(
+    tmp_path: Path, version: str, modulus_version: str
+) -> None:
+    analysis = _analysis(
+        _warning("triangles_turned", TURNED), version=version, modulus_version=modulus_version
+    )
+    report = _report(tmp_path, "inconsistent_winding", analysis, current=("5", "9"))
+    assert TURNED in _import_part(report)
+    assert _count_row(report) == "1 (read again by analysis 1)"
 
 
 def test_the_unit_reads_the_same_in_the_box_and_in_the_assumptions(tmp_path: Path) -> None:
