@@ -534,9 +534,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   is the cooling area, the surface area of the casting in cm²: the surface of the model without the
   faces where its separate bodies touch or overlap. It is "undefined" when the region touches no casting
   surface or no voxel lies inside the solid, and "not computed" for analyses stored before the
-  modulus was added. A modulus computed with an older modulus method version is marked with a warning
-  sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
-  modulus method (v3, current v4); run the analysis again." Use the model of the whole casting:
+  modulus was added. A modulus computed with an older modulus method version is marked with a
+  warning sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say
+  "Computed with an older modulus method (v3, current v4); run the analysis again." When the whole
+  analysis was stored by an older version, the panel also says "Computed with an older distance
+  analysis (v4, current v5); run the analysis again." Use the model of the whole casting:
   [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
   and no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
@@ -591,8 +593,9 @@ the zone number at each hot spot; choosing a table row makes its sphere opaque a
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
 warnings), the necks between touching zones (with how much smaller or larger the true radius can be
-because of the grid) and the warnings: those of the shown analysis, as in
-the Distance field panel, then those of the step, the same text once.
+because of the grid) and the warnings: those of the shown analysis, as in the Distance field panel,
+then those of the step, the same text once. A warning that the distance field is of an older
+analysis version comes before them.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
 

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
 from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
-from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
@@ -57,6 +57,10 @@ from mrfoundry.analysis.modulus import (
     VolumeFallback,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
+from mrfoundry.app.analysis_version_text import (
+    OLD_DISTANCE_ANALYSIS_QUANTITY,
+    outdated_analysis_version,
+)
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
@@ -481,6 +485,14 @@ class FieldPanel(QDockWidget):
                 distance=self.mm(analysis.max_distance_m)
             )
         )
+        stored_analysis = outdated_analysis_version(analysis.record)
+        if stored_analysis is not None:
+            lines.append(
+                self.tr(
+                    "Computed with an older distance analysis (v{stored}, current v{current}); "
+                    "run the analysis again."
+                ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
+            )
         lines.append(self.modulus_text(analysis))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
@@ -678,6 +690,17 @@ class FieldPanel(QDockWidget):
         """Return a translated message for a known warning, or its English message."""
         if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
             return self.import_warning_text(warning.code) or warning.message
+        if (
+            warning.quantity == OLD_DISTANCE_ANALYSIS_QUANTITY
+            and warning.value is not None
+            and warning.valid_min is not None
+        ):
+            return self.tr(
+                "The distance field was stored by an older distance analysis (v{stored}, current "
+                "v{current}): the radii of the hot spots, the shape factors, the feeding zones, "
+                "the necks, the feeding routes and the padding advice taken from it can be wrong. "
+                "Run the analysis again."
+            ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
             minimum = warning.valid_min
             return self.tr(
