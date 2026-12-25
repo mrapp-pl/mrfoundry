@@ -252,6 +252,72 @@ def test_a_mapped_body_without_units_is_read_in_the_unit_of_the_shape_that_place
     assert "meters" not in message
 
 
+def _nested(path: Path, levels: int, context: str = "#9006", extra: str = "") -> Path:
+    """The file of :func:`_mapped_body` with more representations between the cube and the outer
+    one, each with a mapped item of the one before."""
+    entities, inner = "", "#9005"
+    for level in range(levels):
+        item, source, shape = (9100 + 10 * level + part for part in range(3))
+        entities += (
+            f"#{item} = MAPPED_ITEM('',#{source},#11);\n"
+            f"#{source} = REPRESENTATION_MAP(#11,{inner});\n"
+            f"#{shape} = SHAPE_REPRESENTATION('',(#11,#{item}),{context});\n"
+        )
+        inner = f"#{shape}"
+    text = path.read_text(encoding="latin-1")
+    source_of_outer = "#9002 = REPRESENTATION_MAP(#11,#9005);"
+    assert text.count(source_of_outer) == 1
+    text = text.replace(source_of_outer, f"#9002 = REPRESENTATION_MAP(#11,{inner});")
+    return _with_entities(_saved(path.parent, text), entities + extra)
+
+
+@pytest.mark.parametrize("levels", [1, 3])
+@pytest.mark.parametrize("form", _FORMS)
+def test_a_body_mapped_through_shapes_without_units_is_read_in_the_unit_of_the_outer_one(
+    tmp_path: Path, form: str, levels: int
+) -> None:
+    shape, unit = read_step_with_unit(_nested(_mapped_body(tmp_path, form), levels))
+    _assert_solids(shape, (LARGE[0], 0.13))
+    assert unit.partly_declared
+    assert not unit.partly_in_meters
+
+
+@pytest.mark.parametrize("form", _FORMS)
+def test_a_body_mapped_on_two_ways_without_units_is_read_in_the_unit_of_the_outer_shape(
+    tmp_path: Path, form: str
+) -> None:
+    path = _nested(
+        _mapped_body(tmp_path, form),
+        1,
+        extra="#9200 = MAPPED_ITEM('',#9101,#9003);\n"
+        "#9201 = SHAPE_REPRESENTATION('',(#11,#9200),#9006);\n"
+        "#9202 = REPRESENTATION_MAP(#11,#9201);\n"
+        "#9203 = MAPPED_ITEM('',#9202,#9003);\n",
+    )
+    text = path.read_text(encoding="latin-1")
+    outer = "SHAPE_REPRESENTATION('',(#11,#9001),"
+    assert text.count(outer) == 1
+    path = _saved(tmp_path, text.replace(outer, "SHAPE_REPRESENTATION('',(#11,#9001,#9203),"))
+
+    shape, unit = read_step_with_unit(path)
+
+    _assert_solids(shape, (LARGE[0], 0.13), (LARGE[0], 0.23))
+    assert not unit.partly_in_meters
+
+
+@pytest.mark.parametrize("form", _FORMS)
+def test_a_body_mapped_through_a_shape_with_units_but_no_length_is_in_meters(
+    tmp_path: Path, form: str
+) -> None:
+    path = _mapped_body(tmp_path, form)
+    contexts = _CONTEXT_3D.findall(path.read_text(encoding="latin-1"))
+    (context,) = (found for found in contexts if "UNIT" in found)
+    no_length = _without_units(f"#9300 {context}\n", {0}, _NO_LENGTH)
+    _assert_warns_about_meters(
+        _nested(path, 1, context="#9300", extra=no_length), (LARGE_IN_METERS[0], 30.1)
+    )
+
+
 @pytest.mark.parametrize("form", _FORMS)
 def test_an_unused_representation_does_not_change_the_unit_of_a_mapped_body(
     tmp_path: Path, form: str
@@ -301,6 +367,25 @@ def test_a_component_without_units_that_is_mapped_too_is_read_as_meters(
     assert unit.partly_in_meters
     (message,) = _unit_messages(path)
     assert "read as meters" in message
+
+
+@pytest.mark.parametrize("form", _FORMS)
+def test_a_body_mapped_into_a_component_without_units_is_read_as_meters(
+    tmp_path: Path, form: str
+) -> None:
+    text = _two_bodies(tmp_path, {LARGE_BODY}, form).read_text(encoding="latin-1")
+    # The first body is the large one. Its representation gets the solid through a mapped item.
+    text, count = re.subn(
+        r"#(\d+) = ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#11,(#\d+)\),(#\d+)\);",
+        r"#\1 = SHAPE_REPRESENTATION('',(#11,#9001),\3);\n"
+        r"#9001 = MAPPED_ITEM('',#9002,#11);\n"
+        r"#9002 = REPRESENTATION_MAP(#11,#9003);\n"
+        r"#9003 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,\2),\3);",
+        text,
+        count=1,
+    )
+    assert count == 1
+    _assert_warns_about_meters(_saved(tmp_path, text), LARGE_IN_METERS, SMALL)
 
 
 _OPERATOR = (

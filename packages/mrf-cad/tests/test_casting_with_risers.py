@@ -1,6 +1,7 @@
 """Several cylindrical risers: separate solids and fusion with a box casting."""
 
 import math
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -8,7 +9,9 @@ import pytest
 from OCP.BRep import BRep_Builder
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Pnt
-from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
+from OCP.TopAbs import TopAbs_FACE
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape, TopoDS_Shell, TopoDS_Solid
 
 from mrfoundry.cad import StepSchema, is_closed_solid, is_valid, shape_signature, write_step
 from mrfoundry.cad import risers as risers_module
@@ -223,3 +226,79 @@ def test_occt_exception_in_the_overlap_check_is_a_runtime_error_naming_both_rise
         riser_solids(RISERS)
 
     assert isinstance(info.value.__cause__, _OcctError)
+
+
+def test_occt_failure_in_the_overlap_check_names_both_risers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class NotDone:
+        def __init__(self, *_: object) -> None: ...
+
+        def IsDone(self) -> bool:
+            return False
+
+    monkeypatch.setattr(risers_module, "BRepAlgoAPI_Common", NotDone)
+
+    with pytest.raises(
+        RuntimeError, match=r"^OCCT boolean intersection failed for risers 0 and 1$"
+    ):
+        casting_with_risers(_box(), RISERS)
+
+
+def test_a_union_that_is_not_one_solid_names_the_riser_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    box = _box()
+
+    def fuse(casting: TopoDS_Shape, riser: TopoDS_Shape) -> TopoDS_Shape:
+        if casting is not box:
+            raise ValueError("casting with riser has 2 solids, expected exactly 1")
+        return fuse_with_casting(casting, riser)
+
+    monkeypatch.setattr(risers_module, "fuse_with_casting", fuse)
+
+    with pytest.raises(
+        ValueError, match=r"^fusing riser 1 with the casting: casting with riser has 2 solids"
+    ) as info:
+        casting_with_risers(box, RISERS)
+
+    assert isinstance(info.value.__cause__, ValueError)
+
+
+def _solid_without_a_face() -> TopoDS_Shape:
+    """A box that is open on one side, so ``BRepCheck`` finds it invalid."""
+    builder = BRep_Builder()
+    shell, solid = TopoDS_Shell(), TopoDS_Solid()
+    builder.MakeShell(shell)
+    faces = TopExp_Explorer(_box(), TopAbs_FACE)
+    faces.Next()
+    while faces.More():
+        builder.Add(shell, faces.Current())
+        faces.Next()
+    builder.MakeSolid(solid)
+    builder.Add(solid, shell)
+    return solid
+
+
+def _two_solids() -> TopoDS_Shape:
+    return riser_solids(RISERS)
+
+
+@pytest.mark.parametrize(
+    ("result", "valid", "solids"), [(_solid_without_a_face, False, 1), (_two_solids, True, 2)]
+)
+def test_an_invalid_union_is_refused_with_the_riser_index(
+    result: Callable[[], TopoDS_Shape], valid: bool, solids: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box, wrong = _box(), result()
+    assert (is_valid(wrong), shape_signature(wrong).solids) == (valid, solids)
+
+    def fuse(casting: TopoDS_Shape, riser: TopoDS_Shape) -> TopoDS_Shape:
+        return fuse_with_casting(casting, riser) if casting is box else wrong
+
+    monkeypatch.setattr(risers_module, "fuse_with_casting", fuse)
+
+    with pytest.raises(
+        ValueError, match=r"^fusing riser 1 with the casting gave an invalid solid$"
+    ):
+        casting_with_risers(box, RISERS)

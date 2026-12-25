@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 from OCP.BRep import BRep_Builder
-from OCP.BRepAdaptor import BRepAdaptor_Curve
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
@@ -31,7 +31,7 @@ from OCP.BRepPrimAPI import (
 )
 from OCP.Geom import Geom_CylindricalSurface
 from OCP.Geom2d import Geom2d_Line
-from OCP.GeomAbs import GeomAbs_Circle
+from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Sphere
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d, gp_Trsf
 from OCP.GProp import GProp_GProps
 from OCP.Interface import Interface_Static
@@ -573,3 +573,46 @@ def test_dropping_the_parameter_curves_keeps_the_entities_in_their_order(tmp_pat
     assert not any(isinstance(edge.EdgeGeometry(), StepGeom_SurfaceCurve) for edge in edges)
     # Nothing is left to drop, so another transfer would give the same shape.
     assert not step_face_sides._drop_parameter_curves(reader)
+
+
+def _spherical_face(shape: TopoDS_Shape) -> TopoDS_Face:
+    (face,) = (
+        face
+        for face in step_face_sides._faces(shape)
+        if BRepAdaptor_Surface(face).GetType() == GeomAbs_Sphere
+    )
+    return face
+
+
+def test_a_face_on_another_surface_does_not_stand_for_a_face_of_the_file() -> None:
+    """Seen from the center, both spheres have the same hole."""
+    axes = gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 1.0, 0.0))
+    cone = BRepPrimAPI_MakeCone(axes, 0.0, 0.5 * ARM_LENGTH_M, ARM_LENGTH_M).Shape()
+    ball = _cut(_ball(), cone)
+    shrink = gp_Trsf()
+    shrink.SetScale(gp_Pnt(0.0, 0.0, 0.0), 0.5)
+    face = _spherical_face(ball)
+    smaller = _spherical_face(BRepBuilderAPI_Transform(ball, shrink, True).Shape())
+
+    assert step_face_sides._misplaced_faces([face], [face]) == []
+    assert step_face_sides._misplaced_faces([face], [smaller]) == [face]
+
+
+@pytest.mark.parametrize(("part_of_first_step", "known"), [(0.99, True), (1.01, False)])
+def test_an_edge_shorter_than_its_tolerance_allows_has_no_known_side(
+    part_of_first_step: float, known: bool
+) -> None:
+    """The cap that a hole cuts out of a ball and the rest of the ball share one edge."""
+    arm = _arm(90.0)
+    cap = _spherical_face(BRepAlgoAPI_Common(_ball(), arm).Shape())
+    rest = _spherical_face(_cut(_ball(), arm))
+    ((edge),) = step_face_sides._parts(cap, TopAbs_EDGE)
+    length_m = 2.0 * math.pi * ARM_RADIUS_M
+    tolerance_m = part_of_first_step * length_m * step_face_sides._FIRST_STEP
+    BRep_Builder().UpdateEdge(TopoDS.Edge(edge), tolerance_m)
+
+    assert step_face_sides._misplaced_faces([cap], [rest]) == ([cap] if known else [])
+
+
+def test_another_repair_without_a_shape_is_not_complete() -> None:
+    assert not step_face_sides._is_complete(STEPControl_Reader())
