@@ -4,7 +4,7 @@ A metamorphic check needs no reference value: it changes the input in a way whos
 result follows from the equations, and compares the two results. Every casting and every number here
 is fictitious.
 
-``uv run python tools/audit_metamorphic.py geometry|unit|grid|gating|solid [NAME ...]`` prints one
+``uv run python tools/audit_metamorphic.py KIND [NAME ...]``, with one of the kinds of ``CHECKS``, prints one
 line for each check: the largest deviation from what must hold, and ``FAIL`` when it is above the
 tolerance. The tolerances were written before the first run.
 
@@ -25,6 +25,8 @@ Geometry (voxel edge scaled with the casting):
 
 * scale by s: inscribed radii, necks, prominences and moduli go with s, areas with s**2, volumes
   with s**3; masks and zones stay. Exact for s = 2 and 1/1024, rounding for s = 1.7 and 0.3.
+* with the automatic voxel edge (``geometry-auto``), which must follow the casting, and with one that
+  does not fit the walls (``geometry-offgrid``), the same holds as with a fitting one;
 * shift by whole voxels or by a fraction: nothing changes, because the grid starts at the bounding
   box. Exact for shifts that are exact in floating point, else rounding.
 * turn by 90 degrees, mirror: the mask turns with the casting, exactly. Volumes, areas and the
@@ -322,7 +324,7 @@ class Report:
 # ---------------------------------------------------------------------------
 
 
-def _analyze(mesh: SurfaceMesh, spacing_m: float) -> tuple[Any, Any]:
+def _analyze(mesh: SurfaceMesh, spacing_m: float | None) -> tuple[Any, Any]:
     whole = analyze_casting_model(mesh, spacing_m)
     return whole, analyze_hot_spots(whole, mesh)
 
@@ -388,13 +390,13 @@ def _compare_geometry(
         report.same(f"{name} of the zones", values(zones2, name), expected, sum_tolerance)
 
 
-def geometry(name: str) -> Iterator[Report]:
+def geometry(name: str, voxel_m: float | None = U) -> Iterator[Report]:
     mesh = castings()[name]
-    base = _analyze(mesh, U)
+    base = _analyze(mesh, voxel_m)
 
     def check(label: str, changed: SurfaceMesh, radius: float, total: float, **how: Any) -> Report:
         report = Report(f"{name}, {label}")
-        spacing = U * how.get("s", 1.0)
+        spacing = None if voxel_m is None else voxel_m * how.get("s", 1.0)
         _compare_geometry(
             report,
             base,
@@ -772,6 +774,8 @@ def solid(name: str) -> Iterator[Report]:
 
 CHECKS: dict[str, Callable[[str], Iterator[Report]]] = {
     "geometry": geometry,
+    "geometry-auto": lambda name: geometry(name, None),
+    "geometry-offgrid": lambda name: geometry(name, 0.77 * U),
     "unit": unit,
     "grid": grid,
     "gating": gating,
