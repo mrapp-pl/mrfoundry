@@ -215,32 +215,40 @@ def _is_local_install(dist: Distribution) -> bool:
 def runtime_closure(root: str = ROOT_DISTRIBUTION) -> tuple[list[Distribution], list[str]]:
     """Return the installed dependency closure of ``root`` and a list of problems.
 
-    Requirements whose environment marker is false, and extras nobody asks for, are skipped.
+    Requirements whose environment marker is false, and extras nobody asks for, are skipped. An
+    extra that a requirement asks for (``mrf-solid[results]``) is followed.
     A required distribution that is not installed is reported as a problem. Local (workspace)
     distributions are followed but not returned.
     """
     problems: list[str] = []
     seen: dict[str, Distribution] = {}
-    queue = [canonicalize_name(root)]
+    # (distribution, extra), with "" for its requirements without an extra. The same distribution
+    # can be reached first without an extra and later with one.
+    queue: list[tuple[str, str]] = [(canonicalize_name(root), "")]
+    done: set[tuple[str, str]] = set()
     while queue:
-        name = queue.pop()
-        if name in seen:
+        name, extra = queue.pop()
+        if (name, extra) in done:
             continue
+        done.add((name, extra))
         try:
             dist = distribution(name)
         except PackageNotFoundError:
-            problems.append(f"required distribution {name!r} is not installed")
+            if not extra:  # every extra is queued with the plain name, which reports it
+                problems.append(f"required distribution {name!r} is not installed")
             continue
         seen[name] = dist
         for line in dist.requires or []:
             try:
                 req = Requirement(line)
             except InvalidRequirement:
-                problems.append(f"{name}: unparsable requirement {line!r}")
+                if not extra:
+                    problems.append(f"{name}: unparsable requirement {line!r}")
                 continue
-            if req.marker is not None and not req.marker.evaluate({"extra": ""}):
+            if req.marker is not None and not req.marker.evaluate({"extra": extra}):
                 continue
-            queue.append(canonicalize_name(req.name))
+            needed = canonicalize_name(req.name)
+            queue += [(needed, wanted) for wanted in ("", *sorted(req.extras))]
     external = [d for n, d in sorted(seen.items()) if not _is_local_install(d)]
     return external, problems
 

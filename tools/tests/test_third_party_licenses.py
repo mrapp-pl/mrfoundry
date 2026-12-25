@@ -621,6 +621,36 @@ def test_duplicate_requirements_yield_one_notice(
     assert sorted(n.name for n in found) == ["dup-root", "mid", "shared"]
 
 
+def test_a_requested_extra_is_followed(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when the distribution is reached without the extra too, in either order."""
+    site = tmp_path / "site"
+    _make_dist(site, "plain-first", ["Requires-Dist: lib", "Requires-Dist: lib[files]"], {})
+    _make_dist(site, "extra-first", ["Requires-Dist: lib[files]", "Requires-Dist: lib"], {})
+    _make_dist(site, "no-extra", ["Requires-Dist: lib"], {})
+    _make_dist(
+        site,
+        "lib",
+        [
+            "Provides-Extra: files",
+            "Provides-Extra: other",
+            "Requires-Dist: reader; extra == 'files'",
+            "Requires-Dist: not-installed-anywhere-xyz; extra == 'other'",
+        ],
+        {},
+    )
+    _make_dist(site, "reader", [], {})
+    monkeypatch.syspath_prepend(str(site))
+    for root in ("plain-first", "extra-first"):
+        dists, problems = tool.runtime_closure(root)
+        assert problems == []
+        assert [d.metadata["Name"] for d in dists] == sorted(["lib", "reader", root])
+    dists, problems = tool.runtime_closure("no-extra")
+    assert problems == []
+    assert [d.metadata["Name"] for d in dists] == ["lib", "no-extra"]
+
+
 def test_license_files_are_not_duplicated_and_come_in_a_fixed_order(
     tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
