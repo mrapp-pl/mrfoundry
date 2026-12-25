@@ -262,19 +262,34 @@ def _print_analysis_notes(
 
     ``args`` is the command line, ``None`` for one without grid options. With ``--spacing-mm``
     the grid comes from that value alone, so a thinnest wall helps only instead of it. The
-    exception is a section next to a thicker one: the shape of the part causes that warning, not
-    a coarse grid, and the thickness of the section answers it next to ``--spacing-mm``.
+    exception is a section next to a thicker one that has enough voxels: a finer spacing often
+    does not remove that warning, and the thickness of the section does next to ``--spacing-mm``.
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
-    from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY, UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.mesh.fill_check import (
+        SURFACE_ORIENTATION_QUANTITY,
+        THIN_SECTION_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+    )
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
-    from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+    from mrfoundry.mesh.resolution import (
+        HIDDEN_SECTION_QUANTITY,
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+    )
 
     # Warnings about an unreliable thinnest-wall estimate, answered by the hint.
     estimate_quantities = {
         WALL_ESTIMATE_QUANTITY,
         HIDDEN_SECTION_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
+    }
+    # Warnings that a finer spacing answers; some of them come without a hint of their own.
+    coarse_grid_quantities = {
+        WALL_ESTIMATE_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        THIN_SECTION_QUANTITY,
     }
     finer_spacing_or_wall_instead = (
         "give a finer voxel spacing with --spacing-mm, or replace --spacing-mm with the "
@@ -320,7 +335,8 @@ def _print_analysis_notes(
                 "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
                 "--spacing-mm"
             )
-        elif quantities & estimate_quantities == {HIDDEN_SECTION_QUANTITY}:
+        elif not quantities & coarse_grid_quantities:
+            # Only HIDDEN_SECTION_QUANTITY is left.
             remedy = (
                 "if the section next to a thicker one matters, keep --spacing-mm and add the "
                 "thickness of that section with --thinnest-wall-mm"
