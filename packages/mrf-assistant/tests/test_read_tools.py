@@ -28,6 +28,7 @@ from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
 from mrfoundry.assistant.comparison import COMPARE_VALUES, EVEN_FLOW
 from mrfoundry.assistant.provider import (
     AssistantMessage,
+    Message,
     ScriptedProvider,
     ToolRequest,
     UserMessage,
@@ -2609,3 +2610,32 @@ def test_a_mass_of_the_gating_calculation_has_the_same_remark(
     assert "model as imported" in remark
     assert "8000 kg/m\u00b3" in remark
     assert not remarks("/head_m")
+
+
+@pytest.mark.parametrize("tool", ["casting_mass", "gating_calculation"])
+def test_a_mass_of_an_earlier_question_needs_a_new_call(dumbbell: ToolContext, tool: str) -> None:
+    """So no answer shows a mass without the remark."""
+    call = AssistantMessage("", (ToolRequest("x", tool, {}),))
+    old, new = (AssistantMessage(f"[[call-{number}:/casting_mass_kg]]") for number in (1, 2))
+    log, conversation = CallLog(), list[Message]()
+
+    def ask(question: str, *turns: AssistantMessage) -> Answer | None:
+        conversation.append(UserMessage(question))
+        return answer_question(
+            ScriptedProvider(turns),
+            read_only_registry(),
+            log,
+            _with_mold(dumbbell, gating=_entered()),
+            conversation,
+            StandIns(),
+            language="en",
+            instructions="",
+            max_turns=3,
+            max_tool_calls=1,
+        ).answer
+
+    assert ask("How heavy is it?", call, old) is not None
+    assert ask("What was the mass again?", old, old) is None
+    answer = ask("And again?", old, call, new)
+    assert answer is not None
+    assert "model as imported" in answer.text
