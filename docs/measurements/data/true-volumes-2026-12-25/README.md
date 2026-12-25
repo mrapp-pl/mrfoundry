@@ -14,3 +14,18 @@ Methods: `s` whole voxels (today), `v2` true volume per body, `v3` true volume p
 2. **Along the grid:** the median error of the margin with `v3` is at most 0.8 of that of today.
 3. **Turned on the grid:** the median error of the margin with `v3` is smaller than that of today.
 4. **Round bars:** the median error of the time with `v3` is smaller than that of today, and the spread over 4 positions is less than half.
+
+## What became of the predictions
+
+1. **Partly wrong.** Today 2 of 93 cases (2 %) have the wrong order, not at least 5 %. With `v3` also 2 of 93 (2.2 %), within the limit of 2.5 %, but the largest false margin is 2.4 points, above the limit of 2.
+2. **Right.** Median error of the margin 1.6 points with `v3`, 2.5 today.
+3. **Right, but by nothing that counts:** 1.09 against 1.13 points.
+4. **Half wrong.** The median error of the time is 17.9 % with `v3` and 5.3 % today. The spread over the positions is less than half, as predicted (1.9 against 5.1 points).
+
+## Added after the predictions
+
+- `v3r` (`extra.py`): like `v3`, but the area factor acts only on the contact resistance, as in the branch `wip/solid-contact-area`.
+- 3D blocks (`extra.py 3d`, `moved3d.py`): 13 cases. The runs were stopped there because of their duration.
+- `volumes.py`: volume of each body and thickness of the walls on the automatic grid, 150 invented castings.
+- `which_warning.py`: which warning would have named the runs with a wrong order.
+- The first runs of the round bars were thrown away: the arguments of the reference were in the wrong order.
