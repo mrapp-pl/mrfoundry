@@ -1361,8 +1361,18 @@ def _entered_density(context: ToolContext) -> SourcedValue:
             "source in the gating inputs of the program. A density from the conversation cannot "
             "be used"
         )
+    try:
+        checked = [
+            check_source_keys(density.source_keys, parameter=DENSITY_SOLID_QUANTITY)
+            for density in entered
+        ]
+    except (TypeError, ValueError):
+        # Its message can hold a text that the engineer entered.
+        raise ToolRefusedError(
+            "a source key of the density of the solid metal cannot be used; check it in the program"
+        ) from None
     # The same value can have a source in one place only.
-    keys = dict.fromkeys(key for density in entered for key in density.source_keys)
+    keys = dict.fromkeys(key for keys in checked for key in keys)
     return SourcedValue(entered[0].value, tuple(keys))
 
 
@@ -1381,7 +1391,6 @@ def _casting_mass(_inputs: NoInput, context: ToolContext) -> ToolResult[CastingM
         reasons = "; ".join(reason for code, reason in _NO_VOLUME_REASONS.items() if code in found)
         raise ToolRefusedError(f"{no_volume}: {reasons}. Repair the model in CAD first")
     try:
-        keys = check_source_keys(density.source_keys, parameter=DENSITY_SOLID_QUANTITY)
         # Without risers and gating: the other results of the balance are not those of the pour.
         masses = mass_balance(
             imported.mesh,
@@ -1390,21 +1399,21 @@ def _casting_mass(_inputs: NoInput, context: ToolContext) -> ToolResult[CastingM
             gating_mass_kg=0.0,
         ).value
     except (TypeError, ValueError):
-        # Its message can hold the wrong volume or a text that the engineer entered.
+        # Its message can hold the wrong volume.
         raise ToolRefusedError(
-            "no mass can be calculated from this surface and this density; check the surface, the "
-            "density and its source keys in the program"
+            "no mass can be calculated from this surface and this density; check both in the "
+            "program"
         ) from None
     missing = missing_source_warning(quantity=DENSITY_SOLID_QUANTITY, value=density.value)
     return ToolResult(
         output=CastingMass(
             density_solid_kg_per_m3=masses.density_solid_kg_per_m3,
-            density_solid_source_keys=_keys(keys),
+            density_solid_source_keys=_keys(density.source_keys),
             casting_volume_m3=masses.casting_volume_m3,
             casting_mass_kg=masses.casting_mass_kg,
         ),
-        warnings=_warnings(imported.warnings, () if keys else (missing,)),
-        source_keys=keys,
+        warnings=_warnings(imported.warnings, () if density.source_keys else (missing,)),
+        source_keys=density.source_keys,
         origins={"/density_solid_kg_per_m3": "entered"},
     )
 

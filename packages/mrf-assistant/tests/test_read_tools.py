@@ -2535,22 +2535,28 @@ def test_an_unreliable_volume_gives_no_mass(tmp_path: Path, code: ImportWarningC
 
 
 @pytest.mark.parametrize(
-    ("value", "key"),
+    ("value", "keys", "reason"),
     [
-        *((value, "fictitious_key") for value in (0.0, -1.0, math.nan, math.inf, True)),
-        (FICTITIOUS_DENSITY.value, "TODO(source)"),
-        (FICTITIOUS_DENSITY.value, INJECTION),
+        *(
+            (value, ("fictitious_key",), "this density")
+            for value in (0.0, -1.0, math.nan, math.inf, True)
+        ),
+        *(
+            (FICTITIOUS_DENSITY.value, keys, "a source key of the density")
+            for keys in (("TODO(source)",), (INJECTION,), "fictitious_key", None)
+        ),
     ],
 )
 def test_a_density_that_cannot_be_used_gives_no_mass(
-    tmp_path: Path, value: float, key: str
+    tmp_path: Path, value: float, keys: Any, reason: str
 ) -> None:
-    density = SourcedValue(value, (key,))
+    density = SourcedValue(value, keys)
     context = _with_mesh(tmp_path, _boxes_mesh(CUBE_BOX), density_solid_kg_per_m3=density)
     record = _run(context, "casting_mass")
     assert record.output is None
     assert record.error is not None
     assert record.error.type == "ToolRefusedError"
+    assert reason in record.error.message
 
 
 def test_an_answer_with_a_mass_says_what_it_belongs_to(tmp_path: Path) -> None:
