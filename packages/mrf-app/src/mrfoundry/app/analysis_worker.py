@@ -123,7 +123,8 @@ def project_analysis_job(
     """
 
     def finish(run: DistanceAnalysisRun) -> ProjectAnalysis:
-        loaded = load_project(project)
+        # The path the child saved to: a relative ``project`` could name another file by now.
+        loaded = load_project(run.project_path)
         require_same_model(loaded, held)
         return ProjectAnalysis(run=run, loaded=loaded)
 

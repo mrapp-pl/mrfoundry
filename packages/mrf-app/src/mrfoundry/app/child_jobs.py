@@ -40,6 +40,7 @@ from mrfoundry.app.solver_process import (
     JobOutOfMemoryError,
     JobReport,
     SolverProcess,
+    absolute_path,
 )
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import LoadedProject
@@ -205,7 +206,8 @@ def project_analysis_in_child[R](
 
     It is the only job that writes a file. As in ``analysis_worker.analyze_project``, the file must
     hold the casting model of ``held``, checked before the analysis starts and by the workflow
-    right before it saves. ``finish`` reads the project back.
+    right before it saves. ``finish`` reads the project back,
+    from the ``project_path`` of the run.
 
     A relative ``project`` is taken against the current folder of this moment. If that was deleted,
     the job raises :class:`FileNotFoundError`.
@@ -215,7 +217,7 @@ def project_analysis_in_child[R](
     files = {name: held.files[name] for name in held.files if model and name == model.path}
     slim = replace(held, files=files)
     with contextlib.suppress(FileNotFoundError):  # no current folder: the child refuses the path
-        project = project.absolute()
+        project = absolute_path(project)
     args = (project, slim, spacing_m, thinnest_wall_m, threads, _temporary_folder())
     return ChildJob(_analyze_and_store_job, args, finish)
 

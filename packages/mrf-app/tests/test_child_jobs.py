@@ -355,7 +355,8 @@ def test_the_jobs_without_a_project_run_when_the_current_folder_was_deleted(
     analysis = model_analysis_job(DUMBBELL, COARSE)(_no_stage)
     assert analysis.analysis.field.surface_mesh is DUMBBELL
     assert len(shown_feeding_zones_job(shown, DUMBBELL, 0.004)(_no_stage).zones) == 2
-    hot_spot_convergence_job(shown, DUMBBELL, None)(_no_stage)
+    convergence = hot_spot_convergence_job(shown, DUMBBELL, None)(_no_stage)
+    _assert_same(run_hot_spot_convergence(shown, DUMBBELL, None, _no_stage), convergence)
 
 
 @pytest.mark.usefixtures("deleted_folder")
@@ -381,13 +382,13 @@ def test_a_relative_path_names_the_project_in_the_folder_where_the_job_was_made(
     before = other.read_bytes()
     held = load_project(project)
     monkeypatch.chdir(project.parent)
-    args = (Path(project.name), held, 0.005, None, 1, lambda run: run)
-    job = child_jobs.project_analysis_in_child(*args)
+    job = project_analysis_job(Path(project.name), held, COARSE)
     monkeypatch.chdir(other.parent)
 
-    run = job(_no_stage)
+    result = job(_no_stage)
 
-    assert os.path.samefile(run.project_path, project)
+    assert os.path.samefile(result.run.project_path, project)
+    assert len(result.loaded.project.analyses) == 1
     assert len(load_project(project).project.analyses) == 1
     assert other.read_bytes() == before
 

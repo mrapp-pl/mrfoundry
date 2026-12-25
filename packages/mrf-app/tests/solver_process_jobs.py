@@ -46,6 +46,25 @@ def current_folder(report: ProgressReport) -> str:
     return os.getcwd()
 
 
+class NotesTheFolderWhenPickled:
+    """An argument that notes in ``seen`` whether the parent has a current folder at that time."""
+
+    def __init__(self, seen: list[bool]) -> None:
+        self._seen = seen
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        try:
+            os.getcwd()
+            self._seen.append(True)
+        except FileNotFoundError:
+            self._seen.append(False)
+        return str, ()
+
+
+def ignore_argument(report: ProgressReport, argument: Any) -> None:
+    pass
+
+
 def report_then_sleep(report: ProgressReport) -> None:
     report("started")
     time.sleep(600.0)
