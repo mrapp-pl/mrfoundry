@@ -77,8 +77,9 @@ _PROFILE_ENTRIES = (
     *("steel_unpressurized_filtered", "a_steel_pressurized"),
     "a_loss_coefficient_steel_green_sand_filtered",
     "a_chart_stopper_to_riser/a_mass_time_chart_steel",
+    "a_green_sand",
 )
-"""Ids of the profile's values that the gating input panel names."""
+"""Ids of the profile's values and mold types that the gating input panel names."""
 _TRACEBACK = "Traceback (most recent call last)"
 
 _GATING_FILE = "gating.toml"

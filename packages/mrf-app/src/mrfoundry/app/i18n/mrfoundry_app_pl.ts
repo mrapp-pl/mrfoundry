@@ -396,6 +396,14 @@
         <translation>Gorący węzeł {zone} przy h, położenie {position} mm, dopasowany do gorącego węzła {fine_zone} przy h/2</translation>
     </message>
     <message>
+        <source>Narrowest neck on the widest way between zones {a} and {b} at {grid} (zones {c} and {d} at {other})</source>
+        <translation>Najwęższe przewężenie na najszerszej drodze między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
+    </message>
+    <message>
+        <source>Neck between zones {a} and {b} at {grid} (zones {c} and {d} at {other})</source>
+        <translation>Przewężenie między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
+    </message>
+    <message>
         <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
@@ -520,8 +528,8 @@
         <translation>V (cm³)</translation>
     </message>
     <message>
-        <source>Voxel volume of the zone</source>
-        <translation>Objętość wokseli strefy</translation>
+        <source>Volume of the zone, exact or counted in whole voxels; the summary above the table says which</source>
+        <translation>Objętość strefy, dokładna albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
     </message>
     <message>
         <source>M (mm)</source>
@@ -576,6 +584,26 @@
         <translation>Promień przewężenia (mm)</translation>
     </message>
     <message>
+        <source>Smaller by up to (mm)</source>
+        <translation>Mniejszy o najwyżej (mm)</translation>
+    </message>
+    <message>
+        <source>How much smaller than the neck radius the true radius can be because of the voxel grid</source>
+        <translation>O ile prawdziwy promień może być mniejszy od promienia przewężenia z powodu siatki wokseli</translation>
+    </message>
+    <message>
+        <source>Larger by up to (mm)</source>
+        <translation>Większy o najwyżej (mm)</translation>
+    </message>
+    <message>
+        <source>How much larger than the neck radius the true radius can be because of the voxel grid</source>
+        <translation>O ile prawdziwy promień może być większy od promienia przewężenia z powodu siatki wokseli</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>Uwaga</translation>
+    </message>
+    <message>
         <source>Zone without a riser</source>
         <translation>Strefa bez nadlewu</translation>
     </message>
@@ -618,6 +646,14 @@
     <message>
         <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when there is none, or when it is too small for the grid to tell</source>
         <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy takiej różnicy nie ma albo jest za mała, żeby siatka mogła ją rozstrzygnąć</translation>
+    </message>
+    <message>
+        <source>Uncertainty not known: the distances were not measured to the surface</source>
+        <translation>Niepewność nie jest znana: odległości nie zmierzono do powierzchni</translation>
+    </message>
+    <message>
+        <source>The grid cannot tell whether the zones are connected here</source>
+        <translation>Siatka nie pozwala stwierdzić, czy strefy są tu połączone</translation>
     </message>
 </context>
 <context>
@@ -3336,6 +3372,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
+        <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. Faces inside the metal can count as cooling surface, so the modulus can be wrong there. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
+        <translation>Powierzchnia modelu przecina samą siebie, więc jej objętość jest błędna: niektóre miejsca liczą się więcej niż raz albo ze znakiem ujemnym. Ściany wewnątrz metalu mogą liczyć się do powierzchni oddawania ciepła, więc moduł może być tam błędny. Połącz w programie CAD przenikające się części w jedną bryłę albo popraw część wywróconą na drugą stronę.</translation>
+    </message>
+    <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
         <translation>Plik deklaruje własną jednostkę długości; wybrana jednostka została pominięta.</translation>
     </message>
@@ -3350,6 +3390,25 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>The file has a part with two shape representations in the same place; both were read. If they show the same part, the model has it twice: export the part again with only one of them.</source>
         <translation>Plik zawiera część z dwiema reprezentacjami kształtu w tym samym miejscu; wczytano obie. Jeśli przedstawiają tę samą część, model zawiera ją podwójnie: wyeksportuj ją ponownie tylko z jedną z nich.</translation>
+    </message>
+</context>
+<context>
+    <name>MoldTypeBox</name>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>Mold type of the profile</source>
+        <translation>Typ formy z profilu</translation>
+    </message>
+    <message>
+        <source>The choice of the mold type {mold_type} was cleared, because it did not belong to the loaded profile or did not fit the kind of mold.</source>
+        <translation>Wybór typu formy {mold_type} został usunięty, bo ten typ nie należał do wczytanego profilu albo nie pasował do rodzaju formy.</translation>
+    </message>
+    <message>
+        <source>The mold type only selects which values are offered. It is not an input of the calculation and is not saved in the file.</source>
+        <translation>Typ formy decyduje tylko o tym, które wartości są proponowane. Nie jest daną do obliczeń i nie jest zapisywany w pliku.</translation>
     </message>
 </context>
 <context>
@@ -3379,8 +3438,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>W polach: {value}</translation>
     </message>
     <message>
-        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs. Check whether it still holds.</source>
-        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych. Sprawdź, czy nadal obowiązuje.</translation>
+        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs and mold type. Check whether it still holds.</source>
+        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych i typu formy. Sprawdź, czy nadal obowiązuje.</translation>
     </message>
     <message>
         <source>Chosen, not in the fields: {value}</source>
@@ -3395,8 +3454,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Nie zaproponowano:</translation>
     </message>
     <message>
-        <source>Not offered, because the profile states it for one of its mold types, which cannot be chosen here: {entries}</source>
-        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie można tu wybrać: {entries}</translation>
+        <source>Not offered, because the profile states it for one of its mold types that is not chosen: {entries}</source>
+        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie wybrano: {entries}</translation>
     </message>
     <message>
         <source>high</source>

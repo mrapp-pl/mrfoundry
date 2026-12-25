@@ -170,9 +170,11 @@ def test_import_step_reads_the_unit_from_the_file(tmp_path: Path) -> None:
     assert "source unit: mm" in created.stdout
     assert "watertight: yes" in created.stdout
     assert load_project(project).project.name == "Casting 1"
+    assert "unit_assumed" not in load_project(project).provenance.steps[0].parameters
     info = _mrf("info", project)
     assert info.returncode == 0, info.stderr
     assert "reader: step" in info.stdout
+    assert "source unit: mm\n" in info.stdout
     assert _size_line(info.stdout) == pytest.approx(_size_line(created.stdout), rel=1e-12)
 
 
@@ -366,6 +368,86 @@ def test_analyze_with_a_given_thinnest_wall(tmp_path: Path) -> None:
     assert _mrf("analyze", project, "--thinnest-wall-mm", "0").returncode == 2
 
 
+MISSING_PART = "hint: part of the solid is missing from the voxel grid; "
+FINER_SPACING_OR_WALL_INSTEAD = (
+    "give a finer voxel spacing with --spacing-mm, or replace --spacing-mm with the thinnest "
+    "wall in --thinnest-wall-mm"
+)
+
+
+def _hint(stderr: str) -> str:
+    """The only ``hint:`` line of ``stderr``."""
+    (hint,) = [line for line in stderr.splitlines() if line.startswith("hint:")]
+    return hint
+
+
+def _dumbbell_project(tmp_path: Path) -> Path:
+    """Project with two 40 mm cubes joined by a 40 mm long bar of 10 x 10 mm (issue #2406)."""
+    from mrfoundry.geometry import t0
+
+    dumbbell = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+            ((0.04, 0.015, 0.015), (0.08, 0.025, 0.025)),
+            ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+        ]
+    )
+    model = tmp_path / "dumbbell.stl"
+    trimesh.Trimesh(np.asarray(dumbbell.vertices) * 1000.0, dumbbell.faces, process=False).export(
+        model, file_type="stl"
+    )
+    project = tmp_path / "dumbbell.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    return project
+
+
+@pytest.mark.parametrize("command", ["analyze", "run"])
+def test_the_hint_does_not_advise_an_option_that_cannot_help(tmp_path: Path, command: str) -> None:
+    project = _dumbbell_project(tmp_path)
+
+    def hint(*options: str) -> str:
+        done = _mrf(command, project, *options, "--no-field")
+        assert done.returncode == 0, done.stderr
+        return _hint(done.stderr)
+
+    # Too few voxels across the estimated wall: the spacing was given already.
+    assert hint("--spacing-mm", "4") == f"hint: {FINER_SPACING_OR_WALL_INSTEAD}"
+    # Part of the solid is missing: only the given spacing decides the grid.
+    assert hint("--spacing-mm", "500", "--thinnest-wall-mm", "10") == (
+        MISSING_PART + "give a finer voxel spacing with --spacing-mm"
+    )
+    assert hint("--spacing-mm", "500") == MISSING_PART + FINER_SPACING_OR_WALL_INSTEAD
+    # The thinnest wall was given, and it is too large.
+    assert hint("--thinnest-wall-mm", "900") == (
+        MISSING_PART + "give a finer voxel spacing with --spacing-mm or a smaller thinnest wall "
+        "with --thinnest-wall-mm"
+    )
+
+
+def test_without_the_grid_options_the_hint_names_both(tmp_path: Path) -> None:
+    import argparse
+    import io
+
+    from mrfoundry.app.cli_analysis import _print_analysis_notes
+
+    project = _dumbbell_project(tmp_path)
+    # Coarse grids give the warnings; the records are then printed as if no option was given.
+    for spacing_mm in ("500", "4"):
+        done = _mrf("analyze", project, "--spacing-mm", spacing_mm, "--no-field")
+        assert done.returncode == 0, done.stderr
+    hints = []
+    for record in load_project(project).project.analyses:
+        err = io.StringIO()
+        _print_analysis_notes(record, err, argparse.Namespace(spacing_mm=None))
+        hints.append(_hint(err.getvalue()))
+    assert hints == [
+        MISSING_PART + "give a finer voxel spacing with --spacing-mm or the thinnest wall with "
+        "--thinnest-wall-mm",
+        "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+        "--spacing-mm",
+    ]
+
+
 def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(tmp_path: Path) -> None:
     model = _block_stl(tmp_path / "block.stl", 1000.0)
     project = tmp_path / "block.mrcast"
@@ -375,7 +457,8 @@ def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(tmp_pat
 
     assert analyzed.returncode == 0, analyzed.stderr
     assert "thinnest-wall estimate are unreliable" in analyzed.stderr
-    assert "hint: give the thinnest wall with --thinnest-wall-mm" in analyzed.stderr
+    # The spacing was given, so the grid follows a thinnest wall only without --spacing-mm.
+    assert _hint(analyzed.stderr) == f"hint: {FINER_SPACING_OR_WALL_INSTEAD}"
 
 
 def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Path) -> None:
@@ -589,7 +672,7 @@ def test_run_warnings_and_hint_go_to_stderr_and_keep_exit_code_0(tmp_path: Path)
     assert ran.returncode == 0, ran.stderr
     assert "results file: none" in ran.stdout
     assert "warning: only" in ran.stderr
-    assert "hint: give the thinnest wall with --thinnest-wall-mm" in ran.stderr
+    assert _hint(ran.stderr) == f"hint: {FINER_SPACING_OR_WALL_INSTEAD}"
 
 
 def test_run_errors_are_one_line_with_exit_code_1(tmp_path: Path) -> None:
