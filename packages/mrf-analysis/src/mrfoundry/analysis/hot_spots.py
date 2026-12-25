@@ -48,7 +48,10 @@ counts as outside (see "Bodies").
    error of the field, so this border can lie anywhere on the bar. On a field measured to the
    surface the borders are therefore drawn again: in the middle of the narrowest stretch
    between the zones, the part within half a voxel diagonal of the pass
-   (:func:`_split_at_narrowest_stretch`). The field of a bare grid keeps the first borders.
+   (:func:`_split_at_narrowest_stretch`). A bar next to a neck whose radius is larger than that of
+   the neck by less than this belongs to the same stretch, so the border can lie past the neck: with
+   a neck of 20.9 mm, 31 mm long, and a bar of 23.9 mm, 100 mm long, at 2 mm voxels a third of the
+   bar went to the zone on the other side. The field of a bare grid keeps the first borders.
 5. **Necks.** Two zones that touch are connected by a neck. Its radius is the highest pass
    between them, the radius of the largest sphere that can move from one zone to the
    other. The necks belong to the first borders of step 4. Where three or more zones meet,
@@ -852,11 +855,12 @@ def _split_at_narrowest_stretch(
     its highest ``min(d_u, d_v)``. All zones grow together from their hot spots, in steps from the
     highest pass to the lowest. Passes within half a voxel diagonal, the error of the field, of
     the highest one left make one step: the grid cannot tell which of them is thinner. A step
-    first gives every zone the voxels more than that above its passes, and then divides those down
-    to its lowest pass, each to the zone that is nearest along the solid. So all the arms that
-    meet at a junction are divided at once. The voxels below the last pass follow their steepest
-    ascent. A voxel always joins the zone of a neighbor, so every zone is connected. The
-    voxels must be those of one body.
+    first gives every zone the voxels more than that above its passes. Voxels more than that above
+    one of its lower passes only, and connected there to one zone, go to that zone: they lie behind
+    a neck. It then divides the voxels down to its lowest pass, each to the zone that is nearest
+    along the solid. So all the arms that meet at a junction are divided at once. The voxels below
+    the last pass follow their steepest ascent. A voxel always joins the zone of a neighbor, so every
+    zone is connected. The voxels must be those of one body.
     """
     n = inside.size
     tolerance = 0.5 * float(np.linalg.norm(spacing))
@@ -867,8 +871,9 @@ def _split_at_narrowest_stretch(
     result = np.full(n, -1, dtype=np.int32)
     result[peak_voxels] = zone[peak_voxels]
 
-    def grow(above: NDArray[np.bool_]) -> None:
-        """Divide the free voxels of ``above`` that are connected to a zone among the zones."""
+    def grow(above: NDArray[np.bool_], divide: bool = True) -> None:
+        """Give the free voxels of ``above`` to the zone that they are connected to. Those that
+        are connected to several are divided among them, or stay free without ``divide``."""
         free = np.flatnonzero((result < 0) & above)
         if not free.size:
             return
@@ -885,7 +890,7 @@ def _split_at_narrowest_stretch(
         single = lowest == highest
         disputed = free[contested[part]]
         result[free[single[part]]] = lowest[part[single[part]]]
-        if disputed.size:
+        if divide and disputed.size:
             result[disputed] = _nearest_zone(disputed, result, inside, lookup, strides, spacing)
 
     while levels:
@@ -893,6 +898,10 @@ def _split_at_narrowest_stretch(
         step = [level for level in levels if level >= top - tolerance]
         levels = levels[len(step) :]
         grow(values > top + tolerance)
+        # Metal thicker than a lower pass of the step by more than the error lies behind a neck,
+        # not on the stretch itself: it stays with the only zone it reaches above that pass.
+        for level in step[1:]:
+            grow(values > level + tolerance, divide=False)
         grow(values >= step[-1])
     # The zone that the steepest ascent of each free voxel reaches.
     jump = np.where(result >= 0, np.arange(n, dtype=ascent.dtype), ascent)
