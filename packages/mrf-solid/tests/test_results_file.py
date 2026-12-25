@@ -1880,3 +1880,17 @@ def test_only_saving_and_loading_need_h5py(tmp_path: Path) -> None:
     assert len(lines) == 2
     assert all(line.startswith("h5py ") and "extra 'results'" in line for line in lines)
     assert not path.exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+def test_a_file_that_is_not_regular_is_not_replaced(tmp_path: Path) -> None:
+    # Issue #2574. The pipe stands for a device, which a save must never replace.
+    pipe = tmp_path / "run.h5"
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    with pytest.raises(OSError, match=r"cannot save the results: .*not a regular file") as caught:
+        save_solidification_result(result(), pipe)
+    assert caught.value.errno == errno.EINVAL
+    assert caught.value.filename == str(pipe)
+    assert pipe.is_fifo()
+    assert list(tmp_path.iterdir()) == [pipe]
