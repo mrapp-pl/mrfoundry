@@ -39,8 +39,8 @@ _WRONG_SHAPE_TEXT = (
     "mirrored placements, and create a new project from it. See the details."
 )
 _MAYBE_WRONG_SHAPE_TEXT = (
-    "The STEP model in the project was refused, because the shape read from it would be wrong or "
-    "incomplete. Earlier versions of mrFOUNDRY could read it without a warning, so any results "
+    "The STEP model in the project was refused, because the shape read from it could be wrong or "
+    "incomplete. Earlier versions of mrFOUNDRY did not refuse such a model, so any results "
     "stored in the project may come from a wrong shape: do not use them. Export the model again "
     "from CAD, as STL if STEP does not work, and create a new project from it. See the details."
 )
@@ -107,10 +107,10 @@ def _assembly(tmp_path: Path) -> Path:
 
     from mrfoundry.cad import write_step
 
-    box = BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape()
     builder, compound = BRep_Builder(), TopoDS_Compound()
     builder.MakeCompound(compound)
-    for x_m in (0.5, 5.0):
+    for x_m, width_m in ((0.5, 0.1), (5.0, 0.2)):
+        box = BRepPrimAPI_MakeBox(width_m, 0.2, 0.3).Shape()
         placement = gp_Trsf()
         placement.SetTranslation(gp_Vec(x_m, 0.0, 0.0))
         builder.Add(compound, box.Moved(TopLoc_Location(placement)))
@@ -199,7 +199,7 @@ def _with_solid(text: str, solid: str) -> str:
 
 
 def _with_syntax_error(text: str) -> str:
-    return _replaced(text, r"CARTESIAN_POINT\('',\([^)]*\)", "CARTESIAN_POINT('',(NaN")
+    return _replaced(text, r"MANIFOLD_SOLID_BREP\('',#\d+\)", "MANIFOLD_SOLID_BREP('',NaN)")
 
 
 def _with_solid_in_another_file(text: str) -> str:

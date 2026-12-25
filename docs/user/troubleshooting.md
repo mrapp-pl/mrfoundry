@@ -399,8 +399,8 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   The analyses stored in the project were calculated from that wrong shape. The reason is explained
   in the table of [Opening a model](#opening-a-model).
 - **For other reasons the dialog shows:** "The STEP model in the project was refused, because the
-  shape read from it would be wrong or incomplete. Earlier versions of mrFOUNDRY could read it
-  without a warning, so any results stored in the project may come from a wrong shape: do not use
+  shape read from it could be wrong or incomplete. Earlier versions of mrFOUNDRY did not refuse
+  such a model, so any results stored in the project may come from a wrong shape: do not use
   them. Export the model again from CAD, as STL if STEP does not work, and create a new project from
   it. See the details." The details then start with one of these messages, each explained in the
   table of [Opening a model](#opening-a-model):
@@ -423,9 +423,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   stored numbers (volume, modulus and the others) without reading the model again, so it gives no
   warning. Do not rely on a report of such a project, nor on one you made before. To check an older project made from a STEP file, open it in
   the app or run `mrf info <project>`.
-- **What to do:** export the model again from CAD as one part instead of an assembly, or without a
-  scaled or mirrored placement, or as the table says for the other reasons, make a new project from
-  it and run the analysis there. Do not use the old project or its reports any more.
+- **What to do:** export the model again from CAD, make a new project from it and run the analysis
+  there. For a refused placement, export it as one part instead of an assembly, or without a scaled
+  or mirrored placement. For the other reasons, follow the table. Do not use the old project or its reports any more.
 
 ### The project file is damaged
 

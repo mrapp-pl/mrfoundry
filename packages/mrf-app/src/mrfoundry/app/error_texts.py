@@ -72,7 +72,7 @@ _REFUSED_WRONG_SHAPE = re.compile(
 """Start of the message of a STEP file that an earlier version read with a wrong shape.
 
 Each reason was measured with the versions before its check (#2792): they accepted such a file and
-could store an analysis of a shape that lacked a part or had a wrong size. ``step_read``,
+could store an analysis of a shape that lacked a part or was wrong. ``step_read``,
 ``step_damage``, ``step_entities`` and ``step_face_sides`` in ``mrfoundry.cad`` raise them. The
 other reasons are not here: those files were not read before either, or had no volume to analyze,
 or were read right.
@@ -156,8 +156,8 @@ def describe_error(
     ):
         return QCoreApplication.translate(
             "ErrorTexts",
-            "The STEP model in the project was refused, because the shape read from it would be "
-            "wrong or incomplete. Earlier versions of mrFOUNDRY could read it without a warning, "
+            "The STEP model in the project was refused, because the shape read from it could be "
+            "wrong or incomplete. Earlier versions of mrFOUNDRY did not refuse such a model, "
             "so any results stored in the project may come from a wrong shape: do not use them. "
             "Export the model again from CAD, as STL if STEP does not work, and create a new "
             "project from it. See the details.",
