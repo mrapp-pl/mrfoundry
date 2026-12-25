@@ -115,14 +115,13 @@ from __future__ import annotations
 import itertools
 import json
 import math
-import re
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast, get_args
 
-from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE
+from mrfoundry.app.toml_table import TomlFileError, TomlTable
 from mrfoundry.core.profile import (
     POUR_TIME_UNIT,
     EffectiveHeadMethod,
@@ -158,33 +157,9 @@ __all__ = [
     "write_gating_input_file",
 ]
 
-_KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
-_BARE_TOML_KEY_RE: Final = re.compile(r"[A-Za-z0-9_-]+")
 
-_TOML_TYPE_NAMES: Final[Mapping[type, str]] = {
-    bool: "a boolean",
-    int: "a whole number",
-    float: "a decimal number",
-    str: "a string",
-    list: "an array",
-    dict: "a table",
-}
-"""What a value of the file is called in a message; every other TOML type is a date or a time."""
-
-
-class GatingInputFileError(Exception):
-    """A gating input file cannot be read or written, or a value in it is missing or not valid.
-
-    Attributes:
-        path: The file.
-        message: The problem without the file name. It names the key, unless the file could not
-            be read at all or is not valid TOML.
-    """
-
-    def __init__(self, path: Path, message: str) -> None:
-        super().__init__(f"{path}: {message}")
-        self.path = path
-        self.message = message
+class GatingInputFileError(TomlFileError):
+    """A gating input file cannot be read or written, or a value in it is missing or not valid."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -272,7 +247,7 @@ def read_gating_input_file(path: Path) -> GatingInputFile:
 
 def _content(path: Path, values: Mapping[str, object]) -> GatingInputFile:
     """Check the parsed content of the file at ``path``."""
-    root = _Table(path, "", values)
+    root = TomlTable(path, "", values, GatingInputFileError)
     root.only_keys(
         "gate_level_m",
         "metal_level_m",
@@ -458,7 +433,7 @@ def _sourced(value: SourcedValue) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _mold_top(root: _Table) -> MoldOrientation:
+def _mold_top(root: TomlTable) -> MoldOrientation:
     up = root.three_numbers("mold_top")
     length = math.hypot(*up)
     if abs(length - 1.0) > UNIT_LENGTH_TOLERANCE:  # as MoldOrientation checks it
@@ -467,7 +442,7 @@ def _mold_top(root: _Table) -> MoldOrientation:
     return MoldOrientation(up=up)
 
 
-def _loss_coefficient(table: _Table) -> LossCoefficientInput:
+def _loss_coefficient(table: TomlTable) -> LossCoefficientInput:
     table.only_keys("value", "source_keys", "valid_range", "effective_head_method")
     valid_range = None
     if table.has("valid_range"):
@@ -491,7 +466,7 @@ def _loss_coefficient(table: _Table) -> LossCoefficientInput:
     )
 
 
-def _pour_time(table: _Table) -> PourTimeInput:
+def _pour_time(table: TomlTable) -> PourTimeInput:
     methods = tuple(PourTimeMethod)
     table.only_keys(*methods)
     given = [method for method in methods if table.has(method)]
@@ -518,7 +493,7 @@ def _pour_time(table: _Table) -> PourTimeInput:
             return ManualPourTime(pour_time_s=method.number("pour_time_s"))
 
 
-def _chart(table: _Table) -> PiecewiseLinearTable:
+def _chart(table: TomlTable) -> PiecewiseLinearTable:
     masses, times = table.numbers("mass_kg"), table.numbers("pour_time_s")
     if len(masses) < 2:
         raise table.error("mass_kg", f"needs at least 2 points, not {len(masses)}")
@@ -535,7 +510,7 @@ def _chart(table: _Table) -> PiecewiseLinearTable:
         raise table.error("mass_kg", "the points are too far apart to interpolate") from error
 
 
-def _gating_ratio(table: _Table) -> GatingRatioInput:
+def _gating_ratio(table: TomlTable) -> GatingRatioInput:
     table.only_keys("ratio", "system_type", "source_keys")
     return GatingRatioInput(
         ratio=table.three_numbers("ratio"),
@@ -544,7 +519,7 @@ def _gating_ratio(table: _Table) -> GatingRatioInput:
     )
 
 
-def _velocity_limit(table: _Table) -> VelocityLimitInput:
+def _velocity_limit(table: TomlTable) -> VelocityLimitInput:
     table.only_keys("velocity_limit_m_per_s", "verified")
     return VelocityLimitInput(
         velocity_limit_m_per_s=table.sourced_value("velocity_limit_m_per_s"),
@@ -552,7 +527,7 @@ def _velocity_limit(table: _Table) -> VelocityLimitInput:
     )
 
 
-def _ingates(root: _Table) -> tuple[IngateInput, ...]:
+def _ingates(root: TomlTable) -> tuple[IngateInput, ...]:
     tables = root.tables("ingates")
     if not tables:
         raise root.error("ingates", "needs at least one ingate")
@@ -574,7 +549,7 @@ def _ingates(root: _Table) -> tuple[IngateInput, ...]:
     )
 
 
-def _filters(table: _Table) -> FilterInput:
+def _filters(table: TomlTable) -> FilterInput:
     criteria = ("capacity_kg_per_m2", "filter_to_choke_ratio")
     table.only_keys("count", *criteria)
     if not any(table.has(key) for key in criteria):
@@ -583,131 +558,3 @@ def _filters(table: _Table) -> FilterInput:
     return FilterInput(
         count=table.whole_number("count"), capacity_kg_per_m2=capacity, filter_to_choke_ratio=ratio
     )
-
-
-# ---------------------------------------------------------------------------
-# Typed access to a TOML table
-# ---------------------------------------------------------------------------
-
-
-class _Table:
-    """One table of the file, read key by key; every error names the file and the whole key."""
-
-    def __init__(self, path: Path, name: str, values: Mapping[str, object]) -> None:
-        self._path = path
-        self._name = name
-        self._values = values
-
-    def error(self, key: str | None, problem: str) -> GatingInputFileError:
-        """The error for ``key`` of this table, or for the table itself with ``None``."""
-        return GatingInputFileError(self._path, f"{self._full_name(key)}: {problem}")
-
-    def _full_name(self, key: str | None) -> str:
-        return ".".join(part for part in (self._name, key) if part)
-
-    def only_keys(self, *known: str) -> None:
-        """Raise for the first key of the table that is not in ``known``."""
-        for key in self._values:
-            if key not in known:
-                shown = key if _BARE_TOML_KEY_RE.fullmatch(key) else repr(key)
-                raise self.error(shown, f"unknown key; the keys here are {', '.join(known)}")
-
-    def has(self, key: str) -> bool:
-        return key in self._values
-
-    def _get(self, key: str) -> object:
-        if key not in self._values:
-            raise self.error(key, "missing")
-        return self._values[key]
-
-    def _wrong_type(self, key: str, value: object, expected: str) -> GatingInputFileError:
-        found = _TOML_TYPE_NAMES.get(type(value), "a date or a time")
-        return self.error(key, f"must be {expected}, not {found}")
-
-    def _as_number(self, key: str, value: object) -> float:
-        # A bool is an int in Python, but not a number in TOML.
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise self._wrong_type(key, value, "a number")
-        try:
-            number = float(value)
-        except OverflowError:  # an integer; it can have too many digits to be shown
-            raise self.error(key, "is too large for a number") from None
-        if not math.isfinite(number):
-            raise self.error(key, f"must be a finite number, not {number}")
-        return number
-
-    def number(self, key: str) -> float:
-        return self._as_number(key, self._get(key))
-
-    def whole_number(self, key: str) -> int:
-        value = self._get(key)
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise self._wrong_type(key, value, "a whole number")
-        return value
-
-    def boolean(self, key: str) -> bool:
-        value = self._get(key)
-        if not isinstance(value, bool):
-            raise self._wrong_type(key, value, "true or false")
-        return value
-
-    def _array(self, key: str, content: str) -> list[object]:
-        value = self._get(key)
-        if not isinstance(value, list):
-            raise self._wrong_type(key, value, f"an array of {content}")
-        return value
-
-    def numbers(self, key: str) -> tuple[float, ...]:
-        return tuple(
-            self._as_number(f"{key}[{number}]", item)
-            for number, item in enumerate(self._array(key, "numbers"), start=1)
-        )
-
-    def three_numbers(self, key: str) -> tuple[float, float, float]:
-        values = self.numbers(key)
-        if len(values) != 3:
-            raise self.error(key, f"must have 3 numbers, not {len(values)}")
-        return values[0], values[1], values[2]
-
-    def choice(self, key: str, choices: Sequence[str]) -> str:
-        value = self._get(key)
-        if not isinstance(value, str):
-            raise self._wrong_type(key, value, "a string")
-        if value not in choices:
-            raise self.error(key, f"must be one of {', '.join(choices)}, not {value!r}")
-        return value
-
-    def _as_table(self, key: str, value: object) -> _Table:
-        if not isinstance(value, dict):
-            raise self._wrong_type(key, value, "a table")
-        return _Table(self._path, self._full_name(key), value)
-
-    def table(self, key: str) -> _Table:
-        return self._as_table(key, self._get(key))
-
-    def tables(self, key: str) -> tuple[_Table, ...]:
-        return tuple(
-            self._as_table(f"{key}[{number}]", item)
-            for number, item in enumerate(self._array(key, "tables"), start=1)
-        )
-
-    def sourced_value(self, key: str) -> SourcedValue:
-        table = self.table(key)
-        table.only_keys("value", "source_keys")
-        return SourcedValue(table.number("value"), table.source_keys())
-
-    def source_keys(self) -> tuple[str, ...]:
-        """The ``source_keys`` of this table; ``()`` when they are left out."""
-        if not self.has("source_keys"):
-            return ()
-        keys = []
-        for number, item in enumerate(self._array("source_keys", "strings"), start=1):
-            name = f"source_keys[{number}]"
-            if not isinstance(item, str):
-                raise self._wrong_type(name, item, "a string")
-            if TODO_SOURCE in item:
-                raise self.error(name, f"leave source_keys empty instead of {TODO_SOURCE}")
-            if _KEY_RE.fullmatch(item) is None:
-                raise self.error(name, f"{item!r} is not a valid source key")
-            keys.append(item)
-        return tuple(keys)

@@ -18,6 +18,8 @@ Commands::
                    --height-to-diameter R --cooling-faces none|top|bottom|both [...]
     mrf gating <project.mrcast> --inputs <inputs.toml> [--json <result.json>]
                [--html <result.html>] [--pdf <result.pdf>] [--force]
+    mrf solidify <project.mrcast> --inputs <inputs.toml> [--profile DIR]
+                 (-o <results.h5> | --no-file | --estimate-only) [--yes] [...]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
     mrf profile show|check <profile-dir> [...]
@@ -60,6 +62,10 @@ its options.
 
 ``mrf gating`` calculates the gating system of a project with the inputs of a TOML file (ADR 0016);
 :mod:`mrfoundry.app.cli_gating` implements it and documents its options.
+
+``mrf solidify`` simulates how the casting of a project freezes, with the inputs of a TOML file and
+the materials of a foundry profile (ADR 0014); :mod:`mrfoundry.app.cli_solidify` implements it and
+documents its options.
 
 ``mrf profile show`` and ``mrf profile check`` show or check a foundry profile directory
 (ADR 0017); :mod:`mrfoundry.app.cli_profile` implements them and documents their options.
@@ -130,6 +136,7 @@ from mrfoundry.app.cli_project_edit import (
     add_project_edit_parsers,
 )
 from mrfoundry.app.cli_size_riser import add_size_riser_parser
+from mrfoundry.app.cli_solidify import add_solidify_parser
 from mrfoundry.app.cli_step import add_step_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
@@ -529,6 +536,7 @@ def _parser() -> argparse.ArgumentParser:
     add_hot_spots_parser(commands)
     add_size_riser_parser(commands)
     add_gating_parser(commands)
+    add_solidify_parser(commands)
 
     report = commands.add_parser(
         "report",

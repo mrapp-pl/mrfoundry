@@ -1561,6 +1561,13 @@ def test_the_duration_is_the_median_step_times_the_steps(monkeypatch: pytest.Mon
     assert estimate.duration_s == 24.0
 
 
+def test_the_warnings_known_before_the_run_are_the_first_ones_of_the_result() -> None:
+    given = inputs(pour_temperature_k=SourcedValue(1000.0, ()))
+    prepared = prepare_solidification(CUBE.mesh, given)
+    assert any("given without a source" in warning.message for warning in prepared.warnings)
+    assert prepared.run().warnings[: len(prepared.warnings)] == prepared.warnings
+
+
 def test_the_curves_count_in_the_memory() -> None:
     points = tuple(Thermocouple(f"point {i}", (0.02, 0.02, 0.02)) for i in range(400))
     given = inputs(settings=RunSettings(end_time_s=200.0), thermocouples=points)

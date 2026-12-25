@@ -4,7 +4,7 @@ This page simulates how a small casting freezes in its sand mold, with an open r
 
 > **mrFOUNDRY ships no data of real alloys, sands or chills.** Every material and every value on this page is made up, so the results mean nothing for a real casting. For your own casting you supply the values yourself, each with its source: see [What you have to supply](#what-you-have-to-supply). The results of the simulation have not been compared with measured castings yet.
 
-There is no command and no window for this simulation yet. [solidification-workflow.md](solidification-workflow.md) describes the inputs, limits and warnings in full.
+The command [`mrf solidify`](cli.md#mrf-solidify) runs the same simulation with an input file; there is no window for it yet. [solidification-workflow.md](solidification-workflow.md) describes the inputs, limits and warnings in full.
 
 **To run the example** you need the source code and its Python environment: run `uv sync --all-packages` in the repository. Put the Python blocks of this page into one file, in order, for example `plate.py`, next to the folder `materials` of section 1. Then run `uv run --project <path of the repository> python plate.py`.
 
