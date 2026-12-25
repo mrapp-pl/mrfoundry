@@ -10,6 +10,7 @@ The parts are fictitious boxes written by :func:`write_step`, with entities adde
 """
 
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -83,7 +84,7 @@ _ADDITIONS: dict[str, Callable[[str], str]] = {
     "nothing": lambda text: text,
     "zero-first": lambda text: text.replace("\nDATA;\n", f"\nDATA;\n#0 = {_POINT}\n", 1),
     "zero-last": lambda text: _with(text, f"#0 = {_POINT}"),
-    # OCCT keeps 32 bits of the number, so this is ``#0`` too.
+    # OCCT reads this as ``#0`` too, but not on Windows, where the solid is found.
     "zero-as-2-to-the-32": lambda text: _with(text, f"#4294967296 = {_POINT}"),
     "entity-after-the-end": lambda text: f"{text}#9900 = {_POINT}\n",
     "file-written-twice": lambda text: text + text,
@@ -105,17 +106,16 @@ _PARTS = {
 _READ_WITHOUT_THE_SOLID = {
     ("relationships", "zero-first"),
     ("relationships", "zero-last"),
-    ("relationships", "zero-as-2-to-the-32"),
     ("relationships", "entity-after-the-end"),
     ("relationships", "file-written-twice"),
     ("no-class", "zero-first"),
     ("no-class", "zero-last"),
-    ("no-class", "zero-as-2-to-the-32"),
     ("no-class", "entity-after-the-end"),
     # OCCT also damages the entity before ``#0``, here the block.
     ("block", "zero-last"),
-    ("block", "zero-as-2-to-the-32"),
 }
+if sys.platform != "win32":
+    _READ_WITHOUT_THE_SOLID |= {(part, "zero-as-2-to-the-32") for part in _PARTS}
 
 
 def _cases() -> list[object]:
