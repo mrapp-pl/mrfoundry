@@ -285,6 +285,7 @@ def count(args: argparse.Namespace) -> None:
     """
     case = with_sand(args.case, args.voxel_mm / 1000.0, args.sand_mm)
     problem, _, step_s = problem_of(case)
+    step_s *= args.safety_factor / 0.5
     limits = own_limits_s(problem)
     pad = [(0, -n % BLOCK) for n in limits.shape]
 
@@ -310,15 +311,22 @@ def count(args: argparse.Namespace) -> None:
     made: list[Counted] = []
 
     def factory(problem: ConductionProblem) -> Counted:
-        every = max(1, int(170.0 / step_s / args.samples))
+        every = max(1, int(min(170.0, args.until_s) / step_s / args.samples))
         made.append(Counted(problem, every_steps=every, threads=args.threads))
         return made[-1]
 
-    out = run_case(case, factory, observe=False)
+    out = run_case(
+        case,
+        factory,
+        observe=False,
+        safety_factor=args.safety_factor,
+        end_time_s=args.until_s,
+    )
     step, total = made[0], out.extra["cells"]
     print(
         f"\n{case.name}, {args.voxel_mm:g} mm, sand {args.sand_mm:g} mm: {total} cells, "
-        f"{out.steps} steps, solid at {np.nanmax(out.solidification_time_s):.1f} s; "
+        f"safety factor {args.safety_factor:g}, "
+        f"{out.steps} steps, end at {out.end_time_s:.1f} s; "
         f"exact rule in every step: {np.mean(step.computed) / total:.1%}; {out.step_wall_s:.0f} s\n"
     )
     print("| Rule | " + " | ".join(weights) + " | by fifths of the run | end | box at the end |")
@@ -352,7 +360,7 @@ def tolerance(args: argparse.Namespace) -> None:
     times = [10.0, 40.0, 100.0]
     base = run_case(case, NativeUpdateStep, output_times_s=times)
     for rule in (Rule.CLOSED, Rule.ACCOUNT):
-        for tolerance_k in (1e-6, 1e-3, 1.0, 15.0):
+        for tolerance_k in args.tolerances_k:
             made: list[SkipStep] = []
             ours = run_case(case, kept(rule, made, tolerance_k=tolerance_k), output_times_s=times)
             found = compare(ours, base)
@@ -434,6 +442,9 @@ def main() -> int:
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--steps", type=int, default=20)
     parser.add_argument("--before", type=int, default=0)
+    parser.add_argument("--safety-factor", type=float, default=0.5)
+    parser.add_argument("--until-s", type=float, default=1e4)
+    parser.add_argument("--tolerances-k", type=float, nargs="*", default=(1e-6, 1e-3, 1.0, 15.0))
     parser.add_argument("--end-s", type=float, default=200.01)
     args = parser.parse_args()
     tasks[args.task](args)
