@@ -385,6 +385,28 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Cause:** an old file whose format has no upgrade path (`migrations.py`).
 - **What to do:** there is no workaround in the app. Create a new project from the model.
 
+### The project holds a STEP model that is refused today
+
+- **The dialog shows:** "The STEP model in the project places a shape with a transformation that
+  earlier versions of mrFOUNDRY read incorrectly. Any results stored in the project were calculated
+  from a wrong shape: do not use them. Export the model again from CAD as one part, or without
+  scaled or mirrored placements, and create a new project from it. See the details."
+- **Details:** `STEP file places a shape with a transformation OCCT does not apply correctly (N
+  found, first: ...); the geometry would be wrong: input/<file>` (`ModelImportError`, from
+  `mrf-cad/src/mrfoundry/cad/step_damage.py`). It names the first such placement.
+- **Cause:** the project was made by an earlier version of the program, which read such a STEP file
+  without a message but with a wrong size, orientation or position of a part, or without that part.
+  The analyses stored in the project were calculated from that wrong shape. The reason is explained
+  in the table of [Opening a model](#opening-a-model).
+- **`mrf report` does not notice it:** `mrf info`, `mrf analyze`, `mrf mesh`, `mrf hot-spots`
+  and `mrf export-step` end with an error that gives the message above, but `mrf report` prints the
+  stored numbers (volume, modulus and the others) without reading the model again, so it gives no
+  warning. Do not rely on a report of such a project, nor on one you made before. To check an older project made from a STEP file, open it in
+  the app or run `mrf info <project>`.
+- **What to do:** export the model again from CAD as one part instead of an assembly, or without a
+  scaled or mirrored placement, make a new project from it and run the analysis there. Do not
+  use the old project or its reports any more.
+
 ### The project file is damaged
 
 - **The dialog shows:** "The file is damaged or is not a valid mrFOUNDRY project."
@@ -710,6 +732,10 @@ in the log file; `mrf report` prints it after `error:`.
 
 The report shows the project as saved in its file. If it lacks something you just did (the mold
 top, the parting plane, the alloy), save first.
+
+`mrf report` does not read the casting model again. For a project made by an earlier version from a
+STEP file that is refused today, it prints wrong numbers without a warning; see [The project holds a
+STEP model that is refused today](#the-project-holds-a-step-model-that-is-refused-today).
 
 ## Hot spots (`mrf hot-spots`)
 
