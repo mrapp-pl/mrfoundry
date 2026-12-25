@@ -156,16 +156,16 @@ high, by up to one voxel diagonal; run **Analyze** again and use the new analysi
 stays in the list).
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
-cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
-voxel diagonal apart. The surface meshes of such bodies do not fit exactly, and the narrow slits
-between them would look like cuts through the metal. With a voxel spacing close to the width of the
-slits the grid itself shows them: the neck between the bodies is then too small. Merge the bodies in
-CAD to avoid both. Bodies that touch on flat faces or overlap are not affected, unless their
-surfaces meet in a notch sharper than about 45 degrees. At such a notch a finer voxel spacing makes
-the error smaller but does not bring the distance to the surface back. The analysis warns when it
-measured the old way: "Separate bodies of the casting model nearly touch ..." then also says that
-the distances can be too large. For bodies that touch or overlap the text is "Bodies of the model
-that touch or overlap meet in a sharp notch ..."
+cylinder, is still measured the old way, and so is any model whose separate bodies face each other
+across less than one voxel diagonal. The surface meshes of such bodies do not fit exactly, and the
+narrow slits between them would look like cuts through the metal. With a voxel spacing close to the
+width of the slits the grid itself shows them: the neck between the bodies is then too small. Merge
+the bodies in CAD to avoid both. Bodies that touch on flat faces or overlap are not affected, unless
+their surfaces meet in a notch sharper than about 45 degrees. At such a notch a finer voxel spacing
+makes the error smaller but does not bring the distance to the surface back. The analysis warns when
+it measured the old way. For bodies with a gap between them, the warning "Separate bodies of the
+casting model nearly touch ..." then also says that the distances can be too large. For bodies that
+touch or overlap the text is "Bodies of the model that touch or overlap meet in a sharp notch ..."
 ([troubleshooting.md](troubleshooting.md#analysis-warnings)).
 
 ## Settings

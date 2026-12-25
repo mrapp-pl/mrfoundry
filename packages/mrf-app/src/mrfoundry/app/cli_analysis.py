@@ -287,8 +287,8 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
     ):
         print(
             "hint: separate bodies nearly touch; merge them in CAD if they belong together, or "
-            "give a voxel spacing smaller than the gap with --spacing-mm (the thinnest wall does "
-            "not change this)",
+            "give a voxel spacing smaller than the narrowest gap with --spacing-mm (the thinnest "
+            "wall does not change this)",
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:

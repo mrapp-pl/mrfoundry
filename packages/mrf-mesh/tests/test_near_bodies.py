@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 import trimesh
 from numpy.typing import NDArray
+from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import t0
@@ -280,6 +281,38 @@ def test_a_third_body_next_to_both_does_not_change_the_pair() -> None:
     assert [pair.gap_m for pair in pairs] == pytest.approx([0.014, 0.004, 0.002], rel=1e-9)
     assert [pair.voxel_faces > 0 for pair in pairs] == [False, True, True]
     assert [pair.joined_through_others for pair in pairs] == [True, False, False]
+    warning = near_bodies_warning(pairs, (H, H, H))
+    assert warning is not None
+    assert "3 pairs (3 joined by the grid, 0 kept apart)" in warning.message
+    assert warning.message.count("mm, joined by the grid through another body;") == 1
+    assert "voxel edges smaller than the narrowest one keep the bodies apart" in warning.message
+    read = read_near_bodies_message(warning.message)
+    assert read is not None
+    assert [pair.gap_mm for pair in read.listed] == ["2", "4", "14"]
+    assert [pair.joined for pair in read.listed] == [True, True, True]
+    assert [pair.through_another for pair in read.listed] == [False, False, True]
+
+
+def test_two_bodies_on_two_pieces_of_a_broken_body_are_kept_apart() -> None:
+    # Two blocks 14 mm apart, both joined to a body below them. Its two halves are
+    # held together by a bridge 1 mm thick at the height 1 to 2 mm, where no voxel center lies.
+    below = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.04, 0.04, 0.008)),
+            ((0.04, 0.0, 0.001), (0.054, 0.04, 0.002)),
+            ((0.054, 0.0, 0.0), (0.1, 0.04, 0.008)),
+        ]
+    )
+    above = [
+        _box((0, 0, 0.012), (0.04, 0.04, 0.05)),
+        _box((0.054, 0, 0.012), (0.1, 0.04, 0.05)),
+    ]
+    mesh = _mesh(below, *above)
+    generated = generate_voxel_grid(mesh, H)
+    pairs = _near(mesh, generated)
+    assert ndimage.label(generated.grid.mask)[1] == 2
+    assert [pair.bodies for pair in pairs] == [(0, 1), (0, 2), (1, 2)]
+    assert [pair.joined for pair in pairs] == [True, True, False]
 
 
 def test_the_warning_lists_eight_pairs_and_counts_the_rest() -> None:

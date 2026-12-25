@@ -265,7 +265,7 @@ line that names the options to use follows them, for the first of these cases th
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
   `--thinnest-wall-mm`),
 - separate bodies nearly touch and the estimated thinnest wall could not be determined (merge them
-  in CAD, or a `--spacing-mm` smaller than the gap),
+  in CAD, or a `--spacing-mm` smaller than the narrowest gap),
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
   given `--thinnest-wall-mm` or `--spacing-mm`).
 
@@ -746,9 +746,9 @@ window's text: "the whole check took about L to H s on the measurement computer 
 voxels at h and more; fewer voxels took less; the measured shapes have few triangles; a model with
 many triangles takes longer". For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
-lines can differ from those in the zone table, because the check measures them again, to the
-surface (unless it warns about bodies less than one voxel diagonal apart). The convergence check rebuilds the grid at h from
-the casting model, so the zone numbers in its
+lines can differ from those in the zone table, because the check measures them again, to the surface
+(unless it warns that the distances in the whole casting can be too large). The convergence check
+rebuilds the grid at h from the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
 

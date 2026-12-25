@@ -379,6 +379,10 @@ def test_the_near_bodies_are_listed_with_gap_place_and_state() -> None:
     wide = panel.warning_message(stored((NearBodies((0, 1), 0, (0.0, 0.0, 0.0), 0.0035),)))
     assert joined not in wide
     assert "too large" not in wide
+    other = NearBodies((0, 1), 0, (0.0, 0.0, 0.0), 0.003, joined_through_others=True)
+    through = panel.warning_message(stored((*pairs[:1], other)))
+    assert "| 3 mm at (0; 0; 0) mm: bodies joined through another body." in through
+    assert apart not in through
     unlisted = panel.warning_message(stored(pairs[:1]).model_copy(update={"message": _SENTINEL}))
     assert "between them (pairs of bodies: 1). If the bodies belong together" in unlisted
     ten = panel.warning_message(stored(pairs))
@@ -399,11 +403,12 @@ def test_the_near_bodies_are_listed_with_gap_place_and_state() -> None:
         "w punkcie (12,5; -30; 0) mm: bryły rozdzielone. Bryły połączone przez siatkę są "
         "traktowane jak jeden odlew: przewężenie lub droga zasilania między nimi może przebiegać "
         "przez formę, a wyznaczenie najcieńszej ścianki może być niemożliwe. Bryły rozdzielone nie "
-        "zasilają się nawzajem. Gdy dwie bryły leżą naprzeciw siebie bliżej niż jedna przekątna "
-        "woksela (3,464 mm), odległości w całym odlewie mogą być za duże nawet o około tyle, a "
+        "zasilają się nawzajem. Gdy dwie bryły leżą naprzeciw siebie w odległości mniejszej "
+        "niż jedna przekątna woksela (3,464 mm), odległości w całym odlewie mogą być za duże "
+        "nawet mniej więcej o tę wartość, a "
         "obok szczeliny jeszcze bardziej. Jeśli bryły stanowią całość, na przykład nadlew i "
-        "odlew, połącz je w CAD. Jeśli szczelina jest zamierzona, podaj rozmiar woksela mniejszy "
-        "niż szczelina: siatka rozdzieli wtedy bryły."
+        "odlew, połącz je w CAD. Jeśli szczeliny są zamierzone, podaj rozmiar woksela mniejszy "
+        "niż najwęższa z nich: siatka rozdzieli wtedy bryły."
     )
 
 

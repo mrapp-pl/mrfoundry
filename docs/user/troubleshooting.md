@@ -542,16 +542,19 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   - *Joined by the grid:* a voxel of one body touches a voxel of the other. Every analysis then
     takes the two for one casting: a neck or a feeding route between them can run through the mold,
     a hot spot of one can be hidden by the other, and an estimated thinnest wall can read "not
-    determined". Two bodies that the grid joins only by way of a third one count as joined too.
+    determined".
+  - *Joined through another body:* the grid joins both to a body between them and so makes one
+    casting of them. Their own gap can be open on the grid.
   - *Kept apart:* there is mold between them on the grid too. A riser does not feed the casting
     across the gap.
 
-  Which of the two it is depends on where the voxel centers lie, so it can change with the voxel
+  Which of these it is depends on where the voxel centers lie, so it can change with the voxel
   spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
-  not when they only come close at an edge or a corner. If the bodies belong together, close the gap or merge them in
-  CAD. If the gap is meant, a voxel spacing smaller than the gap surely keeps them apart. Bodies that
-  touch or overlap are one casting already and do not give this warning.
+  not when they only come close at an edge or a corner. If the bodies belong together, close the gap
+  or merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
+  keeps the bodies apart. Bodies that touch or overlap are one casting already and do not give this
+  warning.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis

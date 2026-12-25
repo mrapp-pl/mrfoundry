@@ -176,9 +176,10 @@ _PANEL_MIN_WIDTH_PX = 260
 _FIRST_LAYER_NUMBER = 1
 """Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
 
-# Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _OLD_BODY_GAP_START = "separate bodies of the model lie less than one voxel diagonal"
 """Start of the message of :data:`BODY_GAP_QUANTITY` in analyses of earlier versions."""
+
+# Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
 _COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
@@ -695,8 +696,8 @@ class FieldPanel(QDockWidget):
         parts.append(
             self.tr(
                 "If the bodies belong together, such as a riser and its casting, merge them in "
-                "CAD. If a gap is meant, give a voxel spacing smaller than the gap: the grid then "
-                "keeps the bodies apart."
+                "CAD. If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
+                "the grid then keeps the bodies apart."
             )
         )
         return " ".join(parts)
@@ -704,9 +705,10 @@ class FieldPanel(QDockWidget):
     def _near_bodies_details(self, read: NearBodiesText, count: int) -> list[str]:
         """The pairs, and what follows from those joined and those kept apart."""
         joined = self.tr("{gap} mm at ({place}) mm: bodies joined by the grid")
+        through = self.tr("{gap} mm at ({place}) mm: bodies joined through another body")
         apart = self.tr("{gap} mm at ({place}) mm: bodies kept apart")
         pairs = " | ".join(
-            (joined if pair.joined else apart).format(
+            (through if pair.through_another else joined if pair.joined else apart).format(
                 gap=self.number(pair.gap_mm),
                 place="; ".join(self.number(x) for x in pair.place_mm),
             )
