@@ -606,6 +606,29 @@ def test_an_open_riser_on_a_casting_gets_up_from_the_project(tmp_path: Path) -> 
         run_solidification(path, replace(given, up=(0.0, 1.0, 0.0)), registry=STL_ONLY)
 
 
+def test_a_second_top_and_metal_above_an_open_top_give_warnings() -> None:
+    # The cube carries an open riser and is joined at its side to a block that stands higher.
+    low, high = CUBE.mesh.bounds_m
+    top_m = high[2]
+    prongs = t0.boxes_union_mesh(
+        [
+            ((low[0], low[1], top_m), (low[0] + 0.01, high[1], top_m + 0.03)),
+            ((high[0] - 0.01, low[1], top_m), (high[0], high[1], top_m + 0.01)),
+        ]
+    )
+    mesh = SurfaceMesh.from_arrays(prongs.vertices, prongs.faces, merge_vertices=False)
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, mesh, open_top=True)
+    beside = box((high[0], low[1], low[2]), (high[0] + 0.02, high[1], top_m + 0.05))
+    runner = MoldAssemblyBody("runner", BodyRole.GATING, beside)
+    given = inputs(bodies=(riser, runner), up=UP, outer=OuterConditions(open_metal=Adiabatic()))
+    found = {w.quantity: w for w in run_solidification(CUBE.mesh, given).warnings}
+    second, above = found["domain_second_top_cells"], found["domain_metal_layers_above_open_top"]
+    assert second.value == 4.0
+    assert "'riser' (4 cm2 about 20 mm lower)" in second.message
+    assert above.value == 2.0
+    assert "'riser' (up to about 20 mm higher)" in above.message
+
+
 @pytest.mark.parametrize("axis", [0, 1, 2])
 @pytest.mark.parametrize("sign", [1.0, -1.0])
 def test_a_riser_is_open_in_every_direction(axis: int, sign: float) -> None:
@@ -807,6 +830,30 @@ def test_a_solid_fraction_replaces_the_melting_temperature() -> None:
     with pytest.raises(MissingInputsError) as caught:
         run_solidification(CUBE.mesh, inputs(materials={**MATERIALS, ALLOY: by_volume}))
     assert caught.value.missing == (f"{ALLOY}: density_liquid_kg_per_m3",)
+
+
+@pytest.mark.parametrize(
+    ("offset_m", "quantity"),
+    [
+        (-0.01, "domain_body_lost_cells_share"),
+        (0.0, None),
+        (0.002, "domain_body_gap_closed"),
+        (0.007, "domain_body_gap_opened"),
+        (0.01, "domain_body_without_metal_contact"),
+    ],
+)
+def test_bodies_that_do_not_meet_as_drawn_give_warnings(
+    offset_m: float, quantity: str | None
+) -> None:
+    low, high = CUBE.mesh.bounds_m
+    bottom_m = high[2] + offset_m
+    mesh = box((low[0], low[1], bottom_m), (high[0], high[1], bottom_m + 0.02))
+    chill = MoldAssemblyBody("chill 1", BodyRole.CHILL, mesh, SAND)
+    run = run_solidification(CUBE.mesh, inputs(bodies=(chill,), sand_thickness_m=0.04))
+    kinds = ("lost", "gap", "without")
+    found = [w for w in run.warnings if any(f"_{kind}_" in str(w.quantity) for kind in kinds)]
+    assert [w.quantity for w in found] == ([] if quantity is None else [quantity])
+    assert all("'chill 1'" in w.message for w in found)
 
 
 @pytest.mark.parametrize("role", [BodyRole.CHILL, BodyRole.SLEEVE, BodyRole.CORE])
