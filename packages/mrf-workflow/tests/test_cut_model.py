@@ -127,3 +127,6 @@ def test_the_import_step_names_the_mirrored_sides(tmp_path: Path) -> None:
     assert after.parameters == {**before.parameters, MIRRORED_SIDES_PARAMETER: "x_min,y_min"}
     assert MIRRORED_SIDES_PARAMETER not in before.parameters
     assert casting.modulus.volume_m3 == pytest.approx(0.9e-3, rel=1e-6)
+    # One side after the other would lose the first one from the record.
+    with pytest.raises(ValueError, match="already mirrored at x_min,y_min"):
+        analyze_casting_model(casting.surface_mesh, SPACING_M, cut_sides=[ModelSide.Z_MIN])

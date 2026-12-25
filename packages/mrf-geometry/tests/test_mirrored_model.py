@@ -188,7 +188,7 @@ def test_wrong_sides_are_refused() -> None:
         mirrored_model(mesh, [ModelSide.Y_MIN, ModelSide.Y_MAX])
     with pytest.raises(ValueError, match="collection of sides"):
         mirrored_model(mesh, "y_min")  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="left"):
+    with pytest.raises(ValueError, match="unknown side 'left'; the sides are x_min, x_max"):
         mirrored_model(mesh, ["left"])  # type: ignore[list-item]
 
 
@@ -200,7 +200,7 @@ def test_a_side_without_a_flat_face_is_refused() -> None:
     solid = _solid(*HALF)
     vertices = np.array(solid.vertices)
     vertices[:, 1] += vertices[:, 0] * np.tan(np.radians(0.1))
-    with pytest.raises(ValueError, match="no flat face on the side y_min"):
+    with pytest.raises(ValueError, match="not cut flat on the side y_min"):
         mirrored_model(SurfaceMesh.from_arrays(vertices, solid.faces), [ModelSide.Y_MIN])
 
 
@@ -209,11 +209,120 @@ def test_a_cut_face_that_is_not_flat_throughout_is_refused() -> None:
     vertices = np.array(solid.vertices)
     corner = np.flatnonzero((vertices == (0.1, 0.0, 0.0)).all(axis=1))
     vertices[corner, 1] = 2e-5
-    with pytest.raises(ValueError, match="side y_min is not flat"):
+    with pytest.raises(ValueError, match=r"not cut flat on the side y_min.* 0\.02 mm away"):
         mirrored_model(SurfaceMesh.from_arrays(vertices, solid.faces), [ModelSide.Y_MIN])
 
 
 def test_an_open_surface_is_refused() -> None:
     solid = _solid(*HALF)
-    with pytest.raises(ValueError, match="not closed"):
+    with pytest.raises(ValueError, match="so it cannot be mirrored"):
         mirrored_model(SurfaceMesh.from_arrays(solid.vertices, solid.faces[1:]), [ModelSide.Y_MIN])
+
+
+@pytest.mark.parametrize("step_m", [-1e-4, -1e-6, 1e-7, 1e-6, 1e-5, 1e-4])
+def test_a_second_cut_face_beside_the_plane_is_refused(step_m: float) -> None:
+    # Two legs of a U, and a riser that is a body of its own. Mirrored, the second face would leave
+    # a slit that cools the casting: the modulus was 5 to 13 % too small.
+    legs = _solid(
+        ((-0.1, 0.0, 0.0), (-0.04, 0.1, 0.06)),
+        ((0.04, step_m, 0.0), (0.1, 0.1, 0.06)),
+        ((-0.04, 0.06, 0.0), (0.04, 0.1, 0.06)),
+    )
+    riser = _solid(((-0.03, step_m, 0.03), (0.03, 0.03, 0.08)))
+    for part in (_mesh(legs), _mesh(_solid(HALF[0]), riser)):
+        with pytest.raises(ValueError, match="not cut flat on the side y_min"):
+            mirrored_model(part, [ModelSide.Y_MIN])
+
+
+def test_a_void_that_ends_just_before_the_plane_is_refused() -> None:
+    void = _void(((0.0, 1e-5, 0.01), (0.03, 0.03, 0.02)))
+    with pytest.raises(ValueError, match=r" 0\.01 mm away"):
+        mirrored_model(_mesh(_solid(*HALF), void), [ModelSide.Y_MIN])
+
+
+def test_a_gap_that_a_mold_can_hold_is_kept() -> None:
+    half = _mesh(_solid(HALF[0]), _solid(((-0.03, 0.001, 0.05), (0.03, 0.03, 0.08))))
+    result = mirrored_model(half, [ModelSide.Y_MIN])
+    assert len(find_shells(result).shells) == 3
+
+
+@pytest.mark.parametrize(("angle_deg", "refused"), [(1.0, True), (1.3, False)])
+def test_a_slope_that_runs_into_the_cut_face_almost_in_its_plane(
+    angle_deg: float, refused: bool
+) -> None:
+    # The front face is the cut for x < 0 and leans back from it for x > 0.
+    back_m = 0.1 * float(np.tan(np.radians(angle_deg)))
+    outline = [(-0.1, 0.0), (0.0, 0.0), (0.1, back_m), (0.1, 0.06), (-0.1, 0.06)]
+    count = len(outline)
+    vertices = np.array([(x, y, z) for z in (0.0, 0.03) for x, y in outline])
+    faces = [(0, k + 1, k) for k in range(1, count - 1)]
+    faces += [(count, count + k, count + k + 1) for k in range(1, count - 1)]
+    for k in range(count):
+        following = (k + 1) % count
+        faces += [(k, following, count + following), (k, count + following, count + k)]
+    part = SurfaceMesh.from_arrays(vertices, np.array(faces))
+    assert part.is_watertight
+    if refused:
+        with pytest.raises(ValueError, match="not cut flat"):
+            mirrored_model(part, [ModelSide.Y_MIN])
+    else:
+        result = mirrored_model(part, [ModelSide.Y_MIN])
+        assert result.volume_m3 == pytest.approx(2.0 * part.volume_m3, rel=1e-12)
+
+
+def test_the_corners_of_the_cut_face_lie_exactly_in_the_plane() -> None:
+    solid = _solid(*HALF)
+    vertices = np.array(solid.vertices)
+    vertices[np.flatnonzero(vertices[:, 1] == 0.0)[::2], 1] = 1e-9
+    half = SurfaceMesh.from_arrays(vertices, solid.faces, merge_vertices=False)
+    result = mirrored_model(half, [ModelSide.Y_MIN])
+    near = np.abs(result.vertices_m[:, 1]) < 1e-6
+    assert near.any()
+    np.testing.assert_array_equal(result.vertices_m[near, 1], 0.0)
+
+
+def test_a_corner_of_no_triangle_does_not_move_the_plane() -> None:
+    solid = _solid(*HALF)
+    vertices = np.vstack([solid.vertices, [[0.0, -0.5, 0.0]]])
+    half = SurfaceMesh(vertices, np.asarray(solid.faces, dtype=np.int64))
+    result = mirrored_model(half, [ModelSide.Y_MIN])
+    assert result.volume_m3 == pytest.approx(0.9e-3, rel=1e-12)
+    assert np.unique(result.faces).size == len(result.vertices_m)
+
+
+def test_a_model_in_the_plane_is_refused() -> None:
+    sheet = np.array([(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, 0.0, 0.1)])
+    mesh = SurfaceMesh(sheet, np.array([(0, 1, 2), (0, 2, 1)], dtype=np.int64))
+    with pytest.raises(ValueError, match="the whole model lies in the plane"):
+        mirrored_model(mesh, [ModelSide.Y_MIN])
+
+
+def test_a_part_that_touches_the_plane_along_an_edge_of_the_cut_face_is_refused() -> None:
+    # Two blocks cut at the plane, joined by a prism whose lower edge lies in it. That edge then
+    # belongs to four triangles, or to none that close the surface.
+    polygons: list[list[Point]] = []
+    for x0, x1, inner in ((0.0, 1.0, 1.0), (2.0, 3.0, 2.0)):
+        outer = x0 + x1 - inner
+        polygons += [
+            [(x0, 1, 0), (x0, 1, 1), (x1, 1, 1), (x1, 1, 0)],
+            [(x0, 0, 0), (x0, 1, 0), (x1, 1, 0), (x1, 0, 0)],
+            [(x0, 0, 1), (x0, 1, 1), (x1, 1, 1), (x1, 0, 1)],
+            [(outer, 0, 0), (outer, 1, 0), (outer, 1, 1), (outer, 0, 1)],
+            [(outer, 0, 0), (inner, 0, 0), (inner, 0, 0.5), (inner, 0, 1), (outer, 0, 1)],
+            [(inner, 0, 0), (inner, 1, 0), (inner, 0, 0.5)],
+            [(inner, 0, 0.5), (inner, 1, 1), (inner, 0, 1)],
+        ]
+    corners = [(0.0, 0.5), (1.0, 0.0), (1.0, 1.0)]
+    for (y0, z0), (y1, z1) in zip(corners, corners[1:] + corners[:1], strict=True):
+        polygons.append([(1, y0, z0), (1, y1, z1), (2, y1, z1), (2, y0, z0)])
+    points: list[Point] = []
+    faces: list[tuple[int, int, int]] = []
+    for polygon in polygons:
+        first = len(points)
+        points += polygon
+        faces += [(first, first + k, first + k + 1) for k in range(1, len(polygon) - 1)]
+    solid = trimesh.Trimesh(0.02 * np.array(points, dtype=float), faces)
+    part = SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+    assert part.is_watertight
+    with pytest.raises(ValueError, match="touches the plane of symmetry along an edge"):
+        mirrored_model(part, [ModelSide.Y_MIN])

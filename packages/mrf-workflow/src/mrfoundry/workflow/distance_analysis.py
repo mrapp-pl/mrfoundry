@@ -212,9 +212,12 @@ def analyze_casting_model(
             instead of the estimate.
         cut_sides: The sides of the bounding box where the model is cut at a plane of symmetry.
             The model is mirrored there (:func:`~mrfoundry.geometry.mirrored_model.
-            mirrored_model`), and every result is that of the whole casting. The mirrored mesh
-            is :attr:`CastingModelAnalysis.surface_mesh`; later steps such as
-            :func:`~mrfoundry.workflow.hot_spots.analyze_hot_spots` take that one.
+            mirrored_model`), and every result is that of the whole casting. ``thinnest_wall_m``
+            is that of the whole casting too. The mirrored mesh is
+            :attr:`CastingModelAnalysis.surface_mesh`: give it to every later step.
+            :func:`~mrfoundry.workflow.hot_spots.analyze_hot_spots` refuses the cut mesh, but the
+            convergence check, the mass and the gating would take it and give the values of
+            the part. A whole model with a flat face on that side is doubled without a warning.
         parallel: Number of threads of the exact distance to the surface, at least 1. The
             distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,

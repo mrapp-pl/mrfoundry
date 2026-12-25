@@ -1,5 +1,6 @@
 """Workflow layer that connects geometry, analysis, rules and CAD."""
 
+from mrfoundry.geometry.mirrored_model import ModelSide
 from mrfoundry.workflow.distance_analysis import (
     ANALYSIS_STEP_NAME,
     DISTANCE_FIELD_ARRAYS,
@@ -155,6 +156,7 @@ __all__ = [
     "LossCoefficientInput",
     "ManualPourTime",
     "MissingInputsError",
+    "ModelSide",
     "MoldAssemblyBody",
     "MoldSetting",
     "PourTimeInput",
