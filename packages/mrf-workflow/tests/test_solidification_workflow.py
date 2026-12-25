@@ -1775,6 +1775,40 @@ def test_the_memory_of_the_estimate_counts_the_observers(sand_m: float, name: st
     )
 
 
+def test_the_estimate_and_the_observers_work_with_an_open_top() -> None:
+    niyama, regions = niyama_observer(), LiquidRegions()
+    prepared = prepare_solidification(
+        t0.cube(0.2).mesh,
+        inputs(
+            materials=by_id(alloy(), mold(c_p=10000.0), contact(1000.0)),
+            open_casting_top=True,
+            up=(0.0, 0.0, 1.0),
+            mold_above_open_top_m=0.0,
+            outer=OuterConditions(open_metal=Convection(1000.0, 300.0, "fictitious")),
+            spacing_m=0.005,
+            sand_thickness_m=0.02,
+            settings=RunSettings(end_time_s=200.0, stop_when_solid=True),
+        ),
+        observers=[niyama, regions],
+    )
+    shape = prepared.domain.domain.shape
+    assert shape == (48, 48, 44)  # no sand above the metal
+    tracemalloc.start()
+    try:
+        run = prepared.run()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    steps = prepared.estimate.time_steps
+    assert steps is not None
+    unused = (steps - run.result.time_step.step_count) * module._CURVE_BYTES_PER_STEP
+    assert 0.96 * peak <= prepared.estimate.memory_bytes - unused <= 1.35 * peak
+    assert run.bodies[0].last_solidification_time_s is not None
+    # The open top counts as a surface of the metal, and the metal is liquid from the start.
+    assert np.all(niyama.result.surface_layer[4:44, 4:44, -1] == 1)
+    assert regions.result.regions[0].start_s == 0.0
+
+
 def test_a_memory_limit_can_refuse_a_run_because_of_its_observers() -> None:
     niyama = niyama_observer()
     given = inputs()  # few steps, so that the curves need less memory than the observer
