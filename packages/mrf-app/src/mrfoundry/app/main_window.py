@@ -10,7 +10,7 @@ window opens it as these File menu actions do (:mod:`mrfoundry.app.main_window_d
 
 Casting models are read through ``mrfoundry.workflow`` with the reader registry of
 :mod:`mrfoundry.app.model_readers` (ADR 0008). Analyze runs the workflow's analysis in a
-background thread (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
+child process (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
 behind ``mrf analyze``, which stores the entry and the results file in the project, so the
 window and the command show the same numbers; without a project the same analysis without
 persistence. The project panel lists the stored analyses; selecting one shows its stored
@@ -408,6 +408,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind: str | None = None
         self._job_stage: str | None = None
         self._job_canceling = False  # the job accepted a cancel and is about to end
+        self._job_cancel_refused = False  # a cancel of the job came too late
         self._job_succeeded = False
         self._job_handler_failed = False  # the success handler reported a failure
         self._job_success_handler: Callable[[object], None] | None = None
@@ -1436,7 +1437,7 @@ class MainWindow(QMainWindow):
         main_window_analysis.analyze_with_chosen_resolution(self)
 
     def start_analysis(self, resolution: AnalysisResolution = AUTOMATIC) -> bool:
-        """Start the distance-field analysis of the shown model in a background thread.
+        """Start the distance-field analysis of the shown model in a child process.
 
         See :func:`mrfoundry.app.main_window_analysis.start_analysis`.
         """

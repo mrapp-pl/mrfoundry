@@ -3041,6 +3041,10 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
     </message>
     <message>
+        <source>Analysis may not be stored</source>
+        <translation>Analiza mogła nie zostać zapisana</translation>
+    </message>
+    <message>
         <source>The analysis finished, but the program failed while it stored the result in the project {name}:
 {reason}
 Open the project again to see whether the result was stored.</source>

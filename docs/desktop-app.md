@@ -298,6 +298,11 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   the app could not read the project back. Open the project again to see the result; the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
+- **"Analysis may not be stored"** (with a project only): the calculation finished, but the program
+  failed or ran out of memory while it stored the result. Open the project again to see whether the
+  result is there; the
+  [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
+  covers this case.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left

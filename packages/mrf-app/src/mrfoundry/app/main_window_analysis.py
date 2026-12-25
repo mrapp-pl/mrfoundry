@@ -358,7 +358,7 @@ def on_analysis_failed(
             # The process ended or ran out of memory while it saved, perhaps after the save.
             show_error_dialog(
                 window,
-                QCoreApplication.translate("MainWindow", "Cannot show analysis"),
+                QCoreApplication.translate("MainWindow", "Analysis may not be stored"),
                 QCoreApplication.translate(
                     "MainWindow",
                     "The analysis finished, but the program failed while it stored the result in "

@@ -137,6 +137,10 @@ def job_message(window: "MainWindow") -> str | None:
     """Return the message of the running job without its elapsed time, if a job runs."""
     if window._job_status_kind is not None and window._job_canceling:
         return QCoreApplication.translate("MainWindow", "Canceling...")
+    if window._job_status_kind is not None and window._job_cancel_refused:
+        return QCoreApplication.translate(
+            "MainWindow", "Too late to cancel: the result is being saved or is ready."
+        )
     if window._job_status_kind in (
         JOB_ANALYSIS,
         JOB_HOT_SPOTS,

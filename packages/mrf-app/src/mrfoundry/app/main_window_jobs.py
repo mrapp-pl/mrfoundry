@@ -20,7 +20,6 @@ only for type checking, and members in ``MainWindow`` that call the functions he
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
 from mrfoundry.app.background_jobs import Job, JobWorker, ProgressJob, is_progress_fraction
@@ -66,6 +65,7 @@ def start_job(
     window._job_status_kind = kind
     window._job_stage = first_stage
     window._job_canceling = False
+    window._job_cancel_refused = False
     window._job_succeeded = False
     window._job_handler_failed = False
     window._job_done_message = None
@@ -114,11 +114,10 @@ def cancel_job(window: "MainWindow") -> bool:
     if worker is None or not window.cancel_job_action.isEnabled():
         return False
     if not worker.cancel():
-        window.statusBar().showMessage(
-            QCoreApplication.translate(
-                "MainWindow", "Too late to cancel: the result is being saved or is ready."
-            )
-        )
+        # The message of the job from now on, so that no later stage or menu tip replaces it.
+        window._job_cancel_refused = True
+        window._update_progress_bar_texts()
+        window.statusBar().showMessage(window.status_text())
         return False
     window._job_canceling = True
     _take_focus_from_cancel_button(window)
@@ -210,6 +209,7 @@ def on_job_succeeded(window: "MainWindow", result: object) -> None:
         return
     window._drop_elapsed_time()
     window._job_status_kind = None
+    show_cancel_controls(window, False)  # the job has ended; its handler may open a dialog
     window._show_busy_progress()
     handler, window._job_success_handler = window._job_success_handler, None
     window._alert_if_inactive()
@@ -228,6 +228,7 @@ def on_job_failed(window: "MainWindow", error: BaseException) -> None:
         return
     window._drop_elapsed_time()
     window._job_status_kind = None
+    show_cancel_controls(window, False)  # the job has ended; its handler may open a dialog
     window._show_busy_progress()
     handler, window._job_failure_handler = window._job_failure_handler, None
     window._alert_if_inactive()
@@ -285,6 +286,7 @@ def finish_job(window: "MainWindow") -> None:
     window._job_status_kind = None
     window._job_stage = None
     window._job_canceling = False
+    window._job_cancel_refused = False
     window._job_success_handler = None
     window._job_failure_handler = None
     message, window._job_done_message = window._job_done_message, None

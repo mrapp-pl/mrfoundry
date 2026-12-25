@@ -230,11 +230,15 @@ def test_a_cancel_during_the_save_is_refused_and_the_window_says_so(
     _wait_until(lambda: window._job_stage != first_stage)  # it has the go-ahead for the save
 
     window.cancel_job_action.trigger()
-    assert window.statusBar().currentMessage() == _TOO_LATE
+    assert window.statusBar().currentMessage().startswith(_TOO_LATE)
     assert _offers_cancel(window)
+    window.statusBar().clearMessage()  # as Qt does when the mouse leaves the button
     window._on_elapsed_tick()
-    assert window.statusBar().currentMessage() == _TOO_LATE  # not replaced by the elapsed time
+    assert window.statusBar().currentMessage().startswith(_TOO_LATE)
+    window._on_job_stage(STAGE_RESULTS_FILE)  # it can arrive after the refusal
+    assert window.statusBar().currentMessage().startswith(_TOO_LATE)
     _finish_job(window)
+    assert _TOO_LATE not in window.statusBar().currentMessage()
     assert results == ["saved"]
     assert target.read_text(encoding="utf-8") == "complete"
 
@@ -347,13 +351,18 @@ def test_a_crash_during_the_save_does_not_say_that_the_result_is_lost(
 
     monkeypatch.setattr(child_jobs, "run_distance_analysis", crash)
     shown: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
-    )
+    offered: list[bool] = []
+
+    def show(box: QMessageBox) -> None:
+        shown.append((box.windowTitle(), box.text()))
+        offered.append(_offers_cancel(window))
+
+    monkeypatch.setattr(QMessageBox, "exec", show)
     assert _analyze(window)
     _finish_job(window)
 
     [(title, text)] = shown
-    assert title == "Cannot show analysis"
+    assert offered == [False]  # the job has ended, the dialog is open
+    assert title == "Analysis may not be stored"
     assert f"while it stored the result in the project {project.name}:" in text
     assert text.endswith("Open the project again to see whether the result was stored.")
