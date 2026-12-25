@@ -1,0 +1,150 @@
+== tapH1 h=2.109 wall 11.6->10.5 high 65.1 long 105.4 blocks 28.8 8s
+  0.00 S 32 32 norm 33 32 | eq err 19% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 6 6 norm 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 6 6 norm 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 6 6 norm 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== tapH2.5 h=2.127 wall 11.7->8.6 high 71.4 long 93.4 blocks 28.6 7s
+  0.00 S 29 29 norm 29 29 | eq err 15% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 6 8 norm 6 6 | eq err 4% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 5 7 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 5 7 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== tapH5 h=1.945 wall 10.7->5.1 high 63.6 long 81.5 blocks 28.5 8s
+  0.00 S 5 6 norm 5 5 | eq err 3% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 11 12 norm 12 12 | eq err 7% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 5 5 norm 5 5 | eq err 3% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 3 3 norm 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== tapL1 h=1.600 wall 8.0->9.5 high 55.4 long 88.0 blocks 20.7 8s
+  0.00 S 22 24 norm 25 20 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 2 8 norm 3 3 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 2 8 norm 3 3 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 2 8 norm 3 3 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== tapL2.5 h=1.420 wall 7.1->11.2 high 41.7 long 94.6 blocks 21.8 10s
+  0.00 S 25 10 norm 22 12 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 12 4 norm 9 6 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 11 3 norm 9 5 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 11 3 norm 9 6 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== tapL5 h=1.500 wall 7.5->15.6 high 58.8 long 93.1 blocks 26.1 13s
+  0.00 S 17 6 norm 16 7 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 5 2 norm 4 2 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 5 2 norm 4 2 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 5 2 norm 4 2 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== thin3 h=2.333 plate 161.3 t 7.0 bosses d 23.1 n 4 10s
+  0.00 S 42 56 56 37 norm 47 47 42 41 | eq err 30% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 27 28 28 27 norm 1 1 1 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 27 27 27 27 norm 2 2 2 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 27 27 27 27 norm 1 1 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== thin4 h=1.900 plate 157.6 t 7.6 bosses d 25.1 n 2 7s
+  0.00 S 4 5 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 4 6 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 4 6 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 4 5 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== thin5 h=1.500 plate 169.3 t 7.5 bosses d 27.0 n 4 37s
+  0.00 S 40 46 46 40 norm 40 46 46 40 | eq err 39% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 2 1 1 2 norm 2 1 1 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 2 1 1 2 norm 2 1 1 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 2 1 1 2 norm 2 1 1 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== shallow1.2 h=2.000 blocks 44.0 neck 35.7 long 57.4 7s
+  0.00 S 2 3 norm 2 2 | eq err 2% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 2 1 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 2 1 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 2 1 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== shallow1.6 h=2.000 blocks 41.7 neck 30.6 long 47.1 6s
+  0.00 S 1 1 norm 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 1 1 norm 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 1 1 norm 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 1 1 norm 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== ring3 h=1.788 tube wall 9.3 r 53.6 high 39.8 3 bosses r 14.0 13s
+  0.00 S 24 21 17 norm 24 21 17 | eq err 17% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 3 2 3 norm 2 2 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 2 2 5 norm 2 2 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 3 3 4 norm 3 3 2 | eq err 2% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== ring2x h=1.635 tube wall 8.5 r 50.0 high 34.7 bosses r 11.9 20.4 14s
+  0.00 S 4 5 norm 4 6 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 1 1 norm 0 1 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 1 1 norm 0 1 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 1 1 norm 0 0 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== bigsmall h=1.780 plate 146.8x88 t 8.9 cubes 53.4 21.4 15s
+  0.00 S 17 68 norm 17 68 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 1 1 norm 0 2 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 1 1 norm 0 1 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 1 1 norm 0 1 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== tiny h=1.920 cube 70 bar 9.6 long 68.4 cube 19.2 14s
+  0.00 S 1 13 norm 0 12 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 1 12 norm 0 11 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 1 11 norm 0 10 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 1 11 norm 0 10 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== bodies2 h=1.640 two plates 120x50x8.2, 20 apart, two cubes 24.6 each 9s
+  0.00 S 20 20 20 20 norm 20 20 20 20 | eq err 15% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.25 S 0 1 1 0 norm 0 0 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 0 1 1 0 norm 0 0 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  1.00 S 0 1 1 0 norm 0 0 0 0 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== bare h=1.500 plate 169.3 t 7.5 bosses d 27.0 n 4 17s
+  0.00 S 220 82 224 154 norm 220 82 224 155 | eq err 170% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.25 S 220 82 224 154 norm 220 82 224 155 | eq err 170% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 220 82 224 154 norm 220 82 224 155 | eq err 170% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  1.00 S 220 82 224 154 norm 220 82 224 155 | eq err 170% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== fin35 h=1.350 rib 16.2x16.2 long 114.5 fin 5.7 high 52.5 blocks 35.6 26s
+  0.00 S 6 17 norm 11 11 | eq err 10% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 6 17 norm 11 11 | eq err 10% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 6 17 norm 11 11 | eq err 10% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 6 17 norm 11 11 | eq err 10% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== fin55 h=2.187 rib 16.7x16.7 long 107.7 fin 9.2 high 60.9 blocks 36.7 7s
+  0.00 S 17 22 norm 20 19 | eq err 16% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 17 22 norm 19 19 | eq err 16% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 17 22 norm 19 19 | eq err 16% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 6 3 norm 3 3 | eq err 2% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== fin70 h=2.767 rib 16.6x16.6 long 102.3 fin 11.6 high 67.4 blocks 36.5 4s
+  0.00 S 30 16 norm 24 25 | eq err 19% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 27 14 norm 22 22 | eq err 19% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 27 12 norm 21 21 | eq err 19% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 9 9 norm 2 2 | eq err 2% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== chain h=2.000 5 cubes 38 in a row, bars 24.4 minus 2.91 each, long 73.0 38s
+  0.00 S 6 3 1 4 3 norm 6 3 2 5 4 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 6 3 1 4 3 norm 5 3 1 5 4 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 6 3 1 4 3 norm 5 3 1 5 4 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 6 3 1 4 3 norm 5 3 1 4 4 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== chainrib h=2.000 T: bar 24.4, third arm lower pass by 0.55 g, block 38.3 7s
+  0.00 S 74 2 89 3 norm 74 1 89 2 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0% zones vary [4, 3, 4, 4, 4, 4, 4, 4]
+  0.25 S 74 2 89 3 norm 74 1 89 2 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0% zones vary [4, 3, 4, 4, 4, 4, 4, 4]
+  0.50 S 74 2 89 3 norm 74 1 89 2 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0% zones vary [4, 3, 4, 4, 4, 4, 4, 4]
+  1.00 S 74 2 89 3 norm 74 1 89 2 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0% zones vary [4, 3, 4, 4, 4, 4, 4, 4]
+== angle_4 h=2.025 floor and wall 8.1, 122.6 long, wall 70 high, cubes 26, 4 voxels 7s
+  0.00 S 45 54 norm 46 53 | eq err 33% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 3 3 norm 3 3 | eq err 2% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 3 3 norm 3 3 | eq err 2% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 3 4 norm 4 4 | eq err 2% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== angle_5.7 h=1.421 floor and wall 8.1, 122.6 long, wall 70 high, cubes 26, 5.7 voxels 16s
+  0.00 S 37 42 norm 38 39 | eq err 19% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 4 3 norm 2 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 4 3 norm 2 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 3 3 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== angle_8 h=1.012 floor and wall 8.1, 122.6 long, wall 70 high, cubes 26, 8 voxels 42s
+  0.00 S 38 35 norm 38 35 | eq err 21% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 1 1 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 1 1 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 1 1 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== wedge_5 h=2.520 bar 12.6 and wall 70 high 12.6->8.8, long 81.0, cubes 41, 5 voxels 5s
+  0.00 S 16 25 norm 18 23 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 10 18 norm 11 15 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 4 4 norm 2 2 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 4 4 norm 2 2 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== wedge_10 h=1.260 bar 12.6 and wall 70 high 12.6->8.8, long 81.0, cubes 41, 10 voxels 29s
+  0.00 S 26 25 norm 24 26 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 22 28 norm 21 29 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 13 17 norm 12 17 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 3 2 norm 1 1 | eq err - | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== uwall h=1.547 U of walls 8.2 high 50, 100x80, blocks 28 17s
+  0.00 S 4 2 norm 2 2 | eq err 2% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 2 1 norm 1 1 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 2 2 norm 1 1 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 2 1 norm 1 1 | eq err 0% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== crossw h=1.585 cross of walls 8.4 high 50, 130 long, 4 blocks 26 19s
+  0.00 S 27 27 27 27 norm 27 27 27 27 | eq err 21% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 2 3 2 2 norm 2 2 2 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 2 3 2 2 norm 2 2 2 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 2 3 2 2 norm 2 3 2 2 | eq err 1% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+== platefin h=1.543 plate 130x50x10.8, cubes 32.4, fin 5.4 thick 56 long 61 high in the middle 12s
+  0.00 S 13 8 norm 10 10 | eq err 7% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  0.25 S 12 7 norm 10 10 | eq err 7% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%
+  0.50 S 12 7 norm 10 10 | eq err 7% | pieces 1 necks changed 0 | wider way elsewhere >.5g 0.0% >1g 0.0%
+  1.00 S 6 6 norm 6 6 | eq err 4% | pieces 1 necks changed 0 | wider way elsewhere >.5g -1.0% >1g -1.0%

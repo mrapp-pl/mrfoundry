@@ -1,0 +1,6 @@
+issue+cal now zones 114 unstable 26 neither 29 stable 59 median 4.7% max 53.5%
+issue+cal fix zones 114 unstable 6 neither 18 stable 90 median 2.8% max 21.2%
+issue+cal worse by >2 points: 5 | time: hot spots 122 s, split again 31 s, W 4 s
+held now zones 56 unstable 19 neither 15 stable 22 median 6.1% max 72.7%
+held fix zones 56 unstable 1 neither 13 stable 42 median 3.5% max 12.5%
+held worse by >2 points: 0 | time: hot spots 48 s, split again 14 s, W 2 s

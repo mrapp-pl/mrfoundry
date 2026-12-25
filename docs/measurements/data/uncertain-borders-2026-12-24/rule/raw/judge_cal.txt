@@ -1,0 +1,50 @@
+by S
+  present           unstable: always caught 16/26, runs 219/235 | stable: always quiet 18/59, false runs 301/500 | neither: runs warned 201/265
+  A>.10             unstable: always caught 0/26, runs 133/235 | stable: always quiet 57/59, false runs 4/500 | neither: runs warned 1/265
+  A>.05             unstable: always caught 4/26, runs 163/235 | stable: always quiet 50/59, false runs 18/500 | neither: runs warned 14/265
+  band>12           unstable: always caught 23/26, runs 205/235 | stable: always quiet 44/59, false runs 96/500 | neither: runs warned 42/265
+  band>18           unstable: always caught 20/26, runs 194/235 | stable: always quiet 53/59, false runs 58/500 | neither: runs warned 25/265
+  band>28           unstable: always caught 17/26, runs 149/235 | stable: always quiet 57/59, false runs 6/500 | neither: runs warned 25/265
+  W>4               unstable: always caught 21/26, runs 193/235 | stable: always quiet 53/59, false runs 60/500 | neither: runs warned 25/265
+  W>5               unstable: always caught 20/26, runs 184/235 | stable: always quiet 53/59, false runs 48/500 | neither: runs warned 25/265
+  W>6               unstable: always caught 19/26, runs 183/235 | stable: always quiet 57/59, false runs 18/500 | neither: runs warned 25/265
+  W>7               unstable: always caught 17/26, runs 156/235 | stable: always quiet 57/59, false runs 10/500 | neither: runs warned 25/265
+  W>8               unstable: always caught 17/26, runs 151/235 | stable: always quiet 57/59, false runs 6/500 | neither: runs warned 25/265
+  W>5|A             unstable: always caught 21/26, runs 189/235 | stable: always quiet 53/59, false runs 48/500 | neither: runs warned 26/265
+  W>6|A             unstable: always caught 21/26, runs 189/235 | stable: always quiet 57/59, false runs 18/500 | neither: runs warned 26/265
+  W>7|A             unstable: always caught 17/26, runs 175/235 | stable: always quiet 57/59, false runs 10/500 | neither: runs warned 26/265
+  W>8|A             unstable: always caught 17/26, runs 175/235 | stable: always quiet 57/59, false runs 6/500 | neither: runs warned 26/265
+  stake>1.5         unstable: always caught 21/26, runs 193/235 | stable: always quiet 42/59, false runs 115/500 | neither: runs warned 30/265
+  D>.08             unstable: always caught 11/26, runs 163/235 | stable: always quiet 54/59, false runs 17/500 | neither: runs warned 4/265
+  D>.10             unstable: always caught 6/26, runs 148/235 | stable: always quiet 54/59, false runs 13/500 | neither: runs warned 3/265
+  D>.12             unstable: always caught 2/26, runs 128/235 | stable: always quiet 54/59, false runs 9/500 | neither: runs warned 3/265
+  D|A>.08           unstable: always caught 17/26, runs 182/235 | stable: always quiet 54/59, false runs 19/500 | neither: runs warned 5/265
+  D|A>.10           unstable: always caught 10/26, runs 173/235 | stable: always quiet 54/59, false runs 13/500 | neither: runs warned 4/265
+  D|A>.12           unstable: always caught 8/26, runs 162/235 | stable: always quiet 54/59, false runs 11/500 | neither: runs warned 4/265
+  D1 |A>.10         unstable: always caught 7/26, runs 158/235 | stable: always quiet 56/59, false runs 7/500 | neither: runs warned 2/265
+  D|A>.10 any zone  unstable: always caught 13/26, runs 177/235 | stable: always quiet 51/59, false runs 16/500 | neither: runs warned 21/265
+by N
+  present           unstable: always caught 16/24, runs 201/215 | stable: always quiet 19/78, false runs 461/685 | neither: runs warned 59/100
+  A>.10             unstable: always caught 0/24, runs 133/215 | stable: always quiet 76/78, false runs 4/685 | neither: runs warned 1/100
+  A>.05             unstable: always caught 4/24, runs 163/215 | stable: always quiet 68/78, false runs 20/685 | neither: runs warned 12/100
+  band>12           unstable: always caught 23/24, runs 205/215 | stable: always quiet 62/78, false runs 101/685 | neither: runs warned 37/100
+  band>18           unstable: always caught 20/24, runs 194/215 | stable: always quiet 71/78, false runs 63/685 | neither: runs warned 20/100
+  band>28           unstable: always caught 17/24, runs 149/215 | stable: always quiet 75/78, false runs 11/685 | neither: runs warned 20/100
+  W>4               unstable: always caught 21/24, runs 193/215 | stable: always quiet 71/78, false runs 65/685 | neither: runs warned 20/100
+  W>5               unstable: always caught 20/24, runs 184/215 | stable: always quiet 71/78, false runs 53/685 | neither: runs warned 20/100
+  W>6               unstable: always caught 19/24, runs 183/215 | stable: always quiet 75/78, false runs 23/685 | neither: runs warned 20/100
+  W>7               unstable: always caught 17/24, runs 156/215 | stable: always quiet 75/78, false runs 15/685 | neither: runs warned 20/100
+  W>8               unstable: always caught 17/24, runs 151/215 | stable: always quiet 75/78, false runs 11/685 | neither: runs warned 20/100
+  W>5|A             unstable: always caught 21/24, runs 189/215 | stable: always quiet 71/78, false runs 53/685 | neither: runs warned 21/100
+  W>6|A             unstable: always caught 21/24, runs 189/215 | stable: always quiet 75/78, false runs 23/685 | neither: runs warned 21/100
+  W>7|A             unstable: always caught 17/24, runs 175/215 | stable: always quiet 75/78, false runs 15/685 | neither: runs warned 21/100
+  W>8|A             unstable: always caught 17/24, runs 175/215 | stable: always quiet 75/78, false runs 11/685 | neither: runs warned 21/100
+  stake>1.5         unstable: always caught 21/24, runs 193/215 | stable: always quiet 61/78, false runs 115/685 | neither: runs warned 30/100
+  D>.08             unstable: always caught 11/24, runs 163/215 | stable: always quiet 72/78, false runs 20/685 | neither: runs warned 1/100
+  D>.10             unstable: always caught 6/24, runs 148/215 | stable: always quiet 72/78, false runs 16/685 | neither: runs warned 0/100
+  D>.12             unstable: always caught 2/24, runs 128/215 | stable: always quiet 72/78, false runs 12/685 | neither: runs warned 0/100
+  D|A>.08           unstable: always caught 17/24, runs 182/215 | stable: always quiet 72/78, false runs 22/685 | neither: runs warned 2/100
+  D|A>.10           unstable: always caught 10/24, runs 173/215 | stable: always quiet 72/78, false runs 16/685 | neither: runs warned 1/100
+  D|A>.12           unstable: always caught 8/24, runs 162/215 | stable: always quiet 72/78, false runs 14/685 | neither: runs warned 1/100
+  D1 |A>.10         unstable: always caught 7/24, runs 158/215 | stable: always quiet 74/78, false runs 8/685 | neither: runs warned 1/100
+  D|A>.10 any zone  unstable: always caught 13/24, runs 177/215 | stable: always quiet 68/78, false runs 24/685 | neither: runs warned 13/100
