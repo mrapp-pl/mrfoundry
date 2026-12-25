@@ -1019,7 +1019,25 @@ class _ActualLimits:
             only_solid = np.where(solid, own, static)
             only_metal = np.where(self._metal, own, static)
             row += [float(only_solid.mean()), float(only_metal.mean()), float(own.mean())]
+        row.append(self._metal_growth(step.new))
         self.rows.append(row)
+
+    def _metal_growth(self, state: ThermalState) -> float:
+        """The smallest metal limit with the bounds of the metal temperatures now, over the static.
+
+        The bounds of the run start at the temperature of the cold mold, where this alloy conducts
+        best and stores least. No metal cell gets there while the casting freezes.
+        """
+        problem = self._problem
+        low_k = float(state.temperature_k[self._metal].min())
+        high_k = problem.temperature_range_k[1]
+        number = int(problem.material_ids[self._metal][0])
+        table, curve = problem.enthalpy_tables[number], problem.conductivity_tables[number]
+        limits = []
+        for from_k in (low_k, problem.temperature_range_k[0]):
+            capacity = table.minimum_heat_capacity_j_per_m3_k(from_k, high_k)
+            limits.append(capacity / curve.maximum_w_per_m_k(from_k, high_k))
+        return limits[0] / limits[1]
 
     def _limits_s(self, state: ThermalState, rings: int) -> FloatArray:
         """The longest step of each cell that cannot leave the range of the cells around it."""
@@ -1079,8 +1097,8 @@ def dynamic(case: Case) -> None:
         f"\n{case.name}: work per tick over the present; range from the cells within 1 or 3 rings\n"
     )
     print("| t, s | solid | static | solid metal, 1 | metal, 1 | all, 1 ", end="")
-    print("| solid metal, 3 | metal, 3 | all, 3 |")
-    print("|" + "---:|" * 9)
+    print("| solid metal, 3 | metal, 3 | all, 3 | metal limit now |")
+    print("|" + "---:|" * 10)
     for row in seen.rows:
         print(f"| {row[0]:.0f} | " + " | ".join(f"{value:.3f}" for value in row[1:]) + " |")
     mean = np.mean(np.array(seen.rows)[:, 1:], axis=0)
@@ -1101,8 +1119,8 @@ def speed(case: Case, threads: int, cycles: int) -> None:
     for name in ("held", "live", "live, graded"):
         rule, interface = RULES[name]
         local, _, _ = make_levels(problem, rule)
-        make = partial(LocalStep, problem, local, caller, interface=interface, view="held")
-        schemes.append((f"local, {name}", partial(make, threads=threads), caller))
+        built = partial(LocalStep, problem, local, caller, interface=interface, view="held")
+        schemes.append((f"local, {name}", partial(built, threads=threads), caller))
     base = 0.0
     # On one thread the time of the processor, which other programs disturb less.
     clock = time.process_time if threads == 1 else time.perf_counter
