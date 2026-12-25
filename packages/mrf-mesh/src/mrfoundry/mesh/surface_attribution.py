@@ -270,8 +270,8 @@ class SurfaceAttribution:
         border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
             :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
             regions and around the internal surface are resolved to this width. 1 also when
-            one region is the whole casting and no two bodies are near each other, because
-            then there is no such border.
+            one region is the whole casting, no two bodies are near each other and none runs
+            through itself, because then there is no such border.
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
             "Internal surface"). If not, the internal surface is part of the areas above. Also
             true for bodies that are apart from each other, which have no internal surface.
@@ -778,9 +778,12 @@ class _MaterialBoundary:
         return test, True
 
     @property
-    def has_bodies(self) -> bool:
-        """Whether two bodies are near each other (their boxes meet), so that surface of one
-        can lie inside the other. The surface of a void alone cannot."""
+    def has_borders(self) -> bool:
+        """Whether a border between cooling and internal surface is possible: two bodies are near
+        each other (their boxes meet), so that surface of one can lie inside the other, or a shell
+        runs through itself. The surface of any other void alone has none."""
+        if self.self_crossing.any():
+            return True
         body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
         return bool(self.meeting[np.ix_(body, body)].any())
 
@@ -925,7 +928,8 @@ def _coplanar_partners(
     A shell that crosses itself can hold both copies. There the partners are also the earlier
     triangles of the shell itself. Of these, any triangle has one nearly in its plane, itself, so
     the trees hold the planes beside the centroids. Without them, every pair of the long triangles
-    of a bar is a pair to test.
+    of a bar is a pair to test. A pair is lost where rounding tilts a plane by more than twice
+    :data:`_COPLANAR_SEARCH_RADIUS`; then both copies count.
     """
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
@@ -1148,7 +1152,7 @@ def attribute_labels(
     unattributed = sums.pop(0, 0.0)
     border_width = 1.0
     if samples.edge_m > edge and (
-        (boundary is not None and boundary.has_bodies) or _has_regions(grid, label_array)
+        (boundary is not None and boundary.has_borders) or _has_regions(grid, label_array)
     ):
         border_width = samples.edge_m / edge
     return SurfaceAttribution(

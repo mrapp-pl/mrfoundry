@@ -84,7 +84,8 @@ Internal surface
 
 The faces where separate bodies of the model touch or overlap are surface of the mesh but
 not of the casting; their area is *internal* (``internal_area_m2``) and enters neither ``A``
-nor the unattributed area. Example: a 100 mm cube with a riser of the same footprint, 50 mm
+nor the unattributed area. So is the area of the inner faces of a body or a void that runs through
+itself. Example: a 100 mm cube with a riser of the same footprint, 50 mm
 high, as a second body: ``A`` is 800 cm2, as for the fused 100 x 100 x 150 mm block, not the
 1000 cm2 of both surfaces. How such surface is recognized, coinciding faces of overlapping
 bodies included, is described in :mod:`mrfoundry.mesh.surface_attribution`, "Internal
@@ -278,7 +279,7 @@ surface when all normals of the model are inverted; version 5 samples long, thin
 of the surface by their area; version 6 keeps bodies that share a complete edge apart; version 7
 gives the right area for more bodies that were joined and separated the wrong way round;
 version 8 takes the volume from the exact volume fractions of the voxels instead of their number
-(module docstring, "Volume"); version 9 leaves out the faces inside the metal of a body that runs
+(module docstring, "Volume"); version 9 leaves out the inner faces of a body or a void that runs
 through itself."""
 
 CASTING_REGION: Final = 1

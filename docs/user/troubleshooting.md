@@ -266,23 +266,25 @@ column):
   deletes the void. If the import also reports normals that point inwards, correct those bodies
   first. Merge the other bodies in CAD if they form one casting, but keep the void: until they are
   merged, a void stays filled where two bodies overlap in it. Then import the model again.
-- "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
-  swept bar whose last arm passes through the first. The volume and the mass are withheld, because
-  the place where the parts cross counts twice. The analysis counts the metal there once and leaves
-  the faces inside it out of the cooling surface, as for the same part drawn as one solid. The volume
-  behind the modulus is then counted in voxels, so on a coarse grid the modulus can be some percent
-  off; the analysis warns when the voxels are too coarse for it. A part can also be turned inside out, for example a sweep that twists over; its volume is then
-  subtracted, and the analysis leaves that part out, so the modulus is wrong. A finer voxel spacing
-  does not bring it back. Join
-  the parts into one solid in CAD (a Boolean union, not only a common file), or repair the twisted
-  part, and import the model again. The command line says how much volume counts wrongly. A crossing
-  is not reported when it is smaller than 0.1 % of the volume of the body and also thinner than
-  0.5 % of its bounding-box diagonal, or so narrow that the test misses it: it looks along parallel
-  lines, about 1 mm apart for a casting of 300 x 300 mm and farther apart for a larger one, for a
-  model of many bodies or for one with very many walls behind each other. Near these limits the
-  volume in the message is rough. In a STEP file a crossing thinner than about 0.15 % of the
-  bounding-box diagonal of the whole model is not reported either, even if its volume is larger
-  than that: the triangles of a thin wall can be off by nearly as much.
+- "The surface of the model runs through itself; ..." One closed body crosses itself, for example
+  a swept bar whose last arm passes through the first. The volume and the mass are withheld,
+  because the place where the parts cross counts twice. The analysis counts the metal there once
+  and leaves the faces inside it out of the cooling surface, as for the same part drawn as one
+  solid. A cavity that crosses itself is treated in the same way. The volume behind the modulus is
+  then counted in voxels, so on a coarse grid the modulus can be some percent off; the analysis
+  warns when the voxels are too coarse for it. With about a million triangles, such a model takes
+  several times as long and about twice the memory of a sound one. A part can also be turned
+  inside out, for example a sweep that twists over; its volume is then subtracted, and the
+  analysis leaves that part out, so the modulus is wrong. A finer voxel spacing does not bring it
+  back. Join the parts into one solid in CAD (a Boolean union, not only a common file), or repair
+  the twisted part, and import the model again. The command line says how much volume counts
+  wrongly. A crossing is not reported when it is smaller than 0.1 % of the volume of the body and
+  also thinner than 0.5 % of its bounding-box diagonal, or so narrow that the test misses it: it
+  looks along parallel lines, about 1 mm apart for a casting of 300 x 300 mm and farther apart for
+  a larger one, for a model of many bodies or for one with very many walls behind each other. Near
+  these limits the volume in the message is rough. In a STEP file a crossing thinner than about
+  0.15 % of the bounding-box diagonal of the whole model is not reported either, even if its
+  volume is larger than that: the triangles of a thin wall can be off by nearly as much.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The

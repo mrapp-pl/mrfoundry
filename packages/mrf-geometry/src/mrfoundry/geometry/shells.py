@@ -508,9 +508,10 @@ class MaterialBoundary:
         off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
         count = self._material_count(off)
         boundary: NDArray[np.bool_] = count <= 0
-        # A void counted twice off the triangle can be counted on its other side too.
+        # The other side of the triangle can lie in the void too: in a part that crosses this one,
+        # or in one that ends on it.
         crossed = self._crossed_voids[self._structure.face_shell[face_index]]
-        doubtful = np.flatnonzero(crossed & (count < 0))
+        doubtful = np.flatnonzero(crossed & (count <= 0))
         if len(doubtful):
             behind = 2.0 * points[doubtful] - off[doubtful]
             boundary[doubtful] = self._material_count(behind) > 0

@@ -5,6 +5,7 @@ not cool. The reference is the same shape as one solid, a union of boxes.
 """
 
 import itertools
+import sys
 from datetime import UTC, datetime
 
 import numpy as np
@@ -21,6 +22,7 @@ from mrfoundry.mesh.material_domain import (
     MaterialCategory,
     generate_material_domain,
 )
+from mrfoundry.mesh.surface_attribution import coarse_samples_warning
 from mrfoundry.project import ProvenanceStep
 from mrfoundry.workflow import analyze_casting_model
 from mrfoundry.workflow.hot_spots import analyze_hot_spots
@@ -175,6 +177,36 @@ def test_a_channel_that_runs_through_itself_cools_like_one_channel(path: Path) -
     assert expected.modulus.cooling_area_m2 == pytest.approx(reference.area_m2, rel=SAME_RTOL)
     assert result.modulus.cooling_area_m2 == pytest.approx(reference.area_m2, rel=AREA_RTOL)
     assert result.modulus.modulus_m == pytest.approx(expected.modulus.modulus_m, rel=AREA_RTOL)
+
+
+def test_a_channel_that_crosses_itself_and_ends_on_itself() -> None:
+    # The last arm crosses the first one and then ends on a side of the second. Both faces that
+    # meet there are within the channel.
+    path = (*ALONG[:-2], (-0.05, 0.05), (0.1 - BAR_M / 2, 0.05))
+    solid = t0.boxes_union_mesh([((-0.1, -0.15, -0.05), (0.25, 0.15, 0.05))])
+    block = SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+    channel = _bar(path)
+    assert crossed_shells(channel, find_shells(channel)).all()
+    mesh, reference = (_joined(block, _inverted(c)) for c in (channel, _union(path)))
+    grid = generate_voxel_grid(mesh, BAR_M / 4).grid
+    area_m2 = attribute_surface(grid, grid.mask, mesh).casting_area_m2
+    assert area_m2 == pytest.approx(reference.area_m2, rel=AREA_RTOL)
+
+
+def test_the_automatic_spacing_is_that_of_the_same_part_as_one_solid() -> None:
+    # The faces inside the metal were taken for a thin wall, which made the grid too fine.
+    spacing, expected = (
+        generate_voxel_grid(mesh).grid.spacing_m for mesh in (_bar(CROSSED), _union(CROSSED))
+    )
+    assert spacing == pytest.approx(expected)
+
+
+def test_too_few_surface_samples_give_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    mesh = _bar(CROSSED)
+    grid = generate_voxel_grid(mesh, SPACING_M).grid
+    assert coarse_samples_warning(attribute_surface(grid, grid.mask, mesh)) is None
+    monkeypatch.setattr(sys.modules[attribute_surface.__module__], "MAX_SURFACE_SAMPLES", 300)
+    assert coarse_samples_warning(attribute_surface(grid, grid.mask, mesh)) is not None
 
 
 def test_a_bar_that_only_touches_itself_keeps_all_its_surface() -> None:
