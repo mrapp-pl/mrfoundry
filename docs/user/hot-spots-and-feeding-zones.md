@@ -392,10 +392,10 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   is the number in the first sentence of the warning. The radii are read at voxel centers, so the
   hot spot can be a little thicker, and a very short neck a little thinner, than reported. N lies
   between half a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for
-  the route in the table. When two routes have necks of nearly the same radius, the grid can also change which
-  one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone` compares the
-  routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). The
-  sentence is left out when the distances were not measured to the surface (see [the shape
+  the route in the table. When two routes have necks of nearly the same radius, the grid can also
+  change which one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone`
+  compares the routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). This
+  last sentence is left out when the distances were not measured to the surface (see [the shape
   factor](#the-shape-factor-k-is-a-number-for-comparison-only)), because no such limit is known
   then.
 
