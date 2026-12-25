@@ -4,15 +4,20 @@ The libraries and the CLI raise exceptions with English technical messages. The 
 must not show them in the main text of a translated UI: it shows :func:`describe_error`
 there. The technical detail goes to the log (:func:`log_error`) and into the collapsed
 "Show Details..." part of the dialog (:func:`show_error_dialog`).
+
+A text with a file name must be shown as it is: :func:`plain_box_text` does that for the
+static functions of ``QMessageBox`` and ``QInputDialog``, which have no text format setting.
 """
 
 from __future__ import annotations
 
+import html
 import logging
 import sys
 import zipfile
 
-from PySide6.QtCore import QCoreApplication
+from PySide6 import QtGui
+from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from mrfoundry.app.report_export import (
@@ -32,7 +37,13 @@ from mrfoundry.project import (
 )
 from mrfoundry.workflow import ProjectMismatchError
 
-__all__ = ["describe_error", "log_error", "show_error_dialog", "technical_detail"]
+__all__ = [
+    "describe_error",
+    "log_error",
+    "plain_box_text",
+    "show_error_dialog",
+    "technical_detail",
+]
 
 
 def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> str:
@@ -210,12 +221,26 @@ def _release_tracebacks(error: BaseException) -> None:
             pending.extend(current.exceptions)
 
 
+def plain_box_text(text: str) -> str:
+    """Return ``text`` so that a static message box or input dialog shows it literally.
+
+    These boxes read a text that looks like markup (a file name such as ``a<b>c.stl``) as
+    rich text. Only such a text is escaped, with its spaces and line breaks kept; any other
+    text is returned unchanged.
+    """
+    if not QtGui.Qt.mightBeRichText(text):
+        return text
+    return f'<p style="white-space: pre-wrap">{html.escape(text)}</p>'
+
+
 def show_error_dialog(parent: QWidget | None, title: str, text: str, error: BaseException) -> None:
     """Show a warning box with ``text`` and the technical detail under "Show Details...".
 
     ``text`` is the translated message; the English detail of ``error`` is never part of it.
+    It is shown as plain text, because a file name in it may look like markup.
     """
     box = QMessageBox(QMessageBox.Icon.Warning, title, text, QMessageBox.StandardButton.Ok, parent)
+    box.setTextFormat(Qt.TextFormat.PlainText)
     box.setDetailedText(technical_detail(error))
     box.exec()
     box.deleteLater()
