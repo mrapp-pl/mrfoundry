@@ -16,7 +16,7 @@ from mrfoundry.project import (
     Provenance,
     save_project,
 )
-from mrfoundry.report import render_project_file
+from mrfoundry.report import html, render_project_file
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
@@ -114,7 +114,7 @@ COUNTED = AnalysisWarning(
     message="counted",
     quantity="modulus_volume_counted_undetermined_cells",
 )
-ESTIMATED = " (estimated on the voxel grid: bodies overlap and V is counted in whole voxels)"
+ESTIMATED = " (estimated on the voxel grid, because bodies overlap)"
 
 
 def _reference_row(report: str) -> str:
@@ -159,6 +159,17 @@ def test_reference_volume_of_an_older_method_version(
 ) -> None:
     report = _report(tmp_path, modulus=_modulus(version=version), warnings=warnings)
     assert _reference_row(report) == row
+
+
+def test_reference_volume_of_overlapping_bodies_without_a_voxel(tmp_path: Path) -> None:
+    empty = _modulus(version="8", modulus_m=None, volume_m3=0.0, cooling_area_m2=0.0)
+    report = _report(tmp_path, modulus=empty, warnings=(OVERLAP, COUNTED))
+    assert _reference_row(report) == "190 cm3" + ESTIMATED
+
+
+def test_the_overlap_code_is_a_known_import_warning() -> None:
+    # A test in mrf-app keeps these keys equal to the codes of the import.
+    assert html._OVERLAPPING_SHELLS_CODE in html._IMPORT_WARNING_SENTENCES
 
 
 def test_a_missing_reference_volume_is_not_estimated(tmp_path: Path) -> None:

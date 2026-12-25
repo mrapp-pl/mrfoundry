@@ -1200,12 +1200,19 @@ def _area(area_m2: float) -> str:
     return _scaled(area_m2, m2_to_cm2(area_m2), "m2", "cm2")
 
 
+def _volume_is_counted(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> bool:
+    """Whether the volume was counted in whole voxels: always before the first exact version."""
+    prefix = _VOLUME_COUNTED_QUANTITY_PREFIX
+    return modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION) or any(
+        (w.quantity or "").startswith(prefix) for w in warnings
+    )
+
+
 def _modulus_volume_method(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> str:
     """Whether the stored volume is exact or counted in whole voxels, with where the reason is."""
     if modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION):
         return "counted in whole voxels"
-    prefix = _VOLUME_COUNTED_QUANTITY_PREFIX
-    if any((w.quantity or "").startswith(prefix) for w in warnings):
+    if _volume_is_counted(modulus, warnings):
         return "counted in whole voxels (the warnings give the reason)"
     return "exact, from the part of every voxel that is metal"
 
@@ -1222,11 +1229,11 @@ def _reference_volume(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning
     if modulus.is_older_than(_FIRST_UNION_REFERENCE_VERSION):
         return text
     stored = tuple(warnings)
-    counted = modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION) or any(
-        (w.quantity or "").startswith(_VOLUME_COUNTED_QUANTITY_PREFIX) for w in stored
-    )
-    if counted and any(w.code == _OVERLAPPING_SHELLS_CODE for w in stored):
-        text += " (estimated on the voxel grid: bodies overlap and V is counted in whole voxels)"
+    overlapping = any(w.code == _OVERLAPPING_SHELLS_CODE for w in stored)
+    # The text does not name V: without a voxel in the casting there is none, but the overlap was
+    # still looked for on the grid.
+    if overlapping and _volume_is_counted(modulus, stored):
+        text += " (estimated on the voxel grid, because bodies overlap)"
     return text
 
 
