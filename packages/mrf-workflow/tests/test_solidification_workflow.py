@@ -1795,7 +1795,7 @@ def test_the_native_step_is_the_default_and_gives_the_same_result() -> None:
             run.result.outputs[0].temperature_k, default.result.outputs[0].temperature_k
         )
     assert threads.estimate.memory_bytes == default.estimate.memory_bytes
-    # 74 bytes per cell in place of 121.
+    # 75 bytes per cell in place of 122.
     saved = reference.estimate.memory_bytes - default.estimate.memory_bytes
     assert saved == 47 * default.estimate.cells
     assert prepare_solidification(CUBE.mesh, given).estimate.memory_bytes == (

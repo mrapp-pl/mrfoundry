@@ -49,7 +49,7 @@ class MetalGradient:
         self._table = table
         self.is_metal = np.zeros(problem.material_ids.size, dtype=np.bool_)
         self.is_metal[metal_cells] = True
-        self._open_faces = _open_faces(problem)
+        self._open_cells = _open_cells(problem)
 
     def at_enthalpy(
         self, enthalpy_j_per_m3: float, before: ThermalState, after: ThermalState, cells: IndexArray
@@ -114,15 +114,16 @@ class MetalGradient:
         ids = problem.material_ids.reshape(-1)
         stride = _stride(problem.shape, axis)
         place = cells // stride % problem.shape[axis]
-        open_cells = self._open_faces.get(axis)
+        is_open = np.zeros(cells.size, dtype=np.bool_)
+        for ordered in self._open_cells.get(axis, ()):
+            is_open |= _among(cells, ordered)
         sides = []
         for step, inside in ((-stride, place > 0), (stride, place < problem.shape[axis] - 1)):
             metal, outer = np.zeros_like(inside), ~inside
             metal[inside] = self.is_metal[cells[inside] + step]
             outer[inside] = ids[cells[inside] + step] == 0
             # A cell with outer faces on both sides, one of them open, counts as open on both.
-            mirror = outer if open_cells is None else outer & ~open_cells[cells]
-            sides.append(NextTo(metal, mirror))
+            sides.append(NextTo(metal, outer & ~is_open))
         return sides[0], sides[1]
 
 
@@ -131,14 +132,26 @@ def _stride(shape: tuple[int, int, int], axis: int) -> int:
     return int(np.prod(shape[axis + 1 :], dtype=np.intp))
 
 
-def _open_faces(problem: ConductionProblem) -> dict[int, NDArray[np.bool_]]:
-    """For each axis with outer faces that let heat pass, a mask of the cells that have one."""
-    masks: dict[int, NDArray[np.bool_]] = {}
+def _open_cells(problem: ConductionProblem) -> dict[int, list[IndexArray]]:
+    """For each axis with outer faces that let heat pass, the sorted cells that have one.
+
+    Not a mask of the grid, which would take a byte per cell and axis in every run.
+    """
+    found: dict[int, list[IndexArray]] = {}
     for faces in problem.outer_faces:
-        if faces.axis not in masks:
-            masks[faces.axis] = np.zeros(problem.material_ids.size, dtype=np.bool_)
-        masks[faces.axis][faces.cells] = True
-    return masks
+        cells = faces.cells
+        if np.any(cells[1:] < cells[:-1]):
+            cells = np.sort(cells)
+        found.setdefault(faces.axis, []).append(cells)
+    return found
+
+
+def _among(cells: IndexArray, ordered: IndexArray) -> NDArray[np.bool_]:
+    """Which ``cells`` are in ``ordered``."""
+    if not ordered.size:
+        return np.zeros(cells.size, dtype=np.bool_)
+    place = np.minimum(np.searchsorted(ordered, cells), ordered.size - 1)
+    return np.asarray(ordered[place] == cells, dtype=np.bool_)
 
 
 def freezing_ends_j_per_m3(table: EnthalpyTable) -> tuple[float, float]:

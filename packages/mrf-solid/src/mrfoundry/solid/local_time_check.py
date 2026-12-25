@@ -10,8 +10,13 @@ width of the freezing zone in voxels::
 
 taken in every metal cell when half of its freezing heat is gone. The gradient and the freezing
 width are those of :mod:`mrfoundry.solid.niyama`, and ``voxels`` is one over its
-``cell_step_over_freezing_width`` at that moment. In metal one or two cells thick the gradient is
-not known, and such cells are not judged.
+``cell_step_over_freezing_width`` at that moment. The freezing
+width belongs to the steepest part of the enthalpy curve, so an alloy that releases a small share of
+its heat in a narrow step gets the warning although its times are nearly right.
+
+In metal one or two cells thick the gradient is not known, and such cells are not judged. An alloy
+that freezes at one temperature has no zone, so all its cells count as thin. In the middle cell of a
+symmetric wall the gradient is zero and the zone has no end; only its neighbors are named.
 
 :data:`MIN_FREEZING_ZONE_VOXELS` is a numerical parameter, not a property of any material. It was
 measured with fictitious materials (docs/measurements/local-solidification-time.md).
@@ -40,6 +45,11 @@ MIN_FREEZING_ZONE_VOXELS: Final = 4.0
 """Width of the freezing zone in voxels from which on a cell gives no warning. A numerical
 parameter (module docstring)."""
 
+NARROW_RANGE_VOXELS: Final = 1.25
+"""Width in voxels of the zone between liquidus and solidus below which the message says that the
+range is too narrow, and gives no advice about voxels. A numerical parameter: on a coarse grid a
+zone much thinner than a voxel shows up as 1.09 to 1.15 voxels wide."""
+
 FREEZING_ZONE_QUANTITY: Final = "freezing_zone_voxels"
 """Quantity of the warning that the grid is too coarse for the local solidification times."""
 
@@ -61,6 +71,11 @@ class LocalTimeCheck:
         self._metal = MetalGradient(problem, table, metal_cells)
         self._middle = 0.5 * math.fsum(freezing_ends_j_per_m3(table))
         self._width_k = freezing_width_k(table)
+        solid_k, liquid_k = table.temperature_k(np.array(freezing_ends_j_per_m3(table)))
+        # How much wider the zone is than its width at the steepest part of the enthalpy curve.
+        self._range_over_width = (
+            float(liquid_k - solid_k) / self._width_k if self._width_k > 0.0 else 1.0
+        )
         self._passed = np.zeros(metal_cells.size, dtype=np.bool_)
         # Single precision is plenty for a warning and takes half the memory.
         self.voxels: NDArray[np.float32] = np.full(metal_cells.size, np.nan, dtype=np.float32)
@@ -92,30 +107,37 @@ class LocalTimeCheck:
         thin = judged[judged < MIN_FREEZING_ZONE_VOXELS]
         if not thin.size:
             return []
-        volume_m3 = thin.size * self._cell_volume_m3
-        share = thin.size / np.count_nonzero(frozen)
-        middle = float(np.median(thin))
-        if middle < 1.0:
-            text = (
-                "The time between liquidus and solidus of a cell is there mostly the time that the "
-                "front takes to cross a voxel, and no property of the metal"
+        if self._width_k == 0.0:
+            message = (
+                "the alloy freezes at one temperature, so the time between liquidus and solidus of "
+                "a cell is only the time that the front takes to cross a voxel, with any voxel size"
             )
         else:
-            text = (
-                "The time between liquidus and solidus of a cell is there mostly too long. In 25 "
-                "test cases with fictitious materials it was 3 to 38 % too long in 8 of 10 such "
-                "cells, and more in others. A run with smaller voxels shows how much it changes"
+            volume_m3 = thin.size * self._cell_volume_m3
+            share = thin.size / np.count_nonzero(frozen)
+            message = (
+                f"{volume_m3:.6g} m3 of the solid metal ({share:.1%}) froze in a zone less than "
+                f"{MIN_FREEZING_ZONE_VOXELS:g} voxels wide. "
             )
+            if float(np.median(thin)) * self._range_over_width < NARROW_RANGE_VOXELS:
+                message += (
+                    "The freezing range is so narrow that the time between liquidus and solidus of "
+                    "these cells is largely the time that the front takes to cross a voxel"
+                )
+            else:
+                message += (
+                    "The time between liquidus and solidus of these cells can be too long. In 25 "
+                    "test cases with fictitious materials it was at least 3 to 38 % too long in 8 "
+                    "of 10 cells with a zone of 1 to 4 voxels, and mostly more in thinner zones. A "
+                    "run with another voxel size shows how much it changes"
+                )
+            message += ". The last solidification time can still be right"
         return [
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=FREEZING_ZONE_QUANTITY,
                 value=float(np.min(thin)),
                 valid_range=ValidityRange(min=MIN_FREEZING_ZONE_VOXELS, max=math.inf, unit="1"),
-                message=(
-                    f"{volume_m3:.6g} m3 of the metal ({share:.1%}) froze in a zone less than "
-                    f"{MIN_FREEZING_ZONE_VOXELS:g} voxels wide. {text}. The last solidification "
-                    "time can still be right"
-                ),
+                message=message,
             )
         ]

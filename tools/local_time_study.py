@@ -5,12 +5,14 @@ Usage::
     uv run python tools/local_time_study.py set      # the cases that set the limit
     uv run python tools/local_time_study.py test     # other cases, which did not
     uv run python tools/local_time_study.py all      # both, with the tables over all cells
+    uv run python tools/local_time_study.py step     # a share of the heat in the last 0.1 K
+    uv run python tools/local_time_study.py fine     # narrow ranges against 128 voxels
 
 The local solidification time of a cell is the time between its liquidus and its solidus. Every
-case is computed with 4, 8 and 16 voxels across the wall and compared with the same solver at 32,
-averaged over the coarse cells. So the errors are probably somewhat larger than shown. They are
-sorted by ``LocalTimeCheck.voxels`` of :mod:`mrfoundry.solid.local_time_check`, the width of the
-freezing zone in voxels.
+case is computed with 4, 8 and 16 voxels across the wall and compared with the same solver at 32
+(128 in part ``fine``), averaged over the coarse cells. So the errors are larger than shown, much
+larger for narrow ranges. They are sorted by ``LocalTimeCheck.voxels`` of
+:mod:`mrfoundry.solid.local_time_check`, the width of the freezing zone in voxels.
 
 All walls are a whole number of voxels along the grid. All materials are fictitious. The results
 are in ``docs/measurements/local-solidification-time.md``.
@@ -274,9 +276,9 @@ class Outcome:
     warned: bool
 
 
-def compare(case: Case) -> tuple[list[str], list[Outcome]]:
+def compare(case: Case, finest: int = FINE) -> tuple[list[str], list[Outcome]]:
     """The rows of one case, one for each grid, and the cells behind them."""
-    fine, _ = run(case, FINE)
+    fine, _ = run(case, finest)
     fine_local_s = _local_time_s(fine)
     last_s = float(np.nanmax(fine.solidification_time_s))
     rows, outcomes = [], []
@@ -323,9 +325,21 @@ def by_width(outcomes: Sequence[Outcome]) -> list[str]:
 
 
 def cases(part: str) -> list[Case]:
-    """The cases of ``set``, ``test`` or ``all``."""
+    """The cases of one part."""
     if part == "all":
         return cases("set") + cases("test")
+    if part == "step":
+        end_k = LIQUIDUS_K - 80.0
+        return [
+            Case(
+                f"plate, {share:.0%} in 0.1 K",
+                plate(),
+                {end_k: 1.0, end_k + 0.1: 1.0 - share, LIQUIDUS_K: 0.0},
+            )
+            for share in (0.01, 0.05, 0.1, 0.3, 0.5)
+        ]
+    if part == "fine":
+        return [Case(f"plate, h 300, {k:g} K", plate(), straight(k)) for k in (10.0, 2.0)]
     if part == "set":
         return [
             Case(f"{name}, h {h:g}, {range_k:g} K", body(), straight(range_k), h)
@@ -353,7 +367,7 @@ def cases(part: str) -> list[Case]:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0])
-    parser.add_argument("part", choices=("set", "test", "all"))
+    parser.add_argument("part", choices=("set", "test", "all", "step", "fine"))
     part = parser.parse_args(arguments).part
     print(
         "| case | voxels | last time (%) | local time, median (%) | largest (%) | least zone | "
@@ -361,7 +375,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
     outcomes: list[Outcome] = []
     for case in cases(part):
-        rows, found = compare(case)
+        rows, found = compare(case, 4 * FINE if part == "fine" else FINE)
         outcomes += found
         print("\n".join(rows), flush=True)
     print("\nAll runs:\n")

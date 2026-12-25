@@ -36,6 +36,7 @@ from mrfoundry.solid import (
     simulate_solidification,
 )
 from mrfoundry.solid.local_time_check import FREEZING_ZONE_QUANTITY, LocalTimeCheck
+from mrfoundry.solid.metal_gradient import MetalGradient
 
 type Array = NDArray[np.float64]
 
@@ -241,9 +242,13 @@ def test_the_width_is_that_of_the_niyama_value() -> None:
 # --- the warning ----------------------------------------------------------------------------
 
 
-def judged(voxels: Sequence[float], frozen: Sequence[bool] | None = None) -> list[RuleWarning]:
+def judged(
+    voxels: Sequence[float],
+    frozen: Sequence[bool] | None = None,
+    freezing: dict[float, float] = EVEN,
+) -> list[RuleWarning]:
     """The warnings for metal cells with these widths."""
-    check = stage(np.full((len(voxels), 1, 1), METAL), [])
+    check = stage(np.full((len(voxels), 1, 1), METAL), [], freezing)
     check.voxels[:] = voxels
     return check.warnings(np.array(frozen or [True] * len(voxels)))
 
@@ -256,8 +261,8 @@ def test_the_warning_counts_the_solid_cells_with_a_thin_zone() -> None:
     assert warning.value == 2.0
     assert warning.valid_range is not None
     assert warning.valid_range.min == 4.0
-    assert "2e-06 m3 of the metal (50.0%)" in warning.message
-    assert "smaller voxels" in warning.message
+    assert "2e-06 m3 of the solid metal (50.0%)" in warning.message
+    assert "another voxel size" in warning.message
 
 
 def test_a_zone_of_four_voxels_gives_no_warning() -> None:
@@ -265,26 +270,55 @@ def test_a_zone_of_four_voxels_gives_no_warning() -> None:
     assert judged([1.0, 1.0], [False, False]) == []
 
 
-def test_a_zone_thinner_than_a_voxel_gives_no_advice_about_voxels() -> None:
-    (warning,) = judged([0.2, 0.3, 3.0])
-    assert "no property of the metal" in warning.message
-    assert "smaller voxels" not in warning.message
+@pytest.mark.parametrize(
+    ("voxels", "narrow"),
+    [
+        # The middle one of the thin cells decides, not the thinnest one nor the wide ones.
+        ([0.2, 1.2, 1.2, 9.0, 9.0], True),
+        ([0.2, 1.3, 1.3], False),
+    ],
+)
+def test_a_range_that_is_too_narrow_gives_no_advice_about_voxels(
+    voxels: list[float], narrow: bool
+) -> None:
+    (warning,) = judged(voxels)
+    assert ("The freezing range is so narrow" in warning.message) == narrow
+    assert ("another voxel size" in warning.message) != narrow
+
+
+def test_a_narrow_step_in_a_wide_range_is_no_narrow_range() -> None:
+    # A tenth of the latent heat in the last 1 K: that part would be 0.1 voxels wide, but the
+    # whole range of 100 K is much wider than a voxel, and the times are nearly right.
+    (warning,) = judged([0.1, 0.1], freezing={700.0: 1.0, 701.0: 0.9, 800.0: 0.0})
+    assert "The freezing range is so narrow" not in warning.message
+    assert "can be too long" in warning.message
 
 
 def test_an_alloy_that_freezes_at_one_temperature_has_no_zone() -> None:
-    result = simulate(np.full((3, 1, 1), METAL), 800.0, end_s=200.0)
-    (warning,) = zone_warnings(result)
+    # Metal one cell thick, whose gradient is not known, belongs to it as well.
+    ids = np.full((3, 3, 3), SAND)
+    ids[1] = METAL
+    check = stage(ids, [810.0, 790.0], 800.0)
+    (warning,) = check.warnings(np.ones(9, dtype=np.bool_))
     assert warning.value == 0.0
-    assert "(100.0%)" in warning.message
-    assert "smaller voxels" not in warning.message
+    assert warning.message == (
+        "the alloy freezes at one temperature, so the time between liquidus and solidus of a cell "
+        "is only the time that the front takes to cross a voxel, with any voxel size"
+    )
+
+
+def test_the_outer_faces_of_a_run_take_no_memory_for_the_whole_grid() -> None:
+    keeper = Keeper()
+    simulate(np.full((3, 4, 5), METAL), EVEN, keeper, end_s=1e-9)
+    (faces,) = keeper.run.problem.outer_faces
+    metal = MetalGradient(keeper.run.problem, keeper.run.metal_table, keeper.run.metal_cells)
+    assert np.shares_memory(metal._open_cells[0][0], faces.cells)
 
 
 @pytest.mark.parametrize(("solid_k", "warned"), [(500.0, False), (780.0, True)])
 def test_a_run_warns_where_the_zone_is_thin(solid_k: float, warned: bool) -> None:
-    # The hot end is a mirror, so the gradient falls from the cold side on. The first cells are
-    # left out by giving the metal time to cool: 300 K over 0.2 m is 1500 K/m at the most when
-    # the heat has reached the end, and 0.01 m of that is 15 K, a twentieth of 300 K. In 20 K
-    # there is hardly more than one voxel.
+    # The hot end is a mirror. Once the heat has reached it, 300 K over 0.2 m is 1500 K/m at the
+    # most, so 0.01 m is 15 K: a twentieth of a range of 300 K, and most of a range of 20 K.
     keeper = Keeper()
     result = simulate(np.full((20, 1, 1), METAL), {solid_k: 1.0, 800.0: 0.0}, keeper, end_s=4000.0)
     found = zone_warnings(result)

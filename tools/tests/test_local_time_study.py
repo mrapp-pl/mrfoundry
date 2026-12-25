@@ -61,6 +61,13 @@ def test_the_parts_are_kept_apart(study: ModuleType) -> None:
     assert len(set(names[2])) == 25
 
 
+def test_the_share_of_a_step_is_the_solid_fraction_left_for_it(study: ModuleType) -> None:
+    # One percent of the heat is left at the upper end of the last 0.1 K.
+    curve = study.cases("step")[0].solid_fraction
+    assert list(curve.values()) == [1.0, 0.99, 0.0]
+    np.testing.assert_allclose(np.diff(list(curve)), [0.1, 79.9])
+
+
 def test_a_narrow_range_has_a_thinner_zone(study: ModuleType) -> None:
     middle = []
     for range_k in (100.0, 10.0):

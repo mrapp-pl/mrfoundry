@@ -147,8 +147,10 @@ Limits of the solver:
   time.** It is too long where the freezing zone is only a few voxels wide, also when no other
   warning comes. The run warns (`freezing_zone_voxels`) about the metal in which that zone is
   thinner than 4 voxels. An alloy that freezes at one temperature has no such zone, so its runs
-  always warn: that time is then the time the front takes to cross a voxel. In metal one or two
-  cells thick the width is not known, and there is no warning
+  always warn: that time is then the time the front takes to cross a voxel. The steepest part of
+  the enthalpy curve counts, so an alloy that releases a little heat in a narrow step gets the
+  warning although its times are nearly right. For an alloy with a freezing range there is no
+  warning in metal one or two cells thick, where the width is not known
   ([measurements](../../docs/measurements/local-solidification-time.md)).
 - **Next to a chill coarse grids can make the times too short or too long**, because the metal
   itself needs more voxels. The run warns (`heated_metal_layer_voxels`) when the layer of metal that
