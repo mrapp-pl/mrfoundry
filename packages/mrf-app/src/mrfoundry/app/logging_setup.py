@@ -38,6 +38,7 @@ __all__ = [
     "configure_file_logging",
     "current_log_file",
     "install_excepthooks",
+    "log_file_write_error",
 ]
 
 ROOT_LOGGER_NAME: Final = "mrfoundry"
@@ -71,6 +72,11 @@ def _remove_own_handlers(logger: logging.Logger) -> None:
 def _add_own_handler(logger: logging.Logger, handler: logging.Handler) -> None:
     setattr(handler, _OWN_HANDLER_ATTRIBUTE, True)
     logger.addHandler(handler)
+
+
+def _reason(error: OSError) -> str:
+    """Return the reason the system gave, without the path that ``str(error)`` may repeat."""
+    return error.strerror or str(error)
 
 
 class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
@@ -129,6 +135,25 @@ class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
         finally:
             self.release()
 
+    def write_error(self) -> str | None:
+        """Return why the file cannot be written, or ``None`` when no record is being lost.
+
+        After a lost record this tries to write the note about the loss, so the answer is
+        right also when no record was logged since the file can be written again.
+        """
+        self.acquire()
+        try:
+            if not self._lost_records:
+                return None
+            try:
+                self._write_loss_note()
+            except OSError as error:
+                self._discard_stream()
+                return _reason(error)
+            return None
+        finally:
+            self.release()
+
     def _write(self, text: str) -> None:
         if self.stream is None:
             self.stream = self._open()
@@ -163,8 +188,7 @@ class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
         if self._lost_records == 1 and sys.stderr is not None:
             with contextlib.suppress(OSError, ValueError):  # stderr is closed or full too
                 print(
-                    f"warning: cannot write to the log file {self.baseFilename}: "
-                    f"{error.strerror or error}",
+                    f"warning: cannot write to the log file {self.baseFilename}: {_reason(error)}",
                     file=sys.stderr,
                 )
 
@@ -239,6 +263,18 @@ def current_log_file() -> Path | None:
             handler, logging.handlers.RotatingFileHandler
         ):
             return Path(handler.baseFilename)
+    return None
+
+
+def log_file_write_error() -> str | None:
+    """Return why the file of :func:`current_log_file` cannot be written now, if so.
+
+    ``None`` means that no record is being lost, or that no log file is configured. A full
+    disk is noticed when a record is lost, not before.
+    """
+    for handler in logging.getLogger(ROOT_LOGGER_NAME).handlers:
+        if isinstance(handler, _RetryingRotatingFileHandler):
+            return handler.write_error()
     return None
 
 
