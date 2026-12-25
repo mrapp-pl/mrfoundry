@@ -49,14 +49,14 @@ def test_a_chosen_analysis_without_a_distance_field_is_an_error(
         (
             2_000_000,
             "16 000 000 inside voxels (2 000 000 at h times 8)",
-            "2.6 GiB",
+            "1.3 GiB",
             "sizes like this were measured only on a plain block; shapes with many maxima need "
             "more time and memory",
         ),
         (
             4_000_000,
             "32 000 000 inside voxels (4 000 000 at h times 8)",
-            "5.3 GiB",
+            "2.7 GiB",
             "the size is outside the measured sizes, so these figures are an extrapolation",
         ),
     ],
@@ -66,10 +66,10 @@ def test_the_cost_note_says_when_the_size_was_not_measured_on_every_shape(
     inside_voxels: int, size: str, memory: str, note: str
 ) -> None:
     err = io.StringIO()
-    _print_convergence_cost(convergence_check_cost(inside_voxels), err)
+    _print_convergence_cost(convergence_check_cost(inside_voxels, cells_at_h=inside_voxels), err)
     assert err.getvalue() == (
         f"note: the convergence check at h/2 runs on about {size}; the whole check took about "
-        "4.6 to 40.5 s on the measurement computer for 1 million voxels at h and more; fewer "
+        "5.0 to 41.4 s on the measurement computer for 1 million voxels at h and more; fewer "
         "voxels took less; the measured shapes have few triangles; a model with many triangles "
         f"takes longer; memory estimate about {memory} (the highest measured use per voxel at h, "
         f"for 1 million voxels and more); {note}; the figures come from one computer only and "

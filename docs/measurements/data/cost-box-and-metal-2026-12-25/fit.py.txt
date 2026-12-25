@@ -1,0 +1,24 @@
+"""Bytes per cell of the box and per voxel in the metal, from the .json files of this folder.
+
+Usage: uv run python fit.py.txt
+
+The pair with the smallest sum of relative excess for which cells * a + voxels * b is not below
+the largest of the 3 runs of any row.
+"""
+
+import json
+from pathlib import Path
+
+from scipy.optimize import linprog
+
+for step in ("zones", "convergence"):
+    rows = []
+    for path in sorted(Path(__file__).parent.glob(f"{step}_*.json")):
+        for case in json.loads(path.read_text()):
+            result = case["result"]
+            peak = max(run["peak_delta_bytes"] for run in result["reps"])
+            rows.append((result["cells"] / peak, result["inside_voxels"] / peak))
+    cost = [sum(row[k] for row in rows) for k in (0, 1)]
+    fit = linprog(cost, A_ub=[[-a, -b] for a, b in rows], b_ub=[-1.0] * len(rows))
+    a, b = fit.x
+    print(f"{step}: {len(rows)} rows, {a:.2f} B per cell, {b:.2f} B per voxel in the metal")

@@ -558,18 +558,19 @@ def test_convergence_over_the_cell_limit_without_a_reader_of_stdout_exits_with_1
 
 
 def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
-    """Same threshold as the window's question (625 000 inside voxels at h)."""
+    """Same threshold as the window's question (625 000 inside voxels or 2.5 million cells at h)."""
     small = io.StringIO()
-    _print_convergence_cost(convergence_check_cost(624_999), small)
+    _print_convergence_cost(convergence_check_cost(624_999, cells_at_h=2_499_999), small)
     assert small.getvalue() == ""
     large = io.StringIO()
-    _print_convergence_cost(convergence_check_cost(700_000), large)  # 700 000 x 1411 B = 0.92 GiB
+    # 3 000 000 cells x 227 B + 700 000 voxels x 494 B = 0.96 GiB
+    _print_convergence_cost(convergence_check_cost(700_000, cells_at_h=3_000_000), large)
     assert large.getvalue() == (
         "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
-        "(700 000 at h times 8); the whole check took about 4.6 to 40.5 s on the measurement "
+        "(700 000 at h times 8); the whole check took about 5.0 to 41.4 s on the measurement "
         "computer for 1 million voxels at h and more; fewer voxels took less; the measured shapes "
         "have few triangles; a model with many triangles takes longer; memory "
-        "estimate about 0.9 GiB (the highest measured use per voxel at h, for 1 million voxels "
+        "estimate about 1.0 GiB (the highest measured use per voxel at h, for 1 million voxels "
         "and more); the figures come from one computer only and are a rough guide\n"
     )
 
