@@ -56,6 +56,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
 )
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
@@ -98,13 +99,19 @@ from mrfoundry.mesh.fill_check import (
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
+    BODY_GAP_CLOSED_QUANTITY,
+    BODY_GAP_OPENED_QUANTITY,
     BODY_ORIENTATION_QUANTITY,
+    BODY_WITHOUT_METAL_QUANTITY,
     CUT_BODY_QUANTITY,
     CUT_GAP_QUANTITY,
     DISPUTED_CELLS_QUANTITY,
     INTERFACE_AREA_RATIO_QUANTITY,
     INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
+    LOST_CELLS_QUANTITY,
+    METAL_ABOVE_TOP_QUANTITY,
     OPEN_TOP_AREA_RATIO_QUANTITY,
+    SECOND_TOP_QUANTITY,
     THIN_CUT_END_QUANTITY,
     WHOLE_BODY_QUANTITY,
 )
@@ -838,6 +845,15 @@ class FieldPanel(QDockWidget):
                 "hot spot threshold; it may be a separate hot spot that the grid does not "
                 "resolve. Repeat the analysis with a finer voxel spacing."
             ).format(prominence=self.mm(warning.value))
+        if warning.quantity == ZONE_BLOCK_MODULUS_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The modulus of a feeding zone includes its thinner parts (walls, bars or a "
+                "taper): the thick part alone has a modulus of about {modulus} mm. A riser sized "
+                "from the modulus of the zone can freeze before the thick part, so use the modulus "
+                "of the thick part for the riser. That is usually on the safe side and can make "
+                "the riser larger than needed, much larger where walls join the thick part on "
+                "several sides. The volume to feed stays that of the whole zone."
+            ).format(modulus=self.mm(warning.value))
         if warning.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY and warning.value is not None:
             return self.tr(
                 "{share} % of the volume of a feeding zone could as well belong to another zone: "
@@ -952,6 +968,44 @@ class FieldPanel(QDockWidget):
                 "On a side with a sand thickness of 0 one metal body ends with a flat face at the "
                 "middle of another. If that face is the plane of symmetry, the calculated times "
                 "are wrong: cut all metal bodies there. If it is not, ignore this warning."
+            )
+        if warning.quantity == BODY_GAP_OPENED_QUANTITY:
+            return self.tr(
+                "On the grid there is mold between two bodies that touch or almost touch in "
+                "the model, so less heat flows between them than through a contact. If they "
+                "are meant to touch, make them touch in the model."
+                " If a round body is meant to be sunk into "
+                "the other one by less than about three voxels, ignore this."
+            )
+        if warning.quantity == BODY_GAP_CLOSED_QUANTITY:
+            return self.tr(
+                "Two bodies touch on the grid although the model has a gap narrower than a "
+                "voxel between them. Heat flows between them as if there were no gap. If the "
+                "gap is meant, use a finer grid."
+                " If a round body is meant to be sunk into "
+                "the other one by less than about three voxels, ignore this."
+            )
+        if warning.quantity == BODY_WITHOUT_METAL_QUANTITY:
+            return self.tr(
+                "On the grid a chill, a sleeve, a riser or gating has no contact with the "
+                "casting. Check its position and the length unit."
+            )
+        if warning.quantity == LOST_CELLS_QUANTITY:
+            return self.tr(
+                "A chill, a sleeve or a core overlaps metal, and the metal keeps the shared "
+                "voxels. This is right for a body drawn around the metal, such as a sleeve "
+                "given as a full cylinder. But a core needs its hole in the casting, and a "
+                "chill must not reach into the metal."
+            )
+        if warning.quantity == SECOND_TOP_QUANTITY:
+            return self.tr(
+                "Only the highest top of a body is open. This body has a lower one with mold "
+                "above it. If they belong to two risers, give each as a body of its own."
+            )
+        if warning.quantity == METAL_ABOVE_TOP_QUANTITY:
+            return self.tr(
+                "Metal that is connected to an open top stands above its level, where the "
+                "liquid would run out. Check the model and the direction up."
             )
         if warning.quantity == DISPUTED_CELLS_QUANTITY and warning.value is not None:
             return self.tr(

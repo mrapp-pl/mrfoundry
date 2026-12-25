@@ -6,15 +6,18 @@ numbers are the ones of that function; nothing is rounded, converted or calculat
 
 import math
 from collections.abc import Iterable, Mapping
+from types import ModuleType
 from typing import Final, Literal, cast
 
 from pydantic import Field
 
+from mrfoundry.analysis import distance_analysis as analysis_distance_analysis
 from mrfoundry.analysis import feeding as analysis_feeding
 from mrfoundry.analysis import fill_profile as analysis_fill_profile
 from mrfoundry.analysis import gating_inputs as analysis_gating_inputs
 from mrfoundry.analysis import hot_spots as analysis_hot_spots
 from mrfoundry.analysis import modulus as analysis_modulus
+from mrfoundry.analysis import zone_block as analysis_zone_block
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.feeding import (
     FEEDING_METHOD,
@@ -62,6 +65,7 @@ from mrfoundry.geometry.surface_mesh import (
 from mrfoundry.mesh import fill_check as mesh_fill_check
 from mrfoundry.mesh import generate as mesh_generate
 from mrfoundry.mesh import resolution as mesh_resolution
+from mrfoundry.mesh import surface_attribution as mesh_surface_attribution
 from mrfoundry.project import (
     UNIT_LENGTH_TOLERANCE,
     AnalysisRecord,
@@ -114,27 +118,40 @@ PROGRAM_WARNING_CODES: Final = frozenset(
 )
 """Every code that a warning of these tools has. A stored analysis can hold any other text."""
 
+
+def _quantities(module: ModuleType) -> Iterable[str]:
+    """Return the names of the quantities of a module: its constants ``*_QUANTITY`` and what its
+    constants ``*_QUANTITIES`` hold, which can be a mapping to the names."""
+    for name, value in vars(module).items():
+        if name.endswith("_QUANTITY") and isinstance(value, str):
+            yield value
+        elif name.endswith("_QUANTITIES"):
+            yield from value.values() if isinstance(value, Mapping) else value
+
+
 PROGRAM_QUANTITIES: Final = frozenset(
-    value
+    quantity
     for module in (
+        analysis_distance_analysis,
         analysis_feeding,
         analysis_fill_profile,
         analysis_gating_inputs,
         analysis_hot_spots,
         analysis_modulus,
+        analysis_zone_block,
         mesh_fill_check,
         mesh_generate,
         mesh_resolution,
+        mesh_surface_attribution,
         rules_gating,
         workflow_gating,
         workflow_hot_spots,
     )
-    for name, value in vars(module).items()
-    if name.endswith("_QUANTITY")
+    for quantity in _quantities(module)
 ) | {"import", "spacing_m", "coordinate_band_voxels", "inside_cells"}
-"""The names that the program gives to the quantities of its warnings: the constants
-``*_QUANTITY`` of the modules behind these tools and the names without a constant. A stored
-analysis can hold any other text."""
+"""The names that the program gives to the quantities of its warnings: those of the modules behind
+these tools (:func:`_quantities`) and the names without a constant. A stored analysis can hold any
+other text. ``test_program_quantities.py`` finds a module that is missing here."""
 
 Point = tuple[Meters, Meters, Meters]
 Direction = tuple[Ratio, Ratio, Ratio]

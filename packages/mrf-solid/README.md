@@ -15,6 +15,8 @@ What is here today:
   leaves the range of the initial and outer temperatures.
 - `mrfoundry.solid.update_step`: one explicit time step, in NumPy. Another implementation can
   replace it (`update_step=`); the rest of the run stays the same.
+- `simulate_solidification(..., stop_requested=...)`: ends a run after a step at the request of the
+  caller and returns the result up to that time, with a warning.
 - `mrfoundry.solid.observers`: a look at every step of a run (`observers=`), for results that the
   output times are too coarse for.
 - `mrfoundry.solid.liquid_regions`: an observer that follows the connected regions of metal that
@@ -37,7 +39,8 @@ What is here today:
   of `simulate_solidification`; `mrfoundry.workflow` uses this one.
 - `mrfoundry.solid.save_solidification_result` and `load_solidification_result`: the result in an
   HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The results of
-  observers are not part of it. The reader
+  observers are not part of it. A run of `mrfoundry.workflow` is saved with
+  `mrfoundry.workflow.save_solidification_run`, which adds the warnings of the workflow. The reader
   checks everything a file declares before it reads the data, and refuses a file above a byte
   limit. Both need `h5py`, the extra `results` of this package; without it everything else works
   and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it

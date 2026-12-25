@@ -24,6 +24,8 @@ Terms follow the [glossary](../GLOSSARY.md).
 
 1. A project with a casting model whose surface is closed. A model opened without a project is not
    enough, because the mold top belongs to a project; **File > Save as...** makes a project from it.
+   Use the model of the whole casting: a half cut at a plane of symmetry gives half the casting mass,
+   and no warning says so.
 2. The mold top, chosen in the **Orientation** menu. All levels are heights along this direction, in
    the coordinates of the model.
 3. A parting plane, if the calculation is to take the gate level from it (see
