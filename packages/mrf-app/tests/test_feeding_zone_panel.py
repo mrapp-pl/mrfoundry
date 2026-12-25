@@ -1068,21 +1068,24 @@ def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWind
     assert panel.analysis is not None
     assert len(panel.analysis.zones) == 1  # the two cubes became one
     assert panel.analysis.warnings == ()  # the hot spot step cannot see it
-    for language, start, gap_start in (
+    for language, start, joined_start, gap_start in (
         (
             "en",
             "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface",
+            "The voxel grid joins separate bodies of the model (pairs of bodies: 1)",
             "Separate bodies of the model lie less than one voxel diagonal (7.73 mm) apart",
         ),
         (
             "pl",
             "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni",
+            "Siatka wokseli łączy osobne bryły modelu (par brył: 1)",
             "Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela (7,73 mm)",
         ),
     ):
         window.set_language(language)
-        item, gap = _warning_items(panel.warnings_label.text())
+        item, joined, gap = _warning_items(panel.warnings_label.text())
         assert item.startswith(start)
+        assert joined.startswith(joined_start)
         assert gap.startswith(gap_start)
         assert panel.warnings_label.text() == window.field_panel.warnings_label.text()
 
@@ -1095,7 +1098,7 @@ def test_the_stored_warnings_are_those_of_the_selected_analysis(
     assert window.start_analysis(AnalysisResolution(spacing_mm=0.55))
     _wait_idle(window)
     panel = _panel(window)
-    for index, zones, warnings in ((0, 1, 2), (1, 2, 0), (0, 1, 2)):
+    for index, zones, warnings in ((0, 1, 3), (1, 2, 0), (0, 1, 3)):
         window.show_stored_analysis(index)
         _wait_idle(window)
         assert panel.warnings_label.text() == ""  # the zones of the other analysis are gone
