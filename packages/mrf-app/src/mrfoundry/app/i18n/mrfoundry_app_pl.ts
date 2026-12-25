@@ -1047,6 +1047,10 @@
         <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
+        <source>The solidification modulus is unreliable: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted. The triangles of the model are not consistently oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, and the modulus can be too large or too small. Repair the orientation in CAD.</source>
+        <translation>Moduł krzepnięcia jest niewiarygodny: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone. Trójkąty modelu nie mają zgodnej orientacji, więc tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela, a moduł może być za duży albo za mały. Popraw orientację w programie CAD.</translation>
+    </message>
+    <message>
         <source>An ingate lies at the metal level or above it, so no metal flows through it. It is left out and has no velocity; a calculated flow is divided among the ingates below the metal level, if there are any. The pour time, the choke and the element areas from the gating ratio do not take this into account.</source>
         <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Został pominięty i nie ma prędkości; obliczony przepływ dzieli się między wlewy doprowadzające leżące poniżej poziomu metalu, jeśli takie są. Czas zalewania, zwężka i pola przekroju elementów wynikające z przełożenia układu tego nie uwzględniają.</translation>
     </message>

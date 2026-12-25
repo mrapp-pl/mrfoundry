@@ -76,7 +76,12 @@ From an estimate on a grid with largest voxel edge ``h`` the next spacing is
   the grid or a gap that closed on it cannot be seen by the estimate, so only a finer
   grid can bring it back (issue #239: a 5 mm slot between two 30 mm arms closed on the
   11.4 mm grid that used to be accepted, with a distance-field maximum of 32.5 mm instead
-  of 15 mm);
+  of 15 mm). Where the triangles are not consistently oriented, this does not refine the
+  grid: the overlap of bodies is then empty at any spacing and a contact of two bodies
+  looks like a closed gap, so the search ended at the cell limit (issue #2571: two
+  overlapping blocks with a longest edge of 120 mm took 99 million cells). The spacing then
+  comes from the walls on the grid alone. The fill check still reports what is missing, and
+  the thinnest wall is then not determined;
 * at most ``t / N``, and at most ``h /`` :data:`CONFIRMED_REFINEMENT_RATIO`, while more
   than the tolerated share of the surface lies on sections with fewer than ``N`` voxels
   across them (the thin-section measure of :mod:`mrfoundry.mesh.fill_check`, threshold
@@ -92,7 +97,8 @@ the last earlier one with at least ``N`` voxels across it on a grid that resolve
 solid (so never from an estimate on the same grid, on a too coarse one or on one that lost
 part of the solid), (2) no hidden ridge is too shallow, (3) ``h <= s``, and (4) the grid
 resolves the whole solid and every section with ``N`` voxels (in this module, "resolves
-the whole solid" for a pass means both).
+the whole solid" for a pass means both; without a consistent orientation neither is asked
+for, as above).
 When the accepted grid is finer than needed (``h`` more than :data:`MAX_OVERRESOLUTION`
 below ``s``) and shows no hidden ridge, one more pass at ``s`` is tried; it is kept when it
 confirms the estimate with at least ``N`` voxels, otherwise the finer grid is kept. To
@@ -877,9 +883,19 @@ def _denser_spacing(
     return _rounded_down(section_m / min_voxels), False
 
 
+def _finer_grid_may_restore(fill: FillCheck) -> bool:
+    """Whether a finer grid is tried because the grid lost part of the solid or a gap.
+
+    Not without a consistent orientation (the fill check then has no reference volume): the
+    overlap of bodies is empty at any spacing and cannot be told from a wall that vanished,
+    nor a contact of bodies from a gap that closed (issue #2571).
+    """
+    return fill.mesh_volume_m3 is not None and not fill.resolved
+
+
 def _pass_resolved(fill: FillCheck) -> bool:
-    """Whether a pass grid resolves the whole solid and gives every section enough voxels."""
-    return fill.resolved and fill.sections_resolved
+    """Whether a pass grid needs no refinement for lost solid, closed gaps or thin sections."""
+    return not _finer_grid_may_restore(fill) and fill.sections_resolved
 
 
 def _auto_spacing(
@@ -988,7 +1004,7 @@ def _auto_spacing(
             refining=estimated_before,
             confirmed=confirmed,
         )
-        if not fill.resolved:
+        if _finer_grid_may_restore(fill):
             # A wall that vanished from the grid or a gap that closed on it: only a finer
             # grid can bring it back.
             spacing = min(spacing, grid.max_spacing_m / UNRESOLVED_REFINEMENT_RATIO)

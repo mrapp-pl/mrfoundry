@@ -16,6 +16,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -303,6 +304,12 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
             quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
             value=0.2,
         ),
+        AnalysisWarning(
+            code="out_of_range",
+            message="x",
+            quantity=MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+            value=0.1,
+        ),
         COUNTED_WARNING,
     ]
     panel.set_result(_shown(_record(warnings=warnings)))
@@ -321,6 +328,13 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
         "can be up to {share} % lower. Give a finer voxel spacing."
     )
     assert too_large.format(share="20.0") in text
+    unoriented = _translated(
+        "The solidification modulus is unreliable: up to {share} % of its cooling surface has "
+        "no voxel of the casting nearby and is not counted. The triangles of the model are not "
+        "consistently oriented, so the voxel grid is empty where bodies overlap, whatever its "
+        "spacing, and the modulus can be too large or too small. Repair the orientation in CAD."
+    )
+    assert unoriented.format(share="10.0") in text
     join = _translated(
         "The surfaces of two bodies of the model pass through the same voxel, and how "
         "much metal it holds is not known. Join the bodies into one in the CAD program."

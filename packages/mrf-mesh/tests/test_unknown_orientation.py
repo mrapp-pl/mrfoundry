@@ -10,17 +10,24 @@ from mrfoundry.mesh.fill_check import (
     FINER_INPUT_ADVICE,
     SURFACE_ORIENTATION_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
+    UNRESOLVED_SURFACE_TOLERANCE,
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.voxel_grid import GENERATOR_VERSION
 
+type _Box = tuple[tuple[float, float, float], tuple[float, float, float]]
+
 
 def _overlapping_blocks(turned: int) -> SurfaceMesh:
     """A block of 120 x 80 x 40 mm with a riser to its bottom, ``turned`` triangles reversed."""
-    parts = [
-        trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [0.12, 0.08, 0.04]]),
-        trimesh.creation.box(bounds=[[0.03, 0.01, 0.0], [0.09, 0.07, 0.12]]),
-    ]
+    return _boxes(
+        [((0.0, 0.0, 0.0), (0.12, 0.08, 0.04)), ((0.03, 0.01, 0.0), (0.09, 0.07, 0.12))], turned
+    )
+
+
+def _boxes(bounds: list[_Box], turned: int) -> SurfaceMesh:
+    """Two boxes given by their corners, the first ``turned`` triangles reversed."""
+    parts = [trimesh.creation.box(bounds=corners) for corners in bounds]
     vertices = np.vstack([part.vertices for part in parts])
     faces = np.vstack([parts[0].faces, parts[1].faces + len(parts[0].vertices)])
     faces[:turned] = faces[:turned, ::-1]
@@ -90,6 +97,45 @@ def test_the_automatic_spacing_does_not_depend_on_the_orientation_of_one_body(tu
     np.testing.assert_array_equal(found.grid.mask, clean.grid.mask)
 
 
+def test_an_empty_overlap_does_not_refine_the_automatic_spacing() -> None:
+    # The search for the missing overlap ended at the limit of 100 million cells (issue #2571).
+    generated = generate_voxel_grid(_overlapping_blocks(6), max_cells=2_000_000)
+    assert generated.grid.mask.size < 500_000
+    fill = generated.fill_check
+    assert fill is not None
+    assert fill.unresolved_surface_fraction > UNRESOLVED_SURFACE_TOLERANCE
+    # The parity rule leaves 10 mm walls beside the empty overlap, and they get their voxels.
+    assert generated.grid.max_spacing_m <= 0.01 / generated.min_voxels_across_wall
+    # They are no wall of the model, so none is reported.
+    assert generated.thinnest_wall_m is None
+    assert {w.quantity for w in generated.warnings} == {
+        SURFACE_ORIENTATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+    }
+
+
+def test_a_contact_of_bodies_does_not_refine_the_automatic_spacing() -> None:
+    # With known roles the contact face is inside the metal. Without them it looks like a gap
+    # that closed on the grid, at any spacing.
+    contact = [((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)), ((0.05, 0.01, 0.01), (0.1, 0.03, 0.03))]
+    clean = generate_voxel_grid(_boxes(contact, 0))
+    found = generate_voxel_grid(_boxes(contact, 6), max_cells=2_000_000)
+    assert found.fill_check is not None
+    assert not found.fill_check.gaps_resolved
+    assert found.grid.spacing_m == clean.grid.spacing_m
+    np.testing.assert_array_equal(found.grid.mask, clean.grid.mask)
+
+
+def test_a_known_orientation_still_refines_for_a_lost_wall() -> None:
+    # The first voxels of 25 mm lose the 10 mm fin on the 200 mm block.
+    fin = [((0.0, 0.0, 0.0), (0.2, 0.2, 0.2)), ((0.05, 0.095, 0.1), (0.15, 0.105, 0.3))]
+    generated = generate_voxel_grid(_boxes(fin, 0), max_cells=2_000_000)
+    assert generated.fill_check is not None
+    assert generated.fill_check.resolved
+    assert generated.grid.max_spacing_m < 0.01
+
+
 def test_the_generator_version_tells_these_grids_from_older_ones() -> None:
-    # Version 16 took the signed volume as the reference, so the automatic spacing differs.
-    assert int(GENERATOR_VERSION) >= 17
+    # Version 16 took the signed volume as the reference, and version 17 refined the grid to
+    # look for the empty overlap, so the automatic spacing differs from both.
+    assert int(GENERATOR_VERSION) >= 18

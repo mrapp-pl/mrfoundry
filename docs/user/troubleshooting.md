@@ -564,6 +564,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not help.
+  The automatic spacing of such a model comes only from the walls that are on the voxel grid. It is
+  not refined to look for missing walls or closed gaps, and other warnings name what is missing.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis
@@ -580,6 +582,11 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The solidification modulus may be too large: up to N % of its cooling surface has no voxel of the
   casting nearby ..." Walls thinner than a voxel are missing from the cooling area. The modulus can
   be up to N % lower than the value shown. Give a finer spacing.
+- "The solidification modulus is unreliable: up to N % of its cooling surface has no voxel of the
+  casting nearby ... The triangles of the model are not consistently oriented ..." Where bodies
+  overlap, the voxel grid is empty, so both metal and cooling surface can be missing and the modulus
+  can be too large or too small. Repair the orientation in CAD, see
+  [Other import warnings](#other-import-warnings). A finer spacing does not help.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See
