@@ -10,13 +10,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from OCP.BRep import BRep_Builder
+from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakeWire,
     BRepBuilderAPI_NurbsConvert,
+    BRepBuilderAPI_Transform,
 )
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -31,14 +32,24 @@ from OCP.BRepPrimAPI import (
 )
 from OCP.BRepTools import BRepTools
 from OCP.collections import Array1_gp_Pnt, Array2_gp_Pnt
-from OCP.Geom import Geom_BSplineCurve, Geom_Curve
+from OCP.Geom import Geom_BezierSurface, Geom_BSplineCurve, Geom_Curve
 from OCP.GeomAbs import GeomAbs_C2
 from OCP.GeomAPI import GeomAPI_PointsToBSpline, GeomAPI_PointsToBSplineSurface
-from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
-from OCP.TopoDS import TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
+from OCP.TopAbs import TopAbs_FACE
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopLoc import TopLoc_Location
+from OCP.TopoDS import (
+    TopoDS_Compound,
+    TopoDS_Edge,
+    TopoDS_Face,
+    TopoDS_Shape,
+    TopoDS_Shell,
+    TopoDS_Solid,
+)
 
-from mrfoundry.cad import volume_m3
+from mrfoundry.cad import solids, volume_m3
 from mrfoundry.cad.step_io import STEP_VERIFY_RTOL, read_step, write_step
 
 
@@ -204,21 +215,107 @@ def test_a_nurbs_body_keeps_its_volume_through_a_step_file(tmp_path: Path) -> No
     assert volume_m3(read_step(path)) == pytest.approx(volume_m3(body), rel=STEP_VERIFY_RTOL)
 
 
+def _transformed(shape: TopoDS_Shape, angle_rad: float, offset_m: float) -> TopoDS_Shape:
+    """Rotate about a skew axis, then move by ``offset_m`` along x, y and z."""
+    rotation, translation = gp_Trsf(), gp_Trsf()
+    rotation.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 2, 3)), angle_rad)
+    translation.SetTranslation(gp_Vec(offset_m, 1.3 * offset_m, 1.7 * offset_m))
+    return BRepBuilderAPI_Transform(shape, translation.Multiplied(rotation), True).Shape()
+
+
+@pytest.mark.parametrize("offset_m", [0.0, 100.0, 1000.0, 1e5])
+@pytest.mark.parametrize("angle_rad", [0.4, 1.1, 2.3])
+def test_flat_faces_through_the_center_of_a_far_body(offset_m: float, angle_rad: float) -> None:
+    """The two lands lie in a plane through the center, so their share is rounding noise.
+
+    OCCT's own ``VolumePropertiesGK_s`` does not return for such a body far from the origin.
+    """
+    body = BRepPrimAPI_MakeBox(gp_Pnt(-0.05, -0.03, -0.03), 0.1, 0.06, 0.06).Shape()
+    for corner in (gp_Pnt(0.01, -0.1, 0.0), gp_Pnt(-0.21, -0.1, -0.2)):
+        body = BRepAlgoAPI_Cut(body, BRepPrimAPI_MakeBox(corner, 0.2, 0.2, 0.2).Shape()).Shape()
+    for x_m in (-0.03, 0.03):
+        for y_m in (-0.015, 0.0, 0.015):
+            body = _drill(body, gp_Pnt(x_m, y_m, 0.0), gp_Dir(0, 0, 1), 0.008)
+    # The box without the two steps, and six holes through half of its height.
+    expected_m3 = 0.1 * 0.06**2 - 2 * 0.04 * 0.06 * 0.03 - 6 * math.pi * 0.004**2 * 0.03
+
+    far = _transformed(_to_nurbs(body), angle_rad, offset_m)
+
+    assert volume_m3(far) == pytest.approx(expected_m3, rel=STEP_VERIFY_RTOL)
+
+
+def _compound(*shapes: TopoDS_Shape) -> TopoDS_Compound:
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    for shape in shapes:
+        builder.Add(compound, shape)
+    return compound
+
+
+def test_a_placed_copy_counts_like_the_original() -> None:
+    ball = _to_nurbs(_ball())
+    move = gp_Trsf()
+    move.SetTranslation(gp_Vec(1, 2, 3))
+
+    volume = volume_m3(_compound(ball, ball.Moved(TopLoc_Location(move))))
+
+    assert volume == pytest.approx(2 * 4.0 / 3.0 * math.pi * 0.03**3, rel=STEP_VERIFY_RTOL)
+
+
+def test_a_flat_nurbs_face_has_no_volume() -> None:
+    plane = gp_Pln(gp_Pnt(1000, 1000, 1000), gp_Dir(1, 2, 3))
+    face = _to_nurbs(BRepBuilderAPI_MakeFace(plane, -0.1, 0.1, -0.1, 0.1).Face())
+
+    assert volume_m3(face) == pytest.approx(0.0, abs=1e-12)
+
+
+def test_a_curved_open_sheet_passes_the_step_check(tmp_path: Path) -> None:
+    """Its "volume" depends on the reference point, so it must match the center of mass."""
+    poles = Array2_gp_Pnt(1, 2, 1, 2)
+    for i, x_m in enumerate((-0.3, 0.3), start=1):
+        for j, y_m in enumerate((-0.3, 0.3), start=1):
+            poles.SetValue(i, j, gp_Pnt(x_m, y_m, x_m * y_m))
+    face = BRepBuilderAPI_MakeFace(Geom_BezierSurface(poles), 1e-6).Face()
+    shell = TopoDS_Shell()
+    BRep_Builder().MakeShell(shell)
+    BRep_Builder().Add(shell, face)
+    sheet = _transformed(shell, 0.7, 0.0)
+
+    assert volume_m3(sheet) == _fixed_rule_volume_m3(sheet)
+    write_step(sheet, tmp_path / "sheet.step", verify=True)
+
+
+def test_a_face_without_wires_is_counted() -> None:
+    """Such a face has the bounds of its surface as its outline."""
+    exact = BRepPrimAPI_MakeTorus(0.04, 0.012).Shape()
+    nurbs_face = TopExp_Explorer(_to_nurbs(exact), TopAbs_FACE).Current()
+    face = TopoDS_Face()
+    BRep_Builder().MakeFace(face, BRep_Tool.Surface_s(solids._to_face(nurbs_face)), 1e-7)
+    shell, solid = TopoDS_Shell(), TopoDS_Solid()
+    BRep_Builder().MakeShell(shell)
+    BRep_Builder().Add(shell, face)
+    BRep_Builder().MakeSolid(solid)
+    BRep_Builder().Add(solid, shell)
+
+    expected_m3 = 2.0 * math.pi**2 * 0.04 * 0.012**2
+    assert abs(volume_m3(solid)) == pytest.approx(expected_m3, rel=STEP_VERIFY_RTOL)
+
+
 def test_an_unbounded_face_does_not_start_the_adaptive_integration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """That integration does not return for an unbounded face, so it must not be called."""
 
-    def fail(*args: object) -> float:
+    def fail() -> object:
         raise AssertionError("adaptive integration of an unbounded face")
 
-    body = TopoDS_Compound()
-    builder = BRep_Builder()
-    builder.MakeCompound(body)
-    builder.Add(body, _to_nurbs(BRepPrimAPI_MakeBox(0.1, 0.1, 0.1).Shape()))
     plane = gp_Pln(gp_Pnt(0.1, 0.2, 0.3), gp_Dir(1, 2, 3))
-    builder.Add(body, BRepBuilderAPI_MakeFace(plane).Shape())
-    monkeypatch.setattr(BRepGProp, "VolumePropertiesGK_s", fail)
+    body = _compound(
+        _to_nurbs(BRepPrimAPI_MakeBox(0.1, 0.1, 0.1).Shape()),
+        BRepBuilderAPI_MakeFace(plane).Shape(),
+    )
+    monkeypatch.setattr(solids, "BRepGProp_VinertGK", fail)
 
     assert volume_m3(body) == pytest.approx(1e-3, rel=STEP_VERIFY_RTOL)
 
@@ -228,28 +325,26 @@ def test_a_body_of_triangles_next_to_a_nurbs_body_is_counted() -> None:
     triangles = BRepPrimAPI_MakeBox(0.1, 0.1, 0.1).Shape()
     BRepMesh_IncrementalMesh(triangles, 0.001)
     BRepTools.CleanGeometry_s(triangles)
-    body = TopoDS_Compound()
-    builder = BRep_Builder()
-    builder.MakeCompound(body)
-    builder.Add(body, triangles)
-    builder.Add(body, _to_nurbs(BRepPrimAPI_MakeBox(gp_Pnt(1, 0, 0), 0.1, 0.1, 0.1).Shape()))
+    nurbs = _to_nurbs(BRepPrimAPI_MakeBox(gp_Pnt(1, 0, 0), 0.1, 0.1, 0.1).Shape())
+    body = _compound(triangles, nurbs)
 
     assert volume_m3(body) == pytest.approx(2e-3, rel=STEP_VERIFY_RTOL)
 
 
-@pytest.mark.parametrize(("error", "density"), [(-1.0, 2.0), (math.nan, 2.0), (0.0, math.inf)])
+@pytest.mark.parametrize(("error", "mass"), [(-1.0, 1.0), (math.nan, 1.0), (0.0, math.inf)])
 def test_a_failed_adaptive_integration_falls_back_to_the_fixed_rule(
-    monkeypatch: pytest.MonkeyPatch, error: float, density: float
+    monkeypatch: pytest.MonkeyPatch, error: float, mass: float
 ) -> None:
+    class Failed:
+        def SetLocation(self, location: gp_Pnt) -> None: ...
+
+        def Perform(self, *args: object) -> float:
+            return error
+
+        def Mass(self) -> float:
+            return mass
+
     ball = _to_nurbs(_ball())
-    fixed_m3 = _fixed_rule_volume_m3(ball)
+    monkeypatch.setattr(solids, "BRepGProp_VinertGK", Failed)
 
-    def fail(shape: TopoDS_Shape, properties: GProp_GProps, *args: object) -> float:
-        fixed = GProp_GProps()
-        BRepGProp.VolumeProperties_s(shape, fixed)
-        properties.Add(fixed, density)  # a wrong volume: twice the fixed one, or infinite
-        return error
-
-    monkeypatch.setattr(BRepGProp, "VolumePropertiesGK_s", fail)
-
-    assert volume_m3(ball) == fixed_m3
+    assert volume_m3(ball) == _fixed_rule_volume_m3(ball)
