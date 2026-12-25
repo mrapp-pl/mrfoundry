@@ -13,10 +13,10 @@ from dataclasses import replace
 from typing import Any
 
 import numpy as np
-from common.case import Case, from_grid, transformed
+from common.case import Case, CellType, from_grid, transformed
 from common.cases import CASES, CASTINGS, falling_block, rest, u_oscillation
-from common.post import center_of_mass_m
-from common.run import ROOT
+from common.post import center_of_mass_m, energy_over_density_m5_per_s2
+from common.run import ROOT, run_case
 from scipy.optimize import curve_fit
 from scipy.stats import spearmanr
 
@@ -167,7 +167,10 @@ def answers() -> None:
                 with np.load(ROOT / f"out/vof/{name}_n{n}.npz") as data:
                     settled, cell_type = data["settled_s"], data["cell_type"]
                 share = np.array(h["volume_m3"]) / (record["open_cells"] * record["dx_m"] ** 3)
-                full = [float(np.interp(s, share, time_s)) for s in (0.5, 0.8, 0.95)]
+                full = [
+                    float(np.interp(s, share, time_s)) if share.max() >= s else math.nan
+                    for s in (0.5, 0.8, 0.95)
+                ]
                 text += " 50/80/95 % full at " + " ".join(f"{t:.3f}" for t in full) + " s"
                 for gate in h["gates"][0]:
                     v = np.array([g[gate]["flow_over_area_m_per_s"] for g in h["gates"]])
@@ -211,6 +214,136 @@ def _block_means(settled_s: Any, cell_type: Any, size: int) -> Any:
     return grid
 
 
+def duct(n: int, pressure_pa: float = 0.0, speed_m_per_s: float = 0.0) -> Case:
+    """A straight frictionless duct, full of metal, without gravity: 12 mm wide, 6 widths long.
+
+    Metal enters along x under a pressure (from rest) or at a given speed and leaves freely.
+    """
+    kind = np.zeros((6 * n + 2, n, n), dtype=np.uint8)
+    kind[0] = CellType.INLET if speed_m_per_s else CellType.PRESSURE_INLET
+    kind[-1] = CellType.OUTFLOW
+    return Case(
+        name="duct",
+        dx_m=0.012 / n,
+        cell_type=kind,
+        fill0=(kind == CellType.OPEN).astype(np.float64),
+        end_time_s=2.0,
+        gravity_m_per_s2=(0.0, 0.0, 0.0),
+        velocity0_m_per_s=(speed_m_per_s, 0.0, 0.0),
+        inlet_velocity_m_per_s=(speed_m_per_s, 0.0, 0.0),
+        inlet_pressure_pa=pressure_pa,
+    )
+
+
+def ducts() -> None:
+    """Both inlets against the exact flow in a duct without any loss. Fails when one is wrong."""
+    failed = []
+    pressure_pa = 700.0
+    for n in (2, 4, 8):
+        case = duct(n, pressure_pa=pressure_pa)
+        solver = make_solver(case)
+        top = math.sqrt(2.0 * pressure_pa / case.density_kg_per_m3)
+        text = f"PRESSURE_INLET n {n}: speed / final speed (exact)"
+        for i in range(1, 401):  # short intervals, as a step does not look at the inlet pressure
+            solver.advance(case.end_time_s * i / 400)
+            if i in (40, 80, 400):
+                u = float(solver.velocity_m_per_s[3 * n, :, :, 0].mean()) / top
+                exact = math.tanh(top * solver.time_s / (2 * 6 * 0.012))
+                text += f", {u:.3f} ({exact:.3f}) at {solver.time_s:.1f} s"
+        print(text)
+        if abs(u - 1.0) > 0.01:
+            failed.append(text)
+        case = duct(n, speed_m_per_s=1.0)
+        solver = make_solver(case)
+        solver.advance(0.5)
+        spread = float(np.abs(solver.velocity_m_per_s[1:-1] - [1.0, 0.0, 0.0]).max())
+        head = float(np.abs(solver.pressure_pa).max()) / (0.5 * case.density_kg_per_m3)
+        passed = solver.outflow_m3 / (0.5 * 0.012**2)
+        text = (
+            f"INLET n {n}: largest error of the speed {spread:.1e}, largest pressure "
+            f"{head:.1e} velocity heads, outflow / exact {passed:.6f}"
+        )
+        print(text)
+        if max(spread, head, abs(passed - 1.0)) > 1e-3:
+            failed.append(text)
+    if failed:
+        raise SystemExit("wrong: " + "; ".join(failed))
+
+
+def slip_walls() -> None:
+    """The plate with a sprue without wall friction, written beside the files of common.run."""
+    for n in (4, 8):
+        case = CASES["sprue_plate"](n)
+        case.cell_type[case.cell_type == CellType.WALL] = CellType.SLIP
+        record, fields = run_case("vof", case, {})
+        record["slip_walls"] = True
+        (ROOT / f"data/vof/sprue_plate_n{n}_slip.json").write_text(json.dumps(record) + "\n")
+        np.savez_compressed(ROOT / f"out/vof/sprue_plate_n{n}_slip.npz", **fields)
+        print(f"n {n}: {record['steps']} steps, {record['wall_clock_s']:.0f} s", flush=True)
+
+
+def void_time() -> None:
+    """Energy growth of the collapsing column: voids that close in steps and in seconds.
+
+    The number of equal intervals sets the step; the energy is read after every one.
+    """
+    for n in (4, 8):
+        case = CASES["column_collapse"](n)
+        fall_s = math.sqrt(2.0 * case.dx_m / 10.0)
+        changes: dict[str, dict[str, float]] = {
+            "10 steps": {},
+            "a fall time over a cell": {"void_time_s": fall_s},
+            "4 fall times": {"void_time_s": 4 * fall_s},
+        }
+        for label, change in changes.items():
+            for steps in (1000, 4000, 16000):
+                solver = make_solver(case, cfl=0.4 if steps == 1000 else 0.1, **change)
+                energy = []
+                for i in range(1, steps + 1):
+                    solver.advance(case.end_time_s * i / steps)
+                    parts = energy_over_density_m5_per_s2(
+                        case, solver.fill, solver.velocity_m_per_s
+                    )
+                    energy.append(sum(parts))
+                e = np.array(energy)
+                growth = (e - np.minimum.accumulate(e)).max() / e[0]
+                print(
+                    f"n {n}, voids close in {label} {change}: {solver.steps} steps, "
+                    f"growth {100 * growth:.2f} %, energy at the end {e[-1] / e[0]:.3f}",
+                    flush=True,
+                )
+
+
+def scatter() -> None:
+    """Spread of the sprue at n = 4 under changes that should not matter, for 3 s of pouring."""
+    runs: list[tuple[int, dict[str, float]]] = [
+        (1500, {}),
+        (300, {}),
+        (3000, {}),
+        (1500, {"cfl": 0.39}),
+        (1500, {"cfl": 0.41}),
+        (1500, {"tolerance": 1e-8}),
+    ]
+    for samples, change in runs:
+        case = CASES["sprue_plate"](4)
+        solver = make_solver(case, **change)
+        time_s, share, lost = [], [], []
+        for i in range(1, samples + 1):
+            solver.advance(3.0 * i / samples)
+            time_s.append(solver.time_s)
+            share.append(solver.fill.sum() / case.open.sum())
+            lost.append(solver.outflow_m3 / max(solver.inflow_m3, 1e-30))
+        text = f"{samples} samples {change}:"
+        for level in (0.5, 0.8, 0.95):
+            k = int(np.argmax(np.array(share) >= level))
+            text += (
+                f" {100 * level:.0f} % full at {time_s[k]:.3f} s, {100 * lost[k]:.0f} % lost;"
+                if share[k] >= level
+                else f" {100 * level:.0f} % not reached (at most {max(share):.3f});"
+            )
+        print(text, flush=True)
+
+
 STUDIES: dict[str, Callable[[], None]] = {
     "rest": rest_levels,
     "free_fall": free_fall,
@@ -218,6 +351,10 @@ STUDIES: dict[str, Callable[[], None]] = {
     "turned": turned,
     "options": options_table,
     "answers": answers,
+    "ducts": ducts,
+    "scatter": scatter,
+    "slip_walls": slip_walls,
+    "void_time": void_time,
 }
 
 

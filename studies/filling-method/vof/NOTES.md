@@ -13,12 +13,37 @@ wall of 12 mm, so n = 4, 8, 16 means cells of 3, 1.5 and 0.75 mm.
 >
 > - Volume is conserved to about 1e-12 of the liquid. Nothing became unstable in any run.
 > - Free fall, a liquid at rest, the slot and the swinging column agree with their exact answers.
-> - Filling times, and which ingate gives more, can be used at 4 to 8 cells per wall. Speeds at
->   ingates changed by 8 to 24 % from 4 to 8 cells where the flow is a result and not given.
-> - Where the metal splashes, details do not converge: a tiny change of a solver setting changes
->   the picture of the splash by up to 1 % of the metal, and in earlier versions by more.
-> - It is costly: 0.5 to 1 microsecond per filled cell and step, thousands of steps, and a pressure
+> - With a given flow the time to fill a section can be used at 4 to 8 cells per wall. The filling
+>   time itself then follows from the volume and proves nothing.
+> - With a given pressure (`sprue_plate`) filling times are **not** settled: 80 % full after 1.44 and
+>   1.21 s at 4 and 8 cells, and harmless changes alone move it from 1.25 to 1.51 s at 4 cells. A
+>   large part of the metal shoots out of the vent meanwhile. The two grids show different flows.
+> - Two ingates: all three grids agree which one gives more, but the share of the weaker one still
+>   grows with the grid (speed 0.25, 0.31, 0.38 m/s).
+> - Where the metal splashes, details do not converge: a change of a solver setting that should not
+>   matter moves up to 9 % of the metal.
+> - Wall friction and the losses in bends are results of the grid, not predictions.
+> - It is costly: 0.5 to 1.6 microseconds per filled cell and step, thousands of steps, and a pressure
 >   solution that gets slower on larger grids. A casting of 10 million cells would take days.
+
+An independent check of this prototype is in `REVIEW.md`. It found a fault at the pressure inlet, which
+is now repaired; all numbers of `sprue_plate` below are new. What was repaired and what is still open
+stands in the next table. "Review" marks numbers that were measured there and not again here.
+
+## Repaired and open
+
+| Point | State | Numbers |
+|---|---|---|
+| PRESSURE_INLET lost one velocity head: the momentum advection accelerated the metal from rest a second time | **repaired** | duct without friction: final speed 0.707 before, 0.999 to 1.000 of the exact one now (n = 2, 4, 8) |
+| Speeds along the opening of a pressure inlet kept their first value | **repaired** | part of the same repair |
+| Ducts with both kinds of inlet as a check | **added** | `python -m vof.study ducts` ends with an error if one is wrong |
+| Voids close in 10 steps, so energy grows as steps shrink | **option** `void_time_s`, off by default | see "Energy" |
+| Speeds along an OUTFLOW opening also keep their first value | open | left as it is, so that the records stay valid; effect not measured |
+| The time step does not look at the inlet pressure | open | harmless with gravity; without it the caller must ask for short intervals |
+| No wall function: friction of a flat profile is `f = 16 n / Re` | open | grows with n, does not settle |
+| Bends: attached metal at n = 4, a separated jet at n = 8 and 16 | open, method | not settled at n = 16 |
+| Oblique walls brake (voxel stairs) | open, method | 0.31 and 0.18 velocity heads per width of way at 26.6 degrees, n = 4 and 8 (review) |
+| Result depends on the number of threads; iterations grow with the grid | open | see "Cost" |
 
 Words such as "volume of fluid", "piecewise linear interface", "staggered grid", "conjugate
 gradients" and "incomplete factorization" are common names. TODO(source): a reference for each name.
@@ -60,17 +85,19 @@ makes free fall exact and adds no damping to a swinging column.
    `u* = u + dt (g + friction) - dt / dx sum(U_f (u_f - u))`. The sum equals `div(u u) - u div u`:
    conservative inside the liquid, where the divergence is 0, and safe at the surface, where it is
    not. `u_f` comes from upstream with a limited slope, corrected for the way traveled in the step.
-   Friction at a WALL uses the wall distance `dx / 2`.
+   Friction at a WALL uses the wall distance `dx / 2`. Behind a PRESSURE_INLET cell the metal is taken
+   to move like the metal in front of it.
 4. **Surface planes.** In each partly filled cell a plane is laid whose normal follows from the 26
    neighbors (weights 1, 2, 4) and whose position gives the liquid fraction exactly. Walls repeat
    the fraction beside them (right contact angle). The planes give the distance of cell centers to
-   the surface, and two such distances give `theta`.
+   the surface, and two such distances give `theta`, at most 1.5 cells.
 5. **Which cells get a pressure.** Cells with `F > 0.5`. Three special rules:
    - *Capped*: the surface looks at a wall right beside it. With `div u = 0` the last air there
      could never leave. Such a cell keeps `p = 0` until the next step would fill it, and then takes
      exactly the volume that is missing.
-   - *Enclosed*: `0.5 < F < 1` and no emptier neighbor. The small void closes over about
-     `void_steps` steps.
+   - *Enclosed*: `0.5 < F < 1` and no neighbor with `F <= 0.5`. The small void closes over about
+     `void_steps` steps. That is a number of steps and not a time, so **the result has no limit for
+     small steps**. With `void_time_s > 0` it closes over that time instead.
    - *Overfull*: `F > 1` pushes its excess out in the next step.
 6. **Pressure.** Conjugate gradients with an incomplete triangular factorization, start value from
    the step before, until no cell gains or loses more than `tolerance` of its volume in the step.
@@ -82,7 +109,8 @@ makes free fall exact and adds no damping to a swinging column.
    term `F += dt (du/dx)` in each direction. Its sum over the directions is `dt div u`, which is
    taken out exactly at the end. Every flux leaves one cell and enters the next, so the volume is
    kept to rounding whatever the pressure solution does. If the new velocity is too fast, step 8 is
-   split into shorter ones.
+   split into shorter ones. The rear of a falling drop is spread over its cell, and if the cell holds
+   less than `DROP_END`, all of it leaves at once.
 9. **Settle.** Liquid above `F = 1` goes to neighbors with room.
 
 **Bounds.** Fluxes never exceed the liquid or the air in the slab. If the sum of the inflow Courant
@@ -91,14 +119,27 @@ numbers is at most 1/2, `F` stays in [0, 1] wherever `div u = 0`. It can pass 1 
 - *Moved*: excess goes to neighbors. This is conservative but not physical. 0.4 to 3 cell volumes in
   a whole casting run.
 - *Left over*: if no neighbor has room, `F > 1` stays until the next pressure solution. The largest
-  value inside a step was 1.33 (one cell, `ring`, n = 4); the largest one seen in the records was
-  1.067. Of about 200 samples per run at most 2 had a cell above 1.001.
+  value inside a step was 1.33 (one cell, `ring`, n = 4); the largest one seen in the records is
+  1.23 (`sprue_plate`, n = 8).
 - *Clipped*: values closer than 1e-12 to 0 or 1 are set to 0 or 1. This is the only volume error.
 
 **Inlets.** INLET faces carry exactly the given speed. For a PRESSURE_INLET the given pressure is read
 as that of metal at rest in a basin, so the cell gets `p_inlet - rho v**2 / 2` at inflow. This choice
-matters: read as a static pressure (`static_head=1`), the energy limit of `sprue_plate` would no
-longer hold. In that run the first speed in the ingate rose from 0.92 to 1.15 m/s.
+matters: read as a static pressure (`static_head=1`), nothing limits the speed. The duct without friction
+then accelerates without end, and at n = 4 the ingate of `sprue_plate` reaches 1.79 m/s, above the limit
+of 1.59 m/s from the energy.
+
+Exact flow in the duct (length `L`, from rest): `u = U tanh(U t / 2L)`, `U = sqrt(2 p_inlet / rho)`. Share
+of `U`, for 700 Pa and 6 widths of 12 mm:
+
+| Time | Exact | Before, n = 4 / 8 | Repaired, n = 2 / 4 / 8 |
+|---|---|---|---|
+| 0.4 s | 0.846 | 0.664 / 0.664 | 0.832 / 0.839 / 0.843 |
+| 2 s | 1.000 | 0.707 / 0.706 | 1.000 / 1.000 / 0.999 |
+
+The same duct with an INLET was right before: speed to 3e-7, pressure below 1e-3 velocity heads. `plate`,
+`jet`, `drain` and `column_collapse` at n = 4 give the same history to the last digit before and after
+the repair, so the other records stay valid.
 
 ## Numerical diffusion
 
@@ -108,29 +149,37 @@ metal. With limited slopes (the default) this holds only at extrema and jumps; s
 error of second order. Boundary layers of metal are far thinner than a cell. So **wall friction and
 the losses in bends are results of the grid, not of the viscosity**.
 
+**Wall friction.** The stress is `rho nu u_wall / (dx / 2)`. A fast flow has a flat profile here, and
+then the friction factor of a duct is `f = 16 n / Re`: 0.005, 0.011 and 0.021 at 1 m/s for n = 4, 8 and
+16. It grows with the grid and shows no sign of settling. The review confirmed this formula in full
+ducts. There is no wall function. TODO(source): the true value for such a duct. Slow flow that the
+grid resolves is right (order 2, see `slot`).
+
 ## Tuning numbers
 
 No number was fitted to a case. "Effect" is the time to 80 % full in `plate_two_ingates` (0.898 s) and
-`sprue_plate` (1.16 s) at n = 4.
+`sprue_plate` (1.28 s) at n = 4, with 200 samples per run.
 
 | Number | Default | What it does | Effect of a change |
 |---|---|---|---|
-| `cfl` | 0.4 | Courant number of the throughflow of a cell; above 0.5 step 8 splits | 0.2: 0.879 and 1.20 s, twice the steps, 6 times less moved volume |
+| `cfl` | 0.4 | Courant number of the throughflow of a cell; above 0.5 step 8 splits | 0.2: 0.879 and 1.33 s, twice the steps, 6 times less moved volume |
 | `wave_factor` | 0.25 | step limit from surface waves of one cell | with `cfl` 0.2 no change of the period |
-| `tolerance` | 1e-7 | rest of the pressure solution, cell volumes per step | 1e-5: 0.898 and 1.17 s, half the iterations; 1e-9: 0.892 and 1.15 s |
-| `void_steps` | 10 | steps in which an enclosed small void closes | 3 or 30: 0.885 to 0.892 and 1.09 to 1.14 s |
-| `capped_fill` | 0.95 | fraction up to which a cell can be capped | 0.8 or 0.99: 0.885 to 0.898 and 1.16 to 1.17 s |
-| `theta_min` | 1e-4 | smallest distance to the surface, in cells | 1e-2: 0.892 and 1.17 s |
-| `order` | 1 | limited slopes; 0 is plain upwind | 0: 0.879 and 1.11 s |
-| `static_head` | 0 | meaning of the inlet pressure, see above | 1: 1.36 s, as metal splashes out of the vent early |
+| `tolerance` | 1e-7 | rest of the pressure solution, cell volumes per step | 1e-5: 0.898 and 1.30 s, half the iterations; 1e-9: 0.892 and 1.21 s |
+| `void_steps` | 10 | steps in which an enclosed small void closes; breaks convergence in time | 3 or 30: 0.885 to 0.892 and 1.38 to 1.42 s |
+| `void_time_s` | 0 (off) | time in which such a void closes, replaces `void_steps` | see "Energy" |
+| `capped_fill` | 0.95 | fraction up to which a cell can be capped | 0.8 or 0.99: 0.885 to 0.898 and 1.27 to 1.34 s |
+| `theta_min` | 1e-4 | smallest distance to the surface, in cells | 1e-2: 0.892 and 1.24 s |
+| `order` | 1 | limited slopes; 0 is plain upwind | 0: 0.879 and 1.10 s |
+| `static_head` | 0 | meaning of the inlet pressure, see above | 1: 1.93 s, as still more metal shoots out of the vent |
 | `threads` | 1 | OpenMP threads | 2 threads change rounding and the preconditioner |
 
 Fixed in the code: `F = 0.5` as the limit of a solved cell; 3 rings and 3 layers; `TINY_FILL` 1e-12;
 `ALMOST_FULL` 1e-5 (such a cell needs no plane); `DROP_END` 1e-2 (see "What surprised me"); 97 % of
 the dropped entries added to the diagonal of the preconditioner; at most 8 passes of step 9.
 
-The scatter of the last column, about 2 % and 6 %, is as large for harmless changes as for important
-ones. It is the scatter of the splash, not a trend.
+The scatter of the last column, about 2 % and 10 %, is as large for harmless changes as for important
+ones. It is the scatter of the splash, not a trend. The interval at which the caller asks for the state
+counts too, because it changes the steps: see `sprue_plate` below.
 
 ## Results: cases with a known answer
 
@@ -166,9 +215,9 @@ The largest volume error over liquid in all records is 3.7e-12 (`jet`, n = 16).
 - **u_oscillation.** The loss per period is proportional to the amplitude (6.0, 2.9 and 1.4 % for
   1/4, 1/8 and 1/16 of the width at n = 16) and hardly depends on the step. This is the mark of a
   loss that grows with the square of the speed, as in a flow that separates at the two sharp
-  corners. From the energy balance the loss per period is `(4/3) zeta A / L`, which gives
-  `zeta` of about 1.2 velocity heads for the bend. It is not the damping of the surface. The size of
-  `zeta` has not been checked against anything.
+  corners. From the energy balance the loss per period is `(4/3) zeta A / L`. It is not the damping of
+  the surface. The **size is not settled**: `zeta` is 1.2, 1.35, 1.5 and 2.3 velocity heads at n = 4, 8,
+  16 and 32 (review).
 - **u_vessel.** The goal is missed for a reason outside the solver: the metal shoots up the right arm
   and 1.8, 3.7 and 4.4 % of it leaves through the OUTFLOW cells at the top. With this metal added
   the level is exact.
@@ -176,18 +225,34 @@ The largest volume error over liquid in all records is 3.7e-12 (`jet`, n = 16).
   at n = 4. Sheets thinner than half a cell get no pressure, and momentum is not conserved at the
   surface. This belongs to the method: **a stream needs at least 8 cells to press correctly**.
 - **drain.** The jet is 3 to 5 % too slow and does not get better from n = 4 to 8, and `C` is close to
-  1. The floor is only a quarter of the hole thick, and in the solution the metal stays
-  attached to the sides of the hole with a pressure below 0 there (down to -42 mm of metal at n = 8).
-  A liquid cell at a wall cannot let air in, so the free contraction does not form. An experiment
-  that gave cells at a wall beside air the pressure 0 when they were sucked moved `C` to 0.90 (n = 4)
-  and 0.93 (n = 8) without a clear gain; it was removed. Plain upwind makes it worse (0.92).
-- **Energy.** It should never grow. The remaining growth falls with the grid. Part of it can come from
-  the record, as the velocity belongs to half a step before the fill; this was not separated.
+  1. The whole deficit arises at the upper edge of the hole, 8 to 10 % of the depth (review): the scheme
+  loses energy at a sharp edge. The thickness of the floor hardly matters for the speed. A falling jet
+  without an edge is right within 4 % (n = 4) and 1.4 % (n = 8). `C` is a second matter: the metal
+  stays attached to the sides of the hole with a pressure below 0 there (down to -42 mm of metal at
+  n = 8), because a liquid cell at a wall cannot let air in. An experiment that gave cells at a wall
+  beside air the pressure 0 when they were sucked moved `C` to 0.90 (n = 4) and 0.93 (n = 8) without a
+  clear gain; it was removed. Plain upwind makes it worse (0.92).
+- **Energy.** It should never grow, but it does, and this is real: with the velocity brought to the time
+  of the fill the growth is nearly the same (review: 2.9, 1.0 and 0.4 % of the start energy).
+  `falling_block` grows too: 1.5, 1.4 and 0.2 % when every step is looked at (review); the records show less. On
+  top comes the rule for voids. Largest growth in `column_collapse` by the number of equal steps:
+
+  | Voids close in | n | 1000 steps | 4000 steps | 16 000 steps |
+  |---|---|---|---|---|
+  | 10 steps (default) | 4 | 3.0 % | 16 % | **341 %** |
+  | `void_time_s` = 35 ms, a fall time over a cell | 4 | 3.0 % | 2.8 % | 2.8 % |
+  | 10 steps (default) | 8 | 1.1 % | 3.7 % | **84 %** |
+  | `void_time_s` = 24 ms, a fall time over a cell | 8 | 1.1 % | 1.0 % | 1.0 % |
+
+  The fall time is `sqrt(2 dx / g)`; four times as long gives the same growth. So a time repairs the
+  dependence on the step, and the rest of 3 and 1 % has another cause. The default was kept
+  because every record would change. **Use `void_time_s` when the steps are made smaller.**
 - **Symmetry.** A mirrored grid gives the same column to 1e-6; a turned grid differs by 3 to 4 % of
   the metal at the end of `column_collapse`, because the directions are split. The symmetry records
   of `ring` and `plate` are near 1e-6 but say nothing, because the mold is full at the end. At 40 %
-  of the run turned grids differ by 1.2 % (`ring`), 1.9 % (`steps`) and 4.8 % (`plate`). A tolerance
-  of 1e-9 instead of 1e-7 alone changes the fill by 0.3 % (`plate`) and 0.9 % (`steps`).
+  of the run turned grids differ by 1.2 % (`ring`), 1.9 % (`steps`) and 4.8 % (`plate`). The order of
+  the directions causes this, and it is no larger than the effect of harmless changes: `cfl` 0.39
+  instead of 0.4 moves 1 to 3 % of the metal, and **9.4 %** in `ring` at n = 8 (review).
 
 ## Results: castings
 
@@ -197,34 +262,73 @@ All castings ran to the end without instability. "Steps" include those the harne
 |---|---|---|---|---|---|---|---|
 | plate | 4 | 5 184 | 2 084 | 3.1 | 2.9e-7 | 1.000 | 0.972 / 1.555 / 1.849 |
 | plate | 8 | 41 472 | 3 977 | 80 | 4.8e-7 | 1.000 | 0.972 / 1.555 / 1.847 |
+| plate | 16 | 331 776 | 8 133 | 1 938 | 7.2e-7 | 1.000 | 0.972 / 1.555 / 1.847 |
 | plate_two_ingates | 4 | 5 824 | 2 109 | 5.7 | 4.6e-7 | 1.000 | 0.546 / 0.881 / 1.060 |
 | plate_two_ingates | 8 | 46 592 | 4 741 | 144 | 6.5e-7 | 1.000 | 0.548 / 0.877 / 1.048 |
+| plate_two_ingates | 16 | 372 736 | 10 640 | 3 663 | 9.2e-7 | 1.000 | 0.549 / 0.876 / 1.041 |
 | steps | 4 | 4 096 | 1 833 | 3.5 | 4.7e-7 | 1.000 | 0.768 / 1.229 / 1.461 |
 | steps | 8 | 32 768 | 3 313 | 47 | 4.3e-7 | 1.000 | 0.768 / 1.229 / 1.462 |
 | ring | 4 | 2 080 | 1 054 | 1.1 | 5.1e-7 | 1.000 | 0.390 / 0.643 / 0.803 |
 | ring | 8 | 16 480 | 2 113 | 17 | 4.7e-7 | 1.000 | 0.386 / 0.643 / 0.794 |
 | ring | 16 | 132 032 | 4 171 | 426 | 7.7e-7 | 1.000 | 0.391 / 0.652 / 0.793 |
-| sprue_plate | 4 | 5 824 | 3 304 | 7.6 | 3.9e-7 | 0.970 | 0.646 / 1.157 / 1.824 |
-| sprue_plate | 8 | 46 592 | 6 502 | 201 | 6.6e-7 | 1.000 | 0.749 / 1.246 / 1.546 |
+| sprue_plate | 4 | 5 824 | 3 704 | 8.8 | 4.1e-7 | 0.902 | 0.735 / 1.436 / not in 2 s |
+| sprue_plate | 8 | 46 592 | 7 465 | 209 | 6.0e-7 | 1.000 | 0.745 / 1.209 / 1.595 |
 
-At n = 16 only `ring` ran. `plate` and `steps` were estimated at 20 to 30 minutes and were left
-out, as were the two other plates and `drain`.
+`steps`, `sprue_plate` and `drain` did not run at n = 16. The two plates at n = 16 ran with the code before
+the repair, which does not concern them.
 
 With a given inlet speed the filling time follows from the volume and tests nothing. Only
-`sprue_plate` tests it. At n = 8 it is 95 % full after 1.55 s; without losses the case would fill in
-0.86 s, with one velocity head lost in 1.21 s. In the first steady part the ingate runs at 0.92 m/s
-(n = 4), where a loss-free flow would have 1.59 m/s. So three velocity heads are used, one of them the
-jet itself and two in the sharp bends. A real sprue may lose more or less; nothing here was checked
-against a measurement.
+`sprue_plate` tests it.
+
+### The plate behind a sprue
+
+Before and after the repair of the inlet. "Lost" is the share of the metal poured so far that has left
+through the vent. The runs end after 2 s. The slip runs have no friction at any wall
+(`python -m vof.study slip_walls`, files `sprue_plate_n<n>_slip.json`).
+
+| Run | 50 % full, lost | 80 % full, lost | 95 % full, lost | Ingate, 20 to 90 % full | Ingate, 20 to 40 % full | Last arrival |
+|---|---|---|---|---|---|---|
+| before, n = 4 | 0.646 s, 3.5 % | 1.157 s, 7 % | 1.824 s, 24 % | 0.774 m/s | 0.93 m/s | 1.99 s |
+| **repaired, n = 4** | 0.735 s, 33 % | 1.436 s, 42 % | not reached (90 %, 49 % lost) | 0.974 m/s | 1.14 m/s | 1.93 s |
+| repaired, slip, n = 4 | 0.831 s, 42 % | 1.328 s, 38 % | not reached (92 %, 49 % lost) | 1.004 m/s | 1.16 m/s | 2.00 s |
+| before, n = 8 | 0.749 s, 3.4 % | 1.246 s, 2.2 % | 1.546 s, 2.0 % | 0.687 m/s | 0.77 m/s | 1.69 s |
+| **repaired, n = 8** | 0.745 s, 21 % | 1.209 s, 17 % | 1.595 s, 21 % | 0.813 m/s | 0.89 m/s | 1.86 s |
+| repaired, slip, n = 8 | 0.950 s, 43 % | 1.394 s, 34 % | not reached (94.8 %, 40 % lost) | 0.911 m/s | 1.01 m/s | 2.00 s |
+
+- **More flow, hardly faster filling.** The ingate gives 26 % (n = 4) and 18 % (n = 8) more, but the
+  faster metal shoots out of the vent. So the filling time measures the splash at the vent as much as
+  the sprue. The speed at the ingate is the better measure.
+- **Scatter.** At n = 4 the sampling interval, `cfl` 0.39 or 0.41 and `tolerance` 1e-8 move the time to
+  50 % full between 0.71 and 0.75 s, to 80 % between 1.25 and 1.51 s and to 95 % between 2.05 and 2.38 s
+  (`python -m vof.study scatter`). The difference between n = 4 and 8 at 80 % lies in this scatter. The
+  scatter at n = 8 was not measured.
+- **Reference.** Without losses, and with nothing lost at the vent, the case would fill in 0.86 s, with
+  one velocity head lost in 1.21 s. Neither describes these runs.
+
+**Where the head goes** (review, with the same correction in a copy; mean while the plate is 20 to 40 %
+full, in velocity heads of the sprue):
+
+| n | Speed in the sprue | Inlet | Friction in the sprue | The one bend | Not lost: jet and pressure |
+|---|---|---|---|---|---|
+| 4 | 1.15 m/s | 0.01 | 0.03 | 0.39 | 1.60 |
+| 8 | 0.91 m/s | 0.01 | 0.08 | 0.34 | 2.77 |
+
+An earlier version of this page said that three heads are used, one by the jet and two in the bends.
+That was wrong: one of them was the fault at the inlet, and the bend takes only 0.3 to 0.4. What makes
+n = 8 slower is most probably separation: the metal leaves the inner edge and runs as a narrow fast jet
+below an empty space. At n = 4 it stays attached, sucked to the wall (-67 mm of metal). So 4 cells are too
+few for a sprue. In a sprue and runner alone the speed is still falling at n = 16 (1.18, 1.01 and
+0.90 m/s at n = 4, 8 and 16, review). The empty space has pressure 0, as if the runner were perfectly
+vented. Nothing here was checked against a measurement.
 
 ### What an engineer reads, and how far to trust it
 
 | Answer | How it changes with the grid | Use |
 |---|---|---|
-| Order of filling | rank correlation of n = 4 and 8: 0.99 (`plate`, `steps`), 0.92 (`plate_two_ingates`), 0.91 (`sprue_plate`), 0.90 (`ring`; 8 to 16: 0.86) | good for the large picture, not where metal runs over the floor and splashes |
-| Time at which metal comes to stay, per 3 mm block | mean change 2 to 3 % of the filling time (`plate`, `steps`), 7 to 11 % (others); one block in twenty is off by 8 to 35 % | sections, not single places |
-| Speed at an ingate, flow given | near 0.25 and 0.31 m/s, far 0.75 and 0.69 m/s at n = 4 and 8 | the far ingate gives more on both grids; its share is good to about 10 %, that of the near one to about 25 % |
-| Speed at an ingate, pressure given | 0.77 and 0.69 m/s at n = 4 and 8 (mean from 20 to 90 % full) | about 15 %, plus the unknown error of the losses in bends |
+| Order of filling | rank correlation of n = 4 and 8: 0.99 (`plate`, `steps`), 0.92 (`plate_two_ingates`), 0.94 (`sprue_plate`), 0.90 (`ring`); of n = 8 and 16: 0.99 (`plate`), 0.91 (`plate_two_ingates`), 0.86 (`ring`) | good for the large picture, not where metal runs over the floor and splashes |
+| Time at which metal comes to stay, per 3 mm block | mean change 2 to 3 % of the filling time (`plate`, `steps`), 7 to 12 % (others); one block in twenty is off by 8 to 35 % | sections, not single places |
+| Speed at an ingate, flow given | near 0.25, 0.31 and 0.38 m/s, far 0.75, 0.69 and 0.61 m/s at n = 4, 8 and 16 | the far ingate gives more on all grids; the shares have **not** settled, each finer grid moves about 10 % of the far flow to the near ingate |
+| Speed at an ingate, pressure given | 0.97 and 0.81 m/s at n = 4 and 8 (mean from 20 to 90 % full) | not better than 20 %; the bend has not settled either |
 | Place where fronts meet | `plate_two_ingates`, center of the largest region: x = 62 and 51 mm, z = 79 and 85 mm | about 10 mm; see below |
 
 The search for meeting fronts in the harness expects fronts that close a whole section. Here the metal
@@ -240,9 +344,9 @@ Air is not calculated. Every empty region has gauge pressure 0, wherever it is a
 becomes. The method can therefore show **where** and **when** the metal cuts a region off from the
 vent. It cannot give the pressure in such a region, whether the air escapes through the sand, how much
 it holds the metal back, or the size of the bubble that remains. In the calculation an enclosed region
-simply fills up; every mold but `sprue_plate` at n = 4 (97 %) was full at the end. A real casting can keep a pocket there. The place where a region
-closes last is a warning, never a proof that the casting is sound. The opposite also holds: metal
-that sucks at a wall (`sprue_plate` has -58 mm of metal in the sprue at n = 4) does not draw in air,
+simply fills up; every mold was full at the end but `sprue_plate` at n = 4 (90 %), which loses its metal
+through the vent. A real casting can keep a pocket there. The place where a region closes last is a warning, never a proof that the casting is sound. The opposite also holds: metal
+that sucks at a wall (`sprue_plate` has -67 mm of metal in the sprue at n = 4) does not draw in air,
 although it would in a permeable mold.
 
 ## Cost, and a large casting
@@ -251,28 +355,32 @@ Machine: Intel Xeon at 2.3 GHz, shared with two other programs, one thread. A re
 and `steps` at n = 8 gave the same results and times within 3 %; across the day the same run differed
 by up to 40 % with the load of the machine.
 
-- **Time**: 0.7 to 1.2 microseconds per *filled* cell and step in the castings. Shares at n = 8
-  (`plate`): pressure 52 %, momentum 26 %, moving the liquid 15 %, the rest 5 %. Two threads: 1.2 to
-  1.7 times faster.
-- **Pressure iterations** per step: 21 at n = 4 and 33 at n = 8 (`plate`), so they grow with about the
-  2/3 power of the length in cells.
+- **Time**: 0.5 (`plate`, n = 4) to 1.4 (`ring`, n = 16) and 1.6 (`plate_two_ingates`, n = 16) microseconds
+  per *filled* cell and step. Shares at n = 8 (`plate`): pressure 52 %, momentum 26 %, moving the liquid
+  15 %, the rest 5 %. More threads help little: 1.2 to 1.7 times faster with 2 in the first runs, only 1.0
+  to 1.2 times with 2 or 4 in the review on a loaded machine.
+- **Pressure iterations** per step, `plate` half full: 22, 34 and 60 at n = 4, 8 and 16 (review). They grow
+  with the 0.6 to 0.9 power of the length in cells.
 - **Memory**: 94 bytes per cell of the whole box with its two ghost layers, and about 115 bytes per
   open cell. That is 170 to 260 bytes per grid cell in the castings.
 
 Extrapolation. This is arithmetic, not a measurement. Assumptions: cells of 1 mm; a pour of 5 s; the
-mold half full on average; steps of `0.375 dx / (1 m/s)` as in `plate` down to `0.205 dx / (1 m/s)` as
-in `sprue_plate`, so 13 000 to 24 000 steps; 0.45 microseconds per filled cell and step without the
-pressure and 0.52 with 32 iterations; iterations that keep growing with the 2/3 power of the length;
-open cells are 20 % of the box.
+mold half full on average; 13 000 to 24 000 steps, from steps of 0.375 to 0.205 times `dx / (1 m/s)`; 0.5
+to 0.8 microseconds per filled cell and step without the pressure and 0.009 to 0.019 for each iteration,
+as at n = 16; iterations that keep growing with the 0.6 to 0.9 power of the length; open cells are 20 % of
+the box.
 
-| Open cells | Iterations per step | One thread | Memory now |
+| Open cells | Microseconds per filled cell and step | One thread | Memory now |
 |---|---|---|---|
-| 5 million | about 90 | 18 to 33 hours | 2.9 GB |
-| 10 million | about 110 | 40 to 75 hours | 5.9 GB |
-| 20 million | about 130 | 4 to 7 days | 12 GB |
+| 5 million | 1.7 to 2.9 | 15 to 49 hours | 2.9 GB |
+| 10 million | 1.9 to 3.4 | 34 to 113 hours | 5.9 GB |
+| 20 million | 2.1 to 4.0 | 3 to 11 days | 12 GB |
 
-With a preconditioner whose iterations do not grow, the pressure would stay near 0.5 microseconds.
-The three rows would become roughly 9 to 17, 18 to 33 and 36 to 65 hours on one thread. Storage only
+The repaired `sprue_plate` and `plate_two_ingates` at n = 16 take shorter steps, 0.18 and 0.16 times
+`dx / (1 m/s)`. That means 28 000 to 32 000 steps and up to a third more time than the upper values.
+
+With a preconditioner whose iterations do not grow, the pressure would stay near 0.5 microseconds and
+the times would grow only with the number of cells and steps. Storage only
 near open cells would bring the memory to about 250 bytes per open cell, 1.3 to 5 GB. How well the
 method scales to many threads has not been measured.
 
@@ -290,7 +398,7 @@ limit `dx**2 / (8 nu)` becomes very small.
 
 ## In a production version
 
-`solver.cpp` has 908 lines, 804 of them code. Hard parts:
+`solver.cpp` has 918 lines, 810 of them neither empty nor pure comment. Hard parts:
 
 - **Pressure solver.** A multigrid preconditioner on an irregular region that changes in every step,
   with distances to the surface in its coefficients. The present one runs in sequence; each thread has
@@ -310,9 +418,15 @@ limit `dx**2 / (8 nu)` becomes very small.
 - Metal never lets go of a wall by suction, and cavities never keep air.
 - When the last cell of a region fills, the metal stops within one step. Pressure peaks at such moments
   depend on the time step and mean nothing.
-- Curved and oblique walls are stairs. Their extra loss was not measured.
-- Largest speeds are often those of single drops or short impacts: up to 1.7 to 2.9 m/s in the plates with a runner or a
-  sprue, where the energy limit of `sprue_plate` is 1.62 m/s. Use the speed at a gate.
+- Curved and oblique walls are stairs, and they brake: 0.31 and 0.18 velocity heads per width of way in a
+  duct at 26.6 degrees without friction, n = 4 and 8, where 0 is exact (review).
+- Friction in a duct is `f = 16 n / Re`, a product of the grid.
+- Voids close in a number of steps unless `void_time_s` is set.
+- A pool that is tilted against the grid never comes to rest: 1 to 2.5 cm/s at single cells (review).
+- Thin streams smear: a block that moves obliquely over 30 edges has 59, 20 and 13 % of its volume in the
+  wrong place at n = 4, 8 and 16 (review).
+- Largest speeds are often those of single drops or short impacts: up to 2.7 m/s in `plate_two_ingates`
+  and 3.4 m/s in `sprue_plate`, where the energy limit is 1.62 m/s. Use the speed at a gate.
 - No surface tension, no turbulence model, no air, no heat.
 
 ## What surprised me
@@ -332,12 +446,17 @@ limit `dx**2 / (8 nu)` becomes very small.
 - **Faster than the jet.** When a flat jet hits the plate, the first sheet leaves at up to 2.3 times
   the speed of the jet and slows down later. No instability was seen; the speed at the end is 1.01.
 
+- **The missing head.** The speed at the ingate was explained by losses in the bends, and it looked
+  plausible. A straight duct without any loss would have shown the fault in a second. Such a duct
+  now belongs to the checks.
+
 ## What must not be trusted
 
 - Single places and times in a splash, and the exact shape of a surface that breaks.
 - The place where fronts meet in layered filling, as the harness reports it.
 - Pressures on walls under thin sheets, pressure peaks, and pressures below 0.
-- The size of losses in bends, and so the time to fill through a sprue, without a comparison with a
-  measurement.
+- The size of losses in bends and at walls, and so the time to fill through a sprue, without a comparison
+  with a measurement.
+- Shares of several ingates as numbers; only which one gives more.
 - That a mold is filled without a pocket because the calculation says it is full.
 - The time and memory of the large castings: they are extrapolated over two orders of magnitude.

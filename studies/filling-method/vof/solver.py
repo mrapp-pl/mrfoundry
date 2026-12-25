@@ -17,6 +17,7 @@ DEFAULTS: dict[str, float] = {
     "void_steps": 10.0,
     "capped_fill": 0.95,
     "wave_factor": 0.25,
+    "void_time_s": 0.0,
     "order": 1.0,
     "static_head": 0.0,
     "threads": 1.0,

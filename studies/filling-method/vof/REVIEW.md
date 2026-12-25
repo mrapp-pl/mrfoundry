@@ -4,6 +4,9 @@ Independent check of `solver.cpp` (md5 d0908e89), `solver.py`, `study.py` and `N
 shared with other programs. All material values are fictitious. "Heads" are velocity heads `U**2 / 2g` of the mean speed in the
 12 mm square section; `D` = 12 mm; `n` = cells per `D`. Test scripts are not in the repository; each finding names its input.
 
+> **State after this review:** the author repaired the pressure inlet (item 1), reran `sprue_plate` and added a closing time
+> for voids as an option (item 4); see "Repaired and open" in `NOTES.md`. The text below describes the code *before* that.
+
 ## 1. In short
 
 1. **The pressure inlet takes one velocity head too many. Implementation, one missing rule.** In a straight frictionless

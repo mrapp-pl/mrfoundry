@@ -100,6 +100,7 @@ struct Plane {
 
 struct Params {
     double cfl, theta_min, tolerance, void_steps, capped_fill, wave_factor;
+    double void_time_s;  // > 0: time in which an enclosed void closes, instead of void_steps
     double order;        // 1: slopes of the momentum advection, 0: plain upwind
     double static_head;  // 1: the inlet pressure is static, 0: it is the pressure at rest
     double threads, max_iterations;
@@ -434,12 +435,15 @@ struct Solver {
                 double rate = 0, friction = 0;
                 for (int d = 0; d < 3; ++d) {
                     const Index sd = S[d];
-                    auto value = [&](Index f, double other) {
+                    // cell: the cell that is crossed on the way to the face f when d == a. Behind a
+                    // pressure inlet lies the metal of the basin, which moves on with the metal in
+                    // front; a wall there would make the inlet accelerate it from rest once more.
+                    auto value = [&](Index f, double other, Index cell) {
                         if (st[f] == KNOWN) return v[f];
-                        return st[f] == BLOCKED && d == a ? 0.0 : other;
+                        return st[f] == BLOCKED && d == a && type[cell] != PRESSURE_INLET ? 0.0 : other;
                     };
                     double hi, lo;
-                    const double up = value(c + sd, self), down = value(c - sd, self);
+                    const double up = value(c + sd, self, c), down = value(c - sd, self, c - sd);
                     if (d == a) {
                         hi = 0.5 * (self + up), lo = 0.5 * (self + down);
                     } else {
@@ -455,18 +459,19 @@ struct Solver {
                     if (hi > 0) {
                         rate += hi * 0.5 * (1.0 - hi * c0) * slope;
                     } else if (hi < 0) {
-                        const double b = second ? limited(value(c + 2 * sd, up) - up, up - self) : 0.0;
+                        const double b = second ? limited(value(c + 2 * sd, up, c + sd) - up, up - self) : 0.0;
                         rate += hi * (up - 0.5 * (1.0 + hi * c0) * b - self);
                     }
                     if (lo < 0) {
                         rate += lo * 0.5 * (1.0 + lo * c0) * slope;
                     } else if (lo > 0) {
-                        const double b = second ? limited(self - down, down - value(c - 2 * sd, down)) : 0.0;
+                        const double b = second ? limited(self - down, down - value(c - 2 * sd, down, c - 2 * sd)) : 0.0;
                         rate -= lo * (down + 0.5 * (1.0 - lo * c0) * b - self);
                     }
                     for (Index f : {c - sd, c + sd}) {
                         if (st[f] == KNOWN) friction += v[f] - self;
-                        else if (st[f] == BLOCKED && d == a) friction -= self;
+                        else if (st[f] == BLOCKED && d == a)
+                            friction -= type[f < c ? f : c] == PRESSURE_INLET ? 0.0 : self;
                         else if (st[f] == BLOCKED)  // the wall lies half a cell away
                             friction -= self * ((type[f] == WALL) + (type[f - S[a]] == WALL));
                     }
@@ -548,7 +553,9 @@ struct Solver {
                     for (int a = 0; a < 3 && enclosed; ++a)
                         for (Index f : {c - S[a], c + S[a]})
                             enclosed &= solid(type[f]) || F[f] > 0.5;
-                    if (enclosed) target = (F[c] - 1.0) / q.void_steps;
+                    if (enclosed)
+                        target = q.void_time_s > 0 ? (F[c] - 1.0) * std::min(1.0, dt / q.void_time_s)
+                                                   : (F[c] - 1.0) / q.void_steps;
                 }
             }
             solved[c] = 1;
@@ -738,8 +745,11 @@ struct Solver {
             for (Index c : old_cells)
                 if (kind[a][c] == DYNAMIC || kind[a][c] == DEAD) before_state(a, c);
             for (Index c : cells) {
-                if (kind[a][c] != DYNAMIC) continue;
                 const Index e = c - S[a];
+                // Along the opening of a pressure inlet: always as the metal beside it moves now.
+                if (kind[a][c] == DEAD && (type[c] == PRESSURE_INLET || type[e] == PRESSURE_INLET))
+                    state[a][c] = UNKNOWN, u[a][c] = 0;
+                if (kind[a][c] != DYNAMIC) continue;
                 bool keep = solved[c] || solved[e] || type[c] == PRESSURE_INLET || type[e] == PRESSURE_INLET;
                 if (!keep) {
                     const Index donor = u[a][c] > 0 ? e : c;
