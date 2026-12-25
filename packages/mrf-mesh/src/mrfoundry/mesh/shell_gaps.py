@@ -30,24 +30,55 @@ The nearest point is looked for on every face of the other shells, also on those
 the surface of the material: a slit about as deep as the contact tolerance can have one side that
 counts as touching and one that does not.
 
+**The area in closed gaps.** :func:`closed_gap_area_m2` adds up the cooling surface on both sides of
+the gaps that the grid closes. If the bodies touch there, as the neck of a riser in its hole does,
+no metal cools through that surface; if the gap is real, it does. The same test finds the points,
+with two differences:
+
+* The width is the smallest voxel edge. A gap at least that wide holds voxel centers everywhere, in
+  any direction, so the grid can close no part of it larger than about a voxel.
+* The gaps between two bodies count when the grid closes them somewhere: when a point in one of them
+  has no outside voxel in its 3 x 3 x 3 neighborhood, the gap measure of
+  :mod:`mrfoundry.mesh.fill_check`. They then count as a whole up to the width above, also where a
+  voxel center happens to fall into the slit. Without those places 1 to 4 % of the cooling area was
+  missing from the sum for a neck of 10 to 35 mm radius in its hole, at 1.25 and 0.6 mm voxels.
+
+A face at a gap that two overlapping bodies share is missed: for each copy the other one is the
+nearest surface, and it does not face it. The other side of the gap counts.
+
+A slot in one body does not count, however narrow: only other shells are searched. Both of its sides
+are surface that the metal cools through, and the shells give no reason to take them for a
+contact. The gap measure of the fill check reports such a slot. A void has a shell of its own, but
+between a void and the outside, or two voids, there is metal and no gap.
+
 Where the triangles of the mesh are not consistently oriented the outside is not known, and the
 contact faces are still there. Then opposite surfaces within the width count on either side, and
-touching ones too.
+touching ones too. There is no area in closed gaps then: the cooling area itself has a warning
+(:func:`mrfoundry.mesh.surface_attribution.unknown_bodies_warning`).
 """
 
 from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.material_surface import CONTACT_FRACTION, MaterialSurface
+from mrfoundry.geometry.material_surface import (
+    CONTACT_FRACTION,
+    MaterialSurface,
+    material_surface,
+)
+from mrfoundry.geometry.shells import find_shells
 from mrfoundry.mesh.fill_check import (
     OPPOSITE_FACE_ANGLE_RAD,
     SAMPLES_PER_VOXEL_FACE,
+    _Boundary,
+    _neighborhood_flags,
     _surface_samples,
 )
 from mrfoundry.mesh.surface_distance import _MAX_THREADS
@@ -56,8 +87,9 @@ from mrfoundry.native import TriangleBvh
 if TYPE_CHECKING:
     from mrfoundry.geometry.shells import ShellStructure
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
+    from mrfoundry.mesh.voxel_grid import VoxelGrid
 
-__all__ = ["shells_face_across_gap"]
+__all__ = ["closed_gap_area_m2", "shells_face_across_gap"]
 
 
 def shells_face_across_gap(
@@ -81,8 +113,74 @@ def shells_face_across_gap(
         sample_step_m: Voxel edge that sets the density of the points on the surface.
         threads: Number of threads of the distance queries. It does not change the result.
     """
+    facing = _points_facing_shells(
+        surface_mesh, structure, surface, width_m, sample_step_m, threads=threads
+    )
+    return any(True for _ in facing)
+
+
+def closed_gap_area_m2(grid: VoxelGrid, surface_mesh: SurfaceMesh, *, threads: int = 1) -> float:
+    """Cooling surface in the gaps between bodies that the grid closes, both sides together
+    (module docstring).
+
+    Args:
+        grid: The voxel grid of the casting.
+        surface_mesh: The surface mesh it was filled from.
+        threads: Number of threads of the distance queries. It does not change the result.
+    """
+    structure = find_shells(surface_mesh)
+    if len(structure.shells) < 2 or structure.face_weights is None:
+        return 0.0
+    edge_m = min(grid.spacing_m)
+    shell_of_face = structure.face_shell
+    pairs, areas, closed = [], [], []
+    for found in _points_facing_shells(
+        surface_mesh,
+        structure,
+        material_surface(surface_mesh, structure),
+        edge_m,
+        edge_m,
+        threads=threads,
+    ):
+        own, other = shell_of_face[found.face], shell_of_face[found.opposite]
+        pairs.append(np.minimum(own, other) * len(structure.shells) + np.maximum(own, other))
+        areas.append(found.area_m2)
+        # All of these points lie on the surface of the material.
+        boundary = _Boundary(found.points, found.face, None)
+        closed.append(_neighborhood_flags(grid, found.points, boundary).without_outside)
+    if not pairs:
+        return 0.0
+    pair = np.concatenate(pairs)
+    joined = np.isin(pair, pair[np.concatenate(closed)])
+    return math.fsum(np.concatenate(areas)[joined])
+
+
+@dataclass(frozen=True)
+class _FacingPoints:
+    """Points of one shell that face another one across a gap (:func:`_points_facing_shells`)."""
+
+    points: NDArray[np.float64]
+    face: NDArray[np.int64]
+    """Triangle of the surface mesh each point lies on."""
+    opposite: NDArray[np.int64]
+    """Triangle of the other shell nearest to it."""
+    area_m2: NDArray[np.float64]
+    """Area each point stands for."""
+
+
+def _points_facing_shells(
+    surface_mesh: SurfaceMesh,
+    structure: ShellStructure,
+    surface: MaterialSurface,
+    width_m: float,
+    sample_step_m: float,
+    *,
+    threads: int,
+) -> Iterator[_FacingPoints]:
+    """The points of the test (module docstring), for each shell that has some. The arguments are
+    those of :func:`shells_face_across_gap`."""
     if len(structure.shells) < 2:
-        return False
+        return
     faces_m = surface_mesh.triangles_m
     normals = np.cross(faces_m[:, 1] - faces_m[:, 0], faces_m[:, 2] - faces_m[:, 0])
     lengths = np.linalg.norm(normals, axis=1)
@@ -111,9 +209,10 @@ def shells_face_across_gap(
             continue
         box_low, box_high = face_low[others].min(axis=0), face_high[others].max(axis=0)
         mine = mine[_meet(kept_low[mine], kept_high[mine], box_low, box_high, width_m)]
-        points, row = _sample(surface.triangles_m[mine], sample_step_m)
+        points, row, area_m2 = _sample(surface.triangles_m[mine], sample_step_m)
         inside = _meet(points, points, box_low, box_high, width_m)
         points, face = points[inside], surface.face_index[mine[row[inside]]]
+        area_m2 = area_m2[inside]
         if len(points) == 0:
             continue
         corners = faces_m[others].reshape(-1, 3)
@@ -121,6 +220,7 @@ def shells_face_across_gap(
         distance_m, nearest = bvh.nearest(points, threads=min(threads, _MAX_THREADS))
         close = distance_m <= width_m
         points, face, distance_m = points[close], face[close], distance_m[close]
+        area_m2 = area_m2[close]
         opposite = others[nearest[close]]
         height_m = np.einsum("ij,ij->i", points - faces_m[opposite, 0], normals[opposite])
         cosine = np.einsum("ij,ij->i", normals[face], normals[opposite])
@@ -134,8 +234,7 @@ def shells_face_across_gap(
                 (distance_m <= contact_m) | (np.abs(height_m) >= limit * distance_m)
             )
         if hit.any():
-            return True
-    return False
+            yield _FacingPoints(points[hit], face[hit], opposite[hit], area_m2[hit])
 
 
 def _rows_by_shell(structure: ShellStructure, surface: MaterialSurface) -> list[NDArray[np.int64]]:
@@ -165,15 +264,22 @@ def _meet(
 
 def _sample(
     triangles_m: NDArray[np.float64], step_m: float
-) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-    """Points on the triangles, the centroid of each among them, and the triangle of each."""
+) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.float64]]:
+    """Points on the triangles, the triangle of each, and the area it stands for.
+
+    The centroid of each triangle is among them and stands for no area: the other points are
+    spread evenly over the surface and share it.
+    """
     cross = np.cross(triangles_m[:, 1] - triangles_m[:, 0], triangles_m[:, 2] - triangles_m[:, 0])
     area_m2 = 0.5 * float(np.linalg.norm(cross, axis=1).sum())
     centers = triangles_m.mean(axis=1)
     rows = np.arange(len(triangles_m), dtype=np.int64)
     if not area_m2 > 0.0:
-        return centers, rows
-    spread, index = _surface_samples(
-        triangles_m, math.ceil(SAMPLES_PER_VOXEL_FACE * area_m2 / step_m**2)
+        return centers, rows, np.zeros(len(rows))
+    count = math.ceil(SAMPLES_PER_VOXEL_FACE * area_m2 / step_m**2)
+    spread, index = _surface_samples(triangles_m, count)
+    return (
+        np.concatenate([centers, spread]),
+        np.concatenate([rows, index]),
+        np.concatenate([np.zeros(len(rows)), np.full(count, area_m2 / count)]),
     )
-    return np.concatenate([centers, spread]), np.concatenate([rows, index])

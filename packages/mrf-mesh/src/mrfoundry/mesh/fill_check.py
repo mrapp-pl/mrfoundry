@@ -985,8 +985,9 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                     f"{prefix}: {gap_text} of its surface has no "
                     f"voxel outside the solid within one voxel (at most "
                     f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so gaps narrower than a "
-                    "voxel are closed on the grid, which joins the metal on both sides; give a "
-                    "finer voxel spacing, or merge separate bodies that should touch in CAD"
+                    "voxel are closed on the grid, which joins the metal on both sides; if the "
+                    "gap is real, give a finer voxel spacing; if separate bodies touch there, "
+                    "merge them in CAD, because a finer spacing does not help"
                 ),
             )
         )

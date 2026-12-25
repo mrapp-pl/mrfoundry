@@ -518,12 +518,12 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
   solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
-  metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
-  helps; giving the thinnest wall does not. The text says that the distance field next to the gap
+  metal on both sides, and an estimated thinnest wall reads "not determined". For a real gap
+  a finer voxel spacing helps; giving the thinnest wall does not. The text says that the distance field next to the gap
   can be too large. That holds for a gap between two separate bodies, where the distance is measured
   on the grid. Next to a slot in one body it is measured to the faces of the slot and is right.
   Separate bodies that touch on a curved face give this warning too, because their surface meshes
-  leave narrow slits between them: merge them in CAD.
+  leave narrow slits between them: merge them in CAD. A finer spacing does not help there.
 - "Separate bodies of the model lie less than one voxel diagonal (D mm) apart, or touch or overlap
   and meet in a sharp notch ..." The distances of the whole casting, also far from the gap, are then
   measured to voxel centers outside it and not to its surface. They can be too large by up to about
@@ -549,6 +549,15 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The solidification modulus may be too large: up to N % of its cooling surface has no voxel of the
   casting nearby ..." Walls thinner than a voxel are missing from the cooling area. The modulus can
   be up to N % lower than the value shown. Give a finer spacing.
+- "N % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid
+  joins. ..." The program cannot tell a real narrow gap from two bodies that touch along a curved
+  face, such as a round neck in its hole, so it gives two moduli. If the gap is real, the modulus
+  shown is right. If the bodies touch there, the other one is close to the right modulus, and the one
+  shown is too small: 18 % for a neck of 35 mm radius in a 50 mm plate. Do not size a riser by
+  it. Join the bodies into one in the CAD program, or draw the neck so that it reaches into the
+  casting, without a hole for it, and run the analysis again. A finer spacing does not correct this.
+  The modulus of a feeding zone next to such a gap is too small in the same way, without a warning of
+  its own.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See
