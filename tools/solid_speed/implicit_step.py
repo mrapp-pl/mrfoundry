@@ -1,4 +1,91 @@
-"""Prototype d1: implicit steps with the exact enthalpy curve (docstring to be completed)."""
+"""Prototype d1: implicit steps on the enthalpy, with the latent heat taken exactly.
+
+The balance of a cell is that of ``mrfoundry.solid.conduction``. Its enthalpies and temperatures at
+the end of a step are now the unknowns, for all cells at once.
+
+One step
+--------
+
+With the heat rate ``q_P(T) = sum of K * (T_N - T_P) + sum of K_b * (T_b - T_P)`` of a cell, both
+schemes that count here have the form::
+
+    H_new = H_old + a * (H_old - H_before) + c / V * q(T(H_new))
+
+* **Backward Euler:** ``a = 0`` and ``c = dt``. First order in time.
+* **Two-step formula (BDF2):** put a parabola through the enthalpies at the ends of the last two
+  steps and at the end of this one, and let its slope there be the heat rate. With ``w`` the length
+  of the step over that of the step before::
+
+      a = w**2 / (1 + 2 * w)        c = dt * (1 + w) / (1 + 2 * w)
+
+  Second order in time for one solve per step. ``a = 1/3`` and ``c = 2/3 dt`` for equal steps.
+
+``K`` is held during the solve. It belongs to the temperatures extrapolated to the end of the step,
+which keeps the second order. No conductivity is searched for, so for a given ``K`` the system is
+monotone: it has one solution, also on a plateau of the curve (below).
+
+The heat in the domain
+----------------------
+
+After the solve ``H_new`` is taken from the right-hand side above, with the temperatures of the
+solve. The flow through an inner face then leaves one cell and enters the other with the same bits,
+whatever error the solve has left. The share ``a * (H_old - H_before)`` is itself the heat of the
+step before. So the stored heat changes by ``a * Q_before + c * (outer heat rates)`` and by nothing
+else. A loose tolerance costs accuracy but never heat.
+
+What bounds the temperatures
+----------------------------
+
+**Backward Euler, any step.** Let ``M`` be the highest of all old and outer temperatures and
+suppose that the hottest new cell has ``T_P > M``. No neighbor is hotter, so ``q_P <= 0`` and
+``H_new <= H_old``. The curve does not fall, so ``T_P <= T(H_old) <= M``, a contradiction. The
+lowest temperature is bounded in the same way.
+
+**BDF2: no such bound.** The step is a step of backward Euler that starts from
+``H_old + a * (H_old - H_before)``, and this start can lie outside the range when a cell has just
+changed much. With steps that begin short and grow with the time it did not happen in any case.
+:class:`ImplicitStep` looks at the range after every step and takes the step again with backward
+Euler when it was left.
+
+**The tolerance** adds to both: ``H_new`` differs from the solution by what the solve left.
+
+The solve
+---------
+
+* **A sweep** visits first the cells with an even sum of their indices, then the others (red and
+  black). For each, with its neighbors held, it solves ``H(T) + g * T = r`` with
+  ``g = c / V * sum of K``. On a segment of the curve, ``T = t + width * s`` and
+  ``H = h + A * s + B * s**2``, so this is a quadratic in ``s`` as in ``mrfoundry.solid.enthalpy``,
+  with ``A + g * width`` in the place of ``A``. A plateau is a segment with ``width = 0``. There is
+  no smeared latent heat and no iteration in a cell.
+* **A coarse correction** where the sweeps are slow: the residual and the slopes ``dH/dT`` at the
+  present temperatures are summed over blocks of 2, 4 and 8 cells, and the linear problem there
+  gives a correction for each block. A cell on a plateau has an infinite slope and is not moved. No
+  cell is moved past the end of its segment, and a correction that did not pay is followed by a
+  plain sweep. Many steps on coarse grids need none, so the blocks are made only when needed.
+* **The end:** the largest change in the black half sweep, times ``g`` over the sensible heat
+  capacity, is below ``tolerance_k``. That is the size of the residual it leaves in the red cells.
+
+The method of the sweeps and corrections is known as nonlinear Gauss-Seidel with a multigrid
+correction (TODO(source): both, and BDF2 with a variable step).
+
+**One-dimensional steps** (``scheme="lines"``): three steps of backward Euler in turn, each with the
+conduction along one axis only, in the order x y z and z y x by turns. Every one keeps the balance
+and the bounds above. Their sum is not the solution of the whole step: this is the splitting error.
+
+Length of the steps
+-------------------
+
+``share`` times the time since pouring, but at least ``first_step_s``, and at most ``ending`` times
+the time that the heat above the solid state would last at the present rate. The last rule makes the
+steps short again when the last liquid vanishes. The number of steps does not depend on the grid.
+
+Same bits
+---------
+
+A red cell reads black ones only, and the reverse. The largest value and the sums by planes do not
+depend on the order either, so the result does not depend on the number of threads.
+"""
 
 from __future__ import annotations
 
@@ -44,7 +131,9 @@ from mrfoundry.solid import (
     solver,
 )
 from mrfoundry.solid.conduction import step_limit
+from mrfoundry.solid.run_setup import set_up_run
 
+COMPILE = "g++ -O3 -std=c++20 -ffp-contract=off -pthread -shared -fPIC -Wall -Wextra".split()
 PHASES = ("setup", "sweep", "residual", "coarse", "prolong", "finish", "lines")
 
 
@@ -122,8 +211,7 @@ def library() -> ctypes.CDLL:
     if not target.exists():
         part = target.with_suffix(f".{os.getpid()}")
         subprocess.run(
-            ["g++", "-O3", "-std=c++20", "-ffp-contract=off", "-pthread", "-shared", "-fPIC"]
-            + ["-Wall", "-Wextra", str(source), "-o", str(part)],
+            [*COMPILE, str(source), "-o", str(part)],
             check=True,
         )
         part.replace(target)
@@ -437,9 +525,7 @@ def run_implicit(
 
 def explicit_ns_per_cell(run: Outcome, case: Case, threads: int, repeats: int = 10) -> float:
     """Mean time of one step of the present solver over its cells, from the end of ``run``."""
-    problem = solver.set_up_run(
-        make_domain(case), make_materials(case), FILL, make_outer(case), None
-    )
+    problem = set_up_run(make_domain(case), make_materials(case), FILL, make_outer(case), None)
     step = NativeUpdateStep(problem.problem, threads=threads)
     temperature_k = np.nan_to_num(run.end_temperature_k)
     enthalpy = problem.problem.per_cell(
@@ -457,7 +543,7 @@ def explicit_ns_per_cell(run: Outcome, case: Case, threads: int, repeats: int = 
             start = clock()  # the first step touches new memory
         step.advance(old, new, 0.5 * limit_s)
         old, new = new, old
-    return 1e9 * (clock() - start) / repeats / old.temperature_k.size
+    return float(1e9 * (clock() - start) / repeats / old.temperature_k.size)
 
 
 def main() -> int:
