@@ -12,6 +12,7 @@ import json
 import math
 import re
 import shutil
+import time
 import tracemalloc
 from collections.abc import Iterable
 from dataclasses import replace
@@ -77,6 +78,7 @@ from mrfoundry.workflow import (
     MissingInputsError,
     MoldAssemblyBody,
     RunLimits,
+    RunProgress,
     RunRefusedError,
     SolidificationInputs,
     SolidificationRun,
@@ -1526,6 +1528,151 @@ def test_a_symmetry_plane_in_the_mold_gives_a_warning() -> None:
     adiabatic = OuterConditions({Side.X_MIN: Adiabatic()})
     run = run_solidification(CUBE.mesh, inputs(outer=adiabatic))
     assert SYMMETRY_PLANE_QUANTITY not in quantities(run)
+
+
+# --- progress and stopping -----------------------------------------------------------------
+
+
+def test_the_progress_goes_from_the_first_step_to_the_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(module, "PROGRESS_INTERVAL_S", 0.0)
+    given = inputs(settings=RunSettings(end_time_s=1000.0, stop_when_solid=True))
+    seen: list[RunProgress] = []
+    run = run_solidification(CUBE.mesh, given, report_progress=seen.append)
+    steps = run.result.time_step.step_count
+    assert [progress.step_count for progress in seen] == list(range(1, steps + 1))
+    assert {progress.max_step_count for progress in seen} == {run.estimate.time_steps}
+    assert {progress.end_time_s for progress in seen} == {1000.0}
+    assert seen[0].time_s == run.result.time_step.time_step_s
+    assert seen[-1].time_s == run.result.end_time_s
+    assert (seen[0].solid_share, seen[-1].solid_share) == (0.0, 1.0)
+    # The share agrees with the solidification times at every step.
+    metal_s = run.result.solidification_time_s
+    metal_s = metal_s[~np.isnan(metal_s)]
+    for progress in seen:
+        assert progress.solid_share == np.count_nonzero(metal_s <= progress.time_s) / metal_s.size
+        assert progress.max_remaining_s > 0.0
+
+
+def test_the_progress_is_not_reported_after_every_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A clock on which every step takes 1/16 s. 1/4 s between two reports are four steps.
+    clock_s = [0.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: clock_s[0])
+    monkeypatch.setattr(module, "PROGRESS_INTERVAL_S", 0.25)
+
+    def step() -> None:
+        clock_s[0] += 0.0625
+
+    prepared = prepare_solidification(
+        CUBE.mesh, inputs(settings=RunSettings(end_time_s=1.0, time_step_s=0.1))
+    )
+    seen: list[RunProgress] = []
+    prepared.run(check_cancelled=step, report_progress=seen.append)
+    # The run checks once more before its first step, and before the clock of the progress starts.
+    assert [progress.step_count for progress in seen] == [1, 5, 9, 10]
+    # 9, 5, 1 and 0 steps to go.
+    assert [p.max_remaining_s for p in seen] == [0.5625, 0.3125, 0.0625, 0.0]
+
+    # The time of a slow report does not count towards the next one.
+    def slow(progress: RunProgress) -> None:
+        seen.append(progress)
+        clock_s[0] += 1.0
+
+    seen.clear()
+    prepared.run(check_cancelled=step, report_progress=slow)
+    assert [progress.step_count for progress in seen] == [1, 5, 9, 10]
+
+
+def test_watching_a_run_does_not_change_its_result() -> None:
+    watched = run_solidification(CUBE.mesh, inputs(), report_progress=lambda _: None, now=NOW)
+    plain = run_solidification(CUBE.mesh, inputs(), now=NOW)
+    np.testing.assert_array_equal(
+        watched.result.solidification_time_s, plain.result.solidification_time_s
+    )
+    assert watched.result.provenance == plain.result.provenance
+    assert watched.warnings == plain.warnings
+
+
+def test_a_stopped_run_returns_what_it_has() -> None:
+    seen: list[RunProgress] = []
+    run = run_solidification(
+        CUBE.mesh,
+        inputs(settings=RunSettings(end_time_s=1000.0, stop_when_solid=True)),
+        report_progress=seen.append,
+        stop_requested=lambda: True,
+    )
+    assert run.result.stopped_by_caller
+    assert run.result.time_step.step_count == 1
+    assert seen[-1].step_count == 1
+    assert [region.last_solidification_time_s for region in run.regions] == [None]
+    assert "stopped_at_s" in quantities(run)
+    assert run.provenance["simulation"]["stopped_by_caller"] is True
+
+
+def test_an_error_of_the_progress_report_reaches_the_caller() -> None:
+    def fail(_: RunProgress) -> None:
+        raise Cancelled
+
+    with pytest.raises(Cancelled):
+        run_solidification(CUBE.mesh, inputs(), report_progress=fail)
+
+
+def test_the_callbacks_of_a_step_come_in_the_stated_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    given = inputs(settings=RunSettings(end_time_s=1.0, time_step_s=0.1))
+    prepared = prepare_solidification(CUBE.mesh, given)
+
+    def calls(interval_s: float) -> list[str]:
+        monkeypatch.setattr(module, "PROGRESS_INTERVAL_S", interval_s)
+        log: list[str] = []
+
+        def stop() -> bool:
+            log.append("stop?")
+            return log.count("stop?") == 3
+
+        prepared.run(
+            check_cancelled=lambda: log.append("check"),
+            report_progress=lambda progress: log.append(f"step {progress.step_count}"),
+            stop_requested=stop,
+        )
+        return log
+
+    # The first check comes before the run.
+    steps = ["check", "step 1", "stop?", "check", "step 2", "stop?", "check", "step 3", "stop?"]
+    assert calls(0.0) == ["check", *steps]
+    seldom = ["check", "step 1", "stop?", "check", "stop?", "check", "stop?", "step 3"]
+    assert calls(3600.0) == ["check", *seldom]
+
+
+@pytest.mark.parametrize("name", ["report_progress", "stop_requested"])
+def test_a_wrong_callback_is_an_error_before_the_preparation(name: str) -> None:
+    stages: list[str] = []
+    wrong: dict[str, Any] = {name: 3}
+    with pytest.raises(TypeError, match=f"{name} must be a function"):
+        run_solidification(CUBE.mesh, inputs(), report_stage=stages.append, **wrong)
+    assert stages == []
+    prepared = prepare_solidification(CUBE.mesh, inputs())
+    with pytest.raises(TypeError, match=f"{name} must be a function"):
+        prepared.run(report_stage=stages.append, **wrong)
+    assert stages == []
+
+
+def test_the_last_report_of_a_run_has_the_solid_share_of_its_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "PROGRESS_INTERVAL_S", 3600.0)
+    seen: list[RunProgress] = []
+    whole = run_solidification(
+        CUBE.mesh, inputs(settings=RunSettings(end_time_s=1000.0, stop_when_solid=True))
+    )
+    times_s = whole.result.solidification_time_s[~np.isnan(whole.result.solidification_time_s)]
+    # The first cells freeze in the last step, so the state before it has another share.
+    short = RunSettings(end_time_s=1.001 * float(times_s.min()))
+    run = run_solidification(CUBE.mesh, inputs(settings=short), report_progress=seen.append)
+    solid = np.count_nonzero(~np.isnan(run.result.solidification_time_s))
+    assert 0 < solid < times_s.size
+    time_step = run.result.time_step
+    before_s = (time_step.step_count - 1) * time_step.time_step_s
+    assert np.nanmax(run.result.solidification_time_s) > before_s
+    assert [progress.solid_share for progress in seen] == [0.0, solid / times_s.size]
 
 
 def test_the_native_step_is_the_default_and_gives_the_same_result() -> None:
