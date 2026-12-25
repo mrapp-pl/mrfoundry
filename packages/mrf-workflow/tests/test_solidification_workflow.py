@@ -1429,7 +1429,18 @@ def test_a_run_without_an_occasion_for_it_does_not_warn() -> None:
         sand_thickness_m=0.1,
         spacing_m=0.005,
     )
-    assert found == {f"contact_{SAND}.heat_transfer_coefficient_w_per_m2_k"}
+    # The alloy freezes at one temperature, so no grid resolves its freezing zone.
+    assert found == {
+        f"contact_{SAND}.heat_transfer_coefficient_w_per_m2_k",
+        "freezing_zone_voxels",
+    }
+
+
+def test_a_thin_freezing_zone_reaches_the_result() -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    assert "freezing_zone_voxels" in _warned(settings=settings)
+    gentle = {**by_id(tabulated(), mold(), contact(20.0))}
+    assert "freezing_zone_voxels" not in _warned(settings=settings, materials=gentle)
 
 
 def test_a_table_that_does_not_cover_the_run_is_an_error() -> None:
@@ -2044,7 +2055,7 @@ def test_the_native_step_is_the_default_and_gives_the_same_result() -> None:
             run.result.outputs[0].temperature_k, default.result.outputs[0].temperature_k
         )
     assert threads.estimate.memory_bytes == default.estimate.memory_bytes
-    # 74 bytes per cell in place of 121.
+    # 75 bytes per cell in place of 122.
     saved = reference.estimate.memory_bytes - default.estimate.memory_bytes
     assert saved == 47 * default.estimate.cells
     assert prepare_solidification(CUBE.mesh, given).estimate.memory_bytes == (

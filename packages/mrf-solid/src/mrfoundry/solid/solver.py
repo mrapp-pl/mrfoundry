@@ -39,6 +39,9 @@ After a run that ends with all metal solid, :mod:`mrfoundry.solid.grid_check` co
 layer of the mold with the voxel size, and next to a chill also the layer of metal that the heat
 crosses. It warns when the grid was too coarse for the solidification times.
 
+The time between liquidus and solidus of a cell needs more: a freezing zone several voxels wide.
+:mod:`mrfoundry.solid.local_time_check` takes its width during the run and warns where it is thin.
+
 Size of the mold box
 --------------------
 
@@ -99,6 +102,7 @@ from mrfoundry.solid.grid_check import (
     MIN_HEATED_METAL_LAYER_VOXELS,
     heated_layer_warnings,
 )
+from mrfoundry.solid.local_time_check import MIN_FREEZING_ZONE_VOXELS, LocalTimeCheck
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
 from mrfoundry.solid.probes import Probe, locate_probe, placement_warnings
 from mrfoundry.solid.result import (
@@ -292,6 +296,9 @@ def simulate_solidification(
         last_solid_s = float(np.nanmax(run.solidus.time_s))
         pour_k = initial.pour_temperature_k
         warnings += heated_layer_warnings(grid, setup.problem, pour_k, last_solid_s)
+    warnings += run.local_times.warnings(
+        np.isfinite(run.solidus.time_s) & np.isfinite(run.liquidus.time_s)
+    )
     warnings += _unfinished_warnings(run)
     for report in reports.values():
         warnings += report.warnings
@@ -339,6 +346,7 @@ def simulate_solidification(
                 "max_conductivity_over_least": MAX_CONDUCTIVITY_OVER_LEAST,
                 "side_heat_tolerance": SIDE_HEAT_TOLERANCE,
                 "min_heated_metal_layer_voxels": MIN_HEATED_METAL_LAYER_VOXELS,
+                "min_freezing_zone_voxels": MIN_FREEZING_ZONE_VOXELS,
             },
             "time_step": {
                 "time_step_s": record.time_step_s,
@@ -516,6 +524,7 @@ class _Run:
             liquid -= FREEZING_BEGUN_SHARE * (liquid - solid)
         self.liquidus = _Crossing(liquid, self.metal_cells.size)
         self.solidus = _Crossing(solid, self.metal_cells.size)
+        self.local_times = LocalTimeCheck(self._problem, table, self.metal_cells)
         self.time_s = 0.0
         self.stopped = False
         self.step_count = 0
@@ -618,6 +627,7 @@ class _Run:
         after = new.enthalpy_j_per_m3.reshape(-1)[self.metal_cells]
         self.liquidus.record(span.start_s, span.length_s, before, self.metal_cells, after)
         self.solidus.record(span.start_s, span.length_s, before, self.metal_cells, after)
+        self.local_times.record(old, new, after)
 
         while self._pending and self._pending[0] <= span.end_s:
             at_s = self._pending.pop(0)
