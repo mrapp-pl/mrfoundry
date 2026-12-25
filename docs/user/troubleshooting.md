@@ -269,8 +269,9 @@ column):
 - "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
   swept bar whose last arm passes through the first. The volume and the mass are withheld, because
   the place where the parts cross counts twice. The analysis counts the metal there once and leaves
-  the faces inside it out of the cooling surface, so the modulus and the hot spots are right there.
-  A part can also be turned inside out, for example a sweep that twists over; its volume is then
+  the faces inside it out of the cooling surface, as for the same part drawn as one solid. The volume
+  behind the modulus is then counted in voxels, so on a coarse grid the modulus can be some percent
+  off; the analysis warns when the voxels are too coarse for it. A part can also be turned inside out, for example a sweep that twists over; its volume is then
   subtracted, and the analysis leaves that part out, so the modulus is wrong. A finer voxel spacing
   does not bring it back. Join
   the parts into one solid in CAD (a Boolean union, not only a common file), or repair the twisted

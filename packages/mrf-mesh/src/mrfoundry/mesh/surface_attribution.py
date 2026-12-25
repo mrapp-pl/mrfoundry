@@ -76,8 +76,11 @@ has faces inside its own metal, which are internal surface too (issue #2519). It
 or as thin as the error of the tessellation, and at an edge it shares with another shell by
 :func:`~mrfoundry.geometry.shells.self_crossing_shells`. All points of such a shell are tested. A
 part that is turned inside out holds no metal in the grid, and its faces are not internal surface.
+In a void that runs through itself, the faces of one part inside the other have no metal on either
+side, so they are internal surface as well.
 
-A single shell that does not run through itself has no internal surface. Of the others, only the
+A single shell that does not run through itself is taken to have no internal surface, also where
+one end of it only touches its side. Of the others, only the
 sample points near another shell are tested. Example: a 100 mm
 cube with a riser of the same footprint, 50 mm high, as a second body: ``A`` is 800 cm2, as for
 the fused 100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
@@ -113,6 +116,7 @@ named and marked as such.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -919,7 +923,9 @@ def _coplanar_partners(
     most ``_CHUNK`` pairs at a time.
 
     A shell that crosses itself can hold both copies. There the partners are also the earlier
-    triangles of the shell itself.
+    triangles of the shell itself. Of these, any triangle has one nearly in its plane, itself, so
+    the trees hold the planes beside the centroids. Without them, every pair of the long triangles
+    of a bar is a pair to test.
     """
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
@@ -958,12 +964,26 @@ def _coplanar_partners(
             continue
         # Size classes of the partners: radii within a factor of two.
         size_class = np.floor(np.log2(radii[other]))
-        for size in np.unique(size_class):
+        searches = [(own, size) for size in np.unique(size_class)]
+        if k == j:
+            searches = [
+                (own[size_class == own_size], size)
+                for own_size, (_, size) in itertools.product(np.unique(size_class), searches)
+            ]
+        for own, size in searches:
             members = other[size_class == size]
-            tree = cKDTree(centroids[members])
             reach = radii[own] + radii[members].max() + coincident
+            places = centroids
+            if k == j:
+                # One radius for all of them, and planes as near as in _near_plane_candidates.
+                reach[:] = reach.max()
+                scale = reach[0] / (2.0 * _COPLANAR_SEARCH_RADIUS)
+                places = np.column_stack([centroids, planes * scale])
+            norm = 2.0 if k != j else np.inf
+            tree = cKDTree(places[members])
             counts = np.asarray(
-                tree.query_ball_point(centroids[own], reach, return_length=True), dtype=np.int64
+                tree.query_ball_point(places[own], reach, p=norm, return_length=True),
+                dtype=np.int64,
             )
             hit = counts > 0
             faces, reach, counts = own[hit], reach[hit], counts[hit]
@@ -974,7 +994,7 @@ def _coplanar_partners(
                 stop = max(
                     int(np.searchsorted(cumulative, before + _CHUNK, side="right")), start + 1
                 )
-                near = tree.query_ball_point(centroids[faces[start:stop]], reach[start:stop])
+                near = tree.query_ball_point(places[faces[start:stop]], reach[start:stop], p=norm)
                 face = np.repeat(faces[start:stop], counts[start:stop])
                 partner = members[np.concatenate([np.asarray(n, dtype=np.int64) for n in near])]
                 relative = corners[face] - corners[partner, :1]

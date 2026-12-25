@@ -412,7 +412,9 @@ class MaterialBoundary:
     same small offset as the test points. Where bodies overlap, the triangles of one body
     that lie inside another are not on the boundary of the union, nor is any point of them.
     The same holds for the faces of a shell that runs through itself, inside its own metal; a
-    single shell is only tested when ``self_crossing`` flags it. Otherwise every point of a single
+    single shell is only tested when ``self_crossing`` flags it. In a void that runs through
+    itself, the faces of one part inside the other have no material on either side: they are not on
+    the boundary either (issue #2519). Otherwise every point of a single
     shell is on the boundary, and so it is for a mesh that is not consistently oriented: the parity
     rule then decides, and every triangle separates the inside from the outside.
 
@@ -424,8 +426,8 @@ class MaterialBoundary:
         structure: Its shells, from :func:`find_shells`.
         single_use: Do not prepare the shells for further calls: saves that work for one call.
         self_crossing: One flag per shell, whether it runs through itself, from
-            :func:`~mrfoundry.geometry.self_crossing.crossed_shells`. Only needed for a single
-            shell: the shells of several are always tested.
+            :func:`~mrfoundry.geometry.self_crossing.crossed_shells`. Needed for a single shell
+            and for a void; the bodies among several shells are always tested.
     """
 
     def __init__(
@@ -442,6 +444,16 @@ class MaterialBoundary:
         self._mesh = mesh
         self._structure = structure
         self._single_use = single_use
+        # The voids that run through themselves.
+        self._crossed_voids = np.array(
+            [
+                self_crossing is not None
+                and bool(self_crossing[k])
+                and shell.role is ShellRole.VOID
+                for k, shell in enumerate(structure.shells)
+            ],
+            dtype=bool,
+        )
 
     @cached_property
     def _weights(self) -> NDArray[np.int8] | None:
@@ -494,13 +506,23 @@ class MaterialBoundary:
         # count, so the material lies behind the normal times the weight.
         away = weights[face_index][:, None] * normals / lengths[:, None]
         off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
+        count = self._material_count(off)
+        boundary: NDArray[np.bool_] = count <= 0
+        # A void counted twice off the triangle can be counted on its other side too.
+        crossed = self._crossed_voids[self._structure.face_shell[face_index]]
+        doubtful = np.flatnonzero(crossed & (count < 0))
+        if len(doubtful):
+            behind = 2.0 * points[doubtful] - off[doubtful]
+            boundary[doubtful] = self._material_count(behind) > 0
+        return boundary
+
+    def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
         count = np.zeros(len(points), dtype=np.int64)
         for role_sign, geometry in self._shells:
             count += role_sign * _enclosures(
-                off, geometry, diagonal, keep_columns=not self._single_use
+                points, geometry, self._diagonal_m, keep_columns=not self._single_use
             )
-        boundary: NDArray[np.bool_] = count <= 0
-        return boundary
+        return count
 
 
 def on_material_boundary(

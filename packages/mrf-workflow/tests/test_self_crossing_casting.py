@@ -164,6 +164,19 @@ def test_the_faces_inside_the_metal_are_cut_out_of_the_surface() -> None:
     assert surface.cut_faces + surface.internal_faces > 0
 
 
+@pytest.mark.parametrize("path", [CROSSED, ALONG], ids=["crossed", "along itself"])
+def test_a_channel_that_runs_through_itself_cools_like_one_channel(path: Path) -> None:
+    # The faces of one arm inside the other have no metal on either side. They counted as cooling
+    # surface, which made the modulus too low.
+    solid = t0.boxes_union_mesh([((-0.1, -0.15, -0.05), (0.25, 0.15, 0.05))])
+    block = SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+    mesh, reference = (_joined(block, _inverted(channel)) for channel in (_bar(path), _union(path)))
+    result, expected = (analyze_casting_model(m, BAR_M / 4) for m in (mesh, reference))
+    assert expected.modulus.cooling_area_m2 == pytest.approx(reference.area_m2, rel=SAME_RTOL)
+    assert result.modulus.cooling_area_m2 == pytest.approx(reference.area_m2, rel=AREA_RTOL)
+    assert result.modulus.modulus_m == pytest.approx(expected.modulus.modulus_m, rel=AREA_RTOL)
+
+
 def test_a_bar_that_only_touches_itself_keeps_all_its_surface() -> None:
     mesh = _bar((*CROSSED[:-1], (0.1, BAR_M / 2)))
     grid = generate_voxel_grid(mesh, SPACING_M).grid
