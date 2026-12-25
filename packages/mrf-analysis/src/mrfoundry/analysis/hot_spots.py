@@ -859,8 +859,8 @@ def _split_at_narrowest_stretch(
     one of its lower passes only, and connected there to one zone, go to that zone: they lie behind
     a neck. It then divides the voxels down to its lowest pass, each to the zone that is nearest
     along the solid. So all the arms that meet at a junction are divided at once. The voxels below
-    the last pass follow their steepest ascent. A voxel always joins the zone of a neighbor, so every
-    zone is connected. The voxels must be those of one body.
+    the last pass follow their steepest ascent. A voxel always joins the zone of a neighbor, so
+    every zone is connected. The voxels must be those of one body.
     """
     n = inside.size
     tolerance = 0.5 * float(np.linalg.norm(spacing))
