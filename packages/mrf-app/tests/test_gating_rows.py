@@ -385,12 +385,28 @@ def test_entered_ingates_have_their_own_level_area_flow_and_velocity() -> None:
     assert _row(rows, _Q.INGATE_TOTAL_AREA).cell.text == "10.46"
 
 
-def test_a_left_out_ingate_has_a_level_but_no_flow_and_no_velocity() -> None:
-    above = (0.0, 0.05, 0.08)
+def test_an_ingate_beside_the_casting_has_the_distance_to_its_surface() -> None:
+    # 0.25 m beside the box, a float residue beside it, and on its other side face.
+    ingates = (IngateInput((-0.25, 0.05, 0.0)), IngateInput((-1e-15, 0.05, 0.0)))
+    calculation = _calculation(ingates=(*ingates, IngateInput(_RIGHT)))
+    cells = [ingate.snap_distance for ingate in gating_rows(calculation).ingates]
+    assert [(cell.text, cell.unit, cell.si_unit) for cell in cells] == [
+        ("250", "mm", "m"),
+        ("0", "mm", "m"),
+        ("0", "mm", "m"),
+    ]
+    assert [cell.value_si for cell in cells] == [
+        placement.snapped.snap_distance_m for placement in calculation.ingates
+    ]
+
+
+def test_a_left_out_ingate_has_a_distance_and_a_level_but_no_flow_and_no_velocity() -> None:
+    above = (-0.03, 0.05, 0.08)
     ingates = (IngateInput(above, 4.0e-4), IngateInput(_RIGHT, 8.0e-4))
     calculation = _calculation(metal_level_m=0.05, ingates=ingates)
     left_out, open_ingate = gating_rows(calculation).ingates
     assert (left_out.number, left_out.level_above_gate.text) == (1, "80")
+    assert left_out.snap_distance.text == "30"
     for cell in (left_out.area, left_out.flow, left_out.velocity, left_out.velocity_limit):
         assert (cell.value_si, cell.text) == (None, MISSING)
     assert left_out.exceeds_limit is None
