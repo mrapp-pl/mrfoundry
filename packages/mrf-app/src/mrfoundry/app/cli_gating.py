@@ -31,7 +31,9 @@ gives an incomplete result: what exists is printed with the reason, the inputs o
 are marked ``(not used)``, and the exit code is still 0.
 
 ``--json`` also writes the result to a file: every value in SI with its unit, the inputs, the
-warnings and the source keys (:func:`gating_json`). The file is written before anything is printed,
+warnings and the source keys (:func:`gating_json`). It also names the project, the model file with
+its SHA-256, the build commit and the app version, as the page of ``--html`` does: the file is the
+only record of which model it belongs to. The file is written before anything is printed,
 through a temporary file as the other outputs of ``mrf``; an existing one is replaced only with
 ``--force``, and the project and the input file never. A name that ends in ``.mrcast``, or a link to
 such a file, is refused also with ``--force``: the file could replace another project.
@@ -82,6 +84,12 @@ from mrfoundry.core.units import (
     m_to_mm,
 )
 from mrfoundry.project import load_project
+from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, build_versions
+from mrfoundry.report.gating_words import (
+    CHOKE_ELEMENT_WORDS,
+    FILTER_CRITERION_WORDS,
+    MASS_BASIS_WORDS,
+)
 
 if TYPE_CHECKING:
     # Imported in the functions that use them: they load trimesh and SciPy, which
@@ -147,22 +155,6 @@ _POUR_TIME_METHODS: Final[Mapping[str, str]] = {
     "sqrt_mass": "from the square root of the mass",
     "chart": "from the pour time chart",
     "manual": "entered in the input file",
-}
-
-_CHOKE_ELEMENTS: Final[Mapping[str, str]] = {
-    "sprue_bottom": "sprue bottom",
-    "runner": "runner",
-    "ingate": "ingates (their total area)",
-}
-
-_FILTER_CRITERIA: Final[Mapping[str, str]] = {
-    "capacity": "the filter capacity",
-    "choke": "the ratio of the filter area to the choke area",
-}
-
-_MASS_BASES: Final[Mapping[str, str]] = {
-    "casting": "casting mass",
-    "gross_poured": "gross poured mass",
 }
 
 _INPUT_DIGITS: Final = 12
@@ -345,19 +337,29 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         source_keys=result.source_keys,
         warning_count=len(imported.warnings) + len(result.warnings),
     )
+    versions = build_versions()
     render_page = partial(
         render_gating_page,
         inputs,
         result,
         project_name=loaded.project.name,
+        model_path=reference.path,
+        model_sha256=imported.sha256,
         mold_top=mold_top_text,
         gate_level_source=_GATE_LEVEL_SOURCES[gate_level_source],
+        build_commit=versions[BUILD_COMMIT_KEY],
+        app_version=versions[APP_VERSION_KEY],
         import_warnings=import_warnings,
     )
     contents: dict[str, bytes] = {}
     if "JSON" in paths:
         contents["JSON"] = gating_json(
             rows,
+            project_name=loaded.project.name,
+            model_path=reference.path,
+            model_sha256=imported.sha256,
+            build_commit=versions[BUILD_COMMIT_KEY],
+            app_version=versions[APP_VERSION_KEY],
             inputs=inputs,
             snap_distances_m=snap_distances_m,
             gate_level_source=gate_level_source,
@@ -499,9 +501,9 @@ def gating_lines(
         f"pour time method: {_POUR_TIME_METHODS[rows.pour_time_method]}",
     ]
     if rows.choke_element is not None:
-        lines.append(f"choke by the gating ratio: {_CHOKE_ELEMENTS[rows.choke_element]}")
+        lines.append(f"choke by the gating ratio: {CHOKE_ELEMENT_WORDS[rows.choke_element]}")
     if rows.governing_filter_criterion is not None:
-        criterion = _FILTER_CRITERIA[rows.governing_filter_criterion]
+        criterion = FILTER_CRITERION_WORDS[rows.governing_filter_criterion]
         lines.append(f"required filter area from: {criterion}")
     lines += _input_lines(
         inputs,
@@ -644,7 +646,7 @@ def _pour_time_texts(pour_time: PourTimeInput) -> list[tuple[str, str]]:
 
     if isinstance(pour_time, SqrtMassPourTime):
         coefficient = _number(pour_time.coefficient_s_per_sqrt_kg.value, SQRT_MASS_COEFFICIENT_UNIT)
-        basis = _MASS_BASES[pour_time.mass_basis]
+        basis = MASS_BASIS_WORDS[pour_time.mass_basis]
         return [("pour time coefficient s", f"{coefficient}, for the {basis}")]
     if isinstance(pour_time, ChartPourTime):
         chart = pour_time.chart
@@ -652,7 +654,7 @@ def _pour_time_texts(pour_time: PourTimeInput) -> list[tuple[str, str]]:
             f"{_number(time, chart.y_unit)} at {_number(mass, chart.x_unit)}"
             for mass, time in zip(chart.x, chart.y, strict=True)
         )
-        return [("pour time chart", f"{points}, for the {_MASS_BASES[pour_time.mass_basis]}")]
+        return [("pour time chart", f"{points}, for the {MASS_BASIS_WORDS[pour_time.mass_basis]}")]
     return []
 
 
@@ -676,6 +678,11 @@ def _ingate_input_text(ingate: IngateInput, *, area_used: bool) -> str:
 def gating_json(
     rows: GatingRows,
     *,
+    project_name: str,
+    model_path: str,
+    model_sha256: str,
+    build_commit: str,
+    app_version: str,
     inputs: GatingInputs,
     snap_distances_m: Sequence[float],
     gate_level_source: str,
@@ -690,9 +697,14 @@ def gating_json(
     without a unit, and ``null`` a value that does not exist or is not finite. In the
     ``valid_range`` of a warning, ``null`` is an open end. ``snap_distance`` is the distance the
     point of an ingate was moved to the casting surface. ``inputs`` has the inputs that are
-    not in ``values`` (:func:`_json_inputs`).
+    not in ``values`` (:func:`_json_inputs`). ``casting_model`` is the file the calculation was made
+    with: its path in the project and the SHA-256 of its content. ``program`` is the program that
+    calculated.
     """
     document = {
+        "project_name": project_name,
+        "casting_model": {"path": model_path, "sha256": model_sha256},
+        "program": {"build_commit": build_commit, "app_version": app_version},
         "model": NOT_VALIDATED,
         "validated_against_measured_pours": False,
         "stored_in_project": False,

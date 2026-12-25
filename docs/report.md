@@ -180,9 +180,12 @@ computed and no assumption is added: a line comes from a stored field only, and 
 older project does not have reads `not recorded`.
 
 - **Length unit of the model** (`casting_model.original_units`) and **where the unit comes from**
-  (the stored `import` step: `reader`, `requested_unit`, `warnings`). An STL file has no unit, so
-  the line shows the unit the import was run with (`requested_unit`); the report cannot tell
-  whether it was chosen (`--unit`, or in the app) or is the millimeter default of `mrf import`.
+  (the stored `import` step: `reader`, `requested_unit`, `unit_assumed`, `warnings`). An STL file
+  has no unit, so the line shows the unit the import was run with (`requested_unit`). When
+  `mrf import` ran without `--unit`, the step has `unit_assumed` and the line starts with
+  `mm, assumed`. A step without `unit_assumed` can come from an older program that did not record
+  it, so for `mm` the line then names both possibilities: chosen (`--unit`, or in the app), or the
+  millimeter default of `mrf import`.
   A STEP file declares its own unit;
   if the import recorded the warning `unit_unknown`, the file declared no length unit (millimeters
   were assumed, or the unit requested at import was used) or inconsistent units, and the line
