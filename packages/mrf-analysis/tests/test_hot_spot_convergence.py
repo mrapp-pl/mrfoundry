@@ -20,8 +20,11 @@ from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
     HOT_SPOT_POSITION_OFFSET_QUANTITY,
     HOT_SPOT_UNMATCHED_QUANTITY,
+    POSITION_ROUNDING_EPS64,
     HotSpotComparison,
     HotSpotConvergence,
+    _match,
+    _position_rounding_m,
     compare_hot_spots,
     hot_spot_convergence,
     position_reach_m,
@@ -30,6 +33,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+    HotSpotAnalysis,
     find_hot_spots,
 )
 from mrfoundry.core.validity import RuleWarning, WarningCode
@@ -261,6 +265,10 @@ def test_dumbbell_hot_spots_match() -> None:
             dataclasses.replace(m, shift_m=s) for m, s in zip((big, small), shifts, strict=True)
         )
         assert dataclasses.replace(comparison, matches=moved).max_shift_m == 0.003
+    # An offset of exactly the limit is within it.
+    assert dataclasses.replace(big, offset_m=big.offset_limit_m).position_converged
+    beyond_m = math.nextafter(big.offset_limit_m, 1.0)
+    assert not dataclasses.replace(big, offset_m=beyond_m).position_converged
     # The tolerance separates the two hot spots: neither could be matched to the other one.
     apart = float(np.linalg.norm(np.subtract(big.fine_position_m, small.coarse_position_m)))
     assert apart > comparison.coarse_reach_m[1] + comparison.fine_reach_m[0]
@@ -413,6 +421,13 @@ def test_matching_takes_the_second_nearest_when_the_nearest_is_taken() -> None:
     # They are different spheres, though: the positions do not converge.
     assert not comparison.agrees
     assert {w.quantity for w in comparison.warnings} == {HOT_SPOT_POSITION_OFFSET_QUANTITY}
+    # Only the pair 14 mm apart is beyond its limit; its warning names both places.
+    (match,) = (m for m in comparison.matches if m.warning is not None)
+    assert match.coarse_zone - 1 == left_coarse
+    assert match.warning is not None
+    for grid, position_m in (("coarse", match.coarse_position_m), ("fine", match.fine_position_m)):
+        place = ", ".join(f"{v:.6g}" for v in position_m)
+        assert f"on the {grid} grid at ({place}) m" in match.warning.message
     _assert_consistent(comparison)
 
 
@@ -632,6 +647,88 @@ def test_the_two_grids_must_be_a_coarse_and_a_fine_grid() -> None:
     far = find_hot_spots(distance_field_m(generate_voxel_grid(elsewhere, H / 2).grid))
     with pytest.raises(ValueError, match="do not overlap"):
         compare_hot_spots(result.coarse, far)
+
+
+def _block_at(
+    low_m: tuple[float, float, float], spacing_m: tuple[float, float, float]
+) -> HotSpotAnalysis:
+    """A block of 4 x 4 x 4 voxels with its lower corner at ``low_m``, 1, 2 and 3 voxels from the
+    start of the grid and one voxel from its end."""
+    mask = np.zeros((6, 7, 8), dtype=bool)
+    mask[1:5, 2:6, 3:7] = True
+    x, y, z = (low - n * step for n, low, step in zip((1, 2, 3), low_m, spacing_m, strict=True))
+    return find_hot_spots(
+        distance_field_m(VoxelGrid(mask=mask, origin_m=(x, y, z), spacing_m=spacing_m))
+    )
+
+
+def test_the_fine_grid_is_finer_on_an_axis_and_coarser_on_none() -> None:
+    h = 2.0**-6
+    low = (0.0, 0.0, 0.0)
+    coarse = _block_at(low, (h, h, h))
+    for finer in ((h / 2, h, h), (h, h, h / 2), (h / 2, h / 2, h / 2)):
+        compare_hot_spots(coarse, _block_at(low, finer))
+    for other in ((h / 2, 2 * h, h), (h, h / 2, 2 * h)):
+        with pytest.raises(ValueError, match="must be finer"):
+            compare_hot_spots(coarse, _block_at(low, other))
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_grids_whose_solids_do_not_meet_on_an_axis_are_refused(axis: int) -> None:
+    # The coarse block is 4 h wide and the fine one 2 h; both start at 0 on the other axes.
+    h = 2.0**-6
+    coarse = _block_at((0.0, 0.0, 0.0), (h, h, h))
+    for low, meets in ((4.0, True), (4.5, False), (-2.0, True), (-2.5, False)):
+        x, y, z = (low * h if i == axis else 0.0 for i in range(3))
+        fine = _block_at((x, y, z), (h / 2, h / 2, h / 2))
+        if meets:
+            compare_hot_spots(coarse, fine)
+        else:
+            with pytest.raises(ValueError, match="do not overlap"):
+                compare_hot_spots(coarse, fine)
+
+
+def test_the_tolerance_of_a_pair_is_the_sum_of_its_own_two_reaches() -> None:
+    """A long bar and a cube. The bar is the thicker one at h and the thinner one at h/2, so the
+    two change their numbers. Its middle moves by 12 h: within the reaches of the bar, which is
+    40 h long at h, but not within those of the cube, which are a few voxels."""
+    h = 2.0**-8
+
+    def solid(step: int, bar: tuple[int, int, int], cube: tuple[int, int, int]) -> HotSpotAnalysis:
+        """The two bodies as (start, end, thickness) in h, on a grid of h / ``step``."""
+        mask = np.zeros((70 * step, 10 * step, 10 * step), dtype=bool)
+        for start, end, thickness in (bar, cube):
+            mask[start * step : end * step, : thickness * step, : thickness * step] = True
+        grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(h / step,) * 3)
+        return find_hot_spots(distance_field_m(grid))
+
+    comparison = compare_hot_spots(
+        solid(1, (0, 40, 8), (60, 66, 6)), solid(2, (24, 40, 4), (59, 67, 8))
+    )
+    assert {(m.coarse_zone, m.fine_zone) for m in comparison.matches} == {(1, 2), (2, 1)}
+
+
+def test_as_many_hot_spots_as_possible_are_matched() -> None:
+    def match(distance: list[list[float]], tolerance: list[list[float]]) -> list[tuple[int, int]]:
+        return _match(np.array(distance), np.array(tolerance))
+
+    # Two pairs of 3 m each are better than the one pair of 0 m, which leaves two over.
+    assert match([[0.0, 3.0], [3.0, 9.0]], [[4.0, 4.0], [4.0, 4.0]]) == [(0, 1), (1, 0)]
+    # Pairs at no distance at all, one at exactly its tolerance; the others are too far apart.
+    assert match([[5.0, 0.0], [0.0, 5.0]], [[4.0, 0.0], [1.0, 4.0]]) == [(0, 1), (1, 0)]
+    # Only one pair is within the tolerance.
+    assert match([[1.0, 5.0], [5.0, 5.0]], [[4.0, 4.0], [4.0, 4.0]]) == [(0, 0)]
+    assert match([[5.0]], [[4.0]]) == []
+
+
+@pytest.mark.parametrize("low_x_m", [-3.0, 3.0 - 5 * 2.0**-6])
+def test_the_rounding_of_a_position_grows_with_the_largest_coordinate(low_x_m: float) -> None:
+    # The grid of the block starts at -3 m, or it ends at 3 m, one voxel beyond the block.
+    h = 2.0**-6
+    low_m = (low_x_m + h if low_x_m < 0.0 else low_x_m, 0.0, 0.0)
+    analysis = _block_at(low_m, (h, h, h))
+    expected_m = POSITION_ROUNDING_EPS64 * 2.0**-52 * 3.0
+    assert _position_rounding_m(analysis) == pytest.approx(expected_m, rel=1e-12, abs=0.0)
 
 
 def test_position_reach_of_a_cube_aligned_with_the_grid() -> None:

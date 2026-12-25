@@ -97,6 +97,15 @@ def test_another_minimum_replaces_the_wall_warning_only(given_m: float | None) -
     assert ("(estimated" in warning.message) is (given_m is None)
 
 
+def test_the_minimum_of_the_generator_is_kept() -> None:
+    generated = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 5, min_voxels_across_wall=6.0)
+    analysis = analyze_distance_field(generated)
+    assert analysis.min_voxels_across_wall == 6.0
+    (warning,) = _wall_warnings(analysis.warnings)
+    assert warning.valid_range is not None
+    assert warning.valid_range.min == 6.0
+
+
 def test_bare_grid_is_checked_with_the_default_minimum() -> None:
     grid = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 2.5).grid
     analysis = analyze_distance_field(grid)

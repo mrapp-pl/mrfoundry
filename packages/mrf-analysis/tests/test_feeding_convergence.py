@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import itertools
 import json
 import math
 
@@ -19,12 +20,15 @@ from mrfoundry.analysis.feeding_convergence import (
     FEEDING_ROUTES_UNCHECKED_QUANTITY,
     FeedingRouteComparison,
     RouteComparison,
+    _cause,
     _equal_ways,
     _past_hot_spot,
+    _same_zones,
     compare_feeding_routes,
 )
 from mrfoundry.analysis.hot_spot_convergence import HotSpotComparison, compare_hot_spots
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, ZoneConnection, find_hot_spots
+from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
@@ -157,6 +161,7 @@ def test_a_route_that_turns_to_another_way_is_reported(
     assert warning is not None
     assert warning in result.warnings
     assert warning.quantity == FEEDING_DEFICIT_CHANGE_QUANTITY
+    assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.value == abs(changed.deficit_change_m)
     assert warning.valid_range is not None
     assert warning.valid_range.max == changed.limit_m
@@ -228,6 +233,15 @@ def test_an_unchanged_route_beyond_its_limit_names_the_grid_error() -> None:
     )
 
 
+def test_a_change_of_exactly_the_limit_is_no_difference() -> None:
+    route = _zone(_routes(_row(), 1), 2)
+    fine = dataclasses.replace(route.fine, max_deficit_m=route.coarse.max_deficit_m + 0.001)
+    changed = dataclasses.replace(route, fine=fine)
+    assert changed.deficit_change_m is not None
+    assert dataclasses.replace(changed, limit_m=changed.deficit_change_m).agrees is True
+    assert dataclasses.replace(changed, limit_m=0.0009).agrees is False
+
+
 def test_a_range_does_not_go_below_zero() -> None:
     route = _zone(_routes(_row(), 1), 2)
     necks = tuple(dataclasses.replace(neck, deficit_m=1e-4) for neck in route.coarse.necks)
@@ -268,6 +282,35 @@ def test_a_neck_that_both_ways_share_does_not_make_them_equally_wide() -> None:
     assert _equal_ways(_with_necks(necks), (4, 2, 3), (4, 2, 1, 3)) is True
 
 
+def test_ways_that_a_grid_does_not_have_or_measure_are_not_compared() -> None:
+    ways = ((1, 2, 3), (1, 3))
+    for first, second in (ways, ways[::-1]):
+        # The neck of zones 1 and 3 is missing; a bare field has no bounds; one and the same way.
+        assert _equal_ways(_with_necks({(1, 2): 0.02, (2, 3): 0.012}), first, second) is None
+        bare = [
+            ZoneConnection(a, b, 0.012, None, None) for a, b in itertools.combinations((1, 2, 3), 2)
+        ]
+        analysis = dataclasses.replace(_row(bare=True).coarse, connections=tuple(bare))
+        assert _equal_ways(analysis, first, second) is None
+        assert _equal_ways(_with_necks({(1, 2): 0.02, (2, 3): 0.012}), (1, 2, 3), (1, 2, 3)) is None
+
+
+def test_the_grid_at_h_does_not_overrule_the_one_at_half_h() -> None:
+    """Both grids have both ways from zone 1 to the riser in zone 3. At h they are about equally
+    wide, but at h/2 the direct one, with 5 mm, is clearly the narrower one: from 12 mm the other
+    can be down to 11.5 mm wide, and with half a voxel diagonal of 3.5 mm the direct one at most
+    8.5 mm. So the two ways are not nearly equally wide."""
+    coarse = _with_necks({(1, 2): 0.02, (1, 3): 0.012, (2, 3): 0.0119})
+    fine = _with_necks({(1, 2): 0.02, (1, 3): 0.005, (2, 3): 0.012})
+    own = _zone(_routes(_row(), 3), 1).coarse
+    at_h, at_half_h = (dataclasses.replace(own, zones=way) for way in ((1, 3), (1, 2, 3)))
+    route = RouteComparison(coarse=at_h, fine=at_half_h, fine_zones=at_half_h.zones, limit_m=None)
+    assert _equal_ways(coarse, at_h.zones, at_half_h.zones) is True
+    same = {1: 1, 2: 2, 3: 3}
+    assert _cause(coarse, fine, route, same) is None
+    assert _cause(fine, coarse, route, same) == EQUAL_WAYS
+
+
 @pytest.mark.parametrize(
     ("seed", "zone", "cause"),
     [
@@ -304,6 +347,7 @@ def test_another_route_with_the_same_deficit_is_no_difference() -> None:
     assert [(r.coarse.zones, r.fine_zones) for r in changed] == [((3, 1), (3, 4, 1))]
     assert result.agrees is True
     assert result.warnings == ()
+    assert [route.cause for route in changed] == [None]
 
 
 def test_the_limit_comes_from_the_errors_of_both_grids() -> None:
@@ -381,6 +425,14 @@ def test_a_zone_fed_on_one_grid_only_is_a_difference(lost_on: str, bare: bool) -
     warning = result.warnings[0]
     assert warning is lost.warning
     assert warning.quantity == FEEDING_FED_ON_ONE_GRID_QUANTITY
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    fed = lost.fine if lost_on == "h" else lost.coarse
+    assert warning.value == fed.max_deficit_m > 0.0
+    # An unfed zone has no deficit.
+    grids_fed = ("fine",) if lost_on == "h" else ("coarse",)
+    assert lost.to_provenance()["max_deficit_m"] == {
+        grid: fed.max_deficit_m if grid in grids_fed else None for grid in ("coarse", "fine")
+    }
     assert f"zone 3 is fed at {'h/2' if lost_on == 'h' else 'h'} (route 3 -> 2 -> 1" in (
         warning.message
     )
@@ -403,8 +455,22 @@ def test_a_riser_zone_without_a_match_leaves_the_routes_unchecked(risers: tuple[
     assert result.fine is None
     (warning,) = result.warnings
     assert warning.quantity == FEEDING_ROUTES_UNCHECKED_QUANTITY
+    assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.value == 3 - len(risers)
     assert "the hot spot of riser zone 3 has no counterpart at h/2" in warning.message
+    assert result.to_provenance()["riser_zones"] == {"coarse": list(risers), "fine": None}
+
+
+def test_every_riser_zone_without_a_match_is_named() -> None:
+    comparison = _row()
+    lost = dataclasses.replace(comparison, matches=comparison.matches[:1])
+    result = _routes(lost, 2, 3)
+    assert result.not_compared == "the hot spot of riser zones 2, 3 has no counterpart at h/2"
+    assert len(result.warnings) == 1
+    # Without a zone to feed there is no route that could be unchecked.
+    result = _routes(lost, 1, 2, 3)
+    assert result.not_compared is not None
+    assert result.warnings == ()
 
 
 def test_the_unmatched_zones_of_both_grids_are_listed_without_a_comparison() -> None:
@@ -450,7 +516,18 @@ def test_the_deficit_is_not_checked_on_a_bare_field() -> None:
     assert result.agrees is None
     (warning,) = result.warnings
     assert warning.quantity == FEEDING_ROUTES_UNCHECKED_QUANTITY
+    assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.value == 2
+
+
+@pytest.mark.parametrize("bare_at", ["h", "h/2"])
+def test_the_deficit_needs_the_bounds_of_both_grids(bare_at: str) -> None:
+    exact, bare = _row(), _row(bare=True)
+    coarse = bare.coarse if bare_at == "h" else exact.coarse
+    fine = bare.fine if bare_at == "h/2" else exact.fine
+    result = _routes(compare_hot_spots(coarse, fine), 1)
+    assert [route.limit_m for route in result.routes] == [None, None]
+    assert result.agrees is None
 
 
 @pytest.mark.parametrize("other_grid", [False, True])
@@ -461,6 +538,18 @@ def test_routes_of_other_zones_are_not_compared(other_grid: bool) -> None:
     assert result.agrees is None
     (warning,) = result.warnings
     assert "finds other hot spots at h than the analysis" in warning.message
+
+
+def test_zones_are_the_same_only_when_every_label_is() -> None:
+    comparison = _row()
+    # Zone 1 keeps its label, zones 2 and 3 change theirs.
+    other = _relabeled(comparison.coarse, {1: 1, 2: 3, 3: 2})
+    result = compare_feeding_routes(feeding_routes(other, [1]), comparison)
+    assert result.not_compared is not None
+    # Zones 1 and 2 are in their places, but there is a third one.
+    fewer = dataclasses.replace(comparison.coarse, hot_spots=comparison.coarse.hot_spots[:2])
+    assert not _same_zones(fewer, comparison.coarse)
+    assert _same_zones(dataclasses.replace(comparison.coarse), comparison.coarse)
 
 
 def test_routes_of_another_grid_are_not_compared_even_with_the_same_labels() -> None:

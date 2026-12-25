@@ -301,6 +301,26 @@ def test_a_region_without_casting_surface_has_no_modulus() -> None:
     assert not shell.warnings
 
 
+@pytest.mark.parametrize(("axis", "section_m2"), [(0, 8e-4), (1, 4e-4), (2, 2e-4)])
+def test_the_contact_section_is_the_one_across_its_axis(axis: int, section_m2: float) -> None:
+    # A block of 10 x 20 x 40 mm with voxels of 5 x 10 x 20 mm, cut in half across one axis.
+    block = t0.boxes_union_mesh([((0.0, 0.0, 0.0), (0.01, 0.02, 0.04))])
+    spacing_m = (0.005, 0.01, 0.02)
+    grid = VoxelGrid(
+        mask=np.ones((2, 2, 2), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=spacing_m
+    )
+    labels = np.indices(grid.shape)[axis] + 1
+    halves = modulus._region_moduli(grid, labels, (1, 2), block.triangles)
+    # The whole surface is 2 (ab + bc + ca), and the two halves share it.
+    cooling_m2 = 2 * (2e-4 + 8e-4 + 4e-4) / 2
+    for region, half in zip((1, 2), halves, strict=True):
+        assert half.contact_area_m2 == pytest.approx(section_m2)
+        assert half.cooling_area_m2 == pytest.approx(cooling_m2)
+        assert half.modulus_m == pytest.approx(4e-6 / cooling_m2)
+        alone = region_modulus(grid, labels, region, block.triangles)
+        assert alone.contact_area_m2 == pytest.approx(section_m2)
+
+
 @pytest.mark.parametrize("slab_cells", [1, 37, 10**9])
 @pytest.mark.parametrize("dtype", [np.int64, np.int32, np.uint8, np.uint64])
 def test_region_moduli_of_one_scan_match_region_modulus(

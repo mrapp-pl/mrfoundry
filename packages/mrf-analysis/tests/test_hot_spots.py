@@ -19,7 +19,7 @@ from scipy.spatial.transform import Rotation
 from mrfoundry.analysis import hot_spots as hot_spots_module
 from mrfoundry.analysis import modulus as modulus_module
 from mrfoundry.analysis._provenance import warning_provenance
-from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
 from mrfoundry.analysis.hot_spots import (
     DEFAULT_MIN_PROMINENCE_DIAGONALS,
@@ -67,6 +67,22 @@ def _boxes(*boxes: tuple[tuple[float, float, float], tuple[float, float, float]]
 def _analyze(mesh: SurfaceMesh, spacing_m: float | None = H, **kwargs: float) -> HotSpotAnalysis:
     grid = generate_voxel_grid(mesh, spacing_m).grid
     return find_hot_spots(distance_field_m(grid), **kwargs)
+
+
+BAR_H = 2.0**-10
+"""Voxel edge of the bars of :func:`_bar`, in meters."""
+
+
+def _bar(*values: float) -> HotSpotAnalysis:
+    """Hot spots of a bar of single voxels along x with a field given by hand, in voxel edges.
+    Behind its end are empty voxels, because no distance is larger than the grid."""
+    n = len(values)
+    mask = np.zeros((n + 16, 1, 1), dtype=bool)
+    mask[:n] = True
+    field_m = np.zeros(mask.shape)
+    field_m[:n, 0, 0] = np.array(values) * BAR_H
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(BAR_H,) * 3)
+    return find_hot_spots(DistanceField(grid=grid, values_m=field_m))
 
 
 # Two cubes (100 mm and 60 mm) joined by a 20 mm x 20 mm bar: two hot spots, one neck.
@@ -255,6 +271,14 @@ def test_position_breaks_ties_by_the_neighbors() -> None:
     diagonal = math.sqrt(sum(step * step for step in grid.spacing_m))
     assert _distance_to_segment(spot.position_m, start, end) <= diagonal
     assert field.values_m[spot.index] == spot.inscribed_radius_m
+
+
+def test_metal_beyond_the_solid_does_not_count_as_a_neighbor() -> None:
+    # Voxels 0 and 1 share the peak. The sums over their neighbors are 10 and 10 + 6; the thick
+    # section at the end of the bar is a neighbor of neither.
+    first, second = _bar(10.0, 10.0, 6.0, 9.0).hot_spots
+    assert first.index == (1, 0, 0)
+    assert second.index == (3, 0, 0)
 
 
 def _hot_set_distances_m(solid: t0.T0Solid, point_m: np.ndarray) -> tuple[float, float]:
@@ -683,6 +707,29 @@ def test_unresolved_saddle_is_reported() -> None:
     assert all(s.to_provenance()["unresolved_saddle_m"] is None for s in fine.hot_spots)
 
 
+def test_the_core_holds_the_voxels_within_the_threshold_of_the_peak() -> None:
+    # The threshold is sqrt(3) = 1.73 voxel edges; the core is voxels 0 to 2.
+    (spot,) = _bar(10.0, 9.0, 8.3, 8.2, 3.0).hot_spots
+    assert spot.core_voxel_count == 3
+    assert spot.core_centroid_m == pytest.approx((1.5 * BAR_H, 0.5 * BAR_H, 0.5 * BAR_H))
+    assert spot.index == spot.peak_index == (0, 0, 0)
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+def test_the_core_stops_at_the_highest_of_several_saddles(mirrored: bool) -> None:
+    # Two maxima on one side of the peak, 1.5 and 1.25 voxel edges above their saddles: between
+    # half the threshold of sqrt(3) edges and the threshold.
+    values = (10.0, 7.0, 8.5, 6.0, 7.25, 3.0)
+    analysis = _bar(*(reversed(values) if mirrored else values))
+    (spot,) = analysis.hot_spots
+    assert analysis.regional_maxima == 3
+    assert spot.unresolved_saddle_m == 7.0 * BAR_H
+    (warning,) = [w for w in spot.warnings if w.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
+    assert warning.value == 1.5 * BAR_H
+    assert "holds 2 maxima" in warning.message
+    assert f"at voxel ({3 if mirrored else 2}, 0, 0)" in warning.message
+
+
 def test_no_warning_below_half_the_threshold() -> None:
     field = distance_field_m(generate_voxel_grid(TWIN_CUBES, H).grid)
     # Prominence 2.5 mm: at or below half of a 5 mm threshold, so no warning.
@@ -837,6 +884,37 @@ def test_anisotropic_spacing() -> None:
     _assert_partition(analysis)
 
 
+def test_the_centroid_and_the_position_follow_the_edge_of_each_axis() -> None:
+    # The same distance everywhere: the core is the whole box and its centroid that of the box.
+    h = 2.0**-10
+    spacing_m = (h, 2 * h, 4 * h)
+    origin_m = (1.0, 2.0, 3.0)
+    grid = VoxelGrid(mask=np.ones((3, 5, 7), dtype=bool), origin_m=origin_m, spacing_m=spacing_m)
+    analysis = find_hot_spots(DistanceField(grid=grid, values_m=np.full(grid.shape, h)))
+    (spot,) = analysis.hot_spots
+    center_m = (1.0 + 1.5 * h, 2.0 + 5.0 * h, 3.0 + 14.0 * h)
+    assert spot.core_voxel_count == 3 * 5 * 7
+    assert spot.core_centroid_m == pytest.approx(center_m, rel=1e-12)
+    assert spot.index == (1, 2, 3)
+    assert spot.position_m == pytest.approx(center_m, rel=1e-12)
+
+
+def test_the_position_is_the_peak_nearest_to_their_centroid_in_meters() -> None:
+    # Three equal peaks on a flat maximum one layer thick, (0, 2), (3, 0) and (-3, -2) voxels from
+    # their centroid (4, 3). The first is the nearest by the count of voxels, but the edges along
+    # y are 4 times as long: 8, 3 and 8.5 h.
+    h = 2.0**-10
+    values = np.full((9, 7, 1), 9.0 * h)
+    for peak in ((4, 5, 0), (7, 3, 0), (1, 1, 0)):
+        values[peak] = 10.0 * h
+    grid = VoxelGrid(
+        mask=np.ones(values.shape, dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(h, 4 * h, h)
+    )
+    (spot,) = find_hot_spots(DistanceField(grid=grid, values_m=values)).hot_spots
+    assert spot.index == (7, 3, 0)
+    assert spot.position_m == (7.5 * h, 14.0 * h, 0.5 * h)
+
+
 def test_unresolved_hot_spot_warns() -> None:
     plate = T0_SOLIDS["plate"]
     coarse = _analyze(plate.mesh, 0.008)
@@ -966,6 +1044,27 @@ def test_a_short_rib_too_thin_for_the_grid_warns(rib_voxels: int) -> None:
     analysis = find_hot_spots(_block_with_short_rib(rib_voxels))
     (warning,) = (w for w in analysis.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY)
     assert warning.value == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize(
+    ("reference", "diameter"),
+    [(DistanceReference.SURFACE, 12.0), (DistanceReference.OUTSIDE_VOXEL_CENTER, 11.0)],
+)
+def test_the_diameter_is_taken_where_the_field_falls_fastest_per_meter(
+    reference: DistanceReference, diameter: float
+) -> None:
+    # In h, with voxels of 4 x 1 x 2: the field falls from 6 by 3 over 4 along x, by 1.5 over 1
+    # along y and by 2 over 2 along z. The higher neighbor along y has 5, and the edge is 1.
+    h = 2.0**-10
+    values = np.zeros((3, 3, 3))
+    values[1, 1, 1] = 6.0
+    values[[0, 2], 1, 1] = 3.0, 4.0
+    values[1, [0, 2], 1] = 5.0, 4.5
+    values[1, 1, [0, 2]] = 4.0, 4.5
+    grid = VoxelGrid(mask=values > 0.0, origin_m=(0.0, 0.0, 0.0), spacing_m=(4 * h, h, 2 * h))
+    field = DistanceField(grid=grid, values_m=values * h, reference=reference)
+    across_m = hot_spots_module._diameters_across_ridge_m(field, np.array([[1, 1, 1]]))
+    assert across_m.tolist() == [diameter * h]
 
 
 def test_voxels_across_use_the_largest_edge() -> None:
@@ -1519,6 +1618,17 @@ def test_the_tolerance_is_half_a_voxel_diagonal() -> None:
     assert warning.value is not None
     assert hot_spots_module.UNDECIDED_VOLUME_FRACTION < warning.value < 0.13
     assert not _undecided(_lump_between_blocks(16))
+    # By hand, for the third voxel of a bar: passes that differ by 0.7 and by 0.9 voxel edges,
+    # on both sides of sqrt(3) / 2 = 0.87. It is one of the three voxels of zone 1.
+    (warning,) = _undecided(_bar(10.0, 4.8, 5.5, 4.1, 9.0))
+    assert warning.value == pytest.approx(1 / 3)
+    assert "of the volume of zone 1 (" in warning.message
+    assert "belong to zone 2:" in warning.message
+    assert not _undecided(_bar(10.0, 4.8, 5.5, 3.9, 9.0))
+    # Such a voxel on each side of the peak, each with another neighbor zone: 2 voxels of 5.
+    (warning,) = _undecided(_bar(9.0, 4.1, 5.5, 4.8, 10.0, 4.8, 5.5, 4.1, 8.9))
+    assert warning.value == pytest.approx(2 / 5)
+    assert "belong to zones 2, 3:" in warning.message
 
 
 def test_a_small_undecided_share_does_not_warn(monkeypatch: pytest.MonkeyPatch) -> None:

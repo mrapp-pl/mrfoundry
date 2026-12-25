@@ -233,6 +233,10 @@ def test_the_change_of_a_radius_is_within_the_limit_of_the_two_bounds(kind: str)
     assert match.converged
     assert comparison.agrees
     assert not comparison.warnings
+    # A change of exactly the limit is within it.
+    change_m = abs(match.way_change_m)
+    assert dataclasses.replace(match, limit_m=change_m).converged
+    assert not dataclasses.replace(match, limit_m=math.nextafter(change_m, 0.0)).converged
 
 
 @pytest.mark.parametrize("sign", [-1.0, 1.0])

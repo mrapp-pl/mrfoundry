@@ -1,12 +1,15 @@
 """A distance beyond its limit never reads as the limit in the comparison of two grids
 (issue #1765)."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.hot_spot_convergence import _position_warning, _unmatched
 from mrfoundry.analysis.hot_spots import HotSpot, find_hot_spots
+from mrfoundry.core.validity import WarningCode
 from mrfoundry.mesh import VoxelGrid
 
 CASES = [
@@ -35,6 +38,22 @@ def test_an_offset_beyond_its_limit_reads_beyond_it(
     assert f"but lies {texts[0]} m from the position region" in warning.message
     assert f"beyond the {texts[1]} m that the two voxel sizes allow" in warning.message
     assert _position_warning(spot, spot, 0.007, limit_m, limit_m) is None
+
+
+def test_a_moved_hot_spot_is_named_with_its_place_on_each_grid() -> None:
+    coarse = dataclasses.replace(_spot(), zone=1, position_m=(0.01, 0.02, 0.03))
+    fine = dataclasses.replace(coarse, zone=2, position_m=(0.01, 0.02, 0.037))
+    warning = _position_warning(coarse, fine, 0.007, 0.006, 0.005)
+    assert warning is not None
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.value == 0.006
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == 0.005
+    for part in (
+        "hot spot 1 on the coarse grid at (0.01, 0.02, 0.03) m",
+        "hot spot 2 on the fine grid at (0.01, 0.02, 0.037) m (0.007 m away)",
+    ):
+        assert part in warning.message
 
 
 @pytest.mark.parametrize(("distance_m", "tolerance_m", "texts"), CASES)
