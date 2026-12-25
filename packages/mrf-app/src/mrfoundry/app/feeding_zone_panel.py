@@ -630,8 +630,8 @@ class FeedingZonePanel(QDockWidget):
             ]
             first = _ZONE_LIST_SEPARATOR.join(str(zone) for zone in zones[:MAX_NAMED_ZONES])
             if len(zones) <= MAX_NAMED_ZONES:
-                return self.tr("Zones {zones}").format(zones=first)
-            return self.tr("Zones {zones} and {more} more").format(
+                return self.tr("Several zones ({zones})").format(zones=first)
+            return self.tr("Several zones ({zones} and {more} more)").format(
                 zones=first, more=len(zones) - MAX_NAMED_ZONES
             )
         for zone in analysis.zones:

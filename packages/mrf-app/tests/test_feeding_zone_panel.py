@@ -1688,7 +1688,7 @@ def test_many_zones_with_a_thick_part_share_one_line_and_keep_their_text(
     panel = _zones_of(window, boxes, 2.0)
     lines = [i for i in _warning_items(panel.warnings_label.text()) if "thick part" in i]
     (line,) = lines
-    assert line.startswith("Zones 1, 2, 3, 4, 5: The moduli of many feeding zones include")
+    assert line.startswith("Several zones (1, 2, 3, 4, 5): The moduli of many feeding zones")
     last = panel.zone_table.columnCount() - 1
     for row in range(5):
         item = panel.zone_table.item(row, last)
@@ -1732,11 +1732,11 @@ def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(window: Main
         )
         analysis: Any = SimpleNamespace(zones=zones, hot_spots=zones)
         for language, names, zone_word, spot_word, at in (
-            ("en", english, "Zones", "Hot spots", "at"),
-            ("pl", polish, "Strefy", "Gorące węzły", "przy"),
+            ("en", english, "Several zones", "Hot spots", "at"),
+            ("pl", polish, "Kilka stref", "Gorące węzły", "przy"),
         ):
             window.set_language(language)
-            assert panel._zone_subject(analysis, one) == f"{zone_word} {names}"
+            assert panel._zone_subject(analysis, one) == f"{zone_word} ({names})"
             assert panel._grid_subject(one, analysis, "h/2") == f"{spot_word} {names} {at} h/2"
         window.set_language("en")
 

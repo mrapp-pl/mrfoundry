@@ -252,8 +252,8 @@ calculate the modulus of the thick part by hand. No warning is no proof that the
 out evenly: equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
 
 **Many zones with the same warning.** When more than four zones have one of the last two warnings,
-the list shows it once for all of them, with the zones in front ("Zones 1, 2, 3, 4, 5, 6, 7, 8 and
-375 more") and the largest value in the text. Nothing is lost: every zone still counts its warning
+the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
+7, 8 and 375 more)") and the largest value in the text. Nothing is lost: every zone still counts its warning
 in the last column of the zone table, and the text for that zone appears when you point at the
 number. [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence
 check names the hot spots with undecided metal at h/2 in the same way. These numbers belong to the

@@ -380,12 +380,12 @@
         <translation>Ostrzeżenia:</translation>
     </message>
     <message>
-        <source>Zones {zones}</source>
-        <translation>Strefy {zones}</translation>
+        <source>Several zones ({zones})</source>
+        <translation>Kilka stref ({zones})</translation>
     </message>
     <message>
-        <source>Zones {zones} and {more} more</source>
-        <translation>Strefy {zones} i jeszcze {more}</translation>
+        <source>Several zones ({zones} and {more} more)</source>
+        <translation>Kilka stref ({zones} i jeszcze {more})</translation>
     </message>
     <message>
         <source>Zone {zone}</source>
