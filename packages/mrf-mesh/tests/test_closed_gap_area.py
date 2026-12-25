@@ -128,7 +128,10 @@ def test_a_slit_counts_whole_where_a_voxel_center_falls_into_it() -> None:
     hollow.invert()
     block = _box((-0.05, -0.05, -0.05), (0.05, 0.05, 0.05))
     ball = outer.copy()
-    ball.apply_transform(trimesh.transformations.rotation_matrix(math.radians(1.6), (0, 0, 1)))
+    turn = trimesh.transformations.rotation_matrix(  # type: ignore[no-untyped-call]
+        math.radians(1.6), (0, 0, 1)
+    )
+    ball.apply_transform(turn)
     mesh = _joined(block, hollow, ball)
     for spacing_m in (0.005, 0.0025, 0.00125):
         grid = generate_voxel_grid(mesh, spacing_m, thinnest_wall_m=0.02).grid
