@@ -104,9 +104,8 @@ def mirrored_model(mesh: SurfaceMesh, cut_sides: Collection[ModelSide]) -> Surfa
     Raises:
         ValueError: A side is unknown, or two sides lie across the same axis; the mesh is not
             closed; it was mirrored before (seen only when it has an import step); the model has no
-            flat
-            face in the plane of a side, or another face almost in that plane; or the mirrored
-            surface is not closed.
+            flat face in the plane of a side, or another face almost in that plane; or the
+            mirrored surface is not closed.
     """
     if isinstance(cut_sides, str):
         raise ValueError(

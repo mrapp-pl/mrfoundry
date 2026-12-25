@@ -247,3 +247,9 @@ def test_an_enthalpy_that_leaves_its_table_is_an_error() -> None:
     assert len(messages) == 1  # always the first cell
     with pytest.raises(ValueError, match="is outside the table"):
         NumpyUpdateStep(problem).advance(old, new, time_step_s)
+
+
+def test_a_number_of_threads_that_is_no_integer_is_refused() -> None:
+    problem = random_problem(np.random.default_rng(0), (3, 3, 3))
+    with pytest.raises(TypeError, match="threads must be an integer"):
+        NativeUpdateStep(problem, threads=2.5)  # type: ignore[arg-type]

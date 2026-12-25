@@ -36,10 +36,21 @@ Estimate
 --------
 
 The *time steps* follow from the step limit and the end time: an upper bound when the run may stop
-earlier because all metal is solid. The *memory* is that of the solver with its NumPy step
-(:data:`RUN_BYTES_PER_CELL`), checked before any of it is taken. The *duration* is measured: the
+earlier because all metal is solid. The *memory* is that of the solver with the native step
+(:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), checked before
+any of it is taken. The *duration* is measured: the
 first :data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
 on what else runs on it.
+
+Time step
+---------
+
+The default is :class:`~mrfoundry.solid.NativeUpdateStep` with one thread. It gives the same
+temperatures and times as the reference, :class:`~mrfoundry.solid.NumpyUpdateStep`, bit for bit, in
+about a third of the time. More threads never change a result and are faster on an idle machine, but
+can be slower than one when other programs use the processors, so the caller asks for them::
+
+    run_solidification(..., update_step=partial(NativeUpdateStep, threads=4))
 
 Cancelling
 ----------
@@ -59,6 +70,10 @@ different ones are an error. What the open surface gives off has no default: ``o
 condition for it, :class:`~mrfoundry.solid.Adiabatic` or a
 :class:`~mrfoundry.solid.Convection` with its source. Covers and radiation are not modeled, and
 the result says so.
+
+The sand thickness also stands above the open top, unless ``mold_above_open_top_m`` says how high
+the mold is there. Without it a warning says so, because a mold that is really level with the top
+takes up less heat (#2503).
 
 Half a casting
 --------------
@@ -81,6 +96,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import partial
 from numbers import Real
 from pathlib import Path
 from typing import Any, Final
@@ -104,12 +120,13 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
 )
 from mrfoundry.mesh.generate import MAX_CELLS
+from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID
 from mrfoundry.project import AnalysisWarning, LoadedProject, load_project
 from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
 from mrfoundry.solid import (
     ConductionProblem,
     InstantFill,
-    NumpyUpdateStep,
+    NativeUpdateStep,
     OuterConditions,
     RunSettings,
     Side,
@@ -139,7 +156,9 @@ from mrfoundry.workflow.model_import import (
 __all__ = [
     "CASTING_BODY_NAME",
     "METAL_BYTES_PER_CELL",
+    "MOLD_HEIGHT_QUANTITY",
     "MOLD_TEMPERATURE_PARAMETER",
+    "NATIVE_RUN_BYTES_PER_CELL",
     "OUTPUT_BYTES_PER_CELL",
     "POUR_TEMPERATURE_PARAMETER",
     "PROFILE_MATERIALS_QUANTITY",
@@ -190,16 +209,30 @@ CASTING_BODY_NAME: Final = "casting"
 """Name of the body of the project or mesh in the domain."""
 
 RUN_BYTES_PER_CELL: Final = 121
-"""Peak memory of a run per cell of the domain, without outputs. A numerical parameter.
+"""Peak memory of a run with the NumPy step, or one of the caller, per cell of the domain, without
+outputs. A numerical parameter.
 
 The peak lies inside a time step, where the solver holds the output states stored so far. Measured
 with ``tracemalloc`` on blocks of metal in sand of 512 000 to 1 000 000 cells, 3 % to 100 % of
 them metal, with 0 and 2 output times: 121 bytes per cell, 28 more per metal cell and 8 per cell
-and stored field describe all of them within 1 %. Another implementation of the time step can
-take less or more."""
+and stored field describe all of them within 1 %. A step of the caller can take less or more."""
+
+NATIVE_RUN_BYTES_PER_CELL: Final = 74
+"""The same with the native step. A numerical parameter.
+
+73 bytes are arrays of NumPy, measured with ``tracemalloc`` on blocks of metal in sand of 118 000 to
+15 800 000 cells, 2 % to 70 % of them metal. The last one is the copy of the material numbers in the
+C++ core, which only the memory of the process shows. An outer side with a condition for heat takes
+about 24 bytes more per voxel face, which is not counted; it matters only for a domain a few cells
+thick. The process can hold 15 % more than all this for a while, because the C library keeps freed
+memory. The metal cells and the stored fields take the
+same as with the NumPy step, and the number of threads makes no difference. With outputs and more
+than 70 % metal the arrays take up to 5 % more than estimated. An alloy described by an
+enthalpy table has no solid fraction to keep, so its run can take up to 8 bytes per cell less."""
 
 METAL_BYTES_PER_CELL: Final = 28
-"""Memory a metal cell takes on top of :data:`RUN_BYTES_PER_CELL`; measured with it."""
+"""Memory a metal cell takes on top of :data:`RUN_BYTES_PER_CELL` or
+:data:`NATIVE_RUN_BYTES_PER_CELL`; measured with them."""
 
 OUTPUT_BYTES_PER_CELL: Final = np.dtype(np.float64).itemsize
 """Memory of one stored field per cell. A state stores the temperature and, unless the alloy is
@@ -229,6 +262,9 @@ PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
 SYMMETRY_PLANE_QUANTITY: Final = "symmetry_plane_in_mold"
 """Quantity of the warning that a symmetry plane has mold before it, so it does not cut the
 casting."""
+
+MOLD_HEIGHT_QUANTITY: Final = "mold_height_above_open_top_m"
+"""Quantity of the warning that the height of the mold above an open top was not given."""
 
 UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
 """Quantity of the warning that a side has no sand, but the casting does not reach it."""
@@ -306,7 +342,8 @@ class SolidificationInputs:
         mold_temperature_k: temperature of sand, cores, chills and sleeves at time zero.
         sand_thickness_m: sand around all metal: one value, or a pair (minimum side, maximum
             side) for each axis. 0 on a side means that the casting is cut there at a plane of
-            symmetry; ``outer`` must then hold a ``SymmetryPlane`` for it.
+            symmetry; ``outer`` must then hold a ``SymmetryPlane`` for it. A value above 0 is needed
+            on the side of an open top too, where ``mold_above_open_top_m`` can replace it.
         bodies: the bodies besides the casting.
         materials: the resolved materials by id; from the profile when left out.
         mold_type: mold type for the parameters of the profile, if they depend on it.
@@ -319,6 +356,9 @@ class SolidificationInputs:
         open_casting_top: whether the top of the casting is open to the air.
         up: the direction that is up, for the open tops; from the mold orientation of the
             project when left out. Without an open top it is not used and not checked.
+        mold_above_open_top_m: how far the mold stands above the highest open top; 0 when they are
+            level. It replaces the sand thickness on that side. Left out, the sand thickness sets
+            the height of the mold, and the run warns.
         thermocouples: points where the temperature of every step is recorded.
     """
 
@@ -337,6 +377,7 @@ class SolidificationInputs:
     thermocouples: Sequence[Thermocouple] = ()
     open_casting_top: bool = False
     up: ArrayLike | None = None
+    mold_above_open_top_m: float | None = None
 
     def __post_init__(self) -> None:
         _require_bool("open_casting_top", self.open_casting_top)
@@ -378,7 +419,8 @@ class RunEstimate:
         time_step_s: length of a time step.
         time_steps: number of time steps up to the end time.
         limiting_material: material of the cell that sets the step limit.
-        duration_s: time the steps take on this machine.
+        duration_s: time these steps take on this machine; like their number an upper bound when
+            the run may stop earlier because all metal is solid.
     """
 
     cells: int
@@ -405,7 +447,9 @@ class MissingInputsError(ValueError):
         )
 
 
-def _remedy(settings: RunSettings) -> str:
+def _remedy(estimate: RunEstimate, settings: RunSettings) -> str:
+    if estimate.time_steps is None:  # refused for its memory, before the steps were known
+        return "A coarser grid or less sand takes less memory"
     if settings.time_step_s is None:
         text = "A coarser grid, less sand or an earlier end time makes it smaller"
         if settings.safety_factor is not None and settings.safety_factor < 1.0:
@@ -414,6 +458,15 @@ def _remedy(settings: RunSettings) -> str:
     return (
         f"The inputs give a time step of {settings.time_step_s:.6g} s: a longer one or an earlier "
         "end time takes fewer steps; a coarser grid or less sand takes less memory and time"
+    )
+
+
+def _early_stop(estimate: RunEstimate, settings: RunSettings) -> str:
+    if not settings.stop_when_solid or estimate.time_steps is None:
+        return ""
+    return (
+        f". The estimate is for all steps up to the end time of {settings.end_time_s:.6g} s, but "
+        "the run stops when all metal is solid: give an end time not far above the time you expect"
     )
 
 
@@ -431,7 +484,8 @@ class RunRefusedError(ValueError):
         self.estimate = estimate
         self.exceeded = tuple(exceeded)
         super().__init__(
-            f"the solidification run was not started: {'; '.join(exceeded)}. {_remedy(settings)}"
+            f"the solidification run was not started: {'; '.join(exceeded)}. "
+            f"{_remedy(estimate, settings)}{_early_stop(estimate, settings)}"
         )
 
 
@@ -565,7 +619,7 @@ def run_solidification(
     registry: ReaderRegistry | None = None,
     resolver: ProfileResolver | None = None,
     limits: RunLimits | None = None,
-    update_step: UpdateStepFactory = NumpyUpdateStep,
+    update_step: UpdateStepFactory = NativeUpdateStep,
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
     now: datetime | None = None,
@@ -595,7 +649,7 @@ def prepare_solidification(
     registry: ReaderRegistry | None = None,
     resolver: ProfileResolver | None = None,
     limits: RunLimits | None = None,
-    update_step: UpdateStepFactory = NumpyUpdateStep,
+    update_step: UpdateStepFactory = NativeUpdateStep,
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
     now: datetime | None = None,
@@ -608,7 +662,7 @@ def prepare_solidification(
         registry: readers for the model of a project; not needed for a surface mesh.
         resolver: the foundry profile, for temperatures and materials the inputs leave out.
         limits: limits of the run; without them only the number of cells is limited.
-        update_step: makes the implementation of the time step.
+        update_step: makes the implementation of the time step (module docstring, "Time step").
         check_cancelled: called before every stage and trial step; raises to stop.
         report_stage: called with the key of each stage before it starts.
         now: time of the run for the provenance; the current UTC time when left out.
@@ -673,8 +727,10 @@ def prepare_solidification(
         sand_material=given.sand_material,
         open_tops=open_tops,
         up=up,
+        mold_above_open_top_m=inputs.mold_above_open_top_m,
         max_cells=limits.max_cells,
     )
+    _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
 
     stages.start(STAGE_RUN_ESTIMATE)
@@ -685,6 +741,7 @@ def prepare_solidification(
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
+        *(_rule_warning(w) for w in _mold_height_warnings(domain)),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -780,6 +837,11 @@ def _open_tops(inputs: SolidificationInputs) -> tuple[str, ...]:
     names = tuple(body.name for body in inputs.bodies if body.open_top)
     if inputs.open_casting_top:
         names = (CASTING_BODY_NAME, *names)
+    if not names and inputs.mold_above_open_top_m is not None:
+        raise ValueError(
+            "mold_above_open_top_m is given, but no body has an open top; set open_top of the "
+            "riser or open_casting_top, or leave it out"
+        )
     if not names and inputs.outer is not None and inputs.outer.open_metal is not None:
         raise ValueError(
             "outer gives a condition for open metal, but no body has an open top; set open_top of "
@@ -942,7 +1004,9 @@ class _Given:
         assert mold is not None
         assert materials is not None
         origin = "caller"
-        cut = _cut_sides(inputs.sand_thickness_m, inputs.outer)
+        cut = _cut_sides(
+            inputs.sand_thickness_m, inputs.outer, has_open_top=bool(_open_tops(inputs))
+        )
         warnings = (*pour.warnings, *mold.warnings, *_symmetry_warnings(inputs.outer, cut))
         if inputs.materials is None and resolver is not None:
             profile = resolver.profile
@@ -1168,7 +1232,7 @@ def _estimate(
     model = given.materials[given.alloy_id].material.thermal_model
     fields = len(inputs.settings.output_times_s) * (1 if model is ThermalModel.ENTHALPY else 2)
     memory = (
-        cells * (RUN_BYTES_PER_CELL + OUTPUT_BYTES_PER_CELL * fields)
+        cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * fields)
         + metal_cells * METAL_BYTES_PER_CELL
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
@@ -1198,6 +1262,13 @@ def _estimate(
     return estimate
 
 
+def _bytes_per_cell(update_step: UpdateStepFactory) -> int:
+    """Peak memory of a run per cell with this step; that of the NumPy step for an unknown one."""
+    if isinstance(update_step, partial):  # one of a partial is a single one too
+        update_step = update_step.func
+    return NATIVE_RUN_BYTES_PER_CELL if update_step is NativeUpdateStep else RUN_BYTES_PER_CELL
+
+
 def _step_count(end_time_s: float, time_step_s: float) -> int:
     """Steps of equal length up to the end time, the last one shorter, as the solver takes them."""
     quotient = end_time_s / time_step_s
@@ -1214,6 +1285,8 @@ def _step_count(end_time_s: float, time_step_s: float) -> int:
 
 def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSettings) -> None:
     exceeded: list[str] = []
+    # The run may stop long before its end time; how long it takes until then is not known.
+    about = "at most about" if settings.stop_when_solid else "about"
     if limits.max_memory_bytes is not None and estimate.memory_bytes > limits.max_memory_bytes:
         exceeded.append(
             f"it needs about {estimate.memory_bytes} bytes of memory for {estimate.cells} cells, "
@@ -1226,15 +1299,16 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSetting
             reason = "the inputs give the time step"
         elif settings.safety_factor is not None:
             reason += f", times the safety factor {settings.safety_factor:.6g} of the inputs"
+        steps_text = f"at most {steps}" if settings.stop_when_solid else str(steps)
         exceeded.append(
-            f"it needs {steps} time steps of {estimate.time_step_s:.6g} s ({reason}), "
+            f"it needs {steps_text} time steps of {estimate.time_step_s:.6g} s ({reason}), "
             f"above the limit of {limits.max_time_steps} steps"
         )
     duration = estimate.duration_s
     longest = limits.max_duration_s
     if longest is not None and duration is not None and duration > longest:
         exceeded.append(
-            f"it would take about {duration:.3g} s on this machine, above the limit of "
+            f"it would take {about} {duration:.3g} s on this machine, above the limit of "
             f"{longest:.6g} s"
         )
     if exceeded:
@@ -1265,7 +1339,9 @@ def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
     return tuple(regions)
 
 
-def _cut_sides(sand_thickness_m: ArrayLike, outer: OuterConditions | None) -> frozenset[Side]:
+def _cut_sides(
+    sand_thickness_m: ArrayLike, outer: OuterConditions | None, *, has_open_top: bool
+) -> frozenset[Side]:
     """The sides without sand, where the casting is cut; each must be a plane of symmetry."""
     thickness = np.asarray(sand_thickness_m, dtype=object)
     if thickness.shape != (len(_SIDES), 2):
@@ -1283,8 +1359,28 @@ def _cut_sides(sand_thickness_m: ArrayLike, outer: OuterConditions | None) -> fr
                 f"the sand thickness on {side.value} is 0, so the casting is cut there and the "
                 "side must be a plane of symmetry: give outer.sides a SymmetryPlane for it, or "
                 "give that side sand"
+                + (
+                    "; for a mold that ends level with an open top, give sand and set "
+                    "mold_above_open_top_m to 0"
+                    if has_open_top
+                    else ""
+                )
             )
     return frozenset(cut)
+
+
+def _require_free_open_tops(domain: GeneratedMaterialDomain, outer: OuterConditions | None) -> None:
+    """Where the mold ends at an open top, a symmetry plane would replace the open surface."""
+    if domain.mold_above_open_top_m is None or outer is None:
+        return
+    top = domain.open_tops[0]
+    side = _SIDES[top.axis][top.upwards]
+    if isinstance(outer.sides.get(side), SymmetryPlane):
+        raise ValueError(
+            f"mold_above_open_top_m says that the mold ends on {side.value}, but outer.sides "
+            "gives that side a SymmetryPlane, which would close the open top; give the side a "
+            "condition of the upper surface of the mold"
+        )
 
 
 def _symmetry_warnings(
@@ -1314,6 +1410,46 @@ def _symmetry_warnings(
     )
 
 
+_HEIGHT_DIGITS: Final = 4
+"""Significant digits of the height of the mold in its warning, those the app shows of a length."""
+
+
+def _shown_height_m(height_m: float) -> float:
+    """The height rounded down to what the message and the app show, at least to 0.01 mm.
+
+    A height given as input is rounded up to whole cells, so a copied number that is a little too
+    large would add a layer of them.
+    """
+    decimals = min(5, _HEIGHT_DIGITS - 1 - math.floor(math.log10(height_m)))
+    scale = 10.0**decimals
+    return round(math.floor(round(height_m * scale, 6)) / scale, decimals)
+
+
+def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
+    """The height of the mold above an open top was not given (#2503)."""
+    if not domain.open_tops or domain.mold_above_open_top_m is not None:
+        return ()
+    top = domain.open_tops[0]
+    # The cells above an open top are not in the domain: the highest top has the fewest of them.
+    above = np.count_nonzero(domain.domain.material_ids == OUTSIDE_DOMAIN_ID, axis=top.axis)
+    layers = int(above[above > 0].min())
+    height_m = _shown_height_m(layers * domain.domain.spacing_m[top.axis])
+    return (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=MOLD_HEIGHT_QUANTITY,
+            value=height_m,
+            message=(
+                f"the mold ends {height_m:.6g} m above the highest open top, as the sand thickness "
+                "says, because its height there was not given. If the open top is "
+                "level with the mold, the mold above it takes up heat that it would not take up in "
+                "reality, and the metal freezes too soon. Give mold_above_open_top_m, 0 for a "
+                "level top"
+            ),
+        ),
+    )
+
+
 def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
     """Another metal body reaches a side without sand, and the casting ends before it (#2482)."""
     cut = {(face.name, face.axis, face.at_maximum) for face in domain.cut_faces}
@@ -1321,7 +1457,7 @@ def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarnin
         (pair[at_maximum], [name for name, *where in sorted(cut) if where == [axis, at_maximum]])
         for axis, pair in enumerate(_SIDES)
         for at_maximum in (False, True)
-        if domain.sand_cells[axis][at_maximum] == 0
+        if domain.sand_thickness_m[axis][at_maximum] == 0
         and (CASTING_BODY_NAME, axis, at_maximum) not in cut
     ]
     if not sides:
@@ -1427,6 +1563,7 @@ def _provenance(
             ],
             "open_tops": list(open_tops),
             "up": None if up is None else list(up),
+            "mold_above_open_top_m": _plain(inputs.mold_above_open_top_m),
             "thermocouples": [
                 {"name": point.name, "position_m": [float(x) for x in point.position_m]}
                 for point in inputs.thermocouples
