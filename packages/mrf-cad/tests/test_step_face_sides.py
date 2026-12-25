@@ -518,6 +518,26 @@ def _refused_with_the_parameter_curves(path: Path, monkeypatch: pytest.MonkeyPat
     return False
 
 
+@pytest.mark.parametrize("pose", [POSES[2], POSES[4]])
+def test_each_repair_is_tried_without_the_parameter_curves(
+    pose: tuple[tuple[float, float, float], float],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The first pose needs the second repair of that attempt and the other pose the third."""
+    shape = _turned(_mirrored(_two_holes_on_the_seam(), (1.0, 0.0, 1.0)), *pose)
+    assert _refused_with_the_parameter_curves(_written(shape, tmp_path / "a.step"), monkeypatch)
+
+    _assert_read(shape, tmp_path / "a.step")
+
+
+def test_the_parameter_curves_are_used_before_they_are_dropped(tmp_path: Path) -> None:
+    """This ball with three holes is read right only with the curves."""
+    three_holes = _cut(_two_holes_on_the_seam(), _arm(radius_m=0.004))
+
+    _assert_read(_turned(_mirrored(three_holes), *POSES[12]), tmp_path / "a.step")
+
+
 @pytest.mark.parametrize("form", TRIANGLE_FORMS)
 @pytest.mark.parametrize("joined", [_cut, _fused])
 def test_a_body_of_triangles_does_not_stop_the_read_without_parameter_curves(
