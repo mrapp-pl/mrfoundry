@@ -207,6 +207,20 @@ The same mirror explains the error of a mold box that is too small: the heat tha
 back. The run warns when the outer mold cells warm too much (`BOX_HEATING_TOLERANCE` in
 `solver.py`). Cells at a symmetry plane do not count there.
 
+A side that is held at a temperature or cooled by convection acts the other way: it draws off heat
+that the sand would have kept, and the metal freezes too soon. The outer cells then stay near the
+temperature of the side, however close the metal is, so the run looks at the heat through the side as
+well. It takes the face with the most heat per area until all metal is solid, and divides by what the
+metal gives off until it is solid per area of its faces toward the mold. The run warns above
+`SIDE_HEAT_TOLERANCE`, unless the temperature has already given the same warning. A side at a
+temperature other than that of the mold passes heat in a box of any size, also through the sides beside it. The
+warning then says that the conditions can be the cause.
+
+The limit was measured with sand-like molds. A side can still be too near without a warning when the
+mold takes up very little heat, or when a far heavier body that is cooled strongly from outside
+shares the mold with a thin wall. The docstring of `SIDE_HEAT_TOLERANCE` gives the numbers. In such a
+case compare with a larger box.
+
 ## The step limit
 
 ### The rule

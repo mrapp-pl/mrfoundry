@@ -21,6 +21,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
+import h5py
 import numpy as np
 import pytest
 
@@ -40,7 +41,8 @@ from mrfoundry.core.profile import (
     ProjectOverride,
     load_profile,
 )
-from mrfoundry.geometry import t0
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry import ImportWarning, ImportWarningCode, t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader, SurfaceMeshReadResult
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
@@ -50,7 +52,7 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
 )
 from mrfoundry.mesh.errors import CellLimitError
-from mrfoundry.project import MoldOrientation, load_project, save_project
+from mrfoundry.project import AnalysisWarning, MoldOrientation, load_project, save_project
 from mrfoundry.solid import (
     Adiabatic,
     ConductionProblem,
@@ -62,10 +64,14 @@ from mrfoundry.solid import (
     PrescribedTemperature,
     RunSettings,
     Side,
+    SolidificationResult,
     SymmetryPlane,
     ThermalState,
     Thermocouple,
     UpdateStepFactory,
+    load_solidification_result,
+    save_solidification_result,
+    save_xdmf_description,
     simulate_solidification,
 )
 from mrfoundry.workflow import (
@@ -87,8 +93,10 @@ from mrfoundry.workflow import (
     import_casting_model,
     prepare_solidification,
     run_solidification,
+    save_solidification_run,
 )
 from mrfoundry.workflow import solidification as module
+from mrfoundry.workflow.distance_analysis import _rule_warning
 from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     MOLD_TEMPERATURE_PARAMETER,
@@ -606,6 +614,29 @@ def test_an_open_riser_on_a_casting_gets_up_from_the_project(tmp_path: Path) -> 
         run_solidification(path, replace(given, up=(0.0, 1.0, 0.0)), registry=STL_ONLY)
 
 
+def test_a_second_top_and_metal_above_an_open_top_give_warnings() -> None:
+    # The cube carries an open riser and is joined at its side to a block that stands higher.
+    low, high = CUBE.mesh.bounds_m
+    top_m = high[2]
+    prongs = t0.boxes_union_mesh(
+        [
+            ((low[0], low[1], top_m), (low[0] + 0.01, high[1], top_m + 0.03)),
+            ((high[0] - 0.01, low[1], top_m), (high[0], high[1], top_m + 0.01)),
+        ]
+    )
+    mesh = SurfaceMesh.from_arrays(prongs.vertices, prongs.faces, merge_vertices=False)
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, mesh, open_top=True)
+    beside = box((high[0], low[1], low[2]), (high[0] + 0.02, high[1], top_m + 0.05))
+    runner = MoldAssemblyBody("runner", BodyRole.GATING, beside)
+    given = inputs(bodies=(riser, runner), up=UP, outer=OuterConditions(open_metal=Adiabatic()))
+    found = {w.quantity: w for w in run_solidification(CUBE.mesh, given).warnings}
+    second, above = found["domain_second_top_cells"], found["domain_metal_layers_above_open_top"]
+    assert second.value == 4.0
+    assert "'riser' (4 cm2 about 20 mm lower)" in second.message
+    assert above.value == 2.0
+    assert "'riser' (up to about 20 mm higher)" in above.message
+
+
 @pytest.mark.parametrize("axis", [0, 1, 2])
 @pytest.mark.parametrize("sign", [1.0, -1.0])
 def test_a_riser_is_open_in_every_direction(axis: int, sign: float) -> None:
@@ -807,6 +838,30 @@ def test_a_solid_fraction_replaces_the_melting_temperature() -> None:
     with pytest.raises(MissingInputsError) as caught:
         run_solidification(CUBE.mesh, inputs(materials={**MATERIALS, ALLOY: by_volume}))
     assert caught.value.missing == (f"{ALLOY}: density_liquid_kg_per_m3",)
+
+
+@pytest.mark.parametrize(
+    ("offset_m", "quantity"),
+    [
+        (-0.01, "domain_body_lost_cells_share"),
+        (0.0, None),
+        (0.002, "domain_body_gap_closed"),
+        (0.007, "domain_body_gap_opened"),
+        (0.01, "domain_body_without_metal_contact"),
+    ],
+)
+def test_bodies_that_do_not_meet_as_drawn_give_warnings(
+    offset_m: float, quantity: str | None
+) -> None:
+    low, high = CUBE.mesh.bounds_m
+    bottom_m = high[2] + offset_m
+    mesh = box((low[0], low[1], bottom_m), (high[0], high[1], bottom_m + 0.02))
+    chill = MoldAssemblyBody("chill 1", BodyRole.CHILL, mesh, SAND)
+    run = run_solidification(CUBE.mesh, inputs(bodies=(chill,), sand_thickness_m=0.04))
+    kinds = ("lost", "gap", "without")
+    found = [w for w in run.warnings if any(f"_{kind}_" in str(w.quantity) for kind in kinds)]
+    assert [w.quantity for w in found] == ([] if quantity is None else [quantity])
+    assert all("'chill 1'" in w.message for w in found)
 
 
 @pytest.mark.parametrize("role", [BodyRole.CHILL, BodyRole.SLEEVE, BodyRole.CORE])
@@ -1171,6 +1226,20 @@ def test_a_thin_heated_layer_reaches_the_result() -> None:
 def test_a_small_mold_box_reaches_the_result() -> None:
     settings = RunSettings(end_time_s=60.0, stop_when_solid=True)
     assert "outer_mold_temperature_rise_k" in _warned(settings=settings, sand_thickness_m=0.01)
+
+
+def test_a_near_side_at_the_mold_temperature_reaches_the_result() -> None:
+    held = dict.fromkeys(
+        (Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX),
+        PrescribedTemperature(300.0),
+    )
+    found = _warned(
+        settings=RunSettings(end_time_s=3000.0, stop_when_solid=True),
+        sand_thickness_m=0.05,
+        outer=OuterConditions(held),
+    )
+    assert "outer_mold_heat_share" in found
+    assert "outer_mold_temperature_rise_k" not in found
 
 
 def test_the_staircase_area_reaches_the_result() -> None:
@@ -1933,6 +2002,7 @@ def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
     # The sand beside the top gets hot. That is an error of the box only without a condition.
     assert warming in quantities(run(0.1, {}))
     assert warming not in quantities(run(0.1, air))
+    assert "outer_mold_heat_share" not in quantities(run(0.1, air))
     # The same physics as without a condition, so the same warning.
     adiabatic = run(0.1, {Side.Z_MAX: Adiabatic()})
     assert warming in quantities(adiabatic)
@@ -2068,3 +2138,266 @@ def test_the_height_in_the_warning_is_never_above_the_real_one() -> None:
     assert _shown_height_m(3 * 0.1) == 0.3
     assert _shown_height_m(1.23456) == 1.234
     assert _shown_height_m(0.0005) == 0.0005
+
+
+# --- saving a run -------------------------------------------------------------------------
+
+
+def saved(run: SolidificationRun, folder: Path) -> SolidificationResult:
+    save_solidification_run(run, folder / "results.h5")
+    return load_solidification_result(folder / "results.h5")
+
+
+def assert_all_warnings(run: SolidificationRun, loaded: SolidificationResult) -> None:
+    """The file holds the warnings of the run in their order; none of them is of the import."""
+    assert tuple(_rule_warning(warning) for warning in loaded.warnings) == run.warnings
+    assert set(run.result.warnings) <= set(loaded.warnings)
+
+
+def half_in_sand() -> SolidificationRun:
+    """Half a cube, by mistake with sand at the cut face: it freezes much too soon (#2551)."""
+    return run_solidification(
+        box((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+        inputs(
+            settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+            outer=OuterConditions({Side.X_MIN: SymmetryPlane()}),
+        ),
+    )
+
+
+def test_half_a_cube_with_sand_at_the_cut_keeps_its_warning(tmp_path: Path) -> None:
+    run = half_in_sand()
+    loaded = saved(run, tmp_path)
+    assert SYMMETRY_PLANE_QUANTITY in [warning.quantity for warning in loaded.warnings]
+    assert SYMMETRY_PLANE_QUANTITY not in [warning.quantity for warning in run.result.warnings]
+    assert_all_warnings(run, loaded)
+    np.testing.assert_array_equal(loaded.solidification_time_s, run.result.solidification_time_s)
+    assert loaded.provenance == run.result.provenance
+
+
+def of_uncut_casting(folder: Path) -> SolidificationRun:
+    runner = MoldAssemblyBody(
+        "runner", BodyRole.GATING, box((-0.1, -0.01, 0.02), (0.1, 0.01, 0.04))
+    )
+    half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
+    return run_solidification(half, inputs(bodies=(runner,), **_cut(Side.X_MIN)))
+
+
+def of_open_riser(folder: Path) -> SolidificationRun:
+    riser = replace(on_cube("riser", BodyRole.RISER), open_top=True)
+    outer = OuterConditions(open_metal=Adiabatic())
+    return run_solidification(CUBE.mesh, inputs(bodies=(riser,), up=(0.0, 0.0, 1.0), outer=outer))
+
+
+def of_coarse_grid(folder: Path) -> SolidificationRun:
+    return run_solidification(PLATE.mesh, inputs())
+
+
+def without_sources(folder: Path) -> SolidificationRun:
+    return run_solidification(
+        CUBE.mesh,
+        inputs(
+            pour_temperature_k=SourcedValue(1000.0, ()),
+            mold_temperature_k=SourcedValue(300.0, ()),
+        ),
+    )
+
+
+def of_draft_materials(folder: Path) -> SolidificationRun:
+    profile = _profile(folder, with_mold_temperature=False).profile
+    assert profile is not None
+    own = {
+        name: replace(
+            m, entries={key: replace(e, layer=Layer.USER) for key, e in m.entries.items()}
+        )
+        for name, m in MATERIALS.items()
+    }
+    resolver = ProfileResolver(replace(profile, materials=cast(MaterialRegistry, own)))
+    return run_solidification(CUBE.mesh, inputs(materials=None), resolver=resolver)
+
+
+def of_draft_temperatures(folder: Path) -> SolidificationRun:
+    materials = by_id(alloy(STEEL, melting_k=1700.0), mold(), contact(1000.0, alloy_id=STEEL))
+    return run_solidification(
+        CUBE.mesh,
+        inputs(
+            alloy_id=STEEL, materials=materials, pour_temperature_k=None, mold_temperature_k=None
+        ),
+        resolver=_profile(folder, with_mold_temperature=True),
+    )
+
+
+@pytest.mark.parametrize(
+    ("run_of", "expected"),
+    [
+        (of_uncut_casting, {UNCUT_CASTING_QUANTITY}),
+        (of_open_riser, {MOLD_HEIGHT_QUANTITY}),
+        (of_coarse_grid, {"voxels_across_thinnest_wall"}),
+        (without_sources, {"pour_temperature_k", "mold_temperature_k"}),
+        (of_draft_materials, {PROFILE_MATERIALS_QUANTITY}),
+        (of_draft_temperatures, set()),
+    ],
+)
+def test_every_warning_of_the_workflow_survives(
+    run_of: Any, expected: set[str], tmp_path: Path
+) -> None:
+    run = run_of(tmp_path)
+    of_solver = {_rule_warning(warning) for warning in run.result.warnings}
+    of_workflow = {warning.quantity for warning in run.warnings if warning not in of_solver}
+    assert of_workflow
+    assert expected <= of_workflow
+    assert_all_warnings(run, saved(run, tmp_path))
+
+
+class _WarningReader:
+    """Stands in for the STEP reader of ``mrf-cad``, whose messages name the file."""
+
+    name = "step"
+    suffixes = frozenset({".step"})
+    declares_units = True
+
+    def read(self, path: Path, source_unit: str | None) -> SurfaceMeshReadResult:
+        read = StlReader().read(path, "mm")
+        warnings = tuple(
+            ImportWarning(code, f"{path.name} has a problem: {code.value}")
+            for code in ImportWarningCode
+        )
+        return replace(read, reader=self.name, warnings=warnings)
+
+
+def test_every_warning_of_the_import_survives_without_the_file_name(tmp_path: Path) -> None:
+    registry = ReaderRegistry([_WarningReader()])
+    project_of(CUBE, tmp_path)
+    source, path = tmp_path / "secret customer.step", tmp_path / "secret customer.mrcast"
+    shutil.copy(tmp_path / "casting.stl", source)
+    imported = import_casting_model(source, None, registry=registry, now=NOW)
+    create_project_from_import(imported, path, now=NOW)
+    run = run_solidification(path, inputs(), registry=registry)
+    loaded = saved(run, tmp_path)
+
+    count = len(ImportWarningCode)
+    assert [w.quantity for w in run.warnings[:count]] == ["import"] * count
+    assert loaded.warnings[:count] == tuple(
+        RuleWarning(
+            code=WarningCode.LOW_CONFIDENCE,
+            quantity=f"import.{code.value}",
+            message=f"the model file has a problem: {code.value}",
+        )
+        for code in ImportWarningCode
+    )
+    assert tuple(_rule_warning(w) for w in loaded.warnings[count:]) == run.warnings[count:]
+    assert b"secret" not in (tmp_path / "results.h5").read_bytes()
+
+
+def test_infinite_and_open_values_of_warnings_survive(tmp_path: Path) -> None:
+    """The form of a project has no infinity, so the originals of the solver are used."""
+    run = without_sources(tmp_path)
+    of_solver = RuleWarning(
+        code=WarningCode.NON_FINITE,
+        quantity="q",
+        value=math.inf,
+        valid_range=ValidityRange(min=1.0, max=math.inf, unit="K"),
+        message="fictitious",
+    )
+    of_workflow = AnalysisWarning(
+        code="out_of_range", message="low", quantity="w", value=0.5, valid_min=1.0, unit="m"
+    )
+    open_below = AnalysisWarning(
+        code="out_of_range", message="high", quantity="v", value=2.5, valid_max=2.0, unit="m"
+    )
+    changed = replace(
+        run,
+        result=replace(run.result, warnings=(of_solver,)),
+        warnings=(of_workflow, _rule_warning(of_solver), open_below),
+    )
+    first, second, third = saved(changed, tmp_path).warnings
+    assert third.value == 2.5
+    assert third.valid_range == ValidityRange(min=-math.inf, max=2.0, unit="m")
+    assert second == of_solver
+    assert first.value == 0.5
+    assert first.valid_range == ValidityRange(min=1.0, max=math.inf, unit="m")
+
+
+def test_the_provenance_of_a_project_run_comes_back(tmp_path: Path) -> None:
+    riser = on_cube("riser", BodyRole.RISER)
+    run = run_solidification(
+        project_of(CUBE, tmp_path), inputs(bodies=(riser,)), registry=STL_ONLY, now=NOW
+    )
+    given = run.provenance
+    [casting] = [body for body in given["inputs"]["bodies"] if body["role"] == "casting"]
+    estimate = dict(given["estimate"])
+    del estimate["duration_s"]
+    loaded = saved(run, tmp_path)
+    assert loaded.workflow_provenance == {
+        "workflow": given["workflow"],
+        "model_sha256": hashlib.sha256((tmp_path / "casting.stl").read_bytes()).hexdigest(),
+        "casting_surface_sha256": casting["surface_sha256"],
+        "pour_temperature": {
+            "value_k": 1000.0,
+            "source_keys": ["FakePour2000"],
+            "origin": "caller",
+        },
+        "mold_temperature": {
+            "value_k": 300.0,
+            "source_keys": ["FakeMold2000"],
+            "origin": "caller",
+        },
+        "estimate": estimate,
+    }
+    # Loading and saving again loses nothing.
+    save_solidification_result(loaded, tmp_path / "again.h5")
+    assert (tmp_path / "again.h5").read_bytes() == (tmp_path / "results.h5").read_bytes()
+
+
+def test_a_run_from_a_mesh_has_only_the_hash_of_its_surface(tmp_path: Path) -> None:
+    run = run_solidification(CUBE.mesh, inputs())
+    provenance = saved(run, tmp_path).workflow_provenance
+    assert provenance is not None
+    assert provenance["model_sha256"] is None
+    other = SurfaceMesh.from_arrays(CUBE.mesh.vertices_m * 1.5, CUBE.mesh.faces)
+    another = saved(run_solidification(other, inputs()), tmp_path).workflow_provenance
+    assert another is not None
+    assert another["casting_surface_sha256"] != provenance["casting_surface_sha256"]
+
+
+def test_two_equal_runs_give_the_same_bytes_and_stay_as_they_were(tmp_path: Path) -> None:
+    run, again = half_in_sand(), half_in_sand()
+    # The duration is measured, so it can differ between them; here it surely does.
+    slower = {**again.provenance["estimate"], "duration_s": 1e6}
+    again = replace(again, provenance={**again.provenance, "estimate": slower})
+    before = run.result.warnings
+    save_solidification_run(run, tmp_path / "a.h5")
+    save_solidification_run(again, tmp_path / "b.h5")
+    assert (tmp_path / "a.h5").read_bytes() == (tmp_path / "b.h5").read_bytes()
+    assert run.result.warnings is before
+    assert run.result.workflow_provenance is None
+
+
+def test_the_fields_and_the_xdmf_description_are_those_of_the_plain_result(
+    tmp_path: Path,
+) -> None:
+    run = half_in_sand()
+    texts, digests = [], []
+    for folder in (tmp_path / "plain", tmp_path / "run"):
+        folder.mkdir()
+        path = folder / "results.h5"
+        if folder.name == "run":
+            save_solidification_run(run, path)
+        else:
+            save_solidification_result(run.result, path)
+        texts.append(save_xdmf_description(path).read_bytes())
+        with h5py.File(path) as file:
+            digests.append(
+                {
+                    name: dataset.attrs["sha256"]
+                    for name, dataset in file.items()
+                    if name not in ("warnings_json", "workflow_provenance_json")
+                }
+            )
+    assert texts[0] == texts[1]
+    assert digests[0] == digests[1]
+
+
+def test_the_limit_reaches_the_file(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="must be positive"):
+        save_solidification_run(half_in_sand(), tmp_path / "a.h5", max_uncompressed_bytes=0)
