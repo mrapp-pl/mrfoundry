@@ -29,10 +29,12 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
   is chosen (2), a parting plane is set (3), an alloy is stored (4), at least one stored
   analysis is current (6), a STEP solid is stored (10). An analysis is current when it ran on the
   casting model the project holds now and has a modulus computed with the current method
-  version; an old analysis stored without a modulus does not count, and neither does one whose
+  version, or with a newer one that a later version of mrFOUNDRY stored; an old analysis
+  stored without a modulus does not count, and neither does one whose
   modulus is undefined because the voxels were too coarse for the casting: run that one again
-  with a finer voxel size. The app stores a STEP solid only in a project made from a
-  STEP model whose solid could be stored.
+  with a finer voxel size. An analysis from before mrFOUNDRY turned triangles that face the wrong
+  way at import, of a model that has such triangles, does not count either.
+  The app stores a STEP solid only in a project made from a STEP model whose solid could be stored.
 - "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 4, 6 and 10
   show it until they are done. Some of them also give a reason:
   - Step 3 has the reason "The parting plane needs the mold top of step 2 first." while no mold
@@ -42,8 +44,12 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
   - Step 4 has the reason "No alloy is set in the project." until an alloy is chosen (row 4
     above).
   - Step 6 has the reason "No stored analysis fits the current model and modulus method; run the
-    analysis again." when the project holds analyses but none of them is current. Without any
-    stored analysis it is "Not set" with no reason.
+    analysis again." when the project holds analyses but none of them is current. When one of them
+    fits both and only the wrongly facing triangles make it outdated, the reason is "Analysis
+    stored before the import turned triangles facing the wrong way; run it again." Without any
+    stored analysis step 6 is "Not set" with no reason. The Project panel marks each stored modulus
+    from an older modulus method or from such triangles with a warning sign (⚠), also when a newer
+    analysis has made step 6 "Done".
   - Step 10 stays "Not set" for good when the project has no STEP solid, and the reason says why
     (row 10 above): "The model is not a STEP file, so the project has no solid to export." in a
     project made from an STL file, and "The solid of the STEP model was not stored when the

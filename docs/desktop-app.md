@@ -538,7 +538,12 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   warning sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say
   "Computed with an older modulus method (v3, current v4); run the analysis again." When the whole
   analysis was stored by an older version, the panel also says "Computed with an older distance
-  analysis (v4, current v5); run the analysis again." Use the model of the whole casting:
+  analysis (v4, current v5); run the analysis again." An analysis from before mrFOUNDRY turned
+  triangles that face the wrong way at import, of a model that has such triangles, gets "Stored
+  before the program turned triangles that face the wrong way at import; the modulus, the hot spots
+  and the necks can be wrong. Run the analysis again." Its modulus has the same warning sign (⚠) in
+  the column, and the tooltip says that the modulus can be wrong. Use the model of the whole
+  casting:
   [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
   and no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is

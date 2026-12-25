@@ -61,7 +61,9 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     OLD_DISTANCE_ANALYSIS_QUANTITY,
+    UNTURNED_TRIANGLES_QUANTITY,
     outdated_analysis_version,
+    predates_triangle_repair,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
@@ -496,6 +498,13 @@ class FieldPanel(QDockWidget):
                     "run the analysis again."
                 ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
             )
+        if predates_triangle_repair(analysis.record):
+            lines.append(
+                self.tr(
+                    "Stored before the program turned triangles that face the wrong way at import; "
+                    "the modulus, the hot spots and the necks can be wrong. Run the analysis again."
+                )
+            )
         lines.append(self.modulus_text(analysis))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
@@ -704,6 +713,13 @@ class FieldPanel(QDockWidget):
                 "the necks, the feeding routes and the padding advice taken from it can be wrong. "
                 "Run the analysis again."
             ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
+        if warning.quantity == UNTURNED_TRIANGLES_QUANTITY:
+            return self.tr(
+                "The analysis was stored before mrFOUNDRY turned triangles that face the wrong way "
+                "at import, and the model has such triangles: the modulus, the hot spots, the "
+                "feeding zones, the necks, the feeding routes and the padding advice can be wrong. "
+                "Run the analysis again."
+            )
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
             minimum = warning.valid_min
             return self.tr(
