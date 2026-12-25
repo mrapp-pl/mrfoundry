@@ -1280,16 +1280,18 @@ warning: the volume profile covers the casting alone: the risers fill together w
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. `project_name`, `casting_model`
-  (the `path` of the model file in the project and its `sha256`) and `program` (`build_commit` and
+  (the `path` of the model file in the project, its `sha256`, the `length_unit` it was read in and
+  `scale_to_meters`, the length of one such unit) and `program` (`build_commit` and
   `app_version`) say what the result belongs to: two versions of a model with the same file name
-  have different hashes. There is no date, so the same project, inputs and program give the same
+  have different hashes, and one STL file imported with two `--unit` values has two length units.
+  There is no date, so the same project, inputs and program give the same
   file. An existing file is replaced only with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
   case, also with a dot or a space at the end), or a link to such a file, is refused, also with
   `--force`, so that the result cannot replace another project. When the file cannot be written,
   nothing is printed but the `error:` line (exit code 1).
 - `--html` also writes the calculation to one self-contained HTML page with the styles of the
   project report; nothing in it is loaded from the network. It shows the same result and warnings
-  as the terminal, with the project name, the model file with its SHA-256, the inputs with their
+  as the terminal, with the project name, the model file with its SHA-256 and length unit, the inputs with their
   sources and validity ranges, the limits of the model, and the build commit and the app version of
   the program that wrote the page. The page says that the model is not validated against measured
   pours and that the calculation is not stored in the project. A result without a pour time gives a page too.
