@@ -2,8 +2,8 @@
 
 uv run python studies/open-decisions/compare_unequal_voxels.py
 
-For the numbers from before #2320, check out 5b96b95 in a second folder and put the ``src`` folders of
-its packages first in PYTHONPATH. All values are invented.
+For the numbers from before #2320, check out 5b96b95 in a second folder and put the ``src`` folders
+of its packages first in PYTHONPATH. All values are invented.
 """
 
 from __future__ import annotations
