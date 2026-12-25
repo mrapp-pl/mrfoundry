@@ -50,8 +50,8 @@ because of the voxel grid (:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.
 neck_radius_uncertainty_m`), or that this is not known.
 
 With a field of an older version of the distance analysis, a ``convergence note:`` line after the
-check says that it calculates new fields, and a ``padding note:`` line after the routes, repeated on
-stderr next to the advice to pad the necks, that the padding can be too small
+results of the check says that it calculates new fields, and a ``padding note:`` line after the
+routes that the padding of the necks can be too small. Both are repeated on stderr after the warnings
 (:mod:`mrfoundry.app.analysis_version_text`).
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
@@ -309,21 +309,26 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"warnings: {len(messages)}", file=out)
     print(f"total time: {result.total_time_s:.3f} s", file=out)
     old_field = outdated_analysis_version(record) is not None
+    old_convergence = old_field and convergence is not None
     old_padding = old_field and routes is not None and advises_padding(routes)
     if convergence is not None:
         _print_convergence(convergence, out)
-        if old_field:
-            print(f"convergence note: {CONVERGENCE_NOTE}", file=out)
     if routes is not None:
         _print_routes(routes, out)
         if old_padding:
             print(f"padding note: {PADDING_NOTE}", file=out)
     if route_comparison is not None:
         _print_route_comparison(route_comparison, out)
+    if old_convergence:
+        # last: the comparison of the routes belongs to the check too
+        print(f"convergence note: {CONVERGENCE_NOTE}", file=out)
     for message in messages:
         print(f"warning: {message}", file=err)
+    # The advice to pad the necks and what the check finds are warnings, so stderr can be all that a
+    # terminal shows.
+    if old_convergence:
+        print(f"note: {CONVERGENCE_NOTE}", file=err)
     if old_padding:
-        # The advice to pad the necks is a warning, so it can be all that a terminal shows.
         print(f"note: {PADDING_NOTE}", file=err)
     if cell_limit_error is not None:
         # not raised: main() flushes stdout, which now holds results, only when a code is returned

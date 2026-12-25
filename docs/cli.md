@@ -850,26 +850,27 @@ field was stored by an older version of the distance analysis, the first warning
 the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
 should be run again. A warning in the same place says so for an analysis from before mrFOUNDRY
 turned triangles that face the wrong way at import, when the model has such triangles; the modulus
-can then be wrong too. Two notes follow where they matter. With `--convergence` a `convergence
-note:` line on stdout says that the check calculates new fields at h and h/2 with the current
-version, so its numbers cannot be compared with those of the stored field. Where a warning advises
-to pad the necks, a `padding note:` line below the routes, and a `note:` on stderr after the
-warnings, say that the padding can be too small. When a later version of the program stored the
-field, the first warning says that instead and advises to update mrFOUNDRY. Then come the warnings
-stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed on the
-grid or an unlikely length unit), then those of reading the model again, then those of the hot spots
-and of the two checks. A warning with the same text is printed once. A stored import warning whose
-text is outdated is left out when reading the model again gives the same warning in today's words. A
-stored warning about the voxel volume is left out when an older modulus method gave it: the command
-checks the volumes of its own moduli with the current method. When more than four zones warn about
-their thick part, one warning stands for all of them; it names the first eight zones and the largest
-value, and each `zone` line has the value of its zone. The same holds for undecided metal. Too few
-voxels across the thinnest wall are also reported once: when the hot spot step finds the same as the
-analysis, only its own warning is printed. The `warnings:` line counts the printed warnings, while
-the number at the end of a `zone` line counts only the warnings of that zone, so it can be 0 when
-there are warnings about the whole casting or its grid. The coarse spacing of the example is for
-speed: both the analysis run before it and `mrf hot-spots` itself warn that only about 2 voxels
-cross the thinnest wall, so use a finer `--spacing-mm` for real work.
+can then be wrong too. For a field of an older version two notes come after the results,
+and again on stderr after the warnings. The `convergence note:` says that the convergence check
+calculates its own fields at h and h/2 with the current version, so its numbers cannot be compared
+with those of the stored field. The `padding note:`, where a warning advises to pad the necks, says
+that the padding can be too small. When a later version
+of the program stored the field, the first warning says that instead and advises to update
+mrFOUNDRY. Then come the warnings stored with the chosen analysis, which `mrf analyze` printed too
+(for example a gap closed on the grid or an unlikely length unit), then those of reading the model
+again, then those of the hot spots and of the two checks. A warning with the same text is printed once. A stored import
+warning whose text is outdated is left out when reading the model again gives the same warning in
+today's words. A stored warning about the voxel volume is
+left out when an older modulus method gave it: the command checks the volumes of its own moduli with
+the current method. When more than four
+zones warn about their thick part, one warning stands for all of them; it names the first eight
+zones and the largest value, and each `zone` line has the value of its zone. The same holds for
+undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot
+step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
+the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
+zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing
+of the example is for speed: both the analysis run before it and `mrf hot-spots` itself warn that
+only about 2 voxels cross the thinnest wall, so use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
 command line, 130 interrupted with Ctrl-C.

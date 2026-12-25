@@ -117,12 +117,13 @@ def test_the_command_has_both_notes_next_to_their_numbers(
     old: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out, err = _hot_spots(old, capsys, "--riser-zone", "1", "--convergence")
-    convergence = out.index(f"convergence note: {CONVERGENCE_NOTE}")
-    assert out[convergence - 1].startswith("result: ")
+    # after the comparison of the routes, which is a result of the check too
+    assert out[-1] == f"convergence note: {CONVERGENCE_NOTE}"
+    assert out[-2].startswith("route result: ")
     padding = out.index(f"padding note: {PADDING_NOTE}")
     assert out[padding - 1].startswith("unfed zones: ")
     assert any("pad the necks" in line for line in err)
-    assert err[-1] == f"note: {PADDING_NOTE}"
+    assert err[-2:] == [f"note: {CONVERGENCE_NOTE}", f"note: {PADDING_NOTE}"]
     # The general notice stays the only one.
     assert len([line for line in err if "older distance analysis" in line]) == 1
 
