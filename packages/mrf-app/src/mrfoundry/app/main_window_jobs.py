@@ -10,6 +10,8 @@ only for type checking, and members in ``MainWindow`` that call the functions he
 - The signals of the ``JobWorker`` are emitted in its thread. They are connected to bound
   methods of the window, a ``QObject`` of the GUI thread, so Qt queues the calls to that
   thread; keep them connected to the window's methods, not to the functions here.
+- A job in a child process (:class:`~mrfoundry.app.child_jobs.ChildJob`) can be canceled:
+  ``cancel_job_action`` and ``cancel_job_button`` are there only while one runs.
 - The functions reach each other through the ``MainWindow`` members, as the other modules do.
 - What a job does and what happens with its result is in the module that starts it; the jobs
   themselves are in :mod:`mrfoundry.app.background_jobs`.
@@ -18,9 +20,11 @@ only for type checking, and members in ``MainWindow`` that call the functions he
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
 from mrfoundry.app.background_jobs import Job, JobWorker, ProgressJob, is_progress_fraction
+from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS
 from mrfoundry.app.main_window_project import JOB_SAVE_PROJECT
 
@@ -55,11 +59,13 @@ def start_job(
     worker.progress_changed.connect(window._on_job_progress)
     worker.succeeded.connect(window._on_job_succeeded)
     worker.failed.connect(window._on_job_failed)
+    worker.canceled.connect(window._on_job_canceled)
     worker.finished.connect(window._on_worker_finished)
     window._worker = worker
     window._worker_kind = kind
     window._job_status_kind = kind
     window._job_stage = first_stage
+    window._job_canceling = False
     window._job_succeeded = False
     window._job_handler_failed = False
     window._job_done_message = None
@@ -69,11 +75,57 @@ def start_job(
     window._job_started_s = window._clock()
     window._elapsed_timer.start()
     window._update_actions()
+    show_cancel_controls(window, isinstance(job, ChildJob))
     window._show_busy_progress()
     window._update_progress_bar_texts()
     window.progress_bar.show()
     window.statusBar().showMessage(window.status_text())
     worker.start()
+    return True
+
+
+def show_cancel_controls(window: "MainWindow", shown: bool) -> None:
+    """Show or hide the menu entry and the status bar button that cancel the running job."""
+    if not shown:
+        _take_focus_from_cancel_button(window)
+    window.cancel_job_action.setEnabled(shown)
+    window.cancel_job_action.setVisible(shown)
+    window.cancel_job_button.setVisible(shown)
+
+
+def _take_focus_from_cancel_button(window: "MainWindow") -> None:
+    """Move the focus to the 3D view before the cancel button is disabled or hidden.
+
+    Qt would give it to the next widget, where a second press of the space bar does something else.
+    """
+    view = window.centralWidget()
+    if view is not None and window.cancel_job_button.hasFocus():
+        view.setFocus()
+
+
+def cancel_job(window: "MainWindow") -> bool:
+    """Cancel the running job; return whether it is canceled.
+
+    The job ends a moment later, with :func:`on_job_canceled`. It cannot be canceled any more once
+    it stores its result or has ended, which the status bar then says; it goes on as before. A job
+    that runs in the thread of the window's worker cannot be canceled at all: nothing happens.
+    """
+    worker = window._worker
+    if worker is None or not window.cancel_job_action.isEnabled():
+        return False
+    if not worker.cancel():
+        window.statusBar().showMessage(
+            QCoreApplication.translate(
+                "MainWindow", "Too late to cancel: the result is being saved or is ready."
+            )
+        )
+        return False
+    window._job_canceling = True
+    _take_focus_from_cancel_button(window)
+    window.cancel_job_action.setEnabled(False)
+    window._show_busy_progress()
+    window._update_progress_bar_texts()
+    window.statusBar().showMessage(window.status_text())
     return True
 
 
@@ -88,7 +140,7 @@ def job_is_current(window: "MainWindow") -> bool:
 
 def on_job_stage(window: "MainWindow", stage: str) -> None:
     """Show the message of the stage ``stage`` the running job has reached."""
-    if not window._job_is_current() or window._job_status_kind is None:
+    if not window._job_is_current() or window._job_status_kind is None or window._job_canceling:
         return
     window._job_stage = stage
     # A new stage starts without a fraction until the job reports one.
@@ -187,6 +239,18 @@ def on_job_failed(window: "MainWindow", error: BaseException) -> None:
         window._after_job_handler()
 
 
+def on_job_canceled(window: "MainWindow") -> None:
+    """Say in the status bar that the job was canceled; no handler runs.
+
+    That is no error, and the job has changed nothing: the results shown before stay.
+    """
+    if not window._job_is_current():
+        return
+    window._job_status_kind = None
+    # finish_job shows it, when the thread has ended.
+    window._job_done_message = window.job_canceled_text(window._worker_kind or "")
+
+
 def after_job_handler(window: "MainWindow") -> None:
     """Finish the job when its thread ended while the result or error handler ran."""
     # The thread may have ended while the handler ran (for example while its error
@@ -220,6 +284,7 @@ def finish_job(window: "MainWindow") -> None:
     window._job_started_s = None
     window._job_status_kind = None
     window._job_stage = None
+    window._job_canceling = False
     window._job_success_handler = None
     window._job_failure_handler = None
     message, window._job_done_message = window._job_done_message, None
@@ -227,6 +292,7 @@ def finish_job(window: "MainWindow") -> None:
     window._show_busy_progress()
     window._update_progress_bar_texts()
     window.progress_bar.hide()
+    show_cancel_controls(window, False)
     window.statusBar().showMessage(message if message is not None else window.status_text())
     if worker is not None:
         worker.deleteLater()

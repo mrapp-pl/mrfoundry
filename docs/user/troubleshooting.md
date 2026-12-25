@@ -622,8 +622,9 @@ All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnin
 ### Analyze, Save, Quit are grayed out
 
 A job (opening, saving, exporting, analysis, Find hot spots, Check convergence (h/2), Feeding
-routes) is running. Actions that would conflict are disabled until it ends, and a job cannot be
-cancelled. Closing the window meanwhile shows "Please wait until the current operation has
+routes) is running. Actions that would conflict are disabled until it ends. An analysis, Find hot
+spots and Check convergence (h/2) can be stopped with the button **Cancel** in the status bar
+([Canceling a job](../desktop-app.md#canceling-a-job)); the other jobs cannot. Closing the window meanwhile shows "Please wait until the current operation has
 finished, then close." See
 [Closing while the app works](../desktop-app.md#closing-while-the-app-works).
 

@@ -36,8 +36,8 @@ the one of the field can pass without any warning.
 
 :func:`shown_feeding_zones_job` is the first of the two in a child process, where it can be canceled
 (:mod:`mrfoundry.app.child_jobs`), and :func:`hot_spot_convergence_job` is the same for the
-convergence check of :mod:`mrfoundry.app.feeding_zone_extras_job`. The window does not use them
-yet.
+convergence check of :mod:`mrfoundry.app.feeding_zone_extras_job`. The window starts
+these two.
 
 All quantities are SI; the stages are ``STAGE_HOT_SPOTS`` and ``STAGE_ZONE_MODULI`` of
 ``mrfoundry.workflow``.

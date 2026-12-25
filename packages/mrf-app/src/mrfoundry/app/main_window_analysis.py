@@ -36,8 +36,12 @@ from mrfoundry.app.analysis_resolution import (
     AnalysisResolutionDialog,
     last_resolution,
 )
-from mrfoundry.app.analysis_worker import ProjectAnalysis, analyze_model, analyze_project
-from mrfoundry.app.background_jobs import Job
+from mrfoundry.app.analysis_worker import (
+    ProjectAnalysis,
+    model_analysis_job,
+    project_analysis_job,
+)
+from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.compute_settings import load_compute_settings, threads_to_use
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
@@ -54,6 +58,7 @@ from mrfoundry.app.legend_labels import (
 )
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.report_export import ProjectReplacedError
+from mrfoundry.app.solver_process import SolverProcessError
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.workflow import (
     STAGE_GRID_GENERATION,
@@ -63,7 +68,6 @@ from mrfoundry.workflow import (
     CastingModelAnalysis,
     format_megabytes,
     load_distance_field,
-    run_distance_analysis,
 )
 
 if TYPE_CHECKING:
@@ -111,7 +115,9 @@ def chosen_threads(window: "MainWindow") -> int:
 
 
 def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMATIC) -> bool:
-    """Start the distance-field analysis of the shown model in a background thread.
+    """Start the distance-field analysis of the shown model in a child process.
+
+    The job can be canceled (``MainWindow.cancel_job``) until it stores its result.
 
     ``resolution`` is the technologist's choice (the Analyze action asks for it): the
     default is automatic spacing; a given thinnest wall or an explicit spacing is passed
@@ -137,19 +143,14 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
     if window._modified:
         return window.save_current_project(then=partial(window.start_analysis, resolution))
     threads = chosen_threads(window)
-    job: Job
+    job: ChildJob[ProjectAnalysis] | ChildJob[CastingModelAnalysis]
     if window._project_path is not None and window._loaded_project is not None:
-        job = partial(
-            analyze_project,
-            window._project_path,
-            window._loaded_project,
-            window._reader_registry,
-            resolution,
-            threads=threads,
+        job = project_analysis_job(
+            window._project_path, window._loaded_project, resolution, threads=threads
         )
         first_stage = STAGE_MODEL_IMPORT
     else:
-        job = partial(analyze_model, window._surface_mesh, resolution, threads=threads)
+        job = model_analysis_job(window._surface_mesh, resolution, threads=threads)
         first_stage = STAGE_GRID_GENERATION
     window._analysis_failed = False
     return window._start_job(
@@ -296,25 +297,11 @@ def _panel_sharing_the_column(window: "MainWindow") -> QDockWidget | None:
     return None
 
 
-def _raised_while_analyzing(error: BaseException) -> bool:
-    """Whether ``run_distance_analysis`` raised ``error``, and not the job's code after it.
-
-    The job reads the project back after ``run_distance_analysis`` has saved it, without
-    reporting a new stage. The traceback tells the two apart, so this must be called before
-    ``log_error`` releases it.
-    """
-    traceback = error.__traceback__
-    while traceback is not None:
-        if traceback.tb_frame.f_code is run_distance_analysis.__code__:
-            return True
-        traceback = traceback.tb_next
-    return False
-
-
 def on_analysis_failed(
     window: "MainWindow", error: BaseException, *, automatic_spacing: bool
 ) -> None:
-    raised_while_analyzing = _raised_while_analyzing(error)
+    # Whether the analysis is in the project file: the job reads the project back after it.
+    stored = window._worker is not None and window._worker.stored is True
     log_error(_log, "analysis", error)
     window._analysis_failed = True
     window.statusBar().showMessage(window.status_text())
@@ -350,10 +337,11 @@ def on_analysis_failed(
         return
     # At this stage the distance field is already computed, and only an analysis of a project
     # (which has a path) reaches it.
-    if window._job_stage == STAGE_RESULTS_FILE and window._project_path is not None:
+    storing = stored or window._job_stage == STAGE_RESULTS_FILE
+    if storing and window._project_path is not None:
         name = window._project_path.name
         reason = describe_error(error)
-        if not raised_while_analyzing:
+        if stored:
             show_error_dialog(
                 window,
                 QCoreApplication.translate("MainWindow", "Cannot show analysis"),
@@ -362,6 +350,20 @@ def on_analysis_failed(
                     "The analysis finished and was stored in the project {name}, but the project "
                     "could not be read back:\n{reason}\n"
                     "Open the project again to see the result.",
+                ).format(name=name, reason=reason),
+                error,
+            )
+            return
+        if isinstance(error, (SolverProcessError, MemoryError)):
+            # The process ended or ran out of memory while it saved, perhaps after the save.
+            show_error_dialog(
+                window,
+                QCoreApplication.translate("MainWindow", "Cannot show analysis"),
+                QCoreApplication.translate(
+                    "MainWindow",
+                    "The analysis finished, but the program failed while it stored the result in "
+                    "the project {name}:\n{reason}\n"
+                    "Open the project again to see whether the result was stored.",
                 ).format(name=name, reason=reason),
                 error,
             )

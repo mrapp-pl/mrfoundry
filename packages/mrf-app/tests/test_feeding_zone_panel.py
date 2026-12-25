@@ -22,7 +22,6 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
-from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
@@ -36,10 +35,8 @@ if TYPE_CHECKING:
 
     from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
-    from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.project import AnalysisWarning
-    from mrfoundry.workflow import StageReporter
 
 pytestmark = pytest.mark.gui
 
@@ -216,15 +213,16 @@ def test_a_new_analysis_or_model_clears_panel_and_markers(analyzed: MainWindow) 
     assert not analyzed.find_hot_spots_action.isEnabled()
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_failed_job_shows_the_error_dialog_and_leaves_the_panel_empty(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    def fail(*_args: object) -> None:
+    def fail(*_args: object, **_options: object) -> None:
         raise ValueError("the mesh is not the mesh of the field")
 
-    monkeypatch.setattr("mrfoundry.app.main_window_zones.analyze_shown_feeding_zones", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.analyze_hot_spots", fail)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
@@ -313,24 +311,23 @@ def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
     assert "Finding hot spots took" not in text  # the figures are those of the whole check
 
 
-def test_both_questions_say_that_the_computation_cannot_be_canceled(analyzed: MainWindow) -> None:
+def test_both_questions_ask_last_and_do_not_say_that_a_cancel_is_impossible(
+    analyzed: MainWindow,
+) -> None:
     from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
 
     panel = _panel(analyzed)
-
-    def questions() -> list[str]:
-        return [
+    for language, end, forbidden in (
+        ("en", "Continue?", "cancel"),
+        ("pl", "Kontynuować?", "anulow"),
+    ):
+        analyzed.set_language(language)
+        for text in (
             panel.cost_warning_text(hot_spot_step_cost(6_000_000)),
             panel.convergence_cost_text(convergence_check_cost(800_000)),
-        ]
-
-    for text in questions():
-        assert "The computation cannot be canceled once it has started." in text
-        assert text.endswith("Continue?")  # the question itself stays last
-    analyzed.set_language("pl")
-    for text in questions():
-        assert "Rozpoczętych obliczeń nie można anulować." in text
-        assert text.endswith("Kontynuować?")
+        ):
+            assert text.endswith(end)
+            assert forbidden not in text
 
 
 def test_a_large_step_runs_after_the_user_agrees(
@@ -610,7 +607,7 @@ def _failed_convergence_dialogs(
     def fail(*_args: object, **_options: object) -> None:
         raise error
 
-    monkeypatch.setattr("mrfoundry.app.main_window_zones.run_hot_spot_convergence", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.hot_spot_convergence", fail)
     shown: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         QMessageBox,
@@ -623,31 +620,28 @@ def _failed_convergence_dialogs(
     return shown
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_convergence_check_uses_the_chosen_number_of_threads(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mrfoundry.app import main_window_zones
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+    from mrfoundry.app import child_jobs, main_window_zones
 
     seen: list[object] = []
 
-    def check(
-        shown: ShownAnalysis,
-        mesh: SurfaceMesh,
-        prominence_m: float | None,
-        stage: StageReporter,
-        **options: object,
-    ) -> HotSpotConvergence:
-        seen.append(options["threads"])
-        return run_hot_spot_convergence(shown, mesh, prominence_m, stage)
+    def check(*args: Any, **options: Any) -> HotSpotConvergence:
+        seen.append(options["parallel"])
+        return hot_spot_convergence(*args, **options)
 
     monkeypatch.setattr(main_window_zones, "chosen_threads", lambda _window: 3)
-    monkeypatch.setattr(main_window_zones, "run_hot_spot_convergence", check)
+    monkeypatch.setattr(child_jobs, "hot_spot_convergence", check)
     _find(analyzed)
     _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
     assert seen == [3]
     assert _panel(analyzed).convergence is not None
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -668,6 +662,7 @@ def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check
     assert detail in shown[0][2]
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_other_convergence_errors_keep_the_general_error_text(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -683,6 +678,7 @@ def test_other_convergence_errors_keep_the_general_error_text(
     ]
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_cell_limit_text_of_the_convergence_check_is_translated(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1315,6 +1311,7 @@ def test_a_check_with_two_kinds_of_field_has_its_own_text(
     assert window.field_panel.warning_message(warning).startswith(start)
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_stored_warnings_come_first_and_the_same_text_once(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
