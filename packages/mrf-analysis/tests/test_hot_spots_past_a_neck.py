@@ -1,7 +1,7 @@
-"""A feeding zone must not take metal from the far side of a neck (issue #2557).
+"""A feeding zone must not take metal from the other side of a neck (issue #2557).
 
 This holds for any way of drawing the borders between zones. A trial that divided more metal by
-nearness kept all neck radii, but gave up to a quarter of a bar to the block on the other side of
+nearness kept all neck radii, but gave up to a third of a bar to the block on the other side of
 a neck.
 """
 
@@ -18,6 +18,7 @@ from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
 
 SPACING_M = 0.002
+NECK_START_Y_M = 0.020
 NECK_END_Y_M = 0.030
 
 # Fictitious. Three 40 mm cubes in a row along x, joined by a bar of 24 mm (right) and one of
@@ -30,13 +31,24 @@ CUBES_AND_A_BAR_BEHIND_A_NECK = (
     ((0.060, -0.020, -0.020), (0.100, 0.020, 0.020)),
     ((-0.060, -0.0105, -0.0105), (-0.020, 0.0105, 0.0105)),
     ((0.020, -0.012, -0.012), (0.060, 0.012, 0.012)),
-    ((0.0701, 0.020, -0.0099), (0.0899, NECK_END_Y_M, 0.0099)),
+    ((0.0701, NECK_START_Y_M, -0.0099), (0.0899, NECK_END_Y_M, 0.0099)),
     ((0.06625, NECK_END_Y_M, -0.01375), (0.09375, 0.150, 0.01375)),
 )
 
 
-# Two of the poses in which the trial failed: the cube got 12 and 24 % of the bar.
-@pytest.mark.parametrize("angles_deg", [(25.0, -40.0, 33.0), (-172.6, 57.0, 39.3)])
+# Poses in which the trial failed: the cube got 13 to 31 % of the bar. It failed in about a third
+# of all poses, so several are needed to see such a change.
+@pytest.mark.parametrize(
+    "angles_deg",
+    [
+        (25.0, -40.0, 33.0),
+        (-172.6, 57.0, 39.3),
+        (100.0, 28.0, -46.0),
+        (134.0, 74.0, 125.0),
+        (-89.0, -28.0, -47.0),
+        (-91.0, -14.0, 151.0),
+    ],
+)
 def test_a_zone_does_not_take_metal_behind_a_neck(angles_deg: tuple[float, float, float]) -> None:
     solid = t0.boxes_union_mesh(CUBES_AND_A_BAR_BEHIND_A_NECK)
     turn = Rotation.from_euler("xyz", angles_deg, degrees=True)
@@ -50,13 +62,17 @@ def test_a_zone_does_not_take_metal_behind_a_neck(angles_deg: tuple[float, float
         grid.spacing_m
     )
     y_m = turn.inv().apply(centers_m)[:, 1]
-    # The border may lie anywhere in the neck, and one voxel diagonal past it.
-    behind = y_m > NECK_END_Y_M + float(np.linalg.norm(grid.spacing_m))
+    # The border may lie anywhere in the neck, and one voxel diagonal past its ends.
+    diagonal_m = float(np.linalg.norm(grid.spacing_m))
+    behind = y_m > NECK_END_Y_M + diagonal_m
+    before = y_m < NECK_START_Y_M - diagonal_m
     of_the_bar = [
         spot.zone
         for spot in analysis.hot_spots
         if turn.inv().apply(np.asarray(spot.position_m))[1] > NECK_END_Y_M
     ]
     assert of_the_bar, "the bar has no hot spot, so this casting tests nothing"
-    taken = ~np.isin(analysis.zones[grid.mask][behind], of_the_bar)
-    assert np.count_nonzero(taken) == 0, f"{taken.mean():.1%} of the bar went to another zone"
+    in_the_bar_zone = np.isin(analysis.zones[grid.mask], of_the_bar)
+    lost = ~in_the_bar_zone[behind]
+    assert not lost.any(), f"{lost.mean():.1%} of the bar went to another zone"
+    assert not in_the_bar_zone[before].any(), "the zone of the bar took metal of the cubes"
