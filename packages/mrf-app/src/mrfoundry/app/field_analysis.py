@@ -101,6 +101,8 @@ class ShownAnalysis:
             warning proposes, or ``None`` when none is proposed or it was not recorded.
         denser_spacing_confirmed: Whether that grid is known to be within the tolerance of
             the check; otherwise it may need a further refinement.
+        overwritten: Whether another program replaced the project file right after this analysis
+            was stored in it, so that ``record`` is not in the file.
     """
 
     field: DistanceField
@@ -117,6 +119,7 @@ class ShownAnalysis:
     modulus: ModulusRecord | None = None
     denser_spacing_m: float | None = None
     denser_spacing_confirmed: bool = False
+    overwritten: bool = False
 
     @classmethod
     def from_record(cls, record: AnalysisRecord, field: DistanceField) -> ShownAnalysis:

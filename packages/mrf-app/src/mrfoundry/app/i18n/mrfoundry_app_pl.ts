@@ -91,10 +91,6 @@
         <translation>Podany rozmiar woksela to największa krawędź woksela: każda oś dostaje największą krawędź nie większą od niego, która pasuje do modelu, więc użyte krawędzie mogą być mniejsze.</translation>
     </message>
     <message>
-        <source>The analysis cannot be canceled once it has started.</source>
-        <translation>Rozpoczętej analizy nie można anulować.</translation>
-    </message>
-    <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
         <translation>Podana grubość &amp;najcieńszej ścianki (mm):</translation>
     </message>
@@ -191,6 +187,10 @@
     <message>
         <source>Not enough memory. Try a coarser resolution or close other programs.</source>
         <translation>Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help.</source>
+        <translation>Proces obliczeń zakończył się nieoczekiwanie. Możliwą przyczyną jest brak pamięci. W takim przypadku może pomóc mniejsza rozdzielczość lub zamknięcie innych programów.</translation>
     </message>
     <message>
         <source>The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
@@ -524,10 +524,6 @@
         <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
     </message>
     <message>
-        <source>The computation cannot be canceled once it has started.</source>
-        <translation>Rozpoczętych obliczeń nie można anulować.</translation>
-    </message>
-    <message>
         <source>The figures come from one computer only and are a rough guide. Continue?</source>
         <translation>Wartości pochodzą z jednego komputera i są tylko orientacyjne. Kontynuować?</translation>
     </message>
@@ -761,6 +757,10 @@
     <message>
         <source>Not saved: no project is open.</source>
         <translation>Nie zapisano: żaden projekt nie jest otwarty.</translation>
+    </message>
+    <message>
+        <source>Not stored: another program replaced the project file.</source>
+        <translation>Nie zapisano: inny program podmienił plik projektu.</translation>
     </message>
     <message>
         <source>Stored in the project.</source>
@@ -2440,6 +2440,10 @@ prędkości</translation>
         <translation>Pole odległości gotowe. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
     <message>
+        <source>Not stored in the project: another program replaced the file.</source>
+        <translation>Nie zapisano w projekcie: inny program podmienił plik.</translation>
+    </message>
+    <message>
         <source>Ready. Showing a demo solid.</source>
         <translation>Gotowe. Wyświetlana jest przykładowa bryła.</translation>
     </message>
@@ -2564,6 +2568,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Find the hot spots and feeding zones of the shown distance field; the result is not saved in the project</source>
         <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
+    </message>
+    <message>
+        <source>Cancel the &amp;running operation</source>
+        <translation>Anuluj &amp;trwającą operację</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Anuluj</translation>
+    </message>
+    <message>
+        <source>Stop the running operation; the results shown stay as they are</source>
+        <translation>Przerwij trwającą operację; pokazane wyniki pozostaną bez zmian</translation>
     </message>
     <message>
         <source>&amp;Computation settings...</source>
@@ -2692,6 +2708,26 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Working...</source>
         <translation>Przetwarzanie...</translation>
+    </message>
+    <message>
+        <source>The analysis was canceled.</source>
+        <translation>Analiza została anulowana.</translation>
+    </message>
+    <message>
+        <source>Finding the hot spots was canceled.</source>
+        <translation>Szukanie gorących węzłów zostało anulowane.</translation>
+    </message>
+    <message>
+        <source>The convergence check was canceled.</source>
+        <translation>Sprawdzanie zbieżności zostało anulowane.</translation>
+    </message>
+    <message>
+        <source>The operation was canceled.</source>
+        <translation>Operacja została anulowana.</translation>
+    </message>
+    <message>
+        <source>Canceling...</source>
+        <translation>Anulowanie...</translation>
     </message>
     <message>
         <source>The analysis failed.</source>
@@ -3032,12 +3068,34 @@ Pozostaje na liście ostatnich projektów.</translation>
 {reason}</translation>
     </message>
     <message>
+        <source>Analysis not stored</source>
+        <translation>Analiza nie jest zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but another program replaced the project file {name} while the result was being stored. The analysis shown is not stored in the project.
+Run the analysis again to store it.</source>
+        <translation>Analiza zakończyła się, ale inny program podmienił plik projektu {name} podczas zapisywania wyniku. Pokazana analiza nie jest zapisana w projekcie.
+Uruchom analizę ponownie, aby ją zapisać.</translation>
+    </message>
+    <message>
         <source>Analysis not run</source>
         <translation>Analiza nie została uruchomiona</translation>
     </message>
     <message>
         <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
         <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Analysis may not be stored</source>
+        <translation>Analiza mogła nie zostać zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but the program failed while it stored the result in the project {name}:
+{reason}
+Open the project again to see whether the result was stored.</source>
+        <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
+{reason}
+Otwórz projekt ponownie, aby sprawdzić, czy wynik został zapisany.</translation>
     </message>
     <message>
         <source>Analysis failed</source>
@@ -3390,6 +3448,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Cannot export gating calculation</source>
         <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Too late to cancel: the result is being saved or is ready.</source>
+        <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
     </message>
 </context>
 <context>

@@ -385,6 +385,11 @@ class FieldPanel(QDockWidget):
         self._reset_slider()
         self.retranslate_ui()
 
+    def update_result(self, result: ShownAnalysis) -> None:
+        """Show the texts of ``result``, the same analysis with other notes; the slice stays."""
+        self._result = result
+        self.retranslate_ui()
+
     def set_slice_controls_visible(self, visible: bool) -> None:
         """Show or hide the slice axis and position controls (hidden without a 3D view)."""
         for widget in (self.axis_label, self.axis_combo, self.slider, self.position_label):
@@ -524,6 +529,8 @@ class FieldPanel(QDockWidget):
         )
         if analysis.record is None:
             lines.append(self.tr("Not saved: no project is open."))
+        elif analysis.overwritten:
+            lines.append(self.tr("Not stored: another program replaced the project file."))
         else:
             lines.append(self.tr("Stored in the project."))
         return "\n".join(lines)
