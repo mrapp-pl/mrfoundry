@@ -5,7 +5,7 @@ own, which :class:`_StepReader` starts, asks and stops. The process is started w
 imports this module by its name, so :func:`_serve_step_reads` must stay at module level here.
 
 The operating system ends the process when the program is gone, also in the middle of a read
-(#2652): see :func:`_end_with_parent_posix` and :func:`_end_with_this_program_windows`. Python code
+(#2652): see :func:`_end_with_parent_linux` and :func:`_end_with_this_program_windows`. Python code
 in the process cannot do it, because OCCT holds the GIL while it builds the shape.
 """
 
@@ -29,7 +29,6 @@ from multiprocessing.connection import Connection, wait
 from pathlib import Path
 
 from OCP.BinTools import BinTools
-from OCP.Standard import Standard_Failure
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.step_errors import StepError, StepReadCrashError, StepReadTimeoutError
@@ -68,18 +67,19 @@ def _brep_bytes(shape: TopoDS_Shape) -> bytes:
     return stream.getvalue()
 
 
-# The module of the exception classes of OCCT. They have no common base class but ``Exception``:
-# ``Standard_Failure`` is a sibling of the others in OCP.
-_OCCT_ERROR_MODULE: str = Standard_Failure.__module__
-
-
 def _is_occt_error(error: BaseException) -> bool:
-    return type(error).__module__ == _OCCT_ERROR_MODULE
+    """Whether ``error`` is an exception of OCCT.
+
+    Many modules of OCP define some (``Standard_Failure``, ``StdFail_NotDone``), and they have no
+    common base class but ``Exception``.
+    """
+    return type(error).__module__.startswith("OCP.")
 
 
 def _error_text(error: BaseException) -> str:
-    """The type and text of ``error`` on one line; OCCT's texts have several."""
-    return " ".join(f"{type(error).__name__}: {error}".split())
+    """The type and text of ``error`` on one line; OCCT's texts have several, or are empty."""
+    name, text = type(error).__name__, " ".join(str(error).split())
+    return f"{name}: {text}" if text else name
 
 
 def _shape_from_brep(data: bytes, file_path: Path) -> TopoDS_Shape:
@@ -153,20 +153,21 @@ def _silence_standard_streams(closed_at_start: tuple[int, ...] = ()) -> None:
             os.close(null)
 
 
-def _end_with_parent_posix() -> None:
-    """Let the kernel end this process as soon as its parent process is gone (POSIX only).
+def _end_with_parent_linux() -> None:
+    """Let the kernel end this process as soon as its parent process is gone (Linux only).
 
     ``multiprocessing`` gives a child the read end of a pipe whose write end only the parent holds.
     With ``O_ASYNC`` the kernel sends ``SIGIO`` when that end closes, however the parent ended, and
-    the default action of ``SIGIO`` ends the process without running any Python code.
+    the default action of ``SIGIO`` ends the process without running any Python code. That default
+    is one of Linux: macOS ignores the signal.
 
     ``prctl(PR_SET_PDEATHSIG)`` is no choice: it reports the end of the *thread* that started the
     process, and a reader outlives the worker thread of the app that started it.
 
     Does nothing in a process that :mod:`multiprocessing` did not start.
     """
-    if sys.platform == "win32":
-        raise NotImplementedError("a job object ends the process on Windows")
+    if sys.platform != "linux":
+        raise NotImplementedError("SIGIO ends a process by default only on Linux")
     import fcntl
 
     parent = multiprocessing.parent_process()
@@ -178,8 +179,8 @@ def _end_with_parent_posix() -> None:
     fcntl.fcntl(parent.sentinel, fcntl.F_SETOWN, os.getpid())
     flags = fcntl.fcntl(parent.sentinel, fcntl.F_GETFL)
     fcntl.fcntl(parent.sentinel, fcntl.F_SETFL, flags | os.O_ASYNC)
-    # A parent that ended before this point sends no signal, but it has closed the request pipe
-    # too: the main loop then ends at its next ``recv``, before any read.
+    # A parent that ended before this point causes no signal. Sending ``_READY``, which must come
+    # after this, then fails and ends the process, even if a request is already in the pipe.
 
 
 class _JobBasicLimits(ctypes.Structure):
@@ -282,8 +283,9 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-    if sys.platform != "win32":  # on Windows the parent has put this process into its job
-        _end_with_parent_posix()
+    if sys.platform == "linux":  # on Windows the parent has put this process into its job
+        with contextlib.suppress(OSError):  # the reader works, but could outlive the program
+            _end_with_parent_linux()
     _silence_standard_streams(closed_at_start)
     try:
         connection.send(_READY)

@@ -24,6 +24,7 @@ from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeTorus
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.Standard import Standard_ConstructionError, Standard_Failure, Standard_OutOfMemory
+from OCP.StdFail import StdFail_NotDone
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import (
@@ -555,9 +556,10 @@ def test_a_shape_that_cannot_be_restored_is_an_import_error_that_names_the_file(
     assert "\n" not in str(caught.value)
 
 
-# The classes have no common base class of OCCT, so one is not enough.
+# The classes have no common base class of OCCT and come from several modules of OCP.
 @pytest.mark.parametrize(
-    "error_type", [Standard_Failure, Standard_ConstructionError, Standard_OutOfMemory]
+    "error_type",
+    [Standard_Failure, Standard_ConstructionError, Standard_OutOfMemory, StdFail_NotDone],
 )
 def test_an_occt_error_of_the_reader_process_becomes_a_step_error(
     error_type: type[Exception],
@@ -567,6 +569,11 @@ def test_an_occt_error_of_the_reader_process_becomes_a_step_error(
     assert str(error) == (
         f"OCCT cannot read the file ({error_type.__name__}: first line second line): part.step"
     )
+
+
+def test_an_occt_error_without_a_text_is_named_by_its_type() -> None:
+    error = _picklable(StdFail_NotDone(""), "part.step")
+    assert str(error) == "OCCT cannot read the file (StdFail_NotDone): part.step"
 
 
 @pytest.mark.parametrize("error", [MemoryError("full"), ValueError("bad"), StepError("broken")])
