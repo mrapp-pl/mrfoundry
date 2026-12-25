@@ -40,8 +40,7 @@ from mrfoundry.app.solver_process import (
     SolverProcess,
 )
 from mrfoundry.geometry import SurfaceMesh
-from mrfoundry.geometry.model_readers import ReaderRegistry
-from mrfoundry.project import LoadedProject, load_project
+from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (
     STAGE_RESULTS_FILE,
     CastingModelAnalysis,
@@ -57,12 +56,11 @@ from mrfoundry.workflow import (
 
 __all__ = [
     "ChildJob",
-    "analyze_and_store",
     "convergence_in_child",
     "feeding_zones_in_child",
     "model_analysis_in_child",
     "project_analysis_in_child",
-    "read_back",
+    "require_same_model",
 ]
 
 
@@ -153,46 +151,7 @@ class ChildJob[R]:
             return self._canceled
 
 
-def analyze_and_store(
-    project: Path,
-    held: LoadedProject,
-    registry: Callable[[], ReaderRegistry],
-    spacing_m: float | None,
-    thinnest_wall_m: float | None,
-    threads: int,
-    report_stage: StageReporter,
-) -> DistanceAnalysisRun:
-    """Analyze the casting model of the project file ``project`` and store the analysis there.
-
-    The file must hold the casting model of ``held``, checked before the analysis starts and by
-    the workflow right before it saves.
-
-    Raises:
-        ProjectReplacedError: The file holds another casting model; it is left as it is.
-        Exception: What ``mrfoundry.workflow.run_distance_analysis`` raises.
-    """
-    _require_same_model(read_project_once(project)[0], held)
-    try:
-        return run_distance_analysis(
-            project,
-            spacing_m,
-            registry=registry(),
-            thinnest_wall_m=thinnest_wall_m,
-            parallel=threads,
-            report_stage=report_stage,
-        )
-    except ProjectMismatchError as error:
-        raise ProjectReplacedError(str(error)) from error
-
-
-def read_back(project: Path, held: LoadedProject) -> LoadedProject:
-    """Read the project file after an analysis was stored; it must hold the model of ``held``."""
-    loaded = load_project(project)
-    _require_same_model(loaded, held)
-    return loaded
-
-
-def _require_same_model(loaded: LoadedProject, held: LoadedProject) -> None:
+def require_same_model(loaded: LoadedProject, held: LoadedProject) -> None:
     """Raise :class:`ProjectReplacedError` when ``loaded`` holds another model than ``held``.
 
     Analyses another program added to the same model are not a mismatch.
@@ -211,7 +170,12 @@ def project_analysis_in_child[R](
     threads: int,
     finish: Callable[[DistanceAnalysisRun], R],
 ) -> ChildJob[R]:
-    """:func:`analyze_and_store` as a job in a child process; the only one that writes a file."""
+    """``mrfoundry.workflow.run_distance_analysis`` as a job in a child process.
+
+    It is the only job that writes a file. As in ``analysis_worker.analyze_project``, the file must
+    hold the casting model of ``held``, checked before the analysis starts and by the workflow
+    right before it saves. ``finish`` reads the project back.
+    """
     model = held.project.casting_model
     # The child compares only the model, so the stored fields of the project are not sent.
     files = {name: held.files[name] for name in held.files if model and name == model.path}
@@ -247,9 +211,18 @@ def _analyze_and_store_job(
             report.wait_for_go_ahead()
         report(stage)
 
-    return analyze_and_store(
-        project, held, build_reader_registry, spacing_m, thinnest_wall_m, threads, report_stage
-    )
+    require_same_model(read_project_once(project)[0], held)
+    try:
+        return run_distance_analysis(
+            project,
+            spacing_m,
+            registry=build_reader_registry(),
+            thinnest_wall_m=thinnest_wall_m,
+            parallel=threads,
+            report_stage=report_stage,
+        )
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
 
 
 def _name_temporary_paths(report: JobReport, project: Path) -> None:
