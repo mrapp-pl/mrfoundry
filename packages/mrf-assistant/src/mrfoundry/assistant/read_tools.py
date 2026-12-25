@@ -12,6 +12,7 @@ from typing import Final, Literal, cast
 
 from pydantic import Field
 
+from mrfoundry.analysis import closed_gaps as analysis_closed_gaps
 from mrfoundry.analysis import convergence as analysis_convergence
 from mrfoundry.analysis import distance_analysis as analysis_distance_analysis
 from mrfoundry.analysis import feeding as analysis_feeding
@@ -157,6 +158,7 @@ def _quantities(module: ModuleType) -> Iterable[str]:
 PROGRAM_QUANTITIES: Final = frozenset(
     quantity
     for module in (
+        analysis_closed_gaps,
         analysis_convergence,
         analysis_distance_analysis,
         analysis_feeding,
