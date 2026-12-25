@@ -124,7 +124,9 @@ of them.
 
 Bodies that overlap and share a curved surface, each with its own triangles, cool through it once.
 Before modulus method version 10 the program lost or doubled a part of that surface: a ball of 30 mm
-radius drawn twice, one copy turned by 90°, had a modulus of about 24 mm instead of 10 mm.
+radius drawn twice, one copy turned by 90°, had a modulus of about 24 mm instead of 10 mm. Before
+version 12 both copies could still count when they lay less than about a micrometer apart; the
+modulus of one box drawn twice came out 43 % too small.
 
 The same holds for one body that runs through itself, such as a swept bar whose last arm passes
 through its first: the faces inside the metal do not cool. Before modulus method version 11 they

@@ -97,9 +97,11 @@ Where the faces of two overlapping bodies coincide with the material on the same
 riser flush with a side of the casting it reaches into), both copies lie on the boundary of
 the material, but the metal cools through that surface once. Only the copy of the shell
 that comes first in the rebuilt mesh counts; the other copy is internal surface. A sample
-point is such a second copy when it lies on a triangle of an earlier shell whose material is
-on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal: below the
-offset of the material test of :func:`material_surface`, so that the copy that stays passes it. The
+point is such a second copy when it lies on the cut surface of an earlier shell whose material is
+on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal. That is the
+offset of the material test of :func:`material_surface`, which leaves out the copies that lie
+deeper, so two copies count at no distance (issue #2684). Only the cut surface is looked at, so of
+many copies next to each other the first that is not inside another one always counts. The
 triangles of earlier shells in the same plane as a triangle are found once, from the
 triangles, allowing for the tilt that rounding gives the normal of a long, narrow triangle
 (:data:`_COPLANAR_SEARCH_RADIUS`). Example:
@@ -136,7 +138,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.material_surface import material_surface
+from mrfoundry.geometry.material_surface import CONTACT_FRACTION, material_surface
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.shells import (
@@ -209,14 +211,12 @@ _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) -
 # surface is cut only where there is such a pair. A numerical parameter, not a physical constant.
 _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
 # Largest distance, as a fraction of the bounding-box diagonal, at which a sample point lies
-# on a triangle of another shell (module docstring, "Internal surface"). It must stay below
-# the offset of the material test of material_surface (1e-6 of the diagonal): a point is dropped
-# only when the copy it lies on passes that test too, and a copy farther inside than the offset
-# fails it. Half the offset leaves a margin; a gap between half and the whole offset (below
-# a micrometer on a casting) still counts both copies. Far above the rounding of
-# single-precision coordinates (STL, about 6e-8 of a coordinate). A numerical tolerance,
-# not a physical constant.
-_COINCIDENT_FRACTION: Final = 5e-7
+# on a triangle of another shell (module docstring, "Internal surface"). A little above the offset
+# of the material test of material_surface: of two copies farther apart, that test leaves out the
+# deeper one. Below the offset, both pass it and only the first counts. Between the two limits, the
+# deeper one is left out and is no partner of the other, which counts. A numerical tolerance, not
+# a physical constant.
+_COINCIDENT_FRACTION: Final = 1.001 * CONTACT_FRACTION
 # Radius of the search for triangles of other shells in the same plane as a triangle, in the
 # space of the unit normal and the distance of the plane from the center of the bounding box
 # (as a fraction of its diagonal), and the tilt, in radians, by which the planes of two
@@ -671,23 +671,21 @@ class _Bodies:
     """The bodies and voids of a surface with several shells, set up once: what is needed to find
     its internal surface (module docstring, "Internal surface")."""
 
-    mesh: SurfaceMesh
     structure: ShellStructure
     meeting: NDArray[np.bool_]
     """Whether the boxes of two different shells are near each other
     (:data:`_NEAR_OTHER_SHELL_FRACTION`)."""
     crossed: NDArray[np.bool_]
     """Whether each shell runs through itself."""
-    deflection_m: float
-    """The deflection of the import, 0 without one."""
     corners: NDArray[np.float64]
-    """Corners of the triangles of the rebuilt mesh, shape ``(faces, 3, 3)``."""
+    """The surface of the union (:func:`_outer_surface`): corners of its triangles, shape
+    ``(triangles, 3, 3)``."""
     normals: NDArray[np.float64]
-    """Unit normal of every triangle of the rebuilt mesh, zero for one without area."""
+    """Unit normal of every triangle of that surface, zero for one without area."""
     partner_start: NDArray[np.int64]
-    """Where the earlier coplanar triangles of each triangle begin in ``partner_faces``
+    """Where the earlier coplanar triangles of each triangle begin in ``partners``
     (one more entry than triangles)."""
-    partner_faces: NDArray[np.int64]
+    partners: NDArray[np.int64]
     """For every triangle, the triangles of earlier shells in its plane with the material on
     the same side whose boxes meet its own (:func:`_coplanar_partners`). In a self-crossing
     shell, also its own earlier triangles."""
@@ -739,32 +737,39 @@ class _Bodies:
         if weights is None or not mesh.is_watertight:
             # What an open surface encloses is not known, so neither is what lies inside it.
             return None, False
+        # A shell that is near no other one and does not run through itself keeps all of its
+        # triangles: no surface of it lies inside a body.
+        near = (meeting.any(axis=1) | crossed)[structure.face_shell]
+        outer, face = _outer_surface(mesh, structure, near, deflection_m)
+        # The normals are those of the whole triangles, because a piece can be very narrow.
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         lengths = np.linalg.norm(normals, axis=1)
         with_area = lengths > 0.0
         normals[with_area] /= lengths[with_area, None]
         normals[~with_area] = 0.0
+        normals = normals[face]
+        # Two corners of a piece can be the same point.
+        normals[np.any(np.all(outer == np.roll(outer, 1, axis=1), axis=2), axis=1)] = 0.0
         coincident = _COINCIDENT_FRACTION * mesh.diagonal_m
-        partner_start, partner_faces = _coplanar_partners(
-            corners,
+        partner_start, partners = _coplanar_partners(
+            outer,
             normals,
-            weights,
-            structure.face_shell,
+            weights[face],
+            structure.face_shell[face],
+            face,
             meeting,
             crossed | self_crossing_shells(mesh, structure),
             coincident,
             mesh.diagonal_m,
         )
         bodies = cls(
-            mesh,
             structure,
             meeting,
             crossed,
-            deflection_m,
-            corners,
+            outer,
             normals,
             partner_start,
-            partner_faces,
+            partners,
             coincident,
         )
         return bodies, True
@@ -779,25 +784,12 @@ class _Bodies:
         body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
         return bool(self.meeting[np.ix_(body, body)].any())
 
-    def outer_surface(self) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-        """The triangles of the surface of the union (:func:`material_surface`), and the triangle of
-        the rebuilt mesh each is a part of. A shell that is near no other one and does not run
-        through itself keeps all of its triangles: no surface of it lies inside a body."""
-        outer = material_surface(self.mesh, self.structure, deflection_m=self.deflection_m)
-        near = (self.meeting.any(axis=1) | self.crossed)[self.structure.face_shell]
-        if near.all():
-            return outer.triangles_m, outer.face_index
-        kept, alone = near[outer.face_index], np.flatnonzero(~near)
-        return (
-            np.concatenate([outer.triangles_m[kept], self.corners[alone]]),
-            np.concatenate([outer.face_index[kept], alone]),
-        )
-
     def second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
     ) -> NDArray[np.bool_]:
-        """Whether each point lies on a triangle of an earlier shell that coincides with its
-        own, the material on the same side (module docstring, "Internal surface").
+        """Whether each point, on the triangles ``faces`` of :attr:`corners`, lies on a triangle of
+        an earlier shell that coincides with its own, the material on the same side (module
+        docstring, "Internal surface").
 
         The pairs of a point and an earlier coplanar triangle are tested at most ``_CHUNK``
         at a time.
@@ -817,9 +809,7 @@ class _Bodies:
             rank = np.arange(len(point)) - np.repeat(
                 np.cumsum(part_counts) - part_counts, part_counts
             )
-            partner = self.partner_faces[
-                np.repeat(self.partner_start[faces[part]], part_counts) + rank
-            ]
+            partner = self.partners[np.repeat(self.partner_start[faces[part]], part_counts) + rank]
             corners = self.corners[partner]
             normal = self.normals[partner]
             relative = points[point, None, :] - corners
@@ -834,11 +824,27 @@ class _Bodies:
         return result
 
 
+def _outer_surface(
+    mesh: SurfaceMesh, structure: ShellStructure, near: NDArray[np.bool_], deflection_m: float
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """The triangles of the surface of the union (:func:`material_surface`), and the triangle of
+    ``mesh`` each is a part of. The triangles that are not ``near`` another body stay whole."""
+    outer = material_surface(mesh, structure, deflection_m=deflection_m)
+    if near.all():
+        return outer.triangles_m, outer.face_index
+    kept, alone = near[outer.face_index], np.flatnonzero(~near)
+    return (
+        np.concatenate([outer.triangles_m[kept], mesh.triangles_m[alone]]),
+        np.concatenate([outer.face_index[kept], alone]),
+    )
+
+
 def _coplanar_partners(
     corners: NDArray[np.float64],
     normals: NDArray[np.float64],
     weights: NDArray[np.int8],
     face_shell: NDArray[np.int64],
+    whole: NDArray[np.int64],
     meeting: NDArray[np.bool_],
     self_crossing: NDArray[np.bool_],
     coincident: float,
@@ -859,10 +865,11 @@ def _coplanar_partners(
     most ``_CHUNK`` pairs at a time.
 
     A shell that crosses itself can hold both copies. There the partners are also the earlier
-    triangles of the shell itself. Of these, any triangle has one nearly in its plane, itself, so
-    the trees hold the planes beside the centroids. Without them, every pair of the long triangles
-    of a bar is a pair to test. A pair is lost where rounding tilts a plane by more than twice
-    :data:`_COPLANAR_SEARCH_RADIUS`; then both copies count.
+    triangles of the shell itself, by the number of the ``whole`` triangle each is a part of. Of
+    these, any triangle has one nearly in its plane, itself, so the trees hold the planes beside
+    the centroids. Without them, every pair of the long triangles of a bar is a pair to test. A
+    pair is lost where rounding tilts a plane by more than twice :data:`_COPLANAR_SEARCH_RADIUS`;
+    then both copies count.
     """
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
@@ -943,7 +950,7 @@ def _coplanar_partners(
                     (np.einsum("ij,ij->i", away[face], away[partner]) > 0.0)
                     & np.all(np.abs(offsets) <= slack, axis=1)
                     & np.all((low[face] <= high[partner]) & (low[partner] <= high[face]), axis=1)
-                    & ((k != j) | (partner < face))
+                    & ((k != j) | (whole[partner] < whole[face]))
                 )
                 found.append((face[keep], partner[keep]))
                 start = stop
@@ -1104,9 +1111,8 @@ def _attribute(
     shape = np.asarray(grid.shape)
     edge = min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE
     total_area = float(math.fsum(_Slenderness.of(triangles).areas))
-    face_index: NDArray[np.int64] | None = None
     if bodies is not None:
-        triangles, face_index = bodies.outer_surface()
+        triangles = bodies.corners
     samples = _SurfaceSamples.of(triangles, edge)
     # The sum of the pieces of a cut triangle can exceed its area by rounding.
     cut_away = max(total_area - math.fsum(samples.areas), 0.0)
@@ -1115,10 +1121,10 @@ def _attribute(
     sums: list[dict[int, float]] = [{} for _ in label_arrays]
     for block in samples.blocks(_CHUNK):
         points = block.points
-        if bodies is None or face_index is None:
+        if bodies is None:
             counted = None
         else:
-            counted = ~bodies.second_copy(points, face_index[block.face])
+            counted = ~bodies.second_copy(points, block.face)
             points = points[counted]
         cells = _SampleCells.of(points, origin, spacing, shape)
         ranges = _label_ranges_around(label_arrays, cells.cells, shape)
