@@ -384,11 +384,22 @@ def _warnings_block(warnings: Iterable[AnalysisWarning], *, none_text: str = "No
         f"<h3>Warnings ({len(items)})</h3><ul>"
     ]
     lines.extend(
-        f"<li><strong>{_e(w.code)}</strong>: {_e(w.message)}{_warning_values(w)}</li>"
+        f"<li><strong>{_e(w.code)}</strong>: {_e(_warning_message(w))}{_warning_values(w)}</li>"
         for w in items
     )
     lines.append("</ul></td></tr></table>")
     return "".join(lines)
+
+
+def _warning_message(warning: AnalysisWarning) -> str:
+    """The stored message; for an import warning with a known code, the sentence of the report.
+
+    The version that ran the analysis stored its own text, and its advice can have been corrected
+    since. The import section gives the sentence for the same code, so the two always agree.
+    """
+    if warning.quantity != _IMPORT_QUANTITY:
+        return warning.message
+    return _IMPORT_WARNING_SENTENCES.get(warning.code, warning.message)
 
 
 def _warning_values(warning: AnalysisWarning) -> str:
@@ -503,6 +514,8 @@ def _model_hash_block(record: AnalysisRecord, loaded: LoadedProject) -> str:
 
 _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
+# Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
+_IMPORT_QUANTITY = "import"
 # One English sentence per mrfoundry.geometry.surface_mesh.ImportWarningCode value, the
 # English source texts of mrfoundry.app.model_panel.ModelPanel.message_for_code (the report
 # depends on neither package); a test in mrf-app keeps the two equal. A stored code that is
