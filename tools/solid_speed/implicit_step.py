@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import ctypes
 import hashlib
 import os
@@ -22,6 +23,7 @@ from cases import (  # type: ignore[import-not-found]
     make_materials,
     make_outer,
     make_thermocouples,
+    variants,
 )
 from outcome import (  # type: ignore[import-not-found]
     END_TIME_S,
@@ -34,12 +36,14 @@ from outcome import (  # type: ignore[import-not-found]
 from mrfoundry.solid import (
     ConductionProblem,
     LiquidRegions,
+    NativeUpdateStep,
     Niyama,
     RunSettings,
     ThermalState,
     simulate_solidification,
     solver,
 )
+from mrfoundry.solid.conduction import step_limit
 
 PHASES = ("setup", "sweep", "residual", "coarse", "prolong", "finish", "lines")
 
@@ -87,6 +91,8 @@ class Method:
         tolerance_k: the sweeps stop when the residual, over the sensible capacity, is below it.
         levels: number of coarse grids; zero means sweeps alone.
         extrapolate: whether the solve begins at the extrapolated temperatures.
+        samples: states that the solver and its observers see per step. Those inside a step come
+            from the parabola in time through the last three enthalpies of a cell.
     """
 
     scheme: str = "bdf2"
@@ -101,6 +107,7 @@ class Method:
     max_cycles: int = 200
     threads: int = 1
     extrapolate: bool = True
+    samples: int = 1
 
 
 def library() -> ctypes.CDLL:
@@ -134,6 +141,7 @@ class ImplicitStep:
     method: Method
     steps: int = 0
     cycles: int = 0
+    retries: int = 0
     worst_residual_k: float = 0.0
     lowest_k: float = np.inf
     highest_k: float = -np.inf
@@ -233,6 +241,20 @@ class ImplicitStep:
             )
         else:
             self._lib.advance(self._solver, *states, ctypes.byref(settings), ctypes.byref(report))
+            low_k, high_k = self.problem.temperature_range_k
+            if settings.history and not (
+                low_k - m.tolerance_k <= report.lowest_k
+                and report.highest_k <= high_k + m.tolerance_k
+            ):
+                # The share of the last change took a cell out of the range: backward Euler does
+                # not. It starts from ``old`` alone, so nothing else has to be kept.
+                self.retries += 1
+                self.cycles += report.cycles
+                history, settings.history, settings.extrapolation = 0.0, 0.0, 0.0
+                settings.weight_s = time_step_s
+                self._lib.advance(
+                    self._solver, *states, ctypes.byref(settings), ctypes.byref(report)
+                )
         heat_j = (
             history * self._last_heat_j
             + settings.weight_s * report.outer_heat_w
@@ -248,6 +270,57 @@ class ImplicitStep:
         for name, wall_s in zip(PHASES, report.phase_s, strict=True):
             self.phase_s[name] += wall_s
         return heat_j
+
+
+class SampledStep:
+    """Takes the steps of :class:`ImplicitStep` and gives ``samples`` states for each of them."""
+
+    def __init__(self, inner: ImplicitStep) -> None:
+        self.inner, self.name = inner, inner.name
+        self._count = 0
+        self._last_s = self._heat_j = self._last_heat_j = 0.0
+        shape = inner.problem.shape
+        self._start, self._end = ThermalState.empty(shape), ThermalState.empty(shape)
+
+    def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+        """See ``UpdateStep.advance``."""
+        samples = self.inner.method.samples
+        i = self._count % samples
+        step_s = time_step_s * samples
+        if i == 0:
+            self._start, self._end = self._end, self._start
+            if self._count == 0:
+                self._start.enthalpy_j_per_m3[...] = old.enthalpy_j_per_m3
+                self._start.temperature_k[...] = old.temperature_k
+            # ``advance`` overwrites the state before ``start``, so the last change is kept.
+            w = step_s / self._last_s if self._last_s else 0.0
+            self._last_change = self._start.enthalpy_j_per_m3 - (
+                self._end.enthalpy_j_per_m3 if w else self._start.enthalpy_j_per_m3
+            )
+            self._w = w
+            self._last_heat_j = self._heat_j
+            self._heat_j = self.inner.advance(self._start, self._end, step_s)
+            self._last_s = step_s
+        self._count += 1
+        share = [k / samples for k in (i, i + 1)]
+        w = self._w
+        change = self._end.enthalpy_j_per_m3 - self._start.enthalpy_j_per_m3
+        if i == samples - 1:
+            new.enthalpy_j_per_m3[...] = self._end.enthalpy_j_per_m3
+            new.temperature_k[...] = self._end.temperature_k
+        else:
+            at = share[1]
+            bend = (w * change - w * w * self._last_change) / (1.0 + w)
+            enthalpy = self._start.enthalpy_j_per_m3 + at * change + at * (at - 1.0) * bend
+            for number, cells in self.inner.problem.cells_of.items():
+                table = self.inner.problem.enthalpy_tables[number]
+                flat = enthalpy.reshape(-1)
+                flat[cells] = np.clip(flat[cells], *table.enthalpy_range_j_per_m3)
+            new.enthalpy_j_per_m3[...] = enthalpy
+            new.temperature_k[...] = self.inner.problem.temperature_k(enthalpy)
+        bend_j = (w * self._heat_j - w * w * self._last_heat_j) / (1.0 + w)
+        heat = [at * self._heat_j + at * (at - 1.0) * bend_j for at in share]
+        return heat[1] - heat[0]
 
 
 def _heat_to_give(run: Any, solid_j_per_m3: float) -> float:
@@ -276,7 +349,10 @@ def growing_steps(method: Method) -> Iterator[None]:
                 step_s = max(method.ending * lasts_s, method.shortest_share * at_s)
                 step_s = max(min(step_s, method.share * at_s), method.first_step_s)
             step_s = min(step_s, end_s - at_s)
-            yield solver._Span(at_s, step_s, at_s + step_s)
+            for i in range(method.samples):
+                start_s = at_s + step_s * i / method.samples
+                stop_s = at_s + step_s * (i + 1) / method.samples
+                yield solver._Span(start_s, stop_s - start_s, stop_s)
             at_s += step_s
 
     patched: Any = solver
@@ -302,9 +378,9 @@ def run_implicit(
     domain = make_domain(case)
     made: list[ImplicitStep] = []
 
-    def factory(problem: ConductionProblem) -> ImplicitStep:
+    def factory(problem: ConductionProblem) -> Any:
         made.append(ImplicitStep(problem, method))
-        return made[-1]
+        return SampledStep(made[-1]) if method.samples > 1 else made[-1]
 
     niyama, regions = Niyama(NIYAMA_POINT), LiquidRegions(every_steps=1)
     start = time.perf_counter()
@@ -335,13 +411,14 @@ def run_implicit(
         isolated=isolated_regions(regions.result) if observe else [],
         end_time_s=result.end_time_s,
         heat_error=heat_error(domain, last.stored_heat_change_j, last.outer_heat_j),
-        steps=result.time_step.step_count,
+        steps=step.steps,
         step_wall_s=sum(step.phase_s.values()),
         run_wall_s=run_wall_s,
         extra={
             "cells": domain.cell_count,
             "cycles": step.cycles,
             "cycles_per_step": step.cycles_per_step,
+            "retries": step.retries,
             "residual_k": step.worst_residual_k,
             "range_k": (step.lowest_k, step.highest_k),
             "phase_s": step.phase_s,
@@ -352,4 +429,74 @@ def run_implicit(
     )
 
 
+def explicit_ns_per_cell(case: Case, threads: int, repeats: int = 5) -> float:
+    """Shortest time of one step of the present solver over its cells, just after pouring."""
+    problem = solver.set_up_run(
+        make_domain(case), make_materials(case), FILL, make_outer(case), None
+    )
+    step = NativeUpdateStep(problem.problem, threads=threads)
+    initial_h, initial_t = problem.initial_enthalpy_j_per_m3, problem.initial_temperature_k
+    old = ThermalState(
+        problem.problem.per_cell(lambda number, _: initial_h[number]),
+        problem.problem.per_cell(lambda number, _: initial_t[number]),
+    )
+    new = ThermalState.empty(old.temperature_k.shape)
+    limit_s = step_limit(problem.problem).time_step_s
+    walls_s = []
+    for _ in range(repeats):
+        start = time.perf_counter()
+        step.advance(old, new, 0.5 * limit_s)
+        walls_s.append(time.perf_counter() - start)
+        old, new = new, old
+    return 1e9 * min(walls_s) / old.temperature_k.size
+
+
+def main() -> int:
+    """Times a run against steps of the present solver on the same machine."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("--voxel-mm", type=float, default=4.0)
+    parser.add_argument("--case", default="plain")
+    parser.add_argument("--threads", type=int, default=1)
+    parser.add_argument("--share", type=float, default=0.05)
+    parser.add_argument("--ending", type=float, default=0.03)
+    parser.add_argument("--tolerance-k", type=float, default=1.0)
+    parser.add_argument("--levels", type=int, default=3)
+    parser.add_argument("--observe", action="store_true")
+    args = parser.parse_args()
+    case = {c.name: c for c in variants(args.voxel_mm / 1e3)}[args.case]
+    method = Method(
+        share=args.share,
+        ending=args.ending,
+        tolerance_k=args.tolerance_k,
+        levels=args.levels,
+        threads=args.threads,
+    )
+    explicit_ns = explicit_ns_per_cell(case, args.threads)
+    run = run_implicit(case, method, observe=args.observe)
+    explicit_ns = min(explicit_ns, explicit_ns_per_cell(case, args.threads))
+    extra, cells = run.extra, run.extra["cells"]
+    ns = 1e9 * run.step_wall_s / cells
+    explicit_steps = run.end_time_s / (0.5 * extra["limit_s"])
+    print(f"{case.name}, {cells} cells, {run.end_time_s:.2f} s simulated, {args.threads} threads")
+    print(f"explicit: {explicit_ns:.1f} ns per cell and step, {explicit_steps:.0f} steps")
+    print(
+        f"implicit: {ns / run.steps:.1f} ns per cell and step, {run.steps} steps, "
+        f"{extra['cycles'] / run.steps:.2f} cycles per step (at most "
+        f"{max(extra['cycles_per_step'])}), {run.step_wall_s:.1f} s in the steps of a run of "
+        f"{run.run_wall_s:.1f} s"
+    )
+    parts = {k: round(1e9 * v / cells / run.steps, 1) for k, v in extra["phase_s"].items() if v}
+    print(f"ns per cell and step: {parts}")
+    print(
+        f"{ns / explicit_ns:.0f} explicit cell updates per cell, "
+        f"{ns / explicit_ns / run.end_time_s:.2f} per simulated second; gain "
+        f"{explicit_steps * explicit_ns / ns:.1f}"
+    )
+    return 0
+
+
 __all__ = ["ImplicitStep", "Method", "growing_steps", "library", "replace", "run_implicit"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

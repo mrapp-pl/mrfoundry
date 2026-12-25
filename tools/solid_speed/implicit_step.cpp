@@ -22,6 +22,7 @@
 namespace {
 
 using std::size_t;
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
 struct Curve {
     std::vector<double> temperature, enthalpy, linear, quadratic;  // H = H_i + A s + B s^2
@@ -152,7 +153,7 @@ public:
         if (i + 2 <= last && at == t[i + 1] && t[i + 2] == t[i + 1]) {
             low = c.enthalpy[i + 1];
             high = c.enthalpy[i + 2];
-            slope = std::numeric_limits<double>::infinity();
+            slope = kInfinity;
             return;
         }
         const double width = t[i + 1] - t[i];
@@ -447,7 +448,7 @@ public:
     // is replaced plane by plane, so each thread keeps copies of the planes it still needs.
     void finish(const double* b, double* h, double* t, Report& report) {
         const size_t used = std::min<size_t>(static_cast<size_t>(threads), nx);
-        std::vector<Report> part(static_cast<size_t>(threads), Report{0, 0, 0, high_k, low_k, {}, 0, 0});
+        std::vector<Report> part(static_cast<size_t>(threads), Report{0, 0, 0, kInfinity, -kInfinity, {}, 0, 0});
         std::vector<double> edge(plane * (used + 1));  // first plane of each thread, before it changes
         for (size_t i = 0; i < used; ++i) std::copy_n(t + nx * i / used * plane, plane, &edge[i * plane]);
         std::vector<double> below(plane * used);  // last plane before each thread
@@ -491,8 +492,11 @@ public:
                         if (mine.cycles >= 0) {
                             const double now = solve_cell(curves[ids[c]], 0.0, h[c]);
                             mine.residual_k = std::max(mine.residual_k, std::abs(now - at));
-                            mine.lowest_k = std::min(mine.lowest_k, now);
-                            mine.highest_k = std::max(mine.highest_k, now);
+                            // The curve may end at the bounds: beyond it, go on in the report.
+                            const Curve& curve = curves[ids[c]];
+                            const double beyond = h[c] - std::clamp(h[c], curve.enthalpy.front(), curve.enthalpy.back());
+                            mine.lowest_k = std::min(mine.lowest_k, now + beyond / curve.capacity);
+                            mine.highest_k = std::max(mine.highest_k, now + beyond / curve.capacity);
                             t[c] = now;
                         }
                     }
@@ -504,7 +508,7 @@ public:
         Sum heat;
         for (const double value : plane_heat) heat.add(value);
         report.outer_heat_w = heat.value();
-        report.lowest_k = high_k, report.highest_k = low_k;
+        report.lowest_k = kInfinity, report.highest_k = -kInfinity;
         for (const Report& p : part) {
             report.residual_k = std::max(report.residual_k, p.residual_k);
             report.lowest_k = std::min(report.lowest_k, p.lowest_k);
@@ -549,7 +553,7 @@ public:
         const size_t count = static_cast<size_t>(set.levels);
         if (count) build_coarse(count);
         lap(kSetup);
-        double before = std::numeric_limits<double>::infinity();
+        double before = kInfinity;
         for (;;) {
             sweep(0, h_new, t_new);
             const double left = sweep(1, h_new, t_new);
@@ -565,7 +569,7 @@ public:
             // Where cells pass corners of their curves, the linear correction can undo what the
             // sweeps gain. The sweeps alone always converge, so a cycle without it follows.
             const bool stalled = left > 0.5 * before;
-            before = stalled ? std::numeric_limits<double>::infinity() : left;
+            before = stalled ? kInfinity : left;
             if (!count || stalled) continue;
             restrict_residual(h_new, t_new);
             lap(kResidual);
@@ -697,7 +701,7 @@ public:
                     }
                 }
         }
-        report.lowest_k = high_k, report.highest_k = low_k;
+        report.lowest_k = kInfinity, report.highest_k = -kInfinity;
         for (size_t c = 0; c < cells; ++c) {
             t_new[c] = ids[c] ? solve_cell(curves[ids[c]], 0.0, h_new[c]) : 0.0;
             if (ids[c]) report.lowest_k = std::min(report.lowest_k, t_new[c]), report.highest_k = std::max(report.highest_k, t_new[c]);
