@@ -5,6 +5,7 @@ angle share a cube with the edge length of the section.
 """
 
 import itertools
+import tracemalloc
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -22,8 +23,8 @@ from mrfoundry.geometry import (
     self_crossing,
 )
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
-from mrfoundry.geometry.self_crossing import SelfCrossing, find_self_crossings
-from mrfoundry.geometry.shells import find_shells
+from mrfoundry.geometry.self_crossing import SelfCrossing, crossed_shells, find_self_crossings
+from mrfoundry.geometry.shells import find_shells, on_material_boundary
 from mrfoundry.project import ProvenanceStep
 
 BAR_M = 0.02
@@ -107,8 +108,10 @@ def test_the_import_names_the_crossing_and_the_volume_is_withheld() -> None:
     assert warning.code is ImportWarningCode.SELF_CROSSING
     assert warning.code in VOLUME_UNRELIABLE_CODES
     assert warning.message.startswith("the surface runs through itself; ")
-    assert "(0.000232 m3) counts about 8e-06 m3 more than once," in warning.message
+    assert "(0.000232 m3) counts about 8e-06 m3 more than once;" in warning.message
     assert "into one solid in CAD" in warning.message
+    # The analysis takes the metal there once.
+    assert "modulus" not in warning.message
     assert "merge the bodies" not in warning.message
 
 
@@ -154,7 +157,7 @@ def test_an_end_that_is_turned_inside_out_is_reported() -> None:
     (warning,) = check_surface_mesh(mesh, source_unit="mm")
     assert warning.code is ImportWarningCode.SELF_CROSSING
     assert "subtracts about" in warning.message
-    assert "which the analysis leaves out" in warning.message
+    assert "which the analysis leaves out, so the modulus is wrong there;" in warning.message
     assert "more than once" not in warning.message
 
 
@@ -258,7 +261,7 @@ def test_facets_that_barely_cut_through_a_thin_wall_give_no_warning() -> None:
         assert _codes(mesh) == []
     # The second one does cut through itself, by less than is worth a warning.
     found = [
-        self_crossing._count_along(mesh.triangles_m, find_shells(mesh), 0, np.zeros(1))
+        self_crossing._count_along(mesh.vertices_m, mesh.faces, find_shells(mesh), 0, np.zeros(1))
         for mesh in (sound, cut)
     ]
     assert found[0].wrong[0] == 0.0
@@ -421,3 +424,41 @@ def test_small_bodies_do_not_take_the_rays_of_the_casting(count: int) -> None:
         (crossing,) = _crossings(mesh)
         assert crossing.shell == count
         assert crossing.repeated_volume_m3 == pytest.approx(CUBE_M3 / 8, rel=0.1)
+
+
+def test_the_faces_inside_the_metal_are_not_on_its_boundary() -> None:
+    structure = find_shells(CROSSED)
+    flags = crossed_shells(CROSSED, structure)
+    assert flags.tolist() == [True]
+    # On a side of the last arm, inside the first one, and on the same side outside of it.
+    points = np.array([[0.11, 0.0, 0.001], [0.11, -0.05, 0.001]])
+    corners = CROSSED.triangles_m
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    side = np.flatnonzero(
+        (np.abs(corners[:, :, 0] - 0.11) < 1e-9).all(axis=1)
+        & (corners[:, :, 1].min(axis=1) < -0.07)
+        & (normals[:, 0] > 0.0)
+    )
+    faces = np.full(2, side[0])
+    on_boundary = on_material_boundary(CROSSED, structure, points, faces, self_crossing=flags)
+    assert on_boundary.tolist() == [False, True]
+    # Without the flags a single shell is not tested.
+    assert on_material_boundary(CROSSED, structure, points, faces).all()
+
+
+def test_a_surface_that_is_not_oriented_has_no_crossed_shells() -> None:
+    faces = CROSSED.faces.copy()
+    faces[0] = faces[0, ::-1]
+    mesh = SurfaceMesh.from_arrays(CROSSED.vertices_m, faces)
+    assert not crossed_shells(mesh, find_shells(mesh)).any()
+
+
+def test_a_small_mesh_takes_little_memory() -> None:
+    structure = find_shells(CROSSED)
+    tracemalloc.start()
+    try:
+        find_self_crossings(CROSSED, structure)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 2_000_000  # it was 18 MB, more than the modulus takes for a small grid

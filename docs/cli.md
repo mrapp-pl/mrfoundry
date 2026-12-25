@@ -203,7 +203,7 @@ Without `--spacing-mm` the spacing is chosen from the thinnest wall:
 ```text
 $ mrf analyze block.mrcast
 analyzed block.mrcast
-analysis: mrfoundry.analysis.distance_field v5
+analysis: mrfoundry.analysis.distance_field v6
 created: 2026-12-23T22:36:19.097712+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
@@ -322,7 +322,7 @@ options:
 $ mrf run block.mrcast
 pipeline: analysis
 ran block.mrcast
-analysis: mrfoundry.analysis.distance_field v5
+analysis: mrfoundry.analysis.distance_field v6
 created: 2026-12-23T22:36:20.744587+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm

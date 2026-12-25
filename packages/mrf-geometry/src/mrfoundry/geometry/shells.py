@@ -415,9 +415,12 @@ class MaterialBoundary:
     is zero just off the triangle, on the side away from the material of its shell: by the
     same small offset as the test points. Where bodies overlap, the triangles of one body
     that lie inside another are not on the boundary of the union, nor is any point of them.
-    Without several shells every point is on the boundary, and so it is for a mesh that is
-    not consistently oriented: the parity rule then decides, and every triangle separates
-    the inside from the outside.
+    The same holds for the faces of a shell that runs through itself, inside its own metal; a
+    single shell is only tested when ``self_crossing`` flags it. In a void that runs through
+    itself, the faces of one part inside the other have no material on either side: they are not on
+    the boundary either (issue #2519). Otherwise every point of a single
+    shell is on the boundary, and so it is for a mesh that is not consistently oriented: the parity
+    rule then decides, and every triangle separates the inside from the outside.
 
     What the test needs of the whole surface is computed when it is first needed and kept:
     keep the object when a surface is asked about more than once.
@@ -426,18 +429,39 @@ class MaterialBoundary:
         mesh: The surface mesh the shells were found in.
         structure: Its shells, from :func:`find_shells`.
         single_use: Do not prepare the shells for further calls: saves that work for one call.
+        self_crossing: One flag per shell, whether it runs through itself, from
+            :func:`~mrfoundry.geometry.self_crossing.crossed_shells`. Needed for a single shell
+            and for a void; the bodies among several shells are always tested.
     """
 
     def __init__(
-        self, mesh: SurfaceMesh, structure: ShellStructure, *, single_use: bool = False
+        self,
+        mesh: SurfaceMesh,
+        structure: ShellStructure,
+        *,
+        single_use: bool = False,
+        self_crossing: NDArray[np.bool_] | None = None,
     ) -> None:
+        self._tested = len(structure.shells) > 1 or (
+            self_crossing is not None and bool(self_crossing.any())
+        )
         self._mesh = mesh
         self._structure = structure
         self._single_use = single_use
+        # The voids that run through themselves.
+        self._crossed_voids = np.array(
+            [
+                self_crossing is not None
+                and bool(self_crossing[k])
+                and shell.role is ShellRole.VOID
+                for k, shell in enumerate(structure.shells)
+            ],
+            dtype=bool,
+        )
 
     @cached_property
     def _weights(self) -> NDArray[np.int8] | None:
-        return self._structure.face_weights if len(self._structure.shells) > 1 else None
+        return self._structure.face_weights if self._tested else None
 
     @cached_property
     def _shells(self) -> list[tuple[int, _ShellGeometry]]:
@@ -486,13 +510,24 @@ class MaterialBoundary:
         # count, so the material lies behind the normal times the weight.
         away = weights[face_index][:, None] * normals / lengths[:, None]
         off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
+        count = self._material_count(off)
+        boundary: NDArray[np.bool_] = count <= 0
+        # The other side of the triangle can lie in the void too: in a part that crosses this one,
+        # or in one that ends on it.
+        crossed = self._crossed_voids[self._structure.face_shell[face_index]]
+        doubtful = np.flatnonzero(crossed & (count <= 0))
+        if len(doubtful):
+            behind = 2.0 * points[doubtful] - off[doubtful]
+            boundary[doubtful] = self._material_count(behind) > 0
+        return boundary
+
+    def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
         count = np.zeros(len(points), dtype=np.int64)
         for role_sign, geometry in self._shells:
             count += role_sign * _enclosures(
-                off, geometry, diagonal, keep_columns=not self._single_use
+                points, geometry, self._diagonal_m, keep_columns=not self._single_use
             )
-        boundary: NDArray[np.bool_] = count <= 0
-        return boundary
+        return count
 
 
 def on_material_boundary(
@@ -500,13 +535,16 @@ def on_material_boundary(
     structure: ShellStructure,
     points_m: NDArray[np.float64],
     face_index: NDArray[np.int64],
+    *,
+    self_crossing: NDArray[np.bool_] | None = None,
 ) -> NDArray[np.bool_]:
     """Whether points on the surface lie on the boundary of the material.
 
     One call of :class:`MaterialBoundary`, which describes the test, the arguments, the
     result and the errors.
     """
-    return MaterialBoundary(mesh, structure, single_use=True)(points_m, face_index)
+    test = MaterialBoundary(mesh, structure, single_use=True, self_crossing=self_crossing)
+    return test(points_m, face_index)
 
 
 def covered_by_own_shell(
@@ -550,7 +588,8 @@ def self_crossing_shells(mesh: SurfaceMesh, structure: ShellStructure) -> NDArra
     Two bodies that share a closed loop of edges can be separated the wrong way round (module
     docstring, "Material"). The shells that result can cross themselves, and one that does so
     covers its own triangles at an edge that lies on an edge of another shell. Only those edges
-    are looked at, so a shell that crosses itself anywhere else is not found.
+    are looked at, so a shell that crosses itself anywhere else is not found: for that see
+    :func:`~mrfoundry.geometry.self_crossing.crossed_shells`.
 
     Args:
         mesh: The surface mesh the shells were found in.

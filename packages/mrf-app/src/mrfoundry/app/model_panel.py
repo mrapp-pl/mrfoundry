@@ -302,9 +302,10 @@ class ModelPanel(QDockWidget):
             ),
             ImportWarningCode.SELF_CROSSING: self.tr(
                 "The surface of the model runs through itself, so its volume is wrong: it counts "
-                "places more than once or inside out. Faces inside the metal can count as cooling "
-                "surface, so the modulus can be wrong there. Join the parts that run through each "
-                "other into one solid in CAD, or repair the part that is turned inside out."
+                "places more than once or inside out. The analysis counts metal that is there "
+                "twice only once, but the modulus is wrong where a part is turned inside out. Join "
+                "the parts that run through each other into one solid in CAD, or repair the part "
+                "that is turned inside out."
             ),
             ImportWarningCode.UNIT_IGNORED: self.tr(
                 "The file declares its own length unit; the chosen unit was ignored."
