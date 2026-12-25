@@ -63,6 +63,9 @@ def own_limits_s(problem: ConductionProblem) -> np.ndarray:
         )
         total[lower_cells(axis)] += through
         total[upper_cells(axis)] += through
+    outer = problem.outer_conductances_w_per_k(conductivity)
+    for faces, through in zip(problem.outer_faces, outer, strict=True):
+        total.reshape(-1)[faces.cells] += through
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(total > 0, problem.cell_volume_m3 * capacity / total, np.inf)
 
