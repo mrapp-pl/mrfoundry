@@ -1100,6 +1100,119 @@ def test_a_file_that_cannot_be_read_is_not_replaced_silently(
     assert panel.is_modified
 
 
+def _link(link: Path, target: Path) -> Path:
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("this system does not let the test create a symbolic link")
+    return link
+
+
+@pytest.mark.parametrize(
+    ("language", "saved", "reason"),
+    [
+        (
+            "en",
+            "oth.toml was not saved.",
+            "The name ends in .mrcast, the suffix of a project, or is a link to such a file.",
+        ),
+        (
+            "pl",
+            "Plik oth.toml nie został zapisany.",
+            "Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do "
+            "takiego pliku.",
+        ),
+    ],
+)
+@pytest.mark.parametrize("chosen", ["oth.toml", "oth"], ids=["suffix", "no_suffix"])
+@pytest.mark.parametrize("links", [1, 2, 3])
+def test_a_save_through_a_link_never_replaces_a_project(
+    shown: _Window,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    language: str,
+    saved: str,
+    reason: str,
+    chosen: str,
+    links: int,
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    loaded = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(loaded)
+    panel.gating_mass.edit.setText("7")
+    # The "#" reads as a comment: without the check the panel would ask about lost comments.
+    before = b"PK another project # not a comment\n"
+    target = tmp_path / "other.MRCAST"
+    target.write_bytes(before)
+    for number in range(1, links):
+        target = _link(tmp_path / f"middle{number}", target)
+    output = _link(tmp_path / "oth.toml", target)
+    dialogs.chosen = str(tmp_path / chosen)
+    dialogs.answer, dialogs.loss_answers = QMessageBox.StandardButton.Yes, [_REPLACE]
+
+    assert not panel.save_dialog()
+    assert dialogs.errors == [f"{saved}\n\n{reason}"]
+    assert (dialogs.losses, dialogs.questions) == ([], [])
+    assert (tmp_path / "other.MRCAST").read_bytes() == before
+    assert output.is_symlink()
+    assert panel.path == loaded
+    assert panel.is_modified
+
+
+def test_a_file_that_becomes_a_link_to_a_project_during_the_question_is_refused(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path, project = _write(tmp_path / "in.toml", _FULL), tmp_path / "other.mrcast"
+    project.write_bytes(b"another project")
+    _link(tmp_path / "probe", project)  # skips where links cannot be made
+    panel.load_file(path)
+    _edit_outside(path)
+
+    def become_a_link() -> None:
+        path.unlink()
+        _link(path, project)
+
+    dialogs.while_asking, dialogs.loss_answers = become_a_link, [_REPLACE, _REPLACE]
+    assert not panel.save_file(path)
+    assert len(dialogs.losses) == 1
+    assert "The name ends in .mrcast" in dialogs.errors[0]
+    assert project.read_bytes() == b"another project"
+
+
+def test_the_name_of_a_project_itself_is_refused(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    _enter_full(panel)
+    assert not panel.save_file(tmp_path / "new.mrcast")
+    assert "The name ends in .mrcast" in dialogs.errors[0]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_name_with_a_nul_character_is_reported(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    _enter_full(panel)
+    assert not panel.save_file(tmp_path / "a\0b.toml")
+    assert len(dialogs.errors) == 1
+    assert "cannot write file" in dialogs.errors[0]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_save_through_a_link_to_an_ordinary_file_replaces_that_file(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    target = _write(tmp_path / "real.toml", _SMALL)
+    output = _link(tmp_path / "oth.toml", _link(tmp_path / "middle.toml", target))
+    _enter_full(panel)
+    dialogs.chosen = str(output)
+    assert panel.save_dialog()
+    assert (dialogs.losses, dialogs.questions, dialogs.errors) == ([], [], [])
+    assert output.is_symlink()
+    assert read_gating_input_file(target).to_inputs() == _FULL
+    assert panel.path == output
+
+
 def test_the_question_before_a_save_is_translated(
     shown: _Window, tmp_path: Path, dialogs: _Dialogs
 ) -> None:
@@ -1434,10 +1547,13 @@ def test_tab_goes_down_the_panel(shown: _Window, tmp_path: Path) -> None:
 
 
 def _tab_stops(shown: _Window) -> list[QWidget]:
-    """The widgets that Tab reaches, from the file name to the check box for the filter."""
+    """The widgets that Tab reaches, from the first text to the check box for the filter."""
     panel = shown.panel
     last: QWidget = panel.filters_check
+    # Not from the first text itself: setFocus also works on a label that Tab skips.
     panel.file_label.setFocus()
+    QTest.keyClick(panel.file_label, Qt.Key.Key_Backtab)
+    shown.settle()
     panel.scroll_area.verticalScrollBar().setValue(0)
     stops: list[QWidget] = []
     while not stops or stops[-1] is not last:
@@ -1458,12 +1574,14 @@ def test_tab_reaches_the_texts_of_the_panel_in_their_place(shown: _Window, langu
     shown.show(640, 400)
     shown.window.activateWindow()
     texts: set[QLabel] = {
+        panel.stored_label,
         panel.status_label,
         panel.calculate_label,
         panel.levels_note,
         panel.levels_check_label,
     }
     always: set[QLabel] = {
+        panel.stored_label,
         panel.file_label,
         panel.status_label,
         panel.levels_note,
@@ -1514,6 +1632,7 @@ def test_the_keyboard_selects_the_texts_of_the_panel(shown: _Window) -> None:
     shown.settle()
     stops = _tab_stops(shown)
     for label in (
+        panel.stored_label,
         panel.status_label,
         panel.calculate_label,
         panel.levels_note,
@@ -1529,6 +1648,8 @@ def test_the_keyboard_selects_the_texts_of_the_panel(shown: _Window) -> None:
 def test_the_focus_goes_to_no_field_when_the_text_about_the_levels_hides(shown: _Window) -> None:
     panel = shown.panel
     shown.show(640, 400)
+    shown.window.activateWindow()
+    assert QTest.qWaitForWindowActive(shown.window), "the focus moves on only when active"
     panel.gate_level.edit.setText("10")
     panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
     panel.set_mold_top(MoldOrientation.from_axis("-z"), None)
@@ -1543,6 +1664,8 @@ def test_the_focus_goes_to_no_field_when_the_text_about_the_levels_hides(shown: 
 def test_the_focus_goes_to_no_field_when_the_reason_hides(shown: _Window) -> None:
     panel = shown.panel
     shown.show(640, 400)
+    shown.window.activateWindow()
+    assert QTest.qWaitForWindowActive(shown.window), "the focus moves on only when active"
     panel.set_calculation_state(False, "Reason")
     panel.calculate_label.setFocus()
     assert shown.window.focusWidget() is panel.calculate_label
@@ -1633,6 +1756,18 @@ _EMPTY_LEVEL = {
 _CHECK_START = {
     "en": "The mold top was +Z when the levels were entered, and is \N{MINUS SIGN}Z now.",
     "pl": "Gdy wpisywano poziomy, górą formy był kierunek +Z, a teraz jest \N{MINUS SIGN}Z.",
+}
+_METHOD_NOTE = {
+    "en": "Only the values of the chosen method are saved.",
+    "pl": "Zapisywane są tylko wartości wybranej metody.",
+}
+_INGATES_START = {
+    "en": "The point where the ingate meets the casting, in model coordinates.",
+    "pl": "Punkt, w którym wlew doprowadzający łączy się z odlewem, we współrzędnych modelu.",
+}
+_FILTERS_NOTE = {
+    "en": "The values of the filter are saved only while this is checked.",
+    "pl": "Wartości filtra są zapisywane tylko wtedy, gdy to pole jest zaznaczone.",
 }
 _PLACING_START = {
     "en": "Click on the casting to place an ingate.",
@@ -1730,6 +1865,78 @@ def test_a_screen_reader_is_told_how_to_place_while_placing(shown: _Window, lang
     assert button.accessibleDescription() == ""
     shown.set_language(_other(language))
     assert button.accessibleDescription() == "", "a language switch brings no hidden note back"
+
+
+def _described_by(panel: GatingInputPanel, text: str) -> list[QWidget]:
+    """The controls of the panel in use that have ``text`` in their description."""
+    body = panel.scroll_area.widget()
+    assert body is not None
+    return [
+        widget
+        for widget in body.findChildren(QWidget)
+        if text in widget.accessibleDescription() and widget.isVisibleTo(body)
+    ]
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_what_is_saved_of_the_pour_time_and_the_filter(
+    shown: _Window, language: str
+) -> None:
+    panel = shown.panel
+    for now in (language, _other(language), language):
+        shown.set_language(now)
+        assert panel.pour_time_note.text() == _METHOD_NOTE[now]
+        assert panel.filters_note.text() == _FILTERS_NOTE[now]
+        # The problem of the field stays, and comes first.
+        method = panel.pour_time_method
+        assert method.problem
+        assert method.editor.accessibleDescription() == f"{method.problem} {_METHOD_NOTE[now]}"
+        assert panel.filters_check.accessibleDescription() == _FILTERS_NOTE[now]
+
+    method.set_choice(method.choices[0])
+    panel.filters_check.click()
+    assert method.editor.accessibleDescription() == _METHOD_NOTE[language]
+    assert panel.filters_check.accessibleDescription() == _FILTERS_NOTE[language]
+    assert _described_by(panel, _METHOD_NOTE[language]) == [method.editor]
+    assert _described_by(panel, _FILTERS_NOTE[language]) == [panel.filters_check]
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_what_an_ingate_needs_at_its_first_field(
+    shown: _Window, language: str
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+
+    def assert_told(count: int) -> None:
+        note = panel.ingates_note.text()
+        firsts = [row.point[0] for row in panel.ingates.rows]
+        assert len(firsts) == count
+        assert _described_by(panel, note) == [first.editor for first in firsts]
+        for first in firsts:
+            expected = " ".join(filter(None, (first.problem, first.note, note)))
+            assert first.editor.accessibleDescription() == expected
+
+    assert panel.ingates_note.text().startswith(_INGATES_START[language])
+    assert_told(1)
+    panel.ingates.add_button.click()
+    assert_told(2)
+    # A problem and the note about a reading come first.
+    panel.ingates.rows[0].point[0].edit.setText("abc")
+    panel.ingates.rows[1].point[0].edit.setText("1,200")
+    assert panel.ingates.rows[0].point[0].problem
+    assert panel.ingates.rows[1].point[0].note
+    assert_told(2)
+    shown.set_language(_other(language))
+    assert panel.ingates_note.text().startswith(_INGATES_START[_other(language)])
+    assert_told(2)
+    panel.ingates.rows[0].remove_button.click()
+    assert_told(1)
+    # The 3D view adds and removes rows too.
+    panel.set_ingate_point(2, (0.0, 0.0, 0.0))
+    assert_told(2)
+    panel.remove_ingate(1)
+    assert_told(1)
 
 
 def test_ingate_points_come_and_go_from_outside(panel: GatingInputPanel, tmp_path: Path) -> None:

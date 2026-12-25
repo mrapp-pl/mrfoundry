@@ -52,8 +52,9 @@ table (four significant digits, no exponent; a position is rounded to at most ha
 spacing, which far from the origin takes more digits), so both show the same text; a missing value
 is printed as ``-`` (``MISSING_ASCII``: the output stays ASCII for the Windows console code
 pages, which have no common em dash). The shape factor ``k`` is a number for comparison only, not
-a classification. Exit codes as for the other commands: 0 success (warnings allowed), 1 error,
-2 invalid command line. This module does not import Qt.
+a classification. The ``volumes:`` line says whether the volumes of the zones are exact or
+counted in whole voxels, and why. Exit codes as for the other commands: 0 success (warnings
+allowed), 1 error, 2 invalid command line. This module does not import Qt.
 """
 
 from __future__ import annotations
@@ -64,6 +65,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, TextIO
 
+from mrfoundry.app.cli_analysis import volume_method_text
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.core.units import mm_to_m
@@ -273,6 +275,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             f"{_uncertainty(neck)}",
             file=out,
         )
+    counted = result.volumes.fallback is not None
+    print(f"volumes: {volume_method_text(counted, result.volumes.fallback)}", file=out)
     print("k = r / M is a number for comparison only, not a classification", file=out)
     print(f"warnings: {len(messages)}", file=out)
     print(f"total time: {result.total_time_s:.3f} s", file=out)

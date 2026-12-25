@@ -45,6 +45,11 @@ _STEP_READER_EXIT_WAIT_S = 5.0
 _MAX_SINGLE_WAIT_S = float((2**31 - 1) // 1000)
 
 
+# What a reader process sends once, before it waits for its first request. An answer to a request
+# is never a string.
+_READY = "ready"
+
+
 def _brep_bytes(shape: TopoDS_Shape) -> bytes:
     """``shape`` in OCCT's binary BRep format (``BinTools::Write``), triangulations included."""
     stream = io.BytesIO()
@@ -112,6 +117,9 @@ def _silence_standard_streams(closed_at_start: tuple[int, ...] = ()) -> None:
 def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) -> None:
     """Main loop of a reader process: read the STEP files the parent sends, one at a time.
 
+    The process first sends :data:`_READY`, so the parent can tell a process that could not start
+    from one that crashed in a read (#2513).
+
     Each request is ``(path, assumed_unit, working directory)``: the process changes to the
     caller's working directory first (``None``: the caller's no longer exists), so a relative
     path names the same file as in the caller and the messages name it the same way. The
@@ -123,10 +131,14 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
         signal.signal(signal.SIGINT, signal.SIG_IGN)
     _silence_standard_streams(closed_at_start)
+    try:
+        connection.send(_READY)
+    except OSError:  # the parent has already stopped waiting and closed the pipe
+        return
     while True:
         try:
             path, assumed_unit, working_directory = connection.recv()
-        except EOFError:
+        except (EOFError, ConnectionResetError):  # reset: the parent left _READY unread
             return
         reply: tuple[bytes, StepLengthUnit, StepFindings] | BaseException
         try:
@@ -231,6 +243,7 @@ class _StepReader:
             self._process.start()
         there.close()
         self._connection = here
+        self._started = False  # whether the process has sent _READY
 
     def is_alive(self) -> bool:
         return self._process.is_alive()
@@ -242,49 +255,82 @@ class _StepReader:
 
         Raises:
             StepReadTimeoutError: no answer within ``timeout_s``.
-            StepReadCrashError: the process ended without answering.
+            StepReadCrashError: the process ended without answering; the message tells a
+                process that could not start from one that stopped while reading.
         """
+        deadline = time.monotonic() + timeout_s
         try:
             working_directory: str | None = os.getcwd()
         except OSError:  # deleted; an absolute path still names the file
             working_directory = None
         try:
             self._connection.send((str(file_path), assumed_unit, working_directory))
-            ready = self._wait_for_answer(timeout_s)
-            if not ready:
-                raise StepReadTimeoutError(
-                    f"STEP file could not be read within {format_significant(timeout_s)} s; "
-                    f"the reader was stopped (export the file again from CAD): "
-                    f"{file_path}"
+            while True:
+                ready = self._wait_for_message(deadline)
+                if not ready:
+                    raise StepReadTimeoutError(
+                        f"STEP file could not be read within {format_significant(timeout_s)} s; "
+                        f"the reader was stopped (export the file again from CAD): "
+                        f"{file_path}"
+                    )
+                if self._connection not in ready and not self._connection.poll():
+                    raise EOFError  # the process ended and left no answer
+                message: str | tuple[bytes, StepLengthUnit, StepFindings] | BaseException = (
+                    self._connection.recv()
                 )
-            if self._connection not in ready and not self._connection.poll():
-                raise EOFError  # the process ended and left no answer
-            reply: tuple[bytes, StepLengthUnit, StepFindings] | BaseException = (
-                self._connection.recv()
-            )
+                if not isinstance(message, str):
+                    break
+                self._started = True  # _READY; the answer comes next
         except (EOFError, OSError):
             crashed = True
         else:
-            return reply
+            return message
         # Raised outside the handler, without the pipe error as its context: that traceback
         # holds a buffer of the pickler, and freeing it later printed "Exception ignored ...
         # BufferError" on stderr.
         assert crashed
         self._process.join(_STEP_READER_EXIT_WAIT_S)
+        if not self._has_started():
+            exit_code = self._process.exitcode
+            message_text = (
+                f"the STEP reader process could not start (exit code {exit_code}), "
+                f"so the file was not read: {file_path}"
+            )
+            # Negative: a signal ended the process (POSIX), for example for lack of memory. A
+            # missing guard ends it with an error of Python.
+            if exit_code is None or exit_code >= 0:
+                message_text += (
+                    ". In a Python script the usual cause is a missing "
+                    '`if __name__ == "__main__":` around the main code'
+                )
+            raise StepReadCrashError(message_text)
         raise StepReadCrashError(
             f"the STEP reader stopped unexpectedly (exit code {self._process.exitcode}); "
             f"OCCT cannot read the file: {file_path}"
         )
 
-    def _wait_for_answer(self, timeout_s: float) -> list[object]:
-        """Wait up to ``timeout_s`` for an answer or the end of the process; what is ready.
+    def _has_started(self) -> bool:
+        """Whether the process, which has ended, had sent :data:`_READY`.
 
-        A limit longer than :data:`_MAX_SINGLE_WAIT_S` is waited for in several waits, so any
-        finite limit works (#1199). An empty list means the limit has passed.
+        The message can still be in the pipe: sending the request to a process that has just
+        ended fails before anything is received.
         """
-        deadline = time.monotonic() + timeout_s
-        remaining_s = timeout_s
+        if not self._started:
+            with contextlib.suppress(EOFError, OSError):
+                self._started = self._connection.poll() and self._connection.recv() == _READY
+        return self._started
+
+    def _wait_for_message(self, deadline: float) -> list[object]:
+        """Wait until ``deadline`` for a message or the end of the process; what is ready.
+
+        ``deadline`` is a time of :func:`time.monotonic`. A wait longer than
+        :data:`_MAX_SINGLE_WAIT_S` is split into several, so any finite limit works (#1199).
+        An empty list means the deadline has passed.
+        """
         while True:
+            remaining_s = deadline - time.monotonic()
+            if remaining_s <= 0.0:
+                return []
             # The process sentinel too: on Windows the pipe does not report a dead reader, so
             # a crash would otherwise wait out the whole time limit.
             ready: list[object] = list(
@@ -295,9 +341,6 @@ class _StepReader:
             )
             if ready:
                 return ready
-            remaining_s = deadline - time.monotonic()
-            if remaining_s <= 0.0:
-                return []
 
     def close(self) -> None:
         """Close the pipe and stop the process if it still runs."""

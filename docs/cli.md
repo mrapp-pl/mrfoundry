@@ -99,11 +99,12 @@ Save as does: `-o project` writes `project.mrcast`, and `-o project.zip` writes
 ends in `.mrcast`, in any letter case, is used as given. The `created` line prints the name of the
 file actually written, and `--force` and the check for an existing file apply to that name.
 
-The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
-and a `note:` on stderr says so. A STEP file declares its own unit, and `--unit` is then ignored
-with a `warning:` if it differs. A STEP file that declares no length unit is read in the `--unit`
-given, and a `warning:` on stderr reads `<file> declares no length unit; the requested unit
-'<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
+The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters, and a
+`note:` on stderr says so. The project records that this unit was assumed: `mrf info` and the
+[report](report.md#assumptions) then say `mm, assumed`. A STEP file declares its own unit, and
+`--unit` is then ignored with a `warning:` if it differs. A STEP file that declares no length unit
+is read in the `--unit` given, and a `warning:` on stderr reads `<file> declares no length unit; the
+requested unit '<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
 `<file> declares no length unit; millimeters were assumed`.
 
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
@@ -143,7 +144,10 @@ For a STEP file the output has `reader: step` and the unit read from the file.
 ### `mrf analyze`
 
 Builds the voxel grid of the project's model, computes the distance field and the
-thinnest-wall check, and stores the result in the project (the file is updated in place).
+thinnest-wall check, and stores the result in the project (the file is updated in place). Use the
+model of the whole casting:
+[the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
+and no warning says so.
 
 ```text
 $ mrf analyze --help
@@ -206,7 +210,7 @@ spacing: 6.667 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
 max distance: 16.67 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
-modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
+modulus volume: exact, from the part of every voxel that is metal
 shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
@@ -218,7 +222,18 @@ Spacing, wall thickness and distances are printed in millimeters. The maximum di
 the voxel centers, so it can be up to half a voxel diagonal below the radius of the largest
 inscribed sphere: 16.67 mm here, against 20 mm for a block 40 mm high. The solidification modulus
 of the whole casting is printed in millimeters with its volume and cooling area; the
-shape-factor values `r/k` are only a comparison, not the modulus. The thinnest wall is either
+shape-factor values `r/k` are only a comparison, not the modulus. The `modulus volume:` line says
+how the volume was taken
+([How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)):
+
+- `exact, from the part of every voxel that is metal`. Walls thinner than a voxel can still be
+  missing from the cooling area. A `modulus interval:` line then gives the two ends between which
+  the modulus lies, and how much of the surface is missing.
+- `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
+  line then gives the difference from the volume of the model, an error that the modulus carries. A
+  warning says what to do.
+
+The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
 until it settles. Instead of an estimate it prints `not determined` when the grid does not
 resolve the whole solid, and `not found` when no voxel center lies inside the solid.
@@ -310,7 +325,7 @@ spacing: 6.667 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
 max distance: 16.67 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
-modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
+modulus volume: exact, from the part of every voxel that is metal
 shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
@@ -462,6 +477,10 @@ workflow step 9 yield: not_tracked (yield_not_stored)
 workflow step 10 step_export: not_set (model_not_step)
 workflow step 11 report: not_tracked (report_not_stored)
 ```
+
+The `source unit:` line reads `mm, assumed` when `mrf import` read an STL file without `--unit`. A
+project created before the program recorded this shows the unit alone. If the model is not in
+millimeters, import it again with `--unit`.
 
 The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
@@ -683,10 +702,11 @@ $ mrf hot-spots dumbbell.mrcast
 hot spots of dumbbell.mrcast (analysis 1, geometric method)
 min prominence: 6.928 mm
 zones: 2
-zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
-zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
+zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
+zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
 necks: 1
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here)
+volumes: exact, from the part of every voxel that is metal
 k = r / M is a number for comparison only, not a classification
 warnings: 1
 total time: 0.012 s
@@ -800,7 +820,8 @@ modulus `M` of the zone, the cooling area and the contact area, the
 shape factor `k` and the number of warnings of the zone. A value that is missing is printed as
 `-`: zone 1 above has no prominence, and the same
 holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for comparison
-only, not a classification of the shape. A neck line gives the two zones it joins and the neck radius.
+only, not a classification of the shape. The `volumes:` line says whether the volumes are exact
+or counted in whole voxels, as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. First come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
@@ -934,15 +955,18 @@ has low confidence. A source key for a value that is not given is a usage error.
   contact of half its diameter. Counting the bottom as well is then on the safe side for the riser
   modulus: `both` instead of `top`, or `bottom` instead of `none` when the top does not cool. These
   figures are volume over cooling area only, without the side of the neck.
-- `--zone-modulus-mm`: used as given. The `M` of a zone that `mrf hot-spots` lists includes the thin
-  walls of the zone, so for a thick part on a thin wall it is too low, and the riser can freeze
-  before the thick part
-  ([limits](user/hot-spots-and-feeding-zones.md#geometric-method-what-is-not-modeled)). The contact
-  with the riser takes cooling surface from the zone, so with the riser on it the zone has a higher
-  modulus than the `M` of the casting alone that `mrf hot-spots` lists. A cube of 100 mm has 16.67
-  mm, and 18.19 mm with a riser contact of 80 mm diameter on one face. The command does not correct
-  for this, so the real margin is smaller than the one entered, and counting the bottom does not
-  always make up for it.
+- `--zone-modulus-mm`: used as given. The `M` of a zone that `mrf hot-spots` lists includes the
+  thinner parts of the zone, so for a boss on a thin wall it is too low, and the riser can freeze
+  before the boss. `mrf hot-spots` warns when the thick part alone has a modulus more than 10 %
+  higher, and gives it: enter that one here, but keep the volume of the whole zone in
+  `--fed-volume-cm3`. It does not warn when the wall is more than about half as thick as the thick
+  part, nor where walls or ribs of similar thickness cross
+  ([limits](user/hot-spots-and-feeding-zones.md#warnings)). This command does not know the casting,
+  so it cannot warn. The contact with the riser takes cooling surface from the zone, so with the
+  riser on it the zone has a higher modulus than the `M` of the casting alone that `mrf hot-spots`
+  lists. A cube of 100 mm has 16.67 mm, and 18.19 mm with a riser contact of 80 mm diameter on one
+  face. The command does not correct for this, so the real margin is smaller than the one entered,
+  and counting the bottom does not always make up for it.
 
 Which values are checked against a range:
 
@@ -1251,17 +1275,21 @@ warning: the volume profile covers the casting alone: the risers fill together w
   `area`, `flow` and `velocity` are then `null`. It also has the
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
-  marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
-  with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
+  marked `(not used)`, and `null` is an input that was not given. `project_name`, `casting_model`
+  (the `path` of the model file in the project and its `sha256`) and `program` (`build_commit` and
+  `app_version`) say what the result belongs to: two versions of a model with the same file name
+  have different hashes. There is no date, so the same project, inputs and program give the same
+  file. An existing file is replaced only with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
   case, also with a dot or a space at the end), or a link to such a file, is refused, also with
   `--force`, so that the result cannot replace another project. When the file cannot be written,
   nothing is printed but the `error:` line (exit code 1).
 - `--html` also writes the calculation to one self-contained HTML page with the styles of the
   project report; nothing in it is loaded from the network. It shows the same result and warnings
-  as the terminal, with the project name, the inputs with their sources and validity ranges, and
-  the limits of the model. The page says that the model is not validated against measured pours and
-  that the calculation is not stored in the project. A result without a pour time gives a page too.
-  The file is written by the rules of the JSON file. The content is HTML whatever the suffix of the
+  as the terminal, with the project name, the model file with its SHA-256, the inputs with their
+  sources and validity ranges, the limits of the model, and the build commit and the app version of
+  the program that wrote the page. The page says that the model is not validated against measured
+  pours and that the calculation is not stored in the project. A result without a pour time gives a page too.
+  A warning about an ingate velocity has rounded numbers there. The file is written by the rules of the JSON file. The content is HTML whatever the suffix of the
   file.
 - `--pdf` also writes the content of that page as a **draft PDF** (A4), with the PDF writer of `mrf
   report`; what the writer cannot do is in [report.md](report.md#pdf-draft). A PDF has no tooltips,
@@ -1488,7 +1516,8 @@ note per parameter lists the pours left out of its calibration and `sample_count
 reason. The result line then ends with the number of notes, for example `, 1 note(s)`. Both
 commands warn about a draft profile. For a released profile whose content no longer matches its
 stored `content_hash`, `show` prints a warning (exit 0), while `check` reports an error (exit 1).
-With any other `error:` line, either command exits with status 1 as well.
+With any other `error:` line, either command exits with status 1 as well. An error of the argument
+parser is different: usage text and exit status 2 ([Exit codes and errors](#exit-codes-and-errors)).
 
 The examples run on the fictitious profiles in `tests/fixtures/profiles` (test fixtures, not
 real foundry data):
@@ -1649,7 +1678,11 @@ convention of POSIX shells). On Linux and macOS `mrf` ends itself by SIGINT afte
 an interrupted program does, so a shell loop or script that runs `mrf` stops at the same Ctrl-C
 instead of going on with the next command; the shell reports the exit status as 130.
 
-An error is one line on stderr, starting with `error:`. Examples with their exit codes:
+An error that a command reports starts with `error:` on stderr and is normally one line; for a
+damaged project file, the details can follow on more lines. An error of the
+argument parser (exit code 2) is the usage text and then a line that starts with the program name,
+`mrf: error:`, or with the command as well, such as `mrf import: error:`. Examples with their exit
+codes:
 
 ```text
 $ mrf import nofile.stl -o x.mrcast

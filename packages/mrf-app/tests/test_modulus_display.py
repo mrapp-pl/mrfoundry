@@ -16,19 +16,25 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
 )
+from mrfoundry.app.cli_analysis import volume_method_text
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.modulus_text import (
     COMPARISON_SHAPES,
     DEVIATION_LIMIT_PERCENT,
+    FIRST_EXACT_VOLUME_VERSION,
+    ModulusInterval,
     comparison_mm,
     deviation_percent,
     modulus_texts,
+    volume_count_reason,
+    volume_is_counted,
 )
 from mrfoundry.core.units import format_significant
-from mrfoundry.mesh import VoxelGrid
+from mrfoundry.mesh import VolumeFallback, VoxelGrid
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning, ModulusRecord
 
 if TYPE_CHECKING:
@@ -76,6 +82,69 @@ def test_modulus_texts_give_the_voxel_volume_deviation_in_percent() -> None:
     unchecked = CUBE_MODULUS.model_copy(update={"reference_volume_m3": None})
     assert modulus_texts(unchecked).volume_deviation_percent is None
     assert DEVIATION_LIMIT_PERCENT == f"{100.0 * MODULUS_VOLUME_DEVIATION_RTOL:g}" == "8"
+
+
+COUNTED_WARNING = AnalysisWarning(
+    code="low_confidence",
+    message="counted",
+    quantity=MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNDETERMINED_CELLS],
+)
+
+
+def test_an_exact_volume_has_an_interval_and_no_deviation() -> None:
+    # An eighth of the cooling surface is missing: V/(A + U) = 1000 / (525 + 75) = 16.67 mm.
+    lost = CUBE_MODULUS.model_copy(
+        update={
+            "cooling_area_m2": 0.0525,
+            "unattributed_area_m2": 0.0075,
+            "modulus_m": 1e-3 / 0.0525,
+        }
+    )
+    texts = modulus_texts(lost, counted=False)
+    assert texts.volume_deviation_percent is None
+    assert texts.interval == ModulusInterval(low_mm="16.67", high_mm="19.05", missing_percent="12")
+    # Counted, V is not exact, and the interval would be wrong.
+    assert modulus_texts(lost).interval is None
+    assert modulus_texts(lost).volume_deviation_percent == "+0.0"
+    # No interval where its ends read the same, or without a modulus.
+    assert modulus_texts(CUBE_MODULUS, counted=False).interval is None
+    tiny = CUBE_MODULUS.model_copy(update={"unattributed_area_m2": 1e-9})
+    assert modulus_texts(tiny, counted=False).interval is None
+    undefined = lost.model_copy(update={"modulus_m": None, "cooling_area_m2": 0.0})
+    assert modulus_texts(undefined, counted=False).interval is None
+
+
+def test_the_volume_method_follows_from_the_record_and_its_warnings() -> None:
+    assert not volume_is_counted(CUBE_MODULUS, [])
+    assert volume_is_counted(CUBE_MODULUS, [COUNTED_WARNING])
+    assert volume_count_reason([COUNTED_WARNING]) is VolumeFallback.UNDETERMINED_CELLS
+    # Every version before 8 counted, without a warning about it.
+    older = CUBE_MODULUS.model_copy(update={"version": "7"})
+    assert volume_is_counted(older, [])
+    assert volume_count_reason([]) is None
+
+
+def test_the_command_line_names_every_reason_of_a_counted_volume() -> None:
+    assert volume_method_text(False, None).startswith("exact")
+    assert volume_method_text(True, None) == "counted in whole voxels"
+    texts = {volume_method_text(True, reason) for reason in VolumeFallback}
+    assert len(texts) == len(VolumeFallback)
+    assert all(text.startswith("counted in whole voxels (") for text in texts)
+
+
+def test_the_report_mirrors_the_volume_quantities_and_version() -> None:
+    from mrfoundry.report import html
+
+    prefix = html._VOLUME_COUNTED_QUANTITY_PREFIX
+    assert set(MODULUS_VOLUME_COUNTED_QUANTITIES) == set(VolumeFallback)
+    assert all(q.startswith(prefix) for q in MODULUS_VOLUME_COUNTED_QUANTITIES.values())
+    assert html._FIRST_EXACT_VOLUME_VERSION == FIRST_EXACT_VOLUME_VERSION
+    exact = html._modulus_volume_method(CUBE_MODULUS, [])
+    counted = html._modulus_volume_method(CUBE_MODULUS, [COUNTED_WARNING])
+    older = html._modulus_volume_method(CUBE_MODULUS.model_copy(update={"version": "7"}), [])
+    assert exact.startswith("exact")
+    assert counted == "counted in whole voxels (the warnings give the reason)"
+    assert older == "counted in whole voxels"
 
 
 def _deviated(fraction: float) -> ModulusRecord:
@@ -178,18 +247,30 @@ def test_the_field_panel_shows_the_modulus_and_the_comparison(qapp: "QApplicatio
     panel.set_result(_shown(_record()))
     info = panel.info_text()
     assert "Solidification modulus: 16.67 mm (V = 1000 cm³, A = 600 cm²)\n" in info
-    deviation = (
-        "Voxel volume vs model volume: +0.0 % (the modulus carries this error; tolerance 8 %)"
-    )
-    assert f"A = 600 cm²)\n{deviation}\n" in info
+    volume = "Volume V: exact, from the part of every voxel that is metal"
+    assert f"A = 600 cm²)\n{volume}\nFor comparison only" in info
+    assert "carries this error" not in info
     assert "plate 50 mm, cylinder 25 mm, sphere 16.67 mm" in info
     assert info.index("Solidification modulus") < info.index("For comparison only")
 
+    # Surface missing from A: the interval.
+    lost = CUBE_MODULUS.model_copy(update={"unattributed_area_m2": 0.02})
+    panel.set_result(_shown(_record(modulus=lost)))
+    assert (
+        f"{volume}\nThe modulus lies between 12.5 mm and 16.67 mm: 25 % of the casting surface "
+        "has no voxel near it and is missing from A\n"
+    ) in panel.info_text()
+
+    # Counted in whole voxels: the deviation the modulus carries (review on #56).
     coarse = CUBE_MODULUS.model_copy(update={"volume_m3": 1.2051e-3})
-    panel.set_result(_shown(_record(modulus=coarse)))
-    assert "Voxel volume vs model volume: +20.5 %" in panel.info_text()
+    panel.set_result(_shown(_record(modulus=coarse, warnings=[COUNTED_WARNING])))
+    assert (
+        "Volume V: counted in whole voxels\nVoxel volume vs model volume: +20.5 % (the modulus "
+        "carries this error; tolerance 8 %)\n"
+    ) in panel.info_text()
     unchecked = CUBE_MODULUS.model_copy(update={"reference_volume_m3": None})
-    panel.set_result(_shown(_record(modulus=unchecked)))
+    panel.set_result(_shown(_record(modulus=unchecked, warnings=[COUNTED_WARNING])))
+    assert "Volume V: counted in whole voxels" in panel.info_text()
     assert "Voxel volume vs model volume" not in panel.info_text()
 
     panel.set_result(_shown(_record(modulus=None)))
@@ -200,6 +281,24 @@ def test_the_field_panel_shows_the_modulus_and_the_comparison(qapp: "QApplicatio
     undefined = CUBE_MODULUS.model_copy(update={"modulus_m": None})
     panel.set_result(_shown(_record(modulus=undefined)))
     assert "Solidification modulus: undefined (V = 1000 cm³, A = 600 cm²)" in panel.info_text()
+
+
+@pytest.mark.gui
+def test_the_field_panel_names_no_volume_method_without_a_voxel(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    empty = CUBE_MODULUS.model_copy(
+        update={"modulus_m": None, "volume_m3": 0.0, "cooling_area_m2": 0.0}
+    )
+    panel = FieldPanel()
+    panel.set_result(_shown(_record(modulus=empty)))
+    info = panel.info_text()
+    assert "undefined (V = 0 cm³, A = 0 cm²)\nFor comparison only" in info
+    assert "Volume V:" not in info
+    # The same for a volume counted in whole voxels, as in every version before 8.
+    panel.set_result(_shown(_record(modulus=empty.model_copy(update={"version": "7"}))))
+    assert "Volume V:" not in panel.info_text()
+    assert "Voxel volume vs model volume" not in panel.info_text()
 
 
 @pytest.mark.gui
@@ -222,6 +321,7 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
             quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
             value=0.2,
         ),
+        COUNTED_WARNING,
     ]
     panel.set_result(_shown(_record(warnings=warnings)))
     text = panel.warnings_text()
@@ -234,11 +334,16 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
     )
     assert unreliable.format(deviation="+35.0", limit="8") in text
     too_large = _translated(
-        "The solidification modulus may be too large: {share} % of the casting surface "
-        "has no voxel of the casting nearby, so its cooling area is not counted. Give "
-        "a finer voxel spacing."
+        "The solidification modulus may be too large: up to {share} % of its cooling "
+        "surface has no voxel of the casting nearby and is not counted, so the modulus "
+        "can be up to {share} % lower. Give a finer voxel spacing."
     )
     assert too_large.format(share="20.0") in text
+    join = _translated(
+        "The surfaces of two bodies of the model pass through the same voxel, and how "
+        "much metal it holds is not known. Join the bodies into one in the CAD program."
+    )
+    assert join in text
     info = panel.info_text()
     modulus = _translated("Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)")
     assert modulus.format(modulus="16.67", volume="1000", area="600") in info
@@ -280,11 +385,12 @@ def test_the_field_panel_never_shows_a_deviation_beyond_the_tolerance_as_it(
 
     panel = FieldPanel()
     for fraction, shown in ((0.0804, "+8.04"), (-0.0801, "-8.01")):
-        record = _record(modulus=_deviated(fraction), warnings=[_deviation_warning(fraction)])
+        warnings = [COUNTED_WARNING, _deviation_warning(fraction)]
+        record = _record(modulus=_deviated(fraction), warnings=warnings)
         panel.set_result(_shown(record))
         assert _DEVIATION_WARNING.format(deviation=shown, limit="8") in panel.warnings_text()
         assert _DEVIATION_LINE.format(deviation=shown, limit="8") in panel.info_text()
-    panel.set_result(_shown(_record(modulus=_deviated(0.07996))))
+    panel.set_result(_shown(_record(modulus=_deviated(0.07996), warnings=[COUNTED_WARNING])))
     assert _DEVIATION_LINE.format(deviation="+7.996", limit="8") in panel.info_text()
 
 
@@ -301,11 +407,12 @@ def test_the_polish_field_panel_never_shows_a_deviation_beyond_the_tolerance_as_
     warning = _translated(_DEVIATION_WARNING)
     line = _translated(_DEVIATION_LINE)
     for fraction, shown in ((0.0804, "+8,04"), (-0.0801, "-8,01")):
-        record = _record(modulus=_deviated(fraction), warnings=[_deviation_warning(fraction)])
+        warnings = [COUNTED_WARNING, _deviation_warning(fraction)]
+        record = _record(modulus=_deviated(fraction), warnings=warnings)
         panel.set_result(_shown(record))
         assert warning.format(deviation=shown, limit="8") in panel.warnings_text()
         assert line.format(deviation=shown, limit="8") in panel.info_text()
-    panel.set_result(_shown(_record(modulus=_deviated(0.07996))))
+    panel.set_result(_shown(_record(modulus=_deviated(0.07996), warnings=[COUNTED_WARNING])))
     assert line.format(deviation="+7,996", limit="8") in panel.info_text()
 
 

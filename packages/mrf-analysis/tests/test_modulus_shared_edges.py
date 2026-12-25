@@ -11,10 +11,14 @@ import trimesh
 
 from mrfoundry.analysis.edt_field import DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spots import find_hot_spots, zone_moduli
-from mrfoundry.analysis.modulus import casting_modulus
+from mrfoundry.analysis.modulus import (
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
+    RegionModulus,
+    casting_modulus,
+)
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
-from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh import VolumeFallback, generate_voxel_grid
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 
 MM = 1e-3
@@ -59,6 +63,16 @@ def _bodies(boxes: tuple[Box, ...], *, merged: bool) -> SurfaceMesh:
     )
 
 
+def _surface_quantities(result: RegionModulus) -> list[str]:
+    """Quantities of the warnings about the surface. The one about a volume counted in whole
+    voxels must be there exactly when the volume is counted, and is left out."""
+    quantities = [warning.quantity for warning in result.warnings]
+    if result.volume_fallback is not None:
+        quantities.remove(MODULUS_VOLUME_COUNTED_QUANTITIES[result.volume_fallback])
+    assert not set(quantities) & set(MODULUS_VOLUME_COUNTED_QUANTITIES.values())
+    return quantities
+
+
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_bodies_with_vertices_of_their_own_are_kept_apart(name: str) -> None:
     boxes, area_mm2 = CASES[name]
@@ -78,8 +92,8 @@ def test_bodies_that_cannot_be_told_apart_are_not_silent(name: str) -> None:
     grid = generate_voxel_grid(mesh, SPACING_M).grid
     result = casting_modulus(grid, mesh.triangles_m)
     if result.cooling_area_m2 != pytest.approx(area_mm2 * MM**2, rel=AREA_RTOL):
-        (warning,) = result.warnings
-        assert warning.quantity == SURFACE_BODIES_QUANTITY
+        assert _surface_quantities(result) == [SURFACE_BODIES_QUANTITY]
+        assert result.volume_fallback is VolumeFallback.OPEN_SURFACE
         assert result.cooling_area_m2 == pytest.approx(mesh.area_m2)
 
 
@@ -87,16 +101,16 @@ def test_two_identical_cubes_as_triangles_give_the_warning() -> None:
     boxes, _ = CASES["two_identical_cubes"]
     mesh = _bodies(boxes, merged=False)
     grid = generate_voxel_grid(mesh, SPACING_M).grid
-    (warning,) = casting_modulus(grid, mesh.triangles_m).warnings
-    assert warning.quantity == SURFACE_BODIES_QUANTITY
+    result = casting_modulus(grid, mesh.triangles_m)
+    assert _surface_quantities(result) == [SURFACE_BODIES_QUANTITY]
 
 
 def test_a_third_body_apart_does_not_hide_the_warning() -> None:
     boxes, _ = CASES["two_identical_cubes"]
     mesh = _bodies((*boxes, ((100, 0, 0), (160, 60, 60))), merged=False)
     grid = generate_voxel_grid(mesh, SPACING_M).grid
-    (warning,) = casting_modulus(grid, mesh.triangles_m).warnings
-    assert warning.quantity == SURFACE_BODIES_QUANTITY
+    result = casting_modulus(grid, mesh.triangles_m)
+    assert _surface_quantities(result) == [SURFACE_BODIES_QUANTITY]
 
 
 def test_a_mesh_with_merged_vertices_is_separated_as_its_triangles_are() -> None:
@@ -109,14 +123,16 @@ def test_a_mesh_with_merged_vertices_is_separated_as_its_triangles_are() -> None
     assert result == casting_modulus(grid, mesh.triangles_m)
 
 
-def test_one_body_with_a_turned_triangle_needs_no_warning() -> None:
+def test_one_body_with_a_turned_triangle_needs_no_warning_about_its_surface() -> None:
     # Without a second body no surface can lie inside the casting.
     box = trimesh.creation.box(extents=(60 * MM, 60 * MM, 60 * MM))
     triangles = np.array(box.triangles)
     triangles[0] = triangles[0][::-1]
     mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
     grid = generate_voxel_grid(mesh, SPACING_M).grid
-    assert casting_modulus(grid, triangles).warnings == ()
+    result = casting_modulus(grid, triangles)
+    assert _surface_quantities(result) == []
+    assert result.volume_fallback is VolumeFallback.UNKNOWN_ORIENTATION
 
 
 def _with_a_turned_triangle(mesh: SurfaceMesh) -> SurfaceMesh:
@@ -130,13 +146,13 @@ def test_a_turned_triangle_gives_the_warning_only_when_bodies_can_meet() -> None
     grid = generate_voxel_grid(apart, SPACING_M).grid
     result = casting_modulus(grid, _with_a_turned_triangle(apart))
     assert result.cooling_area_m2 == pytest.approx(2 * 6 * 3600 * MM**2)
-    assert result.warnings == ()
+    assert _surface_quantities(result) == []
 
     boxes, _ = CASES["l_of_equal_height"]
     overlapping = _bodies(boxes, merged=False)
     grid = generate_voxel_grid(overlapping, SPACING_M).grid
-    (warning,) = casting_modulus(grid, _with_a_turned_triangle(overlapping)).warnings
-    assert warning.quantity == SURFACE_BODIES_QUANTITY
+    result = casting_modulus(grid, _with_a_turned_triangle(overlapping))
+    assert _surface_quantities(result) == [SURFACE_BODIES_QUANTITY]
 
 
 def test_zone_moduli_keep_the_bodies_apart() -> None:
@@ -214,7 +230,7 @@ def test_bodies_separated_the_wrong_way_round_keep_the_area(
     for surface in (own, own.triangles_m, joined, separated):
         result = casting_modulus(grid, surface)
         assert result.cooling_area_m2 == pytest.approx(area_mm2 * MM**2, rel=AREA_RTOL)
-        assert result.warnings == ()
+        assert _surface_quantities(result) == []
 
 
 def test_bodies_separated_the_wrong_way_round_keep_the_field_and_the_zones() -> None:

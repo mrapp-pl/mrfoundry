@@ -170,9 +170,11 @@ def test_import_step_reads_the_unit_from_the_file(tmp_path: Path) -> None:
     assert "source unit: mm" in created.stdout
     assert "watertight: yes" in created.stdout
     assert load_project(project).project.name == "Casting 1"
+    assert "unit_assumed" not in load_project(project).provenance.steps[0].parameters
     info = _mrf("info", project)
     assert info.returncode == 0, info.stderr
     assert "reader: step" in info.stdout
+    assert "source unit: mm\n" in info.stdout
     assert _size_line(info.stdout) == pytest.approx(_size_line(created.stdout), rel=1e-12)
 
 
@@ -247,16 +249,15 @@ def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
     modulus_line = "modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)"
     assert _line(summary, "modulus: ") == modulus_line
     assert f"  {modulus_line}" in info
-    # The voxel volume deviation the modulus carries is always shown next to it (review on
-    # #56): zero here, since V is exact.
-    deviation_line = (
-        "modulus voxel volume deviation: +0.0 % from the model volume "
-        "(the modulus carries this error; tolerance 8 %)"
-    )
-    assert _line(summary, "modulus voxel volume deviation: ") == deviation_line
-    assert f"  {deviation_line}" in info
+    # How the volume was taken is always shown next to it. An exact one has no deviation, and no
+    # surface is missing from A here.
+    volume_line = "modulus volume: exact, from the part of every voxel that is metal"
+    assert _line(summary, "modulus volume: ") == volume_line
+    assert f"  {volume_line}" in info
     lines = summary.splitlines()
-    assert lines.index(deviation_line) == lines.index(modulus_line) + 1
+    assert lines.index(volume_line) == lines.index(modulus_line) + 1
+    assert "modulus voxel volume deviation" not in summary + info
+    assert "modulus interval" not in summary + info
     comparison = _line(summary, "shape-factor comparison")
     assert "(not the modulus)" in comparison
     record = load_project(project).project.analyses[0]
@@ -267,6 +268,34 @@ def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
     assert record.modulus.modulus_m == pytest.approx(0.384e-3 / 0.0352)
     assert record.input_model.path == "input/block.stl"
     assert record.results_file == "results/distance_field_001.npz"
+
+
+def test_no_volume_method_when_no_voxel_lies_in_the_casting(tmp_path: Path) -> None:
+    # Two 10 mm cubes 90 mm apart, the example of docs/cli.md: V = 0 is not an exact volume.
+    left = trimesh.creation.box((10.0, 10.0, 10.0))
+    right = left.copy()
+    right.apply_translation((100.0, 0.0, 0.0))
+    model = tmp_path / "gap.stl"
+    cubes = trimesh.util.concatenate([left, right])
+    assert isinstance(cubes, trimesh.Trimesh)
+    cubes.export(model)
+    project = tmp_path / "gap.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    analyzed = _mrf("analyze", project, "--spacing-mm", "1000")
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "no voxel center lies inside the solid" in analyzed.stderr
+    info = _mrf("info", project)
+    assert info.returncode == 0, info.stderr
+    report = tmp_path / "gap.html"
+    assert _mrf("report", project, "-o", report).returncode == 0
+
+    for text in (analyzed.stdout, info.stdout):
+        assert "modulus: undefined (V = 0 cm3, A = 0 cm2)" in text
+        assert "modulus volume:" not in text
+        assert "exact" not in text
+    html = report.read_text(encoding="utf-8")
+    assert "<th>Modulus volume V</th>" in html
+    assert "Modulus volume method" not in html
 
 
 def test_info_on_an_analysis_stored_before_the_modulus(tmp_path: Path) -> None:
@@ -445,14 +474,24 @@ def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Pa
     assert _line(analyzed.stdout, "thinnest wall: ") == not_determined
     assert "voxels across" not in analyzed.stdout.replace(str(tmp_path), "")
     # The warnings are kept, with the hint at a finer spacing. The modulus of the whole
-    # casting is computed on the same grid, so it warns too (rule 11): its voxel volume is
-    # far below the model's and much of the casting surface has no voxel near it.
-    assert _line(analyzed.stdout, "warnings: ") == "warnings: 4"
+    # casting is computed on the same grid, so it warns too (rule 11): much of the casting
+    # surface has no voxel near it. Its volume comes from the volume fractions, which have the
+    # metal of the lost walls too, so there is no warning about the volume.
+    assert _line(analyzed.stdout, "warnings: ") == "warnings: 3"
     assert analyzed.stderr.count("warning: part of the solid is not resolved") == 2
-    assert "warning: the modulus is unreliable" in analyzed.stderr
-    deviation = _line(analyzed.stdout, "modulus voxel volume deviation: ")
-    assert deviation.startswith("modulus voxel volume deviation: -")
+    assert "warning: the modulus is unreliable" not in analyzed.stderr
+    # So no deviation is printed, which would read as if the modulus were right. The interval
+    # starts at the modulus of the model.
+    assert "modulus voxel volume deviation" not in analyzed.stdout
+    assert "carries this error" not in analyzed.stdout + analyzed.stderr
+    mesh = trimesh.load_mesh(model, process=False)
+    exact = f"{mesh.volume / mesh.area:.4g} mm"  # the file is in millimeters
+    modulus = _line(analyzed.stdout, "modulus: ").removeprefix("modulus: ").split(" (")[0]
+    interval = _line(analyzed.stdout, "modulus interval: ")
+    assert interval.startswith(f"modulus interval: {exact} to {modulus} (")
+    assert interval.endswith("% of the casting surface has no voxel near it and is missing from A)")
     assert "warning: the modulus may be too large" in analyzed.stderr
+    assert f"lies between V/(A+U) = {exact} and V/A = {modulus}" in analyzed.stderr
     assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
     info = _mrf("info", project)
     assert info.returncode == 0, info.stderr
