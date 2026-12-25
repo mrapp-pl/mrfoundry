@@ -287,9 +287,12 @@ def test_a_range_that_is_too_narrow_gives_no_advice_about_voxels(
 
 
 def test_a_narrow_step_in_a_wide_range_is_no_narrow_range() -> None:
-    # A tenth of the latent heat in the last 1 K: that part would be 0.1 voxels wide, but the
-    # whole range of 100 K is much wider than a voxel, and the times are nearly right.
-    (warning,) = judged([0.1, 0.1], freezing={700.0: 1.0, 701.0: 0.9, 800.0: 0.0})
+    # The last 1 K releases 5000 + 100 of the 60 000 J/kg, so the freezing width is 11.8 K and the
+    # range of 100 K is 8.5 times as wide: 4.2 voxels where the width is 0.5, 0.85 where it is 0.1.
+    step = {700.0: 1.0, 701.0: 0.9, 800.0: 0.0}
+    (narrow,) = judged([0.1, 0.1], freezing=step)
+    assert "The freezing range is so narrow" in narrow.message
+    (warning,) = judged([0.5, 0.5], freezing=step)
     assert "The freezing range is so narrow" not in warning.message
     assert "can be too long" in warning.message
 
