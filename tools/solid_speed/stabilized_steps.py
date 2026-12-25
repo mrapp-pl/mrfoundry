@@ -95,8 +95,8 @@ has passed, so a share of it is the natural step.
 For comparison ``Scheme`` also makes damped Chebyshev polynomials and schemes of second order, with
 ``Y_0`` and ``L(Y_0)`` in every stage: ``R_j = 1 + b_j * (Q_j(w0 + w1 * z) - Q_j(w0))`` with
 ``b_j = Q_j'' / Q_j'**2`` and ``w1 = Q_s' / Q_s''``, all at ``w0``. Then ``R_j`` has the first
-derivative ``c_j = w1 * Q_j'' / Q_j'`` and the second
-``c_j**2`` at 0, which is second order at the time ``c_j``.
+derivative ``c_j = w1 * Q_j'' / Q_j'`` and the second ``c_j**2`` at 0, which is second
+order at the time ``c_j``.
 
 Usage::
 
