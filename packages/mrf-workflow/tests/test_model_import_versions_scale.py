@@ -111,3 +111,46 @@ def test_matching_unit_and_scale_re_import_as_before(tmp_path: Path) -> None:
         again = import_casting_model_from_project(loaded, registry, now=NOW)
         assert again.source_unit == "mm"
         np.testing.assert_allclose(again.mesh.extent_m, [0.01, 0.02, 0.03], rtol=1e-6)
+
+
+class _RecordingStepReader(_FakeStepReader):
+    """Keeps the unit it is asked for."""
+
+    def __init__(self) -> None:
+        self.requested: list[str | None] = []
+
+    def read(self, path: Path, source_unit: str | None) -> SurfaceMeshReadResult:
+        self.requested.append(source_unit)
+        return super().read(path, source_unit)
+
+
+def test_a_unit_that_nobody_requested_is_not_requested_when_the_model_is_read_again(
+    tmp_path: Path,
+) -> None:
+    reader = _RecordingStepReader()
+    registry = ReaderRegistry([reader])
+    loaded = load_project(_project(tmp_path, ".step", registry))
+    again = import_casting_model_from_project(loaded, registry, now=NOW)
+    assert again.provenance.parameters["requested_unit"] is None
+    (step,) = loaded.provenance.steps
+    # The newest import step counts: the user confirmed the unit in it.
+    newer = step.model_copy(update={"parameters": {**step.parameters, "requested_unit": "mm"}})
+    loaded.provenance.steps.append(newer)
+    import_casting_model_from_project(loaded, registry, now=NOW)
+    # Not known: a step without the parameter, and no step at all.
+    del newer.parameters["requested_unit"]
+    import_casting_model_from_project(loaded, registry, now=NOW)
+    loaded.provenance.steps.clear()
+    import_casting_model_from_project(loaded, registry, now=NOW)
+    assert reader.requested == [None, None, "mm", "mm", "mm"]
+
+
+def test_a_stored_unit_other_than_millimeters_is_still_given_to_the_reader(tmp_path: Path) -> None:
+    """Without it, a file that declares no unit would be read in another size."""
+    reader = _RecordingStepReader()
+    registry = ReaderRegistry([reader])
+    loaded = load_project(_project(tmp_path, ".step", registry))
+    other = _with_stored_reference(loaded, original_units="in", scale_to_m=0.0254)
+    with pytest.raises(ModelImportError):  # the stand-in reads millimeters only
+        import_casting_model_from_project(other, registry, now=NOW)
+    assert reader.requested == [None, "in"]

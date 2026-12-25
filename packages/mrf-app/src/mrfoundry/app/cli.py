@@ -132,7 +132,7 @@ from mrfoundry.app.cli_project_edit import (
 from mrfoundry.app.cli_size_riser import add_size_riser_parser
 from mrfoundry.app.cli_step import add_step_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
-from mrfoundry.app.model_unit import model_import_warnings, unit_was_assumed
+from mrfoundry.app.model_unit import unit_was_assumed
 from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.version import app_version
@@ -660,7 +660,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"mold top: {_mold_top_text(reference.mold_orientation)}", file=out)
         print(f"parting plane: {_parting_plane_text(reference.parting_plane)}", file=out)
         result = import_casting_model_from_project(loaded, build_registry())
-        _print_warnings(model_import_warnings(loaded, result), err)
+        _print_warnings(result.warnings, err)
         _print_model(result, out, unit_assumed=unit_was_assumed(loaded, result))
     for name, content in loaded.cad_files.items():
         digest = hashlib.sha256(content).hexdigest()

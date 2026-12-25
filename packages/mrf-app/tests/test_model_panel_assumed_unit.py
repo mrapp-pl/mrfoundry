@@ -176,6 +176,21 @@ def test_a_step_file_without_a_unit_is_assumed_with_and_without_a_project(
     check()
 
 
+def test_the_tooltip_follows_a_newer_import_of_a_step_file(
+    qapp: QApplication, window: MainWindow, step_model: Path
+) -> None:
+    """The save keeps the read model and takes over the import step with the requested unit."""
+    from mrfoundry.app.side_panel import plain_tool_tip
+
+    _open(qapp, window, _import(step_model))
+    assert window.model_panel.warnings_label.toolTip() == plain_tool_tip(_STEP_ASSUMED)
+    _import(step_model, "--unit", "mm")
+    assert window.save_current_project()
+    _finish_job(qapp, window)
+    assert _unit_line(window) == _GIVEN
+    assert window.model_panel.warnings_label.toolTip() == plain_tool_tip(_STEP_REQUESTED)
+
+
 def test_a_requested_unit_of_a_step_file_is_not_called_assumed(
     qapp: QApplication, window: MainWindow, step_model: Path
 ) -> None:

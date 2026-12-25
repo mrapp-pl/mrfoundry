@@ -517,6 +517,8 @@ def test_a_project_from_a_file_without_a_unit_is_read_again_in_the_same_unit(
     assert loaded.project.casting_model is not None
     assert loaded.project.casting_model.original_units == expected_unit
     assert again.source_unit == expected_unit
+    # The second read says who chose the unit in the words of the import.
+    assert again.warnings == result.warnings
     assert tuple(again.mesh.extent_m) == pytest.approx(
         tuple(size * _MM_PER_UNIT[expected_unit] for size in BOX_M), rel=EXTENT_RTOL
     )

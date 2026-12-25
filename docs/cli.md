@@ -105,8 +105,9 @@ The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as 
 `--unit` is then ignored with a `warning:` if it differs. A STEP file that declares no length unit
 is read in the `--unit` given, and a `warning:` on stderr reads `<file> declares no length unit; the
 requested unit '<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
-`<file> declares no length unit; millimeters were assumed`. `mrf info` and `mrf gating` repeat that
-warning, and `mrf info` and the page of `mrf gating` then say `mm, assumed` too.
+`<file> declares no length unit; millimeters were assumed`. The commands that read the stored model
+again (`mrf info`, `mrf mesh`, `mrf analyze`, `mrf hot-spots` and `mrf gating`) repeat that warning
+in the same words, and `mrf info` and the page of `mrf gating` then say `mm, assumed` too.
 
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
 name>`, e.g. `cad/casting.step`), in addition to the original file under `input/`, and the

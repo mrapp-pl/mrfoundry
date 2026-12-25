@@ -37,18 +37,21 @@ def unit_was_assumed(loaded: LoadedProject, imported: ImportResult) -> bool:
 
 
 def model_import_warnings(loaded: LoadedProject, imported: ImportResult) -> list[ImportWarning]:
-    """The warnings of ``imported``, the import of the model of ``loaded``.
+    """The warnings of ``imported`` for the import step that ``loaded`` has now.
 
-    The stored model is read again in the unit of the project, so the STEP reader says that this
-    unit was requested. When the stored import step has no requested unit, the warning gets the text
-    it had at the import: millimeters were assumed.
+    Only the window needs this. The warnings are right when the model is read, but the window keeps
+    them when a save takes over a newer import step of the project file, and that step can differ
+    in whether a unit was requested. The warning about a STEP file without a unit then gets the
+    text of the newer step. A step that does not record the request changes nothing.
     """
     step = _import_step(loaded)
-    if step is None or not _no_unit_requested(step):
+    if step is None or "requested_unit" not in step.parameters:
         return list(imported.warnings)
-    assumed, requested = _no_unit_texts(imported)
+    texts = _no_unit_texts(imported)
+    assumed, requested = texts
+    text = assumed if _no_unit_requested(step) else requested
     return [
-        replace(warning, message=assumed) if warning.message == requested else warning
+        replace(warning, message=text) if warning.message in texts else warning
         for warning in imported.warnings
     ]
 

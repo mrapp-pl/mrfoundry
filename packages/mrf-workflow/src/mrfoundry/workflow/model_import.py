@@ -79,6 +79,9 @@ _TRACKED_DISTRIBUTIONS = ("mrf-core", "mrf-geometry", "mrf-project", "mrf-workfl
 _STEP_READER_NAME = "step"
 _STEP_DISTRIBUTIONS = ("mrf-cad", "cadquery-ocp-novtk")
 _SCALE_RTOL = 1e-9
+# The unit in which a reader of a format with units reads a file that declares none, when no
+# unit is requested (the STEP reader of mrf-cad).
+_UNIT_WITHOUT_REQUEST = "mm"
 # Errors of reading or writing a file that blame its disk. Python names no file in an error of
 # ``read`` or ``write``. Any other error without a file is not blamed on the disk.
 _DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO, errno.EROFS})
@@ -352,6 +355,10 @@ def import_casting_model_from_project(
     file that declares no length unit was read in it (the unit requested at import, or
     millimeters). A STEP file that declares a unit ignores it.
 
+    When the stored import step says that no unit was requested, a format that declares its unit
+    is read without a requested unit again, so that the warnings and the provenance step of the
+    result do not say that the user requested millimeters.
+
     Args:
         loaded: The project.
         registry: Readers to choose from, as for :func:`import_casting_model`.
@@ -381,6 +388,8 @@ def import_casting_model_from_project(
     reader = registry.reader_for(file_name)
     known = reference.original_units in LENGTH_UNITS
     unit = reference.original_units if known or not reader.declares_units else None
+    if reader.declares_units and unit == _UNIT_WITHOUT_REQUEST and _no_unit_requested(loaded):
+        unit = None
     folder: str | None = None
     model_path: Path | None = None
     try:
@@ -400,6 +409,18 @@ def import_casting_model_from_project(
         raise _temporary_folder_error(error, reference.path, folder, model_path) from error
     _check_stored_scale(reference, result)
     return result
+
+
+def _no_unit_requested(loaded: LoadedProject) -> bool:
+    """Whether the newest import step says that no unit was requested.
+
+    A step without the parameter does not say it, and neither does a project without a step.
+    """
+    steps = [step for step in loaded.provenance.steps if step.name == IMPORT_STEP_NAME]
+    if not steps:
+        return False
+    parameters = steps[-1].parameters
+    return "requested_unit" in parameters and parameters["requested_unit"] is None
 
 
 def _blames_directory(error: OSError, directory: str) -> bool:
