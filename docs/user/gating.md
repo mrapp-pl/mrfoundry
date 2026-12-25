@@ -365,7 +365,9 @@ shows the name of the file and whether there are unsaved changes.
   not in the units of the panel.
 - An empty gate level is not written, so the file takes that of the parting plane of the project it is
   used with. Any other value that is missing or wrong has to be corrected before the file can be
-  saved.
+  saved. Until then the question about unsaved inputs, for example when you close the window, says how
+  many values are missing or wrong and offers only Discard and Cancel. Cancel, the preselected button,
+  keeps the inputs in the panel.
 - The parting plane and the casting model are in the project, not in this file. The calculation uses
   the mold top of the project; `mold_top` in the file only says for which one the levels were entered.
 - You can also write or change the file by hand. The easiest way is to save a file from the panel and
@@ -374,6 +376,9 @@ shows the name of the file and whether there are unsaved changes.
   listed at the top of the source file `gating_input_file.py`. The guide inside the app cannot open it;
   read it in a web browser at
   `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
+- A file with an error is not loaded, and the inputs in the panel stay as they are. The dialog gives
+  the reason. Most reasons are in English, also when the program is in Polish, and the dialog says so.
+  They name the key of a wrong value and usually the line of an error in the TOML text.
 - Saving from the panel does not keep comments. See the next section.
 
 ### When saving asks before it replaces a file
@@ -386,7 +391,8 @@ if the save would lose something, even if you already agreed to replace the file
   loaded or saved last.
 - "\<name> has comments. Saving removes them, because the panel writes only the inputs." The comment
   line that the panel itself writes at the top does not count.
-- "\<name> cannot be read, so changes by another program or comments in it may be lost: \<reason>"
+- "\<name> cannot be read, so changes by another program or comments in it may be lost. The reason, in
+  English: \<reason>"
 
 If several of these apply, they are in one question. If the program added `.toml` to the name you
 typed, the question also says that the file already exists. Its buttons are:
