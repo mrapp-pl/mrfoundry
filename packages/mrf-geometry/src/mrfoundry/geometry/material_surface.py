@@ -46,6 +46,9 @@ them as deep as the chords of the facets, far above the contact tolerance. Both 
 slit are returned, in the middle of the metal: the triangles alone do not tell it from a real gap.
 :mod:`mrfoundry.mesh.shell_gaps` finds these cases for a voxel grid.
 
+Where faces are cut or left out, the result is kept with the mesh (80 bytes per triangle of the
+result) and given again when the same mesh object is asked for once more.
+
 The shells of a mesh that is not consistently oriented have no known roles, so
 such a mesh is returned as it is (its voxel fill uses the parity rule, for which every
 triangle is a boundary), and so is a mesh with a single shell: a shell that runs through
@@ -56,6 +59,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Final
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from numpy.typing import NDArray
@@ -82,6 +86,13 @@ tolerance, not a physical constant."""
 # corner that close to a plane or a line lies on it, and a cut that short is no cut.
 _NOISE_FRACTION: Final = 1e-12
 _NOISE_ULPS: Final = 16.0
+
+# The result per mesh, for as long as the mesh lives; ``None`` for a mesh without internal faces.
+# Cutting many bodies that lie in one place takes far longer than the rest of an analysis, and
+# its steps (distance field, cooling surface of the casting and of the zones) each need the
+# surface of the same mesh. The arrays of a mesh from ``from_arrays`` are read-only, and its shells
+# follow from it. Do not write into those of an unpickled or copied one, which are not.
+_KNOWN: WeakKeyDictionary[SurfaceMesh, MaterialSurface | None] = WeakKeyDictionary()
 
 # With more segments than this in a piece, it is first cut in the middle of them: the time then
 # grows as n log n with the segments of an outline, not as n^2. A software setting for speed.
@@ -128,13 +139,26 @@ def material_surface(mesh: SurfaceMesh, structure: ShellStructure | None = None)
     Raises:
         ValueError: The coordinates are so large that the test points overflow.
     """
+    if mesh in _KNOWN:
+        known = _KNOWN[mesh]
+        return _whole(mesh) if known is None else known
     if structure is None:
         structure = find_shells(mesh)
+    if len(structure.shells) < 2 or structure.face_weights is None:
+        return _whole(mesh)
+    surface = _cut_surface(mesh, structure)
+    _KNOWN[mesh] = surface
+    return _whole(mesh) if surface is None else surface
+
+
+def _whole(mesh: SurfaceMesh) -> MaterialSurface:
+    return MaterialSurface(mesh.triangles_m, np.arange(len(mesh.faces), dtype=np.int64))
+
+
+def _cut_surface(mesh: SurfaceMesh, structure: ShellStructure) -> MaterialSurface | None:
+    """The surface without its internal faces, or ``None`` when that is the whole mesh."""
     triangles = mesh.triangles_m
     count = len(triangles)
-    whole = MaterialSurface(triangles, np.arange(count, dtype=np.int64))
-    if len(structure.shells) < 2 or structure.face_weights is None:
-        return whole
 
     # The triangles without a cut first, as whole triangles; then the pieces.
     noise_m = _noise_m(mesh)
@@ -164,9 +188,9 @@ def material_surface(mesh: SurfaceMesh, structure: ShellStructure | None = None)
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
     on_boundary &= np.any(normals != 0.0, axis=1)[faces]
     if bool(on_boundary.all()):
-        return whole
+        return None
     if not bool(on_boundary.any()):  # no material left (a void that fills its body)
-        return whole
+        return None
 
     total = np.bincount(faces, minlength=count)
     kept = np.bincount(faces, weights=on_boundary, minlength=count).astype(np.int64)

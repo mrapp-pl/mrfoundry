@@ -73,7 +73,7 @@ from typing import TYPE_CHECKING, Final, TextIO
 from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
 from mrfoundry.app.cli_project_edit import _mold_top_text
-from mrfoundry.app.model_unit import unit_was_assumed
+from mrfoundry.app.model_unit import model_import_warnings, unit_was_assumed
 from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT
@@ -331,15 +331,16 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     rows = gating_rows(result.value, missing=MISSING_ASCII)
     # Every text is made before the first one is printed, so an error leaves no partial output.
     mold_top_text = _mold_top_text(mold_top)
-    import_warnings = [warning.message for warning in imported.warnings]
-    unit_assumed = unit_was_assumed(loaded)
+    model_warnings = model_import_warnings(loaded, imported)
+    import_warnings = [warning.message for warning in model_warnings]
+    unit_assumed = unit_was_assumed(loaded, imported)
     lines = gating_lines(
         rows,
         inputs=inputs,
         mold_top_text=mold_top_text,
         gate_level_source=gate_level_source,
         source_keys=result.source_keys,
-        warning_count=len(imported.warnings) + len(result.warnings),
+        warning_count=len(model_warnings) + len(result.warnings),
     )
     versions = build_versions()
     render_page = partial(
@@ -394,7 +395,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         lines.append(f"wrote {path}")
     for line in lines:
         print(line, file=out)
-    for line in _warning_lines([*imported.warnings, *result.warnings]):
+    for line in _warning_lines([*model_warnings, *result.warnings]):
         print(line, file=err)
     return EXIT_OK
 
