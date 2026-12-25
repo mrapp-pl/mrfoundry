@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -119,6 +120,17 @@ class Bench:
         assert err.startswith("error: "), err
         assert not self.results.exists()
         return err.removeprefix("error: ")
+
+
+@pytest.fixture(autouse=True)
+def _ctrl_c_is_not_ignored() -> Iterator[None]:
+    """A shell starts a background job, such as a part of the tests in CI, with SIGINT ignored.
+
+    The command keeps it ignored then, and so does a program that a test starts.
+    """
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
 
 
 @pytest.fixture
@@ -690,6 +702,17 @@ def test_ctrl_c_keeps_the_result_so_far_and_ends_as_interrupted(
     assert stored.stopped_by_caller
     assert 0.0 < stored.end_time_s < 1.0
     assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_an_ignored_ctrl_c_stays_ignored(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # as in a background job of a shell
+    monkeypatch.setattr(
+        cli_solidify._ProgressLine, "show", lambda self, row: signal.raise_signal(signal.SIGINT)
+    )
+    code, out, err = bench.solidify("--no-file", "--yes")
+    assert code == cli.EXIT_OK, err
+    assert "result: all metal is solid" in out
+    assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN
 
 
 def test_a_second_ctrl_c_ends_without_a_result(
