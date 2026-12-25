@@ -1454,12 +1454,11 @@ def test_the_border_lies_in_the_middle_of_a_bar_between_unequal_blocks() -> None
     assert _border_mm((20.0, 20.0), 60.0, 40.0) == pytest.approx([100.0] * 4, abs=4.0)
 
 
-def test_the_border_of_a_tapered_bar_lies_in_its_thin_part() -> None:
-    # Half a voxel diagonal is 2.2 mm, so the narrowest stretch is where the radius is below
-    # 12.2 mm: the first 108 mm of the bar. Its middle is at 54 mm; the field is off by up to
-    # half a diagonal, so only the thin half is checked.
+def test_the_border_of_a_tapered_bar_lies_at_its_thin_end() -> None:
+    # The radius grows by 4 mm in 200 mm. Passes within 0.05 voxel diagonals (0.22 mm) count as
+    # equal: the first 11 mm of the bar. The border is a layer of voxels, 4.3 mm across at most.
     borders = _border_mm((20.0, 28.0), 40.0, 40.0)
-    assert all(20.0 < border < 85.0 for border in borders), borders
+    assert all(-5.0 < border < 16.0 for border in borders), borders
 
 
 def test_the_nearest_zone_counts_lengths_not_voxels() -> None:
@@ -1522,7 +1521,7 @@ def test_the_walls_that_join_equal_bosses_warn_in_every_zone() -> None:
     assert len(analysis.hot_spots) == 4
     volumes = sorted(spot.zone_volume_m3 for spot in analysis.hot_spots)
     # The bosses are equal; with the first borders the largest zone was over 3 times the smallest.
-    assert 1.1 < volumes[-1] / volumes[0] < 1.3
+    assert volumes[-1] / volumes[0] < 1.1
     warnings = _undecided(analysis)
     assert len(warnings) == 4
     for spot, warning in zip(analysis.hot_spots, warnings, strict=True):
@@ -1650,9 +1649,10 @@ def test_many_undecided_zones_are_counted() -> None:
     assert "belong to zones 2, 3, 4, 5, 6, 7, 8, 9 and 3 more:" in warning.message
 
 
-def _lump_between_blocks(second_bar_mm: int) -> HotSpotAnalysis:
-    """Block 60, bar 20, lump 24, a second bar and block 60 (mm), in a row."""
-    parts = [(0, 60, 60), (60, 100, 20), (100, 124, 24), (124, 164, second_bar_mm), (164, 224, 60)]
+def _lump_between_blocks(second_bar_mm: int, block_mm: int = 60) -> HotSpotAnalysis:
+    """Block, bar 20, lump 24, a second bar and block 60 (mm), in a row."""
+    parts = [(60 - block_mm, 60, block_mm), (60, 100, 20), (100, 124, 24)]
+    parts += [(124, 164, second_bar_mm), (164, 224, 60)]
     boxes = [((x0 / 1e3, -w / 2e3, -w / 2e3), (x1 / 1e3, w / 2e3, w / 2e3)) for x0, x1, w in parts]
     mesh = t0.boxes_union_mesh(boxes)
     surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
@@ -1663,11 +1663,85 @@ def test_the_tolerance_is_half_a_voxel_diagonal(monkeypatch: pytest.MonkeyPatch)
     # Radii of 10 and 9 mm differ by less than half a diagonal (1.73 mm), 10 and 8 mm by more.
     monkeypatch.setattr(hot_spots_module, "UNDECIDED_VOLUME_FRACTION", 0.0)
     warnings = _undecided(_lump_between_blocks(18))
-    assert len(warnings) == 2  # the border drawn again divides the metal between the two zones
-    assert all(w.value is not None and 0.0 < w.value < 0.13 for w in warnings)
+    # The lump joins the zone behind the thicker bar whole, so only that zone holds undecided metal.
+    (warning,) = warnings
+    assert warning.value is not None
+    assert 0.0 < warning.value < 0.13
     assert not _undecided(_lump_between_blocks(16))
 
 
 def test_a_small_undecided_share_does_not_warn() -> None:
+    # The lump is 11 % of the zone of a block of 60 mm and 7 % of that of one of 72 mm.
     assert hot_spots_module.UNDECIDED_VOLUME_FRACTION == 0.1
-    assert not _undecided(_lump_between_blocks(18))
+    assert len(_undecided(_lump_between_blocks(18))) == 1
+    assert not _undecided(_lump_between_blocks(18, block_mm=72))
+
+
+def _cube(x_mm: float, y_mm: float, size_mm: float = 50.0) -> t0.Box:
+    return _bar(x_mm, y_mm, size_mm, size_mm, size_mm)
+
+
+def _bar(x_mm: float, y_mm: float, along_x: float, along_y: float, thick: float) -> t0.Box:
+    """A box centered at ``(x, y, 0)``."""
+    return (
+        ((x_mm - along_x / 2) / 1e3, (y_mm - along_y / 2) / 1e3, -thick / 2e3),
+        ((x_mm + along_x / 2) / 1e3, (y_mm + along_y / 2) / 1e3, thick / 2e3),
+    )
+
+
+def _zones_in(
+    boxes: Sequence[t0.Box],
+    angles_deg: tuple[float, float, float],
+    low: Sequence[float],
+    high: Sequence[float],
+) -> tuple[HotSpotAnalysis, dict[int, float]]:
+    """The analysis, and the share of each zone in the part between the corners ``low`` and
+    ``high`` (x and y in mm) at 2 mm."""
+    solid = t0.boxes_union_mesh(boxes)
+    turn = Rotation.from_euler("xyz", angles_deg, degrees=True)
+    mesh = SurfaceMesh.from_arrays(turn.apply(solid.vertices), solid.faces, merge_vertices=False)
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(mesh, 2e-3)))
+    grid = analysis.field.grid
+    index = np.argwhere(grid.mask)
+    points = turn.inv().apply(np.asarray(grid.origin_m) + (index + 0.5) * grid.spacing_m) * 1e3
+    part = np.all((points[:, :2] > low) & (points[:, :2] < high), axis=1)
+    zone, count = np.unique(analysis.zones[grid.mask][part], return_counts=True)
+    return analysis, dict(zip(zone.tolist(), (count / part.sum()).tolist(), strict=True))
+
+
+@pytest.mark.parametrize("angles_deg", [(0.0, 0.0, 1.0), (0.0, 0.0, 3.0), (25.0, -40.0, 33.0)])
+def test_a_neck_elsewhere_does_not_move_the_border_of_an_even_bar(
+    angles_deg: tuple[float, float, float],
+) -> None:
+    # A bar of 24 mm between two equal cubes, and a neck of 21 mm behind the second one. A trial
+    # that took the neck into account gave 6 % of the bar to the first cube in the first pose.
+    boxes = [_cube(0, 0), _cube(110, 0), _bar(55, 0, 62, 24, 24), _bar(110, 41, 21, 34, 21)]
+    _, shares = _zones_in([*boxes, _cube(110, 82)], angles_deg, (25, -12), (85, 12))
+    assert sorted(shares.values()) == pytest.approx([0.5, 0.5], abs=0.05)
+
+
+@pytest.mark.parametrize("angles_deg", [(0.0, 0.0, 1.0), (0.0, 2.0, 1.0)])
+def test_a_neck_elsewhere_does_not_move_the_borders_of_a_junction(
+    angles_deg: tuple[float, float, float],
+) -> None:
+    boxes = [_cube(-85, 0), _cube(85, 0), _cube(0, 85), _bar(0, 0, 122, 24, 24)]
+    boxes += [_bar(0, 30, 24, 62, 24), _bar(-125, 0, 32, 21, 21), _cube(-165, 0)]
+    _, shares = _zones_in(boxes, angles_deg, (-60, -12), (60, 60))
+    assert sorted(shares.values()) == pytest.approx([1 / 3] * 3, abs=0.05)
+
+
+@pytest.mark.parametrize("angles_deg", [(0.0, 0.0, 2.0), (25.0, -40.0, 33.0)])
+def test_metal_that_touches_two_zones_does_not_cross_a_neck(
+    angles_deg: tuple[float, float, float],
+) -> None:
+    # A branch of 25 mm from the middle of a bar of 30 mm between two cubes. A neck of 21 mm leads
+    # from it to a third cube. A bar of 23.5 mm to a fourth cube has a pass close to the neck's.
+    boxes = [_cube(-60, 0), _cube(60, 0), _bar(0, 0, 72, 30, 30), _bar(0, 60, 25, 100, 25)]
+    boxes += [_bar(0, 124, 21, 34, 21), _cube(0, 165), _cube(-160, 0)]
+    analysis, shares = _zones_in(
+        [*boxes, _bar(-110, 0, 52, 23.5, 23.5)], angles_deg, (-12, 20), (12, 104)
+    )
+    turn = Rotation.from_euler("xyz", angles_deg, degrees=True)
+    behind = max(analysis.hot_spots, key=lambda s: turn.inv().apply(s.position_m)[1])
+    assert len(analysis.hot_spots) == 4
+    assert behind.zone not in shares

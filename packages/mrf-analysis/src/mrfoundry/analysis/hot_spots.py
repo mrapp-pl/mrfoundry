@@ -870,6 +870,13 @@ distances at their centers and the limits it is compared with
 (``None``: with none; :class:`~mrfoundry.mesh.surface_distance.CellDistance`)."""
 
 
+def _cell_distance(field: DistanceField) -> CellDistance | None:
+    """The exact distance inside the voxel cells; ``None`` when the surface is not known."""
+    if field.reference is not DistanceReference.SURFACE or field.surface_mesh is None:
+        return None
+    return CellDistance(field.surface_mesh, field.grid.spacing_m)
+
+
 def _split_at_narrowest_stretch(
     zone: NDArray[np.int32],
     values: NDArray[np.float64],
@@ -1820,8 +1827,8 @@ def find_hot_spots(
     del stuck, plateau, root_of
 
     # The borders are drawn again only where the exact distance can be asked for (step 4).
-    solid_surface = field.surface_mesh if field.reference is DistanceReference.SURFACE else None
-    ascent = None if solid_surface is None else pointer.copy()
+    cell_distance = _cell_distance(field)
+    ascent = None if cell_distance is None else pointer.copy()
 
     # Pointer doubling, in two buffers (fresh allocations of this size are slow).
     following = np.empty_like(pointer)
@@ -1942,8 +1949,7 @@ def find_hot_spots(
     )
     del zones
 
-    if ascent is not None and solid_surface is not None and zone_count > 1:
-        cell_distance = CellDistance(solid_surface, grid.spacing_m)
+    if ascent is not None and cell_distance is not None and zone_count > 1:
 
         def cell_maxima(
             padded: NDArray[np.integer[Any]],

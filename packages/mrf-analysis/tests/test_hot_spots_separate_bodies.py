@@ -170,6 +170,28 @@ def test_every_body_gives_the_result_it_gives_alone(
     assert bodies_seen > 60
 
 
+class _CentersOnly:
+    """In place of ``CellDistance``: a made-up field has no surface to measure to."""
+
+    def search_m(self, centers_m: np.ndarray, distance_m: np.ndarray) -> np.ndarray:
+        return distance_m
+
+    def compared_m(
+        self, centers_m: np.ndarray, distance_m: np.ndarray, limits_m: np.ndarray
+    ) -> np.ndarray:
+        return distance_m
+
+
+@pytest.fixture
+def borders_drawn_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Draw the borders again on made-up fields too (``hot_spots``, step 4)."""
+    monkeypatch.setattr(
+        hot_spots,
+        "_cell_distance",
+        lambda field: _CentersOnly() if field.reference is DistanceReference.SURFACE else None,
+    )
+
+
 def _smooth_body(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
     """A random solid and a smooth field on it, both with an empty border."""
     noise = ndimage.gaussian_filter(rng.random((14, 15, 16)), 1.0)
@@ -179,6 +201,7 @@ def _smooth_body(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
     return mask, np.where(mask, values, 0.0)
 
 
+@pytest.mark.usefixtures("borders_drawn_again")
 @pytest.mark.parametrize("reference", list(DistanceReference))
 def test_bodies_that_do_not_touch_do_not_change_each_other(reference: DistanceReference) -> None:
     """The passes of one body must not decide the steps in which another one is divided."""
@@ -204,6 +227,7 @@ def test_bodies_that_do_not_touch_do_not_change_each_other(reference: DistanceRe
             assert pairs.shape[1] == len(alone.hot_spots)
 
 
+@pytest.mark.usefixtures("borders_drawn_again")
 def test_the_position_region_keeps_a_peak_below_a_saddle_of_its_zone() -> None:
     """A border drawn again can give a zone a maximum whose saddle is above its own peak. The
     core and the position region are then the peak alone, not everything outside the region."""
