@@ -1,0 +1,18 @@
+eta_s 0.00139148 eta_l 0.00683329 contact 717.29 K
+cells of 2 mm, domain (3020, 2, 2), margin 5.2
+  casting           4 cells  run    25.5782 s  exact    25.3070 s  +1.072 %
+  feeder            6 cells  run    62.8305 s  exact    62.4929 s  +0.540 %
+  runner           10 cells  run   186.8859 s  exact   186.4457 s  +0.236 %
+  second_runner    20 cells  run   786.1764 s  exact   785.5511 s  +0.080 %
+  regions {'casting': 25.57823786427589, 'riser': 62.83049422018458, 'gating': None}
+cells of 2 mm, domain (1744, 2, 2), margin 3.0
+  casting           4 cells  run    25.5782 s  exact    25.3070 s  +1.072 %
+  feeder            6 cells  run    62.8305 s  exact    62.4929 s  +0.540 %
+  runner           10 cells  run   186.8859 s  exact   186.4457 s  +0.236 %
+  second_runner    20 cells  run   786.1764 s  exact   785.5511 s  +0.080 %
+  regions {'casting': 25.57823786427589, 'riser': 62.83049422018458, 'gating': None}
+cells of 1 mm, domain (1744, 2, 2), margin 3.0
+  casting           8 cells  run    29.1496 s  exact    29.0514 s  +0.338 %
+  feeder           12 cells  run    68.4240 s  exact    68.3032 s  +0.177 %
+  runner           20 cells  run   196.5441 s  exact   196.3878 s  +0.080 %
+  regions {'casting': 29.149551304341923, 'riser': 68.42398035431378, 'gating': None}

@@ -122,3 +122,32 @@ The times at which a cell passes the solidus and the liquidus have these orders 
 difference, the local solidification time, does not while the range is narrower than a cell: the cell
 then takes about as long as the front needs to cross it, and the relative error is about one cell width
 over the width of the range, `h eta_s / (x (eta_l - eta_s))`, which is above 1.
+
+## 6. The times of several metal bodies
+
+`run_solidification` gives the time at which the last cell of each metal body is solid. The solution of
+section 2 checks these times: metal bodies in a row on sand are one piece of metal, so the front passes
+them one after the other. The last cell of a body that ends at depth `d` has its center at `d - h / 2`
+and is solid at `((d - h / 2) / eta_s)^2`.
+
+FICTITIOUS alloy (`k = 10 W/(m K)`, `c = 1e5 J/(m3 K)`, `L = 5e7 J/m3`, 750 to 850 K, poured at 1000 K)
+on sand with the same `k` and `c` at 300 K, `h = 2 mm`, contact coefficient `1e9 W/(m2 K)`:
+
+| Body, category | Ends at | Run | Exact | Difference |
+|---|---|---|---|---|
+| casting | 4 cells | 25.578 s | 25.307 s | +1.07 % |
+| feeder, riser | 6 cells | 62.831 s | 62.493 s | +0.54 % |
+| runner, gating | 10 cells | 186.886 s | 186.446 s | +0.24 % |
+| second runner, gating | 20 cells | 786.176 s | 785.551 s | +0.08 % |
+
+- The difference falls with the order 1.5 in the number of cells between the sand and the last cell, as
+  section 5 expects for a piecewise linear `H(T)`.
+- With `h = 1 mm` the first three are +0.34, +0.18 and +0.08 %. A body of 20 cells has the same
+  difference at both cell sizes, as section 5 says.
+- The times of the categories `casting` and `riser` are the same numbers as those of their bodies.
+- A row that is shorter by 40 % gives the same times to all digits shown, so the cut ends do not count.
+
+This checks which cells belong to which body and when each is solid, in one dimension. It does not
+check bodies that freeze from several sides or a contact with a real resistance. Script and output:
+[bodies.py](../measurements/data/freezing-reference/bodies.py),
+[bodies.txt](../measurements/data/freezing-reference/bodies.txt).
