@@ -1,6 +1,9 @@
 """Tests for running the distance-field analysis on a project and storing its provenance."""
 
+import io
+import time
 import zipfile
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,6 +24,7 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VolumeFallback
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.mesh.volume_attribution import count_volume
@@ -47,6 +51,7 @@ from mrfoundry.workflow import (
     import_casting_model,
     import_casting_model_from_project,
     load_distance_field,
+    modulus_record,
     read_distance_field,
     run_distance_analysis,
 )
@@ -76,7 +81,9 @@ def _plate_project(tmp_path: Path, solid: t0.T0Solid = PLATE, name: str = "plate
 def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> None:
     project_path = _plate_project(tmp_path)
 
+    start_s = time.perf_counter()
     run = run_distance_analysis(project_path, registry=STL_ONLY, now=NOW)
+    elapsed_s = time.perf_counter() - start_s
 
     loaded = load_project(project_path)
     assert loaded.project.schema_version == CURRENT_SCHEMA_VERSION
@@ -113,6 +120,7 @@ def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> Non
         STAGE_RESULTS_FILE,
     }
     assert all(seconds >= 0.0 for seconds in record.timings_s.values())
+    assert sum(record.timings_s.values()) <= elapsed_s  # the stages follow each other
     assert record.warnings == []
     assert record.results_file == "results/distance_field_001.npz"
     assert loaded.provenance.steps[-1].name == ANALYSIS_STEP_NAME
@@ -197,6 +205,68 @@ def test_results_file_holds_the_distance_field_in_meters(tmp_path: Path) -> None
     np.testing.assert_array_equal(arrays["origin_m"], run.analysis.grid.origin_m)
 
 
+def test_each_area_of_the_modulus_is_stored_in_its_own_field() -> None:
+    modulus = analyze_casting_model(PLATE.mesh, COARSE_SPACING_M).modulus
+    areas = replace(modulus, cooling_area_m2=0.3, contact_area_m2=0.2, unattributed_area_m2=0.1)
+    record = modulus_record(areas)
+    assert record.cooling_area_m2 == 0.3
+    assert record.contact_area_m2 == 0.2
+    assert record.unattributed_area_m2 == 0.1
+
+
+def test_a_warning_of_the_import_is_stored_with_the_analysis(tmp_path: Path) -> None:
+    # The plate in millimeters read as meters is 60 m long.
+    stl = tmp_path / "plate.stl"
+    mesh = PLATE.mesh.to_trimesh()
+    mesh.vertices = mesh.vertices * MM_PER_M
+    mesh.export(stl, file_type="stl")
+    project_path = tmp_path / "plate.mrcast"
+    create_project_from_import(
+        import_casting_model(stl, "m", registry=STL_ONLY, now=NOW), project_path, now=NOW
+    )
+
+    run = run_distance_analysis(project_path, 2.0, store_field=False, registry=STL_ONLY)
+
+    (warning,) = run.record.warnings
+    assert (warning.code, warning.quantity) == ("implausible_size", "import")
+    assert load_project(project_path).project.analyses[0].warnings == [warning]
+
+
+def test_a_given_wall_and_spacing_are_used_and_recorded_as_given(tmp_path: Path) -> None:
+    # The wall is taken as given, also where the plate (10 mm) says otherwise: 4 voxels need at
+    # most 2 mm.
+    project_path = _plate_project(tmp_path)
+    given = run_distance_analysis(
+        project_path, thinnest_wall_m=0.008, store_field=False, registry=STL_ONLY
+    ).record
+    assert (given.thinnest_wall_m, given.thinnest_wall_source) == (0.008, "given")
+    assert max(given.spacing_m) <= 0.002 * (1.0 + 1e-9)
+    # 3.5 mm does not divide the plate, so the grid has smaller cells than requested.
+    explicit = run_distance_analysis(project_path, 0.0035, store_field=False, registry=STL_ONLY)
+    assert explicit.record.spacing_m[0] < 0.0034
+    steps = load_project(project_path).provenance.steps[-2:]
+    assert [step.parameters["requested_spacing_m"] for step in steps] == [None, 0.0035]
+    assert [step.parameters["given_thinnest_wall_m"] for step in steps] == [0.008, None]
+
+
+def test_a_wall_that_the_grid_does_not_resolve_is_stored_as_not_determined(tmp_path: Path) -> None:
+    # A cube with a fin of 0.5 mm; no center of the voxels of 4 mm lies in the fin.
+    mesh = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0131, 0.0, 0.04), (0.0136, 0.04, 0.06))]
+    )
+    surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    solid = replace(PLATE, mesh=surface)
+    run_distance_analysis(
+        _plate_project(tmp_path, solid, "fin"), 0.004, store_field=False, registry=STL_ONLY
+    )
+    record = load_project(tmp_path / "fin.mrcast").project.analyses[0]
+    assert record.thinnest_wall_m is None
+    assert record.thinnest_wall_source == "estimated"  # tried, without a result
+    assert record.thinnest_wall_uncertainty_m is None
+    assert record.voxels_across_thinnest_wall is None
+    assert "unresolved_surface_fraction" in {w.quantity for w in record.warnings}
+
+
 def test_no_field_and_explicit_spacing_with_a_warning(tmp_path: Path) -> None:
     project_path = _plate_project(tmp_path, THIN_PLATE, "thin")
 
@@ -214,6 +284,7 @@ def test_no_field_and_explicit_spacing_with_a_warning(tmp_path: Path) -> None:
     assert [w.quantity for w in record.warnings] == [VOXELS_ACROSS_WALL_QUANTITY]
     assert record.warnings[0].value == pytest.approx(3.0, abs=1.5)
     assert record.warnings[0].valid_min == record.min_voxels_across_wall
+    assert record.warnings[0].unit == "1"
     assert record.created_at.utcoffset() == timedelta(0)
     with zipfile.ZipFile(project_path) as archive:
         assert not [n for n in archive.namelist() if n.startswith("results/")]
@@ -369,6 +440,19 @@ def test_stored_field_is_read_back_without_recomputing(tmp_path: Path) -> None:
     assert field.grid.spacing_m == run.analysis.grid.spacing_m
     np.testing.assert_array_equal(field.grid.mask, run.analysis.grid.mask)
     assert field.max_m == run.record.max_distance_m
+
+
+def test_a_results_file_with_python_objects_is_not_unpickled(tmp_path: Path) -> None:
+    # A project can come from anyone, and unpickling its data could run code of the sender.
+    project_path = _plate_project(tmp_path)
+    run_distance_analysis(project_path, COARSE_SPACING_M, registry=STL_ONLY, now=NOW)
+    loaded = load_project(project_path)
+    record = loaded.project.analyses[0]
+    buffer = io.BytesIO()
+    np.savez(buffer, distance_m=np.array([{"a": 1}], dtype=object))
+    files = {**loaded.files, str(record.results_file): buffer.getvalue()}
+    with pytest.raises(ValueError, match="allow_pickle"):
+        read_distance_field(replace(loaded, files=files), record)
 
 
 def test_stored_field_must_exist_and_match_the_record(tmp_path: Path) -> None:

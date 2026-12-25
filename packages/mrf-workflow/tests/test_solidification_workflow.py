@@ -404,6 +404,25 @@ def test_metal_that_is_not_solid_at_the_end_has_no_last_time() -> None:
     assert "metal_not_solid_volume_m3" in quantities(run)
 
 
+def test_a_region_that_is_solid_only_in_part_has_no_last_time() -> None:
+    result = run_solidification(CUBE.mesh, inputs()).result
+    metal = np.flatnonzero(result.domain.mask_of(MaterialCategory.CASTING))
+    time_s = np.full(result.domain.shape, np.nan)
+    time_s.reshape(-1)[metal[10:]] = 0.5
+    (region,) = module._region_times(replace(result, solidification_time_s=time_s))
+    assert region.last_solidification_time_s is None
+    assert region.unfinished_volume_m3 == pytest.approx(10e-6)  # 10 cells of 1 cm3
+    assert region.volume_m3 == pytest.approx(64e-6)
+
+
+def test_a_warning_of_the_preparation_and_the_solver_is_given_once() -> None:
+    prepared = prepare_solidification(CUBE.mesh, inputs())
+    shared = _rule_warning(prepared.run().result.warnings[0])
+    run = replace(prepared, _warnings=(shared,)).run()
+    assert run.warnings.count(shared) == 1
+    assert len(run.warnings) == len(run.result.warnings)
+
+
 def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:
     # Automatic spacing from a given wall, gating, conditions on a side and a thermocouple.
     gate = on_cube("gate", BodyRole.GATING, ALLOY)
@@ -962,6 +981,7 @@ def test_the_alloy_comes_from_the_project(tmp_path: Path) -> None:
     path = project_of(CUBE, tmp_path, ALLOY)
     run = run_solidification(path, inputs(alloy_id=None), registry=STL_ONLY)
     assert run.provenance["inputs"]["alloy_id"] == ALLOY
+    prepare_solidification(path, inputs(alloy_id=ALLOY), registry=STL_ONLY)  # the same one
     with pytest.raises(ValueError, match="the project is for 'fictitious_alloy'"):
         run_solidification(path, inputs(alloy_id="another_alloy"), registry=STL_ONLY)
 
@@ -1138,7 +1158,9 @@ def test_materials_of_a_draft_profile_give_a_warning(tmp_path: Path) -> None:
         )
         origin = "caller" if changes else "profile"
         assert run.provenance["inputs"]["materials_from"] == origin
-        return PROFILE_MATERIALS_QUANTITY in quantities(run)
+        found = [w.code for w in run.warnings if w.quantity == PROFILE_MATERIALS_QUANTITY]
+        assert found in ([], ["low_confidence"])
+        return bool(found)
 
     assert warned(own)
     # One value of one material of the run is enough.
@@ -1488,9 +1510,11 @@ def test_the_run_stops_at_every_checkpoint(tmp_path: Path) -> None:
         nonlocal calls
         calls += 1
 
+    start_s = time.perf_counter()
     run = run_solidification(
         path, inputs(), registry=STL_ONLY, check_cancelled=count, report_stage=stages.append
     )
+    elapsed_s = time.perf_counter() - start_s
     assert stages == [
         STAGE_MODEL_IMPORT,
         STAGE_GRID_GENERATION,
@@ -1499,6 +1523,7 @@ def test_the_run_stops_at_every_checkpoint(tmp_path: Path) -> None:
         STAGE_SOLIDIFICATION,
     ]
     assert list(run.timings_s) == stages
+    assert 0.0 < sum(run.timings_s.values()) <= elapsed_s  # the stages follow each other
     # Five stages, three trial steps and the twelve steps of the run.
     assert calls == 5 + 3 + 12
 
@@ -1555,6 +1580,7 @@ def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
     assert provenance["model"]["path"] == "input/casting.stl"
     stl = (tmp_path / "casting.stl").read_bytes()
     assert provenance["model"]["sha256"] == hashlib.sha256(stl).hexdigest()
+    assert (provenance["model"]["source_unit"], provenance["model"]["scale_to_m"]) == ("mm", 0.001)
     given = provenance["inputs"]
     assert given["pour_temperature"] == {
         "value_k": 1000.0,
@@ -1580,6 +1606,13 @@ def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
     assert set(run.source_keys) == {"FakePour2000", "FakeMold2000", "Fixture2000"}
 
 
+def test_the_hash_of_a_surface_tells_its_triangles_apart() -> None:
+    mesh = CUBE.mesh
+    turned = SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[:, ::-1], merge_vertices=False)
+    np.testing.assert_array_equal(turned.vertices_m, mesh.vertices_m)
+    assert module._surface_sha256(turned) != module._surface_sha256(mesh)
+
+
 def test_a_symmetry_plane_in_the_mold_gives_a_warning() -> None:
     settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
     outer = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Y_MAX: Adiabatic()})
@@ -1597,6 +1630,7 @@ def test_a_symmetry_plane_in_the_mold_gives_a_warning() -> None:
     assert half_s is not None
     assert half_s < 0.8 * whole_s
     [warning] = [w for w in half.warnings if w.quantity == SYMMETRY_PLANE_QUANTITY]
+    assert warning.code == "out_of_range"
     assert "x_min" in warning.message
     assert "y_max" not in warning.message
     assert "sand thickness of 0" in warning.message
@@ -1938,6 +1972,7 @@ def test_an_uncut_runner_through_the_plane_gives_a_warning() -> None:
     assert uncut_s < 0.9 * cut_s
     assert UNCUT_CASTING_QUANTITY not in quantities(cut)
     [warning] = [w for w in uncut.warnings if w.quantity == UNCUT_CASTING_QUANTITY]
+    assert warning.code == "out_of_range"
     assert "x_min: runner" in warning.message
 
 
@@ -2168,6 +2203,37 @@ def test_the_warning_gives_the_height_that_repeats_the_run() -> None:
     assert json.loads(json.dumps(again.provenance))["inputs"]["mold_above_open_top_m"] == (
         pytest.approx(0.045)
     )
+
+
+@pytest.mark.parametrize(
+    ("height_m", "risers_m", "mold_m"),
+    [
+        (0.045, (), 0.027),  # 5 voxels of 9 mm: 0.02 m of sand become 3 of them
+        (0.04, (0.03, 0.01), 0.02),  # above the higher riser, not 0.04 m above the lower one
+    ],
+)
+def test_the_height_in_the_warning_is_above_the_highest_open_top(
+    height_m: float, risers_m: tuple[float, ...], mold_m: float
+) -> None:
+    bodies = tuple(
+        MoldAssemblyBody(
+            f"riser {i}",
+            BodyRole.RISER,
+            box((0.03 * i, 0.0, height_m), (0.03 * i + 0.01, 0.04, height_m + riser_m)),
+            open_top=True,
+        )
+        for i, riser_m in enumerate(risers_m)
+    )
+    given = inputs(
+        open_casting_top=not bodies,
+        up=(0.0, 0.0, 1.0),
+        outer=OuterConditions(open_metal=Adiabatic()),
+        bodies=bodies,
+    )
+    prepared = prepare_solidification(box((0.0, 0.0, 0.0), (0.04, 0.04, height_m)), given)
+    [warning] = [w for w in prepared._warnings if w.quantity == MOLD_HEIGHT_QUANTITY]
+    assert warning.code == "out_of_range"
+    assert warning.value == pytest.approx(mold_m)
 
 
 @pytest.mark.parametrize("voxels_across", [3, 6, 7, 9, 11])

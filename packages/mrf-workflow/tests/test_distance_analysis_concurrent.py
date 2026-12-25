@@ -121,6 +121,13 @@ def test_an_analysis_stored_during_the_run_is_kept(project: Path, stage: str) ->
     assert stored.project.modified_at == LATER  # not set back to the start of the run
 
 
+def test_an_analysis_sets_the_time_of_the_project(project: Path) -> None:
+    assert load_project(project).project.modified_at == CREATED
+    run_distance_analysis(project, SPACING_M, registry=STL_ONLY, now=NOW)
+    stored = load_project(project).project
+    assert (stored.created_at, stored.modified_at) == (CREATED, NOW)
+
+
 def _field_bytes(run: DistanceAnalysisRun) -> bytes:
     """The results file of ``run`` as it is written, computed from its field in memory."""
     from mrfoundry.workflow.distance_analysis import _distance_field_npz

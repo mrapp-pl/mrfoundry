@@ -102,6 +102,52 @@ def test_step_project_with_a_different_stored_unit_is_an_error(tmp_path: Path) -
         import_casting_model_from_project(broken, registry, now=NOW)
 
 
+def test_a_stored_scale_that_is_off_by_a_thousandth_is_an_error(tmp_path: Path) -> None:
+    registry = ReaderRegistry([StlReader()])
+    loaded = load_project(_project(tmp_path, ".stl", registry))
+    broken = _with_stored_reference(loaded, scale_to_m=0.001001)
+    with pytest.raises(ModelImportError, match=r"0\.001001"):
+        import_casting_model_from_project(broken, registry, now=NOW)
+
+
+def test_a_stored_unit_that_does_not_fit_its_scale_is_an_error(tmp_path: Path) -> None:
+    # The scale is that of the file, 0.001 m, but not that of the named unit.
+    registry = ReaderRegistry([_FakeStepReader()])
+    loaded = load_project(_project(tmp_path, ".step", registry))
+    broken = _with_stored_reference(loaded, original_units="cm")
+    with pytest.raises(ModelImportError, match=r"'cm'.*'mm'"):
+        import_casting_model_from_project(broken, registry, now=NOW)
+
+
+class _UnitlessStepReader(_FakeStepReader):
+    """A STEP file that declares no unit: the requested one, or millimeters."""
+
+    def read(self, path: Path, source_unit: str | None) -> SurfaceMeshReadResult:
+        return dataclasses.replace(StlReader().read(path, source_unit or "mm"), reader=self.name)
+
+
+def test_a_step_file_without_a_unit_is_read_again_in_the_unit_of_its_import(
+    tmp_path: Path,
+) -> None:
+    registry = ReaderRegistry([_UnitlessStepReader()])
+    source = _write_stl(tmp_path / "part.step")
+    target = tmp_path / "part.mrcast"
+    result = import_casting_model(source, "in", registry=registry, now=NOW)
+    create_project_from_import(result, target, now=NOW)
+    again = import_casting_model_from_project(load_project(target), registry, now=NOW)
+    assert again.source_unit == "in"
+    np.testing.assert_allclose(again.mesh.extent_m, [0.254, 0.508, 0.762], rtol=1e-6)
+
+
+def test_the_requested_unit_is_recorded_next_to_the_one_of_the_file(tmp_path: Path) -> None:
+    registry = ReaderRegistry([_FakeStepReader()])
+    source = _write_stl(tmp_path / "part.step")
+    result = import_casting_model(source, "in", registry=registry, now=NOW)
+    parameters = result.provenance.parameters
+    assert (parameters["requested_unit"], parameters["source_unit"]) == ("in", "mm")
+    assert parameters["scale_to_m"] == 0.001
+
+
 def test_matching_unit_and_scale_re_import_as_before(tmp_path: Path) -> None:
     registry = ReaderRegistry([StlReader(), _FakeStepReader()])
     for suffix in (".stl", ".step"):

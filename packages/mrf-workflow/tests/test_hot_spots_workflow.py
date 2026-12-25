@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from fractions import Fraction
 from typing import Any
 
@@ -455,6 +456,10 @@ def test_a_voxel_just_outside_the_mesh_reads_farther_out_than_allowed() -> None:
             analyze_hot_spots(field, mesh)
         assert f"center {outside} m outside the bounding box" in str(error.value)
         assert "along x (at most 0.001 m, half a voxel edge, allowed)" in str(error.value)
+    # The first one is at y = 0.001 m.
+    mesh = _boxes(((0.0, 0.0020000003, 0.0), (0.02, 0.02, 0.02)))
+    with pytest.raises(ValueError, match=r"center 0\.0010000003 m outside .* along y"):
+        analyze_hot_spots(field, mesh)
 
 
 def test_a_larger_mesh_warns_about_the_voxel_volume() -> None:
@@ -484,6 +489,8 @@ def test_an_inverted_mesh_cannot_be_checked_and_warns() -> None:
     (warning,) = result.warnings
     assert warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY
     assert warning.value == inverted.volume_m3
+    assert (warning.valid_min, warning.valid_max, warning.unit) == (0.0, None, "m3")
+    assert warning.code == "out_of_range"
     assert result.reference_volume_m3 is None
     assert result.volume_deviation is None
     assert result.zones[0].warnings == (warning,)
@@ -505,6 +512,9 @@ def test_an_open_mesh_cannot_be_checked_and_warns() -> None:
     assert counted.quantity == MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OPEN_SURFACE]
     assert warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY
     assert "not watertight" in warning.message
+    assert warning.value == opened.volume_m3
+    assert (warning.valid_min, warning.valid_max, warning.unit) == (0.0, None, "m3")
+    assert warning.code == "out_of_range"
     assert result.reference_volume_m3 is None
     assert result.volume_deviation is None
     assert result.zones[0].warnings == (counted, warning)
@@ -541,12 +551,15 @@ def test_stages_are_reported_and_timed() -> None:
     casting = analyze_casting_model(solid.mesh, 0.01)
     stages: list[str] = []
 
+    start_s = time.perf_counter()
     result = analyze_hot_spots(casting, solid.mesh, report_stage=stages.append)
+    elapsed_s = time.perf_counter() - start_s
 
     assert stages == [STAGE_HOT_SPOTS, STAGE_ZONE_MODULI]
     assert list(result.timings_s) == stages
     assert all(value >= 0.0 for value in result.timings_s.values())
     assert result.total_time_s == pytest.approx(sum(result.timings_s.values()))
+    assert result.total_time_s <= elapsed_s  # the stages follow each other
 
 
 @pytest.mark.filterwarnings("error")
@@ -903,6 +916,24 @@ def test_a_boss_on_a_thin_plate_warns_on_its_zone_and_once_on_the_analysis() -> 
         assert warning.value > 1.3 * zone.modulus_m
     # The modulus of the zone stays that of the whole zone.
     assert zone.modulus_m == result.moduli[0].modulus_m
+
+
+def test_a_warning_of_a_thick_part_is_only_on_its_own_zone() -> None:
+    # The plate with the boss of the test above, and a cube of 40 mm at the end of a short thin bar.
+    # A zone that is a cube has no part that is much thicker than the whole.
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (0.1, 0.1, 0.008)),
+        ((0.03, 0.03, 0.0), (0.07, 0.07, 0.04)),
+        ((0.1, 0.046, 0.0), (0.12, 0.054, 0.008)),
+        ((0.12, 0.03, 0.0), (0.16, 0.07, 0.04)),
+    )
+    result = analyze_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.002)), mesh)
+    warned = {
+        zone.position_m[0] > 0.1: ZONE_BLOCK_MODULUS_QUANTITY in {w.quantity for w in zone.warnings}
+        for zone in result.zones
+    }
+    assert warned == {False: True, True: False}
+    assert [w.quantity for w in result.warnings].count(ZONE_BLOCK_MODULUS_QUANTITY) == 1
 
 
 # Issue #2481: two cubes joined by a bar of 24 mm x 24 mm, all flush at y = 0 except the bar.
