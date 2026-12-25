@@ -105,17 +105,19 @@ from __future__ import annotations
 import decimal
 import itertools
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.core.limit_text import percent_above_limit_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.mesh.alignment import FLOAT32_EPS, max_abs_coordinate_m
+from mrfoundry.mesh.alignment import FLOAT32_EPS, GridLayout, max_abs_coordinate_m
 from mrfoundry.mesh.voxel_grid import VoxelGrid
+from mrfoundry.mesh.voxelization import _sample_shift_m
+from mrfoundry.native import TriangleBvh
 
 __all__ = [
     "FINER_INPUT_ADVICE",
@@ -130,9 +132,11 @@ __all__ = [
     "FillCheck",
     "LocatedFillCheck",
     "SectionShare",
+    "SurfaceSides",
     "check_fill",
     "fill_check_warnings",
     "finer_grid_finds_surface",
+    "finer_grid_opens_gaps",
     "locate_fill_check",
     "sections_thinner_than",
     "thin_section_warnings",
@@ -750,6 +754,117 @@ def finer_grid_finds_surface(
     lost = np.flatnonzero(_neighborhood_flags(grid, samples.points, surface).without_inside)
     share = np.count_nonzero(surface.of(lost)) / len(samples.points)
     return bool(share > UNRESOLVED_SURFACE_TOLERANCE)
+
+
+class SurfaceSides(Protocol):
+    """Where the material is, as :class:`~mrfoundry.geometry.shells.MaterialBoundary` and, for
+    triangles that are not consistently oriented,
+    :class:`~mrfoundry.geometry.shells.ParitySurface` tell."""
+
+    def inside(self, points_m: NDArray[np.float64]) -> NDArray[np.bool_]:
+        """Whether each point in space lies in the material."""
+
+    def outward(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.float64]:
+        """The unit normal away from the material at each point on the surface."""
+
+
+def finer_grid_opens_gaps(
+    grid: VoxelGrid,
+    triangles_m: NDArray[np.float64],
+    sides: SurfaceSides,
+    on_boundary: BoundaryTest | None,
+    *,
+    finest_edge_m: float,
+    finer: Iterable[GridLayout],
+) -> bool:
+    """Whether a finer grid is worth a try for the gaps that are closed on ``grid``.
+
+    Bodies that touch along a curved face with facets that do not match leave slits about as
+    deep as the chords of the facets (issue #2673). They stay closed on every grid within the
+    cell limit, and the automatic spacing must not look for them. It is, when either holds:
+
+    * More than :data:`UNRESOLVED_SURFACE_TOLERANCE` of the surface lies in a closed gap at least
+      ``finest_edge_m`` wide. A gap is narrower at a point when the ball of that diameter that
+      touches the surface there from outside meets another face, opposite within
+      :data:`OPPOSITE_FACE_ANGLE_RAD`. This is measured on the triangles, without sampling the
+      other face.
+    * On one of the grids ``finer`` the points now in a closed gap pass the gap measure. A gap
+      narrower than a voxel can still be open on a grid, where the voxel centers happen to
+      fall into it. Only the voxel centers next to those points are looked at, so no grid is
+      filled.
+
+    So a gap is left out only where the gap measure would fail on each of those grids too.
+
+    Args:
+        grid: The filled voxel grid.
+        triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
+        sides: Where the material is.
+        on_boundary: As in :func:`check_fill`.
+        finest_edge_m: Shortest voxel edge of the finest grid within the cell limit.
+        finer: The layouts of the grids a search for the gaps would take.
+    """
+    samples = _Samples.of(triangles_m, grid.spacing_m)
+    boundary = _Boundary(samples.points, samples.index, on_boundary)
+    closed = np.flatnonzero(_neighborhood_flags(grid, samples.points, boundary).without_outside)
+    allowed = UNRESOLVED_SURFACE_TOLERANCE * len(samples.points)
+    if len(closed) <= allowed:
+        return False
+    points, face = samples.points[closed], samples.index[closed]
+    narrow = _gaps_narrower_than(triangles_m, points, face, sides, finest_edge_m)
+    if np.count_nonzero(~narrow) > allowed:
+        return True
+    return any(
+        _points_in_closed_gaps(triangles_m, points, sides, layout, allowed) <= allowed
+        for layout in finer
+    )
+
+
+def _gaps_narrower_than(
+    triangles_m: NDArray[np.float64],
+    points: NDArray[np.float64],
+    face: NDArray[np.int64],
+    sides: SurfaceSides,
+    width_m: float,
+) -> NDArray[np.bool_]:
+    """Which points on the surface have an opposite face closer than ``width_m`` outside the
+    material (the ball test of :func:`finer_grid_opens_gaps`)."""
+    outward = sides.outward(points, face)
+    radius_m = 0.5 * width_m
+    corners = triangles_m.reshape(-1, 3)
+    bvh = TriangleBvh(corners, np.arange(len(corners), dtype=np.int64).reshape(-1, 3))
+    distance_m, nearest = bvh.nearest(points + radius_m * outward)
+    a, b, c = (triangles_m[nearest, k] for k in range(3))
+    normal = np.cross(b - a, c - a)
+    # The side of the other face is not asked for: from the middle of a gap it is the outside.
+    cosine = np.abs(np.einsum("ij,ij->i", normal, outward))
+    opposite = cosine >= math.cos(OPPOSITE_FACE_ANGLE_RAD) * np.linalg.norm(normal, axis=1)
+    narrow: NDArray[np.bool_] = opposite & (distance_m < radius_m * (1.0 - _THIN_SECTION_RTOL))
+    return narrow
+
+
+def _points_in_closed_gaps(
+    triangles_m: NDArray[np.float64],
+    points: NDArray[np.float64],
+    sides: SurfaceSides,
+    layout: GridLayout,
+    enough: float,
+) -> int:
+    """How many points have no outside voxel nearby on the grid of ``layout`` (the gap measure
+    of the module docstring), counted only until at most ``enough`` are left."""
+    spacing, shape = np.asarray(layout.spacing_m), np.asarray(layout.shape)
+    first = np.asarray(layout.origin_m) + 0.5 * spacing + _sample_shift_m(triangles_m, spacing)
+    voxel = np.floor((points - np.asarray(layout.origin_m)) / spacing).astype(np.int64)
+    left = np.clip(voxel, 0, shape - 1)
+    for offset in np.ndindex(3, 3, 3):
+        cells, inverse = np.unique(
+            np.clip(left + np.asarray(offset) - 1, 0, shape - 1), axis=0, return_inverse=True
+        )
+        left = left[sides.inside(first + cells * spacing)[inverse.reshape(-1)]]
+        if len(left) <= enough:
+            break
+    return len(left)
 
 
 @dataclass(frozen=True, eq=False)

@@ -476,22 +476,35 @@ class MaterialBoundary:
         weights = self._weights
         if weights is None or len(points) == 0:
             return np.ones(len(points), dtype=bool)
-        diagonal = self._diagonal_m
-        triangles = self._mesh.vertices_m[self._mesh.faces[face_index]]
-        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-        lengths = np.linalg.norm(normals, axis=1)
-        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
-        # A ray that crosses a triangle against its normal adds its weight to the material
-        # count, so the material lies behind the normal times the weight.
-        away = weights[face_index][:, None] * normals / lengths[:, None]
-        off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
-        count = np.zeros(len(points), dtype=np.int64)
+        off = points + _INSIDE_OFFSET_FRACTION * self._diagonal_m * self.outward(points, face_index)
+        return ~self.inside(off)
+
+    def inside(self, points_m: NDArray[np.float64]) -> NDArray[np.bool_]:
+        """Whether the material count is positive at each point, anywhere in space."""
+        count = np.zeros(len(points_m), dtype=np.int64)
         for role_sign, geometry in self._shells:
             count += role_sign * _enclosures(
-                off, geometry, diagonal, keep_columns=not self._single_use
+                points_m, geometry, self._diagonal_m, keep_columns=not self._single_use
             )
-        boundary: NDArray[np.bool_] = count <= 0
-        return boundary
+        found: NDArray[np.bool_] = count > 0
+        return found
+
+    def outward(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.float64]:
+        """The unit normal at each point, away from the material of the shell of its triangle.
+
+        The triangles must be consistently oriented. The points are not used: they are an
+        argument for :meth:`ParitySurface.outward`.
+        """
+        weights = self._structure.face_weights
+        if weights is None:
+            raise ValueError("the material side is known only for consistently oriented triangles")
+        # A ray that crosses a triangle against its normal adds its weight to the material
+        # count, so the material lies behind the normal times the weight.
+        normals = _unit_normals(self._mesh.vertices_m[self._mesh.faces[face_index]])
+        away: NDArray[np.float64] = weights[face_index][:, None] * normals
+        return away
 
 
 class ParitySurface:
@@ -524,18 +537,34 @@ class ParitySurface:
         _require_finite(points, "points")
         if len(points) == 0:
             return np.zeros(0, dtype=bool)
-        diagonal = self._mesh.diagonal_m
-        corners = self._geometry.triangles[face_index]
-        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-        lengths = np.linalg.norm(normals, axis=1)
-        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
-        off = _INSIDE_OFFSET_FRACTION * diagonal * normals / lengths[:, None]
-        front, back = (
-            _enclosures(points + side, self._geometry, diagonal, keep_columns=True)
-            for side in (off, -off)
-        )
-        separates: NDArray[np.bool_] = (front - back) % 2 != 0
+        _, front, back = self._sides(points, face_index)
+        separates: NDArray[np.bool_] = front != back
         return separates
+
+    def inside(self, points_m: NDArray[np.float64]) -> NDArray[np.bool_]:
+        """Whether each point, anywhere in space, is inside by the parity rule."""
+        count = _enclosures(points_m, self._geometry, self._mesh.diagonal_m, keep_columns=True)
+        found: NDArray[np.bool_] = count % 2 != 0
+        return found
+
+    def outward(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.float64]:
+        """The unit normal at each point, on the side that is outside.
+
+        The points must be points that separate the inside from the outside."""
+        normals, front, _ = self._sides(points_m, face_index)
+        away: NDArray[np.float64] = np.where(front, -1.0, 1.0)[:, None] * normals
+        return away
+
+    def _sides(
+        self, points: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.bool_], NDArray[np.bool_]]:
+        """The unit normal of the triangle at each point, and whether it is inside just off
+        the triangle in front of it and behind it."""
+        normals = _unit_normals(self._geometry.triangles[face_index])
+        off = _INSIDE_OFFSET_FRACTION * self._mesh.diagonal_m * normals
+        return normals, self.inside(points + off), self.inside(points - off)
 
 
 def on_material_boundary(
@@ -698,6 +727,15 @@ def _is_closed(faces: NDArray[np.int64]) -> bool:
     Consistent orientation leaves at most two uses of an edge, one in each direction.
     """
     return 2 * len(np.unique(_edge_keys(faces))) == 3 * len(faces)
+
+
+def _unit_normals(triangles: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The unit normal of every triangle; zero for one without area, which carries no point."""
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    lengths[lengths == 0.0] = 1.0
+    unit: NDArray[np.float64] = normals / lengths[:, None]
+    return unit
 
 
 def _test_points(

@@ -269,8 +269,7 @@ def _fill(
     weights = None if face_weights is None else np.asarray(face_weights, dtype=np.float64)
     if weights is not None and weights.shape != (len(triangles),):
         raise ValueError("face_weights must have one weight per triangle")
-    band = coordinate_band_voxels(max_abs_coordinate_m(triangles), spacing)
-    shift = np.array(_SAMPLE_SHIFT_FACTORS) * band * spacing
+    shift = _sample_shift_m(triangles, spacing)
     crossings = _z_crossing_counts(triangles, first_center, spacing, (nx, ny, nz), shift, weights)
     # In place: the cumulative sum and the parity reuse the crossing counts (memory, see
     # the module docstring). One x slab at a time, since an accumulation into its own
@@ -288,6 +287,15 @@ def _fill(
     del crossings, counts
     grid = VoxelGrid.from_layout(layout, mask, generator=GENERATOR_NAME)
     return grid, stacked, float(np.prod(spacing))
+
+
+def _sample_shift_m(
+    triangles_m: NDArray[np.float64], spacing_m: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """How far off its nominal position each voxel center is sampled (module docstring)."""
+    band = coordinate_band_voxels(max_abs_coordinate_m(triangles_m), spacing_m)
+    shift: NDArray[np.float64] = np.array(_SAMPLE_SHIFT_FACTORS) * band * spacing_m
+    return shift
 
 
 def _z_crossing_counts(

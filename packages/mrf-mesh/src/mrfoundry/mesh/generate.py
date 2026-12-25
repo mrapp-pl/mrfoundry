@@ -200,6 +200,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import cached_property
@@ -236,6 +237,7 @@ from mrfoundry.mesh.fill_check import (
     check_fill,
     fill_check_warnings,
     finer_grid_finds_surface,
+    finer_grid_opens_gaps,
     locate_fill_check,
     sections_thinner_than,
     thin_section_warnings,
@@ -726,6 +728,7 @@ class _FillSource:
     mesh_volume_m3: float | None
     inward_normals: NDArray[np.float64] | None
     on_boundary: BoundaryTest | None
+    sides: MaterialBoundary | ParitySurface
 
     @cached_property
     def contacts(self) -> SurfaceContacts | None:
@@ -750,12 +753,13 @@ class _FillSource:
             lengths = np.linalg.norm(normals, axis=1)
             lengths[lengths == 0.0] = 1.0  # a triangle without area carries no sample
             inward = -weights[:, None] * normals / lengths[:, None]
-        on_boundary: BoundaryTest | None = None
+        sides: MaterialBoundary | ParitySurface
         if weights is None:
-            on_boundary = ParitySurface(surface_mesh)
-        elif len(structure.shells) > 1:
-            on_boundary = MaterialBoundary(surface_mesh, structure)
-        return cls(triangles, weights, volume, inward, on_boundary)
+            sides = ParitySurface(surface_mesh)
+        else:
+            sides = MaterialBoundary(surface_mesh, structure)
+        on_boundary = sides if weights is None or len(structure.shells) > 1 else None
+        return cls(triangles, weights, volume, inward, on_boundary, sides)
 
     def fill(self, layout: GridLayout) -> MaterialFill:
         return fill_material(self.triangles_m, layout, self.face_weights)
@@ -790,14 +794,28 @@ class _FillSource:
             thin_section_m=thin_section_m,
         )
 
-    def finer_grid_helps(self, grid: VoxelGrid, fill: FillCheck) -> bool:
-        """Whether the grid lost part of the solid or a gap that a finer grid can bring back."""
-        if fill.resolved:
+    def finer_grid_finds_walls(self, grid: VoxelGrid, fill: FillCheck) -> bool:
+        """Whether the grid lost part of the solid that a finer grid can bring back."""
+        if self.face_weights is not None:
+            return not (fill.volume_resolved and fill.surface_resolved)
+        if fill.surface_resolved:
             return False
-        if self.face_weights is not None or not fill.gaps_resolved:
-            return True
         assert self.on_boundary is not None  # the parity test, without face weights
         return finer_grid_finds_surface(grid, self.triangles_m, self.on_boundary)
+
+    def finer_grid_opens_gaps(
+        self, grid: VoxelGrid, fill: FillCheck, finest_edge_m: float, finer: Iterable[GridLayout]
+    ) -> bool:
+        """Whether a finer grid is worth a try for the gaps closed on this one
+        (:func:`~mrfoundry.mesh.fill_check.finer_grid_opens_gaps`)."""
+        return not fill.gaps_resolved and finer_grid_opens_gaps(
+            grid,
+            self.triangles_m,
+            self.sides,
+            self.on_boundary,
+            finest_edge_m=finest_edge_m,
+            finer=finer,
+        )
 
     def locate(self, grid: VoxelGrid, thin_section_m: float | None) -> LocatedFillCheck:
         """The fill check located on the triangles; arguments as in :meth:`check`."""
@@ -922,6 +940,31 @@ def _auto_spacing(
             return 0.0
         return max(layout_voxel_grid(bounds, aligned, alignment).spacing_m)
 
+    def next_spacing(grid: VoxelGrid, estimate: WallEstimate, *, confirmed: bool) -> float:
+        return _next_spacing(
+            estimate,
+            min_voxels,
+            finest_edge_m=min(grid.spacing_m) if planes_shape_voxels else None,
+            refining=estimated_before,
+            confirmed=confirmed,
+        )
+
+    def finest_edge() -> float:
+        """The shortest voxel edge of the finest grid within the cell limit."""
+        # A grid of such cubes without padding has max_cells cells, so none is finer.
+        cube_m = float(np.prod(extents) / max_cells) ** (1.0 / 3.0)
+        layout, _ = _fit_cell_limit(bounds, cube_m, alignment, padding_voxels, max_cells)
+        return min(layout.spacing_m)
+
+    def search_for_gaps(spacing: float, passes: int) -> Iterator[GridLayout]:
+        """The grids of the next passes if a closed gap halves the spacing each time."""
+        for _ in range(passes):
+            layout, used = _fit_cell_limit(bounds, spacing, alignment, padding_voxels, max_cells)
+            yield layout
+            if used > spacing * (1.0 + COUNT_RTOL):
+                return
+            spacing = max(layout.spacing_m) / UNRESOLVED_REFINEMENT_RATIO
+
     spacing = float(extents.min()) / _FIRST_PASS_CELLS_ACROSS_MIN_EXTENT
     records: list[EstimatePass] = []
     # The last estimate that had at least min_voxels voxels across: only such an estimate
@@ -941,7 +984,14 @@ def _auto_spacing(
         grid = filled.grid
         estimate = fill_source.estimate(grid, parallel)
         fill = fill_source.check(filled, min_voxels * grid.max_spacing_m)
-        lost = fill_source.finer_grid_helps(grid, fill)
+        # The spacing of the next pass if part of the solid is lost: only a finer grid can
+        # bring back a wall that vanished from the grid or a gap that closed on it.
+        if_lost = grid.max_spacing_m / UNRESOLVED_REFINEMENT_RATIO
+        if estimate is not None:
+            if_lost = min(if_lost, next_spacing(grid, estimate, confirmed=False))
+        lost = fill_source.finer_grid_finds_walls(grid, fill) or fill_source.finer_grid_opens_gaps(
+            grid, fill, finest_edge(), search_for_gaps(if_lost, MAX_ESTIMATE_PASSES - index - 1)
+        )
         resolved = not lost and fill.sections_resolved
         current = _Pass(grid, estimate, fill, spacing, used, limited, index)
         change: float | None = None
@@ -999,17 +1049,11 @@ def _auto_spacing(
         if limited:
             break
         confirmed = _stable(estimate, change) and not _hidden_ridge_open(estimate) and resolved
-        spacing = _next_spacing(
-            estimate,
-            min_voxels,
-            finest_edge_m=min(grid.spacing_m) if planes_shape_voxels else None,
-            refining=estimated_before,
-            confirmed=confirmed,
-        )
-        if lost:
-            # A wall that vanished from the grid or a gap that closed on it: only a finer
-            # grid can bring it back.
-            spacing = min(spacing, grid.max_spacing_m / UNRESOLVED_REFINEMENT_RATIO)
+        spacing = next_spacing(grid, estimate, confirmed=confirmed)
+        if lost or not fill.gaps_resolved:
+            # Where only a gap that no finer grid opens is closed, the passes are those of a
+            # search for it: the search takes the same grids and only stops earlier.
+            spacing = if_lost
         elif not resolved:
             # Sections with too few voxels across them that the estimate does not see:
             # the spacing that gives them the required voxels, and at least a refinement.
@@ -1018,7 +1062,7 @@ def _auto_spacing(
             spacing = min(
                 spacing, section_m / min_voxels, grid.max_spacing_m / CONFIRMED_REFINEMENT_RATIO
             )
-        elif estimate.voxels_across >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
+        if resolved and estimate.voxels_across >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
             reference, reference_grid = estimate, laid_out
         h = grid.max_spacing_m
         if spacing > h and h / MIN_REFINEMENT_RATIO < largest_edge(spacing) < (
