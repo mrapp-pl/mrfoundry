@@ -11,6 +11,11 @@ An analysis of a newer version was stored by a later version of the program (iss
 it again here would only add a result of an older method, so the user is asked to update the
 program.
 
+An analysis can also be of the present version and still come from another voxel grid. Since version
+17 of the grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) the import turns single triangles that
+face the wrong way; before, the overlap of two bodies of such a model was empty in the grid
+(issue #2752). Only an analysis with the import warning about such triangles is concerned.
+
 This module does not import Qt, so the ``mrf`` command can use it.
 """
 
@@ -19,15 +24,19 @@ from __future__ import annotations
 from typing import Final
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.geometry.surface_mesh import ImportWarningCode
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
 __all__ = [
+    "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
     "NEWER_DISTANCE_ANALYSIS_QUANTITY",
     "OLD_DISTANCE_ANALYSIS_QUANTITY",
+    "UNTURNED_TRIANGLES_QUANTITY",
     "newer_analysis_version",
     "newer_distance_analysis_warnings",
     "old_distance_analysis_warnings",
     "outdated_analysis_version",
+    "predates_triangle_repair",
 ]
 
 OLD_DISTANCE_ANALYSIS_QUANTITY: Final = "distance_analysis_version"
@@ -35,6 +44,16 @@ OLD_DISTANCE_ANALYSIS_QUANTITY: Final = "distance_analysis_version"
 NEWER_DISTANCE_ANALYSIS_QUANTITY: Final = "newer_distance_analysis_version"
 """Quantity of the warning about a newer version. It has no value: the number of a version that
 this program does not know can be too large for one."""
+UNTURNED_TRIANGLES_QUANTITY: Final = "stored_before_triangle_repair"
+"""Quantity of the warning about a grid of a surface whose triangles were not turned yet. It has no
+value."""
+
+FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 17
+"""The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
+from a surface with the triangles turned at import."""
+
+_IMPORT_QUANTITY: Final = "import"
+"""Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
 
 
 def outdated_analysis_version(record: AnalysisRecord | None) -> str | None:
@@ -51,11 +70,66 @@ def newer_analysis_version(record: AnalysisRecord | None) -> str | None:
     return record.version
 
 
-def old_distance_analysis_warnings(record: AnalysisRecord | None) -> tuple[AnalysisWarning, ...]:
-    """The warning for what is taken from the distance field of ``record``, or nothing.
+def _grid_version(record: AnalysisRecord) -> int | None:
+    """The version of the stored voxel grid, or ``None`` when it cannot be compared."""
+    generator = record.grid.get("generator")
+    version = generator.get("version") if isinstance(generator, dict) else None
+    if not (isinstance(version, str) and version.isascii() and version.isdigit()):
+        return None
+    try:
+        return int(version)
+    except ValueError:  # more digits than Python converts
+        return None
 
-    It is made when the results are shown and is never stored.
+
+def predates_triangle_repair(record: AnalysisRecord | None) -> bool:
+    """Whether the grid was made of triangles facing both ways, which the import turns today.
+
+    True for an older grid whose analysis has the import warning about such triangles. The other
+    analyses of that time have the same results today, so they are not reported.
     """
+    if record is None:
+        return False
+    version = _grid_version(record)
+    return (
+        version is not None
+        and version < FIRST_TRIANGLE_REPAIR_GRID_VERSION
+        and any(
+            warning.quantity == _IMPORT_QUANTITY
+            and warning.code == ImportWarningCode.INCONSISTENT_WINDING.value
+            for warning in record.warnings
+        )
+    )
+
+
+def old_distance_analysis_warnings(record: AnalysisRecord | None) -> tuple[AnalysisWarning, ...]:
+    """The warnings for what is taken from the distance field of an older ``record``.
+
+    One for an older version of the analysis and one for a grid from before the import turned
+    triangles (:func:`predates_triangle_repair`). They are made when the results are shown and are
+    never stored.
+    """
+    return (*_old_version_warnings(record), *_unturned_triangles_warnings(record))
+
+
+def _unturned_triangles_warnings(record: AnalysisRecord | None) -> tuple[AnalysisWarning, ...]:
+    if not predates_triangle_repair(record):
+        return ()
+    return (
+        AnalysisWarning(
+            code="stored_before_triangle_repair",
+            message=(
+                "the analysis was stored before mrFOUNDRY turned triangles that face the wrong way "
+                "at import, and the model has such triangles: the modulus, the hot spots, the "
+                "feeding zones, the necks, the feeding routes and the padding advice can be wrong; "
+                "run the analysis again (mrf analyze)"
+            ),
+            quantity=UNTURNED_TRIANGLES_QUANTITY,
+        ),
+    )
+
+
+def _old_version_warnings(record: AnalysisRecord | None) -> tuple[AnalysisWarning, ...]:
     stored = outdated_analysis_version(record)
     if stored is None:
         return ()

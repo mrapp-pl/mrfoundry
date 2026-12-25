@@ -327,6 +327,7 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.app.analysis_version_text import (
         newer_analysis_version,
         outdated_analysis_version,
+        predates_triangle_repair,
     )
     from mrfoundry.app.modulus_text import (
         comparison_mm,
@@ -346,6 +347,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}analysis note: computed with an older distance analysis (v{stored_analysis}, "
             f"current v{ANALYSIS_VERSION}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    if predates_triangle_repair(record):
+        print(
+            f"{indent}analysis note: stored before the program turned triangles that face the "
+            "wrong way at import; the modulus, the hot spots and the necks can be wrong; run the "
+            "analysis again (mrf analyze)",
             file=out,
         )
     newer_analysis = newer_analysis_version(record)
