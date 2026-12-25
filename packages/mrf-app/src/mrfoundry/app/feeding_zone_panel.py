@@ -72,6 +72,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
+from mrfoundry.app.analysis_version_text import advises_padding, outdated_analysis_version
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     POSITION_SEPARATOR,
@@ -79,6 +80,7 @@ from mrfoundry.app.feeding_zone_rows import (
     length_mm_text,
     neck_rows,
     position_mm_texts,
+    without_old_volume_check,
     without_repeated_wall,
     zone_rows,
 )
@@ -100,7 +102,7 @@ from mrfoundry.mesh.surface_attribution import (
     SURFACE_BODIES_QUANTITY,
     SURFACE_BORDER_WIDTH_QUANTITY,
 )
-from mrfoundry.project import AnalysisWarning
+from mrfoundry.project import AnalysisRecord, AnalysisWarning
 from mrfoundry.workflow import FeedingZoneAnalysis
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -246,6 +248,7 @@ class FeedingZonePanel(QDockWidget):
         )
         self._analysis: FeedingZoneAnalysis | None = None
         self._stored_warnings: tuple[AnalysisWarning, ...] = ()
+        self._old_field = False
         self._convergence: HotSpotConvergence | None = None
         self._routes: FeedingAnalysis | None = None
         self._busy = False
@@ -381,15 +384,21 @@ class FeedingZonePanel(QDockWidget):
         self,
         analysis: FeedingZoneAnalysis | None,
         stored_warnings: Iterable[AnalysisWarning] = (),
+        record: AnalysisRecord | None = None,
     ) -> None:
         """Show ``analysis`` (or clear the panel) from the top, with no row chosen.
 
         ``stored_warnings`` are those of the distance-field analysis ``analysis`` was
-        computed from; they are listed before its own.
+        computed from; they are listed before its own. ``record`` is the stored entry of that
+        analysis, or ``None`` when it is not in a project. When an older version made it, the
+        convergence check and the padding advice say what that means for them, and a volume check
+        of an older modulus method is not listed.
         The convergence check and the routes of the previous zones are dropped.
         """
         self._analysis = analysis
-        self._stored_warnings = tuple(stored_warnings)
+        modulus = None if record is None else record.modulus
+        self._stored_warnings = tuple(without_old_volume_check(stored_warnings, modulus))
+        self._old_field = outdated_analysis_version(record) is not None
         self._convergence = None
         self._routes = None
         self.zone_table.clearSelection()
@@ -817,6 +826,13 @@ class FeedingZonePanel(QDockWidget):
             lines.append(self.tr("Result: the necks depend on the grid."))
         else:
             lines.append(self.tr("Result: the hot spots depend on the grid."))
+        if self._old_field:
+            lines.append(
+                self.tr(
+                    "The check calculates new distance fields with the current version, so its "
+                    "numbers cannot be compared with those of the stored field."
+                )
+            )
         lines.append(self.stored_text())
         subjects = self._convergence_subjects(result)
         lines.append(
@@ -854,7 +870,7 @@ class FeedingZonePanel(QDockWidget):
         result = self._routes
         if result is None:
             return ""
-        return self._warning_list(
+        text = self._warning_list(
             [
                 self._warning_line(
                     analysis_warning(warning),
@@ -873,6 +889,13 @@ class FeedingZonePanel(QDockWidget):
                 for warning in route.warnings
             ]
         )
+        if self._old_field and advises_padding(result):
+            note = self.tr(
+                "The deficits come from the old distance field, so the padding of the necks can "
+                "be too small."
+            )
+            return f"{text}\n{note}"
+        return text
 
     def _inversion_text(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
         """That padding the necks alone is not enough when ``route`` has an inversion, or may not

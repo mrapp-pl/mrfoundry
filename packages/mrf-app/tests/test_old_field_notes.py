@@ -1,0 +1,255 @@
+"""What an old stored distance field means for the padding, the convergence check and the stored
+volume warning (issue #2579).
+
+The general notice is tested in ``test_analysis_version_notice.py``.
+"""
+
+import json
+import zipfile
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+from unittest.mock import MagicMock
+
+import pytest
+
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION, MODULUS_VOLUME_DEVIATION_QUANTITY
+from mrfoundry.app import cli
+from mrfoundry.app.analysis_version_text import CONVERGENCE_NOTE, PADDING_NOTE
+from mrfoundry.app.feeding_zone_extras_job import run_feeding_routes, run_hot_spot_convergence
+from mrfoundry.app.field_analysis import ShownAnalysis
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.project import load_project
+from mrfoundry.workflow import (
+    analyze_hot_spots,
+    import_casting_model_from_project,
+    load_distance_field,
+)
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
+
+OLD = "4"
+OLD_MODULUS = "6"
+VOLUME_MESSAGE = "the voxel volume differs by -11.1%"
+CONVERGENCE_TEXT = (
+    "The check calculates new distance fields with the current version, so its numbers cannot be "
+    "compared with those of the stored field."
+)
+PADDING_TEXT = (
+    "The deficits come from the old distance field, so the padding of the necks can be too small."
+)
+DUMBBELL = [
+    ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+    ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+    ((0.04, 0.01, 0.01), (0.08, 0.03, 0.03)),
+]
+"""Two 40 mm cubes joined by a 20 mm bar: two zones, one neck."""
+
+
+def _changed(
+    source: Path, name: str, *, analysis: str = ANALYSIS_VERSION, modulus: str | None = None
+) -> Path:
+    """A copy of ``source`` with other versions of its analysis; ``modulus`` also stores a volume
+    warning, as a method of that version could have given it."""
+    with zipfile.ZipFile(source) as archive:
+        members = {member: archive.read(member) for member in archive.namelist()}
+    project = json.loads(members["project.json"])
+    record = project["analyses"][-1]
+    record["version"] = analysis
+    if modulus is not None:
+        record["modulus"]["version"] = modulus
+        record["warnings"].append(
+            {
+                "code": "out_of_range",
+                "message": VOLUME_MESSAGE,
+                "quantity": MODULUS_VOLUME_DEVIATION_QUANTITY,
+                "value": -0.111,
+            }
+        )
+    members["project.json"] = json.dumps(project).encode()
+    target = source.with_name(name)
+    with zipfile.ZipFile(target, "w") as archive:
+        for member, content in members.items():
+            archive.writestr(member, content)
+    return target
+
+
+@pytest.fixture(scope="module")
+def current(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("field")
+    stl = folder / "dumbbell.stl"
+    boxes_union_mesh(DUMBBELL).export(stl, file_type="stl")
+    project = folder / "current.mrcast"
+    assert cli.main(["import", str(stl), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", "4"]) == cli.EXIT_OK
+    return project
+
+
+@pytest.fixture(scope="module")
+def old(current: Path) -> Path:
+    return _changed(current, "old.mrcast", analysis=OLD)
+
+
+@pytest.fixture(scope="module")
+def newer(current: Path) -> Path:
+    return _changed(current, "newer.mrcast", analysis=str(int(ANALYSIS_VERSION) + 1))
+
+
+# -- the command line -------------------------------------------------------------------
+
+
+def _hot_spots(
+    project: Path, capsys: pytest.CaptureFixture[str], *options: str
+) -> tuple[list[str], list[str]]:
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), *options]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    return captured.out.splitlines(), captured.err.splitlines()
+
+
+def test_the_command_has_both_notes_next_to_their_numbers(
+    old: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, err = _hot_spots(old, capsys, "--riser-zone", "1", "--convergence")
+    convergence = out.index(f"convergence note: {CONVERGENCE_NOTE}")
+    assert out[convergence - 1].startswith("result: ")
+    padding = out.index(f"padding note: {PADDING_NOTE}")
+    assert out[padding - 1].startswith("unfed zones: ")
+    assert any("pad the necks" in line for line in err)
+    assert err[-1] == f"note: {PADDING_NOTE}"
+    # The general notice stays the only one.
+    assert len([line for line in err if "older distance analysis" in line]) == 1
+
+
+@pytest.mark.parametrize("project", ["current", "newer"])
+def test_the_command_has_no_note_for_a_field_that_is_not_older(
+    project: str, request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = request.getfixturevalue(project)
+    out, err = _hot_spots(path, capsys, "--riser-zone", "1", "--convergence")
+    assert any("pad the necks" in line for line in err)
+    assert not [line for line in out + err if CONVERGENCE_NOTE in line or PADDING_NOTE in line]
+
+
+def test_the_command_has_no_note_without_the_check_and_the_advice(
+    old: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for options in ((), ("--riser-zone", "1", "--riser-zone", "2")):  # no route, no neck to pad
+        out, err = _hot_spots(old, capsys, *options)
+        assert not [line for line in out + err if CONVERGENCE_NOTE in line or PADDING_NOTE in line]
+
+
+@pytest.mark.parametrize("modulus", [OLD_MODULUS, MODULUS_METHOD_VERSION])
+def test_the_command_leaves_out_the_volume_warning_of_an_older_modulus_only(
+    current: Path, capsys: pytest.CaptureFixture[str], modulus: str
+) -> None:
+    project = _changed(current, f"volume_{modulus}.mrcast", modulus=modulus)
+    _out, err = _hot_spots(project, capsys)
+    assert (f"warning: {VOLUME_MESSAGE}" in err) == (modulus == MODULUS_METHOD_VERSION)
+
+
+# -- the desktop app --------------------------------------------------------------------
+
+
+@pytest.fixture
+def polish(qapp: "QApplication") -> Iterator[None]:
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    qapp.installTranslator(translator)
+    yield
+    qapp.removeTranslator(translator)
+
+
+@pytest.fixture
+def zone_panel(
+    qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., "FeedingZonePanel"]:
+    """The panel as the window fills it from a project, with both checks for the given risers."""
+    from mrfoundry.app import main_window_zones
+    from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
+
+    monkeypatch.setattr(main_window_zones, "ZoneMarkerView", MagicMock())
+
+    def make(project: Path, risers: tuple[int, ...] = (1,)) -> FeedingZonePanel:
+        loaded = load_project(project)
+        record = loaded.project.analyses[-1]
+        shown = ShownAnalysis.from_record(record, load_distance_field(loaded, record))
+        mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+        zones = analyze_hot_spots(shown.field, mesh)
+        panel = FeedingZonePanel()
+        window = SimpleNamespace(
+            _shown=shown, feeding_zone_panel=panel, _zone_markers=None, plotter=None
+        )
+        main_window_zones._on_hot_spots_succeeded(window, shown, zones)  # type: ignore[arg-type]
+        panel.set_convergence(run_hot_spot_convergence(shown, mesh, None, lambda _: None))
+        panel.set_routes(run_feeding_routes(zones.hot_spots, list(risers), lambda _: None))
+        return panel
+
+    return make
+
+
+@pytest.mark.gui
+def test_the_panel_has_both_notes(zone_panel: Callable[..., "FeedingZonePanel"], old: Path) -> None:
+    panel = zone_panel(old)
+    assert CONVERGENCE_TEXT in panel.convergence_label.text().splitlines()
+    assert panel.routes_warnings_label.text().splitlines()[-1] == PADDING_TEXT
+    # The command and the app say the same.
+    assert CONVERGENCE_TEXT[1:-1] == CONVERGENCE_NOTE[1:]
+    assert PADDING_TEXT[1:-1] == PADDING_NOTE[1:]
+    # Without a neck to pad there is no note about the padding.
+    assert PADDING_TEXT not in zone_panel(old, (1, 2)).routes_warnings_label.text()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("project", ["current", "newer"])
+def test_the_panel_has_no_note_for_a_field_that_is_not_older(
+    zone_panel: Callable[..., "FeedingZonePanel"], project: str, request: pytest.FixtureRequest
+) -> None:
+    panel = zone_panel(request.getfixturevalue(project))
+    assert CONVERGENCE_TEXT not in panel.convergence_label.text()
+    assert PADDING_TEXT not in panel.routes_warnings_label.text()
+
+
+@pytest.mark.gui
+def test_a_new_result_in_the_same_panel_has_no_note(
+    zone_panel: Callable[..., "FeedingZonePanel"], old: Path, current: Path
+) -> None:
+    panel, fresh = zone_panel(old), zone_panel(current)
+    panel.set_analysis(fresh.analysis)
+    panel.set_convergence(fresh.convergence)
+    panel.set_routes(fresh.routes)
+    assert CONVERGENCE_TEXT not in panel.convergence_label.text()
+    assert PADDING_TEXT not in panel.routes_warnings_label.text()
+
+
+@pytest.mark.gui
+def test_the_notes_are_translated(
+    polish: None, zone_panel: Callable[..., "FeedingZonePanel"], old: Path
+) -> None:
+    panel = zone_panel(old)
+    assert "nie można porównywać z liczbami z zapisanego pola" in panel.convergence_label.text()
+    assert "może być za małe" in panel.routes_warnings_label.text()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("modulus", [OLD_MODULUS, MODULUS_METHOD_VERSION])
+def test_the_panel_leaves_out_the_volume_warning_of_an_older_modulus_only(
+    zone_panel: Callable[..., "FeedingZonePanel"], current: Path, modulus: str
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = zone_panel(_changed(current, f"panel_{modulus}.mrcast", modulus=modulus))
+    panel.warning_text = FieldPanel().warning_message
+    panel.retranslate_ui()
+    shown = "-11.1" in panel.warnings_label.text()
+    assert shown == (modulus == MODULUS_METHOD_VERSION)

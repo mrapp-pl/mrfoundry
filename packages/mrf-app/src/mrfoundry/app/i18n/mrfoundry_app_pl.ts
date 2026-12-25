@@ -432,6 +432,10 @@
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
     <message>
+        <source>The deficits come from the old distance field, so the padding of the necks can be too small.</source>
+        <translation>Niedobory pochodzą ze starego pola odległości, więc pogrubienie przewężeń (naddatek technologiczny) może być za małe.</translation>
+    </message>
+    <message>
         <source>Zone {zone}, worst neck between zones {far} and {near}, position {position} mm</source>
         <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
     </message>
@@ -458,6 +462,10 @@
     <message>
         <source>Result: the hot spots depend on the grid.</source>
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
+    </message>
+    <message>
+        <source>The check calculates new distance fields with the current version, so its numbers cannot be compared with those of the stored field.</source>
+        <translation>Sprawdzenie oblicza nowe pola odległości obecną wersją, więc jego liczb nie można porównywać z liczbami z zapisanego pola.</translation>
     </message>
     <message>
         <source>Feeding routes for the riser zones {zones} (widest path on the zone graph, Heuvers check). A riser is assumed at the hot spot of its zone. The deficit is how much thinner a neck is than the thickest hot spot it has to feed: a value, not a pass/fail check.</source>

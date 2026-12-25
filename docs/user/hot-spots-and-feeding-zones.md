@@ -163,10 +163,19 @@ against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels 
 the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
 high, by up to one voxel diagonal. The Feeding zones panel and `mrf hot-spots` then list a warning
 that the distance field was stored by an older distance analysis; run **Analyze** again and use the
-new analysis (the old entry stays in the list). They do the same for an analysis from before the
-program turned triangles that face the wrong way at import, of a model that has such triangles: the
-overlap of two bodies was then empty in the voxel grid, so the necks, the radii and the modulus can
-be much too small.
+new analysis (the old entry stays in the list). Until then, two notes stand next to the numbers
+they are about:
+
+- With the advice to pad the necks: "The deficits come from the old distance field, so the padding of
+  the necks can be too small." On a dumbbell of a 40 mm cube, a 14 mm square bar and a 50 mm cube, a
+  field of version 4 gives a padding of 11.11 mm, a new one on the same grid 13 mm. The drawing gives
+  13 mm.
+- With the convergence check: "The check calculates new distance fields with the current version, so
+  its numbers cannot be compared with those of the stored field."
+
+The panel and the command also warn about an analysis from before the program turned triangles that
+face the wrong way at import, of a model that has such triangles: the overlap of two bodies was then
+empty in the voxel grid, so the necks, the radii and the modulus can be much too small.
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
@@ -208,6 +217,8 @@ grid and of the modulus are explained in [troubleshooting.md](troubleshooting.md
 After them come the warnings of the hot spot step, described below. The same text is listed once.
 [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too. When the
 distance field was stored by an older analysis version, a warning about that comes before all others.
+A stored warning about the voxel volume is left out when an older modulus method gave it: it is about
+the stored modulus, and the hot spot step checks the volumes of its own moduli.
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
