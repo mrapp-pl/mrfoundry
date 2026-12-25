@@ -534,7 +534,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   surface, and "not computed" for analyses stored before the modulus was added. A modulus
   computed with an older modulus method version is marked with a warning sign (⚠) in the
   **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
-  modulus method (v3, current v4); run the analysis again."
+  modulus method (v3, current v4); run the analysis again." When the whole analysis was stored by an
+  older version, the panel also says "Computed with an older distance analysis (v4, current v5); run
+  the analysis again."
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the

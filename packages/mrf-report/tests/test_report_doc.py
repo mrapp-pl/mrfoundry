@@ -109,12 +109,14 @@ def _sample_report(tmp_path: Path, *, modulus_m: float = 0.007, for_print: bool 
     }
     path = tmp_path / "sample.mrcast"
     save_project(project, path, files, provenance=provenance)
-    # A newer modulus version than the stored one, so the "Modulus note" row is rendered.
+    # Newer versions than the stored ones, so the "Analysis note" and "Modulus note" rows are
+    # rendered.
     return render_html(
         load_project(path),
         project_sha256=hashlib.sha256(b"").hexdigest(),
         for_print=for_print,
         current_modulus_version="2",
+        current_analysis_version="99",
     )
 
 

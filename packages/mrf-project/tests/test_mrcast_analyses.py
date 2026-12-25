@@ -324,3 +324,11 @@ def test_modulus_is_older_than_a_newer_method_version() -> None:
     assert not old.is_older_than("1")
     assert not _modulus(version="3").is_older_than("2")
     assert not _modulus(version="draft").is_older_than("2")
+
+
+def test_analysis_is_older_than_a_newer_version() -> None:
+    assert _record(version="4").is_older_than("5")
+    assert _record(version="9").is_older_than("10")  # numbers, not text
+    assert not _record(version="5").is_older_than("5")
+    assert not _record(version="6").is_older_than("5")
+    assert not _record(version="draft").is_older_than("5")

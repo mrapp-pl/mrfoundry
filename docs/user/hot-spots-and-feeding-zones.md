@@ -130,8 +130,9 @@ measured by the code's authors: with 20 voxels across, a sphere of radius 50 mm 
 against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels across, both gave
 `k` within 0.1 %. An analysis stored by a version of mrFOUNDRY before analysis version 5 measured
 the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
-high, by up to one voxel diagonal; run **Analyze** again and use the new analysis (the old entry
-stays in the list).
+high, by up to one voxel diagonal. The Feeding zones panel and `mrf hot-spots` then list a warning
+that the distance field was stored by an older distance analysis; run **Analyze** again and use the
+new analysis (the old entry stays in the list).
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
