@@ -30,7 +30,8 @@ above it, except for the lines that change from run to run (dates, timings).
   validation cases and not physical constants.
 - This document states **no expected modulus**. Every number shown comes from running the
   code. The output samples were produced on `main` at commit `2511a7f`, those of the analysis
-  and the hot spots with `mrfoundry.analysis.distance_field v5` (issue #1067).
+  and the hot spots with `mrfoundry.analysis.distance_field v5` (issue #1067). The warning of zone 1
+  of T1 came later, with #2572.
 - The voxel spacing is 5 mm, chosen so that the thinnest wall of the placeholder T4 (its 20 mm
   ribs) is resolved with 4 voxels across, which the analysis asks for; at 10 mm it warns.
   The spacing also keeps the run short (a few seconds per part).
@@ -106,8 +107,8 @@ k = r / M is a number for comparison only, not a classification
 warnings: 1
 ```
 
-The warning says that the modulus of the zone includes its thinner parts, the walls: the thick part
-alone has a larger one, about 22 mm, and that is the modulus to use for a riser.
+The warning is printed on stderr. It says that the modulus of the zone includes its thinner parts (walls,
+bars or a taper) and names the larger modulus of the thick part alone, which is the one to use for a riser.
 
 Write the HTML report (sections explained in [report.md](report.md)) and export the stored
 solid to STEP:
