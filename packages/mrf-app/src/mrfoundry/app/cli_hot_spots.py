@@ -245,7 +245,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         from mrfoundry.app.field_analysis import ShownAnalysis
 
         shown = ShownAnalysis.from_record(record, field)
-        _print_convergence_cost(convergence_check_cost(shown.inside_count), err)
+        cost = convergence_check_cost(shown.inside_count, cells_at_h=field.grid.cell_count)
+        _print_convergence_cost(cost, err)
         try:
             convergence = run_hot_spot_convergence(
                 shown,

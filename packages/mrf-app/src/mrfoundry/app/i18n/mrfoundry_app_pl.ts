@@ -221,6 +221,10 @@
         <translation>Ten format pliku nie jest obsługiwany.</translation>
     </message>
     <message>
+        <source>The STEP model in the project places a shape with a transformation that earlier versions of mrFOUNDRY read incorrectly. Any results stored in the project were calculated from a wrong shape: do not use them. Export the model again from CAD as one part, or without scaled or mirrored placements, and create a new project from it. See the details.</source>
+        <translation>Model STEP w projekcie umieszcza kształt za pomocą przekształcenia, które wcześniejsze wersje mrFOUNDRY odczytywały błędnie. Jeśli w projekcie są zapisane wyniki, obliczono je z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD jako jedną część albo bez elementów wstawionych ze skalą lub odbiciem lustrzanym i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
+    </message>
+    <message>
         <source>The casting model could not be imported. See the details.</source>
         <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>
@@ -879,6 +883,10 @@
         <translation>Nie porównano objętości wokseli z modelem: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana. Tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
+        <source>The voxel volume was not checked against the model: the triangles of the surface mesh are not consistently oriented, so the volume of the model is not known. Where bodies overlap, the voxel grid is empty, whatever its spacing. Thin sections were not checked either, so thin parts can be missing from the grid and an estimated thinnest wall can be too large. Repair the orientation in CAD.</source>
+        <translation>Nie porównano objętości wokseli z modelem: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana. Tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela. Nie sprawdzono też cienkich przekrojów, więc na siatce może brakować cienkich części, a szacunek najcieńszej ścianki może być za duży. Popraw orientację w programie CAD.</translation>
+    </message>
+    <message>
         <source>Part of the solid is not resolved by the voxel grid: the voxel volume differs from the volume of the model by {deviation} %, so walls thinner than a voxel may be missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: objętość wokseli różni się od objętości modelu o {deviation} %, więc może brakować ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
@@ -1189,6 +1197,10 @@
     <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus is unreliable: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted. The triangles of the model are not consistently oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, and the modulus can be too large or too small. Repair the orientation in CAD.</source>
+        <translation>Moduł krzepnięcia jest niewiarygodny: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone. Trójkąty modelu nie mają zgodnej orientacji, więc tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela, a moduł może być za duży albo za mały. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>An ingate lies at the metal level or above it, so no metal flows through it. It is left out and has no velocity; a calculated flow is divided among the ingates below the metal level, if there are any. The pour time, the choke and the element areas from the gating ratio do not take this into account.</source>

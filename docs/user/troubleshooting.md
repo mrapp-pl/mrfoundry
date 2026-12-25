@@ -386,6 +386,28 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Cause:** an old file whose format has no upgrade path (`migrations.py`).
 - **What to do:** there is no workaround in the app. Create a new project from the model.
 
+### The project holds a STEP model that is refused today
+
+- **The dialog shows:** "The STEP model in the project places a shape with a transformation that
+  earlier versions of mrFOUNDRY read incorrectly. Any results stored in the project were calculated
+  from a wrong shape: do not use them. Export the model again from CAD as one part, or without
+  scaled or mirrored placements, and create a new project from it. See the details."
+- **Details:** `STEP file places a shape with a transformation OCCT does not apply correctly (N
+  found, first: ...); the geometry would be wrong: input/<file>` (`ModelImportError`, from
+  `mrf-cad/src/mrfoundry/cad/step_damage.py`). It names the first such placement.
+- **Cause:** the project was made by an earlier version of the program, which read such a STEP file
+  without a message but with a wrong size, orientation or position of a part, or without that part.
+  The analyses stored in the project were calculated from that wrong shape. The reason is explained
+  in the table of [Opening a model](#opening-a-model).
+- **`mrf report` does not notice it:** `mrf info`, `mrf analyze`, `mrf mesh`, `mrf hot-spots`
+  and `mrf export-step` end with an error that gives the message above, but `mrf report` prints the
+  stored numbers (volume, modulus and the others) without reading the model again, so it gives no
+  warning. Do not rely on a report of such a project, nor on one you made before. To check an older project made from a STEP file, open it in
+  the app or run `mrf info <project>`.
+- **What to do:** export the model again from CAD as one part instead of an assembly, or without a
+  scaled or mirrored placement, make a new project from it and run the analysis there. Do not
+  use the old project or its reports any more.
+
 ### The project file is damaged
 
 - **The dialog shows:** "The file is damaged or is not a valid mrFOUNDRY project."
@@ -609,13 +631,16 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   the coordinates of the model for each pair, for the eight narrowest gaps at most. A voxel
   spacing smaller than the gap surely keeps two bodies apart. If they form one casting, merge them
   in CAD. Bodies that touch or overlap are one casting already and do not give this warning.
+- "The voxel volume was not checked against the model: the triangles of the surface mesh are not
+  consistently oriented ..." The import could not repair the orientation, see
+  [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
+  an overlap of bodies. Unless you gave the thinnest wall, the warning adds that thin sections were
+  not checked either: thin parts can be missing from the grid, and an estimated thinnest wall can be
+  too large.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis
   stored by an earlier version names no spacing; run **Analysis > Analyze** again to get one.
-- "The voxel volume was not checked against the model: the triangles of the surface mesh are not
-  consistently oriented ..." The import could not repair the orientation, see
-  [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not help.
 - "Only N voxels across the smallest dimension of the model (at least M are needed); the
   distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel
   spacing." Enter a thinnest wall that is not thicker than the model, or a finer spacing, in
@@ -628,6 +653,12 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The solidification modulus may be too large: up to N % of its cooling surface has no voxel of the
   casting nearby ..." Walls thinner than a voxel are missing from the cooling area. The modulus can
   be up to N % lower than the value shown. Give a finer spacing.
+- "The solidification modulus is unreliable: up to N % of its cooling surface has no voxel of the
+  casting nearby ..." The triangles of the model are not consistently oriented. Where bodies overlap,
+  the voxel grid is empty, so both metal and cooling surface can be missing and the modulus can be
+  too large or too small. Repair the orientation in CAD, see
+  [Other import warnings](#other-import-warnings). A finer spacing does not fill an overlap; it only
+  brings back walls thinner than a voxel.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See
@@ -719,6 +750,10 @@ in the log file; `mrf report` prints it after `error:`.
 
 The report shows the project as saved in its file. If it lacks something you just did (the mold
 top, the parting plane, the alloy), save first.
+
+`mrf report` does not read the casting model again. For a project made by an earlier version from a
+STEP file that is refused today, it prints wrong numbers without a warning; see [The project holds a
+STEP model that is refused today](#the-project-holds-a-step-model-that-is-refused-today).
 
 ## Hot spots (`mrf hot-spots`)
 

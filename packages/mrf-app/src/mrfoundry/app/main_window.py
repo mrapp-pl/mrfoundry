@@ -1314,10 +1314,9 @@ class MainWindow(QMainWindow):
         else:
             title = self.tr("Cannot open project")
             text = self.tr("The project {name} could not be opened:\n{reason}")
+        reason = describe_error(error, opening_project=not saving)
         log_error(_log, f"project {path.name}", error)
-        show_error_dialog(
-            self, title, text.format(name=path.name, reason=describe_error(error)), error
-        )
+        show_error_dialog(self, title, text.format(name=path.name, reason=reason), error)
 
     def _show_import_error(self, path: Path, error: BaseException) -> None:
         log_error(_log, f"opening model {path.name}", error)
