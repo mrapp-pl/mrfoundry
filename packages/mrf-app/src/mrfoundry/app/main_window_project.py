@@ -353,12 +353,14 @@ def on_project_saved(window: "MainWindow", path: Path, loaded: object) -> None:
 def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
     """Hold ``loaded``, just read from the file or written to it, as the open project.
 
-    Its analyses are listed, keeping the selection.
+    Its analyses are listed, keeping the selection. The model is the same, but the file may hold
+    a newer import step of it, for example after ``mrf import --unit`` in another program.
     """
     window._loaded_project = loaded
     window._saved_project = loaded
     window.project_panel.set_project(loaded.project, window._project_path)
     window.workflow_steps_panel.set_project(loaded)
+    window.model_panel.set_project(loaded)
     record = window._shown.record if window._shown is not None else None
     analyses = loaded.project.analyses
     index = analyses.index(record) if record is not None and record in analyses else None
