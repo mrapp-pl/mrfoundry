@@ -218,3 +218,7 @@ def test_output_is_deterministic(tmp_path: Path) -> None:
 
 def test_report_has_no_older_method_note_without_a_current_version(tmp_path: Path) -> None:
     assert "Modulus note" not in _report(tmp_path, modulus=_modulus(version="1"))
+
+
+def test_report_has_no_newer_method_note_without_a_current_version(tmp_path: Path) -> None:
+    assert "newer version of mrFOUNDRY" not in _report(tmp_path, modulus=_modulus(version="99"))

@@ -91,10 +91,6 @@
         <translation>Podany rozmiar woksela to największa krawędź woksela: każda oś dostaje największą krawędź nie większą od niego, która pasuje do modelu, więc użyte krawędzie mogą być mniejsze.</translation>
     </message>
     <message>
-        <source>The analysis cannot be canceled once it has started.</source>
-        <translation>Rozpoczętej analizy nie można anulować.</translation>
-    </message>
-    <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
         <translation>Podana grubość &amp;najcieńszej ścianki (mm):</translation>
     </message>
@@ -440,6 +436,10 @@
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
     <message>
+        <source>The deficits come from the old distance field, so the padding of the necks can be too small.</source>
+        <translation>Niedobory pochodzą ze starego pola odległości, więc pogrubienie przewężeń (naddatek technologiczny) może być za małe.</translation>
+    </message>
+    <message>
         <source>Zone {zone}, worst neck between zones {far} and {near}, position {position} mm</source>
         <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
     </message>
@@ -468,6 +468,10 @@
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
     </message>
     <message>
+        <source>The check calculates new distance fields with the current version, so its numbers cannot be compared with those of the stored field.</source>
+        <translation>Sprawdzenie oblicza nowe pola odległości obecną wersją, więc jego liczb nie można porównywać z liczbami z zapisanego pola.</translation>
+    </message>
+    <message>
         <source>Feeding routes for the riser zones {zones} (widest path on the zone graph, Heuvers check). A riser is assumed at the hot spot of its zone. The deficit is how much thinner a neck is than the thickest hot spot it has to feed: a value, not a pass/fail check.</source>
         <translation>Drogi zasilania dla stref z nadlewem {zones} (najszersza droga w grafie stref, sprawdzenie kryterium Heuversa). Przyjęto, że nadlew stoi w gorącym węźle swojej strefy. Niedobór to o ile przewężenie jest cieńsze niż najgrubszy gorący węzeł, który ma zasilać: to wartość, a nie ocena spełnia/nie spełnia.</translation>
     </message>
@@ -484,48 +488,64 @@
         <translation>Znajdź gorące węzły</translation>
     </message>
     <message>
-        <source>The solid has {count} voxels.</source>
-        <translation>Liczba wokseli bryły: {count}.</translation>
+        <source>The grid is large: it has {inside} voxels in the metal and {cells} cells in the box around the solid.</source>
+        <translation>Siatka jest duża: liczba wokseli w metalu wynosi {inside}, a liczba komórek prostopadłościanu wokół bryły {cells}.</translation>
     </message>
     <message>
-        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
-        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s.</translation>
+        <source>The grid is large: the box around the solid has {cells} cells, {inside} of them in the metal.</source>
+        <translation>Siatka jest duża: liczba komórek prostopadłościanu wokół bryły wynosi {cells}, z czego {inside} w metalu.</translation>
+    </message>
+    <message>
+        <source>The grid is large: it has {inside} voxels in the metal.</source>
+        <translation>Siatka jest duża: liczba wokseli w metalu wynosi {inside}.</translation>
+    </message>
+    <message>
+        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids large enough for this question.</source>
+        <translation>Szukanie gorących węzłów trwało na komputerze pomiarowym około {low} do {high} s dla siatek na tyle dużych, że pojawia się to pytanie.</translation>
+    </message>
+    <message>
+        <source>The longest time comes from a shape with very many triangles: a model with many triangles takes longer.</source>
+        <translation>Najdłuższy czas dotyczy kształtu z bardzo dużą liczbą trójkątów: model z wieloma trójkątami wymaga więcej czasu.</translation>
+    </message>
+    <message>
+        <source>The memory estimate is about {memory} GiB, from the cells of the box and the voxels in the metal.</source>
+        <translation>Szacunek pamięci to około {memory} GiB, na podstawie liczby komórek prostopadłościanu i wokseli w metalu.</translation>
     </message>
     <message>
         <source>Check convergence (h/2)</source>
         <translation>Sprawdź zbieżność (h/2)</translation>
     </message>
     <message>
+        <source>At h/2 the solid has about {inside} voxels and the box around it about {cells} cells: {factor} times as many as at h, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 liczba wokseli bryły wynosi około {inside}, a liczba komórek prostopadłościanu wokół niej około {cells}: {factor} razy więcej niż przy h, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
+        <source>At h/2 the box around the solid has about {count} cells: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 liczba komórek prostopadłościanu wokół bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
         <source>At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
         <translation>Przy h/2 liczba wokseli bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
-        <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
-        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla 1 miliona wokseli przy h i więcej; dla mniejszej liczby wokseli krócej.</translation>
+        <source>The whole check took about {low} to {high} s on the measurement computer for shapes with few triangles and 1 million voxels or more in the metal at h.</source>
+        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla kształtów z małą liczbą trójkątów i co najmniej 1 milionem wokseli w metalu przy h.</translation>
     </message>
     <message>
-        <source>The measured shapes have few triangles; a model with many triangles takes longer.</source>
-        <translation>Kształty użyte w pomiarze mają mało trójkątów; model z wieloma trójkątami wymaga więcej czasu.</translation>
+        <source>A model with many triangles can take longer, even with fewer voxels.</source>
+        <translation>Model z wieloma trójkątami może wymagać więcej czasu, nawet przy mniejszej liczbie wokseli.</translation>
     </message>
     <message>
-        <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
-        <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
-    </message>
-    <message>
-        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h, for 1 million voxels and more).</source>
-        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h, dla 1 miliona wokseli i więcej).</translation>
+        <source>The memory estimate for the whole check is about {memory} GiB, from the cells of the box and the voxels in the metal at h.</source>
+        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB, na podstawie liczby komórek prostopadłościanu i wokseli w metalu przy h.</translation>
     </message>
     <message>
         <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>
         <translation>Rozmiary takie jak ten zmierzono tylko na zwykłym bloku; kształty z wieloma maksimami potrzebują więcej czasu i pamięci.</translation>
     </message>
     <message>
-        <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
-        <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
-    </message>
-    <message>
-        <source>The computation cannot be canceled once it has started.</source>
-        <translation>Rozpoczętych obliczeń nie można anulować.</translation>
+        <source>The grid is outside the measured sizes, so these figures are an extrapolation.</source>
+        <translation>Siatka wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
     </message>
     <message>
         <source>The figures come from one computer only and are a rough guide. Continue?</source>
@@ -783,6 +803,14 @@
         <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis again.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
+        <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
         <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
@@ -947,8 +975,8 @@
         <translation>Nie można sprawdzić modułu krzepnięcia: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana i nie ma objętości odniesienia dla objętości wokselowej. Napraw model.</translation>
     </message>
     <message>
-        <source>The solidification modulus cannot be checked: the bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
-        <translation>Nie można sprawdzić modułu krzepnięcia: bryły modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+        <source>The solidification modulus cannot be checked: parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: części modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną, niż wynosi objętość tych części, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
@@ -1127,8 +1155,8 @@
         <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
     </message>
     <message>
-        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. If a body inside another one is meant as a void, its normals must point into the void; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
-        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Parts or voids of the model overlap or are turned inside out, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. If a part inside the metal is meant as a void, its normals must point into the void; do not merge it. Join the other parts that overlap into one solid in CAD if they form one casting, or repair a part that is turned inside out.</source>
+        <translation>Części lub pustki modelu nachodzą na siebie albo są wywrócone na drugą stronę, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Jeśli część wewnątrz metalu ma być pustką, jej normalne muszą być skierowane do wnętrza pustki; nie łącz jej z inną. Pozostałe części, które nachodzą na siebie, połącz w programie CAD w jedną bryłę, jeśli tworzą jeden odlew, albo popraw część wywróconą na drugą stronę.</translation>
     </message>
     <message>
         <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high or too low by up to {percent} %, and the choke too small or too large.</source>
@@ -2562,6 +2590,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
     </message>
     <message>
+        <source>Cancel the &amp;running operation</source>
+        <translation>Anuluj &amp;trwającą operację</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Anuluj</translation>
+    </message>
+    <message>
+        <source>Stop the running operation; the results shown stay as they are</source>
+        <translation>Przerwij trwającą operację; pokazane wyniki pozostaną bez zmian</translation>
+    </message>
+    <message>
         <source>&amp;Computation settings...</source>
         <translation>&amp;Ustawienia obliczeń...</translation>
     </message>
@@ -2688,6 +2728,26 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Working...</source>
         <translation>Przetwarzanie...</translation>
+    </message>
+    <message>
+        <source>The analysis was canceled.</source>
+        <translation>Analiza została anulowana.</translation>
+    </message>
+    <message>
+        <source>Finding the hot spots was canceled.</source>
+        <translation>Szukanie gorących węzłów zostało anulowane.</translation>
+    </message>
+    <message>
+        <source>The convergence check was canceled.</source>
+        <translation>Sprawdzanie zbieżności zostało anulowane.</translation>
+    </message>
+    <message>
+        <source>The operation was canceled.</source>
+        <translation>Operacja została anulowana.</translation>
+    </message>
+    <message>
+        <source>Canceling...</source>
+        <translation>Anulowanie...</translation>
     </message>
     <message>
         <source>The analysis failed.</source>
@@ -3034,6 +3094,18 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
         <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Analysis may not be stored</source>
+        <translation>Analiza mogła nie zostać zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but the program failed while it stored the result in the project {name}:
+{reason}
+Open the project again to see whether the result was stored.</source>
+        <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
+{reason}
+Otwórz projekt ponownie, aby sprawdzić, czy wynik został zapisany.</translation>
     </message>
     <message>
         <source>Analysis failed</source>
@@ -3387,6 +3459,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>Cannot export gating calculation</source>
         <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
     </message>
+    <message>
+        <source>Too late to cancel: the result is being saved or is ready.</source>
+        <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -3429,6 +3505,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Surface area: {area} cm²</source>
         <translation>Pole powierzchni: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Surface area: not available (the surface runs through itself)</source>
+        <translation>Pole powierzchni: niedostępne (powierzchnia przecina samą siebie)</translation>
     </message>
     <message>
         <source>Surface area: not available (separate bodies touch or overlap)</source>

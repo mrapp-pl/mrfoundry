@@ -8,7 +8,7 @@ turned casting that fills 4 % of its box needs far more memory than its metal al
 units are SI here, bytes and seconds; conversion to GiB is for the text only). The two factors
 the texts share are defined here once: :data:`BYTES_PER_GIB` for that conversion and
 :data:`REFINEMENT_VOXEL_FACTOR` (the cube of
-:data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`) for the voxel count at h/2.
+:data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`) for the counts at h/2.
 
 Every figure comes from ``docs/measurements/hot-spots.md``, section "Box and metal
 (2026-12-25)": software measurements of one Linux computer on fictitious shapes, 3 runs each,
@@ -81,7 +81,8 @@ __all__ = [
 # GiB of the CLI note and of the window's question (a unit conversion for the text only).
 BYTES_PER_GIB: int = 1024**3
 # Cells of the grid at h/2 per cell at h: the cube of the refinement factor of the
-# convergence check. Turns the inside voxel count at h into the indicative count at h/2.
+# convergence check. Turns a count at h (voxels in the metal, cells of the box) into
+# the indicative count at h/2.
 REFINEMENT_VOXEL_FACTOR: float = REFINEMENT_FACTOR**3
 
 # All figures below: docs/measurements/hot-spots.md, section "Box and metal (2026-12-25)".
@@ -129,13 +130,20 @@ class HotSpotCost:
     # Cells of the box and voxels in the metal, each times its bytes
     # (an order of magnitude, see the module docstring), not a prediction and not a limit.
     memory_estimate_bytes: int
-    # True when the voxels in the metal or the cells of the box reach their limit.
-    warn: bool
+    # True when the voxels in the metal reach their limit, and when the cells of the box reach
+    # theirs: the texts name the size that caused the question.
+    many_inside_voxels: bool
+    many_cells: bool
     # True when the grid is outside the sizes that were measured on every shape.
     outside_measured_range: bool
     # True above the largest size of the tilted shapes where the axis-aligned block was
     # still measured. Such a grid is outside the measured range too.
     only_block_measured: bool
+
+    @property
+    def warn(self) -> bool:
+        """True when the voxels in the metal or the cells of the box reach their limit."""
+        return self.many_inside_voxels or self.many_cells
 
 
 @dataclass(frozen=True)
@@ -185,16 +193,18 @@ def _cost(
         raise ValueError(f"warning_voxels must be > 0, got {warning_voxels!r}")
     if warning_cells <= 0:
         raise ValueError(f"warning_cells must be > 0, got {warning_cells!r}")
-    warn = inside_voxels >= warning_voxels or cells >= warning_cells
+    many_inside_voxels = inside_voxels >= warning_voxels
+    many_cells = cells >= warning_cells
     low, high = figures.measured_voxels_range
     return HotSpotCost(
         inside_voxels=inside_voxels,
         cells=cells,
-        time_range_s=figures.time_range_s if warn else None,
+        time_range_s=figures.time_range_s if many_inside_voxels or many_cells else None,
         memory_estimate_bytes=(
             cells * figures.bytes_per_cell + inside_voxels * figures.bytes_per_inside_voxel
         ),
-        warn=warn,
+        many_inside_voxels=many_inside_voxels,
+        many_cells=many_cells,
         outside_measured_range=(
             not low <= inside_voxels <= high or cells > figures.measured_max_cells
         ),

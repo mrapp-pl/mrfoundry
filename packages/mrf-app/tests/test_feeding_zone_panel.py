@@ -22,7 +22,6 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
-from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
@@ -36,10 +35,8 @@ if TYPE_CHECKING:
 
     from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
-    from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.project import AnalysisWarning
-    from mrfoundry.workflow import StageReporter
 
 pytestmark = pytest.mark.gui
 
@@ -216,15 +213,16 @@ def test_a_new_analysis_or_model_clears_panel_and_markers(analyzed: MainWindow) 
     assert not analyzed.find_hot_spots_action.isEnabled()
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_failed_job_shows_the_error_dialog_and_leaves_the_panel_empty(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    def fail(*_args: object) -> None:
+    def fail(*_args: object, **_options: object) -> None:
         raise ValueError("the mesh is not the mesh of the field")
 
-    monkeypatch.setattr("mrfoundry.app.main_window_zones.analyze_shown_feeding_zones", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.analyze_hot_spots", fail)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
@@ -265,8 +263,14 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Find hot spots"
-    assert "20,000,000 voxels" in text
-    assert "about 2.5 to 81.6 s on the measurement computer" in text
+    assert text.startswith(
+        "The grid is large: it has 20,000,000 voxels in the metal and 20,500,000 cells in the "
+        "box around the solid. Finding hot spots took about 2.5 to 81.6 s on the measurement "
+        "computer for grids large enough for this question. The longest time comes from a shape "
+        "with very many triangles: a model with many triangles takes longer. "
+    )
+    assert "GiB, from the cells of the box and the voxels in the metal." in text
+    assert "overestimates" not in text
     assert "about 1.1 GiB" in text  # 20.5e6 cells x 18 B + 20e6 voxels x 42 B
     assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
@@ -313,24 +317,114 @@ def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
     assert "Finding hot spots took" not in text  # the figures are those of the whole check
 
 
-def test_both_questions_say_that_the_computation_cannot_be_canceled(analyzed: MainWindow) -> None:
+@pytest.mark.parametrize(
+    ("voxels", "cells", "english", "polish"),
+    [
+        (
+            5_000_000,
+            19_999_999,
+            "The grid is large: it has 5,000,000 voxels in the metal. ",
+            "Siatka jest duża: liczba wokseli w metalu wynosi 5 000 000. ",
+        ),
+        (  # the thin turned housing of issue #2619
+            1_574_253,
+            42_427_212,
+            "The grid is large: the box around the solid has 42,427,212 cells, 1,574,253 of them "
+            "in the metal. ",
+            "Siatka jest duża: liczba komórek prostopadłościanu wokół bryły wynosi 42 427 212, "
+            "z czego 1 574 253 w metalu. ",
+        ),
+        (
+            5_000_000,
+            20_000_000,
+            "The grid is large: it has 5,000,000 voxels in the metal and 20,000,000 cells in the "
+            "box around the solid. ",
+            "Siatka jest duża: liczba wokseli w metalu wynosi 5 000 000, a liczba komórek "
+            "prostopadłościanu wokół bryły 20 000 000. ",
+        ),
+    ],
+    ids=["metal", "box", "both"],
+)
+def test_the_step_question_names_the_size_that_caused_it(
+    analyzed: MainWindow, voxels: int, cells: int, english: str, polish: str
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    cost = hot_spot_step_cost(voxels, cells=cells)
+    assert cost.warn
+    for language, start in (("en", english), ("pl", polish)):
+        analyzed.set_language(language)
+        text = _panel(analyzed).cost_warning_text(cost)
+        assert text.replace("\u00a0", " ").startswith(start)
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "english", "polish"),
+    [
+        (
+            625_000,
+            2_499_999,
+            "At h/2 the solid has about 5,000,000 voxels: 625,000 at h times 8, the cube of ",
+            "Przy h/2 liczba wokseli bryły wynosi około 5 000 000: 625 000 przy h razy 8, ",
+        ),
+        (
+            126_440,
+            3_486_000,
+            "At h/2 the box around the solid has about 27,888,000 cells: 3,486,000 at h times 8, ",
+            "Przy h/2 liczba komórek prostopadłościanu wokół bryły wynosi około 27 888 000: "
+            "3 486 000 przy h razy 8, ",
+        ),
+        (
+            625_000,
+            2_500_000,
+            "At h/2 the solid has about 5,000,000 voxels and the box around it about 20,000,000 "
+            "cells: 8 times as many as at h, ",
+            "Przy h/2 liczba wokseli bryły wynosi około 5 000 000, a liczba komórek "
+            "prostopadłościanu wokół niej około 20 000 000: 8 razy więcej niż przy h, ",
+        ),
+    ],
+    ids=["metal", "box", "both"],
+)
+def test_the_convergence_question_names_the_size_that_caused_it(
+    analyzed: MainWindow, voxels: int, cells: int, english: str, polish: str
+) -> None:
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost
+
+    cost = convergence_check_cost(voxels, cells_at_h=cells)
+    assert cost.warn
+    for language, start in (("en", english), ("pl", polish)):
+        analyzed.set_language(language)
+        text = _panel(analyzed).convergence_cost_text(cost)
+        assert text.replace("\u00a0", " ").startswith(start)
+
+
+def test_a_box_above_the_measured_ones_is_an_extrapolation_of_the_grid(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    # The metal is within the measured sizes, only the box is not.
+    text = _panel(analyzed).cost_warning_text(hot_spot_step_cost(3_006_773, cells=80_760_967))
+    assert "The grid is outside the measured sizes, so these figures are an extrapolation." in text
+
+
+def test_both_questions_ask_last_and_do_not_say_that_a_cancel_is_impossible(
+    analyzed: MainWindow,
+) -> None:
     from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
 
     panel = _panel(analyzed)
-
-    def questions() -> list[str]:
-        return [
+    for language, end, forbidden in (
+        ("en", "Continue?", "cancel"),
+        ("pl", "Kontynuować?", "anulow"),
+    ):
+        analyzed.set_language(language)
+        for text in (
             panel.cost_warning_text(hot_spot_step_cost(6_000_000, cells=6_000_000)),
             panel.convergence_cost_text(convergence_check_cost(800_000, cells_at_h=800_000)),
-        ]
-
-    for text in questions():
-        assert "The computation cannot be canceled once it has started." in text
-        assert text.endswith("Continue?")  # the question itself stays last
-    analyzed.set_language("pl")
-    for text in questions():
-        assert "Rozpoczętych obliczeń nie można anulować." in text
-        assert text.endswith("Kontynuować?")
+        ):
+            assert text.endswith(end)
+            assert forbidden not in text
 
 
 def test_the_step_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
@@ -578,13 +672,17 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Check convergence (h/2)"
-    assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
+    assert text.startswith(
+        "At h/2 the solid has about 8,000,000 voxels and the box around it about 32,000,000 "
+        "cells: 8 times as many as at h, the cube of the refinement factor of the check. "
+    )
     assert (
         "The whole check took about 5.0 to 41.4 s on the measurement computer "
-        "for 1 million voxels at h and more; fewer voxels took less. "
-        "The measured shapes have few triangles; a model with many triangles takes longer."
+        "for shapes with few triangles and 1 million voxels or more in the metal at h. "
+        "A model with many triangles can take longer, even with fewer voxels. "
     ) in text
-    assert "about 1.4 GiB" in text  # 4e6 cells x 250 B + 1e6 voxels x 543 B
+    # 4e6 cells x 250 B + 1e6 voxels x 543 B
+    assert "about 1.4 GiB, from the cells of the box and the voxels in the metal at h." in text
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
@@ -630,7 +728,7 @@ def _failed_convergence_dialogs(
     def fail(*_args: object, **_options: object) -> None:
         raise error
 
-    monkeypatch.setattr("mrfoundry.app.main_window_zones.run_hot_spot_convergence", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.hot_spot_convergence", fail)
     shown: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         QMessageBox,
@@ -643,31 +741,28 @@ def _failed_convergence_dialogs(
     return shown
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_convergence_check_uses_the_chosen_number_of_threads(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mrfoundry.app import main_window_zones
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+    from mrfoundry.app import child_jobs, main_window_zones
 
     seen: list[object] = []
 
-    def check(
-        shown: ShownAnalysis,
-        mesh: SurfaceMesh,
-        prominence_m: float | None,
-        stage: StageReporter,
-        **options: object,
-    ) -> HotSpotConvergence:
-        seen.append(options["threads"])
-        return run_hot_spot_convergence(shown, mesh, prominence_m, stage)
+    def check(*args: Any, **options: Any) -> HotSpotConvergence:
+        seen.append(options["parallel"])
+        return hot_spot_convergence(*args, **options)
 
     monkeypatch.setattr(main_window_zones, "chosen_threads", lambda _window: 3)
-    monkeypatch.setattr(main_window_zones, "run_hot_spot_convergence", check)
+    monkeypatch.setattr(child_jobs, "hot_spot_convergence", check)
     _find(analyzed)
     _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
     assert seen == [3]
     assert _panel(analyzed).convergence is not None
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -688,6 +783,7 @@ def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check
     assert detail in shown[0][2]
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_other_convergence_errors_keep_the_general_error_text(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -703,6 +799,7 @@ def test_other_convergence_errors_keep_the_general_error_text(
     ]
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_cell_limit_text_of_the_convergence_check_is_translated(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1335,6 +1432,7 @@ def test_a_check_with_two_kinds_of_field_has_its_own_text(
     assert window.field_panel.warning_message(warning).startswith(start)
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_stored_warnings_come_first_and_the_same_text_once(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:

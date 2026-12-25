@@ -11,10 +11,13 @@ runs :func:`mrfoundry.workflow.analyze_hot_spots` (ADR 0011, geometric method). 
 zones to stdout and the warnings to stderr, like ``mrf analyze``. Nothing is stored in the
 project: the ``.mrcast`` schema has no place for zones yet.
 
-The warnings are those stored with the chosen analysis (its grid and its import), those of
+The first warning says when an older or a newer version of the distance analysis stored the field.
+Then come those stored with the chosen analysis (its grid and its import), those of
 reading the model now, and those of the hot spot step and of the two checks below, in this
 order. A warning with the same text as an earlier one is left out, and so is the stored one on
-too few voxels across the thinnest wall when the hot spot step reports the same wall. The
+too few voxels across the thinnest wall when the hot spot step reports the same wall. A stored
+import warning is also left out when reading the model now gives one with the same code in other
+words: an older version can have stored advice that has been corrected since. The
 ``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
 zone.
 
@@ -46,6 +49,11 @@ Every neck line says how much smaller and larger than the printed radius the tru
 because of the voxel grid (:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.
 neck_radius_uncertainty_m`), or that this is not known.
 
+With a field of an older version of the distance analysis, a ``convergence note:`` line after the
+results of the check says that it calculates new fields, and a ``padding note:`` line after the
+routes that the padding of the necks can be too small. Both are repeated on stderr after the
+warnings (:mod:`mrfoundry.app.analysis_version_text`).
+
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
 The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
 table (four significant digits, no exponent; a position is rounded to at most half the voxel
@@ -69,7 +77,7 @@ from mrfoundry.app.cli_analysis import volume_method_text
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.core.units import mm_to_m
-from mrfoundry.project import AnalysisRecord, load_project
+from mrfoundry.project import AnalysisRecord, AnalysisWarning, load_project
 
 if TYPE_CHECKING:
     # Imported in the functions that run the command: they load trimesh and SciPy, which
@@ -84,12 +92,15 @@ if TYPE_CHECKING:
     from mrfoundry.analysis.hot_spots import HotSpotAnalysis, ZoneConnection
     from mrfoundry.app.feeding_zone_rows import ZoneRow
     from mrfoundry.app.hot_spot_cost import HotSpotCost
+    from mrfoundry.geometry.surface_mesh import ImportWarning
     from mrfoundry.mesh.errors import CellLimitError
 
 __all__ = ["add_hot_spots_parser", "run_hot_spots"]
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
+_IMPORT_QUANTITY: Final = "import"
+"""Quantity of the import warnings that a stored analysis carries (``mrfoundry.workflow``)."""
 
 
 class _HasMessage(Protocol):
@@ -187,10 +198,18 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
-    from mrfoundry.app.analysis_version_text import old_distance_analysis_warnings
+    from mrfoundry.app.analysis_version_text import (
+        CONVERGENCE_NOTE,
+        PADDING_NOTE,
+        advises_padding,
+        newer_distance_analysis_warnings,
+        old_distance_analysis_warnings,
+        outdated_analysis_version,
+    )
     from mrfoundry.app.feeding_zone_rows import (
         MISSING_ASCII,
         neck_rows,
+        without_old_volume_check,
         without_repeated_wall,
         zone_rows,
     )
@@ -256,7 +275,13 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
     messages = _distinct_messages(
         old_distance_analysis_warnings(record),
-        without_repeated_wall(record.warnings, result.warnings),
+        newer_distance_analysis_warnings(record),
+        _without_reworded_import(
+            without_repeated_wall(
+                without_old_volume_check(record.warnings, record.modulus), result.warnings
+            ),
+            imported.warnings,
+        ),
         imported.warnings,
         result.warnings,
         convergence.warnings if convergence is not None else (),
@@ -283,14 +308,28 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print("k = r / M is a number for comparison only, not a classification", file=out)
     print(f"warnings: {len(messages)}", file=out)
     print(f"total time: {result.total_time_s:.3f} s", file=out)
+    old_field = outdated_analysis_version(record) is not None
+    old_convergence = old_field and convergence is not None
+    old_padding = old_field and routes is not None and advises_padding(routes)
     if convergence is not None:
         _print_convergence(convergence, out)
     if routes is not None:
         _print_routes(routes, out)
+        if old_padding:
+            print(f"padding note: {PADDING_NOTE}", file=out)
     if route_comparison is not None:
         _print_route_comparison(route_comparison, out)
+    if old_convergence:
+        # last: the comparison of the routes belongs to the check too
+        print(f"convergence note: {CONVERGENCE_NOTE}", file=out)
     for message in messages:
         print(f"warning: {message}", file=err)
+    # The advice to pad the necks and what the check finds are warnings, so stderr can be all that a
+    # terminal shows.
+    if old_convergence:
+        print(f"note: {CONVERGENCE_NOTE}", file=err)
+    if old_padding:
+        print(f"note: {PADDING_NOTE}", file=err)
     if cell_limit_error is not None:
         # not raised: main() flushes stdout, which now holds results, only when a code is returned
         print(f"error: {_convergence_cell_limit_text(cell_limit_error)}", file=err)
@@ -320,24 +359,32 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
     if not cost.warn:
         return
     factor = REFINEMENT_VOXEL_FACTOR
-    estimate = f"{round(cost.inside_voxels * factor):,}".replace(",", " ")
-    coarse = f"{cost.inside_voxels:,}".replace(",", " ")
-    parts = [
-        f"note: the convergence check at h/2 runs on about {estimate} inside voxels "
-        f"({coarse} at h times {factor:g})"
-    ]
+
+    def grouped(count: float) -> str:
+        return f"{round(count):,}".replace(",", " ")
+
+    inside, fine_inside = grouped(cost.inside_voxels), grouped(cost.inside_voxels * factor)
+    cells, fine_cells = grouped(cost.cells), grouped(cost.cells * factor)
+    if cost.many_inside_voxels and cost.many_cells:
+        size = (
+            f"{fine_inside} inside voxels and {fine_cells} cells in the box around the solid "
+            f"({inside} and {cells} at h, times {factor:g})"
+        )
+    elif cost.many_cells:
+        size = f"{fine_cells} cells in the box around the solid ({cells} at h times {factor:g})"
+    else:
+        size = f"{fine_inside} inside voxels ({inside} at h times {factor:g})"
+    parts = [f"note: the convergence check at h/2 runs on about {size}"]
     if cost.time_range_s is not None:
         low_s, high_s = cost.time_range_s
         parts.append(
             f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
-            f"computer for 1 million voxels at h and more; fewer voxels took less"
+            f"computer for shapes with few triangles and 1 million inside voxels or more at h"
         )
-        parts.append(
-            "the measured shapes have few triangles; a model with many triangles takes longer"
-        )
+        parts.append("a model with many triangles can take longer, even with fewer voxels")
     parts.append(
-        f"memory estimate about {cost.memory_estimate_bytes / BYTES_PER_GIB:.1f} GiB "
-        f"(the highest measured use per voxel at h, for 1 million voxels and more)"
+        f"memory estimate about {cost.memory_estimate_bytes / BYTES_PER_GIB:.1f} GiB, from the "
+        f"cells of the box and the inside voxels at h"
     )
     if cost.only_block_measured:
         parts.append(
@@ -572,6 +619,28 @@ def _route_comparison_lines(route: RouteComparison) -> list[str]:
         line,
         f"route limit: zone {route.coarse.zone}: change of the max deficit up to "
         f"{_mm(route.limit_m)} mm, true deficit {coarse} by the grid at h, {fine} at h/2",
+    ]
+
+
+def _without_reworded_import(
+    stored: Iterable[AnalysisWarning], current: Iterable[ImportWarning]
+) -> list[AnalysisWarning]:
+    """``stored`` without the import warnings that ``current`` gives again in other words.
+
+    ``current`` are the warnings of reading the model now. The code tells which finding a stored
+    import warning is about, because its text is that of the version that stored it. One with a
+    text of ``current`` stays, so that :func:`_distinct_messages` keeps it in its place, and so
+    does one whose code does not come again. Two findings with one code are not told apart.
+    """
+    found = tuple(current)
+    codes = {warning.code.value for warning in found}
+    texts = {warning.message for warning in found}
+    return [
+        warning
+        for warning in stored
+        if warning.quantity != _IMPORT_QUANTITY
+        or warning.code not in codes
+        or warning.message in texts
     ]
 
 

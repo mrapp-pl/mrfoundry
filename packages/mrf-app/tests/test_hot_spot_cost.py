@@ -169,7 +169,7 @@ def test_step_time_range_is_that_of_the_rows_from_a_limit_on() -> None:
 def test_convergence_time_range_is_that_of_the_rows_from_1e6_at_h() -> None:
     times = [seconds for _shape, voxels, _cells, seconds, _peak in CONVERGENCE_ROWS if voxels > 1e6]
     assert (min(times), max(times)) == CONVERGENCE_TIME_RANGE_S
-    # The texts say "fewer voxels took less"; only the plate with 1 290 432 triangles did not.
+    # The texts say that many triangles take longer, even with fewer voxels: this is that shape.
     longer = {
         shape
         for shape, voxels, _cells, seconds, _peak in CONVERGENCE_ROWS
@@ -206,6 +206,22 @@ def test_the_limits_of_the_check_are_those_of_the_step_at_h_over_2() -> None:
     assert (WARNING_VOXELS, WARNING_CELLS) == (5_000_000, 20_000_000)
     assert CONVERGENCE_WARNING_VOXELS * REFINEMENT_VOXEL_FACTOR == WARNING_VOXELS
     assert CONVERGENCE_WARNING_CELLS * REFINEMENT_VOXEL_FACTOR == WARNING_CELLS
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "metal", "box"),
+    [
+        (WARNING_VOXELS, WARNING_CELLS - 1, True, False),
+        (WARNING_VOXELS - 1, WARNING_CELLS, False, True),
+        (WARNING_VOXELS, WARNING_CELLS, True, True),
+        (WARNING_VOXELS - 1, WARNING_CELLS - 1, False, False),
+    ],
+)
+def test_the_cost_says_which_size_reached_its_limit(
+    voxels: int, cells: int, metal: bool, box: bool
+) -> None:
+    cost = hot_spot_step_cost(voxels, cells=cells)
+    assert (cost.many_inside_voxels, cost.many_cells) == (metal, box)
 
 
 @pytest.mark.parametrize(

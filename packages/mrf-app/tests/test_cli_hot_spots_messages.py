@@ -55,7 +55,8 @@ def test_a_chosen_analysis_without_a_distance_field_is_an_error(
         ),
         (
             4_000_000,
-            "32 000 000 inside voxels (4 000 000 at h times 8)",
+            "32 000 000 inside voxels and 32 000 000 cells in the box around the solid "
+            "(4 000 000 and 4 000 000 at h, times 8)",
             "3.0 GiB",
             "the size is outside the measured sizes, so these figures are an extrapolation",
         ),
@@ -69,11 +70,39 @@ def test_the_cost_note_says_when_the_size_was_not_measured_on_every_shape(
     _print_convergence_cost(convergence_check_cost(inside_voxels, cells_at_h=inside_voxels), err)
     assert err.getvalue() == (
         f"note: the convergence check at h/2 runs on about {size}; the whole check took about "
-        "5.0 to 41.4 s on the measurement computer for 1 million voxels at h and more; fewer "
-        "voxels took less; the measured shapes have few triangles; a model with many triangles "
-        f"takes longer; memory estimate about {memory} (the highest measured use per voxel at h, "
-        f"for 1 million voxels and more); {note}; the figures come from one computer only and "
-        "are a rough guide\n"
+        "5.0 to 41.4 s on the measurement computer for shapes with few triangles and 1 million "
+        "inside voxels or more at h; a model with many triangles can take longer, even with "
+        f"fewer voxels; memory estimate about {memory}, from the cells of the box and the "
+        f"inside voxels at h; {note}; the figures come from one computer only and are a "
+        "rough guide\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("inside_voxels", "cells", "size"),
+    [
+        (625_000, 2_499_999, "5 000 000 inside voxels (625 000 at h times 8)"),
+        (
+            126_440,
+            3_486_000,
+            "27 888 000 cells in the box around the solid (3 486 000 at h times 8)",
+        ),
+        (
+            625_000,
+            2_500_000,
+            "5 000 000 inside voxels and 20 000 000 cells in the box around the solid (625 000 "
+            "and 2 500 000 at h, times 8)",
+        ),
+    ],
+    ids=["metal", "box", "both"],
+)
+def test_the_cost_note_names_the_size_that_caused_it(
+    inside_voxels: int, cells: int, size: str
+) -> None:
+    err = io.StringIO()
+    _print_convergence_cost(convergence_check_cost(inside_voxels, cells_at_h=cells), err)
+    assert err.getvalue().startswith(
+        f"note: the convergence check at h/2 runs on about {size}; the whole check took about "
     )
 
 
