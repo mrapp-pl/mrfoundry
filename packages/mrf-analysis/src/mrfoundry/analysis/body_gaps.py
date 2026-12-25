@@ -9,11 +9,11 @@ because the grid kept its body apart from that of the riser (issue #2681). This 
 * **A gap on a route.** The way from one hot spot of a route to the next leads across a gap when it
   cannot do without one: :func:`route_gaps` keeps the voxels in which the field is at least the
   radius of the neck between the two, cuts every link between voxels of different bodies, and looks
-  whether the two hot spots still hang together. If they do, there is a way through metal that is
-  as wide, and a body that only stands beside it changes nothing. If not, the gaps are those on the
-  way through the two zones with the fewest of them. Each is given where that way is widest across it, at the two voxels
-  with the largest smaller distance. When these lie in two zones, the gap is at the neck.
-  The body of a voxel is that of the surface point nearest to its center.
+  whether the two hot spots still hang together. If they do, there is a way through metal that is as
+  wide, and a body that only stands beside it changes nothing. If not, the gaps are those on the way
+  through the two zones with the fewest of them. Each is given where that way is widest across it,
+  at the two voxels with the largest smaller distance. When these lie in two zones, the gap is at
+  the neck. The body of a voxel is that of the surface point nearest to its center.
 * **A body kept apart.** :func:`kept_apart_neighbors` takes the pairs of :func:`near_bodies`, joins
   the bodies that the grid joins, and gives every unfed zone the nearest group of bodies that the
   grid kept apart from its own. One with a riser zone comes first. A body so thin that it has no

@@ -1,0 +1,145 @@
+import os
+os.environ.setdefault("OMP_NUM_THREADS","1")
+import sys, importlib.util, dataclasses, itertools, math
+import numpy as np, trimesh
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis import feeding as F
+from mrfoundry.analysis.hot_spots import find_hot_spots
+from mrfoundry.geometry import t0
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.separate_bodies import separate_bodies
+from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh.near_bodies import near_bodies
+from mrfoundry.mesh.surface_distance import nearest_triangle
+from mrfoundry.mesh.voxelization import sample_shift_m
+spec=importlib.util.spec_from_file_location("base_feeding","PATH/TO/feeding.py of feat/nearly-touching-bodies")
+B=importlib.util.module_from_spec(spec); sys.modules["base_feeding"]=B; spec.loader.exec_module(B)
+H=0.004
+def box(a,b): return trimesh.Trimesh(*(lambda m:(m.vertices,m.faces))(t0.boxes_union_mesh([(tuple(a),tuple(b))])),process=False)
+def boxes(*bs): 
+    m=t0.boxes_union_mesh(bs); return trimesh.Trimesh(m.vertices,m.faces,process=False)
+def model(parts,R=None):
+    vs=[];fs=[];o=0
+    for p in parts:
+        v=np.asarray(p.vertices,float)
+        if R is not None: v=v@R.T
+        vs.append(v);fs.append(np.asarray(p.faces)+o);o+=len(v)
+    return SurfaceMesh.from_arrays(np.concatenate(vs),np.concatenate(fs),merge_vertices=False)
+def analyze(parts,R=None,h=H):
+    return find_hot_spots(distance_field_m(generate_voxel_grid(model(parts,R),h)))
+def rot(rng):
+    q=rng.normal(size=4);q/=np.linalg.norm(q);return trimesh.transformations.quaternion_matrix(q)[:3,:3]
+class Oracle:
+    def __init__(s,an):
+        f=s.f=an.field; s.an=an; m=f.grid.mask; s.id=-np.ones(m.shape,int); s.id[m]=np.arange(m.sum())
+        s.cells=np.argwhere(m); mesh=f.surface_mesh; s.lab=separate_bodies(mesh)
+        sp=np.asarray(f.grid.spacing_m)
+        c=np.asarray(f.grid.origin_m)+(s.cells+.5)*sp+sample_shift_m(mesh.triangles_m,sp)
+        s.body=s.lab[nearest_triangle(mesh,c)]; s.val=f.values_m[m]; s.zone=an.zones[m]
+        P=np.pad(s.id,1,constant_values=-1); e=[]
+        for d in F._HALF_OFFSETS:
+            n=P[tuple((s.cells+1+np.array(d)).T)]; k=n>=0; e.append(np.column_stack([np.flatnonzero(k),n[k]]))
+        s.e=np.concatenate(e); s.w=np.minimum(s.val[s.e[:,0]],s.val[s.e[:,1]])
+        s.same=s.body[s.e[:,0]]==s.body[s.e[:,1]]
+        s.cache={}
+    def lab_at(s,r,cut):
+        k=(r,cut)
+        if k not in s.cache:
+            u=(s.w>=r-1e-12)&(s.same if cut else True); a=s.e[u]
+            s.cache[k]=connected_components(coo_matrix((np.ones(len(a)),(a[:,0],a[:,1])),shape=(len(s.cells),)*2),directed=False)[1]
+        return s.cache[k]
+    def conn(s,a,b,r,cut=True): l=s.lab_at(r,cut); return l[s.id[a]]==l[s.id[b]]
+
+def pieces(O):
+    d=np.abs(O.cells[O.e[:,0]]-O.cells[O.e[:,1]]).sum(1)==1
+    a=O.e[O.same|d]; return connected_components(coo_matrix((np.ones(len(a)),(a[:,0],a[:,1])),shape=(len(O.cells),)*2),directed=False)[1]
+
+# ---- fuzz.py: python fuzz.py FIRST_SEED MODELS SECONDS ----
+from common import *
+import collections,time
+def rnd(rng):
+    n=rng.integers(2,5); parts=[];desc=[]
+    # casting
+    kind=rng.integers(0,4); a,b,c=rng.uniform(.03,.07,3)
+    if kind==0: P=[((0,0,0),(a,b,c))]
+    elif kind==1:
+        L=rng.uniform(.02,.05); t=rng.uniform(.012,.022); d=rng.uniform(.03,.06)
+        P=[((0,0,0),(a,a,a)),((a,a/2-t/2,a/2-t/2),(a+L,a/2+t/2,a/2+t/2)),((a+L,a/2-d/2,a/2-d/2),(a+L+d,a/2+d/2,a/2+d/2))]
+    elif kind==2: P=[((0,0,0),(.14,.07,rng.uniform(.012,.03)))]
+    else: P=[((0,0,0),(a,.05,.05)),((a,0,0),(a+.05,.05,.02)),((a+.05,0,0),(a+.1,.05,.045))]
+    parts=[boxes(*P)]; allb=[(np.array(x),np.array(y)) for x,y in P]
+    for _ in range(n-1):
+        for _t in range(30):
+            lo,hi=allb[rng.integers(len(allb))]; ax=rng.integers(3); sgn=rng.integers(2); g=rng.choice([0,.0002,.001,.002,.004,.006,.01]); s=rng.uniform(.015,.06,3)
+            ctr=rng.uniform(lo,hi); l=ctr-s/2
+            l[ax]= hi[ax]+g if sgn else lo[ax]-g-s[ax]
+            u=l+s
+            if all(np.any(l>=y-1e-12) or np.any(u<=x+1e-12) for x,y in allb): break
+        else: continue
+        allb.append((l,u))
+        if rng.random()<.25 and ax==2:
+            m=trimesh.creation.cylinder(radius=min(s[0],s[1])/2,height=s[2],sections=32); m.apply_translation((l+u)/2)
+            parts.append(m)
+        else: parts.append(box(l,u))
+        desc.append((np.round(l,5).tolist(),np.round(u,5).tolist(),float(g)))
+    return parts,(P,desc)
+def same(new,old):
+    bad=[]
+    for r,o in zip(new.routes,old.routes,strict=True):
+        for f in dataclasses.fields(o):
+            if f.name in("warnings","necks"): continue
+            if getattr(r,f.name)!=getattr(o,f.name): bad.append(f.name)
+        if [dataclasses.astuple(n) for n in r.necks]!=[dataclasses.astuple(n) for n in o.necks]: bad.append("necks")
+        if not r.gaps and not r.kept_apart and [(w.quantity,w.value,w.message) for w in r.warnings]!=[(w.quantity,w.value,w.message) for w in o.warnings]: bad.append("warn")
+    return bad
+if __name__=="__main__":
+    seed0,N,T=int(sys.argv[1]),int(sys.argv[2]),float(sys.argv[3]); C=collections.Counter(); ex=collections.defaultdict(list); t=time.time()
+    for seed in range(seed0,seed0+N):
+        if time.time()-t>T: break
+        rng=np.random.default_rng(seed); parts,d=rnd(rng); R=rot(rng) if rng.random()<.4 else None
+        try: an=analyze(parts,R)
+        except Exception as e: C["err "+repr(e)[:80]]+=1; continue
+        C["models"]+=1; nz=len(an.hot_spots)
+        if nz<2: continue
+        ri=tuple(sorted(rng.choice(np.arange(1,nz+1),size=min(nz-1,rng.integers(1,3)),replace=False).tolist()))
+        new=F.feeding_routes(an,ri); old=B.feeding_routes(an,ri)
+        for b in same(new,old): C["DIFF "+b]+=1; ex["DIFF"+b].append(seed)
+        O=Oracle(an); spots=[h.index for h in an.hot_spots]
+        pairs=near_bodies(an.field.surface_mesh,an.field.grid,O.lab)
+        def hit(k,*x): C[k]+=1; ex[k].append((seed,ri,*x))
+        for r in new.routes:
+            if not r.fed: C["unfed"]+=1; C["kept"]+=r.kept_apart is not None; continue
+            C["routes"]+=1
+            legs=[]
+            for nk in r.necks:
+                a,b=nk.far_zone,nk.near_zone
+                legs.append((a,b,O.conn(spots[a-1],spots[b-1],nk.neck_radius_m,cut=True)))
+                assert O.conn(spots[a-1],spots[b-1],nk.neck_radius_m,cut=False)
+            must=not all(x[2] for x in legs)
+            unconn=not O.conn(spots[r.zone-1],spots[r.riser_zone-1],0,cut=True)
+            C["must"]+=must; C["unconn"]+=unconn; C["gaps"]+=bool(r.gaps)
+            if must and not r.gaps: hit("MISSED"+("_unconn" if unconn else ""),r.zone)
+            if r.gaps and not must: hit("FALSE_same_width_way_in_metal",r.zone,[g.zones for g in r.gaps])
+            pl=[g.place_m for g in r.gaps]
+            if len(set(pl))!=len(pl): hit("DUP",r.zone)
+            mustlegs={(a,b) for a,b,k in legs if not k}
+            for g in r.gaps:
+                near=[l for l in mustlegs if set(g.zones)&set(l)]
+                if not near: C["gap_on_leg_that_need_not_cross"]+=1
+                cs=F_c=None
+                at=(np.array(g.place_m)-np.array(an.field.grid.origin_m))/np.array(an.field.grid.spacing_m)
+                zz={int(an.zones[tuple(np.floor(at+e).astype(int))]) for e in (-.25,.25)}-{0} or set(g.zones)
+                if not zz&set(g.zones): hit("PLACE_not_in_named_zones",r.zone,g.zones,sorted(zz))
+                elif zz!=set(g.zones): hit("place_zones_differ",r.zone,g.zones,sorted(zz))
+                if len(g.zones)==2:
+                    nk=next(k for k in r.necks if {k.far_zone,k.near_zone}==set(g.zones))
+                    dist=np.linalg.norm(np.subtract(nk.position_m,g.place_m))
+                    if dist>3*H: hit("neck_far_from_place",r.zone,g.zones,round(dist*1e3,1))
+                    # neck voxels: find any pair at neck radius in same body
+                    e=O.e; z0,z1=O.zone[e[:,0]],O.zone[e[:,1]]
+                    k=(np.minimum(z0,z1)==min(g.zones))&(np.maximum(z0,z1)==max(g.zones))&(O.w==nk.neck_radius_m)
+                    if O.same[k].all(): hit("NECK_named_in_gap_but_within_one_body",r.zone,g.zones)
+    for k,v in sorted(C.items()): print(k,v)
+    for k,v in ex.items(): print(k,v[:12])
