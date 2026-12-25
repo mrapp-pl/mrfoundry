@@ -1993,8 +1993,8 @@
         <translation>w granicach limitu</translation>
     </message>
     <message>
-        <source>Ingates (the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
-        <translation>Wlewy doprowadzające (poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
+        <source>Ingates (the distance is how far the entered point was moved to the casting surface, the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
+        <translation>Wlewy doprowadzające (odstęp mówi, o ile podany punkt przesunięto do powierzchni odlewu, poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
     </message>
     <message>
         <source>Quantity</source>
@@ -2011,6 +2011,12 @@
     <message>
         <source>Ingate</source>
         <translation>Wlew</translation>
+    </message>
+    <message>
+        <source>Distance
+(mm)</source>
+        <translation>Odstęp
+(mm)</translation>
     </message>
     <message>
         <source>Level

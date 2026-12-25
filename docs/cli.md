@@ -1196,9 +1196,9 @@ pour time method: from the square root of the mass
 choke by the gating ratio: sprue bottom
 required filter area from: the filter capacity
 input liquid density: 7000 kg/m3
-input loss coefficient mu: 0.5, effective-head method fill_profile
+input loss coefficient mu: 0.5, determined with the effective head from the real shape
 input gravity g: 10 m/s2
-input mold class: sand
+input mold class: sand mold
 input gating ratio: 1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized
 input ingate velocity limit: 0.5 m/s, verified
 input flow split: not given, in proportion to the ingate areas
@@ -1251,6 +1251,9 @@ warning: the volume profile covers the casting alone: the risers fill together w
   `g` in the wrong unit changes the choke, and no warning judges whether a value is plausible. The
   levels, the gating system mass and an entered pour time are among the values below them, and
   `mold top:` is the direction of the project that the levels are measured along.
+- The mold class, the system type and the effective-head method of `mu` are printed in the words of
+  the input panel, for example `from the real shape` for `fill_profile`. The input file and the JSON
+  output have the identifiers.
 - Lengths are printed in millimeters, areas in cm2, flows in cm3/s, and the yield and the filled
   volume fraction in percent; the values of the result have four significant digits, or more where four
   are not enough: the levels of the casting bottom, the casting top, the gate and the metal are at
