@@ -55,9 +55,10 @@ A zone has no reference volume of its own, so the step checks the whole casting:
   count, as the grid counts it
   (:func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`), as for the reference of the
   whole-casting modulus. A distance field does not keep the count of the grid, so for a voxel
-  count a mesh of several shells is filled again on the grid of the field. Where the overlap is
-  not known (the triangles are not consistently oriented) or the grid counts more of it than the
-  bodies have volume, there is no reference, and a warning with the quantity
+  count a mesh of several shells is filled again on the grid of the field. Where the
+  triangles are not consistently oriented, so that neither the volume nor the overlap is known, or
+  the grid counts more overlap than the bodies have volume, there is no reference, and a warning
+  with the quantity
   :data:`~mrfoundry.analysis.modulus.MODULUS_REFERENCE_VOLUME_QUANTITY` says so.
 
 Thin walls in a zone
@@ -164,7 +165,7 @@ from mrfoundry.workflow.distance_analysis import (
     StageReporter,
     _rule_warning,
     union_reference_volume,
-    unknown_overlap_warning,
+    unknown_volume_warning,
 )
 
 __all__ = [
@@ -489,10 +490,13 @@ def _reference_volume(
                 ),
             ),
         )
+    if not mesh.to_trimesh().is_winding_consistent:
+        return None, (unknown_volume_warning("the zone moduli"),)
     structure = find_shells(mesh) if count_shells(mesh) > 1 else None
     if structure is not None:
+        # Triangles collapsed to an edge can pass the test above.
         if structure.face_weights is None:
-            return None, (unknown_overlap_warning("the zone moduli"),)
+            return None, (unknown_volume_warning("the zone moduli"),)
         # The volume of the bodies whichever way each faces, as the voxel fill takes them: the
         # signed volume of the mesh subtracts an inverted body.
         volume = structure.material_volume_m3
