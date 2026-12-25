@@ -1434,6 +1434,31 @@ def test_zones_that_share_a_floor_evenly_do_not_warn() -> None:
     assert not _undecided(analysis)
 
 
+def test_a_bar_between_equal_blocks_is_split_evenly_only_along_the_grid() -> None:
+    # Records what the program does today, not what it should do: the two blocks are equal, so
+    # their zones should be too, however the casting lies in the grid. Issue #2209 is to change
+    # that, and then the second half of this test has to change with it.
+    blocks_and_bar = _boxes(
+        ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+        ((0.04, 0.01, 0.01), (0.24, 0.03, 0.03)),
+        ((0.24, 0.0, 0.0), (0.28, 0.04, 0.04)),
+    )
+    half_m3 = 0.04**3 + 0.1 * 0.02**2
+    along = find_hot_spots(distance_field_m(generate_voxel_grid(blocks_and_bar, H)))
+    assert [spot.zone_volume_m3 for spot in along.hot_spots] == pytest.approx([half_m3] * 2)
+    assert not _undecided(along)
+
+    rotation = Rotation.from_euler("xyz", (1, 2, 0), degrees=True)
+    turned = SurfaceMesh.from_arrays(
+        rotation.apply(blocks_and_bar.vertices_m), blocks_and_bar.faces, merge_vertices=False
+    )
+    tilted = find_hot_spots(distance_field_m(generate_voxel_grid(turned, H)))
+    larger, smaller = sorted((spot.zone_volume_m3 for spot in tilted.hot_spots), reverse=True)
+    assert larger + smaller == pytest.approx(2 * half_m3, rel=0.06)
+    assert larger > 1.2 * smaller  # 124 and 94 cm3 in place of 104 each
+    assert _undecided(tilted)  # the user is warned
+
+
 def _undecided_basins(
     passes: list[tuple[int, int, float]], hot: dict[int, int], basin_zone: list[int]
 ) -> dict[int, set[int]]:
