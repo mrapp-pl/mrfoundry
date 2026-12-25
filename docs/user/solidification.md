@@ -128,47 +128,47 @@ with sand on that side the cut face gives off heat, and the times are much too s
 
 ## All keys
 
-A file with every key. Lines that start with `# ` are optional: remove these two characters from the ones
-that you need, and replace every `...`.
+A file with every key. Lines that start with `#` are optional: remove the `#` from the ones that you
+need, and replace every `...`.
 
 ```toml
 end_time_s = ...                  # the run ends at this simulated time at the latest
 sand_material = "..."             # id of the sand in the profile
 sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, z_max]]
-# pour_temperature_k = { value = ..., source_keys = ["..."] }  # without it: that of the profile
-# mold_temperature_k = { value = ..., source_keys = ["..."] }  # without it: that of the profile
-# alloy_id = "..."                # without it: the alloy of the project
-# mold_type = "..."               # for values of the profile that depend on it
-# spacing_m = ...                 # voxel edge; without it: chosen from the thinnest wall
-# thinnest_wall_m = ...           # a known wall, instead of the estimate of the program
-# stop_when_solid = ...           # false goes on to end_time_s when all metal is solid
-# output_times_s = [..., ...]     # times at which the fields are stored as well
-# safety_factor = ...             # share of the largest possible time step
-# time_step_s = ...               # the time step itself; give this or safety_factor, not both
-# open_casting_top = ...          # true when the top of the casting itself is open to the air
-# up = [..., ..., ...]            # direction that is up; without it: the mold top of the project
-# mold_above_open_top_m = ...     # height of the mold above an open top; 0 when they are level
+#pour_temperature_k = { value = ..., source_keys = ["..."] }  # without it: that of the profile
+#mold_temperature_k = { value = ..., source_keys = ["..."] }  # without it: that of the profile
+#alloy_id = "..."                # without it: the alloy of the project
+#mold_type = "..."               # for values of the profile that depend on it
+#spacing_m = ...                 # voxel edge; without it: chosen from the thinnest wall
+#thinnest_wall_m = ...           # a known wall, instead of the estimate of the program
+#stop_when_solid = ...           # false goes on to end_time_s when all metal is solid
+#output_times_s = [..., ...]     # times at which the fields are stored as well
+#safety_factor = ...             # share of the largest possible time step
+#time_step_s = ...               # the time step itself; give this or safety_factor, not both
+#open_casting_top = ...          # true when the top of the casting itself is open to the air
+#up = [..., ..., ...]            # direction that is up; without it: the mold top of the project
+#mold_above_open_top_m = ...     # height of the mold above an open top; 0 when they are level
 
-# [[bodies]]                      # one block for each body besides the casting
-# name = "..."
-# role = "..."                    # riser, gating, chill, sleeve or core
-# file = "..."                    # STL or STEP, relative to the folder of this file
-# unit = "..."                    # mm, cm, m or in; needed for an STL file
-# material = "..."                # for a chill, a sleeve and a core
-# open_top = ...                  # true or false; for a riser and the gating system
+#[[bodies]]                      # one block for each body besides the casting
+#name = "..."
+#role = "..."                    # riser, gating, chill, sleeve or core
+#file = "..."                    # STL or STEP, relative to the folder of this file
+#unit = "..."                    # mm, cm, m or in; needed for an STL file
+#material = "..."                # for a chill, a sleeve and a core
+#open_top = ...                  # true or false; for a riser and the gating system
 
-# [outer.open_metal]              # the surface of every open top
-# kind = "convection"             # or "adiabatic", which has no other key
-# heat_transfer_coefficient_w_per_m2_k = ...
-# environment_temperature_k = ...
-# source = "..."                  # BibTeX key
+#[outer.open_metal]              # the surface of every open top
+#kind = "convection"             # or "adiabatic", which has no other key
+#heat_transfer_coefficient_w_per_m2_k = ...
+#environment_temperature_k = ...
+#source = "..."                  # BibTeX key
 
-# [outer.sides.x_min]             # a side of the mold: x_min, x_max, y_min, ..., z_max, outside
-# kind = "adiabatic"              # or "symmetry_plane", or "convection" with the keys above
+#[outer.sides.x_min]             # a side of the mold: x_min, x_max, y_min, ..., z_max, outside
+#kind = "adiabatic"              # or "symmetry_plane", or "convection" with the keys above
 
-# [[thermocouples]]               # points whose temperature is recorded in every step
-# name = "..."
-# position_m = [..., ..., ...]
+#[[thermocouples]]               # points whose temperature is recorded in every step
+#name = "..."
+#position_m = [..., ..., ...]
 ```
 
 ## When something goes wrong

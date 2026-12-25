@@ -954,7 +954,7 @@ def test_the_template_with_all_keys_has_every_key_of_the_file(tmp_path: Path) ->
     page = (DOCS / "user" / "solidification.md").read_text("utf-8")
     template = page.split("## All keys\n")[1].split("```toml\n")[1].split("```")[0]
     assert not re.search(r"= *[0-9]", template)  # no made-up number to copy
-    text = re.sub(r"^# ", "", template, flags=re.MULTILINE)
+    text = re.sub(r"^#", "", template, flags=re.MULTILINE)
     booleans = ("stop_when_solid", "open_casting_top", "open_top")
     text = re.sub(rf"^({'|'.join(booleans)}) = \.\.\.", r"\1 = true", text, flags=re.MULTILINE)
     text = text.replace('role = "..."', 'role = "riser"').replace('unit = "..."', 'unit = "mm"')
@@ -968,4 +968,4 @@ def test_the_template_with_all_keys_has_every_key_of_the_file(tmp_path: Path) ->
     assert given.outer is not None
     for key in _ROOT_KEYS:
         heading = rf"\[+{key}[\].]"
-        assert re.search(rf"^# {key} = |^{key} = |^# {heading}", template, re.MULTILINE), key
+        assert re.search(rf"^#?{key} = |^#{heading}", template, re.MULTILINE), key
