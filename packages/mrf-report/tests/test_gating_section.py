@@ -171,11 +171,11 @@ def test_every_input_is_shown_with_its_source_and_range() -> None:
     assert _row(out, "Liquid density") == ["7000.0 kg/m3", "FakeLiquid2000", "none stated"]
     assert _row(out, "Loss coefficient mu") == ["0.5", "FakeMu2000, FakeMu2001", "[0.4, 0.6]"]
     assert _row(out, "Effective-head method of mu")[:2] == [
-        "fill_profile",
+        "from the real shape",
         "FakeMu2000, FakeMu2001",
     ]
     assert _row(out, "Gravity g") == ["10.0 m/s2", "FakeGravity2000", "none stated"]
-    assert _row(out, "Mold class") == ["sand", *given]
+    assert _row(out, "Mold class") == ["sand mold", *given]
     ratio = "Gating ratio (sprue bottom : runner : ingates)"
     assert _row(out, ratio) == ["1.0 : 2.0 : 2.0", "FakeRatio2000", "none stated"]
     assert _row(out, "System type")[:2] == ["unpressurized", "FakeRatio2000"]
@@ -186,6 +186,25 @@ def test_every_input_is_shown_with_its_source_and_range() -> None:
     assert _row(out, "Filter face area over choke area")[:2] == ["4.0", "FakeFilter2001"]
     assert "TODO(source)" not in out
     assert "not used" not in out
+
+
+@pytest.mark.parametrize(
+    ("head_method", "head_words"),
+    [("two_heights", "from two heights"), ("other", "by another method")],
+)
+def test_the_chosen_inputs_are_shown_in_words(head_method: Any, head_words: str) -> None:
+    mu = LossCoefficientInput(
+        value=0.5, source_keys=("FakeMu2000",), effective_head_method=head_method
+    )
+    ratio = GatingRatioInput(
+        ratio=(1.0, 1.0, 1.0),
+        system_type="naturally_pressurized",
+        source_keys=("FakeRatio2000",),
+    )
+    out = _render(_inputs(loss_coefficient=mu, mold_class="permanent", gating_ratio=ratio))
+    assert _row(out, "Effective-head method of mu")[0] == head_words
+    assert _row(out, "Mold class")[0] == "permanent mold"
+    assert _row(out, "System type")[0] == "naturally pressurized"
 
 
 def test_every_parameter_without_a_source_is_shown_as_such() -> None:

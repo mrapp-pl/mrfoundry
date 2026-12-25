@@ -1181,9 +1181,9 @@ pour time method: from the square root of the mass
 choke by the gating ratio: sprue bottom
 required filter area from: the filter capacity
 input liquid density: 7000 kg/m3
-input loss coefficient mu: 0.5, effective-head method fill_profile
+input loss coefficient mu: 0.5, effective head from the real shape
 input gravity g: 10 m/s2
-input mold class: sand
+input mold class: sand mold
 input gating ratio: 1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized
 input ingate velocity limit: 0.5 m/s, verified
 input flow split: not given, in proportion to the ingate areas
