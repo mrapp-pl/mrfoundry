@@ -127,6 +127,15 @@ that the window reaches out of. A point whose exact depth rises faster than the 
 tolerance allows at any depth is not a ridge, so it is not a hidden one either, and no
 warning names it.
 
+Waists. Beside a round hole a wall gets thicker on both sides of its narrowest line, and a short
+web ends in thicker sections. The ridge test rejects such a wall when the depth rises by more than
+``e h`` within ``D + m h``. The part ``D`` of that window does not shrink with ``h`` but the
+tolerance does, so a finer grid rejects the wall more often (issue #2702: a 7 mm wall beside a
+hole counted at 0.7 mm and not at 0.45 mm). The exact depth tells such a wall from the material
+at a corner: at the narrowest place it does not grow in any direction, so ``s`` is near 0. With
+the surface mesh at hand a hidden ridge of at least :data:`WALL_ESTIMATE_BOUNDED_MIN_VOXELS` voxels
+therefore counts as the thinnest wall where ``s`` is at most :data:`SECTION_GROWTH_RATE`.
+
 What this does not cover. Where ``s`` is 1/3 or less, the ridge test on the grid alone
 decides, so a step or a false hidden ridge is kept and the automatic spacing can still run to
 the cell limit, with warnings. There are two such places:
@@ -278,8 +287,18 @@ of an acute edge and no ridge point ("Acute edges" in the module docstring): the
 uses up the tolerance of the ridge test within the margin of its window. It follows from
 those two parameters and is not a parameter of its own."""
 
+SECTION_GROWTH_RATE = 0.1
+"""Largest growth rate ``s`` at which a hidden ridge counts as a wall ("Waists" in the module
+docstring). A numerical criterion, not a physical constant, set between two measured groups
+(issue #2702): 0 to 0.037 at walls beside holes, short webs, ribs and bosses, and 0.25 to 0.33 at
+corners of tetrahedra and wedges with an oblique end. Between two faces it is an opening of
+11.5 degrees."""
+
 type EdgeTest = Callable[[tuple[int, int, int]], bool]
 """Tells whether the voxel at an index is the flank of an acute edge (module docstring)."""
+
+type SectionTest = Callable[[tuple[int, int, int]], bool]
+"""Tells whether the depth hardly grows from the voxel at an index on (module docstring)."""
 
 WALL_ESTIMATE_UNCERTAINTY_VOXELS = 2.0
 """Stated uncertainty of a thinnest-wall estimate, in voxels of the grid it is taken on
@@ -774,7 +793,10 @@ def _true_indices(flags: NDArray[np.bool_]) -> Iterator[int]:
 
 
 def _ridges(
-    field: NDArray[np.float64], grid: VoxelGrid, is_edge: EdgeTest | None = None
+    field: NDArray[np.float64],
+    grid: VoxelGrid,
+    is_edge: EdgeTest | None = None,
+    is_section: SectionTest | None = None,
 ) -> _Ridges:
     """Smallest ridge value and thinnest-wall estimate (see the module docstring).
 
@@ -798,6 +820,9 @@ def _ridges(
             module docstring); such a voxel is neither a ridge point nor a hidden ridge. It
             is asked only for the voxels that would decide the result, in the order in which
             they would, and never for the global maximum, which always counts.
+        is_section: Tells whether the depth hardly grows from a voxel on ("Waists" in the
+            module docstring). It is asked only for a hidden ridge that is thick enough to
+            count as the thinnest wall.
 
     Returns:
         The smallest ridge value, the thinnest-wall estimate, and the value and thickness
@@ -889,6 +914,11 @@ def _ridges(
         hidden_m = float(values[hidden])
         point = flat[hidden : hidden + 1]
         hidden_thickness = hidden_m + float(_across_ridge_values(field, point, grid.spacing_m)[0])
+        enough = WALL_ESTIMATE_BOUNDED_MIN_VOXELS * h * rounded_down
+        if is_section is not None and enough <= hidden_thickness < thickness:
+            index = np.unravel_index(int(flat[hidden]), shape)
+            if is_section((int(index[0]), int(index[1]), int(index[2]))):
+                return _Ridges(hidden_m, hidden_thickness, None, None)
     return _Ridges(ridge, thickness, hidden_m, hidden_thickness)
 
 
@@ -923,6 +953,7 @@ def estimate_thinnest_wall(
     distance_m: NDArray[np.float64] | None = None,
     parallel: int = 1,
     is_edge: EdgeTest | None = None,
+    is_section: SectionTest | None = None,
 ) -> WallEstimate | None:
     """Estimate the thinnest wall of the solid in a voxel grid.
 
@@ -939,6 +970,9 @@ def estimate_thinnest_wall(
             not a ridge point ("Acute edges" in the module docstring). The grid generator
             passes it, since the test needs the surface mesh; ``None`` leaves every
             candidate to the ridge test on the grid.
+        is_section: Tells whether the depth hardly grows from the voxel at an index on, so
+            that a hidden ridge there counts as a wall ("Waists" in the module docstring).
+            It needs the surface mesh as well; with ``None`` no hidden ridge counts.
 
     Returns:
         The estimate, or ``None`` when the grid has no voxel inside the solid.
@@ -965,7 +999,7 @@ def estimate_thinnest_wall(
     if not grid.mask.any():
         return None
     field = _distance_field(grid) if given is None else given
-    ridges = _ridges(field, grid, is_edge)
+    ridges = _ridges(field, grid, is_edge, is_section)
     return WallEstimate(
         max_distance_m=ridges.ridge_m,
         spacing_m=grid.max_spacing_m,
