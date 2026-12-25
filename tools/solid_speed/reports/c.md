@@ -68,7 +68,6 @@ what skipping saves is sand that was not needed. That is no accident: the solver
 1 % of the difference between pouring and mold temperature, 15 K here, so the heat fills a box of the right size. The
 front of the last bits is far ahead of it: for a half space with a constant surface temperature (erfc profile) about 2.5
 times as far as a warming of 1 K, at any time and any size of casting.
-
 Time in ns for each cell of the grid, 1 thread, CPU time, **rough** (other programs were running):
 
 | Step | 40 mm, 28.6 % computed | 100 mm, 6.2 % computed | all computed (step 300) |
@@ -89,7 +88,6 @@ and 100 s.
 
 | Case, rule, tolerance | computed | last solid | time per cell | T field, K | curves: metal, sand, K | gradient, Niyama p99 |
 |---|---:|---:|---:|---:|---:|---:|
-| plain, closed, 1e-3 K | 91.6 % | +2e-11 | 5e-11 / 2e-10 / 4e-10 | 3e-4 | 1e-7, 9e-9 | 4e-10, 8e-10 |
 | plain, closed, 1 K | 80.7 % | +3.5e-7 | 6e-7 / 1.5e-6 / 2.5e-6 | 0.47 | 1e-3, 8e-3 | 3e-6, 1e-5 |
 | plain, closed, 15 K | 70.3 % | +2.1e-5 | 3e-5 / 9e-5 / 1e-4 | 7.3 | 0.06, 0.5 | 2e-4, 2e-3 |
 | plain, account, 1 K | 80.1 % | -8e-9 | -2e-8 / 6e-8 / 1.3e-7 | 2.3 | 6e-5, 3e-3 | 2e-7, 3e-7 |
@@ -98,9 +96,9 @@ and 100 s.
 | all, 2 mm, closed, 1 K | 82.2 % | +1.6e-6 | 2e-6 / 4e-6 / 7e-6 | 0.66 | 3e-3, 0.015 | 5e-6, 2e-5 |
 
 The other cases at 4 mm, closed, 1 K, compute 94.3 % (thin sand), 80.0 % (chill), 78.0 % (half), 91.8 % (sleeve and open
-top), 89.7 % (all) and @@C@@ (copper chill); each solidification time is within 4e-6, the metal curves within 1e-3 K.
+top), 89.7 % (all) and 80.0 % (copper chill); each solidification time is within 4e-6, the metal curves within 1e-3 K.
 
-Isolated liquid regions: the same number everywhere. Open heat balance: at most 7e-16, as with the native step. No
+Isolated liquid regions: the same number everywhere. Open heat balance: at most 9e-16, as with the native step. No
 temperature fell below the initial range. The error of 1 K is far below the 0.1 % that the time step itself costs. Not
 checked: cells that melt again, the upper end of the range, and the plate in 1D. "Account" has 10 to 40 times smaller
 errors in the metal but larger ones in the far sand. "Closed" is simpler, keeps the proof of the maximum principle (a
