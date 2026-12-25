@@ -10,7 +10,7 @@ window opens it as these File menu actions do (:mod:`mrfoundry.app.main_window_d
 
 Casting models are read through ``mrfoundry.workflow`` with the reader registry of
 :mod:`mrfoundry.app.model_readers` (ADR 0008). Analyze runs the workflow's analysis in a
-background thread (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
+child process (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
 behind ``mrf analyze``, which stores the entry and the results file in the project, so the
 window and the command show the same numbers; without a project the same analysis without
 persistence. The project panel lists the stored analyses; selecting one shows its stored
@@ -87,6 +87,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QToolBar,
+    QToolButton,
     QWidget,
 )
 from pyvistaqt import QtInteractor
@@ -406,6 +407,8 @@ class MainWindow(QMainWindow):
         self._worker_kind: str | None = None
         self._job_status_kind: str | None = None
         self._job_stage: str | None = None
+        self._job_canceling = False  # the job accepted a cancel and is about to end
+        self._job_cancel_refused = False  # a cancel of the job came too late
         self._job_succeeded = False
         self._job_handler_failed = False  # the success handler reported a failure
         self._job_success_handler: Callable[[object], None] | None = None
@@ -489,6 +492,15 @@ class MainWindow(QMainWindow):
         self.progress_bar.setMaximumWidth(_PROGRESS_BAR_WIDTH_PX)
         self.progress_bar.hide()
         self.statusBar().addPermanentWidget(self.progress_bar)
+        # Cancels the running job; there only while a job runs that can be canceled. Like the
+        # entry in the Analysis menu, which has the same action.
+        self.cancel_job_action = QAction(self)
+        self.cancel_job_action.setVisible(False)
+        self.cancel_job_button = QToolButton(self)
+        self.cancel_job_button.setObjectName("cancelJobButton")
+        self.cancel_job_button.setDefaultAction(self.cancel_job_action)
+        self.cancel_job_button.hide()
+        self.statusBar().addPermanentWidget(self.cancel_job_button)
         # The foundry profile in use (File > Foundry profile): a permanent label, so the
         # messages of the status bar do not hide it.
         self._profile_check: ProfileSettingCheck | None = None
@@ -661,6 +673,11 @@ class MainWindow(QMainWindow):
                 "the result is not saved in the project"
             )
         )
+        self.cancel_job_action.setText(self.tr("Cancel the &running operation"))
+        self.cancel_job_action.setIconText(self.tr("Cancel"))  # the text of the button
+        cancel_tip = self.tr("Stop the running operation; the results shown stay as they are")
+        self.cancel_job_action.setStatusTip(cancel_tip)
+        self.cancel_job_action.setToolTip(cancel_tip)
         main_window_gating.retranslate_gating_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
@@ -746,6 +763,10 @@ class MainWindow(QMainWindow):
     def job_text(self, kind: str) -> str:
         """Return the status bar message while a background job of ``kind`` runs."""
         return main_window_texts.job_text(self, kind)
+
+    def job_canceled_text(self, kind: str) -> str:
+        """Return the status bar message after a background job of ``kind`` was canceled."""
+        return main_window_texts.job_canceled_text(self, kind)
 
     def _job_message(self) -> str | None:
         """Return the message of the running job without its elapsed time, if a job runs."""
@@ -1416,7 +1437,7 @@ class MainWindow(QMainWindow):
         main_window_analysis.analyze_with_chosen_resolution(self)
 
     def start_analysis(self, resolution: AnalysisResolution = AUTOMATIC) -> bool:
-        """Start the distance-field analysis of the shown model in a background thread.
+        """Start the distance-field analysis of the shown model in a child process.
 
         See :func:`mrfoundry.app.main_window_analysis.start_analysis`.
         """
@@ -1520,6 +1541,10 @@ class MainWindow(QMainWindow):
             first_stage=first_stage,
         )
 
+    def cancel_job(self) -> bool:
+        """Cancel the running job; ``False`` when it is too late or it cannot be canceled."""
+        return main_window_jobs.cancel_job(self)
+
     def _job_is_current(self) -> bool:
         """Whether a signal of the job worker should still be handled."""
         return main_window_jobs.job_is_current(self)
@@ -1552,6 +1577,9 @@ class MainWindow(QMainWindow):
 
     def _on_job_failed(self, error: BaseException) -> None:
         main_window_jobs.on_job_failed(self, error)
+
+    def _on_job_canceled(self) -> None:
+        main_window_jobs.on_job_canceled(self)
 
     def _after_job_handler(self) -> None:
         main_window_jobs.after_job_handler(self)
@@ -1736,11 +1764,11 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         """Close the window, but not while any job runs (Save included).
 
-        A job cannot be interrupted. Quit is disabled while one runs; closing the window
-        otherwise (its close button) is refused with a message in the status bar, so the
-        window does not freeze until the job ends. A running save is not waited for
-        either: it may still fail, and the window must stay open then so the unsaved
-        changes are not lost.
+        Closing cancels no job, also not one that can be canceled (:meth:`cancel_job`). Quit
+        is disabled while one runs; closing the window otherwise (its close button) is
+        refused with a message in the status bar, so the window does not freeze until the
+        job ends. A running save is not waited for either: it may still fail, and the window
+        must stay open then so the unsaved changes are not lost.
 
         Without a job, unsaved changes of the project are offered for saving first. When
         the user saves, the window closes once the save has succeeded; when it fails, the
