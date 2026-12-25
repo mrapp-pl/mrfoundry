@@ -10,9 +10,10 @@ arithmetic is the display conversion, with the exact SI value next to it: length
 volumes in mm, cm2 and cm3 as in the rest of the report, volume flows in cm3/s, and the share of
 the casting volume that fills and the yield in percent. Inputs without a conversion are shown
 exactly, results are rounded to six significant digits; a share or a yield below 100 % gets more
-digits where six would round it to 100 %. The levels of the casting, the gate and the metal and the
-ingate points are positions in model coordinates: they get more digits where six would be coarser
-than the four digits of the casting height that ``mrf gating`` prints.
+digits where six would round it to 100 %, and so does a velocity where six would write it as its
+limit. The levels of the casting, the gate and the metal and the ingate points are positions in
+model coordinates: they get more digits where six would be coarser than the four digits of the
+casting height that ``mrf gating`` prints.
 
 In the print variant (:func:`~mrfoundry.report.gating_page.render_gating_page` with
 ``for_print=True``) the exact SI value is in the text, and the tables of the ingates are split.
@@ -33,10 +34,11 @@ from mrfoundry.core.units import (
     format_significant,
     m3_to_cm3,
     m_to_mm,
+    si_unit_id_suffix,
 )
 from mrfoundry.core.validity import Result, RuleWarning
 from mrfoundry.project import AnalysisWarning
-from mrfoundry.report.digits import level_digits
+from mrfoundry.report.digits import level_digits, pair_digits
 from mrfoundry.report.html import (
     _FOR_PRINT,
     _area,
@@ -115,6 +117,17 @@ _LIMITS: Final = (
 
 _DIGITS: Final = 6
 """Significant digits of a rounded number, except where one would mislead."""
+
+_UNIT_BY_NAME_SUFFIX: Final = {
+    si_unit_id_suffix(unit): unit
+    for unit in ("m", "m2", "m3", "s", "kg", "m/s", "m/s2", "m3/s", "kg/m2", "kg/m3", "s/kg^0.5")
+}
+"""SI unit by the suffix of a quantity name (rule 1 in AGENTS.md), for a warning without a range."""
+
+_UNIT_WORDS: Final = frozenset(
+    {"per", "sqrt", *(word for suffix in _UNIT_BY_NAME_SUFFIX for word in suffix.split("_"))}
+)
+"""Words that belong to a unit when they stand before a suffix."""
 
 _InputRow = tuple[str, str, str, str]
 """Label (plain text), value, source and validity range (HTML)."""
@@ -352,8 +365,9 @@ def _areas_entered(inputs: GatingInputs) -> bool:
 def _stored_form(warning: RuleWarning) -> AnalysisWarning:
     """The warning as the project stores one, which the warning box of the report shows.
 
-    An open end of the range is ``None`` there. A value that is not finite is left out of the
-    small print; the message of such a warning states it.
+    An open end of the range is ``None`` there. The unit is that of the range; without a range it
+    comes from the name of the quantity (:func:`_unit_of_name`). A value that is not finite is
+    left out of the small print; the message of such a warning states it.
     """
     valid = warning.valid_range
     return AnalysisWarning(
@@ -363,8 +377,23 @@ def _stored_form(warning: RuleWarning) -> AnalysisWarning:
         value=_finite_or_none(warning.value),
         valid_min=None if valid is None else _finite_or_none(valid.min),
         valid_max=None if valid is None else _finite_or_none(valid.max),
-        unit=None if valid is None else valid.unit,
+        unit=_unit_of_name(warning.quantity) if valid is None else valid.unit,
     )
+
+
+def _unit_of_name(quantity: str) -> str | None:
+    """The SI unit that the suffix of a quantity name states; ``None`` without a known one.
+
+    The longest known suffix counts, so ``_kg_per_m3`` is not read as ``_m3``. A unit word before
+    it means that the name has a longer unit that is not known (``_kg_per_m_s``), so there is no
+    unit then instead of a wrong one.
+    """
+    words = quantity.split("_")
+    for start in range(1, len(words)):
+        unit = _UNIT_BY_NAME_SUFFIX.get("_".join(words[start:]))
+        if unit is not None:
+            return None if words[start - 1] in _UNIT_WORDS else unit
+    return None
 
 
 def _finite_or_none(value: float | None) -> float | None:
@@ -725,13 +754,14 @@ def _sizing_table(sizing: GatingSizing, *, areas_entered: bool) -> str:
 def _velocities_table(
     inputs: GatingInputs, calculation: GatingCalculation, sizing: GatingSizing
 ) -> str:
+    velocities = sizing.velocities
     cells = [
         _LEFT_OUT_CELLS
-        if ingate is None
+        if ingate is None or velocities is None
         else (
             _area(ingate.area_m2),
             _flow(ingate.flow_m3_per_s),
-            _rounded(ingate.velocity_m_per_s, "m/s"),
+            _velocity(ingate.velocity_m_per_s, velocities.velocity_limit_m_per_s),
             "<strong>yes</strong>" if ingate.exceeds_limit else "no",
         )
         for ingate in calculation.ingate_flows
@@ -758,13 +788,13 @@ def _velocities_table(
         ),
         print_split=3,
     )
-    if sizing.velocities is None:
+    if velocities is None:
         return (
             f"{table}<p>No ingate lies below the metal level, so there is no velocity to check "
             "against the velocity limit.</p>"
         )
     verified = "verified" if inputs.velocity_limit.verified else "not verified"
-    limit = _number(sizing.velocities.velocity_limit_m_per_s, "m/s")
+    limit = _number(velocities.velocity_limit_m_per_s, "m/s")
     return f"{table}<p>Velocity limit: {limit}, {verified} for the alloy family.</p>"
 
 
@@ -847,10 +877,16 @@ def _shown(value: float, show: Callable[[float], str]) -> str:
     return show(number)
 
 
-def _rounded(value: float, unit: str = "") -> str:
+def _rounded(value: float, unit: str = "", digits: int = _DIGITS) -> str:
     """A result, rounded for display, with its exact value."""
-    number = format_significant(display_zero(value))
+    number = format_significant(display_zero(value), digits)
     return _exact(value, unit, shown=f"{number} {unit}" if unit else number)
+
+
+def _velocity(velocity_m_per_s: float, limit_m_per_s: float) -> str:
+    """A velocity; it reads as its limit, which is shown exactly, only when it is equal to it."""
+    digits = pair_digits(display_zero(velocity_m_per_s), limit_m_per_s, min_digits=_DIGITS)
+    return _rounded(velocity_m_per_s, "m/s", digits)
 
 
 def _percent(fraction: float) -> str:

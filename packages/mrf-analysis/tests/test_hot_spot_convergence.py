@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+from collections.abc import Callable
 from fractions import Fraction
 
 import numpy as np
@@ -786,6 +787,27 @@ def test_a_prominence_threshold_of_another_real_type_is_recorded_as_its_float(
     assert type(result.min_prominence_m) is float
     assert record["min_prominence_m"] == as_float
     assert result.coarse.min_prominence_m == result.fine.min_prominence_m == as_float
+
+
+def test_the_check_can_be_stopped_between_its_stages() -> None:
+    class Stop(Exception):
+        pass
+
+    def allowing(checks: int) -> Callable[[], None]:
+        left = iter(range(checks))
+
+        def check() -> None:
+            if next(left, None) is None:
+                raise Stop
+
+        return check
+
+    for checks in range(5):
+        with pytest.raises(Stop):
+            hot_spot_convergence(DUMBBELL, 0.01, check_cancelled=allowing(checks))
+    result = hot_spot_convergence(DUMBBELL, 0.01, check_cancelled=allowing(5))
+    plain = hot_spot_convergence(DUMBBELL, 0.01)
+    assert result.comparison.to_provenance() == plain.comparison.to_provenance()
 
 
 def test_invalid_input() -> None:
