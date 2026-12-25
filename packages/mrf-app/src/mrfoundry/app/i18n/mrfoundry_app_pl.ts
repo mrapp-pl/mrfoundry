@@ -424,6 +424,14 @@
         <translation>Przewężenie między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
     </message>
     <message>
+        <source>Zone {farther}, farther from the riser, is thicker than zone {nearer} by {excess} mm, so padding the necks alone is not enough.</source>
+        <translation>Strefa {farther}, dalsza od nadlewu, jest grubsza niż strefa {nearer} o {excess} mm, więc samo pogrubienie przewężeń nie wystarczy.</translation>
+    </message>
+    <message>
+        <source>Zone {farther}, farther from the riser, measures {excess} mm thicker than zone {nearer}, too little for this voxel grid to tell which is thicker (limit {limit} mm). If it is thicker, padding the necks alone is not enough.</source>
+        <translation>Strefa {farther}, dalsza od nadlewu, jest w pomiarze grubsza o {excess} mm niż strefa {nearer}, a to za mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica {limit} mm). Jeśli jest grubsza, samo pogrubienie przewężeń nie wystarczy.</translation>
+    </message>
+    <message>
         <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
@@ -927,8 +935,12 @@
         <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchniowa jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
     </message>
     <message>
-        <source>The solidification modulus cannot be checked: it is not known how much the bodies of the model overlap, or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
-        <translation>Nie można sprawdzić modułu krzepnięcia: nie wiadomo, w jakim stopniu bryły modelu nachodzą na siebie, albo siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+        <source>The solidification modulus cannot be checked: the triangles of the surface mesh are not consistently oriented, so the volume of the model is not known and the voxel volume has no reference volume. Repair the model.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana i nie ma objętości odniesienia dla objętości wokselowej. Napraw model.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus cannot be checked: the bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: bryły modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
@@ -1107,8 +1119,8 @@
         <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
     </message>
     <message>
-        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. Merge the bodies in CAD if they form one casting.</source>
-        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. If a body inside another one is meant as a void, its normals must point into the void; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
+        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high or too low by up to {percent} %, and the choke too small or too large.</source>

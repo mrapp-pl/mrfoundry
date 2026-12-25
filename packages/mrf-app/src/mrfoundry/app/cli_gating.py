@@ -89,7 +89,10 @@ from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, 
 from mrfoundry.report.gating_words import (
     CHOKE_ELEMENT_WORDS,
     FILTER_CRITERION_WORDS,
+    HEAD_METHOD_WORDS,
     MASS_BASIS_WORDS,
+    MOLD_CLASS_WORDS,
+    SYSTEM_TYPE_WORDS,
 )
 
 if TYPE_CHECKING:
@@ -573,7 +576,7 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[
     head_method = (
         "effective-head method not stated"
         if mu.effective_head_method is None
-        else f"effective-head method {mu.effective_head_method}"
+        else f"determined with the effective head {HEAD_METHOD_WORDS[mu.effective_head_method]}"
     )
     mu_range = "" if mu.valid_range is None else f", valid range {mu.valid_range.format_bounds()}"
     verified = "verified" if limit.verified else "not verified"
@@ -581,11 +584,11 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[
         ("liquid density", _number(inputs.density_liquid_kg_per_m3.value, _DENSITY_UNIT)),
         ("loss coefficient mu", f"{_number(mu.value)}{mu_range}, {head_method}"),
         ("gravity g", _number(inputs.gravity_m_per_s2.value, _GRAVITY_UNIT)),
-        ("mold class", str(inputs.mold_class)),
+        ("mold class", MOLD_CLASS_WORDS[inputs.mold_class]),
         (
             "gating ratio",
             f"{' : '.join(_number(part) for part in ratio.ratio)} "
-            f"(sprue bottom : runner : ingates), {ratio.system_type}",
+            f"(sprue bottom : runner : ingates), {SYSTEM_TYPE_WORDS[ratio.system_type]}",
         ),
     ]
     for_velocities = [

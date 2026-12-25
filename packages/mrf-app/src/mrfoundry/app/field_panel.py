@@ -825,11 +825,18 @@ class FieldPanel(QDockWidget):
                 "Repair the model."
             )
         if warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY:
+            # Only the overlap gives a (not positive) reference volume; inconsistently oriented
+            # triangles give none.
+            if warning.value is None:
+                return self.tr(
+                    "The solidification modulus cannot be checked: the triangles of the surface "
+                    "mesh are not consistently oriented, so the volume of the model is not known "
+                    "and the voxel volume has no reference volume. Repair the model."
+                )
             return self.tr(
-                "The solidification modulus cannot be checked: it is not known how much the "
-                "bodies of the model overlap, or the voxel grid counts more overlap than the "
-                "bodies have volume, so the voxel volume has no reference volume. Repair the "
-                "model or give a finer voxel spacing."
+                "The solidification modulus cannot be checked: the bodies of the model overlap, "
+                "and the voxel grid counts more overlap than the bodies have volume, so the voxel "
+                "volume has no reference volume. Repair the model or give a finer voxel spacing."
             )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
@@ -1139,8 +1146,9 @@ class FieldPanel(QDockWidget):
         if warning.quantity == FILL_VOLUME_QUANTITY:
             return self.tr(
                 "Bodies or voids of the model overlap, so the volumes of the fill profile, and an "
-                "effective head computed from them, are not those of the casting. Merge the "
-                "bodies in CAD if they form one casting."
+                "effective head computed from them, are not those of the casting. If a body inside "
+                "another one is meant as a void, its normals must point into the void; do not "
+                "merge it. Merge the other bodies in CAD if they form one casting."
             )
         if warning.quantity == FILL_HEAD_ERROR_QUANTITY and warning.value is not None:
             return self.tr(

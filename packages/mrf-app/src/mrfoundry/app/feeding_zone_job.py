@@ -34,13 +34,22 @@ too, and the one that the volume is counted in whole voxels because the mesh is 
 (:data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_COUNTED_QUANTITIES`). A mesh close enough to
 the one of the field can pass without any warning.
 
+:func:`shown_feeding_zones_job` is the first of the two in a child process, where it can be canceled
+(:mod:`mrfoundry.app.child_jobs`), and :func:`hot_spot_convergence_job` is the same for the
+convergence check of :mod:`mrfoundry.app.feeding_zone_extras_job`. The window does not use them
+yet.
+
 All quantities are SI; the stages are ``STAGE_HOT_SPOTS`` and ``STAGE_ZONE_MODULI`` of
 ``mrfoundry.workflow``.
 """
 
 from __future__ import annotations
 
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app.background_jobs import OpenedProject
+from mrfoundry.app.child_jobs import ChildJob, convergence_in_child, feeding_zones_in_child
+from mrfoundry.app.cli_analysis import analysis_threads
+from mrfoundry.app.feeding_zone_extras_job import STAGE_HOT_SPOT_CONVERGENCE
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import AnalysisRecord
@@ -51,7 +60,12 @@ from mrfoundry.workflow import (
     load_distance_field,
 )
 
-__all__ = ["analyze_shown_feeding_zones", "analyze_stored_feeding_zones"]
+__all__ = [
+    "analyze_shown_feeding_zones",
+    "analyze_stored_feeding_zones",
+    "hot_spot_convergence_job",
+    "shown_feeding_zones_job",
+]
 
 
 def analyze_shown_feeding_zones(
@@ -97,4 +111,28 @@ def analyze_stored_feeding_zones(
     field = load_distance_field(opened.loaded, record)
     return analyze_hot_spots(
         field, opened.result.mesh, min_prominence_m=min_prominence_m, report_stage=report_stage
+    )
+
+
+def shown_feeding_zones_job(
+    shown: ShownAnalysis, mesh: SurfaceMesh, min_prominence_m: float | None
+) -> ChildJob[FeedingZoneAnalysis]:
+    """:func:`analyze_shown_feeding_zones` in a child process."""
+    return feeding_zones_in_child(shown.field, mesh, min_prominence_m)
+
+
+def hot_spot_convergence_job(
+    shown: ShownAnalysis,
+    mesh: SurfaceMesh,
+    min_prominence_m: float | None,
+    *,
+    threads: int | None = None,
+) -> ChildJob[HotSpotConvergence]:
+    """``run_hot_spot_convergence`` of the module ``feeding_zone_extras_job`` in a child process."""
+    return convergence_in_child(
+        mesh,
+        shown.spacing_m,
+        min_prominence_m,
+        analysis_threads() if threads is None else threads,
+        STAGE_HOT_SPOT_CONVERGENCE,
     )
