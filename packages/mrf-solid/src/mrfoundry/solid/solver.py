@@ -50,7 +50,9 @@ pouring and mold temperature before all metal is solid:
 * **The box is too small** when the change goes beyond every temperature given for an outer face.
   Only the metal can do that. It does no harm where the side is a real surface of the mold.
 * **The given temperatures act on the mold** when the change stays between the mold temperature and
-  those given. It can come from them, but an effect of the metal can hide in it.
+  those given. It can come from them, but an effect of the metal can hide in it. The warning then
+  also says how much the cells changed that no such temperature acts on directly. Such a
+  side can act on them through the mold, so this does not prove that the metal did it.
 
 Where a side is held at a temperature or cooled by convection, the cell next to it hardly changes,
 however near the metal is. There the heat through the side counts instead
@@ -519,6 +521,21 @@ class _Run:
         """Largest warming of an outer mold cell while some metal was not solid."""
         self.outer_cooling_k = 0.0
         """Largest cooling of an outer mold cell in that time, as a change: not above zero."""
+        self.other_warming_k = 0.0
+        """The same as :attr:`outer_warming_k`, only of the cells without an outer face at a
+        temperature other than that of the mold."""
+        self.other_cooling_k = 0.0
+        """The same for :attr:`outer_cooling_k`."""
+        given = [
+            faces.cells
+            for faces in self._problem.outer_faces
+            if not math.isclose(faces.temperature_k, self._mold_start_k)
+        ]
+        self._is_other = (
+            ~np.isin(setup.outer_mold_cells, np.concatenate(given))
+            if given
+            else np.ones(setup.outer_mold_cells.size, dtype=np.bool_)
+        )
         self.side_heats = [_SideHeat(self._problem, faces) for faces in setup.outer_mold_faces]
         """The heat through the outer mold faces that are not adiabatic, while some metal was not
         solid."""
@@ -621,6 +638,14 @@ class _Run:
             self.outer_cooling_k = min(
                 self.outer_cooling_k, float(np.min(outer)) - self._mold_start_k
             )
+            other = outer[self._is_other]
+            if other.size:
+                self.other_warming_k = max(
+                    self.other_warming_k, float(np.max(other)) - self._mold_start_k
+                )
+                self.other_cooling_k = min(
+                    self.other_cooling_k, float(np.min(other)) - self._mold_start_k
+                )
         self._probe_times.append(span.end_s)
         for probe, values in zip(self._probes, self._probe_values, strict=True):
             values.append(probe.temperature_k(new.temperature_k))
@@ -804,6 +829,13 @@ def _box_warnings(
         "cause this and are then part of the input, but an effect of the metal can hide in it; "
         "compare the solidification times with those of a larger box"
     )
+    other_k = max(run.other_warming_k, run.other_cooling_k, key=abs)
+    if not accepted.contains(other_k):
+        part_of_input += (
+            f"; the outer mold cells that no such condition acts on directly "
+            f"{'warmed' if other_k > 0.0 else 'cooled'} by up to {abs(other_k):.6g} K, "
+            "because of the metal or of such a condition on another side"
+        )
     found = [
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,

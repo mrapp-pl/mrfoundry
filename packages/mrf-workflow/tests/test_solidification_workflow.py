@@ -1968,6 +1968,27 @@ def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
         )
 
 
+def test_warm_air_above_the_mold_does_not_hide_how_hot_the_sides_get() -> None:
+    run = run_solidification(
+        CUBE.mesh,
+        inputs(
+            open_casting_top=True,
+            up=(0.0, 0.0, 1.0),
+            outer=OuterConditions(
+                {Side.Z_MAX: Convection(20.0, 500.0, "fictitious")}, open_metal=Adiabatic()
+            ),
+            settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+            spacing_m=0.01,
+            sand_thickness_m=0.03,
+            mold_above_open_top_m=0.0,
+        ),
+    )
+    [warning] = [w for w in run.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    # The metal alone warms them by about 120 K, seen with air at the temperature of the mold.
+    [text] = re.findall(r"acts on directly warmed by up to (\S+) K", warning.message)
+    assert float(text) > 100.0
+
+
 def test_a_held_side_and_the_end_of_the_mold_are_judged_apart() -> None:
     def box_warnings(sand_m: float, upper: Any, held_k: float) -> list[tuple[float, str]]:
         run = run_solidification(

@@ -16,6 +16,7 @@ import importlib.metadata
 import json
 import math
 import pickle
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from itertools import pairwise, product
@@ -1325,6 +1326,42 @@ def test_one_cold_side_warns_although_the_other_sides_stay_as_they_were() -> Non
     [warning] = _box_warnings_with_sides(6, z_max=250.0)
     assert -50.0 < warning.value < -3.0 * warning.valid_range.max
     assert "too small" not in warning.message
+
+
+def test_the_text_says_how_much_the_other_sides_changed() -> None:
+    # Two cells of sand: the metal warms the sides that no temperature is given for.
+    [warning] = _box_warnings_with_sides(2, z_max=900.0)
+    [alone] = _box_warnings_with_sides(2)
+    [text] = re.findall(
+        r"cells that no such condition acts on directly warmed by up to (\S+) K", warning.message
+    )
+    assert "part of the input" in warning.message
+    # At least what the metal does without the warm side, and less than beside that side.
+    assert alone.value <= float(text) * (1.0 + 1e-5)
+    assert float(text) < warning.value
+
+
+def test_the_text_says_how_much_the_other_sides_cooled() -> None:
+    [warning] = _box_warnings_with_sides(6, z_max=250.0)
+    [text] = re.findall(r"acts on directly cooled by up to (\S+) K", warning.message)
+    assert warning.value < -float(text) < 0.0
+
+
+def test_a_side_at_the_temperature_of_the_mold_is_one_of_the_others() -> None:
+    sides = {**dict.fromkeys(SIX_SIDES, MOLD_K), "z_max": 900.0}
+    [warning] = [
+        w
+        for w in _box_warnings_with_sides(2, **sides)
+        if w.quantity == "outer_mold_temperature_rise_k"
+    ]
+    assert "acts on directly warmed by up to" in warning.message
+
+
+def test_the_text_leaves_out_other_sides_that_stayed_as_they_were() -> None:
+    # Every outer cell has a side at 400 K here, so there is no other cell to speak of.
+    [warning] = _box_warnings_with_sides(6, **dict.fromkeys(SIX_SIDES, 400.0))
+    assert "part of the input" in warning.message
+    assert "acts on directly" not in warning.message
 
 
 def test_a_side_held_warm_on_purpose_does_not_call_the_box_too_small() -> None:
