@@ -46,7 +46,7 @@ from enum import StrEnum
 from itertools import islice
 from typing import Final
 
-from mrfoundry.assistant.answer_claims import verdict
+from mrfoundry.assistant.answer_claims import speaks_about_the_text, verdict
 from mrfoundry.assistant.answer_text import TextFinding, TextProblem, text_findings
 from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning
 from mrfoundry.assistant.comparison import (
@@ -113,7 +113,7 @@ _GLUED_AFTER_RE: Final = re.compile(r"[^\W_]|[\x00\[]|[.,](?![\s*_)]|\Z)")
 
 FREEZING_STATEMENT: Final = "program:freezing"
 TRUST_STATEMENT: Final = "program:trust"
-PROGRAM_STATEMENTS: Final = (FREEZING_STATEMENT, TRUST_STATEMENT)
+PROGRAM_STATEMENTS: Final = frozenset({FREEZING_STATEMENT, TRUST_STATEMENT})
 """References to a sentence of the program, for the two questions that no tool answers: when
 something freezes, and whether a result is right for the real casting."""
 
@@ -209,7 +209,8 @@ _EXPLANATIONS: Final = {
     ),
     ReferenceProblem.PLACE_OF_STATEMENT: (
         "is a statement of the program; put it in a paragraph of its own, with nothing before or "
-        "after it"
+        "after it, do not announce it with a colon, and do not write about other parts of the "
+        "answer"
     ),
     ReferenceProblem.NO_RESULT: (
         "speaks of results, and no call for this question has one; call the tool of the result "
@@ -359,8 +360,10 @@ def resolve_answer(
         findings.append(ReferenceFinding(ReferenceProblem.BROKEN, place))
     typed = re.sub(r"[\[\]]", " ", typed)
     findings += text_findings(typed, wording)
-    if user_texts and (word := verdict(typed, user_texts[-1], wording)):
+    if word := verdict(typed, user_texts[-1] if user_texts else "", wording):
         findings.append(TextFinding(TextProblem.TRUST, word))
+    if PROGRAM_STATEMENTS & set(references) and (word := speaks_about_the_text(typed, wording)):
+        findings.append(ReferenceFinding(ReferenceProblem.PLACE_OF_STATEMENT, word))
     if findings:
         return ResolvedAnswer((), tuple(dict.fromkeys(findings)))
     note = Segment(SegmentKind.NOTE, wording.note)
@@ -479,7 +482,8 @@ class _Resolver:
         if reference in PROGRAM_STATEMENTS:
             self._named_part = None
             start, end = _PARAGRAPH_END_RE.split(before)[-1], _PARAGRAPH_END_RE.split(after)[0]
-            if start.strip(" *_\n") or end.strip(" *_.\n"):
+            announced = before.rstrip(" *_\n").endswith(":")
+            if announced or start.strip(" *_\n") or end.strip(" *_.\n"):
                 raise _RejectedError(ReferenceProblem.PLACE_OF_STATEMENT)
             return [self._statement(reference)]
         match = _LOG_RE.fullmatch(reference)
@@ -505,16 +509,27 @@ class _Resolver:
         words = self._wording
         if reference == FREEZING_STATEMENT:
             return Segment(SegmentKind.STATEMENT, words.no_freezing_times)
-        views = [self._view(x.call_id) for x in self._current if x.output is not None]
-        if not views:
+        # A comparison has no result of its own, and one that was refused leaves none out.
+        records = [record for record in self._current if record.tool_name != COMPARE_VALUES]
+        used = {record.tool_name for record in records if record.output is not None}
+        if not used:
             raise _RejectedError(ReferenceProblem.NO_RESULT)
+        has_failure = any(record.tool_name not in used for record in records)
         warnings = [
             warning
-            for view in views
+            for record in self._current
+            if record.output is not None
+            for view in (self._view(record.call_id),)
             for warning in (*self._call_warnings(view), *self._all_range_warnings(view))
         ]
-        text = words.trust_with_warnings if warnings else words.trust_without_warnings
-        segment = Segment(SegmentKind.STATEMENT, text, has_warning=bool(warnings))
+        text = [words.trust.format(tools=", ".join(sorted(used)))]
+        if has_failure:
+            text.append(words.trust_with_failures)
+        if warnings:
+            text.append(words.trust_with_warnings)
+        elif not has_failure:
+            text.append(words.trust_without_warnings)
+        segment = Segment(SegmentKind.STATEMENT, " ".join(text), has_warning=bool(warnings))
         if warnings:
             self.warnings[segment] = warnings
         return segment

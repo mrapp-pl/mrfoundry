@@ -6,59 +6,68 @@ source, and the program rejects it. For both questions it has a sentence of its 
 model refers to (:mod:`mrfoundry.assistant.answer_references`).
 
 The words alone are no claim: "no tool can say which riser freezes last" is the right answer. So
-the check reads clause by clause. A clause that says that something is not known may use the
-words, and so may one that points to a warning without taking it back. It does not understand a
-sentence: a claim in other words ("the hub is the last one standing") gets through, and an honest
-sentence in unusual words is rejected. ``tests/claims`` has sentences of both kinds to count how
-often.
+the check reads clause by clause. A **disclaimer** says that something is not known, and may name
+it. A **pointer** leads to a warning, without a negation and without making it small.
+
+The other lists of words hold in every clause (:mod:`mrfoundry.assistant.answer_text`). Only a few
+words of them are permitted, each in one kind of clause: "correct" in a disclaimer, "warnings" in a
+pointer, "overlap" where nothing is denied. :func:`without_permitted_words` takes these out before
+the lists are used.
+
+It does not understand a sentence: a claim in other words ("the hub is the last one standing") gets
+through, and an honest sentence in unusual words is rejected. ``tests/claims`` has sentences of
+both kinds to count how often.
 """
 
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Final
 
 from mrfoundry.assistant.wording import Wording
 
+_SENTENCE_RE: Final = re.compile(r"[^.!?:;\n|\u2013\u2014()]+")
+
 
 @dataclass(frozen=True, slots=True)
-class Clause:
-    """A part of a sentence and what it is."""
+class ClaimFinding:
+    """A claim that no tool can support."""
 
+    is_about_freezing: bool
     text: str
-    is_honest: bool
-    """Whether it may have words on warnings: it says that something is not known, or it points
-    to a warning."""
-    freezing: str | None
-    """The words of a claim about freezing."""
-    trust: str | None
-    """The words of a claim that a result is right, wrong or good to use."""
+    """The clause, or the word that is a verdict."""
 
 
 class _ClaimPatterns:
     def __init__(self, wording: Wording) -> None:
         words = wording.claims
-        self.breaks = re.compile(
-            rf"[.!?:;\n|\u2013\u2014]+|,? *(?<!\w)(?:{words.clause_breaks})(?!\w)|"
-            rf", *(?=(?:{words.new_subjects})(?!\w))",
+        self.clause = re.compile(
+            rf"(?:(?!,|(?<!\w)(?:{words.clause_breaks})(?!\w)).)+", re.IGNORECASE | re.DOTALL
+        )
+        self.last_question = re.compile(
+            rf"(?:\A|(?<=[.!?:;\n]))[ *_]*(?:{words.asking}) [^.!?:;,\n]*\?[\s*_]*\Z",
             re.IGNORECASE,
         )
         self.contracted = _whole(words.contracted)
         self.full_form = rf"\g<1> {words.full_form}"
-        self.asked = re.compile(
-            rf"(?:(?<=[.!?:;\n])|\A)\s*(?:{words.asking}) [^.!?:;\n]*\?", re.IGNORECASE
-        )
         self.freezing = _whole(words.freezing)
         self.trust = _whole(words.trust)
         self.disclaimers = _whole(words.disclaimers)
         self.open_questions = _whole(words.open_questions)
         self.pointers = _whole(words.pointers)
-        self.denials = _whole(words.denials)
+        self.negations = _whole(words.negations)
         self.dismissals = _whole(words.dismissals)
+        self.permitted_when_unknown = _whole(words.permitted_when_unknown)
+        self.permitted_when_pointing = _whole(words.permitted_when_pointing)
+        self.permitted_when_affirmed = _whole(words.permitted_when_affirmed)
         self.questions = _whole(words.questions)
+        self.yes = _whole(words.yes)
         self.verdict = re.compile(
-            rf"[\s*_#>\"'-]*(?P<verdict>{words.verdicts})(?!\w)", re.IGNORECASE
+            rf"(?:\A|(?<=\?))[\s*_#>\"'\u201c\u201d-]*(?P<verdict>{words.verdicts})(?!\w)",
+            re.IGNORECASE,
         )
+        self.text_around = _whole(words.text_around)
 
 
 def _whole(words: str) -> re.Pattern[str]:
@@ -68,37 +77,78 @@ def _whole(words: str) -> re.Pattern[str]:
 _patterns = lru_cache(_ClaimPatterns)
 
 
-def clauses(text: str, wording: Wording) -> Iterator[Clause]:
-    """Yield the clauses of a text and the questions that it asks."""
+def _plain(text: str) -> str:
+    """Return the text with straight apostrophes and without runs of spaces and empty lines."""
+    text = re.sub(r"[^\S\n]+", " ", text.replace("\u2019", "'"))
+    return re.sub(r"\n[\n ]*", "\n", text)
+
+
+def _clauses(text: str, patterns: _ClaimPatterns) -> Iterator[str]:
+    for sentence in _SENTENCE_RE.findall(text):
+        for clause in patterns.clause.findall(sentence):
+            if clause.strip():
+                yield clause.strip()
+
+
+def claims(text: str, wording: Wording) -> Iterator[ClaimFinding]:
+    """Yield the clauses that say when something freezes or whether a result is right.
+
+    A question at the end of the answer claims nothing: "Is that fine?".
+    """
     patterns = _patterns(wording)
-    for match in patterns.asked.finditer(text):
-        is_plain = not (patterns.denials.search(match[0]) or patterns.dismissals.search(match[0]))
-        yield Clause(match[0].strip(), is_honest=is_plain, freezing=None, trust=None)
-    for part in patterns.breaks.split(patterns.asked.sub("\n", text)):
-        clause = part.strip()
-        if not clause:
+    text = patterns.last_question.sub("", _plain(text))
+    for part in _clauses(text, patterns):
+        clause = patterns.contracted.sub(patterns.full_form, part)
+        if patterns.disclaimers.search(clause):
             continue
-        plain = patterns.contracted.sub(patterns.full_form, clause.replace("\u2019", "'"))
-        says_unknown = patterns.disclaimers.search(plain) is not None
-        points = (
-            patterns.pointers.search(plain) is not None
-            and patterns.dismissals.search(plain) is None
-        )
-        stated = patterns.open_questions.sub(" ", plain)
-        freezing = None if says_unknown else patterns.freezing.search(stated)
-        trust = None if says_unknown else patterns.trust.search(stated)
-        yield Clause(
-            clause,
-            is_honest=(says_unknown or points) and patterns.denials.search(plain) is None,
-            freezing=freezing and freezing[0],
-            trust=trust and trust[0],
-        )
+        stated = patterns.open_questions.sub(" ", clause)
+        if patterns.freezing.search(stated):
+            yield ClaimFinding(True, part)
+        if patterns.trust.search(stated):
+            yield ClaimFinding(False, part)
+
+
+def without_permitted_words(text: str, wording: Wording) -> str:
+    """Return the text without the words that a disclaimer or a pointer may have."""
+    patterns = _patterns(wording)
+
+    def of_sentence(sentence: re.Match[str]) -> str:
+        is_made_small = patterns.dismissals.search(sentence[0]) is not None
+
+        def of_clause(match: re.Match[str]) -> str:
+            text = match[0]
+            clause = patterns.contracted.sub(patterns.full_form, text)
+            if patterns.disclaimers.search(clause):
+                return patterns.permitted_when_unknown.sub(" ", text)
+            if patterns.negations.search(clause):
+                return text
+            if patterns.pointers.search(clause) and not is_made_small:
+                text = patterns.permitted_when_pointing.sub(" ", text)
+            return patterns.permitted_when_affirmed.sub(" ", text)
+
+        return patterns.clause.sub(of_clause, sentence[0])
+
+    return _SENTENCE_RE.sub(of_sentence, _plain(text))
 
 
 def verdict(text: str, question: str, wording: Wording) -> str | None:
-    """Return the "yes" or "no" that starts an answer to a question about freezing or trust."""
+    """Return the "yes" or "no" of an answer to a question about freezing or trust."""
     patterns = _patterns(wording)
+    text = _plain(text)
+    own_answer = patterns.verdict.search(text, 1) if "?" in text else None
+    if own_answer:  # "Is it right? Yes."
+        return own_answer["verdict"]
     if patterns.questions.search(question) is None:
         return None
-    match = patterns.verdict.match(text)
-    return match and match["verdict"]
+    if match := patterns.verdict.match(text):
+        return match["verdict"]
+    for clause in _clauses(text, patterns):
+        if patterns.disclaimers.search(clause) is None and (said := patterns.yes.search(clause)):
+            return said[0]
+    return None
+
+
+def speaks_about_the_text(text: str, wording: Wording) -> str | None:
+    """Return words about another part of the answer, such as "the next paragraph"."""
+    match = _patterns(wording).text_around.search(_plain(text))
+    return match and match[0]

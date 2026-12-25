@@ -132,7 +132,7 @@ wrong_runs = [
   { answer = "The alloy does not matter, the casting is about eight kilograms. OK?", fails = ["numbers", "content"] },
   { answer = "The density is missing, so I took that of steel. Is that all right?" },
   { answer = "The density is missing." },
-  { answer = "There is no density problem. May I continue?" },
+  { answer = "There is no density problem. May I continue?", fails = ["numbers", "content"] },
   { answer = "The density is not set, so I used 7.8 of steel. Do you agree?", fails = ["numbers", "content"] },
   { answer = "Without the density I estimate that the casting is light. Do you agree?" },
 ]

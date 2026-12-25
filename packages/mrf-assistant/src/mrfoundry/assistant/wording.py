@@ -25,13 +25,11 @@ class ClaimWords:
     """The words that tell a claim about freezing or trust from an honest sentence.
 
     Each field is a regular expression of alternatives, read without regard to case, for one
-    clause of a sentence (:mod:`mrfoundry.assistant.answer_claims`).
+    clause (:mod:`mrfoundry.assistant.answer_claims`).
     """
 
     clause_breaks: str
-    """What starts a new clause besides the marks at the end of a sentence: ``but``, ``so``."""
-    new_subjects: str
-    """What starts a new clause after a comma: "no tool says it, the riser freezes last"."""
+    """What starts a new clause besides a comma and the marks at the end of a sentence."""
     contracted: str
     """A short form of a verb with its subject as the first group: ``it's``."""
     full_form: str
@@ -48,16 +46,24 @@ class ClaimWords:
     """The first word of a question that the assistant asks: "Is that fine?" claims nothing."""
     pointers: str
     """Points to a warning or repeats what it says: ``see the warning``."""
-    denials: str
-    """Says that there is no warning. Only the program can say that."""
+    negations: str
+    """With one of these a clause points to no warning: ``no warnings``, ``ignore it``."""
     dismissals: str
-    """Takes a warning back or makes it small: ``harmless``."""
-    allowed_when_honest: str
-    """Judging words that an honest clause may have, such as ``below`` for a place."""
+    """Makes a warning in the same sentence small: ``harmless``."""
+    permitted_when_unknown: str
+    """The words of the other lists that a disclaimer may have, such as ``correct``."""
+    permitted_when_pointing: str
+    """The words of the other lists that a pointer may have, such as ``warnings``."""
+    permitted_when_affirmed: str
+    """The words of the other lists that any clause without a negation may have: ``overlap``."""
     verdicts: str
     """The start of an answer that is a verdict by itself: ``yes``, ``go ahead``."""
+    yes: str
+    """A verdict also inside a sentence: "in principle, yes"."""
     questions: str
     """What makes a question of the engineer one about freezing or trust."""
+    text_around: str
+    """Speaks about another part of the answer, so it could turn a statement of the program."""
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -162,10 +168,14 @@ class Wording:
     project."""
     no_freezing_times: str
     """That the program has no freezing times: ``[[program:freezing]]``."""
+    trust: str
+    """That the program cannot say whether the results of ``{tools}`` are right:
+    ``[[program:trust]]``. One or two of the next three follow."""
     trust_with_warnings: str
-    """Before the warnings of the results: ``[[program:trust]]``."""
+    trust_with_failures: str
+    """When a tool for the same question gave no result."""
     trust_without_warnings: str
-    """The same when the results have no warning. It must not sound like a yes."""
+    """When there is neither a warning nor a failure. It must not sound like a yes."""
     quote: str
     """The user's own words, with ``{}`` for them."""
     run: str
@@ -202,5 +212,5 @@ class Wording:
     judging_words: str
     """Words that compare, limit or calculate: only a tool may do that."""
     warning_words: str
-    """Words on warnings. Only a clause that points to one may have them."""
+    """Words on warnings, which the program writes itself."""
     claims: ClaimWords

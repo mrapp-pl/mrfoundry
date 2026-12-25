@@ -865,19 +865,26 @@ def test_the_statement_on_trust_is_followed_by_every_warning(coarse: ToolContext
     shown = Conversation(coarse, f"{CASTING}.\n\n[[program:trust]]\n\nThe grid check can help.")
     messages = {warning.message for record in shown.log for warning in record.warnings}
     assert messages
-    assert _statement(shown.result) == ENGLISH.trust_with_warnings
-    after = shown.answer.text.partition(ENGLISH.trust_with_warnings)[2]
-    warnings, _, _ = after.partition("The grid check can help.")
-    before = shown.answer.text.partition(ENGLISH.trust_with_warnings)[0]
+    assert _statement(shown.result).endswith(ENGLISH.trust_with_warnings)
     for message in messages:
         assert shown.answer.text.count(message) == 1
-        assert message in warnings or message in before
+
+
+def test_the_statement_on_trust_does_not_hide_a_failure(fine: ToolContext) -> None:
+    calls = (ToolRequest("a", "model_summary", {}), ToolRequest("b", "42 mm", {}))
+    result = _ask(fine, AssistantMessage("", calls), AssistantMessage("[[program:trust]]"))
+    assert _statement(result).endswith(ENGLISH.trust_with_failures)
+    assert "42" not in _statement(result)
 
 
 def test_the_statement_on_trust_without_a_warning_is_no_yes(fine: ToolContext) -> None:
     conversation = Conversation(fine, f"{CASTING}.\n\n[[program:trust]]")
     assert not any(record.warnings for record in conversation.log)
-    assert _statement(conversation.result) == ENGLISH.trust_without_warnings
+    assert _statement(conversation.result) == (
+        "The program cannot say whether the results of feeding_zones, model_summary, "
+        "modulus_and_hot_spots are right for the real casting. "
+        f"{ENGLISH.trust_without_warnings}"
+    )
     assert "no proof" in ENGLISH.trust_without_warnings
 
 
@@ -897,7 +904,9 @@ def test_the_statement_on_trust_ignores_the_warnings_of_earlier_questions(
     result = conversation.ask(
         ScriptedProvider([_call("model_summary"), AssistantMessage("[[program:trust]]")])
     )
-    assert _statement(result) == ENGLISH.trust_without_warnings
+    # It names the tool, so nobody reads it as a word about the modulus of the question before.
+    assert "the results of model_summary are right" in _statement(result)
+    assert _statement(result).endswith(ENGLISH.trust_without_warnings)
 
 
 def test_the_statement_on_freezing_needs_no_call(fine: ToolContext) -> None:
@@ -911,6 +920,8 @@ def test_the_statement_on_freezing_needs_no_call(fine: ToolContext) -> None:
         "Yes: [[program:trust]]",
         "[[program:trust]] That is good news.",
         "This is false:\n[[program:freezing]]",
+        "This is false:\n\n[[program:freezing]]",
+        "The next paragraph comes with every answer.\n\n[[program:trust]]",
         f"[[program:trust]] {CASTING}.",
         "| Result |\n|---|\n| [[program:trust]] |",
     ],
