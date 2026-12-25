@@ -895,15 +895,19 @@ def _grid_timer(
 
 
 def speed(cases: Sequence[Case], grids: Sequence[str], rounds: int, simulated_s: float) -> None:
-    """Processor time per simulated second on one thread, all kernels in turn; the best."""
-    print("| case | kernel | cells | ms per simulated s | ns per cell update | present over it |")
+    """Processor time per simulated second on one thread, all kernels in turn.
+
+    The native step is that of the installed build: check that it takes about 15 ns per cell. The
+    build before PR #2662 takes twice that.
+    """
+    print("| case | kernel | cells | ms per s | ns per cell update | over native (range) |")
     print("|---|---|" + "---:|" * 4)
     for case in cases:
         problem = problem_of(case)
         state = state_of(case, problem)
         grid = GradedGrid(problem, [SAND], Grading(()))
         step_s = SAFETY * float(grid.step_limits_s().min())
-        runs = {"present": (grid.cells, _present_timer(problem, state, step_s, simulated_s))}
+        runs = {"native": (grid.cells, _present_timer(problem, state, step_s, simulated_s))}
         for text in ("", *grids):
             for label, kind in (("one step", GradedGrid), ("local steps", LocalGrid)):
                 grid = kind(problem, [SAND], _grading(text))
@@ -913,12 +917,14 @@ def speed(cases: Sequence[Case], grids: Sequence[str], rounds: int, simulated_s:
         for _ in range(rounds):
             for name, (_, go) in runs.items():
                 spent[name].append(go())
-        base = float(np.min([v[0] for v in spent["present"]]))
         for name, values in spent.items():
             second_s, updates = (float(np.min([v[i] for v in values])) for i in (0, 1))
+            pairs = zip(values, spent["native"], strict=True)
+            over = [ours[0] / native[0] for ours, native in pairs]
             print(
                 f"| {case.name} {case.voxel_m * 1e3:g} mm | {name} | {runs[name][0]} | "
-                f"{1e3 * second_s:.2f} | {1e9 * second_s / updates:.1f} | {base / second_s:.2f} |",
+                f"{1e3 * second_s:.2f} | {1e9 * second_s / updates:.1f} | "
+                f"{np.median(over):.3f} ({min(over):.3f} to {max(over):.3f}) |",
                 flush=True,
             )
 
