@@ -4,7 +4,7 @@ usage: blocks3.py SET PART PARTS"""
 import sys,math,time,json,os,numpy as np
 import solid_convergence_study as st
 from solid_convergence_study import radial
-from reg2 import lu,T_
+from margin_does_not_fit import lu,T_
 from mrfoundry.geometry import SurfaceMesh,t0 as T0
 from mrfoundry.mesh import MaterialDomain,DEFAULT_ALIGNMENT,generate_voxel_grid
 from mrfoundry.solid import Side,NativeUpdateStep
