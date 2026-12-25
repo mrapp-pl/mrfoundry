@@ -9,7 +9,9 @@ import math
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
 import pytest
+from numpy.typing import NDArray
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepBuilderAPI import (
@@ -32,7 +34,7 @@ from OCP.BRepPrimAPI import (
 from OCP.collections import Array1_gp_Pnt, Array2_gp_Pnt
 from OCP.Geom import Geom_BezierSurface, Geom_BSplineCurve, Geom_OffsetSurface
 from OCP.GeomAbs import GeomAbs_C2
-from OCP.GeomAPI import GeomAPI_PointsToBSpline
+from OCP.GeomAPI import GeomAPI_PointsToBSpline, GeomAPI_PointsToBSplineSurface
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.Standard import Standard_DomainError
@@ -334,9 +336,55 @@ def _saddle_with_edge(with_curve: bool) -> TopoDS_Face:
 @pytest.mark.parametrize("with_curve", [False, True])
 def test_a_face_without_a_closed_outline_keeps_the_fixed_rule(with_curve: bool) -> None:
     """An edge without a curve in the parameters must not reach OCCT's adaptor: it crashes."""
-    body = _compound(_saddle_with_edge(with_curve), _to_nurbs(_ball()))
+    face = _saddle_with_edge(with_curve)
+    body = _compound(face, _to_nurbs(_ball()))
 
-    assert area_m2(body) == _fixed_rule_area_m2(body)
+    # The other faces still get their exact area.
+    expected_m2 = _fixed_rule_area_m2(face) + 4.0 * math.pi * 0.03**2
+    assert area_m2(body) == pytest.approx(expected_m2, rel=STEP_VERIFY_RTOL)
+
+
+def test_small_holes_in_a_face_with_many_knots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hole takes only the knot spans it covers, not all from the edge of the face."""
+    count, side_m, hole_r_m = 40, 0.4, 0.004
+    points = Array2_gp_Pnt(1, count, 1, count)
+    for i in range(count):
+        for j in range(count):
+            x_m, y_m = side_m * i / (count - 1), side_m * j / (count - 1)
+            points.SetValue(i + 1, j + 1, gp_Pnt(x_m, y_m, 0.01 * math.sin(20.0 * x_m)))
+    surface = GeomAPI_PointsToBSplineSurface(points, 3, 3, GeomAbs_C2, 1e-6).Surface()
+    whole = BRepBuilderAPI_MakeFace(surface, 1e-6).Face()
+    body: TopoDS_Shape = whole
+    for i in range(3):
+        for j in range(3):
+            start = gp_Pnt(0.3 + 0.03 * i, 0.3 + 0.03 * j, -0.1)
+            body = _cut_hole(body, start, gp_Dir(0, 0, 1), hole_r_m, 0.2)
+    evaluated = 0
+    at = solids._AreaDensity.at
+
+    def counted(self: object, p: NDArray[np.float64], q: NDArray[np.float64]) -> object:
+        nonlocal evaluated
+        evaluated += p.size if p.ndim > 1 else p.size * len(q)
+        return at(self, p, q)  # type: ignore[arg-type]
+
+    whole_m2 = area_m2(whole)
+    monkeypatch.setattr(solids._AreaDensity, "at", counted)
+    area_m2(whole)
+    evaluated_whole, evaluated = evaluated, 0
+    area = area_m2(body)
+
+    removed_m2 = 0.0
+    rings, turns = 40, 64
+    for k in range(3):
+        for ring in range(rings):
+            r_m = (ring + 0.5) * hole_r_m / rings
+            for turn in range(turns):
+                x_m = 0.3 + 0.03 * k + r_m * math.cos(2.0 * math.pi * (turn + 0.5) / turns)
+                slope = 0.2 * math.cos(20.0 * x_m)
+                part_m2 = r_m * hole_r_m / rings * 2.0 * math.pi / turns
+                removed_m2 += 3 * math.sqrt(1.0 + slope**2) * part_m2
+    assert area == pytest.approx(whole_m2 - removed_m2, rel=STEP_VERIFY_RTOL)
+    assert evaluated < 4 * evaluated_whole
 
 
 def test_an_occt_failure_keeps_the_fixed_rule(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -346,7 +394,7 @@ def test_an_occt_failure_keeps_the_fixed_rule(monkeypatch: pytest.MonkeyPatch) -
     ball = _to_nurbs(_ball())
     monkeypatch.setattr(solids, "_face_area_m2", fail)
 
-    assert area_m2(ball) == _fixed_rule_area_m2(ball)
+    assert area_m2(ball) == pytest.approx(_fixed_rule_area_m2(ball), rel=1e-12)
 
 
 def test_the_integration_ends_when_it_does_not_reach_the_precision(

@@ -840,7 +840,7 @@ def _interval_ends(count: Callable[..., int], fill: Callable[..., None]) -> _Flo
 
 
 def _to_array(values: Array1_double) -> _Floats:
-    # Iterating over an OCCT array is about 100 times slower.
+    # Iterating over an OCCT array is has a fixed cost of about 0.2 ms.
     return np.array([values.Value(i) for i in range(values.Lower(), values.Upper() + 1)])
 
 
@@ -899,8 +899,8 @@ class _Outline:
         return found
 
 
-def _outlines(face: TopoDS_Face, density: _AreaDensity) -> list[_Outline] | None:
-    """The edges of ``face``, or ``None`` when the parameters do not tell what they enclose.
+def _outlines(face: TopoDS_Face, density: _AreaDensity) -> list[list[_Outline]] | None:
+    """The edges of ``face`` by wire, or ``None`` when the parameters do not tell what they enclose.
 
     So it is when an edge has no curve in the parameters, and when a wire is not closed there,
     for example around a cylinder whose seam edge is missing.
@@ -915,13 +915,14 @@ def _outlines(face: TopoDS_Face, density: _AreaDensity) -> list[_Outline] | None
         side = Geom2dAdaptor_Curve(
             Geom2d_Line(gp_Pnt2d(*start), gp_Dir2d(*along)), 0.0, float(high - low)
         )
-        return [_Outline(side, 1.0 if p_is_u else -1.0, p_is_u)]
+        return [[_Outline(side, 1.0 if p_is_u else -1.0, p_is_u)]]
     p_size, q_size = np.ptp(density.p_knots), np.ptp(density.q_knots)
-    outlines: list[_Outline] = []
+    outlines: list[list[_Outline]] = []
     forward = face.Oriented(TopAbs_FORWARD)
     wires = TopExp_Explorer(forward, TopAbs_WIRE)
     while wires.More():
         gap = np.zeros(2)
+        outlines.append([])
         edges = TopExp_Explorer(wires.Current(), TopAbs_EDGE)
         while edges.More():
             edge = _to_edge(edges.Current())
@@ -933,7 +934,7 @@ def _outlines(face: TopoDS_Face, density: _AreaDensity) -> list[_Outline] | None
                 ends = np.array([outline.curve.FirstParameter(), outline.curve.LastParameter()])
                 first, last = outline.at(ends)[:, :2]
                 gap += sign * (last - first)
-                outlines.append(outline)
+                outlines[-1].append(outline)
             edges.Next()
         if abs(gap[0]) > _OUTLINE_GAP * p_size or abs(gap[1]) > _OUTLINE_GAP * q_size:
             return None
@@ -973,17 +974,22 @@ def _strip_ends(density: _AreaDensity, allowed_m2: float) -> _Floats:
 
 
 def _strips_m2(density: _AreaDensity, ends: _Floats, p: _Floats, q: _Floats) -> _Floats:
-    """Integral of ``density`` along ``p`` from its lowest knot to ``p[i]``, at ``q[i]``."""
+    """Integral of ``density`` along ``p`` from ``ends[0]`` to ``p[i]``, at ``q[i]``."""
     strips: _Floats
     if density.is_constant_in_p:
         strips = density.at(ends[:1], q)[:, 0] * (p - ends[0])
         return strips
+    ends = ends[: max(2, int(np.searchsorted(ends, p.max())) + 1)]  # no strips beyond the edges
     whole = _strip_integrals(density, ends, q, _GAUSS_WEIGHTS)
     before = np.concatenate((np.zeros((len(q), 1)), np.cumsum(whole, axis=1)), axis=1)
     part = np.clip(np.searchsorted(ends, p, side="right") - 1, 0, len(ends) - 2)
     rest = p - ends[part]
-    values = density.at(ends[part][:, None] + rest[:, None] * _GAUSS_NODES, q)
-    strips = before[np.arange(len(q)), part] + values @ _GAUSS_WEIGHTS * rest
+    strips = before[np.arange(len(q)), part]
+    rows = max(1, _AREA_POINTS_AT_ONCE // len(_GAUSS_NODES))
+    for start in range(0, len(q), rows):
+        some = slice(start, start + rows)
+        nodes = ends[part[some]][:, None] + rest[some, None] * _GAUSS_NODES
+        strips[some] += density.at(nodes, q[some]) @ _GAUSS_WEIGHTS * rest[some]
     return strips
 
 
@@ -1001,8 +1007,28 @@ def _face_area_m2(face: TopoDS_Face, allowed_m2: float) -> float | None:
     ends = density.p_knots
     if not density.is_constant_in_p:
         ends = _strip_ends(density, allowed_m2)
-    parts: list[tuple[_Outline, float, float]] = []
-    for outline in outlines:
+    if density.is_constant_in_p:
+        outlines = [[outline for wire in outlines for outline in wire]]  # nothing to save below
+    wires = [_smooth_parts(wire, density) for wire in outlines]
+    allowed_m2 /= max(1, sum(len(parts) for parts in wires))
+    max_points = _AREA_MAX_POINTS // max(1, len(wires))
+    closed = _has_wires(face)
+    area = math.fsum(
+        _enclosed_area_m2(density, ends, parts, closed, allowed_m2, max_points)
+        for parts in wires
+        if parts
+    )
+    return area if density.p_is_u else -area
+
+
+_Part = tuple[_Outline, float, float]
+"""A part of an edge, from one parameter to another."""
+
+
+def _smooth_parts(wire: list[_Outline], density: _AreaDensity) -> list[_Part]:
+    """The edges of ``wire``, split at their own knots and where they cross one of the face."""
+    parts: list[_Part] = []
+    for outline in wire:
         curve = outline.curve
         for low, high in itertools.pairwise(_interval_ends(curve.NbIntervals, curve.Intervals)):
             # With both ends: a knot next to an end is not seen by the nodes of the rule.
@@ -1011,27 +1037,46 @@ def _face_area_m2(face: TopoDS_Face, allowed_m2: float) -> float | None:
                 t = np.linspace(low, high, _CROSSING_SAMPLES)
                 cuts = sorted(outline.crossings(t, outline.at(t), density))
             parts += [(outline, a, b) for a, b in itertools.pairwise((low, *cuts, high))]
-    allowed_m2 /= max(1, len(parts))
+    return parts
+
+
+def _enclosed_area_m2(
+    density: _AreaDensity,
+    ends: _Floats,
+    parts: list[_Part],
+    closed: bool,
+    allowed_m2: float,
+    max_points: int,
+) -> float:
+    """Signed area inside the wire of ``parts``, each with an error near ``allowed_m2``.
+
+    For a ``closed`` wire the strips may start anywhere. They start at its lowest ``p``, so
+    that a small hole in a large face takes only the strips it covers.
+    """
     area = 0.0
     points_used = 0
+    from_wire: _Floats | None = None
     while parts:
         starts = np.array([part[1] for part in parts])
         size = np.array([part[2] for part in parts]) - starts
         t = starts[:, None] + size[:, None] * _GAUSS_NODES
         points = np.stack([part[0].at(row) for part, row in zip(parts, t, strict=True)])
         p, q, slope = np.moveaxis(points.reshape(-1, 3), 1, 0)
+        if from_wire is None:
+            first = int(np.searchsorted(ends, p.min())) - 1 if closed else 0
+            from_wire = ends[min(max(first, 0), len(ends) - 2) :]
         strips = np.zeros(len(p))
         # An edge at a constant q adds nothing.
         used = np.flatnonzero(slope)
         if len(used):
-            strips[used] = _strips_m2(density, ends, p[used], q[used]) * slope[used]
+            strips[used] = _strips_m2(density, from_wire, p[used], q[used]) * slope[used]
         values = strips.reshape(t.shape) * size[:, None]
         totals = values @ _GAUSS_WEIGHTS
         poor = np.abs(values @ _GAUSS_ERROR_WEIGHTS) > allowed_m2
-        points_used += t.size * len(ends) * len(_GAUSS_NODES)
-        if points_used > _AREA_MAX_POINTS:
+        points_used += t.size * len(from_wire) * len(_GAUSS_NODES)
+        if points_used > max_points:
             poor[:] = False
-        split: list[tuple[_Outline, float, float]] = []
+        split: list[_Part] = []
         for i, (outline, start, end) in enumerate(parts):
             if not poor[i]:
                 area += outline.sign * float(totals[i])
@@ -1042,7 +1087,7 @@ def _face_area_m2(face: TopoDS_Face, allowed_m2: float) -> float | None:
             ]
             split += [(outline, a, b) for a, b in itertools.pairwise((start, *cuts, end))]
         parts = split
-    return area if density.p_is_u else -area
+    return area
 
 
 def _fixed_area_m2(shape: TopoDS_Shape) -> float:
@@ -1055,30 +1100,31 @@ def _fixed_area_m2(shape: TopoDS_Shape) -> float:
 def _free_form_area_m2(shape: TopoDS_Shape) -> float | None:
     """Area of a ``shape`` with free-form faces, integrated adaptively, or ``None``.
 
-    ``None`` means that OCCT's fixed rule has to do: :func:`_free_form_faces` finds no such
-    faces, :func:`_outlines` finds no outline for one of them, or OCCT failed.
+    ``None`` means that OCCT's fixed rule has to do, as :func:`_free_form_faces` says. A single
+    face keeps the fixed rule when :func:`_outlines` finds no outline for it, for example a
+    sliver whose wire is not closed in the parameters, and when OCCT fails.
     """
     found = _free_form_faces(shape)
     if found is None:
         return None
     faces, _ = found
-    fixed_m2 = [abs(_fixed_area_m2(face)) for face in faces]
-    mean_m2 = math.fsum(fixed_m2) / len(faces)
+    fixed_m2 = [_fixed_area_m2(face) for face in faces]
+    mean_m2 = math.fsum(abs(face_m2) for face_m2 in fixed_m2) / len(faces)
     if not (math.isfinite(mean_m2) and mean_m2 > 0.0):
         return None
     areas_m2: list[float] = []
     for face, face_fixed_m2 in zip(faces, fixed_m2, strict=True):
         # These add up to the precision of the whole; a small face need not be as exact.
-        allowed_m2 = _FREE_FORM_AREA_RTOL * (face_fixed_m2 + mean_m2) / 2.0
+        allowed_m2 = _FREE_FORM_AREA_RTOL * (abs(face_fixed_m2) + mean_m2) / 2.0
+        face_m2: float | None = None
         try:
             face_m2 = _face_area_m2(face, allowed_m2)
         except Exception as exc:
             # OCCT exceptions have no common base class but Exception; see :func:`_occt_errors`.
             if not type(exc).__module__.startswith("OCP."):
                 raise
-            return None
         if face_m2 is None or not math.isfinite(face_m2):
-            return None
+            face_m2 = face_fixed_m2
         areas_m2.append(face_m2)
     return math.fsum(areas_m2)
 
@@ -1094,7 +1140,7 @@ def area_m2(shape: TopoDS_Shape) -> float:
     listed at :func:`_free_form_area_m2`.
 
     The faces are not split with OCCT (``ShapeUpgrade_ShapeConvertToBezier``) instead: that
-    lost the area of a whole face for 1 of 190 random bodies, without an error.
+    can lose the area of a whole face without an error.
     """
     free_form_m2 = _free_form_area_m2(shape)
     if free_form_m2 is not None:
