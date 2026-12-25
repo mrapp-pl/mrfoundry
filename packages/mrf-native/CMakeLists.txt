@@ -34,6 +34,11 @@ target_link_libraries(mrf_native_bvh PUBLIC Threads::Threads)
 # No fused multiply-add: see "Rounding" in triangle_bvh.cpp, which has the pragma for MSVC.
 if(NOT MSVC)
   target_compile_options(mrf_native_bvh PRIVATE -ffp-contract=off)
+  # Without these, GCC does not vectorize the loops with a square root or a condition. They let it
+  # ignore errno and the floating-point exception flags, which nothing here reads. Unlike the other
+  # parts of -ffast-math they change no result.
+  set_source_files_properties(src/conduction_step.cpp PROPERTIES
+    COMPILE_OPTIONS "-fno-math-errno;-fno-trapping-math")
 endif()
 
 nanobind_add_module(_native NB_STATIC src/native.cpp)

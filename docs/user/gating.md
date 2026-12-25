@@ -45,7 +45,7 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 | --- | --- |
 | "Levels and mold" | The reference gate level, the metal level in the pouring basin and the kind of mold. |
 | "Metal and gravity" | The densities of the liquid and of the solid metal, the gravitational acceleration and the mass of the gating system. |
-| "Foundry profile" | Which foundry profile is loaded, and the alloy and the masses its values are looked up for. See [Values of the foundry profile](#values-of-the-foundry-profile). |
+| "Foundry profile" | Which foundry profile is loaded, the alloy and the masses its values are looked up for, and the choice of one of its mold types. See [Values of the foundry profile](#values-of-the-foundry-profile). |
 | "Loss coefficient" | The loss coefficient μ, its validity range if its source states one, and the effective head it was determined with. |
 | "Pour time" | One of three methods: "from the square root of the mass", "from the chart of the foundry" or "entered by the engineer". Only the fields of the chosen method are shown. |
 | "Gating ratio" | The relative areas of the sprue bottom, of the runner and of all ingates in total, and the system type. |
@@ -71,12 +71,23 @@ the fields that they fill. Choose one and press "Use this value"; nothing is fil
 button replaces what is in these fields, also a value that you typed.
 
 - **Warnings.** The warnings of the profile for the value stand below the button, in English, and stay
-  there while the value is in the fields. The calculation does not repeat them. They follow the inputs,
+  there while the value is in the fields and still offered. The calculation does not repeat them. They follow the inputs,
   so read them again when a mass has changed.
-- **Not offered.** The panel names values that need a mass that is not known yet, that belong to one of
-  the mold types of the profile, or that the calculation cannot take. The casting mass needs the
-  density of the solid metal; the gross poured mass also needs the mass of the gating system and the
-  volume of every riser.
+- **Mold type.** A profile can state a value for one of its mold types. "Mold type of the profile" lists
+  the mold types that fit the "Mold" you entered, or all of them while you have entered none. Choose
+  one to be offered its values too, and those that the profile states for its kind of mold. Where the
+  profile has a value for the mold type and a more general one of the same parameter, only the one for
+  the mold type is offered. A general value that is already in the fields stays there, but the panel
+  then says that it is not offered and no longer shows its warnings.
+- **What the mold type does not do.** The choice only selects which values are offered: it does not fill
+  in "Mold", is not an input of the calculation and is not saved in the file. It is cleared when you
+  change "Mold" to a kind that does not fit, or load a profile or a file with which it does not hold,
+  and the panel says so. Another casting model clears it together with the inputs. The list is hidden
+  when the profile has no mold type that fits.
+- **Not offered.** The panel names values that need a mass that is not known yet, that belong to a mold
+  type of the profile that is not chosen, or that the calculation cannot take. The casting mass
+  needs the density of the solid metal; the gross poured mass also needs the mass of the gating system
+  and the volume of every riser.
 - **Velocity limit.** A profile does not say which of its velocities is the limit for the ingates, so
   every parameter in m/s is listed. A value taken from the profile is marked "not verified".
 - **Filters.** The profile gives the filter data. Enter the number of filters yourself.
@@ -236,7 +247,7 @@ out, and a warning names it:
 Enter a fraction above 0 for such an ingate too: a fraction of 0 is refused. Check the metal level and
 the points of the ingates first, because a wrong level or a wrong mold top is a likely reason.
 
-### Entered ingate areas that do not fit on the casting
+### Ingate areas that do not fit on the casting
 
 The metal enters the casting through its surface, so the ingates together cannot be larger than the
 whole surface of the casting. When the areas you entered are, a warning gives both: "The entered areas
@@ -249,12 +260,17 @@ The velocity can then be far too low, and the column "Velocity check" can read "
 the velocity in the real ingates is above it. Correct the areas and calculate again. If the
 areas are right, check the size of the casting model: it may have been read in the wrong unit.
 
+When you enter no areas, the areas from the gating ratio are compared in the same way. When they do not
+fit, a warning says: "The areas of all ingates together from the gating ratio, 2292 cm², are larger than
+the whole surface of the casting, 1000 cm². Ingates of this size cannot exist". One of the other inputs is
+then wrong. Check the riser volumes first (cm³ in the panel, m³ in the input file), then
+the mass of the gating system, the density of the liquid metal, the pour time, the size of the casting
+model and the other inputs of the choke.
+
 - The areas of all ingates count, also of an ingate that is left out because the metal does not reach
   it.
 - The warning finds only areas that are impossible. An area that is ten times too large usually still
   fits on the casting, so compare the areas in the table of ingates with your drawing.
-- Without entered areas the calculation takes them from the gating ratio and does not compare them
-  with the surface.
 - Without a pour time the areas are not used, so they are not checked either.
 
 ### Limits of the model
@@ -279,9 +295,9 @@ The panels do not show this list. Keep it in mind when you use a result:
   to 1 again. A warning says so. The element areas from the gating ratio, the choke and the pour time
   are not adjusted: the left-out ingate keeps its share of the total ingate area. Another warning says
   when the ingates that remain are together narrower than the calculated choke.
-- Entered ingate areas are compared with the surface of the casting only as a whole: a warning says
-  when they are together larger than it. An area that is wrong but still fits on the casting is not
-  found, and areas from the gating ratio are not compared with the surface.
+- The ingate areas, entered or from the gating ratio, are compared with the surface of the casting only
+  as a whole: a warning says when they are together larger than it. An area that is wrong but still fits
+  on the casting is not found.
 - The layout checks that need more than these inputs (velocity reducer, filter in free fall,
   one-sided runner) and the sprue taper (G5) are not made.
 

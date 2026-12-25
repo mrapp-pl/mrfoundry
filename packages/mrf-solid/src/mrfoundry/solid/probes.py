@@ -7,6 +7,12 @@ neither. So when one of the eight cells has another material, or is outside the 
 point gets the value of the cell it lies in. Casting, riser and gating are one alloy and count
 as one material.
 
+That value belongs to the center of the cell (on a face between cells of the same material it is
+their mean), not to the point. In the sand beside the metal the temperature falls so steeply that it
+can be hundreds of kelvin too low on a coarse grid (issue #2558), so the run names such points in a
+warning. A value extrapolated from the cells of the same material is closer on average, but near
+corners it can be worse than that of the cell, so it is not used.
+
 Within half a cell of a side of the box there is no center beyond the point. Along that axis
 the value of the last center is used, and the interpolation goes on along the other axes.
 
@@ -42,10 +48,20 @@ from mrfoundry.mesh.alignment import coordinate_band_voxels
 from mrfoundry.mesh.material_domain import CATEGORY_PRIORITY
 from mrfoundry.solid.conditions import Thermocouple
 
-__all__ = ["THERMOCOUPLE_CONTACT_QUANTITY", "Probe", "contact_warnings", "locate_probe"]
+__all__ = [
+    "THERMOCOUPLE_CONTACT_QUANTITY",
+    "THERMOCOUPLE_NEAR_CONTACT_QUANTITY",
+    "Probe",
+    "locate_probe",
+    "placement_warnings",
+]
 
 THERMOCOUPLE_CONTACT_QUANTITY: Final = "thermocouple_on_contact"
 """Quantity of the warning that a thermocouple lies on the contact of two materials."""
+
+THERMOCOUPLE_NEAR_CONTACT_QUANTITY: Final = "thermocouple_near_contact"
+"""Quantity of the warning that a thermocouple is not interpolated, because one of the cell centers
+around it has another material or is outside the domain."""
 
 type FloatArray = NDArray[np.float64]
 
@@ -148,23 +164,49 @@ def locate_probe(thermocouple: Thermocouple, domain: MaterialDomain) -> Probe:
     )
 
 
-def contact_warnings(probes: Sequence[Probe]) -> list[RuleWarning]:
-    """One warning that names the thermocouples on a contact of two materials."""
-    found = [
+def placement_warnings(probes: Sequence[Probe]) -> list[RuleWarning]:
+    """The thermocouples on a contact of two materials, and those too near to one to interpolate.
+
+    One warning for each kind. A point on a contact is named only in the first one.
+    """
+    on_contact = [
         f"{probe.thermocouple.name!r} shows {probe.material}, "
         f"not {', '.join(probe.other_materials)}"
         for probe in probes
         if probe.other_materials
     ]
-    if not found:
-        return []
-    return [
-        RuleWarning(
-            code=WarningCode.OUT_OF_RANGE,
-            quantity=THERMOCOUPLE_CONTACT_QUANTITY,
-            message=(
-                f"thermocouples lie on the contact of two materials, where the temperature jumps: "
-                f"{'; '.join(found)}. Move a point into the material it is meant for"
-            ),
-        )
+    near = [
+        f"{probe.thermocouple.name!r} in {probe.material}"
+        for probe in probes
+        if not probe.interpolated and not probe.other_materials
     ]
+    warnings: list[RuleWarning] = []
+    if on_contact:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=THERMOCOUPLE_CONTACT_QUANTITY,
+                message=(
+                    "thermocouples lie on the contact of two materials, where the temperature "
+                    f"jumps: {'; '.join(on_contact)}. The value is the mean of the voxels of that "
+                    "material there. Move a point into the material it is meant for, at least one "
+                    "voxel from the contact"
+                ),
+            )
+        )
+    if near:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=THERMOCOUPLE_NEAR_CONTACT_QUANTITY,
+                message=(
+                    "thermocouples lie too near to another material or an open surface to "
+                    f"interpolate: {'; '.join(near)}. They show the temperature of the voxel they "
+                    "lie in, or on a voxel face the mean of the voxels of their material there. In "
+                    "the sand beside the metal this can be hundreds of kelvin too low. Do not "
+                    "compare these curves with measurements; use voxels smaller than the distance "
+                    "to the other material or the open surface"
+                ),
+            )
+        )
+    return warnings

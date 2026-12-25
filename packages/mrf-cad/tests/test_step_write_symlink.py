@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -182,3 +183,29 @@ def test_a_dangling_link_into_a_missing_folder_is_rejected_by_name(
     assert ".tmp" not in str(excinfo.value)
     assert link.is_symlink()
     assert (real / "file").read_bytes() == OLD_CONTENT
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+@pytest.mark.parametrize("through_link", [False, True])
+def test_write_refuses_to_replace_a_file_that_is_not_regular(
+    dirs: tuple[Path, Path], through_link: bool
+) -> None:
+    # Issue #2574. The pipe stands for a device, which a write must never replace.
+    real, links = dirs
+    pipe = real / "part.step"
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    path = pipe
+    if through_link:
+        path = links / "part.step"
+        _symlink(str(pipe), path)
+
+    with pytest.raises(
+        OSError, match=r"cannot write the STEP file: .*not a regular file"
+    ) as caught:
+        write_step(_box(), path)
+
+    assert caught.value.errno == errno.EINVAL
+    assert caught.value.filename == str(path)
+    assert pipe.is_fifo()
+    assert list(real.iterdir()) == [pipe]
