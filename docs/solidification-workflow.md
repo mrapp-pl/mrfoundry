@@ -1,6 +1,6 @@
 # Solidification of a casting in its mold
 
-`mrfoundry.workflow.run_solidification` simulates how a casting freezes. It takes a project or a surface mesh, the other bodies with their roles, the materials and the process inputs, and returns the freezing times, every warning and the provenance. The method is that of ADR 0014. There is no command and no window for it yet, and the results have not been compared with measured castings.
+`mrfoundry.workflow.run_solidification` simulates how a casting freezes. It takes a project or a surface mesh, the other bodies with their roles, the materials and the process inputs, and returns the freezing times, every warning and the provenance. The method is that of ADR 0014. There is no command and no window for it yet, and the results have not been compared with measured castings. For a complete example that you can copy, see [solidification-from-python.md](solidification-from-python.md).
 
 ```python
 run = run_solidification(
@@ -34,9 +34,17 @@ Whether an alloy and a mold material touch is known only when the domain is buil
 
 The roles are casting, riser, gating, chill, sleeve and core. All metal is of the alloy of the casting. A core is a body of sand with a material of its own.
 
+### How the bodies meet
+
+- **Overlaps:** a cell that several bodies cover goes to the metal first (casting, riser, gating), then to a chill or a sleeve, then to a core, then to the filling sand. The run warns when a chill, a sleeve or a core loses more than 5 % of its cells to metal. For a sleeve drawn as a full cylinder around its riser that is right, and the warning can be ignored; a core needs its hole in the casting.
+- **Gaps:** a gap narrower than a voxel cannot be shown. The grid either closes it or puts a whole layer of mold into it, and for a chill the two results differ by a factor. The run warns in both cases (not for the gap beside a core, which is sand anyway) and names the two bodies, the gap and its area. It does not report a gap on less than a quarter of the contact, or a closed one narrower than a tenth of a voxel: two round bodies that touch have such slits between their facets. A round body that is sunk into another one by less than about three voxels can still give the warning, because the grid does not show how wide its contact is; ignore it there.
+- **No contact:** the run warns when a chill or a sleeve touches no metal, or when a riser or gating is not connected to the casting.
+
 ## Open tops
 
 The mold covers all metal unless `open_top` of a riser or gating body, or `open_casting_top`, is set. Then there is no mold above the top of that body, and `outer.open_metal` must say what the open surface does: `Adiabatic()`, or `Convection` with a heat transfer coefficient, the temperature of the environment and a source. There is no default. The direction that is up is `up`, or the mold orientation of the project; it must lie along an axis of the model. The top of the body must be flat, because it is the level of the liquid: a domed or sloping top, or one with another body above it, is an error, and so are solids of one body that overlap there.
+
+One body has one open level, that of its highest top. A lower top of the same body stays under mold, and the run warns about it; if the tops belong to two risers, give each as a body of its own. A shoulder beside a neck stays under mold without a warning. The run also warns when metal that is connected to an open top stands above its level, because the liquid would run out there.
 
 `mold_above_open_top_m` says how far the mold stands above the highest open top. 0 means that they are level, the usual case for an open riser. It replaces the sand thickness on that side, which must still be above 0. It is counted from the highest voxels of that top and rounded up to whole voxels. All other metal needs at least one voxel of mold above it, and no core, chill or sleeve may lie above the open top, otherwise the run stops with an error.
 
@@ -121,8 +129,16 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | A body, a chill, a sleeve or a separate part ends one or two layers of sand voxels before a cut side | `mrfoundry.mesh.material_domain` | `cut_face_gap` | `test_a_riser_that_just_misses_the_plane_gives_a_warning` |
 | A body is too thin for a voxel at a cut side | `mrfoundry.mesh.material_domain` | `thin_end_at_cut_side` | `test_an_end_that_is_too_thin_for_the_grid_gives_a_warning` in `packages/mrf-mesh/tests/test_material_domain.py` |
 | One metal body is cut where another one has its middle | `mrfoundry.mesh.material_domain` | `whole_body_at_cut_side` | `test_a_whole_casting_beside_a_cut_riser_gives_a_warning` |
+| A chill, a sleeve or a core loses cells to metal | `mrfoundry.mesh.material_domain` | `domain_body_lost_cells_share` | `test_bodies_that_do_not_meet_as_drawn_give_warnings` |
+| The grid has mold between bodies that touch or almost touch | `mrfoundry.mesh.material_domain` | `domain_body_gap_opened` | `test_bodies_that_do_not_meet_as_drawn_give_warnings` |
+| The grid closes a narrow gap between two bodies | `mrfoundry.mesh.material_domain` | `domain_body_gap_closed` | `test_bodies_that_do_not_meet_as_drawn_give_warnings` |
+| A body has no contact with the casting | `mrfoundry.mesh.material_domain` | `domain_body_without_metal_contact` | `test_bodies_that_do_not_meet_as_drawn_give_warnings` |
+| A body with an open top has a second, lower top | `mrfoundry.mesh.material_domain` | `domain_second_top_cells` | `test_a_second_top_and_metal_above_an_open_top_give_warnings` |
+| Metal above the level of an open top it is connected to | `mrfoundry.mesh.material_domain` | `domain_metal_layers_above_open_top` | `test_a_second_top_and_metal_above_an_open_top_give_warnings` |
 
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, a run that the caller stopped, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
+
+`save_solidification_run(run, "results.h5")` saves the result with all these warnings and the sources of the two temperatures. `save_solidification_result(run.result, ...)` would leave them out; see [solidification-results-format.md](solidification-results-format.md).
 
 ## Limits of the model
 
