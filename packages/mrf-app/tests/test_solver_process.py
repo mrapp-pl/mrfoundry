@@ -324,13 +324,13 @@ from pathlib import Path
 
 sys.path.append(sys.argv[1])
 import solver_process_jobs
-from mrfoundry.app.solver_process import SolverProcess, SolverProcessError
+from mrfoundry.app.solver_process import JobCancelledError, SolverProcess
 
 
 def wait(process):
     # The child is ended at the exit, so wait() raises. A traceback that a daemon thread prints
     # while the interpreter shuts down can end the program with a fatal error.
-    with contextlib.suppress(SolverProcessError):
+    with contextlib.suppress(JobCancelledError):
         process.wait()
 
 

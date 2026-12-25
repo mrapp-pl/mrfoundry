@@ -729,10 +729,12 @@ def test_python_runs_during_a_step() -> None:
 
         def run() -> None:
             started.set()
-            times.append(time.perf_counter())
-            step.advance(*old, *new, 0.01)
-            times.append(time.perf_counter())
-            done.set()
+            try:
+                times.append(time.perf_counter())
+                step.advance(*old, *new, 0.01)
+                times.append(time.perf_counter())
+            finally:
+                done.set()
 
         thread = threading.Thread(target=run)
         thread.start()
