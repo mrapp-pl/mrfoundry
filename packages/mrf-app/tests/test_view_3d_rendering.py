@@ -4,8 +4,8 @@ pyvistaqt up to 0.14.1 repaints the view five times a second, which hides a chan
 ``render()``; later versions do not. Two kinds of tests look for such a change:
 
 * the window tests change the view through each ``render()`` of the app and compare the scene
-  with the scene at the last ``render()``. They replace ``render()`` and stop the timer, so they need no
-  OpenGL and give the same answer with every version of pyvistaqt;
+  with the scene at the last ``render()``. They replace ``render()`` and stop the timer, so
+  they need no OpenGL and give the same answer with every version of pyvistaqt;
 * the source test finds each function that changes the view with one of ``_CHANGING_CALLS`` and
   does not call ``render()`` after it. Each one must be in ``_RENDERED_BY_CALLER``, with the code
   that renders then. It does not see other calls, a ``return`` before the ``render()``, or a new
