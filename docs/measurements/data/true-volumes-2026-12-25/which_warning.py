@@ -9,7 +9,7 @@ def add(tag,r,c):
         met=a!=2; col=met.sum(0); rowsn=np.flatnonzero(met.any(0)); casting=(a==1).any(0); ris=(a==3).any(0)
         nw=int(col[casting].max()); T=[100*(nw/(g[0]/4)-1),100*(casting.sum()/(g[1]/4)-1),100*(int(col[ris].max())/(max(g[4],g[2])/4)-1),100*(ris.sum()/((g[3]+g[5])/4)-1)]
         if g[2] and g[3]: T.append(100*(int(col[ris].min())/(min(g[2],g[4])/4)-1))
-        rows.append((tag,r["i"],o,m(r["b"]),m(r["s"][o]),va,vr,*[max(T,key=abs)]))
+        rows.append((tag,r["i"],o,m(r["b"][:2]),m(r["s"][o][:2]),va,vr,*[max(T,key=abs)]))
 src=load(str(D/"reg_off.jsonl"))
 for i,c in materials(): 
     if i in src: add("old",src[i],c)

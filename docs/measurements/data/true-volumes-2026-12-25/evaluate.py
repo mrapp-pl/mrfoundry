@@ -1,5 +1,5 @@
 from extra import *
-m=lambda t:100*(t[1]-t[0])/max(t)
+def m(t): assert len(t)==2; return 100*(t[1]-t[0])/max(t)
 def margins(name,src,keys):
     tr=np.array([m(r["b"]) for r in src]); print(f"\n{name}: {len(src)} cases")
     for v in keys:
