@@ -63,6 +63,7 @@ from mrfoundry.app.modulus_text import (
     comparison_mm,
     current_modulus_version,
     deviation_percent,
+    has_volume,
     modulus_texts,
     outdated_modulus_version,
     volume_count_reason,
@@ -522,9 +523,9 @@ class FieldPanel(QDockWidget):
 
         For an exact volume the interval of the modulus, where cooling surface is missing; for
         one counted in whole voxels its deviation, where there is a reference volume. Nothing
-        without a modulus.
+        without a modulus record or without a voxel in the casting.
         """
-        if analysis.modulus is None:
+        if analysis.modulus is None or not has_volume(analysis.modulus):
             return []
         counted = volume_is_counted(analysis.modulus, analysis.warnings)
         texts = modulus_texts(analysis.modulus, counted=counted)
