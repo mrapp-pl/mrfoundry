@@ -107,13 +107,13 @@ jobs:
 
       # `pytest -m "not slow"` in three processes at once, because one process uses one of the
       # runner's cores and no single test is slow enough to be worth tuning (#2065). The parts
-      # were chosen to take about the same time on 2026-12-25 (#2593): app-1 is the mrf-app tests
-      # that match one pattern, app-2-solid is the rest of mrf-app and mrf-solid, and others is
-      # everything else, so a new test file directly in a tests folder needs no change here. The
-      # step fails if a part fails or does not reach its summary line, or if the parts together do
-      # not select as many tests as an undivided run. Every output line starts with the name of its
-      # part. Each part lists its 20 slowest tests, to choose the parts again when their times
-      # drift apart.
+      # were chosen on 2026-12-25 to bring their times closer together (#2593): app-1 is the mrf-app
+      # tests that match one pattern, app-2-solid is all of mrf-solid and the rest of mrf-app, and
+      # others is everything else, so a new test file directly in a tests folder needs no change
+      # here. The step fails if a part fails or does not reach its summary line, or if the parts
+      # together do not select as many tests as an undivided run. Every output line starts with the
+      # name of its part. Each part lists its 20 slowest tests, to choose the parts again when
+      # their times drift apart.
       # The parts write to the log at the same time, so the failed tests of one part are followed
       # by the output of the others. What failed is therefore repeated at the end of the step and
       # in the job summary (#2129).
