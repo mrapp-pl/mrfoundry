@@ -268,9 +268,10 @@ class _Counted:
     @property
     def weighted_thickness_m(self) -> NDArray[np.float64]:
         """The same, weighted by the volume instead of the area."""
-        return np.divide(
-            self.moment, self.wrong, out=np.zeros(len(self.wrong)), where=self.wrong > 0.0
-        )
+        with np.errstate(invalid="ignore"):
+            return np.divide(
+                self.moment, self.wrong, out=np.zeros(len(self.wrong)), where=self.wrong > 0.0
+            )
 
 
 def _shell_diagonals(mesh: SurfaceMesh, structure: ShellStructure) -> NDArray[np.float64]:
