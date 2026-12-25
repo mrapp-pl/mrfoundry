@@ -315,10 +315,10 @@ def test_the_inputs_that_are_not_in_the_result_are_printed_with_their_units(
     assert _input_labels(_lines(out)) == {
         "input liquid density": "7000.125 kg/m3",
         "input loss coefficient mu": (
-            "0.5, valid range [0.25, 0.75], effective-head method fill_profile"
+            "0.5, valid range [0.25, 0.75], determined with the effective head from the real shape"
         ),
         "input gravity g": "10 m/s2",
-        "input mold class": "sand",
+        "input mold class": "sand mold",
         "input gating ratio": "1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized",
         "input ingate velocity limit": "0.5 m/s, verified",
         "input flow split": "not given, in proportion to the ingate areas",
@@ -331,6 +331,40 @@ def test_the_inputs_that_are_not_in_the_result_are_printed_with_their_units(
         "input pour time coefficient s": "2 s/kg^0.5, for the gross poured mass",
         "input ingate 1": "point (0, 40, 0) mm, area from the gating ratio",
     }
+
+
+@pytest.mark.parametrize(
+    ("head_method", "head_words"),
+    [("two_heights", "from two heights"), ("other", "by another method")],
+)
+def test_the_chosen_inputs_are_words_in_the_text_and_identifiers_in_the_json(
+    project: Path, capsys: pytest.CaptureFixture[str], head_method: str, head_words: str
+) -> None:
+    text = _changed(
+        ('"fill_profile"', f'"{head_method}"'),
+        ('mold_class = "sand"', 'mold_class = "permanent"'),
+        ("[1, 2, 2]", "[1, 1, 1]"),
+        ('"unpressurized"', '"naturally_pressurized"'),
+    )
+    output = project.with_name("out.json")
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project, text), "--json", output
+    )
+    assert code == cli.EXIT_OK, err
+    printed = _lines(out)
+    assert (
+        printed["input loss coefficient mu"]
+        == f"0.5, determined with the effective head {head_words}"
+    )
+    assert printed["input mold class"] == "permanent mold"
+    assert printed["input gating ratio"] == (
+        "1 : 1 : 1 (sprue bottom : runner : ingates), naturally pressurized"
+    )
+
+    inputs = json.loads(output.read_text("utf-8"))["inputs"]
+    assert inputs["loss_coefficient"]["effective_head_method"] == head_method
+    assert inputs["mold_class"]["value"] == "permanent"
+    assert inputs["gating_ratio"]["system_type"] == "naturally_pressurized"
 
 
 def test_the_other_forms_of_the_inputs_are_printed_and_written(
@@ -376,7 +410,7 @@ def test_the_other_forms_of_the_inputs_are_printed_and_written(
         (
             ("value = 0.5\nsource_keys", "value = 0.05\nsource_keys"),
             "loss coefficient mu",
-            "0.05, effective-head method fill_profile",
+            "0.05, determined with the effective head from the real shape",
             "loss_coefficient",
             0.05,
         ),
@@ -657,9 +691,11 @@ def test_the_inputs_of_the_steps_left_out_are_marked_as_not_used(
     assert code == cli.EXIT_OK, err
     assert _input_labels(_lines(out)) == {
         "input liquid density (not used)": "7000 kg/m3",
-        "input loss coefficient mu (not used)": "0.5, effective-head method fill_profile",
+        "input loss coefficient mu (not used)": (
+            "0.5, determined with the effective head from the real shape"
+        ),
         "input gravity g (not used)": "10 m/s2",
-        "input mold class (not used)": "sand",
+        "input mold class (not used)": "sand mold",
         "input gating ratio (not used)": (
             "1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized"
         ),

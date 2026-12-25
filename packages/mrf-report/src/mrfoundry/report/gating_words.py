@@ -1,13 +1,15 @@
 """Words for the identifiers of a gating calculation (ADR 0016).
 
-The words of the choke element, the filter criterion and the mass basis are shared by the gating
-section of this package and the ``mrf gating`` command of ``mrf-app``, so that the page, the PDF and
-the terminal call a thing by the same name. The words of the warning codes are those of the page and
-the PDF only: the command prints a code as it is, and only to tell two equal texts apart.
+All words but those of the warning codes are shared by the gating section of this package and the
+``mrf gating`` command of ``mrf-app``, so that the page, the PDF and the terminal call a thing by
+the same name. The words of the warning codes are those of the page and the PDF only: the command
+prints a code as it is, and only to tell two equal texts apart. The words of an input that is chosen
+from a list are the English texts of the input panel of ``mrf-app``, which has its own for the
+translation; a test there compares them.
 
-The keys are the values of enums of ``mrf-rules`` and ``mrf-core``. This module loads neither
-``mrf-rules``, on which this package does not depend directly, nor ``mrf-workflow``, whose SciPy the
-help of the command does not need; tests compare the keys with the enums.
+The keys are the values of enums and literal types of ``mrf-rules`` and ``mrf-core``. This module
+loads neither ``mrf-rules``, on which this package does not depend directly, nor ``mrf-workflow``,
+whose SciPy the help of the command does not need; tests compare the keys with the types.
 """
 
 from __future__ import annotations
@@ -20,8 +22,11 @@ from mrfoundry.core.validity import WarningCode
 __all__ = [
     "CHOKE_ELEMENT_WORDS",
     "FILTER_CRITERION_WORDS",
+    "HEAD_METHOD_WORDS",
     "MASS_BASIS_WORDS",
+    "MOLD_CLASS_WORDS",
     "NO_RANGE_WORDS",
+    "SYSTEM_TYPE_WORDS",
     "WARNING_CODE_WORDS",
 ]
 
@@ -38,11 +43,32 @@ FILTER_CRITERION_WORDS: Final[Mapping[str, str]] = {
 }
 """By the value of ``mrfoundry.rules.gating.FilterCriterion``."""
 
+HEAD_METHOD_WORDS: Final[Mapping[str, str]] = {
+    "fill_profile": "from the real shape",
+    "two_heights": "from two heights",
+    "other": "by another method",
+}
+"""How the effective head that a loss coefficient was determined with was obtained, by the value of
+``mrfoundry.core.profile.EffectiveHeadMethod``."""
+
 MASS_BASIS_WORDS: Final[Mapping[str, str]] = {
     "casting": "casting mass",
     "gross_poured": "gross poured mass",
 }
 """By the value of ``mrfoundry.rules.gating.MassBasis``."""
+
+MOLD_CLASS_WORDS: Final[Mapping[str, str]] = {
+    "sand": "sand mold",
+    "permanent": "permanent mold",
+}
+"""By the value of ``mrfoundry.rules.gating.MoldClass``."""
+
+SYSTEM_TYPE_WORDS: Final[Mapping[str, str]] = {
+    "unpressurized": "unpressurized",
+    "pressurized": "pressurized",
+    "naturally_pressurized": "naturally pressurized",
+}
+"""By the value of ``mrfoundry.rules.gating.SystemType``."""
 
 WARNING_CODE_WORDS: Final[Mapping[WarningCode, str]] = {
     WarningCode.OUT_OF_RANGE: "out of range",
