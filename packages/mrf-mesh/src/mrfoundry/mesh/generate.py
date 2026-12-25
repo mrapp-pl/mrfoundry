@@ -201,7 +201,7 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import PLAIN_DECIMAL_MAX
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.shells import MaterialBoundary, find_shells
+from mrfoundry.geometry.shells import MaterialBoundary, ShellStructure, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import (
     COUNT_RTOL,
@@ -229,6 +229,7 @@ from mrfoundry.mesh.fill_check import (
     sections_thinner_than,
     thin_section_warnings,
 )
+from mrfoundry.mesh.joined_bodies import joined_bodies, joined_bodies_warning
 from mrfoundry.mesh.medial_growth import SurfaceContacts
 from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
@@ -715,6 +716,7 @@ class _FillSource:
     mesh_volume_m3: float | None
     inward_normals: NDArray[np.float64] | None
     on_boundary: BoundaryTest | None
+    structure: ShellStructure
 
     @cached_property
     def contacts(self) -> SurfaceContacts | None:
@@ -742,7 +744,7 @@ class _FillSource:
         on_boundary: BoundaryTest | None = None
         if len(structure.shells) > 1:
             on_boundary = MaterialBoundary(surface_mesh, structure)
-        return cls(triangles, weights, volume, inward, on_boundary)
+        return cls(triangles, weights, volume, inward, on_boundary, structure)
 
     def fill(self, layout: GridLayout, largest_coordinate_m: float = 0.0) -> MaterialFill:
         return fill_material(
@@ -1331,6 +1333,12 @@ def generate_voxel_grid(
                 message="no voxel center lies inside the solid; the spacing is too coarse",
             )
         )
+
+    joined_warning = joined_bodies_warning(
+        joined_bodies(surface_mesh, grid, fill_source.structure, parallel=parallel), grid.spacing_m
+    )
+    if joined_warning is not None:
+        warnings.append(joined_warning)
 
     band_warning = _coordinate_band_warning(bounds, grid.spacing_m)
     if band_warning is not None:

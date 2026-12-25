@@ -188,7 +188,9 @@ local maximum 8.75 mm high ...". A warning about the whole casting has no zone i
 The panel first lists the warnings of the analysis the zones come from, the same ones as in the
 Distance field panel: those of the import of the model, of the voxel grid and of the casting
 modulus. They matter for the zones too. For example, a gap narrower than a voxel that the grid
-closed can join two sections into one zone, and the hot spot step cannot see that. Those of the
+closed can join two sections into one zone, and the hot spot step cannot see that. When the text
+says that the grid joins separate bodies, do not rely on a neck or a feeding route between them: it
+runs through the mold. Those of the
 grid and of the modulus are explained in [troubleshooting.md](troubleshooting.md#analysis-warnings).
 After them come the warnings of the hot spot step, described below. The same text is listed once.
 [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too.

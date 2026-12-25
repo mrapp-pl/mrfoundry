@@ -1104,7 +1104,11 @@ def _grid_pairs(
         pa = np.repeat(owner_a[start:stop], reps)
         pb = owner_b[first + local]
         if not single_cells:
-            pairs = np.unique(pa * len(b) + pb)
+            # np.unique would hash the keys, which takes many times longer than to sort them.
+            pairs = np.sort(pa * len(b) + pb)
+            first_of_equal = np.ones(len(pairs), dtype=bool)
+            first_of_equal[1:] = pairs[1:] != pairs[:-1]
+            pairs = pairs[first_of_equal]
             pa, pb = pairs // len(b), pairs % len(b)
         meet = np.all(
             (a[pa, 0] <= b[pb, 1] + tolerance_m) & (b[pb, 0] <= a[pa, 1] + tolerance_m), axis=1

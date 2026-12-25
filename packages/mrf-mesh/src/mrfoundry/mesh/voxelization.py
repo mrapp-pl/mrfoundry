@@ -106,7 +106,14 @@ from mrfoundry.mesh.voxel_grid import (
     checked_total_volume_m3,
 )
 
-__all__ = ["MaterialFill", "fill_material", "require_watertight", "voxelize", "voxelize_triangles"]
+__all__ = [
+    "MaterialFill",
+    "fill_material",
+    "require_watertight",
+    "sample_shift_m",
+    "voxelize",
+    "voxelize_triangles",
+]
 
 # Shift of the sampled voxel centers in x, y and z in units of the coordinate band (see
 # the module docstring; numerical tie-breaking factors, not physical constants). In x and
@@ -277,9 +284,7 @@ def _fill(
     weights = None if face_weights is None else np.asarray(face_weights, dtype=np.float64)
     if weights is not None and weights.shape != (len(triangles),):
         raise ValueError("face_weights must have one weight per triangle")
-    largest_m = max(max_abs_coordinate_m(triangles), largest_coordinate_m)
-    band = coordinate_band_voxels(largest_m, spacing)
-    shift = np.array(_SAMPLE_SHIFT_FACTORS) * band * spacing
+    shift = sample_shift_m(triangles, spacing, largest_coordinate_m)
     crossings = _z_crossing_counts(triangles, first_center, spacing, (nx, ny, nz), shift, weights)
     # In place: the cumulative sum and the parity reuse the crossing counts (memory, see
     # the module docstring). One x slab at a time, since an accumulation into its own
@@ -297,6 +302,23 @@ def _fill(
     del crossings, counts
     grid = VoxelGrid.from_layout(layout, mask, generator=GENERATOR_NAME)
     return grid, stacked, float(np.prod(spacing))
+
+
+def sample_shift_m(
+    triangles_m: NDArray[np.float64],
+    spacing_m: NDArray[np.float64],
+    largest_coordinate_m: float = 0.0,
+) -> NDArray[np.float64]:
+    """How far from its center each voxel is sampled, per axis (module docstring).
+
+    A voxel is solid when the point at its center plus this shift is in the solid; the center
+    itself can lie outside it by as much. ``largest_coordinate_m`` is that of
+    :func:`fill_material`.
+    """
+    largest_m = max(max_abs_coordinate_m(triangles_m), largest_coordinate_m)
+    band = coordinate_band_voxels(largest_m, spacing_m)
+    shift: NDArray[np.float64] = np.array(_SAMPLE_SHIFT_FACTORS) * band * spacing_m
+    return shift
 
 
 def _z_crossing_counts(
