@@ -60,8 +60,9 @@ class ClaimWords:
     """The start of an answer that is a verdict by itself: ``yes``, ``go ahead``."""
     yes: str
     """A verdict also inside a sentence: "in principle, yes"."""
-    questions: str
-    """What makes a question of the engineer one about freezing or trust."""
+    questions_about_freezing: str
+    """What makes a question of the engineer one that a "yes" would answer with a claim."""
+    questions_about_trust: str
     text_around: str
     """Speaks about another part of the answer, so it could turn a statement of the program."""
 

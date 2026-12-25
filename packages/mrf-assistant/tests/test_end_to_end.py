@@ -910,8 +910,10 @@ def test_the_statement_on_trust_ignores_the_warnings_of_earlier_questions(
 
 
 def test_the_statement_on_freezing_needs_no_call(fine: ToolContext) -> None:
-    result = _ask(fine, AssistantMessage("[[program:freezing]]"))
+    result = _ask(fine, AssistantMessage("Look here.\n\n[[program:freezing]]"))
     assert _statement(result) == ENGLISH.no_freezing_times
+    assert result.answer is not None
+    assert f"\n\n{ENGLISH.no_freezing_times}\n\n" in result.answer.text
 
 
 @pytest.mark.parametrize(

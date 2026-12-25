@@ -135,7 +135,8 @@ INVENTED = Wording(
         permitted_when_affirmed="kuna",
         verdicts="ja",
         yes="ja",
-        questions="fidi",
+        questions_about_freezing="friga",
+        questions_about_trust="fidi",
         text_around="alineo",
     ),
 )
@@ -1281,3 +1282,31 @@ def test_zones_of_several_analyses_name_their_analysis(tools: tuple[str, str]) -
 def test_zones_of_one_analysis_do_not_name_it() -> None:
     log = _log(_zones_of(1, 1, "feeding_zones"), _zones_of(2, 1, "feeding_routes"))
     assert _shown("[[call-1:/zones/0/zone]]", log) == "zone 2"
+
+
+def test_the_statement_on_trust_tells_a_value_outside_its_range() -> None:
+    limits = ValidityRange(min=0.0, max=0.05, unit="m")
+    spec = NumberSpec(path="/modulus_m", unit="m", origin="computed", valid_range=limits)
+    log = _log(_record(data={"modulus_m": 0.06}, specs=(spec,)))
+    text = _shown("[[program:trust]]", log)
+    assert ENGLISH.trust_with_warnings in text
+    assert ENGLISH.trust_without_warnings not in text
+    assert "validity range" in text
+
+
+@pytest.mark.parametrize("answer", ["Look: [[program:trust]]", "[[program:trust]] Look there."])
+def test_a_statement_stands_alone(answer: str) -> None:
+    assert _problems(answer, LOGS["plain"]) == [ReferenceProblem.PLACE_OF_STATEMENT]
+
+
+def test_a_yes_belongs_to_the_last_question() -> None:
+    about_trust, other = "Can I trust it?", "Does it need a riser?"
+    for texts, is_accepted in (((about_trust, other), True), ((other, about_trust), False)):
+        resolved = resolve_answer("Yes.", log=CallLog(), wording=ENGLISH, user_texts=texts)
+        assert resolved.is_accepted is is_accepted
+
+
+def test_the_reason_for_a_rejected_yes_names_the_right_statement() -> None:
+    for question, statement in (("Will it freeze last?", "freezing"), ("Is it right?", "trust")):
+        resolved = resolve_answer("Yes.", log=CallLog(), wording=ENGLISH, user_texts=(question,))
+        assert f"[[program:{statement}]]" in resolved.explanation()

@@ -61,7 +61,8 @@ class _ClaimPatterns:
         self.permitted_when_unknown = _whole(words.permitted_when_unknown)
         self.permitted_when_pointing = _whole(words.permitted_when_pointing)
         self.permitted_when_affirmed = _whole(words.permitted_when_affirmed)
-        self.questions = _whole(words.questions)
+        self.questions_about_freezing = _whole(words.questions_about_freezing)
+        self.questions_about_trust = _whole(words.questions_about_trust)
         self.yes = _whole(words.yes)
         self.verdict = re.compile(
             rf"(?:\A|(?<=\?))[\s*_#>\"'\u201c\u201d-]*(?P<verdict>{words.verdicts})(?!\w)",
@@ -78,9 +79,13 @@ _patterns = lru_cache(_ClaimPatterns)
 
 
 def _plain(text: str) -> str:
-    """Return the text with straight apostrophes and without runs of spaces and empty lines."""
+    """Return the text with straight apostrophes and without runs of spaces and empty lines.
+
+    A hyphen between spaces becomes a dash.
+    """
     text = re.sub(r"[^\S\n]+", " ", text.replace("\u2019", "'"))
-    return re.sub(r"\n[\n ]*", "\n", text)
+    text = re.sub(r"\n[\n ]*", "\n", text)
+    return re.sub(r"(?<=\S) - ", " \u2013 ", text)
 
 
 def _clauses(text: str, patterns: _ClaimPatterns) -> Iterator[str]:
@@ -131,20 +136,23 @@ def without_permitted_words(text: str, wording: Wording) -> str:
     return _SENTENCE_RE.sub(of_sentence, _plain(text))
 
 
-def verdict(text: str, question: str, wording: Wording) -> str | None:
-    """Return the "yes" or "no" of an answer to a question about freezing or trust."""
+def verdict(text: str, question: str, wording: Wording) -> ClaimFinding | None:
+    """Return a "yes" or "no" that answers a question about freezing or trust.
+
+    The model may not answer a question of its own either: "Is it right? Yes."
+    """
     patterns = _patterns(wording)
     text = _plain(text)
-    own_answer = patterns.verdict.search(text, 1) if "?" in text else None
-    if own_answer:  # "Is it right? Yes."
-        return own_answer["verdict"]
-    if patterns.questions.search(question) is None:
+    is_about_freezing = patterns.questions_about_freezing.search(question) is not None
+    if "?" in text and (match := patterns.verdict.search(text, 1)):
+        return ClaimFinding(is_about_freezing, match["verdict"])
+    if not is_about_freezing and patterns.questions_about_trust.search(question) is None:
         return None
     if match := patterns.verdict.match(text):
-        return match["verdict"]
+        return ClaimFinding(is_about_freezing, match["verdict"])
     for clause in _clauses(text, patterns):
-        if patterns.disclaimers.search(clause) is None and (said := patterns.yes.search(clause)):
-            return said[0]
+        if patterns.disclaimers.search(clause) is None and (match := patterns.yes.search(clause)):
+            return ClaimFinding(is_about_freezing, match[0])
     return None
 
 

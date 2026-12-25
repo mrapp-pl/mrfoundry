@@ -11,6 +11,10 @@ The model writes no number. It writes references, and the program writes the phr
 ``[[quote:12 mm]]``                    ``you wrote: "Is it 12 mm?"``
 ``[[call-4:/smallest]]``               ``smallest of 2 compared values: modulus of zone 1 =
                                        16.2 mm``, for a call of the comparison tool
+``[[program:freezing]]``               that there are no freezing times, as a sentence of the
+                                       program
+``[[program:trust]]``                  that the program cannot say whether the results for this
+                                       question are right, and whether it warns about them
 =====================================  ==================================================
 
 The part before the colon is the id of a successful call, then comes the JSON Pointer of an
@@ -31,7 +35,7 @@ Warnings (AGENTS.md rule 11): a value outside its validity range, and every valu
 warnings, carries a mark. The warning stands under the line of the first such value, or under the
 table, whether the model mentions it or not.
 
-What this does not find: a wrong claim in words around a phrase ("this zone freezes last"). The
+What this does not find: a wrong claim in words around a phrase ("the riser stands well"). The
 phrase names its own quantity and part, so the reader can see what the number is about. When a
 tool gave different results or got different inputs, the phrase names the calculation with its
 inputs, also those that the model chose; when another tool has a value of the same name, it names
@@ -234,12 +238,12 @@ _EXPLANATIONS: Final = {
         "not judge them or say that there are none"
     ),
     TextProblem.FREEZING: (
-        "says when something freezes; no tool gives that. Put [[program:freezing]] in a paragraph "
-        "of its own, or say that no tool can tell"
+        "says when something freezes, or answers yes or no to that; no tool gives it. Put "
+        "[[program:freezing]] in a paragraph of its own, or say that no tool can tell"
     ),
     TextProblem.TRUST: (
-        "judges a result; no tool says whether it is right. Put [[program:trust]] in a paragraph "
-        "of its own, or say that you cannot tell"
+        "judges a result, or answers yes or no to that; no tool says whether it is right. "
+        "Put [[program:trust]] in a paragraph of its own, or say that you cannot tell"
     ),
     TextProblem.JUDGMENT: (
         "compares or calculates; use a reference to a yes/no result or to a comparison of a tool "
@@ -360,8 +364,9 @@ def resolve_answer(
         findings.append(ReferenceFinding(ReferenceProblem.BROKEN, place))
     typed = re.sub(r"[\[\]]", " ", typed)
     findings += text_findings(typed, wording)
-    if word := verdict(typed, user_texts[-1] if user_texts else "", wording):
-        findings.append(TextFinding(TextProblem.TRUST, word))
+    if said := verdict(typed, user_texts[-1] if user_texts else "", wording):
+        problem = TextProblem.FREEZING if said.is_about_freezing else TextProblem.TRUST
+        findings.append(TextFinding(problem, said.text))
     if PROGRAM_STATEMENTS & set(references) and (word := speaks_about_the_text(typed, wording)):
         findings.append(ReferenceFinding(ReferenceProblem.PLACE_OF_STATEMENT, word))
     if findings:

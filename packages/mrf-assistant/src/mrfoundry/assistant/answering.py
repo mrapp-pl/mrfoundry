@@ -22,6 +22,7 @@ to pour") or a wrong frame around a true value ("modulus of the riser you need: 
   example values, remarks and warnings in boxes of their own. Color alone is not enough.
 - Show :attr:`AnswerPartKind.FILE_TEXT` and quotes as such, and no part as Markdown or HTML: a
   part named ``flange <v2>`` would hide everything after its name.
+- Show :attr:`AnswerPartKind.STATEMENT` as a sentence of the program, like a remark.
 - Keep the warnings next to the values they follow, and the note always in view.
 - Show the results and warnings of the call log when there is no answer.
 
