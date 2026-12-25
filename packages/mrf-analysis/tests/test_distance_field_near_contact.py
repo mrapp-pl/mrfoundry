@@ -141,8 +141,8 @@ def test_a_gap_between_two_bodies_is_told_by_the_generator_alone() -> None:
     analysis = analyze_distance_field(generate_voxel_grid(_two_blocks(0.003), 0.0025))
     assert analysis.field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
     (warning,) = [w for w in analysis.warnings if w.quantity == NEAR_BODIES_QUANTITY]
-    # It says what the gap does to the distances; the voxels are 2.5 mm, the diagonal 4.33 mm.
-    assert "across less than one voxel diagonal (4.33 mm), the distances in the" in warning.message
+    # It says what the gap does to the distances; the gap is below the diagonal.
+    assert "the distances in the whole casting can be too large" in warning.message
     assert BODY_GAP_QUANTITY not in [w.quantity for w in analysis.warnings]
 
 
