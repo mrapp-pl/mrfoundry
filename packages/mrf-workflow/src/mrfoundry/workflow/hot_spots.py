@@ -61,6 +61,14 @@ A zone has no reference volume of its own, so the step checks the whole casting:
   with the quantity
   :data:`~mrfoundry.analysis.modulus.MODULUS_REFERENCE_VOLUME_QUANTITY` says so.
 
+Thin walls in a zone
+--------------------
+
+A zone also holds the thin walls and bars that drain into its hot spot, and they lower its
+modulus. When the thick part of the zone alone has a clearly higher modulus, the zone warns with
+the quantity :data:`~mrfoundry.analysis.zone_block.ZONE_BLOCK_MODULUS_QUANTITY`
+(:mod:`mrfoundry.analysis.zone_block`). The modulus of the zone itself stays that of the whole.
+
 Shape-factor descriptor
 -----------------------
 
@@ -133,8 +141,12 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     RegionModulus,
     VolumeAttribution,
-    attribute_volume,
     region_reference_volume_m3,
+)
+from mrfoundry.analysis.zone_block import (
+    attribute_zones_and_blocks,
+    block_moduli,
+    block_modulus_warning,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -368,13 +380,29 @@ def analyze_hot_spots(
     if report_stage is not None:
         report_stage(STAGE_ZONE_MODULI)
     start = time.perf_counter()
-    volumes = attribute_volume(field.grid, hot_spots.zones, mesh)
+    parts = attribute_zones_and_blocks(hot_spots, mesh)
+    volumes = parts.zone_volumes
     reference_volume_m3, volume_warnings = _reference_volume(mesh, field.grid, volumes)
-    moduli = zone_moduli(hot_spots, mesh, reference_volume_m3=reference_volume_m3, volumes=volumes)
+    moduli = zone_moduli(
+        hot_spots,
+        mesh,
+        reference_volume_m3=reference_volume_m3,
+        attribution=parts.zone_surface,
+        volumes=volumes,
+    )
+    thick_parts = {
+        modulus.region: warning
+        for modulus, block in zip(moduli, block_moduli(hot_spots, mesh, parts), strict=True)
+        if (warning := block_modulus_warning(modulus.region, modulus.modulus_m, block.modulus_m))
+    }
     moduli_s = time.perf_counter() - start
 
     zones = tuple(
-        _feeding_zone(spot, modulus, volume_warnings)
+        _feeding_zone(
+            spot,
+            modulus,
+            (*volume_warnings, *([thick_parts[spot.zone]] if spot.zone in thick_parts else [])),
+        )
         for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True)
     )
     # The warnings about the volume are the same for every zone (the volumes and their check are
@@ -384,6 +412,7 @@ def analyze_hot_spots(
             *hot_spots.warnings,
             *(w for modulus in moduli for w in modulus.warnings),
             *volume_warnings,
+            *thick_parts.values(),
         )
     )
     return FeedingZoneAnalysis(
@@ -494,11 +523,11 @@ def _reference_volume(
 
 
 def _feeding_zone(
-    spot: HotSpot, modulus: RegionModulus, volume_warnings: tuple[RuleWarning, ...]
+    spot: HotSpot, modulus: RegionModulus, other_warnings: tuple[RuleWarning, ...]
 ) -> FeedingZone:
     if modulus.region != spot.zone:  # pragma: no cover - zone_moduli keeps the zone order
         raise RuntimeError(f"modulus of region {modulus.region} given for zone {spot.zone}")
-    warnings: tuple[RuleWarning, ...] = (*spot.warnings, *modulus.warnings, *volume_warnings)
+    warnings: tuple[RuleWarning, ...] = (*spot.warnings, *modulus.warnings, *other_warnings)
     shape_factor = (
         spot.inscribed_radius_m / modulus.modulus_m
         if modulus.modulus_m is not None and modulus.modulus_m > 0.0

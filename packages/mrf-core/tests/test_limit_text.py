@@ -53,6 +53,11 @@ def test_a_negative_value_above_its_limit_never_reads_as_zero() -> None:
     assert outside_limit_texts(-0.0002, -1.0, side="above", value_spec=".2f") == ("-0.0002", "-1")
 
 
+def test_a_value_above_a_limit_of_zero_gets_only_the_decimals_it_needs() -> None:
+    # Two decimals read 0.00, the limit itself; the third is the first that reads above it.
+    assert outside_limit_texts(0.00346, 0.0, side="above", value_spec=".2f") == ("0.003", "0")
+
+
 def test_a_value_above_its_limit_with_significant_digits() -> None:
     assert outside_limit_texts(0.05, 0.04, side="above") == ("0.05", "0.04")
     assert outside_limit_texts(0.04000004, 0.04, side="above") == ("0.04000004", "0.04")

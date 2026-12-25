@@ -214,8 +214,15 @@ def fill_material(
     triangles_m: NDArray[np.float64],
     layout: GridLayout,
     face_weights: NDArray[np.int8] | None = None,
+    *,
+    largest_coordinate_m: float = 0.0,
 ) -> MaterialFill:
     """Fill a voxel grid as :func:`voxelize_triangles` does and add the stacked volume.
+
+    The coordinate band of the fill (module docstring) comes from the largest absolute coordinate
+    of the triangles, or from ``largest_coordinate_m`` where that is larger. Bodies that are filled
+    one by one on the same lattice need the same value, the largest one of them all. Otherwise a
+    voxel center near the plane where two of them touch can lie outside both (issue #2502).
 
     Raises:
         ValueError: If the layout spacing or origin is not valid; they are checked
@@ -238,7 +245,7 @@ def fill_material(
             would otherwise give a wrong grid with numpy warnings and no error (issue
             #1656).
     """
-    grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights)
+    grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights, largest_coordinate_m)
     stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
     return MaterialFill(grid=grid, stacked_volume_m3=stacked_volume_m3)
 
@@ -247,6 +254,7 @@ def _fill(
     triangles_m: NDArray[np.float64],
     layout: GridLayout,
     face_weights: NDArray[np.int8] | None,
+    largest_coordinate_m: float = 0.0,
 ) -> tuple[VoxelGrid, int, float]:
     """The filled grid, the sum of the material counts and the cell volume.
 
@@ -269,7 +277,8 @@ def _fill(
     weights = None if face_weights is None else np.asarray(face_weights, dtype=np.float64)
     if weights is not None and weights.shape != (len(triangles),):
         raise ValueError("face_weights must have one weight per triangle")
-    band = coordinate_band_voxels(max_abs_coordinate_m(triangles), spacing)
+    largest_m = max(max_abs_coordinate_m(triangles), largest_coordinate_m)
+    band = coordinate_band_voxels(largest_m, spacing)
     shift = np.array(_SAMPLE_SHIFT_FACTORS) * band * spacing
     crossings = _z_crossing_counts(triangles, first_center, spacing, (nx, ny, nz), shift, weights)
     # In place: the cumulative sum and the parity reuse the crossing counts (memory, see

@@ -30,11 +30,11 @@ from mrfoundry.analysis.modulus import (
     SHAPE_FACTORS,
     Shape,
 )
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import VolumeFallback, VoxelGrid
+from mrfoundry.mesh import VolumeFallback, VoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
-from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
     STAGE_ZONE_MODULI,
@@ -61,11 +61,10 @@ VOXELS_PER_INSCRIBED_RADIUS = 10
 @pytest.fixture
 def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every volume counted in voxels, as for a model without usable volume fractions."""
-    for step in ("distance_analysis", "hot_spots"):
-        monkeypatch.setattr(
-            f"mrfoundry.workflow.{step}.attribute_volume",
-            lambda grid, labels, _: count_volume(grid, labels, VolumeFallback.UNDETERMINED_CELLS),
-        )
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
 
 
 def _boxes(*boxes: tuple[tuple[float, float, float], tuple[float, float, float]]) -> SurfaceMesh:
@@ -891,6 +890,19 @@ def test_overlapping_bodies_that_share_an_edge_are_kept_apart() -> None:
     assert casting.modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=0.02)
     zones = analyze_hot_spots(casting, mesh).zones
     assert sum(zone.cooling_area_m2 for zone in zones) == pytest.approx(exact_m2, rel=0.02)
+
+
+def test_a_boss_on_a_thin_plate_warns_on_its_zone_and_once_on_the_analysis() -> None:
+    mesh = _boxes(((0.0, 0.0, 0.0), (0.1, 0.1, 0.008)), ((0.03, 0.03, 0.0), (0.07, 0.07, 0.04)))
+    result = analyze_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.002)), mesh)
+    (zone,) = result.zones
+    for warnings in (zone.warnings, result.warnings):
+        (warning,) = [w for w in warnings if w.quantity == ZONE_BLOCK_MODULUS_QUANTITY]
+        assert warning.value is not None
+        assert zone.modulus_m is not None
+        assert warning.value > 1.3 * zone.modulus_m
+    # The modulus of the zone stays that of the whole zone.
+    assert zone.modulus_m == result.moduli[0].modulus_m
 
 
 # Issue #2481: two cubes joined by a bar of 24 mm x 24 mm, all flush at y = 0 except the bar.

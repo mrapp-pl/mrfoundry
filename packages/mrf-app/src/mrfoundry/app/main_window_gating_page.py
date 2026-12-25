@@ -30,6 +30,7 @@ from mrfoundry.app.report_export import (
     report_format,
     write_report_bytes,
 )
+from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, build_versions
 from mrfoundry.report.gating_page import render_gating_page
 
 if TYPE_CHECKING:
@@ -111,19 +112,27 @@ def export_gating_page(window: MainWindow, output: Path) -> bool:
 
 def _page(window: MainWindow, *, for_print: bool) -> str:
     """The page of the shown result. The project and its mold top are those of the result:
-    ``main_window_gating.update_gating`` removes it when they change."""
+    ``main_window_gating.update_gating`` removes it when they change. The SHA-256 is that of the
+    file the shown mesh was read from."""
     request, result = window._gating.shown, window.gating_result_panel.result
     loaded, imported = window._loaded_project, window._import_result
     assert request is not None
     assert result is not None
     assert loaded is not None
     assert imported is not None
+    reference = loaded.project.casting_model
+    assert reference is not None
+    versions = build_versions()
     return render_gating_page(
         request.inputs,
         result,
         project_name=loaded.project.name,
+        model_path=reference.path,
+        model_sha256=imported.sha256,
         mold_top=_mold_top_text(window.mold_orientation),
         gate_level_source=_FROM_PARTING_PLANE if request.from_parting_plane else _FROM_PANEL,
+        build_commit=versions[BUILD_COMMIT_KEY],
+        app_version=versions[APP_VERSION_KEY],
         import_warnings=[warning.message for warning in imported.warnings],
         for_print=for_print,
     )
