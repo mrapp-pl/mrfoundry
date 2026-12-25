@@ -1314,7 +1314,7 @@ warning: the volume profile covers the casting alone: the risers fill together w
 
 ### `mrf solidify`
 
-Simulates how the casting of a project freezes in its mold: when each kind of metal (casting, risers,
+Simulates how the casting of a project freezes in its mold: when each metal body (casting, riser,
 gating system) is solid and which place freezes last. The casting, its alloy and its mold top come
 from the project, the materials from a foundry profile (`--profile`), everything else from a TOML
 file (`--inputs`). Nothing is stored in the project.
@@ -1400,7 +1400,7 @@ voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
 estimate memory: 2.3 MB
 estimate time steps: at most 48000 of 0.02083 s
-estimate duration: at most about 11.47 s on this computer
+estimate duration: at most about 11.92 s on this computer
 result: all metal is solid
 model: simulation of the heat flow, not compared with measured castings
 stored: nothing is stored in the project
@@ -1409,7 +1409,7 @@ pour temperature: 1000 K (726.85 degC), from the input file, source keys: FakePo
 mold temperature: 300 K (26.85 degC), from the input file, source keys: FakeMold2000
 all metal solid after: 6.416 s
 casting: solid after 6.416 s, volume 64 cm3
-risers: the last one solid after 3.485 s, volume 8 cm3
+body riser 1: riser, solid after 3.485 s, volume 8 cm3
 last place to freeze: x 17.5, y 17.5, z 22.5 mm, in the casting
 warnings: 4, 1 of them printed before the run
 warning: contact_fictitious_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
@@ -1438,9 +1438,13 @@ wrote cube.h5
   second Ctrl-C ends the command at once: during the run without a result, after it without the file.
 - **When stdout cannot be written**, the result is printed to stderr after a `note:`. This happens with
   `mrf solidify ... | tee log`, because a Ctrl-C in the terminal ends `tee` as well; `tee -i` goes on.
-- **The times** are those of a kind of metal, not of a single body: with two risers the line `risers:`
-  has the time of the one that freezes last, and nothing says when the other one was solid
-  ([#2569](https://github.com/mrapp-pl/mrfoundry/issues/2569)).
+- **`casting:` and `body ...:`** give the time and the volume of each metal body. Two risers in one
+  model file, or a whole gating system, are one body with one time, that of the last of them: give each
+  riser a table `[[bodies]]` of its own. Chills, sleeves and cores have no line. The volume counts the
+  voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
+- **A model whose surface runs through itself**, or that has overlapping bodies in one file, is
+  simulated with a `warning:`, because the grid fills such a place only once. `mrf gating` refuses it: it
+  needs the volume of the surface, which counts the place twice.
 - **`last place to freeze`** is the center of the voxel with the latest time. When several places
   freeze at the same time, only one of them is given. In the example it is a voxel next to the axis of
   the cube, not a point on it.

@@ -3735,8 +3735,12 @@ wall [mm]</source>
         <translation>Odlew</translation>
     </message>
     <message>
-        <source>Risers</source>
-        <translation>Nadlewy</translation>
+        <source>Riser</source>
+        <translation>Nadlew</translation>
+    </message>
+    <message>
+        <source>{kind}: no voxel, so no time</source>
+        <translation>{kind}: brak wokseli, więc brak czasu krzepnięcia</translation>
     </message>
     <message>
         <source>Gating system</source>

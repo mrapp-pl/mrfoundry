@@ -66,7 +66,7 @@ def kind_text(category: MaterialCategory) -> str:
     """The name of a kind of metal."""
     texts = {
         MaterialCategory.CASTING: QCoreApplication.translate("SolidificationTexts", "Casting"),
-        MaterialCategory.RISER: QCoreApplication.translate("SolidificationTexts", "Risers"),
+        MaterialCategory.RISER: QCoreApplication.translate("SolidificationTexts", "Riser"),
         MaterialCategory.GATING: QCoreApplication.translate("SolidificationTexts", "Gating system"),
     }
     return texts[category]
@@ -138,23 +138,30 @@ def summary_texts(rows: SolidificationRows) -> list[str]:
                 "Not all metal is solid: {percent} % of it was not solid at {time}.",
             ).format(percent=rows.unfinished_percent, time=time_text(rows.end))
         )
-    for kind in rows.kinds:
-        if kind.solid_after is not None:
+    for body in rows.bodies:
+        kind = kind_text(body.category)
+        if body.category is not MaterialCategory.CASTING:
+            kind = f"{kind} ({body.name})"
+        if body.unfinished_percent is None:
+            text = QCoreApplication.translate(
+                "SolidificationTexts", "{kind}: no voxel, so no time"
+            ).format(kind=kind)
+        elif body.solid_after is not None:
             text = QCoreApplication.translate(
                 "SolidificationTexts", "{kind}: solid after {time}, volume {volume} cm³"
             ).format(
-                kind=kind_text(kind.category),
-                time=time_text(kind.solid_after),
-                volume=kind.volume_cm3,
+                kind=kind,
+                time=time_text(body.solid_after),
+                volume=body.volume_cm3,
             )
         else:
             text = QCoreApplication.translate(
                 "SolidificationTexts",
                 "{kind}: {percent} % not solid at the end, volume {volume} cm³",
             ).format(
-                kind=kind_text(kind.category),
-                percent=kind.unfinished_percent,
-                volume=kind.volume_cm3,
+                kind=kind,
+                percent=body.unfinished_percent,
+                volume=body.volume_cm3,
             )
         lines.append(text)
     if rows.last_place is not None:

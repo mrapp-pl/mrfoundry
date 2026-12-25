@@ -16,8 +16,7 @@ The last place to freeze is the center of the voxel with the latest solidificati
 only when all metal is solid at the end of the run. A casting can have several places that freeze at
 nearly the same time, such as two equal bosses; only one of them is given.
 
-The times are those of a kind of metal (casting, risers, gating), because the result has no cells of
-a single body: two risers have one time, that of the later one.
+Each metal body has a row with its own time. Two risers in one model file are one body.
 """
 
 from __future__ import annotations
@@ -35,8 +34,8 @@ from mrfoundry.mesh import MaterialCategory, MaterialDomain
 from mrfoundry.workflow import RunEstimate, RunProgress, SolidificationRun, format_megabytes
 
 __all__ = [
+    "BodyRow",
     "EstimateRows",
-    "KindRow",
     "LastPlace",
     "ProgressRow",
     "SolidificationRows",
@@ -65,21 +64,24 @@ class TimeCell:
 
 
 @dataclass(frozen=True)
-class KindRow:
-    """One kind of metal.
+class BodyRow:
+    """One metal body.
 
     Attributes:
+        name: name of the body in the inputs; that of the casting is fixed.
         category: casting, riser or gating.
         volume_cm3: volume of its voxels.
         solid_after: when its last voxel became solid; ``None`` when it was not all solid at the
-            end of the run.
-        unfinished_percent: share of its volume that was not solid at the end.
+            end of the run, or has no voxel.
+        unfinished_percent: share of its volume that was not solid at the end; ``None`` when it has
+            no voxel.
     """
 
+    name: str
     category: MaterialCategory
     volume_cm3: str
     solid_after: TimeCell | None
-    unfinished_percent: str
+    unfinished_percent: str | None
 
 
 @dataclass(frozen=True)
@@ -99,7 +101,7 @@ class SolidificationRows:
         end: simulated time at the end of the run.
         unfinished_percent: share of the metal that was not solid at the end.
         stopped: whether the user stopped the run.
-        kinds: one row for each kind of metal.
+        bodies: one row for each metal body, the casting first.
         last_place: the last place to freeze; ``None`` when not all metal was solid.
         remelted_cells: voxels that were solid and melted again.
         spacing_mm: voxel edges along x, y and z.
@@ -110,7 +112,7 @@ class SolidificationRows:
     end: TimeCell
     unfinished_percent: str
     stopped: bool
-    kinds: tuple[KindRow, ...]
+    bodies: tuple[BodyRow, ...]
     last_place: LastPlace | None
     remelted_cells: int
     spacing_mm: tuple[str, str, str]
@@ -168,20 +170,23 @@ def solidification_rows(
 ) -> SolidificationRows:
     """The display texts of ``run``."""
     result = run.result
-    kinds = tuple(
-        KindRow(
-            category=region.category,
-            volume_cm3=_number(m3_to_cm3(region.volume_m3), decimal_point),
+    bodies = tuple(
+        BodyRow(
+            name=body.name,
+            category=body.category,
+            volume_cm3=_number(m3_to_cm3(body.volume_m3), decimal_point),
             solid_after=(
                 None
-                if region.last_solidification_time_s is None
-                else time_cell(region.last_solidification_time_s, decimal_point)
+                if body.last_solidification_time_s is None
+                else time_cell(body.last_solidification_time_s, decimal_point)
             ),
-            unfinished_percent=_percent(
-                region.unfinished_volume_m3 / region.volume_m3, decimal_point
+            unfinished_percent=(
+                _percent(body.unfinished_volume_m3 / body.volume_m3, decimal_point)
+                if body.volume_m3 > 0.0
+                else None
             ),
         )
-        for region in run.regions
+        for body in run.bodies
     )
     times = [region.last_solidification_time_s for region in run.regions]
     known = [time_s for time_s in times if time_s is not None]
@@ -193,7 +198,7 @@ def solidification_rows(
         end=time_cell(result.end_time_s, decimal_point),
         unfinished_percent=_percent(unfinished_m3 / volume_m3, decimal_point),
         stopped=result.stopped_by_caller,
-        kinds=kinds,
+        bodies=bodies,
         last_place=_last_place(run, decimal_point) if all_solid else None,
         remelted_cells=result.remelted_cells,
         spacing_mm=spacing_mm_texts(result.domain, decimal_point),

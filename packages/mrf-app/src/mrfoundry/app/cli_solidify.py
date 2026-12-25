@@ -99,7 +99,7 @@ NOT_STORED: Final = "nothing is stored in the project"
 
 _KINDS: Final[Mapping[str, str]] = {
     "casting": "casting",
-    "riser": "risers",
+    "riser": "riser",
     "gating": "gating system",
 }
 """The kinds of metal by the value of ``MaterialCategory``."""
@@ -947,15 +947,18 @@ def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> li
             f"all metal solid after: not reached; {rows.unfinished_percent} % of the metal was not "
             f"solid at {_time(rows.end)}"
         )
-    for kind in rows.kinds:
-        name = _KINDS[kind.category.value]
-        if kind.solid_after is not None:
-            # Several risers have one time (issue #2569).
-            last = "the last one " if kind.category.value == "riser" else ""
-            text = f"{last}solid after {_time(kind.solid_after)}"
+    for body in rows.bodies:
+        kind = _KINDS[body.category.value]
+        # "body" keeps the name of a body apart from the other lines.
+        label = f"{kind}:" if body.category.value == "casting" else f"body {body.name}: {kind},"
+        if body.unfinished_percent is None:
+            lines.append(f"{label} no voxel on this grid, so no time")
+            continue
+        if body.solid_after is not None:
+            text = f"solid after {_time(body.solid_after)}"
         else:
-            text = f"{kind.unfinished_percent} % not solid at the end"
-        lines.append(f"{name}: {text}, volume {kind.volume_cm3} cm3")
+            text = f"{body.unfinished_percent} % not solid at the end"
+        lines.append(f"{label} {text}, volume {body.volume_cm3} cm3")
     if rows.last_place is not None:
         x, y, z = rows.last_place.position_mm
         lines.append(

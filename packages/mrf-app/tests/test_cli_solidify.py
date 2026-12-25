@@ -53,7 +53,6 @@ fake = importlib.import_module("fictitious_solidification")
 
 INPUTS: str = fake.INPUTS
 EDGE_MM = 40.0
-VOLUME_CM3 = {"casting": 64, "risers": 8}
 PROCESS_TIMEOUT_S = 120
 
 RISER = """
@@ -250,11 +249,13 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
     )
     _assert_same_fields(bench, direct)
     lines = _lines(out)
-    for region, label in zip(direct.regions, ("casting", "risers"), strict=True):
-        assert lines[label] == (
-            f"{'the last one ' * (label == 'risers')}solid after "
-            f"{region.last_solidification_time_s:.4g} s, volume {VOLUME_CM3[label]} cm3"
-        )
+    casting, riser = direct.bodies
+    assert lines["casting"] == (
+        f"solid after {casting.last_solidification_time_s:.4g} s, volume 64 cm3"
+    )
+    assert lines["body riser 1"] == (
+        f"riser, solid after {riser.last_solidification_time_s:.4g} s, volume 8 cm3"
+    )
     assert lines["input mold above the open top"] == "0 mm"
     assert lines["input body riser 1"].startswith("riser, open top, 20 x 20 x 20 mm, ")
     assert lines["input body chill 1"].startswith(f"chill, {fake.CHILL}, 10 x 20 x 20 mm, ")
@@ -264,6 +265,85 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
     # The warning about the warm outer sides, in the words of the input file, not of Python.
     assert 'give that side as a condition of kind "symmetry_plane"' in err
     assert "SymmetryPlane" not in err
+
+
+def _riser(name: str) -> str:
+    return RISER.replace("riser 1", name).replace("riser.stl", f"{name}.stl")
+
+
+def test_each_riser_has_its_own_time(bench: Bench) -> None:
+    for name, bounds in {
+        "small": ((0, 0, EDGE_MM), (10, 10, 50)),
+        "large": ((20, 10, EDGE_MM), (40, 30, 70)),
+        "pin": ((1, 30, EDGE_MM), (2, 31, 41)),  # lies between the centers of the voxels
+    }.items():
+        trimesh.creation.box(bounds=bounds).export(bench.folder / f"{name}.stl")
+    bench.write(INPUTS + "".join(_riser(name) for name in ("small", "large", "pin")))
+    code, out, err = bench.solidify("--no-file", "--yes")
+    assert code == cli.EXIT_OK, err
+    lines = _lines(out)
+    seconds = {}
+    for name, volume in {"small": "1", "large": "12"}.items():
+        kind, time, shown_volume = lines[f"body {name}"].split(", ")
+        assert (kind, shown_volume) == ("riser", f"volume {volume} cm3")
+        seconds[name] = float(time.removeprefix("solid after ").removesuffix(" s"))
+    assert 0.0 < seconds["small"] < seconds["large"]
+    assert lines["body pin"] == "riser, no voxel on this grid, so no time"
+    assert "pin" in err  # the domain warns about it
+    assert "risers" not in lines
+
+
+def _crossed_bar(path: Path) -> None:
+    """A closed bar of 10 x 10 mm whose last arm runs through its first one."""
+    points = np.array([(0, 0, 5), (60, 0, 5), (60, 40, 5), (30, 40, 5), (30, -20, 5)], dtype=float)
+    steps = np.diff(points, axis=0)
+    steps /= np.linalg.norm(steps, axis=1)[:, None]
+    sides = np.cross((0.0, 0.0, 1.0), steps)
+    rings = []
+    for k, point in enumerate(points):
+        before, after = sides[max(k - 1, 0)], sides[min(k, len(sides) - 1)]
+        side = (before + after) / (1.0 + before @ after)
+        rings += [
+            point + 5.0 * (x * side + np.array((0.0, 0.0, z)))
+            for x, z in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+        ]
+    faces = [(0, 2, 1), (0, 3, 2)]
+    for k in range(4 * (len(points) - 1)):
+        far = k + 1 if k % 4 < 3 else k - 3
+        faces += [(k, far, far + 4), (k, far + 4, k + 4)]
+    last = 4 * (len(points) - 1)
+    faces += [(last, last + 1, last + 2), (last, last + 2, last + 3)]
+    mesh = trimesh.Trimesh(np.array(rings), np.array(faces), process=False)
+    if mesh.volume < 0.0:
+        mesh.invert()
+    mesh.export(path)
+
+
+def test_a_body_that_runs_through_itself_gives_a_warning_and_fills_the_place_once(
+    bench: Bench,
+) -> None:
+    # Unlike `mrf gating`, which needs the volume of the surface: 190 mm of bar of 1 cm2 give
+    # 19 cm3 there, of which the crossing of 1 cm3 is counted twice.
+    _crossed_bar(bench.folder / "bar.stl")
+    code, _, err = bench.main(
+        "import", bench.folder / "bar.stl", "-o", bench.project, "--unit", "mm", "--force"
+    )
+    assert code == cli.EXIT_OK, err
+    bench.write(f'alloy_id = "{fake.ALLOY}"\n' + INPUTS)
+    code, out, err = bench.solidify("-o", bench.results, "--yes")
+    assert code == cli.EXIT_OK, err
+    assert err.count("the surface runs through itself") == 1
+    assert _lines(out)["casting"].endswith(", volume 18 cm3")
+    stored = [warning.message for warning in load_solidification_result(bench.results).warnings]
+    assert sum("the surface runs through itself" in message for message in stored) == 1
+
+
+def test_the_warning_names_the_body_that_runs_through_itself(bench: Bench) -> None:
+    _crossed_bar(bench.folder / "riser.stl")
+    bench.write(INPUTS + RISER)
+    _, _, err = bench.solidify("--estimate-only")
+    (line,) = [line for line in err.splitlines() if "the surface runs through itself" in line]
+    assert line.startswith("warning: riser 1: ")
 
 
 def test_the_file_holds_the_warnings_of_the_models_of_the_bodies(bench: Bench) -> None:

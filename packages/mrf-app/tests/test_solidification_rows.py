@@ -10,6 +10,7 @@ import dataclasses
 import importlib
 import sys
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -76,7 +77,7 @@ def _run(folder: Path, end_time_s: float, *, stop: bool = False) -> Solidificati
             mold_temperature_k=SourcedValue(300.0, ()),
             sand_thickness_m=0.02,
             spacing_m=0.005,
-            bodies=(MoldAssemblyBody("riser", BodyRole.RISER, meshes[1]),),
+            bodies=(MoldAssemblyBody("top", BodyRole.RISER, meshes[1]),),
         ),
         resolver=ProfileResolver(profile),
         stop_requested=(lambda: True) if stop else None,
@@ -109,21 +110,21 @@ def test_the_rows_of_a_finished_run(solid: SolidificationRun) -> None:
     rows = solidification_rows(solid)
     times = solid.result.solidification_time_s
     ids = solid.result.domain.material_ids
-    assert [kind.category for kind in rows.kinds] == [
-        MaterialCategory.CASTING,
-        MaterialCategory.RISER,
+    assert [(body.name, body.category) for body in rows.bodies] == [
+        ("casting", MaterialCategory.CASTING),
+        ("top", MaterialCategory.RISER),
     ]
-    assert [kind.volume_cm3 for kind in rows.kinds] == ["64", "8"]
-    for kind in rows.kinds:
+    assert [body.volume_cm3 for body in rows.bodies] == ["64", "8"]
+    for body in rows.bodies:
         (number,) = [
             index
             for index in np.unique(ids)
-            if solid.result.domain.table[int(index)].category is kind.category
+            if solid.result.domain.table[int(index)].category is body.category
         ]
         latest = float(np.nanmax(times[ids == number]))
-        assert kind.solid_after == TimeCell(latest, f"{latest:.4g}", None)
-        assert kind.unfinished_percent == "0"
-    assert rows.solid_after == rows.kinds[0].solid_after
+        assert body.solid_after == TimeCell(latest, f"{latest:.4g}", None)
+        assert body.unfinished_percent == "0"
+    assert rows.solid_after == rows.bodies[0].solid_after
     assert rows.unfinished_percent == "0"
     assert not rows.stopped
     assert rows.spacing_mm == ("5", "5", "5")
@@ -148,7 +149,7 @@ def test_a_run_that_is_not_solid_has_no_time_and_no_last_place(
     unfinished: SolidificationRun,
 ) -> None:
     rows = solidification_rows(unfinished, ",")
-    casting, riser = rows.kinds
+    casting, riser = rows.bodies
     assert rows.solid_after is None
     assert rows.last_place is None
     assert casting.solid_after is None
@@ -188,13 +189,13 @@ def test_the_summary_in_polish_has_decimal_commas(
     switcher.set_language("pl")
     rows = solidification_rows(unfinished, language_decimal_point("pl"))
     lines = texts.summary_texts(rows)
-    casting, riser = rows.kinds
+    casting, riser = rows.bodies
     assert riser.solid_after is not None
     assert "," in riser.solid_after.seconds
     assert lines == [
         f"Nie cały metal zakrzepł: {rows.unfinished_percent} % nie zakrzepło do chwili 4,5 s.",
         f"Odlew: {casting.unfinished_percent} % niezakrzepłe na koniec symulacji, objętość 64 cm³",
-        f"Nadlewy: czas krzepnięcia {riser.solid_after.seconds} s, objętość 8 cm³",
+        f"Nadlew (top): czas krzepnięcia {riser.solid_after.seconds} s, objętość 8 cm³",
         f"Ostrzeżenia: {rows.warning_count}",
     ]
 
@@ -213,6 +214,19 @@ def test_the_summary_of_a_finished_run(
     assert texts.summary_texts(rows)[-2] == (
         f"Miejsce, które krzepnie ostatnie (x; y; z): {x}; {y}; {z} mm (Odlew)"
     )
+
+
+def test_a_body_without_a_voxel_has_no_time(
+    solid: SolidificationRun, switcher: LanguageSwitcher
+) -> None:
+    casting, riser = solid.bodies
+    empty = replace(riser, name="pin", volume_m3=0.0, last_solidification_time_s=None)
+    rows = solidification_rows(replace(solid, bodies=(casting, riser, empty)))
+    assert rows.bodies[2].solid_after is None
+    assert rows.bodies[2].unfinished_percent is None
+    assert texts.summary_texts(rows)[3] == "Riser (pin): no voxel, so no time"
+    switcher.set_language("pl")
+    assert texts.summary_texts(rows)[3].startswith("Nadlew (pin): brak wokseli")
 
 
 def test_a_stopped_run_says_so_first(

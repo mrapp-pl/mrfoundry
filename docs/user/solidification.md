@@ -98,9 +98,9 @@ results file yet: use `--no-file` instead of `-o casting.h5` there.
 - `result:` says first whether the run is complete. After `INCOMPLETE` the times below it are not those
   of the whole casting.
 - `all metal solid after:` is the time from the full mold until the last metal is solid.
-- `casting:`, `risers:` and `gating system:` have the time of each kind of metal. A riser that is solid
-  before the casting can no longer feed it. **With several risers the time is that
-  of the last one of them.** The program does not say yet when each riser is solid.
+- `casting:` and a line `body ...:` for each riser and the gating system have the time of that body. A
+  riser that is solid before the casting can no longer feed it. **Give each riser a model file of its
+  own:** two risers in one file have one time, that of the last one of them.
 - `last place to freeze:` gives a point in the coordinates of the model. In the casting it is a place
   that the riser may not feed; in a riser it is where you want it.
 - `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
