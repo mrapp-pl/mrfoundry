@@ -35,4 +35,16 @@ At this time 9 draws were finished and all of them had been skipped (sand, or fa
 hours without freezing. They now end at the time beyond which the case is skipped anyway, and are repeated with 12 sand cells before
 a case is skipped. The rules, the limits and the predictions did not change.
 
-**05:55 UTC, 13 counted cases:** the runs stood still from about 02:10 to 05:45. Fixed now: they stop at 09:30 UTC, and every case finished by then counts.
+**05:40 UTC, 13 counted cases:** the runs stood still from about 02:10 to 05:45. Fixed now: they stop at 09:30 UTC, and every case finished by then counts.
+
+## Moved walls on the 50 new cases of study/riser-margin (`offnew.py`)
+
+| Error of the margin in points | median | 90th percentile | largest | wrong order beyond a tie of 2 points |
+|---|---|---|---|---|
+| today | 1.06 | 11.2 | 30.3 | 1 case "later", 1 case "earlier" |
+| factor per body (`v3`) | 0.99 | 3.9 | 17.1 | 0 |
+| moved walls (`v4`) | 0.67 | 2.8 | 14.3 | 0 |
+
+1. **Held:** no wrong order with moved walls. Today has only 2 such cases, so this shows little.
+2. **Failed:** the median is 0.63 of today's, not half.
+3. **Held:** case 39 (true -23.7, today 0.0 to +6.6) is "earlier" at all four positions, but with -9 to -15 it is still far from the truth.
