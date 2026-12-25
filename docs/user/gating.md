@@ -249,9 +249,10 @@ The velocity can then be far too low, and the column "Velocity check" can read "
 the velocity in the real ingates is above it. Correct the areas and calculate again. If the
 areas are right, check the size of the casting model: it may have been read in the wrong unit.
 
-When you enter no areas, the areas from the gating ratio are compared in the same way, and a warning of
-its own says when they do not fit: "The areas of all ingates together from the gating ratio". One of the
-other inputs is then wrong. Check the riser volumes first (cm³ in the panel, m³ in the input file), then
+When you enter no areas, the areas from the gating ratio are compared in the same way. When they do not
+fit, a warning says: "The areas of all ingates together from the gating ratio, 2292 cm², are larger than
+the whole surface of the casting, 1000 cm². Ingates of this size cannot exist". One of the other inputs is
+then wrong. Check the riser volumes first (cm³ in the panel, m³ in the input file), then
 the mass of the gating system, the density of the liquid metal, the pour time, the size of the casting
 model and the other inputs of the choke.
 

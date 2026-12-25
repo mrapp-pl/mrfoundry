@@ -1233,7 +1233,8 @@ def _ratio_area_above_surface_warnings(total_m2: float, *, surface_m2: float) ->
                 f"are larger than the whole surface of the casting, {surface_text}: ingates of "
                 "this size cannot exist, so check the inputs and their units, above all the riser "
                 "volumes, the mass of the gating system, the density of the liquid metal, the pour "
-                "time and the size of the casting model; the calculated areas have no meaning until the wrong input is corrected"
+                "time and the size of the casting model; the calculated areas have no meaning "
+                "until the wrong input is corrected"
             ),
         )
     ]
