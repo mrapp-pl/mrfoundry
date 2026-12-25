@@ -478,7 +478,8 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   analysis again: open the project again to see it.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
-  memory. ...") or the calculation stopped unexpectedly during the save. The project file is
+  memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
+  process stopped unexpectedly. ..."). The project file is
   complete, with or without the new result. Open the project again to see which; if the result is
   missing, close other programs and run the analysis again.
 
@@ -573,6 +574,7 @@ be stored" instead; see
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
+| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. Close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |

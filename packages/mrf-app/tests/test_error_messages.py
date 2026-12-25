@@ -148,6 +148,7 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         PdfFontsMissingError,
         ProjectReplacedError,
     )
+    from mrfoundry.app.solver_process import JobCrashedError
     from mrfoundry.cad import StepVerificationError
     from mrfoundry.geometry.model_readers import ModelImportError
     from mrfoundry.mesh import CellLimitError, OpenSurfaceError
@@ -164,6 +165,11 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         (
             MemoryError("English detail"),
             "Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.",
+        ),
+        (
+            JobCrashedError("English detail", -9),
+            "Proces obliczeń nieoczekiwanie się zakończył. Możliwą przyczyną jest brak pamięci. "
+            "W takim przypadku może pomóc mniejsza rozdzielczość lub zamknięcie innych programów.",
         ),
         (
             NewerSchemaVersionError("English detail"),
