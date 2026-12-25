@@ -136,7 +136,7 @@ def test_provenance_carries_the_grid_and_the_analysis() -> None:
     json.dumps(record)
     assert record["grid"] == generated.to_provenance()
     assert record["analysis"]["name"] == ANALYSIS_NAME
-    assert record["analysis"]["version"] == ANALYSIS_VERSION == "5"
+    assert record["analysis"]["version"] == ANALYSIS_VERSION == "6"
     assert record["analysis"]["distance_reference"] == "surface"
     assert record["analysis"]["max_distance_m"] == analysis.max_distance_m
     assert record["analysis"]["voxels_across_thinnest_wall"] == (

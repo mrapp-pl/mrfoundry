@@ -92,7 +92,7 @@ __all__ = [
 ANALYSIS_NAME = "mrfoundry.analysis.distance_field"
 """Name of this analysis in the provenance."""
 
-ANALYSIS_VERSION = "5"
+ANALYSIS_VERSION = "6"
 """Version of this analysis. Bump it whenever the same grid would give a different result."""
 
 BODY_GAP_QUANTITY = "body_gap_width"
