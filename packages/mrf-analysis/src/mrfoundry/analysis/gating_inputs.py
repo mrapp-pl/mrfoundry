@@ -678,9 +678,9 @@ def enclosed_volume_m3(mesh: SurfaceMesh) -> float:
     (:func:`~mrfoundry.geometry.surface_mesh.check_surface_mesh`) must find the surface
     watertight and must not report any of
     :data:`~mrfoundry.geometry.surface_mesh.VOLUME_UNRELIABLE_CODES` (inconsistent
-    winding, an inverted body, overlapping bodies), after which the CLI and the GUI
-    withhold the volume too. The size plausibility warning of that check does not matter
-    here and is ignored.
+    winding, an inverted body, overlapping bodies, a body that runs through itself), after
+    which the CLI and the GUI withhold the volume too. The size plausibility warning of that
+    check does not matter here and is ignored.
 
     Raises:
         ValueError: The surface is open, or its enclosed volume is not the casting volume.
