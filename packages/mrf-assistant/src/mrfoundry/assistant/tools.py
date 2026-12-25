@@ -53,7 +53,12 @@ from mrfoundry.assistant.call_log import (
 from mrfoundry.assistant.tool_data import ToolInput, ToolOutput, logged_data
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.project import AnalysisRecord, LoadedProject, MoldOrientation
-from mrfoundry.workflow import GatingInputs, ImportResult, import_casting_model_from_project
+from mrfoundry.workflow import (
+    GatingInputs,
+    ImportResult,
+    SourcedValue,
+    import_casting_model_from_project,
+)
 
 __all__ = [
     "RESULT_NOT_LOGGED",
@@ -156,6 +161,9 @@ class ToolContext:
         check_cancelled: Raises an exception when the engineer wants to stop, or ``None``. It is
             called before every turn of the model, before every call and between the stages of a
             slow tool.
+        density_solid_kg_per_m3: The density of the solid metal that the engineer entered, or
+            ``None``. The one in ``gating`` counts as entered too, so this is for a density
+            without the other gating inputs. There is no default.
     """
 
     loaded: LoadedProject
@@ -164,6 +172,7 @@ class ToolContext:
     risers: SelectedRisers | None = None
     max_grid_check_voxels: int | None = None
     check_cancelled: Callable[[], None] | None = None
+    density_solid_kg_per_m3: SourcedValue | None = None
 
     def raise_if_cancelled(self) -> None:
         """Stop the running tool if the engineer wants to. For the function of a tool."""

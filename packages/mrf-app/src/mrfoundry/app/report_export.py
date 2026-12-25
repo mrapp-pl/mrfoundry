@@ -245,24 +245,31 @@ def write_report_bytes(
             its path, is not a directory.
         PermissionError: the process may not create the temporary file in that folder. Its
             ``filename`` is ``output``.
-        OSError: ``output`` is a symbolic link that loops (``errno.ELOOP``), the folder
-            cannot be used for another reason, or the temporary file cannot be created for
-            another reason. Or a later step fails, for example on a full disk
-            (``errno.ENOSPC``): reading the status of the replaced file, setting the mode, or
-            writing, syncing or moving the temporary file. That error keeps its class and
-            ``errno``; the temporary file is removed if possible and ``output`` is unchanged.
-            The ``filename`` is always ``output``, never the temporary file.
+        OSError: ``output`` is a symbolic link that loops (``errno.ELOOP``), the folder cannot be
+            used for another reason, the status of the replaced file cannot be read, or the
+            temporary file cannot be created for another reason. Or ``output`` is a device, a named
+            pipe or a socket, which is never replaced (``errno.EINVAL``); no temporary file is
+            created then. Or a later step fails, for example on a full disk (``errno.ENOSPC``):
+            setting the mode, or writing, syncing or moving the temporary file. That error keeps its
+            class and ``errno``; the temporary file is removed if possible and ``output`` is
+            unchanged. The ``filename`` is always ``output``, never the temporary file.
     """
     target = _resolve_write_target(output)
     link_target = target != output
     _check_output_folder(target.parent, output, link_target=link_target, error_prefix=error_prefix)
     _reject_folder_target(target, output, link_target=link_target, error_prefix=error_prefix)
+    try:
+        existing = existing_regular_file(target)
+    except PermissionError as error:
+        # The process may not look into the folder, so it cannot create a file there either.
+        raise _folder_error(error, target.parent, output, link_target, error_prefix) from error
+    except OSError as error:
+        raise _write_error(error, output, error_prefix) from error
     handle, temporary = _create_report_temp_file(
         target, output, link_target=link_target, error_prefix=error_prefix
     )
     try:
         with os.fdopen(handle, "wb") as file:
-            existing = existing_regular_file(target)
             if existing is not None:
                 # Set on the open descriptor, so a read-only mode does not stop the write.
                 keep_owner_and_mode(file.fileno(), existing)
@@ -277,9 +284,14 @@ def write_report_bytes(
             os.unlink(temporary)
         if isinstance(error, OSError):
             # The system's error names no file (a failed write) or the temporary file.
-            reason = error.strerror or str(error)
-            raise type(error)(error.errno, f"{error_prefix}{reason}", os.fspath(output)) from error
+            raise _write_error(error, output, error_prefix) from error
         raise
+
+
+def _write_error(error: OSError, output: Path, error_prefix: str) -> OSError:
+    """``error`` with its class and ``errno``, naming ``output``."""
+    reason = error.strerror or str(error)
+    return type(error)(error.errno, f"{error_prefix}{reason}", os.fspath(output))
 
 
 def _create_report_temp_file(
@@ -304,11 +316,18 @@ def _create_report_temp_file(
     try:
         return create_temp_file(folder, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX)
     except OSError as error:
-        its = "the folder of its link target" if link_target else "its folder"
-        # ``create_temp_file`` sets no ``strerror`` when it finds no free name.
-        reason = error.strerror or str(error)
-        msg = f"{error_prefix}no file can be created in {its} {str(folder)!r}: {reason}"
-        raise type(error)(error.errno, msg, os.fspath(output)) from error
+        raise _folder_error(error, folder, output, link_target, error_prefix) from error
+
+
+def _folder_error(
+    error: OSError, folder: Path, output: Path, link_target: bool, error_prefix: str
+) -> OSError:
+    """``error`` with its class and ``errno``, naming ``output`` and the folder of its file."""
+    its = "the folder of its link target" if link_target else "its folder"
+    # ``create_temp_file`` sets no ``strerror`` when it finds no free name.
+    reason = error.strerror or str(error)
+    msg = f"{error_prefix}no file can be created in {its} {str(folder)!r}: {reason}"
+    return type(error)(error.errno, msg, os.fspath(output))
 
 
 def _resolve_write_target(output: Path) -> Path:
