@@ -9,6 +9,7 @@ not monotone in h; ADR 0015 therefore states the criterion for the refined radiu
 
 import json
 import math
+import time
 from fractions import Fraction
 
 import numpy as np
@@ -20,7 +21,9 @@ from mrfoundry.analysis.convergence import (
     ConvergenceQuantity,
     convergence_study,
 )
+from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.geometry import t0
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import Alignment, PlanePlacement, ReferencePlane
 from mrfoundry.mesh.alignment import Axis
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
@@ -123,18 +126,60 @@ def test_comparison_with_the_finer_grid() -> None:
 def test_coarse_grid_warnings_and_timings_are_reported() -> None:
     # 0.02 m wall at h = 8 mm: 2.5 voxels at h (warning), 5 at h/2 (no warning).
     solid = t0.plate(WALL_M, SIZE_M, SIZE_M)
+    start_s = time.perf_counter()
     study = convergence_study(solid.mesh, 0.008)
+    elapsed_s = time.perf_counter() - start_s
     assert [w.quantity for w in study.coarse.warnings] == [VOXELS_ACROSS_WALL_QUANTITY]
     assert not study.fine.warnings
     assert study.warnings == study.coarse.warnings
     for analysis in (study.coarse, study.fine):
         # The thinnest-wall estimate is part of the grid generation.
         assert set(analysis.timings_s) == {"grid_generation", "distance_field"}
+        assert 0.0 < analysis.timings_s["grid_generation"] <= elapsed_s
     record = study.to_provenance()
     json.dumps(record)
     assert record["coarse"]["grid"]["generation"]["requested_spacing_m"] == [0.008] * 3
     assert record["fine"]["grid"]["generation"]["requested_spacing_m"] == [0.004] * 3
     assert [q["name"] for q in record["quantities"]] == ["max_distance_m", "volume_m3"]
+
+
+def test_each_axis_keeps_its_own_spacing() -> None:
+    # A box of 40 x 60 x 80 mm on edges of 4, 5 and 8 mm: 10 x 12 x 10 voxels, then twice as many.
+    box = t0.boxes_union_mesh([((0.0, 0.0, 0.0), (0.04, 0.06, 0.08))])
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces, merge_vertices=False)
+    study = convergence_study(mesh, (0.004, 0.005, 0.008), reference_volume_m3=1.92e-4)
+    assert study.requested_spacing_m == (0.004, 0.005, 0.008)
+    assert study.coarse.grid.spacing_m == pytest.approx((0.004, 0.005, 0.008))
+    assert study.fine.grid.spacing_m == pytest.approx((0.002, 0.0025, 0.004))
+    assert study.coarse.grid.inside_count == 10 * 12 * 10
+    assert study.fine.grid.inside_count == 20 * 24 * 20
+    assert study.volume.coarse_spacing_m == pytest.approx(0.008)
+    assert study.volume.fine_spacing_m == pytest.approx(0.004)
+    assert study.volume.error_decreased is True
+
+
+def test_each_grid_has_its_own_rounding_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    bounds = {0.008: 3e-7, 0.004: 2e-7}
+    monkeypatch.setattr(
+        DistanceField,
+        "rounding_rtol",
+        lambda field, _: bounds[round(field.grid.max_spacing_m, 6)],
+    )
+    largest = convergence_study(t0.cube(0.04).mesh, 0.008).max_distance
+    assert (largest.coarse_zero_rtol, largest.fine_zero_rtol) == (3e-7, 2e-7)
+
+
+def test_a_study_can_be_stopped_before_each_grid() -> None:
+    calls: list[int] = []
+
+    def stop_at_the_second() -> None:
+        calls.append(len(calls))
+        if len(calls) == 2:
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        convergence_study(t0.cube(0.04).mesh, 0.01, check_cancelled=stop_at_the_second)
+    assert calls == [0, 1]
 
 
 def test_observed_order() -> None:
@@ -159,6 +204,27 @@ def test_observed_order() -> None:
     assert worse.error_decreased is False
     assert worse.observed_order is None
     assert math.isinf(ConvergenceQuantity("q", "m", 1.0, 0.0, 0.0, "finer", 1.0, 0.5).coarse_error)
+
+
+@pytest.mark.parametrize("fine_spacing_m", [0.01, 0.0099, 0.02])
+def test_the_order_needs_a_finer_grid(fine_spacing_m: float) -> None:
+    quantity = ConvergenceQuantity(
+        "volume_m3", "m^3", 1.04, 1.01, 1.0, "given", 0.01, fine_spacing_m
+    )
+    order = quantity.observed_order
+    if fine_spacing_m < 0.01:
+        # ln 4 / ln(1 / 0.99)
+        assert order == pytest.approx(137.9, abs=0.1)
+    else:
+        assert order is None
+
+
+def test_a_reference_of_zero_gives_no_order() -> None:
+    zero = ConvergenceQuantity("q", "m", 0.0, 0.0, 0.0, "given", 0.01, 0.005)
+    assert (zero.coarse_error, zero.fine_error, zero.relative_change) == (0.0, 0.0, 0.0)
+    assert zero.error_decreased is True
+    infinite = ConvergenceQuantity("q", "m", 0.2, 0.1, 0.0, "given", 0.01, 0.005)
+    assert infinite.observed_order is None
 
 
 @pytest.mark.parametrize("name", ["reference_max_distance_m", "reference_volume_m3"])
@@ -190,6 +256,8 @@ def test_rejects_invalid_input() -> None:
         convergence_study(mesh, 0.0)
     with pytest.raises(ValueError, match="reference_volume_m3"):
         convergence_study(mesh, 0.01, reference_volume_m3=-1.0)
+    with pytest.raises(ValueError, match="reference_volume_m3"):
+        convergence_study(mesh, 0.01, reference_volume_m3=0.0)
     with pytest.raises(ValueError, match="reference_max_distance_m"):
         convergence_study(mesh, 0.01, reference_max_distance_m=math.nan)
 
@@ -362,6 +430,19 @@ def test_errors_above_the_rounding_bound_are_compared() -> None:
     # Exact at h, a real error at h/2: not converged.
     lost = ConvergenceQuantity("max_distance_m", "m", 1.0, 1.1, 1.0, "given", 0.2, 0.1, rtol, rtol)
     assert lost.error_decreased is False
+    # Within the wider bound at h, but outside the bound at h/2: lost as well, although the
+    # number is smaller.
+    lost = ConvergenceQuantity(
+        "max_distance_m", "m", 1.0 + 3e-7, 1.0 + 2e-7, 1.0, "given", 0.2, 0.1, 4e-7, 1e-7
+    )
+    assert lost.error_decreased is False
+    # An error of exactly the bound counts as zero.
+    bound = 2.0**-20
+    at_bound = ConvergenceQuantity(
+        "max_distance_m", "m", 1.0 + bound, 1.0 + bound, 1.0, "given", 0.2, 0.1, bound, bound
+    )
+    assert at_bound.coarse_error_is_zero
+    assert at_bound.fine_error_is_zero is True
     # A real error at h, exact at h/2 within its own bound: decreased, order undefined.
     within = 1.0 + 0.5 * rtol
     gained = ConvergenceQuantity(

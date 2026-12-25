@@ -8,6 +8,7 @@ import dataclasses
 import itertools
 import json
 import math
+import re
 
 import numpy as np
 import pytest
@@ -30,6 +31,7 @@ from mrfoundry.analysis.hot_spots import (
     _widest_ways_m,
     find_hot_spots,
 )
+from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
@@ -193,7 +195,15 @@ def test_a_bare_grid_has_no_bound_and_its_necks_are_not_checked() -> None:
         assert comparison.agrees
         (warning,) = comparison.warnings
         assert warning.quantity == NECK_RADIUS_UNCHECKED_QUANTITY
+        assert warning.code is WarningCode.OUT_OF_RANGE
         assert warning.value == 1.0
+        (record,) = comparison.to_provenance()["necks"]
+        assert record["limit_m"] is record["converged"] is None
+        assert record["widest_way_range_m"] == {
+            "coarse": None if match.coarse_range_m is None else list(match.coarse_range_m),
+            "fine": None if match.fine_range_m is None else list(match.fine_range_m),
+        }
+        assert None in record["widest_way_range_m"].values()
 
 
 @pytest.mark.parametrize("kind", ["corner", "edge", "bar"])
@@ -250,6 +260,12 @@ def test_a_change_beyond_the_limit_is_not_converged(sign: float) -> None:
             assert warning.value == abs(match.way_change_m)
             assert warning.valid_range is not None
             assert warning.valid_range.max == match.limit_m
+            assert warning.code is WarningCode.OUT_OF_RANGE
+            texts = re.search(r"the change of (\S+) m is beyond the (\S+) m", warning.message)
+            assert texts is not None
+            assert float(texts[1]) == pytest.approx(abs(match.way_change_m), rel=1e-3)
+            assert float(texts[2]) == pytest.approx(match.limit_m, rel=1e-3)
+            assert float(texts[1]) > float(texts[2])
 
 
 @pytest.mark.parametrize("bare", [False, True])
@@ -364,6 +380,29 @@ def test_only_the_neck_that_is_lost_is_named() -> None:
     assert (first.converged, second.converged) == (True, False)
     assert second.coarse_zones == (2, 3)
     assert [w.quantity for w in comparison.warnings] == [NECK_UNMATCHED_QUANTITY]
+
+
+@pytest.mark.parametrize("lost_on", ["coarse", "fine"])
+def test_a_lost_neck_is_named_by_the_labels_of_the_grid_that_has_it(lost_on: str) -> None:
+    # The zones 2 and 3 of the coarse grid have the labels 3 and 1 on the fine one.
+    coarse, fine = _analyze(ROW), _relabeled(_analyze(ROW, H / 2), {1: 2, 2: 3, 3: 1})
+    if lost_on == "coarse":
+        lost = next(n for n in fine.connections if (n.zone_a, n.zone_b) == (1, 3))
+        coarse = dataclasses.replace(coarse, connections=coarse.connections[:1])
+        names = "zones 3 and 1 on the fine grid", "does not exist on the coarse grid"
+        others = "(zones 2 and 3)"
+    else:
+        lost = coarse.connections[1]
+        kept = tuple(n for n in fine.connections if (n.zone_a, n.zone_b) != (1, 3))
+        fine = dataclasses.replace(fine, connections=kept)
+        names = "zones 2 and 3 on the coarse grid", "does not exist on the fine grid"
+        others = "(zones 3 and 1)"
+    (warning,) = compare_hot_spots(coarse, fine).warnings
+    assert warning.quantity == NECK_UNMATCHED_QUANTITY
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.value == lost.neck_radius_m
+    for part in (*names, others, f"(radius {lost.neck_radius_m:.6g} m)"):
+        assert part in warning.message
 
 
 def test_the_bottleneck_of_a_route_is_its_narrowest_neck() -> None:

@@ -218,6 +218,9 @@ def test_reach_covers_the_true_hot_spot(name: str) -> None:
         result = hot_spot_convergence(mesh, H)
     else:
         result = hot_spot_convergence(mesh, H, alignment=alignment)
+        # The plain placement keeps the spacing and starts at the lowest corner.
+        for analysis, h in ((result.coarse, H), (result.fine, H / 2)):
+            assert analysis.field.grid.spacing_m == pytest.approx((h, h, h))
     comparison = result.comparison
     for analysis, reach in (
         (comparison.coarse, comparison.coarse_reach_m),
@@ -252,6 +255,12 @@ def test_dumbbell_hot_spots_match() -> None:
     assert not comparison.warnings
     assert 0.0 <= big.fine_position_m[0] <= 0.1
     assert 0.2 <= small.fine_position_m[0] <= 0.26
+    # The largest shift of the two, whichever comes first.
+    for shifts in ((0.001, 0.003), (0.003, 0.001)):
+        moved = tuple(
+            dataclasses.replace(m, shift_m=s) for m, s in zip((big, small), shifts, strict=True)
+        )
+        assert dataclasses.replace(comparison, matches=moved).max_shift_m == 0.003
     # The tolerance separates the two hot spots: neither could be matched to the other one.
     apart = float(np.linalg.norm(np.subtract(big.fine_position_m, small.coarse_position_m)))
     assert apart > comparison.coarse_reach_m[1] + comparison.fine_reach_m[0]
@@ -699,6 +708,32 @@ def test_thinnest_wall_warning_is_listed_once_per_grid(thin_plate: HotSpotConver
     assert all(w in result.warnings for w in result.coarse.warnings)
     # The parts keep their own warnings.
     assert study_warning in result.study.warnings
+
+
+def test_thinnest_wall_warning_of_both_grids_is_listed_once_for_each() -> None:
+    # A plate of 6 mm: 1 voxel across at h = 6 mm and 2 at h/2.
+    result = hot_spot_convergence(t0.plate(0.006, 0.06, 0.06).mesh, THIN_PLATE_SPACING_M)
+    walls = _wall_warnings(result.warnings)
+    assert [w.value for w in walls] == [pytest.approx(1.0), pytest.approx(2.0)]
+    assert walls == _wall_warnings(result.coarse.warnings) + _wall_warnings(result.fine.warnings)
+    assert len(_wall_warnings(result.study.warnings)) == 2
+
+
+def test_only_wall_warnings_count_as_repeated(thin_plate: HotSpotConvergence) -> None:
+    # Two different warnings without a value are not the same one.
+    grid, hot_spots = (
+        RuleWarning(code=WarningCode.LOW_CONFIDENCE, quantity=quantity, message=quantity)
+        for quantity in ("of_the_grid", "of_the_hot_spots")
+    )
+    study = dataclasses.replace(
+        thin_plate.study, fine=dataclasses.replace(thin_plate.study.fine, warnings=(grid,))
+    )
+    fine = dataclasses.replace(thin_plate.fine, warnings=(hot_spots,))
+    changed = dataclasses.replace(
+        thin_plate, study=study, comparison=dataclasses.replace(thin_plate.comparison, fine=fine)
+    )
+    assert grid in changed.warnings
+    assert hot_spots in changed.warnings
 
 
 def test_thinnest_wall_warning_with_another_count_is_kept(

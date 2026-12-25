@@ -41,11 +41,13 @@ from mrfoundry.analysis.modulus import (
     casting_modulus,
     reference_volume_warning,
     region_modulus,
+    region_reference_volume_m3,
     shape_factor_modulus_m,
     union_reference_volume_m3,
+    volume_deviation_warning,
 )
 from mrfoundry.core.units import format_significant
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import ValidityRange, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
@@ -58,7 +60,7 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
 )
 from mrfoundry.mesh.alignment import Axis
-from mrfoundry.mesh.fill_check import VOLUME_DEVIATION_RTOL
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE, VOLUME_DEVIATION_RTOL
 from mrfoundry.mesh.volume_attribution import count_volume
 
 SIZE_M = 0.1
@@ -138,6 +140,10 @@ def test_modulus_matches_v_over_a_of_the_t0_solids(solid: t0.T0Solid, refine: in
     # Counted in voxels, the volume still meets the acceptance criterion.
     counted = _counted_modulus(grid, solid)
     assert counted.volume_m3 == grid.volume_m3
+    assert counted.volume_method is VolumeMethod.VOXEL_COUNT
+    assert counted.volume_fallback is VolumeFallback.UNDETERMINED_CELLS
+    assert counted.to_provenance()["volume_method"] == "voxel_count"
+    assert counted.to_provenance()["volume_fallback"] == "undetermined_cells"
     assert counted.modulus_m is not None
     assert counted.modulus_m == pytest.approx(counted.volume_m3 / counted.cooling_area_m2)
     assert abs(counted.modulus_m - exact) <= MODULUS_RTOL_T0 * exact
@@ -284,6 +290,9 @@ def test_a_region_without_casting_surface_has_no_modulus() -> None:
     assert warning.value == 0.0
     assert warning.valid_range is not None
     assert warning.value < warning.valid_range.min
+    assert warning.valid_range.contains(1e-12)
+    assert warning.valid_range.unit == "m2"
+    assert warning.code is WarningCode.OUT_OF_RANGE
 
     shell = region_modulus(grid, labels, 1, solid.mesh.triangles_m)
     assert shell.cooling_area_m2 == pytest.approx(solid.area_m2, rel=AREA_RTOL)
@@ -365,7 +374,29 @@ def test_an_empty_region_warns() -> None:
     result = region_modulus(grid, grid.mask.astype(int), 3, solid.mesh.triangles_m)
     assert result.modulus_m is None
     assert result.voxel_count == 0
-    assert [w.quantity for w in result.warnings] == [MODULUS_VOLUME_QUANTITY]
+    (warning,) = result.warnings
+    assert warning.quantity == MODULUS_VOLUME_QUANTITY
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    # 0 voxels, and at least one is needed.
+    assert warning.value == 0.0
+    assert warning.valid_range == ValidityRange(min=1.0, max=math.inf, unit="1")
+    # A reference volume adds no second warning: there is nothing to compare.
+    compared = region_modulus(
+        grid, grid.mask.astype(int), 3, solid.mesh.triangles_m, reference_volume_m3=solid.volume_m3
+    )
+    assert compared.warnings == result.warnings
+
+
+def test_the_volume_of_a_single_voxel_is_compared_with_its_reference() -> None:
+    # A cube of 10 mm in one voxel: 1e-6 m3 against twice that.
+    solid = t0.cube(0.01)
+    grid = generate_voxel_grid(solid.mesh, 0.01).grid
+    result = casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=2e-6)
+    assert result.voxel_count == 1
+    assert result.modulus_m == pytest.approx(0.01 / 6)
+    (warning,) = result.warnings
+    assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
+    assert warning.value == pytest.approx(-0.5)
 
 
 def _huge_grid() -> VoxelGrid:
@@ -426,6 +457,7 @@ def test_a_volume_beyond_the_modulus_tolerance_warns() -> None:
     assert warning.value == pytest.approx(result.volume_deviation)
     assert warning.valid_range is not None
     assert warning.valid_range.max == MODULUS_VOLUME_DEVIATION_RTOL
+    assert warning.code is WarningCode.OUT_OF_RANGE
     assert "carries this error" in warning.message
     # Within the tolerance: no warning.
     within = casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=solid.volume_m3)
@@ -570,8 +602,27 @@ def test_the_unattributed_surface_is_judged_for_every_region_by_itself() -> None
     (warning,) = small.warnings
     assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
     assert warning.value == pytest.approx(0.006 / 0.056)
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.valid_range == ValidityRange(min=0.0, max=0.01, unit="1")
     assert "up to 10.7% of the cooling surface of region 1" in warning.message
     assert large.warnings == ()
+
+
+def test_a_share_and_a_deviation_of_exactly_the_limit_do_not_warn() -> None:
+    solid = t0.cube(0.04)
+    grid = generate_voxel_grid(solid.mesh, 0.01).grid
+    volumes = attribute_volume(grid, grid.mask, solid.mesh)
+    attribution = SurfaceAttribution(
+        area_by_label_m2={1: 0.99}, unattributed_area_m2=0.01, total_area_m2=1.0
+    )
+    assert attribution.unattributed_fraction == UNRESOLVED_SURFACE_TOLERANCE
+    assert modulus._region_result(1, 64, 0.0, attribution, volumes, None).warnings == ()
+    # 8 parts in 100.
+    for volume_m3 in (108.0, 92.0):
+        assert (
+            volume_deviation_warning(volume_m3, 100.0, subject="the volume", consequence="it is")
+            is None
+        )
 
 
 def test_provenance_is_json() -> None:
@@ -680,8 +731,9 @@ def test_invalid_input_is_rejected(labels: str, region: int, match: str) -> None
         region_modulus(grid, arrays[labels], region, solid.mesh.triangles_m)
     with pytest.raises(ValueError, match="shape"):
         casting_modulus(grid, np.zeros((4, 3)))
-    with pytest.raises(ValueError, match="reference volume"):
-        casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=0.0)
+    for reference_m3 in (0.0, math.inf, math.nan):
+        with pytest.raises(ValueError, match="reference volume"):
+            casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=reference_m3)
 
 
 # -- Option 2 of ADR 0005: the shape factor, for comparison only -----------------------
@@ -724,8 +776,10 @@ def test_shape_factor_is_only_a_comparison_for_a_finite_plate() -> None:
 
 
 def test_shape_factor_rejects_invalid_input() -> None:
-    with pytest.raises(ValueError, match="inscribed radius"):
-        shape_factor_modulus_m(-1.0, "plate")
+    for radius_m in (-1.0, math.inf, math.nan):
+        with pytest.raises(ValueError, match="inscribed radius"):
+            shape_factor_modulus_m(radius_m, "plate")
+    assert shape_factor_modulus_m(0.0, "plate") == 0.0
     with pytest.raises(ValueError, match="unknown shape"):
         shape_factor_modulus_m(1.0, "cube")  # type: ignore[arg-type]
 
@@ -746,6 +800,22 @@ def test_the_reference_volume_takes_off_the_overlap_the_grid_counts() -> None:
     # Bodies of 23 cells filled with 25: the 2 cells are the error of the 18 of the union.
     reference = union_reference_volume_m3(23 * cell_m3, stacked_m3, grid)
     assert grid.volume_m3 / reference - 1.0 == pytest.approx(2 / 18)
+    # An overlap of a single voxel counts too.
+    one = union_reference_volume_m3(21 * cell_m3, 21 * cell_m3, grid)
+    assert one == pytest.approx(20 * cell_m3)
+
+
+def test_the_reference_volume_of_the_fractions_takes_off_their_overlap() -> None:
+    # A cube of 40 mm in 64 voxels of 1 cm3, and 5 of them counted twice.
+    solid = t0.cube(0.04)
+    grid = generate_voxel_grid(solid.mesh, 0.01).grid
+    volumes = attribute_volume(grid, grid.mask, solid.mesh)
+    assert region_reference_volume_m3(64e-6, volumes) == pytest.approx(64e-6)
+    overlapping = replace(volumes, overlap_cells=5.0)
+    assert region_reference_volume_m3(69e-6, overlapping) == pytest.approx(64e-6)
+    # A voxel count does not tell the overlap.
+    counted = count_volume(grid, grid.mask, VolumeFallback.UNDETERMINED_CELLS)
+    assert region_reference_volume_m3(69e-6, counted) is None
 
 
 def test_the_reference_volume_without_an_overlap_is_the_enclosed_volume_itself() -> None:
@@ -766,4 +836,8 @@ def test_more_overlap_on_the_grid_than_body_volume_gives_no_positive_reference()
     assert warning.value == volume_m3
     assert warning.valid_range is not None
     assert not warning.valid_range.contains(volume_m3)
+    assert not warning.valid_range.contains(0.0)
+    assert warning.valid_range.contains(1e-12)
+    assert warning.valid_range.unit == "m3"
+    assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.message.startswith("the modulus cannot be checked: why, so the voxel volume")

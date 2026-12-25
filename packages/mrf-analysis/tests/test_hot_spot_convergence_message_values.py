@@ -48,3 +48,30 @@ def test_a_hot_spot_beyond_the_match_tolerance_reads_beyond_it(
         f"is {texts[0]} m away, beyond the match tolerance of {texts[1]} m"
         in unmatched.warning.message
     )
+
+
+def test_the_nearest_hot_spot_of_the_other_grid_is_named_with_its_own_reach() -> None:
+    # 10 mm to the second one, with reaches of 4 + 3 mm; the first one is farther away.
+    unmatched = _unmatched("coarse", _spot(), 0.004, np.array([0.03, 0.01]), (0.002, 0.003))
+    assert unmatched.nearest_zone == 2
+    assert unmatched.nearest_distance_m == 0.01
+    assert unmatched.nearest_tolerance_m == pytest.approx(0.007)
+    message = unmatched.warning.message
+    assert "hot spot 1 on the coarse grid" in message
+    assert "the nearest hot spot on the fine grid (2) is 0.01 m away" in message
+    message = _unmatched("fine", _spot(), 0.004, np.array([0.01]), (0.003,)).warning.message
+    assert "hot spot 1 on the fine grid" in message
+    assert "the nearest hot spot on the coarse grid (1) is 0.01 m away" in message
+
+
+def test_a_nearest_hot_spot_at_exactly_the_tolerance_is_within_it() -> None:
+    unmatched = _unmatched("fine", _spot(), 0.0, np.array([0.005]), (0.005,))
+    assert "within the match tolerance" in unmatched.warning.message
+
+
+def test_a_hot_spot_without_any_on_the_other_grid_says_so() -> None:
+    unmatched = _unmatched("fine", _spot(), 0.004, np.array([]), ())
+    assert unmatched.nearest_zone is None
+    assert unmatched.nearest_distance_m is None
+    assert unmatched.nearest_tolerance_m is None
+    assert "the coarse grid has no hot spot" in unmatched.warning.message

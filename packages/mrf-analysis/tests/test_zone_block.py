@@ -20,6 +20,7 @@ from mrfoundry.analysis.zone_block import (
     block_modulus_warning,
     zone_blocks,
 )
+from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
@@ -289,11 +290,28 @@ def test_the_blocks_do_not_need_the_ascent_of_the_zones() -> None:
     )
 
 
+@pytest.mark.parametrize(("slope", "last"), [(0.25, 31), (0.249, 20)])
+def test_a_slope_below_a_quarter_is_the_middle_of_a_wall(slope: float, last: int) -> None:
+    """A bar of single voxels of 2**-10 m, with 8 edges of inscribed radius at its first one and
+    a field that falls with ``slope`` along it. The core ends at 4 edges, voxel 16, and the
+    spheres of the block reach 4.4 edges from there, voxel 20. Every voxel behind climbs to them
+    with a slope of 0.25, and none with less."""
+    h = 2.0**-10
+    grid = VoxelGrid(
+        mask=np.ones((32, 1, 1), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(h, h, h)
+    )
+    values = (8.0 - slope * np.arange(32.0)).reshape(32, 1, 1) * h
+    blocks = zone_blocks(find_hot_spots(DistanceField(grid, values)))
+    assert np.flatnonzero(blocks).tolist() == list(range(last + 1))
+
+
 def test_the_warning_starts_above_the_limit() -> None:
     zone = 4.0e-3
     assert block_modulus_warning(3, zone, zone * MAX_BLOCK_MODULUS_RATIO * 0.999) is None
     warning = block_modulus_warning(3, zone, zone * MAX_BLOCK_MODULUS_RATIO * 1.001)
     assert warning is not None
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert block_modulus_warning(3, zone, zone * MAX_BLOCK_MODULUS_RATIO) is None
     assert "the modulus of zone 3, 4.00 mm" in warning.message
     assert "10.1 % more (the program warns above 10 %)" in warning.message
     assert "the volume to feed stays that of the whole zone" in warning.message
