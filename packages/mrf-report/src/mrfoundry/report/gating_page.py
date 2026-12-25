@@ -58,6 +58,7 @@ def render_gating_page(
     model_sha256: str,
     model_length_unit: str,
     model_scale_to_m: float,
+    model_unit_assumed: bool,
     mold_top: str,
     gate_level_source: str,
     build_commit: str,
@@ -77,6 +78,8 @@ def render_gating_page(
         model_sha256: SHA-256 (hex) of the model file the calculation was made with.
         model_length_unit: The length unit that file was read in, e.g. ``"mm"``.
         model_scale_to_m: Length of one ``model_length_unit`` in meters.
+        model_unit_assumed: Whether the import assumed that unit, because the file has none and
+            the user gave none. The page then says so.
         mold_top: The mold top direction the levels are measured along, as text.
         gate_level_source: Where the reference gate level comes from, as text.
         build_commit: The commit of the program that makes the page, as
@@ -100,6 +103,7 @@ def render_gating_page(
             model_sha256=model_sha256,
             model_length_unit=model_length_unit,
             model_scale_to_m=model_scale_to_m,
+            model_unit_assumed=model_unit_assumed,
             mold_top=mold_top,
             gate_level_source=gate_level_source,
             build_commit=build_commit,
@@ -119,6 +123,7 @@ def _render(
     model_sha256: str,
     model_length_unit: str,
     model_scale_to_m: float,
+    model_unit_assumed: bool,
     mold_top: str,
     gate_level_source: str,
     build_commit: str,
@@ -138,7 +143,10 @@ def _render(
                 ("Project name", _e(project_name)),
                 ("Model file", f"<code>{_e(model_path)}</code>"),
                 ("Model file SHA-256", f"<code>{_e(model_sha256)}</code>"),
-                ("Input length unit", _length_unit(model_length_unit, model_scale_to_m)),
+                (
+                    "Input length unit",
+                    _length_unit(model_length_unit, model_scale_to_m, assumed=model_unit_assumed),
+                ),
                 ("Mold top of the project", f"{_e(mold_top)} ({_MOLD_TOP_NOTE})"),
                 ("Reference gate level from", _e(gate_level_source)),
             ]
@@ -160,7 +168,10 @@ def _render(
     return "\n".join(parts)
 
 
-def _length_unit(unit: str, scale_to_m: float) -> str:
-    """The unit and its scale, as in the row "Input length unit" of an analysis in the report."""
+def _length_unit(unit: str, scale_to_m: float, *, assumed: bool) -> str:
+    """The unit and its scale, as in the row "Input length unit" of an analysis in the report.
+
+    An assumed unit is marked with the words of ``mrf info`` and of the report's assumptions.
+    """
     scale = _exact(scale_to_m, "m", shown=f"{format_significant(scale_to_m, 12)} m")
-    return f"{_e(unit)} (scale to meters {scale} per original unit)"
+    return f"{_e(unit)}{', assumed' if assumed else ''} (scale to meters {scale} per original unit)"
