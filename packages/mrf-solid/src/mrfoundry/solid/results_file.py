@@ -100,10 +100,12 @@ __all__ = [
 RESULTS_FORMAT_NAME: Final = "mrfoundry-solidification-results"
 """Value of the root attribute ``format``; it tells the file from any other HDF5 file."""
 
-RESULTS_FORMAT_VERSION: Final = 2
+RESULTS_FORMAT_VERSION: Final = 3
 """Value of the root attribute ``format_version``. Raise it with every change of the layout: the
-reader refuses anything it does not know. Version 1 had the fields in the order of the memory; no
-release wrote it."""
+reader refuses anything it does not know. Version 2 had no ``workflow_provenance_json`` and is
+still read. Version 1 had the fields in the order of the memory; no release wrote it."""
+
+_VERSION_WITHOUT_WORKFLOW: Final = 2
 
 DEFAULT_MAX_RESULTS_BYTES: Final = 8 * 1024**3
 """Default cap on the bytes of all datasets together (8 GiB).
@@ -228,7 +230,9 @@ _OPTIONAL_ARRAYS: Final = frozenset(
 _RUN: Final = "run_json"
 _WARNINGS: Final = "warnings_json"
 _PROVENANCE: Final = "provenance_json"
-_DOCUMENTS: Final = (_RUN, _WARNINGS, _PROVENANCE)
+_WORKFLOW: Final = "workflow_provenance_json"
+_DOCUMENTS: Final = (_RUN, _WARNINGS, _PROVENANCE, _WORKFLOW)
+_OPTIONAL: Final = _OPTIONAL_ARRAYS | {_WORKFLOW}
 
 
 class _Document(BaseModel):
@@ -319,7 +323,43 @@ class _WarningDocument(_Document):
     valid_range: _RangeDocument | None
 
 
+type _Sha256 = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+type _Count = Annotated[int, Field(ge=0)]
+
+
+class _WorkflowStepDocument(_Document):
+    name: str
+    version: str
+
+
+class _TemperatureDocument(_Document):
+    value_k: float
+    source_keys: _ListOf[str]
+    origin: str
+
+
+class _EstimateDocument(_Document):
+    cells: _Count
+    metal_cells: _Count
+    memory_bytes: _Count
+    time_step_s: float | None
+    time_steps: _Count | None
+    limiting_material: str | None
+
+
+class _WorkflowDocument(_Document):
+    """What a workflow adds to a result. It names no file, project or body."""
+
+    workflow: _WorkflowStepDocument
+    model_sha256: _Sha256 | None
+    casting_surface_sha256: _Sha256
+    pour_temperature: _TemperatureDocument
+    mold_temperature: _TemperatureDocument
+    estimate: _EstimateDocument
+
+
 _RUN_DOCUMENT: Final = TypeAdapter(_RunDocument)
+_WORKFLOW_DOCUMENT: Final = TypeAdapter(_WorkflowDocument)
 _WARNING_DOCUMENTS: Final = TypeAdapter(_ListOf[_WarningDocument])
 _WARNINGS_TO_WRITE: Final = TypeAdapter(tuple[RuleWarning, ...])
 
@@ -602,6 +642,10 @@ def save_solidification_result(
 ) -> None:
     """Write ``result`` to an HDF5 file at ``path`` (``docs/solidification-results-format.md``).
 
+    This saves only what the solver knows. For a run of ``mrfoundry.workflow.run_solidification``
+    use ``mrfoundry.workflow.save_solidification_run`` instead: ``run.result`` has neither the
+    warnings of the workflow, which can say that the result is not reliable, nor its provenance.
+
     The results of observers, such as the regions of ``LiquidRegions`` or the fields of ``Niyama``,
     are not part of ``result`` and so not in the file, although its warnings and its provenance
     name them. Store them separately if you need them.
@@ -621,7 +665,8 @@ def save_solidification_result(
         ImportError: h5py is missing (module docstring). Nothing is written.
         ValueError: ``max_uncompressed_bytes`` is not positive, or ``result`` is not one the
             solver could have returned, or its provenance would not come back from strict JSON
-            unchanged (NaN, tuples, keys that are not text). Nothing is written.
+            unchanged (NaN, tuples, keys that are not text), or its ``workflow_provenance``
+            is not one the format describes. Nothing is written.
         ResultsFileTooLargeError: the arrays exceed ``max_uncompressed_bytes``, or a JSON
             document exceeds :data:`MAX_JSON_BYTES`. Nothing is written.
         IsADirectoryError: ``path`` is a directory.
@@ -780,12 +825,30 @@ def _documents_of(result: SolidificationResult) -> dict[str, bytes]:
         "the provenance would come back changed from JSON; use only dicts with text keys, "
         "lists, text, numbers, booleans and None",
     )
-    return {
+    documents = {
         _RUN: _to_json(run.model_dump()),
         # RuleWarning writes its own non-finite numbers as text.
         _WARNINGS: _WARNINGS_TO_WRITE.dump_json(result.warnings),
         _PROVENANCE: provenance,
     }
+    if result.workflow_provenance is not None:
+        workflow = _checked(_WORKFLOW_DOCUMENT, result.workflow_provenance, "workflow_provenance")
+        try:
+            documents[_WORKFLOW] = _to_json(workflow.model_dump())
+        except UnicodeEncodeError as error:
+            raise ValueError(
+                f"workflow_provenance holds a text that is no UTF-8: {error}"
+            ) from error
+    return documents
+
+
+def _checked[T](adapter: TypeAdapter[T], value: object, name: str) -> T:
+    """``value`` as the document of ``adapter``, or a short error that names it."""
+    try:
+        return adapter.validate_python(value)
+    except ValidationError as error:
+        reason = _reason(error)
+    raise ValueError(f"{name}: {reason}")
 
 
 def _check_text(text: str, what: str) -> None:
@@ -889,7 +952,7 @@ def _byte_count(shape: Shape, name: str) -> int:
 
 def _check_sizes(sizes: dict[str, int], max_uncompressed_bytes: int, what: str) -> None:
     for name in _DOCUMENTS:
-        if sizes[name] > MAX_JSON_BYTES:
+        if sizes.get(name, 0) > MAX_JSON_BYTES:
             raise ResultsFileTooLargeError(
                 f"{what} has {sizes[name]} bytes of {name}, over the limit of {MAX_JSON_BYTES}",
                 size_bytes=sizes[name],
@@ -912,9 +975,11 @@ def load_solidification_result(
     *,
     max_uncompressed_bytes: int = DEFAULT_MAX_RESULTS_BYTES,
 ) -> SolidificationResult:
-    """Read a file written by :func:`save_solidification_result`.
+    """Read a file written by :func:`save_solidification_result`, of format version 2 or 3.
 
-    The arrays are read-only and in memory; the file is closed again.
+    The arrays are read-only and in memory; the file is closed again. A file that was saved with
+    ``mrfoundry.workflow.save_solidification_run`` also gives the warnings of the workflow in
+    ``warnings`` and its record in ``workflow_provenance``, which is ``None`` for any other file.
 
     Raises:
         ImportError: h5py is missing (module docstring).
@@ -1046,11 +1111,15 @@ class _Reader:
     def _open(self, file_bytes: int, max_uncompressed_bytes: int) -> _RunDocument:
         """Check everything that the file declares, before any field is read."""
         # The version first: a newer file may differ in everything else.
-        self._check_version()
+        version = self._check_version()
         _check_attributes(self._file, "the root group", ("format", "format_version"))
-        self._open_datasets()
+        self._open_datasets(version)
         sizes = {name: _byte_count(self._shape(name), name) for name in self._arrays()}
-        sizes |= {name: self._datasets[name].id.get_type().get_size() for name in _DOCUMENTS}
+        sizes |= {
+            name: self._datasets[name].id.get_type().get_size()
+            for name in _DOCUMENTS
+            if name in self._datasets
+        }
         _check_sizes(sizes, max_uncompressed_bytes, self._name)
         # Contiguous data lies in the file as it is, so it cannot be larger than the file. That
         # also refuses datasets that share their bytes or were never written.
@@ -1062,7 +1131,7 @@ class _Reader:
         self._check_shapes(run)
         return run
 
-    def _check_version(self) -> None:
+    def _check_version(self) -> int:
         if not h5py.h5a.exists(self._file.id, b"format") or (
             self._text_attribute(self._file, "format") != RESULTS_FORMAT_NAME
         ):
@@ -1087,23 +1156,26 @@ class _Reader:
         if version == 1:
             raise UnsupportedResultsVersionError(
                 f"{self._name} has the results format version 1 of a development version of "
-                f"mrFOUNDRY; this one reads version {RESULTS_FORMAT_VERSION}, so run the "
-                "simulation again and save it"
+                f"mrFOUNDRY; this one reads versions {_VERSION_WITHOUT_WORKFLOW} and "
+                f"{RESULTS_FORMAT_VERSION}, so run the simulation again and save it"
             )
-        if version != RESULTS_FORMAT_VERSION:
+        if version not in (_VERSION_WITHOUT_WORKFLOW, RESULTS_FORMAT_VERSION):
             raise UnsupportedResultsVersionError(
                 f"{self._name} has the unknown results format version {version}"
             )
+        return version
 
-    def _open_datasets(self) -> None:
+    def _open_datasets(self, version: int) -> None:
         """Open every dataset and check how it is stored, before its shape or data is used."""
         allowed = {*_ARRAYS, *_DOCUMENTS}
+        if version == _VERSION_WITHOUT_WORKFLOW:
+            allowed.remove(_WORKFLOW)
         # Counted first, so that a file with millions of names is not listed.
         _require(len(self._file) <= len(allowed), "it holds more datasets than the format has")
         names = set(self._file)
         unexpected = sorted(names - allowed)
         _require(not unexpected, f"it holds unexpected entries: {unexpected}")
-        missing = sorted(allowed - _OPTIONAL_ARRAYS - names)
+        missing = sorted(allowed - _OPTIONAL - names)
         _require(not missing, f"it has no {', '.join(missing)}")
         for name in sorted(names):
             # A soft or external link could lead to another file.
@@ -1237,7 +1309,13 @@ class _Reader:
             warnings=self._warnings(),
             source_keys=tuple(run.source_keys),
             provenance=provenance,
+            workflow_provenance=self._workflow_provenance(),
         )
+
+    def _workflow_provenance(self) -> dict[str, Any] | None:
+        if _WORKFLOW not in self._datasets:
+            return None
+        return self._validated(_WORKFLOW, _WORKFLOW_DOCUMENT).model_dump()
 
     def _warnings(self) -> tuple[RuleWarning, ...]:
         documents = self._validated(_WARNINGS, _WARNING_DOCUMENTS)
@@ -1249,12 +1327,7 @@ class _Reader:
 
     def _validated[T](self, name: str, adapter: TypeAdapter[T]) -> T:
         """The JSON document ``name``, with a short error that names it."""
-        value = self._json(name)
-        try:
-            return adapter.validate_python(value)
-        except ValidationError as error:
-            reason = _reason(error)
-        raise ValueError(f"{name}: {reason}")
+        return _checked(adapter, self._json(name), name)
 
     def _arrays(self) -> list[str]:
         return [name for name in _ARRAYS if name in self._datasets]
