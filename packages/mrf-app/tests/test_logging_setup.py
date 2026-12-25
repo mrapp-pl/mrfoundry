@@ -583,3 +583,25 @@ def test_an_error_in_the_log_call_is_still_reported_with_its_traceback(
     text = path.read_text("utf-8")
     assert text.endswith("mrfoundry.demo: after\n")
     assert "lost here" not in text
+
+
+def test_a_file_name_that_is_not_utf8_is_logged_with_an_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # pytest's own handler on the root logger is not under test here.
+    monkeypatch.setattr(logging.getLogger(ROOT_LOGGER_NAME), "propagate", False)
+    path = configure_file_logging(tmp_path)
+    logger = logging.getLogger("mrfoundry.demo")
+    name = b"gear\xff.mrcast".decode("utf-8", "surrogateescape")  # as Python reads it on Linux
+    logger.error("project %s: failed", name)
+    try:
+        raise ValueError(f"cannot read {name}")
+    except ValueError:
+        logger.exception("the technical reason")
+    logger.error("project %s: failed", "gięcie.mrcast")
+    assert capsys.readouterr().err == ""
+    text = path.read_text("utf-8")
+    assert "mrfoundry.demo: project gear\\udcff.mrcast: failed\n" in text
+    assert "Traceback (most recent call last)" in text
+    assert "ValueError: cannot read gear\\udcff.mrcast\n" in text
+    assert text.endswith("mrfoundry.demo: project gięcie.mrcast: failed\n")

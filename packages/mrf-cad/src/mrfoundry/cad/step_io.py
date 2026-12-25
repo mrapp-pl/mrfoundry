@@ -436,7 +436,8 @@ def write_step(
         NotADirectoryError: the parent of ``path`` exists but is not a directory, or
             ``path`` is a symbolic link whose target's parent is not a directory (the error
             names ``path``). Nothing is written.
-        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``), the status of the
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``) or a device, a named
+            pipe or a socket, which is never replaced (``errno.EINVAL``), the status of the
             file to replace cannot be read, or the temporary file cannot be created, written,
             given the mode of the replaced file, synced or moved into place (for example no
             permission or a full disk). The class and ``errno`` are those of the operating
