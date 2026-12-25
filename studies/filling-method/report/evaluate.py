@@ -163,34 +163,92 @@ def arrival_difference(a: Any, b: Any, scale_s: float) -> dict[str, float]:
     }
 
 
+def last_filled(settled: Any, share: float = 0.1) -> Any:
+    """The part of the cavity that fills last; cells that never fill count as the very last."""
+    known = ~np.isnan(settled)
+    return known & (settled >= np.quantile(settled[known], 1 - share))
+
+
+def last_filled_overlap(a: Any, b: Any) -> float:
+    """Common part of the last tenth to fill; two random tenths would give about 0.1."""
+    m = tuple(slice(0, min(p, q)) for p, q in zip(a.shape, b.shape, strict=True))
+    x, y = last_filled(a[m]), last_filled(b[m])
+    return float((x & y).sum() / min(x.sum(), y.sum()))
+
+
+def ring_floor_meeting(arrival: Any, n: int) -> dict[str, float]:
+    """Where the first metal on the floor of the ring meets, as an angle from the ingate.
+
+    180 degrees is opposite the ingate, where the two streams must meet by symmetry.
+    """
+    floor = arrival[:, :, 1]
+    x = np.arange(floor.shape[0]) + 0.5 - (1 + 2 * n - n / 2 + 4 * n)
+    y = np.arange(floor.shape[1]) + 0.5 - (1 + 4 * n)
+    angle = np.degrees(np.arctan2(y[None, :], -x[:, None]))
+    r = np.hypot(x[:, None], y[None, :])
+    middle = (r > 3.0 * n) & (r < 3.5 * n) & ~np.isnan(floor)
+    # Mean over 10 degrees on each side separately, so that one splash cell does not decide.
+    edges = np.arange(-180.0, 181.0, 10.0)
+    times = [
+        float(floor[middle & (angle >= a) & (angle < b)].mean())
+        for a, b in itertools.pairwise(edges)
+    ]
+    k = int(np.argmax(times))
+    return {"angle_deg": abs(float(edges[k] + edges[k + 1]) / 2), "time_s": times[k]}
+
+
 def main() -> None:
-    summary: dict[str, Any] = {"runs": {}, "symmetry": {}, "arrival": {}}
+    summary: dict[str, Any] = {
+        "runs": {},
+        "symmetry": {},
+        "arrival": {},
+        "settled": {},
+        "last_filled": {},
+    }
     fields: dict[tuple[str, str, int], Any] = {}
+    settled: dict[tuple[str, str, int], Any] = {}
+    scale_s: dict[str, float] = {}
     for path in sorted((ROOT / "data").glob("*/*.json")):
         method, stem = path.parent.name, path.stem
         record = json.loads(path.read_text())
+        if not stem.startswith("symmetry_") and "case" not in record:
+            continue  # extra measurements of one method, in its own format
         if stem.startswith("symmetry_"):
             summary["symmetry"][f"{method}/{stem[9:]}"] = max(record.values())
             continue
         keep = ["options", "shape", "open_cells", "dx_m", "end_time_s", "steps", "wall_clock_s"]
         keep += ["seconds_per_open_cell_and_step", "bytes_per_grid_cell"]
         summary["runs"][f"{method}/{stem}"] = {k: record[k] for k in keep} | evaluate(record)
-        name, _, rest = stem.rpartition("_n")
+        # The default model of the quasi-static method may carry its name as a tag.
+        name, _, rest = stem.removesuffix("_combined").rpartition("_n")
         archive = ROOT / "out" / method / f"{stem}.npz"
         if name in CASTINGS and rest.isdigit() and archive.exists():
             with np.load(archive) as data:
-                fields[method, name, int(rest)] = on_coarse_grid(data["arrival_s"], int(rest))
-            summary["runs"][f"{method}/{stem}"]["pour_scale_s"] = record["info"][
-                "ideal_fill_time_s"
-            ]
+                n = int(rest)
+                fields[method, name, n] = on_coarse_grid(data["arrival_s"], n)
+                late = np.where(
+                    np.isnan(data["settled_s"]), record["end_time_s"], data["settled_s"]
+                )
+                late = np.where(data["cell_type"] == 0, late, np.nan)
+                settled[method, name, n] = on_coarse_grid(late, n)
+                if name == "ring":
+                    summary["runs"][f"{method}/{stem}"]["floor_meeting"] = ring_floor_meeting(
+                        data["arrival_s"], n
+                    )
+            scale_s[name] = record["info"]["ideal_fill_time_s"]
     for (method, name, n), field in fields.items():
-        scale = summary["runs"][f"{method}/{name}_n{n}"]["pour_scale_s"]
         for (other, name2, n2), field2 in fields.items():
             if name2 == name and (
                 (other == method and n2 == 2 * n) or (n2 == n and other > method)
             ):
                 key = f"{name}: {method} n{n} - {other} n{n2}"
-                summary["arrival"][key] = arrival_difference(field, field2, scale)
+                summary["arrival"][key] = arrival_difference(field, field2, scale_s[name])
+                summary["settled"][key] = arrival_difference(
+                    settled[method, name, n], settled[other, name, n2], scale_s[name]
+                )
+                summary["last_filled"][key] = last_filled_overlap(
+                    settled[method, name, n], settled[other, name, n2]
+                )
     text = json.dumps(summary, indent=1, default=float)
     (ROOT / "data" / "summary.json").write_text(text + "\n")
     print(len(summary["runs"]), "runs")
