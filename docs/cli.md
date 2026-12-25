@@ -1442,6 +1442,8 @@ wrote cube.h5
   model file, or a whole gating system, are one body with one time, that of the last of them: give each
   riser a table `[[bodies]]` of its own. Chills, sleeves and cores have no line. The volume counts the
   voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
+- **`thermocouple ...:`** has the material that the point lies in, its highest temperature and that at
+  the end. The whole curve is only in the results file; a `note:` says so when there is none.
 - **A model whose surface runs through itself**, or that has overlapping bodies in one file, is
   simulated with a `warning:`, because the grid fills such a place only once. `mrf gating` refuses it: it
   needs the volume of the surface, which counts the place twice.

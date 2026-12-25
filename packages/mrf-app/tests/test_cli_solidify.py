@@ -267,6 +267,42 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
     assert "SymmetryPlane" not in err
 
 
+THERMOCOUPLES = """
+[[thermocouples]]
+name = "middle"
+position_m = [0.0175, 0.0175, 0.0175]
+
+[[thermocouples]]
+name = "beside"
+position_m = [0.0525, 0.0175, 0.0175]
+"""
+
+
+def test_a_thermocouple_says_which_material_it_lies_in(bench: Bench) -> None:
+    bench.write(INPUTS + THERMOCOUPLES)
+    code, out, err = bench.solidify("-o", bench.results, "--yes")
+    assert code == cli.EXIT_OK, err
+    assert "note: " not in err
+    lines = _lines(out)
+    assert lines["input thermocouple beside"] == "x 52.5, y 17.5, z 17.5 mm"
+    records = load_solidification_result(bench.results).thermocouples
+    assert [record.material for record in records] == [fake.ALLOY, fake.SAND]
+    for record in records:
+        highest_k, last_k = record.temperature_k.max(), record.temperature_k[-1]
+        assert lines[f"thermocouple {record.name}"] == (
+            f"in {record.material}, highest {highest_k:.4g} K ({highest_k - 273.15:.4g} degC), "
+            f"at the end {last_k:.4g} K ({last_k - 273.15:.4g} degC)"
+        )
+
+
+def test_curves_and_fields_that_no_file_keeps_are_named(bench: Bench) -> None:
+    for more in (THERMOCOUPLES, ""):
+        bench.write(("" if more else "output_times_s = [1.0]\n") + INPUTS + more)
+        code, _, err = bench.solidify("--no-file", "--yes")
+        assert code == cli.EXIT_OK, err
+        assert "note: without a results file (-o) the curves of the thermocouples" in err
+
+
 def _riser(name: str) -> str:
     return RISER.replace("riser 1", name).replace("riser.stl", f"{name}.stl")
 

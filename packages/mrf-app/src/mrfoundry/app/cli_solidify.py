@@ -104,6 +104,11 @@ _KINDS: Final[Mapping[str, str]] = {
 }
 """The kinds of metal by the value of ``MaterialCategory``."""
 
+_LOST_FIELDS: Final = (
+    "without a results file (-o) the curves of the thermocouples and the fields at output_times_s "
+    "are lost"
+)
+
 _ORIGINS: Final[Mapping[str, str]] = {
     "caller": "from the input file",
     "profile": "from the foundry profile",
@@ -127,6 +132,9 @@ _REMEDIES: Final[Mapping[str, str]] = {
 """What helps for a missing input, by the start of its line in ``MissingInputsError``."""
 
 _KELVIN: Final = re.compile(r"\d K\b")
+
+_RESULT_DIGITS: Final = 4
+"""Digits of a calculated temperature, as of the times and volumes in the rows."""
 
 _INPUT_DIGITS: Final = 12
 """Significant digits of an input: enough to show it as it was entered, few enough to hide the
@@ -309,6 +317,8 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
         return EXIT_OK
     if output is None:
         printer.raise_failure()  # nobody would see the result
+        if given.thermocouples or given.output_times_s:
+            print(f"note: {_LOST_FIELDS}", file=err)
     if not args.yes and not _confirmed(err):
         printer.show(["not started"])
         printer.raise_failure()
@@ -833,6 +843,14 @@ def _source_keys(keys: tuple[str, ...]) -> str:
     return f"source keys: {', '.join(keys) or '(no key given)'}"
 
 
+def _calculated_k(value_k: float) -> str:
+    """A temperature of the result, with the digits of its times."""
+    kelvin, celsius = (
+        format_significant(value, _RESULT_DIGITS) for value in (value_k, k_to_degc(value_k))
+    )
+    return f"{kelvin} K ({celsius} degC)"
+
+
 def _temperature(value_k: float) -> str:
     return f"{_shown(value_k)} K ({_shown(k_to_degc(value_k))} degC)"
 
@@ -897,6 +915,9 @@ def input_lines(given: SolidificationInputFile, bodies: Sequence[MoldAssemblyBod
             f"input body {body.name}: {body.role.value}{material}{top}, "
             f"{_size(model.surface_mesh.extent_m)}, {body.path}"
         )
+    for point in given.thermocouples:
+        x, y, z = (_shown(m_to_mm(value)) for value in point.position_m)
+        lines.append(f"input thermocouple {point.name}: x {x}, y {y}, z {z} mm")
     return lines
 
 
@@ -964,6 +985,12 @@ def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> li
         lines.append(
             f"last place to freeze: x {x}, y {y}, z {z} mm, in the "
             f"{_KINDS[rows.last_place.category.value]}"
+        )
+    for record in run.result.thermocouples:
+        lines.append(
+            f"thermocouple {record.name}: in {record.material}, "
+            f"highest {_calculated_k(float(record.temperature_k.max()))}, "
+            f"at the end {_calculated_k(float(record.temperature_k[-1]))}"
         )
     if rows.remelted_cells:
         lines.append(f"voxels that melted again after they were solid: {rows.remelted_cells}")
