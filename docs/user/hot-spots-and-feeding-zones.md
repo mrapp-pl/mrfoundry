@@ -447,7 +447,9 @@ so too. An agreement does not show that there is no second way of nearly the sam
 disabled until an analysis is shown and while another job runs. The status bar shows
 "Finding hot spots..." (Polish: "Szukanie gorących węzłów...") and then "Computing the moduli of
 the feeding zones..." ("Obliczanie modułów stref zasilania..."). The prominence threshold is the
-default one; the app has no setting for it, unlike `--min-prominence-mm` of the command.
+default one; the app has no setting for it, unlike `--min-prominence-mm` of the command. The step
+and the convergence check below can be stopped while they run
+([Canceling a job](../desktop-app.md#canceling-a-job)).
 
 **A question before a large step.** From 5 x 10^6 inside voxels the app asks first, in a dialog
 titled "Find hot spots" with the buttons Yes and No (No is the default). The text gives the
@@ -458,7 +460,7 @@ models)."). Then one more sentence depends on the size: above 5 023 517 and up t
 inside voxels, "Sizes like this were measured only on a plain block; shapes with many maxima
 need more time and memory."; above 10 091 250, "The solid is outside the measured sizes, so
 these figures are an extrapolation."; from 5 x 10^6 up to 5 023 517 inside voxels there is no
-such sentence. It ends "The computation cannot be canceled once it has started." and
+such sentence. It ends
 "The figures come from one computer only and are a rough guide. Continue?". The time range is 4.62 to 10.37 s and the memory is 88.2 bytes per inside
 voxel, both from the second measurement on the Windows machine
 ([measurements/hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)); the
@@ -581,7 +583,7 @@ for 1 million voxels and more)." (1411 bytes per inside voxel at h, the highest 
 were measured only on a plain block; shapes with many maxima need more time and memory.", and
 above 3 000 000 "The solid is outside the measured sizes, so these figures are an
 extrapolation." (from 625 000 up to 1 009 714 there is no such sentence; below 625 000 the
-app does not ask); and, as above, "The computation cannot be canceled once it has started." and
+app does not ask); and, as above,
 "The figures come from one computer only and are a rough guide. Continue?". The convergence check was measured only up to 3 x 10^6 inside
 voxels at h (the block; the tilted shapes up to 10^6).
 
