@@ -47,11 +47,12 @@ counts as outside (see "Bodies").
    zone is connected. Along a bar of constant section the steepest ascent follows the grid
    error of the field, so this border can lie anywhere on the bar. On a field measured to the
    surface the borders are therefore drawn again: in the middle of the narrowest stretch
-   between the zones, the part within half a voxel diagonal of the pass
-   (:func:`_split_at_narrowest_stretch`). A bar next to a neck whose radius is larger than that of
-   the neck by less than this belongs to the same stretch, so the border can lie past the neck: with
-   a neck of 20.9 mm, 31 mm long, and a bar of 23.9 mm, 100 mm long, at 2 mm voxels a third of the
-   bar went to the zone on the other side. The field of a bare grid keeps the first borders.
+   between the zones (:func:`_split_at_narrowest_stretch`). The radius is compared there with its
+   largest value in the cell of each voxel, not at the center, so that the grid error does not
+   count. Parts whose radii differ by less than :data:`_SAME_PASS_DIAGONALS` belong to the same
+   stretch: the border can lie past a neck that is thinner than its bar by less than that. A
+   branch from the middle of a bar between two equal hot spots still goes to one of them by
+   chance. A field without its surface mesh, such as that of a bare grid, keeps the first borders.
 5. **Necks.** Two zones that touch are connected by a neck. Its radius is the highest pass
    between them, the radius of the largest sphere that can move from one zone to the
    other. The necks belong to the first borders of step 4. Where three or more zones meet,
@@ -480,7 +481,7 @@ from mrfoundry.mesh.resolution import (
     wall_resolution_check,
 )
 from mrfoundry.mesh.surface_attribution import SurfaceAttribution
-from mrfoundry.mesh.surface_distance import nearest_triangle
+from mrfoundry.mesh.surface_distance import CellDistance, nearest_triangle
 
 __all__ = [
     "DEFAULT_MIN_PROMINENCE_DIAGONALS",
@@ -503,6 +504,18 @@ __all__ = [
 
 HOT_SPOT_METHOD: Final = "mrfoundry.analysis.hot_spots.steepest_ascent_persistence"
 """Name of the hot spot and feeding zone method recorded in the provenance."""
+
+_SAME_PASS_DIAGONALS: Final = 0.05
+"""Passes that differ by less than this many voxel diagonals are taken as equal when the borders are
+drawn again (:func:`_split_at_narrowest_stretch`): 0.17 mm for 2 mm voxels. A numerical tolerance.
+Along even bars of 21 mm the largest distance in a cell varied by 0.006 mm (0.002 diagonals) in 45
+poses, so 0.05 leaves a wide margin, and necks 0.35 mm smaller in radius than their bar are told
+from it."""
+
+_PASS_SLACK_DIAGONALS: Final = 0.01
+"""How far below a pass a voxel may lie and still belong to its stretch, in voxel diagonals. A
+numerical tolerance, about 6 times the variation that :data:`_SAME_PASS_DIAGONALS` names and more
+than the error of the comparison in a cell."""
 
 HOT_SPOT_METHOD_VERSION: Final = "6"
 """Version of the method. Bump it whenever the same field would give different hot spots
@@ -848,6 +861,15 @@ def _steepest_ascent_codes(
     return codes
 
 
+_CellMaxima = Callable[
+    [NDArray[np.integer[Any]], NDArray[np.float64], "NDArray[np.float64] | None"],
+    NDArray[np.float64],
+]
+"""Largest distance to the surface in the cells of voxels, from their index in the padded grid, the
+distances at their centers and the limits it is compared with
+(``None``: with none; :class:`~mrfoundry.mesh.surface_distance.CellDistance`)."""
+
+
 def _split_at_narrowest_stretch(
     zone: NDArray[np.int32],
     values: NDArray[np.float64],
@@ -857,33 +879,49 @@ def _split_at_narrowest_stretch(
     padded_shape: tuple[int, int, int],
     spacing: NDArray[np.float64],
     peak_voxels: NDArray[np.integer[Any]],
+    cell_maxima: _CellMaxima,
 ) -> NDArray[np.int32]:
     """Divide the solid between the hot spots, with the borders in the middle of the narrowest
     stretches (issue #2209).
 
+    The value of a voxel is here the largest distance to the surface in its cell
+    (:class:`~mrfoundry.mesh.surface_distance.CellDistance`): along a bar of constant section it
+    is the same everywhere, and a neck little thinner than the bar has a smaller one.
+
     Every contact between two zones of ``zone`` (a connected set of touching voxels) has a pass,
-    its highest ``min(d_u, d_v)``. All zones grow together from their hot spots, in steps from the
-    highest pass to the lowest. Passes within half a voxel diagonal, the error of the field, of
-    the highest one left make one step: the grid cannot tell which of them is thinner. A step
-    first gives every zone the voxels more than that above its passes. Voxels more than that above
-    one of its lower passes only, and connected there to one zone, go to that zone: they lie behind
-    a neck. It then divides the voxels down to its lowest pass, each to the zone that is nearest
-    along the solid. So all the arms that meet at a junction are divided at once. The voxels below
-    the last pass follow their steepest ascent. A voxel always joins the zone of a neighbor, so
-    every zone is connected. The voxels must be those of one body.
+    the highest smaller value of two neighbors across it. All zones grow together from their hot
+    spots, in steps from the highest pass to the lowest. Passes within
+    :data:`_SAME_PASS_DIAGONALS` of the highest one left make one step. A step first gives every
+    zone the voxels more than that above its passes, and then divides those down to its lowest
+    pass, each to the zone that is nearest along the solid. So all the arms that meet at a junction
+    are divided at once. The voxels below the last pass follow their steepest ascent. A voxel
+    always joins the zone of a neighbor, so every zone is connected. The voxels must be those of
+    one body.
     """
     n = inside.size
-    tolerance = 0.5 * float(np.linalg.norm(spacing))
+    diagonal = float(np.linalg.norm(spacing))
+    tolerance = _SAME_PASS_DIAGONALS * diagonal
+    slack = _PASS_SLACK_DIAGONALS * diagonal
     strides = (padded_shape[1] * padded_shape[2], padded_shape[2], 1)
-    levels = _contact_passes(zone, values, inside, lookup, padded_shape)
-    if not levels:
+    contacts = _contacts(zone, inside, lookup, strides)
+    if not contacts[0].size:
         return zone
+    values = values.copy()
+    touching_voxels = np.unique(np.concatenate(contacts))
+    values[touching_voxels] = cell_maxima(inside[touching_voxels], values[touching_voxels], None)
+    levels = _contact_passes(contacts, zone, values, inside, padded_shape)
+    limits = np.sort(np.concatenate([np.array(levels) - slack, np.array(levels) + tolerance]))
+    # Only the voxels that a limit could tell from their value at the center.
+    unsure = np.flatnonzero(
+        np.searchsorted(limits, values + 0.5 * diagonal, side="right")
+        > np.searchsorted(limits, values)
+    )
+    values[unsure] = cell_maxima(inside[unsure], values[unsure], limits)
     result = np.full(n, -1, dtype=np.int32)
     result[peak_voxels] = zone[peak_voxels]
 
-    def grow(above: NDArray[np.bool_], divide: bool = True) -> None:
-        """Give the free voxels of ``above`` to the zone that they are connected to. Those that
-        are connected to several are divided among them, or stay free without ``divide``."""
+    def grow(above: NDArray[np.bool_]) -> None:
+        """Divide the free voxels of ``above`` that are connected to a zone among the zones."""
         free = np.flatnonzero((result < 0) & above)
         if not free.size:
             return
@@ -900,7 +938,7 @@ def _split_at_narrowest_stretch(
         single = lowest == highest
         disputed = free[contested[part]]
         result[free[single[part]]] = lowest[part[single[part]]]
-        if divide and disputed.size:
+        if disputed.size:
             result[disputed] = _nearest_zone(disputed, result, inside, lookup, strides, spacing)
 
     while levels:
@@ -908,11 +946,7 @@ def _split_at_narrowest_stretch(
         step = [level for level in levels if level >= top - tolerance]
         levels = levels[len(step) :]
         grow(values > top + tolerance)
-        # Metal thicker than a lower pass of the step by more than the error lies behind a neck,
-        # not on the stretch itself: it stays with the only zone it reaches above that pass.
-        for level in step[1:]:
-            grow(values > level + tolerance, divide=False)
-        grow(values >= step[-1])
+        grow(values >= step[-1] - slack)
     # The zone that the steepest ascent of each free voxel reaches.
     jump = np.where(result >= 0, np.arange(n, dtype=ascent.dtype), ascent)
     while not np.array_equal(following := jump[jump], jump):
@@ -922,25 +956,32 @@ def _split_at_narrowest_stretch(
     return result
 
 
-def _contact_passes(
+def _contacts(
     zone: NDArray[np.int32],
-    values: NDArray[np.float64],
     inside: NDArray[np.integer[Any]],
     lookup: NDArray[np.integer[Any]],
-    padded_shape: tuple[int, int, int],
-) -> list[float]:
-    """The highest ``min(d_u, d_v)`` of every connected contact between two zones, from the
-    highest to the lowest."""
-    strides = (padded_shape[1] * padded_shape[2], padded_shape[2], 1)
+    strides: tuple[int, int, int],
+) -> tuple[NDArray[np.integer[Any]], NDArray[np.integer[Any]]]:
+    """The pairs of neighboring voxels in different zones."""
     near, far = [], []
     for o in _HALF_OFFSETS:
         other = lookup[inside + int(np.dot(o, strides))]
         at = np.flatnonzero((other >= 0) & (zone[other] != zone))
         near.append(at)
         far.append(other[at])
-    u, v = np.concatenate(near), np.concatenate(far)
-    if not u.size:
-        return []
+    return np.concatenate(near), np.concatenate(far)
+
+
+def _contact_passes(
+    contacts: tuple[NDArray[np.integer[Any]], NDArray[np.integer[Any]]],
+    zone: NDArray[np.int32],
+    values: NDArray[np.float64],
+    inside: NDArray[np.integer[Any]],
+    padded_shape: tuple[int, int, int],
+) -> list[float]:
+    """The highest ``min(value_u, value_v)`` of every connected contact between two zones, from
+    the highest to the lowest."""
+    u, v = contacts
     key = np.minimum(zone[u], zone[v]).astype(np.int64) * (int(zone.max()) + 1) + np.maximum(
         zone[u], zone[v]
     )
@@ -1778,7 +1819,9 @@ def find_hot_spots(
     roots = np.sort(root_of[1:]).astype(np.int64)
     del stuck, plateau, root_of
 
-    ascent = pointer.copy() if field.reference is DistanceReference.SURFACE else None
+    # The borders are drawn again only where the exact distance can be asked for (step 4).
+    solid_surface = field.surface_mesh if field.reference is DistanceReference.SURFACE else None
+    ascent = None if solid_surface is None else pointer.copy()
 
     # Pointer doubling, in two buffers (fresh allocations of this size are slow).
     following = np.empty_like(pointer)
@@ -1899,7 +1942,20 @@ def find_hot_spots(
     )
     del zones
 
-    if ascent is not None:
+    if ascent is not None and solid_surface is not None and zone_count > 1:
+        cell_distance = CellDistance(solid_surface, grid.spacing_m)
+
+        def cell_maxima(
+            padded: NDArray[np.integer[Any]],
+            distance_m: NDArray[np.float64],
+            limits_m: NDArray[np.float64] | None,
+        ) -> NDArray[np.float64]:
+            index = np.stack(np.unravel_index(padded, padded_shape), axis=1) - 1
+            centers = np.asarray(grid.origin_m) + (index + 0.5) * spacing
+            if limits_m is None:
+                return cell_distance.search_m(centers, distance_m)
+            return cell_distance.compared_m(centers, distance_m, limits_m)
+
         # Each body alone, as if the others were mold.
         part = body
         if part is None:
@@ -1907,7 +1963,15 @@ def find_hot_spots(
         hot_roots = roots[hot_basins]
         if part.min() == part.max():
             zone = _split_at_narrowest_stretch(
-                zone, values, ascent, inside, lookup, padded_shape, spacing, hot_roots
+                zone,
+                values,
+                ascent,
+                inside,
+                lookup,
+                padded_shape,
+                spacing,
+                hot_roots,
+                cell_maxima,
             )
         else:
             lookup_own = np.full_like(lookup, -1)
@@ -1923,11 +1987,12 @@ def find_hot_spots(
                     padded_shape,
                     spacing,
                     np.searchsorted(own, hot_roots[part[hot_roots] == label]),
+                    cell_maxima,
                 )
                 lookup_own[inside[own]] = -1
             del lookup_own
         del part
-        del ascent
+    del ascent
 
     # The undecided metal of every zone, wherever the borders drawn again put it.
     undecided_voxels = [0] * zone_count
