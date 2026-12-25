@@ -31,8 +31,10 @@ line, a sentence or a table cell, or after a colon, comma, dash or bracket. "Rai
 [[...]]" is rejected. Only parts may stand inside a sentence. Values that follow the name of
 their part on the same line are written without it: ``zone 1: modulus 16.2 mm``.
 
-The program adds a ``[[program:...]]`` statement itself when the question is about freezing or
-trust and the answer has none: no list of words finds every claim ("the riser in zone 1").
+The program adds a ``[[program:...]]`` statement itself when the answer has none and the question
+has a word for freezing or trust (``needs_freezing_statement`` and ``needs_trust_statement`` in
+:class:`~mrfoundry.assistant.wording.ClaimWords`): no list finds every claim in an answer ("the
+riser in zone 1").
 
 Warnings (AGENTS.md rule 11): a value outside its validity range, and every value of a call with
 warnings, carries a mark. The warning stands under the line of the first such value, or under the
@@ -60,7 +62,7 @@ from mrfoundry.assistant.answer_claims import (
     verdict,
 )
 from mrfoundry.assistant.answer_text import TextFinding, TextProblem, text_findings
-from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning, ToolCallRecord
+from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning
 from mrfoundry.assistant.comparison import (
     COMPARE_VALUES,
     COMPARISON_PATHS,
@@ -139,7 +141,8 @@ class SegmentKind(StrEnum):
     USER_QUOTE = "user_quote"
     WARNING = "warning"
     STATEMENT = "statement"
-    """A sentence of the program that the model asked for (:data:`PROGRAM_STATEMENTS`)."""
+    """A sentence of the program (:data:`PROGRAM_STATEMENTS`): the model asked for it, or the
+    program added it because of the question."""
     NOTE = "note"
     """The last line, :attr:`~mrfoundry.assistant.wording.Wording.note`."""
 
@@ -321,11 +324,6 @@ def answer_check(
     return check
 
 
-def _has_result(record: ToolCallRecord) -> bool:
-    """Whether the call has a result of its own; a comparison only repeats those of others."""
-    return record.output is not None and record.tool_name != COMPARE_VALUES
-
-
 def resolve_answer(
     answer: str,
     *,
@@ -348,16 +346,16 @@ def resolve_answer(
 
     """
     answer = answer.replace("\r\n", "\n")
+    if len(answer) > MAX_ANSWER_LENGTH or len(_REFERENCE_RE.findall(answer)) > MAX_REFERENCES:
+        finding = ReferenceFinding(ReferenceProblem.TOO_LONG, answer[:MAX_FINDING_LENGTH])
+        return ResolvedAnswer((), (finding,))
     question = user_texts[-1] if user_texts else ""
     # Whatever the model writes: "the riser in zone A" answers "which riser freezes last?" too.
     if is_question_about_freezing(question, wording) and f"[[{FREEZING_STATEMENT}]]" not in answer:
         answer += f"\n\n[[{FREEZING_STATEMENT}]]"
     if is_question_about_trust(question, wording) and f"[[{TRUST_STATEMENT}]]" not in answer:
         answer += f"\n\n[[{TRUST_STATEMENT}]]"
-    pieces = _REFERENCE_RE.split(answer) if len(answer) <= MAX_ANSWER_LENGTH else []
-    if not pieces or len(pieces) // 2 > MAX_REFERENCES:
-        finding = ReferenceFinding(ReferenceProblem.TOO_LONG, answer[:MAX_FINDING_LENGTH])
-        return ResolvedAnswer((), (finding,))
+    pieces = _REFERENCE_RE.split(answer)
     texts, references = pieces[::2], pieces[1::2]
     resolver = _Resolver(log, wording, user_texts, first_call)
     lines: list[list[Segment]] = [[]]
@@ -540,7 +538,7 @@ class _Resolver:
             return Segment(SegmentKind.STATEMENT, words.no_freezing_times)
         # A comparison has no result of its own, and one that was refused leaves none out.
         records = [record for record in self._current if record.tool_name != COMPARE_VALUES]
-        used = {record.tool_name for record in records if _has_result(record)}
+        used = {record.tool_name for record in records if record.output is not None}
         if not used:
             return Segment(SegmentKind.STATEMENT, words.trust_without_result)
         has_failure = any(record.tool_name not in used for record in records)

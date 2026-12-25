@@ -475,7 +475,8 @@ ENGLISH: Final = Wording(
         ),
         permitted_when_pointing=(
             r"warn(?:s|ings?)|notes?|overlap\w*|(?<=warnings )below|(?<=notes )below|"
-            r"(?<=writes )below|below(?=[\s.]*\Z)|too (?:narrow|coarse|thin) for the grid"
+            r"(?<=writes )below|(?<!is )(?<!are )(?<!be )(?<!lies )(?<!falls )below(?=[\s.]*\Z)|"
+            "too (?:narrow|coarse|thin) for the grid"
         ),
         verdicts=(
             r"yes|yeah|yep|sure|of course|certainly|absolutely|definitely|indeed|no(?=\W*\Z|"
@@ -494,8 +495,8 @@ ENGLISH: Final = Wording(
             "sets (?:first|last)"
         ),
         needs_trust_statement=(
-            r"trust\w*|rely|reliab\w+|dependable|believe|(?<!all )right|correct|accura\w+|"
-            "confident|ok|okay"
+            r"trust\w*|rely|reliab\w+|dependable|believe|(?<!all )(?<!the )right|correct|"
+            r"accura\w+|confident|ok(?!,)|okay(?!,)"
         ),
         text_around=(
             "(?:this|that|next|following|previous) (?:paragraph|text|sentences?|lines?|"

@@ -1354,3 +1354,11 @@ def test_an_added_statement_rejects_no_honest_answer(answer: str) -> None:
     question = ("Can I trust this modulus?",)
     resolved = resolve_answer(answer, log=CallLog(), wording=ENGLISH, user_texts=question)
     assert resolved.is_accepted
+
+
+def test_the_added_statement_does_not_make_an_answer_too_long() -> None:
+    question = ("Can I trust this modulus?",)
+    for length, is_accepted in ((MAX_ANSWER_LENGTH, True), (MAX_ANSWER_LENGTH + 1, False)):
+        answer = "Look. ".ljust(length, " ")
+        resolved = resolve_answer(answer, log=CallLog(), wording=ENGLISH, user_texts=question)
+        assert resolved.is_accepted is is_accepted

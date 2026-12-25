@@ -150,8 +150,8 @@ class AnswerPartKind(StrEnum):
     """Written by the program: a warning of a call, with its message in quotes because that of a
     stored analysis comes from the project, or a tool that gave no result."""
     STATEMENT = "statement"
-    """Written by the program where the model asked for it: that there are no freezing times, or
-    that the program cannot say whether the results are right."""
+    """Written by the program, because of the question or where the model asked for it: that there
+    are no freezing times, or that it cannot say whether the results are right."""
     REMARK = "remark"
     """Written by the program: how far the point of an ingate in the answer was moved, or how far
     an inscribed radius or the radius of a neck in it can be from the true one, or a

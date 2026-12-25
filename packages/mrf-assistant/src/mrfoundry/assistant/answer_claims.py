@@ -11,8 +11,7 @@ it. A **pointer** leads to a warning, without a negation and without making it s
 
 The other lists of words hold in every clause (:mod:`mrfoundry.assistant.answer_text`). Only a few
 words of them are permitted, each in one kind of clause: "correct" in a disclaimer, "warnings" in a
-pointer. :func:`without_permitted_words` takes these out before
-the lists are used.
+pointer. :func:`without_permitted_words` takes these out before the lists are used.
 
 It does not understand a sentence: a claim in other words ("the hub is the last one standing") gets
 through, and an honest sentence in unusual words is rejected. ``tests/claims`` has sentences of

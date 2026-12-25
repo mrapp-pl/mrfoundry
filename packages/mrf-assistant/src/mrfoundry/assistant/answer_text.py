@@ -102,7 +102,7 @@ class _Patterns:
         )
         self.word = re.compile(rf"{letter}+")
         self.spelled = re.compile(
-            rf"(?<!{letter}){letter}(?:[ .,/-]{{1,3}}{letter}(?!{letter})){{2,}}"
+            rf"(?<!{letter}){letter}(?:[ .,/\u2013\u2014-]{{1,3}}{letter}(?!{letter})){{2,}}"
         )
         self.suffix = re.compile(rf"(?<={letter})['\u2019](?:{wording.suffixes})(?!\w)")
         self.number_in_pieces = re.compile(rf"(?:{wording.number_words})", re.IGNORECASE)

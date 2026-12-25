@@ -135,10 +135,9 @@ ANSWER_NOTICE: Final = (
     "paragraph of its own. No tool says whether a result is right for the real casting: when the "
     "engineer asks whether to trust one, do not begin with yes or no, call the tool of the result "
     "and put [[program:trust]] in a paragraph of its own; the program writes what it knows. "
-    "It adds either statement at the end when you leave it out. Use only letters and "
-    "common punctuation, no HTML, no code formatting, and no square brackets "
-    "except in references and stand-ins. The program "
-    "checks every answer. When it rejects one, it tells you why; then answer again."
+    "Always put these statements there yourself. Use only letters and common punctuation, no "
+    "HTML, no code formatting, and no square brackets except in references and stand-ins. The "
+    "program checks every answer. When it rejects one, it tells you why; then answer again."
 )
 """Added to the instructions of every request, after :data:`TOOL_RESULT_NOTICE`."""
 
