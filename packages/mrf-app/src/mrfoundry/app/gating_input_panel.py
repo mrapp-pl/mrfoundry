@@ -66,7 +66,8 @@ The file is meant to be written by hand too, and a save writes the whole text an
 asks before it replaces a file when that would lose something the file dialog does not tell: what
 another program changed in the file of the panel since it was loaded or saved, or comments that the
 panel did not write. It asks once for all of them, and also when it cannot read the file to find
-out.
+out. It never replaces a project: a name that ends in ``.mrcast``, or a link that leads to such a
+name, is refused before any question.
 """
 
 from __future__ import annotations
@@ -115,6 +116,7 @@ from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.path_checks import path_exists
+from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.app.project_panel import mold_top_label
 from mrfoundry.app.side_panel import (
     SelectableLabel,
@@ -1848,13 +1850,24 @@ class GatingInputPanel(QDockWidget):
         With a missing or wrong value nothing is written, and a message says so. Only the gate
         level may be missing, because the file may leave it out. The user is asked first when the
         file holds changes of another program or comments that would be lost, and may then choose
-        another file.
+        another file. The name of a project, or a link to one, is refused with a message.
         """
         return self._save(path, ask_if_exists=False)
 
     def _save(self, path: Path, *, ask_if_exists: bool) -> bool:
         """As :meth:`save_file`; with ``ask_if_exists`` every existing file needs a question."""
         if not self._can_save():
+            return False
+        # The writer follows links, so a link to a project would replace the project.
+        if writes_to_project_name(path):
+            _log.warning("cannot save gating inputs: %s leads to the name of a project", path)
+            self._show_not_saved(
+                path,
+                self.tr(
+                    "The name ends in .mrcast, the suffix of a project, or is a link to such a "
+                    "file."
+                ),
+            )
             return False
         content = self._content(path)
         text = _text(content)
@@ -1885,8 +1898,7 @@ class GatingInputPanel(QDockWidget):
             write_gating_input_file(content)
         except GatingInputFileError as error:
             _log.warning("cannot save gating inputs: %s", error)
-            problem = self.tr("{name} was not saved.").format(name=path.name)
-            self._show_error(self.tr("Cannot save gating inputs"), f"{problem}\n\n{error.message}")
+            self._show_not_saved(path, error.message)
             return False
         self._path = path
         self._file_bytes = text.encode("utf-8")
@@ -2019,6 +2031,10 @@ class GatingInputPanel(QDockWidget):
         if answer == buttons.Save:
             return self.save_dialog()
         return answer == buttons.Discard
+
+    def _show_not_saved(self, path: Path, reason: str) -> None:
+        problem = self.tr("{name} was not saved.").format(name=path.name)
+        self._show_error(self.tr("Cannot save gating inputs"), f"{problem}\n\n{reason}")
 
     def _show_error(self, title: str, text: str) -> None:
         self._message_box(title, text).exec()

@@ -1100,6 +1100,80 @@ def test_a_file_that_cannot_be_read_is_not_replaced_silently(
     assert panel.is_modified
 
 
+def _link(link: Path, target: Path) -> Path:
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("this system does not let the test create a symbolic link")
+    return link
+
+
+@pytest.mark.parametrize(
+    ("language", "saved", "reason"),
+    [
+        (
+            "en",
+            "oth.toml was not saved.",
+            "The name ends in .mrcast, the suffix of a project, or is a link to such a file.",
+        ),
+        (
+            "pl",
+            "Plik oth.toml nie został zapisany.",
+            "Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do "
+            "takiego pliku.",
+        ),
+    ],
+)
+@pytest.mark.parametrize("chosen", ["oth.toml", "oth"], ids=["suffix", "no_suffix"])
+@pytest.mark.parametrize("links", [1, 2, 3])
+def test_a_save_through_a_link_never_replaces_a_project(
+    shown: _Window,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    language: str,
+    saved: str,
+    reason: str,
+    chosen: str,
+    links: int,
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    loaded = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(loaded)
+    panel.gating_mass.edit.setText("7")
+    # The "#" reads as a comment: without the check the panel would ask about lost comments.
+    before = b"PK another project # not a comment\n"
+    target = tmp_path / "other.MRCAST"
+    target.write_bytes(before)
+    for number in range(1, links):
+        target = _link(tmp_path / f"middle{number}", target)
+    output = _link(tmp_path / "oth.toml", target)
+    dialogs.chosen = str(tmp_path / chosen)
+    dialogs.answer, dialogs.loss_answers = QMessageBox.StandardButton.Yes, [_REPLACE]
+
+    assert not panel.save_dialog()
+    assert dialogs.errors == [f"{saved}\n\n{reason}"]
+    assert (dialogs.losses, dialogs.questions) == ([], [])
+    assert (tmp_path / "other.MRCAST").read_bytes() == before
+    assert output.is_symlink()
+    assert panel.path == loaded
+    assert panel.is_modified
+
+
+def test_a_save_through_a_link_to_an_ordinary_file_replaces_that_file(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    target = _write(tmp_path / "real.toml", _SMALL)
+    output = _link(tmp_path / "oth.toml", _link(tmp_path / "middle.toml", target))
+    _enter_full(panel)
+    dialogs.chosen = str(output)
+    assert panel.save_dialog()
+    assert (dialogs.losses, dialogs.questions, dialogs.errors) == ([], [], [])
+    assert output.is_symlink()
+    assert read_gating_input_file(target).to_inputs() == _FULL
+    assert panel.path == output
+
+
 def test_the_question_before_a_save_is_translated(
     shown: _Window, tmp_path: Path, dialogs: _Dialogs
 ) -> None:
