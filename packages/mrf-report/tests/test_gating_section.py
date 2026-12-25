@@ -281,6 +281,14 @@ def test_entered_areas_flow_split_and_missing_filters() -> None:
     assert "(G7)" not in out
 
 
+def test_with_filters_the_method_says_how_their_area_is_chosen() -> None:
+    """Two other tests check that "(G7)" is absent, which says something only with this one."""
+    assert (
+        "<li>The filter area (G7) is the larger one of the given criteria: the capacity of the "
+        "filter and the ratio to the choke area.</li>"
+    ) in _render(_inputs())
+
+
 def test_one_filter_criterion() -> None:
     filters = FilterInput(count=1, filter_to_choke_ratio=SourcedValue(4.0, ("FakeFilter2001",)))
     out = _render(_inputs(filters=filters, riser_volumes_m3=()))
@@ -1307,10 +1315,107 @@ def test_a_result_of_other_inputs_is_refused(changes: dict[str, Any]) -> None:
         render_gating_section(_inputs(**changes), _calculate(_inputs()))
 
 
-def test_a_result_without_a_key_of_the_inputs_is_refused() -> None:
-    other = _inputs(density_liquid_kg_per_m3=SourcedValue(7000.0, ("FakeOther2000",)))
-    with pytest.raises(ValueError, match="a source key of density_liquid_kg_per_m3"):
-        render_gating_section(other, _calculate(_inputs()))
+_OTHER_KEY = ("FakeOther2000",)
+
+
+@pytest.mark.parametrize(
+    ("name", "calculated", "changes"),
+    [
+        pytest.param(
+            "density_solid_kg_per_m3",
+            {},
+            {"density_solid_kg_per_m3": SourcedValue(8000.0, _OTHER_KEY)},
+            id="solid density",
+        ),
+        pytest.param(
+            "density_liquid_kg_per_m3",
+            {},
+            {"density_liquid_kg_per_m3": SourcedValue(7000.0, _OTHER_KEY)},
+            id="liquid density",
+        ),
+        pytest.param(
+            # One of the two keys is in the result: every key must be.
+            "loss_coefficient",
+            {},
+            {
+                "loss_coefficient": dataclasses.replace(
+                    _inputs().loss_coefficient, source_keys=("FakeMu2000", *_OTHER_KEY)
+                )
+            },
+            id="loss coefficient",
+        ),
+        pytest.param(
+            "gravity_m_per_s2",
+            {},
+            {"gravity_m_per_s2": SourcedValue(10.0, _OTHER_KEY)},
+            id="gravity",
+        ),
+        pytest.param(
+            "gating_ratio",
+            {},
+            {"gating_ratio": dataclasses.replace(_inputs().gating_ratio, source_keys=_OTHER_KEY)},
+            id="gating ratio",
+        ),
+        pytest.param(
+            "velocity_limit",
+            {},
+            {
+                "velocity_limit": VelocityLimitInput(
+                    velocity_limit_m_per_s=SourcedValue(0.5, _OTHER_KEY), verified=True
+                )
+            },
+            id="velocity limit",
+        ),
+        pytest.param(
+            "filters",
+            {},
+            {
+                "filters": FilterInput(
+                    count=3,
+                    capacity_kg_per_m2=SourcedValue(10_000.0, _OTHER_KEY),
+                    filter_to_choke_ratio=SourcedValue(4.0, ("FakeFilter2001",)),
+                )
+            },
+            id="filter capacity",
+        ),
+        pytest.param(
+            "filters",
+            {},
+            {
+                "filters": FilterInput(
+                    count=3,
+                    capacity_kg_per_m2=SourcedValue(10_000.0, ("FakeFilter2000",)),
+                    filter_to_choke_ratio=SourcedValue(4.0, _OTHER_KEY),
+                )
+            },
+            id="filter ratio",
+        ),
+        pytest.param(
+            "pour_time",
+            {},
+            {
+                "pour_time": SqrtMassPourTime(
+                    coefficient_s_per_sqrt_kg=SourcedValue(1.6, _OTHER_KEY),
+                    mass_basis="gross_poured",
+                )
+            },
+            id="pour time coefficient",
+        ),
+        pytest.param(
+            "pour_time",
+            {"pour_time": _chart(10.0, 40.0)},
+            {"pour_time": dataclasses.replace(_chart(10.0, 40.0), source_keys=_OTHER_KEY)},
+            id="pour time chart",
+        ),
+    ],
+)
+def test_a_result_without_a_key_of_the_inputs_is_refused(
+    name: str, calculated: dict[str, Any], changes: dict[str, Any]
+) -> None:
+    """The inputs differ from those of the result in one source key only."""
+    result = _calculate(_inputs(**calculated))
+    with pytest.raises(ValueError, match=f"a source key of {name} is not in it"):
+        render_gating_section(_inputs(**changes), result)
 
 
 def test_one_shot_iterators_are_refused() -> None:
