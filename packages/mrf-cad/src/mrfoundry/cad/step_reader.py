@@ -245,7 +245,9 @@ class StepReader:
             raise ModelImportError(
                 f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.name)}"
             ) from exc
-        found.extend(check_surface_mesh(mesh, source_unit=unit.name))
+        found.extend(
+            check_surface_mesh(mesh, source_unit=unit.name, deflection_m=linear_deflection_m)
+        )
         return SurfaceMeshReadResult(
             mesh=mesh,
             source_unit=unit.name,

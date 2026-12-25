@@ -44,15 +44,15 @@ has the default of :mod:`mrfoundry.analysis.fill_profile`.
 Warnings and errors
 -------------------
 
-A warning never stops the calculation. An error is left for input that gives nothing to
-calculate: an invalid number, a surface that does not enclose a volume (also when bodies
-overlap, because the mass is then unknown), a metal level that reaches no part of the casting,
-or a gating ratio that contradicts its system type. A mass outside the foundry's pour time
-chart gives no pour time, because a chart is never extrapolated: the result then has the
-warning and everything that does not need a pour time, and its ``sizing`` is ``None``. The steps
-that need a pour time do not run in that case, so their inputs (``mu``, ``g``, the liquid
-density, the mold class, the gating ratio, the ingate areas, the flow split, the velocity limit
-and the filter data) are not checked either.
+A warning never stops the calculation. An error is left for input that gives nothing to calculate:
+an invalid number, a surface that does not enclose a volume (also when bodies overlap or a body runs
+through itself, because the mass is then unknown), a metal level that reaches no part of the
+casting, or a gating ratio that contradicts its system type. A mass outside the foundry's pour time
+chart gives no pour time, because a chart is never extrapolated: the result then has the warning and
+everything that does not need a pour time, and its ``sizing`` is ``None``. The steps that need a
+pour time do not run in that case, so their inputs (``mu``, ``g``, the liquid density, the mold
+class, the gating ratio, the ingate areas, the flow split, the velocity limit and the filter data)
+are not checked either.
 
 What the result is not
 ----------------------
@@ -628,8 +628,8 @@ def calculate_gating(
         ValueError: The metal level is not above the gate level or reaches no part of the
             casting; there is no ingate or more than
             :data:`~mrfoundry.rules.gating.MAX_COUNT`; only some ingates have an area; the mesh
-            does not enclose the casting volume (open, badly oriented or overlapping bodies); or
-            an input is not valid for the step that takes it.
+            does not enclose the casting volume (open, badly oriented or overlapping bodies, a
+            body that runs through itself); or an input is not valid for the step that takes it.
         TypeError: An input has the wrong type.
     """
     steps = _Steps()

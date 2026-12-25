@@ -308,8 +308,8 @@ again.
 Whether the hot spots depend on the grid is tested by finding them on two grids of the same
 casting, with the voxel spacing `h` and with `h / 2`, and comparing the two sets. Matched hot
 spots are paired by position, and the comparison warns in these cases (the app puts the hot spot,
-its grid and its position in front of the text, except for the number of hot spots). The result
-also lists the warnings of the grid and of its hot spots for both grids: those about one zone start
+its grid and its position in front of the text, for a neck its zones on both grids, and nothing for
+the number of hot spots). The result also lists the warnings of the grid and of its hot spots for both grids: those about one zone start
 with its hot spot, for example "Hot spot 1 at h, position X; Y; Z mm", and those about the whole
 casting with "Grid at h" or "Grid at h/2". The position is always that of the named hot spot. The
 comparison warnings are:
@@ -329,20 +329,24 @@ comparison warnings are:
   thin neck can be closed on the coarser grid, and then its zone cannot be fed through it. There is
   no warning when only the neck between two zones is missing and the metal still joins them as
   widely through other zones: where several zones meet around a point, the position of the grid
-  decides which of them touch.
+  decides which of them touch. In front of it stands, for example, "Neck between zones 1 and 2 at
+  h/2 (zones 1 and 3 at h)": first the zones on the grid that has the neck, then the same two on the
+  other grid. The zone table shows the zones at `h`.
 - **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a
   neck changes by N mm, more than the two voxel sizes allow; it depends on the grid. Use the finer
-  voxel spacing."
+  voxel spacing." In front of it stands, for example, "Neck between zones 1 and 2 at h (zones 1 and 2
+  at h/2)". When the widest way between the two zones leads through other zones, it is "Narrowest neck
+  on the widest way between zones 1 and 2 at h (zones 1 and 2 at h/2)" instead.
 
 With one of the first three warnings the app says "Result: the hot spots depend on the grid."; when
 only a neck differs, it says "Result: the necks depend on the grid." All of them mean the same thing:
 the result depends on the grid, so **use the finer voxel spacing** and check again. A comparison
 without these warnings means that the set of hot spots and the necks did not change between `h` and
 `h / 2` by more than the grids allow; it does not prove that the hot spots are where a casting
-engineer would put them, nor that the radius of a thin neck is accurate. `mrf hot-spots` prints next
-to each neck radius how much smaller or larger the true one can be, and says so when the grid cannot
-tell a neck from two parts that do not touch. For a neck on a feeding route neither is more than half
-a voxel diagonal, and a finer grid lowers this limit.
+engineer would put them, nor that the radius of a thin neck is accurate. The neck table of the app
+and `mrf hot-spots` give next to each neck radius how much smaller or larger the true one can be, and
+say so when the grid cannot tell a neck from two parts that do not touch. For a neck on a feeding
+route neither is more than half a voxel diagonal, and a finer grid lowers this limit.
 
 This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
@@ -464,8 +468,12 @@ opens at the bottom of the window. It shows:
   The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Wysokość maksimum (mm)",
   "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia;
 - the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
-  spots, in mm):", as a table with "Zone A", "Zone B" and "Neck radius (mm)", or "Necks: no two
-  zones touch.";
+  spots, in mm):", as a table, or "Necks: no two zones touch.". The columns are "Zone A", "Zone B",
+  "Neck radius (mm)", "Smaller by up to (mm)" and "Larger by up to (mm)" (how far the true radius can
+  be from the shown one because of the voxel grid) and "Note" (Polish: "Mniejszy o najwyżej (mm)",
+  "Większy o najwyżej (mm)" and Uwaga). The note is "The grid cannot tell whether the zones are
+  connected here" when the two parts may not touch at all, and "Uncertainty not known: the distances
+  were not measured to the surface" when there is an em dash in the two columns before it;
 - the warnings, as "Warnings:" and a list, or "No warnings.": those of the analysis first, then
   those of the hot spot step (see [Warnings](#warnings)). A warning that the distance field is of an
   older analysis version comes before them.

@@ -138,7 +138,7 @@ The size and volume are printed in meters and cubic meters, the units the projec
 There is no volume line when the surface is not watertight, and the line reads
 `volume: not available (see the warnings)` when an import warning says that the volume
 enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
-of one of its bodies, or overlapping bodies.
+of one of its bodies, overlapping bodies, or a body that runs through itself.
 For a STEP file the output has `reader: step` and the unit read from the file.
 
 ### `mrf analyze`
