@@ -17,14 +17,14 @@ materials are fictitious. Evidence: [a.md](a.md), [review-a.md](review-a.md),
 
 Half voxels in 8 layers of sand, always with the area factor of #2408.
 
-| It gains (8 voxels per wall) | Error today | With finer sand |
+| It gains (8 voxels per wall) | Error, sand as today | With finer sand |
 |---|---:|---:|
 | Plate along the grid, perfect contact | 3.4 % | 1.1 % |
 | Cube, perfect contact | 22 % | 6 % |
-| Cylinder with area factor, h = 3000 | 6.5 % | -0.2 % |
+| Cylinder, h = 3000, area factor in both | 12.5 % | 1.7 % |
 | Bracket, mean time, area factor in both | 9.0 % | 0.4 % |
 
-| It gets worse | Error today | With finer sand |
+| It gets worse | Error, sand as today | With finer sand |
 |---|---:|---:|
 | Oblique wall, 8 voxels, h = 3000, area factor in both | 2.7 % | 4.0 % |
 | Oblique wall, 8 voxels, perfect contact | 2.7 % | 4.9 % |
