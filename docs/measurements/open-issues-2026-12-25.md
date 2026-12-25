@@ -6,8 +6,8 @@
 
 | List | Count |
 |---|---|
-| (a) done | 5 |
-| (b) done in part | 20 |
+| (a) done | 3 |
+| (b) done in part | 22 |
 | (c) open, no decision needed | 2 |
 | (d) waits for a decision or a source | 16 |
 
@@ -15,8 +15,6 @@
 
 | Issue | Proof |
 |---|---|
-| #2519 surface that runs through itself | Repeated: bar of 116 cm3 with an overlap of 8 cm3. The import now names the 8 cm3 and withholds the volume; before, it gave the volume with the overlap counted twice and no warning. The modulus is still wrong there (faces inside the metal count), and the warning says so. A very thin crossing with a tiny share of the volume is left out on purpose. `test_the_import_names_the_crossing_and_the_volume_is_withheld` (#2587). |
-| #2495 liquidus or solidus against the freezing table | `test_a_freezing_range_that_contradicts_the_table_warns` passes (#2534). It warns from any difference above rounding, so the question about a limit is settled. |
 | #2491 convergence check and feeding routes | `test_a_route_that_turns_to_another_way_is_reported` passes (#2544). The app part is #2586, the choice of the route #2526. |
 | #2472 voxel size advice before a run | Answered by the measurement: two measures failed on new cases, so no code. The last comment suggests closing it. |
 | #241 review of modulus and hot spots | Read: 8 of the 11 findings are fixed (#307, #308, #378). The other three live on in #2208, #2209 and #1069. |
@@ -25,6 +23,8 @@
 
 | Issue | What is missing |
 |---|---|
+| #2519 surface that runs through itself | Repeated: bar of 116 cm3 with an overlap of 8 cm3. The import now names the 8 cm3 and withholds the volume (`test_the_import_names_the_crossing_and_the_volume_is_withheld`, #2587). Missing: the cooling surface still counts faces inside the metal, so the modulus is too low; a fix is being made on `fix/cooling-area-self-crossing-2`. |
+| #2495 liquidus or solidus against the freezing table | The code is done: `test_a_freezing_range_that_contradicts_the_table_warns` passes (#2534). It warns from any difference above rounding. Missing: partner A's answer how large a difference should warn. |
 | #2518 equal bosses, different zones | Repeated, tray with four bosses: now a warning (89 % of zone 1 could belong to the others), but the zones are still 409 against 44 cm3; the zones wait for #2209. |
 | #2527 thick place on a thin wall | Repeated, block of 40 mm on a plate of 120 x 120 x 8 mm: the zone still gets 4.41 mm, but a warning now gives about 7.81 mm for the thick part. Which value sizes the riser is decided with #2209. |
 | #2209 bar between two hot spots | The turns in the issue are repaired: at 2 degrees 103.5 / 104.5 cm3 (before 132.0 / 77.3), at 15 degrees 103.6 / 104.4 (before 142.5 / 65.5). The general case is not: a random turn gave 138.4 / 69.6 cm3, now with a warning, and the bar with a swelling still changes when mirrored. |
@@ -78,7 +78,7 @@ Small parts of issues in other lists that need no decision either:
 | #2471 what a window needs from the assistant | For partner B: is a signal with the name of the running tool enough? Stopping a run already works. |
 | #571 rounding of length units | Does partner B agree to a change in `mrf-cad`? It has no effect for an engineer. |
 | #509 one format for ranges | One message is left. It waits until draft #143 is merged or closed. |
-| #2540 record of the audit | No question: it can be closed after #2512, #2514, #2518, #2520 and #2525, and #2519 above. |
+| #2540 record of the audit | No question: it can be closed after #2512, #2514, #2518, #2519, #2520 and #2525. |
 
 **One decision unlocks the most: #2209.** #2518 and #2527 wait for it too, and all three concern the size of a riser.
 
