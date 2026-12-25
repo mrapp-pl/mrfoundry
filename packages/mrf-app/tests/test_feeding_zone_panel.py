@@ -903,6 +903,45 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
         assert pl.endswith(f" może być większy, o co najwyżej {error.replace('.', ',')} mm.")
 
 
+def test_a_route_across_a_gap_says_so_instead_of_padding_the_neck(window: MainWindow) -> None:
+    """Two blocks 0.2 mm apart, which the grid joins (issue #2681)."""
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0402, 0.028, 0.0), (0.0822, 0.068, 0.04)))
+    panel = _zones_of(window, boxes, 4.0)
+    panel.select_zone(1)
+    _wait_for_job(window, window.find_feeding_routes())
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith(
+        "Zone 2: The route from this feeding zone to the riser leads across a gap"
+    )
+    assert "The neck between zones 2 and 1 lies in the gap between two bodies, 0.2 mm wide" in item
+    assert "pad the necks" not in item
+    assert "the deficit on this route" not in item
+    window.set_language("pl")
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert "leży w szczelinie między dwiema bryłami o szerokości 0,2 mm" in item
+
+
+def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindow) -> None:
+    """Three cubes of 40 mm in a column, 5 mm apart, with the riser on one at the end."""
+    boxes = tuple(((0.0, 0.0, z), (0.04, 0.04, z + 0.04)) for z in (0.0, 0.045, 0.09))
+    panel = _zones_of(window, boxes, 4.0)
+    assert panel.analysis is not None
+    height = {spot.zone: spot.position_m[2] for spot in panel.analysis.hot_spots.hot_spots}
+    low, middle, high = sorted(height, key=height.__getitem__)
+    panel.select_zone(high)
+    _wait_for_job(window, window.find_feeding_routes())
+    items = _warning_items(panel.routes_warnings_text())
+    (above,) = [item for item in items if item.startswith(f"Zone {middle}:")]
+    assert "Add a riser to it. " in above
+    assert f"The body with zone {high}, which carries a riser, is 5 mm away" in above
+    (below,) = [item for item in items if item.startswith(f"Zone {low}:")]
+    assert f"The body with zone {middle} is 5 mm away" in below
+    window.set_language("pl")
+    assert f"Bryła ze strefą {high}, która ma nadlew, jest oddalona o 5 mm" in (
+        panel.routes_warnings_text()
+    )
+
+
 def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> None:
     panel = _show_chain_zones(window, AnalysisResolution(thinnest_wall_mm=10.0))
     panel.select_zone(3)

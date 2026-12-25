@@ -357,25 +357,37 @@ routes are our own choice, with no literature for how to pick the route. The mod
 criterion but takes no number from the literature. TODO(source): add the reference for the
 Heuvers criterion once its BibTeX key is in `docs/theory/refs.bib`.
 
-It gives two warnings. The app puts the zone in front of each, "Zone 1", and for an isolated hot
+It gives three warnings. The app puts the zone in front of each, "Zone 1", and for an isolated hot
 spot also the neck with the largest deficit on its route, "Zone 1, worst neck between zones 1 and
 2, position 135; -1.25; -1.25 mm":
 
 - **Unfed zone.** "A feeding zone whose hot spot has an inscribed radius of N mm is in a part
   of the casting without a riser, so it is not fed. Add a riser to it."
-- **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can
-  only be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
+  When the voxel grid kept a body near this zone apart, the app names it: "The body with zone N,
+  which carries a riser, is N mm away, and the voxel grid keeps the two apart. If they form one
+  casting, merge them in CAD and repeat the analysis instead of adding a riser." Near means a gap
+  below two voxel edges.
+- **Route across a gap.** "The route from this feeding zone to the riser leads across a gap between
+  two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and
+  repeat the analysis. If the gap is meant, nothing feeds across it: give the part behind it its own
+  riser or put a chill on it." This is typical of a riser drawn a small gap above the casting. The
+  app adds where each gap is: "The neck between zones N and N lies in the gap between two bodies,
+  N mm wide, at N; N; N mm.", or "Zone N runs across a gap of N mm at N; N; N mm." when both bodies
+  lie in one zone. The warning takes the place of the next one, whose advice to pad the necks does
+  not help there. The routes and their numbers stay the same.
+- **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
+  be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
   radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone
-  its own riser, pad the necks by that much, or put a chill on it." This warning is given for
-  every fed zone, because two touching zones are always two hot spots whose neck is thinner than
-  the lower one. It is not a pass/fail test; its number is how much padding the weakest neck would
-  need. The app adds: "Because of the voxel grid the deficit on this route can be larger, by at
-  most N mm." The deficit is that number. The radii are read at voxel centers, so the hot spot can
-  be a little thicker, and a very short neck a little thinner, than reported. N lies between half
-  a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for the route in
-  the table. When two routes have necks of nearly the same radius, the grid can also change which
-  one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone` compares the
-  routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). The
+  its own riser, pad the necks by that much, or put a chill on it." This warning is given for every
+  fed zone whose route crosses no gap, because two touching zones are always two hot spots whose
+  neck is thinner than the lower one. It is not a pass/fail test; its number is how much padding the
+  weakest neck would need. The app adds: "Because of the voxel grid the deficit on this route can be
+  larger, by at most N mm." The deficit is that number. The radii are read at voxel centers, so the
+  hot spot can be a little thicker, and a very short neck a little thinner, than reported. N lies
+  between half a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for the
+  route in the table. When two routes have necks of nearly the same radius, the grid can also change
+  which one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone`
+  compares the routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). The
   sentence is left out when the distances were not measured to the surface (see [the shape
   factor](#the-shape-factor-k-is-a-number-for-comparison-only)), because no such limit is known
   then.
