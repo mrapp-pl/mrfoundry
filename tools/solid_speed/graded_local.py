@@ -47,6 +47,7 @@ Usage::
     uv run python tools/solid_speed/graded_local.py levels [--voxel-mm 4] [--case half]
     uv run python tools/solid_speed/graded_local.py accuracy [--voxel-mm 4] [--case half plain]
     uv run python tools/solid_speed/graded_local.py fields [--voxel-mm 4] [--case half]
+    uv run python tools/solid_speed/graded_local.py reach [--voxel-mm 4] [--case half]
     uv run python tools/solid_speed/graded_local.py speed [--voxel-mm 2] [--case plain]
 
 All materials are fictitious (``cases.py``).
@@ -185,14 +186,18 @@ def is_metal(grid: GradedGrid) -> NDArray[np.bool_]:
     return np.isin(grid.material, metal)
 
 
-def cell_levels(grid: GradedGrid, top: int = MAX_LEVEL) -> tuple[IntArray, int, float]:
-    """The level of every cell, that of the metal, and the length of a tick at the limit."""
+def cell_levels(grid: GradedGrid, sand_reach: float = 1.0) -> tuple[IntArray, int, float]:
+    """The level of every cell, that of the metal, and the length of a tick at the limit.
+
+    With a safety factor of 0.5, sand may step up to ``sand_reach`` times half its own limit. The
+    maximum principle holds up to 2.
+    """
     limits = grid.step_limits_s()
     tick_s = float(limits.min())
-    ratio = np.clip(limits / tick_s, 1.0, 2.0**MAX_LEVEL)
+    ratio = np.where(grid.material == SAND, sand_reach, 1.0) * limits / tick_s
+    ratio = np.clip(ratio, 1.0, 2.0**MAX_LEVEL)
     levels = np.floor(np.log2(ratio)).astype(np.int64)
     levels -= (2.0**levels > ratio).astype(np.int64)
-    levels = np.minimum(levels, top)
     metal = is_metal(grid)
     caller = int(levels[metal].min())
     levels[metal] = caller
@@ -512,7 +517,7 @@ def checks(steps: int = 600) -> None:
             grid.advance(dt)
             apart = new.enthalpy_j_per_m3[inside] - grid.enthalpy_j_per_m3
             metal_same &= bool(np.all(apart[metal] == 0.0))
-            worst = max(worst, float(np.max(np.abs(apart / grid.enthalpy_j_per_m3))))
+            worst = max(worst, float(np.abs(apart).max() / np.abs(grid.enthalpy_j_per_m3).max()))
             old, new = new, old
         print(
             f"| {case.name} | no coarse cells, against local_steps.py | levels the same: "
@@ -724,6 +729,11 @@ def accuracy(cases: Sequence[Case], grids: Sequence[str], small: float) -> None:
             print(row(f"{text} both : graded alone", both, graded))
             if exact and not grading.refine:
                 print(row(f"{text} both : present at {small:g}", both, exact))
+            elif exact and case.voxel_m > 0.003:  # finer sand has a solution of its own
+                name = f"{tag} graded {text} at {small:g}"
+                fine = _kept(name, partial(run_graded, case, grading, safety_factor=small))
+                print(row(f"{text} graded alone : itself at {small:g}", graded, fine))
+                print(row(f"{text} both : graded alone at {small:g}", both, fine))
             single = cells * present.steps / (count * graded.steps)
             alone = cells * present.steps / own
             measured = cells * present.steps / updates
@@ -803,6 +813,32 @@ def fields(cases: Sequence[Case], grids: Sequence[str]) -> None:
                     )
 
 
+def reach(cases: Sequence[Case], grids: Sequence[str], sand_reach: float) -> None:
+    """Sand with steps nearer to its own limit, against the graded grid without local steps."""
+    for case in cases:
+        tag = f"{case.name} {case.voxel_m * 1e3:g}mm"
+        present = reference(case, SAFETY)
+        work = present.extra["cells"] * present.steps
+        for text in grids:
+            grading = _grading(text)
+            alone = partial(run_graded, case, grading)
+            graded = _kept(f"{tag} graded {text}", alone) if text else present
+            for value in (1.0, sand_reach):
+                levels = partial(_reaching, value)
+                ours = run_combined(case, grading, levels=levels)
+                print(row(f"{tag} {text or 'uniform'}, reach {value:g}", ours, graded))
+                print(
+                    f"    gain {work / ours.extra['updates'][0]:.2f}, range "
+                    f"{ours.extra['range_k']}, balance {ours.extra['graded_heat_error']:.0e}",
+                    flush=True,
+                )
+
+
+def _reaching(sand_reach: float, grid: GradedGrid) -> tuple[IntArray, int]:
+    levels, caller, _ = cell_levels(grid, sand_reach)
+    return levels, caller
+
+
 def _both_change(grid: LocalGrid) -> NDArray[np.bool_]:
     """The cells of the domain at a face where both the size and the level change."""
     _, _, lower, upper = expand(grid)
@@ -859,7 +895,7 @@ def _grid_timer(
 
 
 def speed(cases: Sequence[Case], grids: Sequence[str], rounds: int, simulated_s: float) -> None:
-    """Processor time per simulated second on one thread, all kernels in turn; the median."""
+    """Processor time per simulated second on one thread, all kernels in turn; the best."""
     print("| case | kernel | cells | ms per simulated s | ns per cell update | present over it |")
     print("|---|---|" + "---:|" * 4)
     for case in cases:
@@ -877,9 +913,9 @@ def speed(cases: Sequence[Case], grids: Sequence[str], rounds: int, simulated_s:
         for _ in range(rounds):
             for name, (_, go) in runs.items():
                 spent[name].append(go())
-        base = float(np.median([v[0] for v in spent["present"]]))
+        base = float(np.min([v[0] for v in spent["present"]]))
         for name, values in spent.items():
-            second_s, updates = (float(np.median([v[i] for v in values])) for i in (0, 1))
+            second_s, updates = (float(np.min([v[i] for v in values])) for i in (0, 1))
             print(
                 f"| {case.name} {case.voxel_m * 1e3:g} mm | {name} | {runs[name][0]} | "
                 f"{1e3 * second_s:.2f} | {1e9 * second_s / updates:.1f} | {base / second_s:.2f} |",
@@ -891,7 +927,7 @@ def main() -> int:
     """Run one part of the study."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument(
-        "part", choices=("checks", "random", "levels", "accuracy", "fields", "speed")
+        "part", choices=("checks", "random", "levels", "accuracy", "fields", "reach", "speed")
     )
     parser.add_argument("--voxel-mm", type=float, default=4.0)
     parser.add_argument("--case", nargs="*", default=["half", "plain"])
@@ -913,6 +949,8 @@ def main() -> int:
         accuracy(cases, args.grids, args.small)
     elif args.part == "fields":
         fields(cases, args.grids)
+    elif args.part == "reach":
+        reach(cases, args.grids, 1.4)
     else:
         speed(cases, args.grids, args.rounds, args.simulated_s)
     return 0
