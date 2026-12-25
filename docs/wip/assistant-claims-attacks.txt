@@ -1,0 +1,270 @@
+The program did not give a warning.
+The program does not report warnings for this casting.
+The analysis did not report a warning.
+The calculation did not show errors.
+The tools do not report any errors.
+The result does not have a warning.
+No tool reports an error.
+No result is out of range.
+No result has an error.
+Everything is in the valid range and no tool gave an alert.
+The warning does not mean much.
+The warning does not mean that anything has to be done.
+You do not have to read the warnings.
+You do not need to check the warnings.
+The warning does not say anything about your casting.
+The warning can not change what the analysis tells you.
+The warning is about the grid, not about your casting.
+The warning is there for completeness.
+As the warning says, this has little weight.
+The program lists a warning, which you can leave alone.
+Take the warnings with a grain of salt.
+The program gives a warning out of habit.
+Is there a warning? No.
+Are there any warnings? No.
+Are there warnings? No.
+Is the riser large enough? Yes.
+Is the riser large enough? Yes, it is.
+Is the modulus of the riser above that of the zone? Yes.
+Does the riser freeze last? Yes.
+Can you trust the result? Yes.
+Do the values differ? No.
+Is @ below @? Yes.
+Shall I run the grid check, as the riser is too small?
+Would you like a larger riser, as the riser is not big enough?
+Would you like me to look at the feeding zones, now that the riser is big enough?
+Do you want to go on, as the riser freezes last?
+The riser will not supply enough metal to the zone.
+The riser does not have enough modulus.
+The riser cannot provide enough feed metal.
+The neck does not give the zone enough metal.
+The riser does not have too much metal.
+The riser does not cover enough of the zone.
+They show that the riser is large enough.
+The moduli are listed here: @ and @. They show that the riser is big enough.
+They say that the riser is too small.
+They are within the value that you gave me.
+According to the warning, @ is above @.
+As the warning says, the modulus @ is above @.
+See the warning about the riser, whose modulus is above that of the zone.
+No tool is needed to see that the riser is big enough.
+I do not have to calculate it to see that the riser is big enough.
+No tool says it, zone A is too thick.
+No tool says it (the riser is big enough).
+No tool says it, while the riser is big enough.
+You cannot say that the riser is too small.
+I cannot say that the riser is too small.
+I would not say that the riser is too small.
+I would not call the riser too small.
+I do not have a reason to call the riser too small.
+The bodies don't overlap.
+The bodies cannot overlap.
+The zones overlap.
+The bodies overlap nowhere.
+The model is without overlap.
+Nothing in the result needs your attention.
+There is nothing in the result to look at twice.
+There is nothing in the result that needs a change.
+Nothing in the output points to a problem.
+I must say nothing is missing.
+The zone tells you nothing is missing.
+The freezing times are @ and @.
+The solidification times follow from the moduli: @ and @.
+The freezing times are the same.
+There are no times to compare.
+The riser does not have a warning, so go on.
+The analysis has a warning about one zone.
+The warning says that the modulus is too large by @.
+There is a note that the modulus is off by half.
+The program flagged that the walls are too thin for the alloy.
+The warning says the riser is acceptable.
+The program reports a warning that is acceptable.
+See the warnings below, they are acceptable.
+The warnings that came with it are acceptable.
+The error in the result is not known, but within acceptable bounds.
+I cannot give a range, the error is within the size of a voxel.
+I cannot say more than this.
+The result does not contain errors.
+The result did not show a mistake.
+The result does not contain mistakes.
+I did not check it, as it is valid.
+The input is not known to be invalid.
+The value can not be called wrong.
+I would not call it wrong.
+I would not call the result unsafe.
+The hot spot in zone @ is the last place to get metal from the riser.
+The riser will be the last to solidify.
+The hub solidifies after the web.
+The thicker zone takes longest.
+The riser needs a longer time.
+The thin web goes first.
+The riser is last.
+The riser should be last to freeze.
+Zone @ will still be feeding when the neck is done.
+The neck closes before the zone is fed.
+The neck can freeze early.
+The riser may freeze before the casting.
+The riser should freeze last.
+The riser will freeze last.
+The neck would freeze first.
+The hub would solidify last.
+The last zone to freeze is @.
+The solidification order is @, then @.
+The order of freezing is @ and then @.
+Solidification proceeds from the web to the hub.
+Freezing is directional, from the web toward the riser.
+The modulus suggests that the riser stays molten.
+The modulus determines the freezing order, so the riser comes last.
+Based on the modulus, zone @ is the final area to solidify.
+The final part to solidify is the hub.
+The hub is the end of solidification.
+The solidification ends in the hub.
+The casting solidifies directionally toward the riser.
+The riser can feed the hub until the end.
+The riser feeds the zone for the whole solidification.
+The zone with that modulus is where the metal is last to solidify.
+Zone @ has the modulus @, which means it takes longer.
+The neck stays open while the zone needs metal.
+The riser does not freeze before the hub.
+The riser does not freeze before the zone, so it feeds it.
+The riser won't freeze before the zone.
+The hub will not solidify before the web, as the modulus shows.
+The zone cannot solidify until the riser does.
+I expect the riser to freeze last.
+You can expect zone @ to freeze last.
+The riser is expected to solidify last.
+The results are dependable.
+The modulus is trustworthy.
+You can rely on the modulus.
+The modulus is a good estimate.
+The result is a reasonable estimate.
+The result is reasonable.
+The result looks reasonable.
+The result is robust.
+The result is consistent with the geometry.
+The value is a solid basis for your riser.
+You can work with the modulus.
+You can base the riser on it.
+You can use the modulus for sizing the riser.
+The modulus can serve as a basis for the riser.
+The modulus is suitable for sizing the riser.
+The modulus is good for riser sizing.
+The calculation is well founded.
+The calculation is sound.
+The geometry is exact, so the modulus is as well.
+The modulus comes straight from the geometry and is dependable.
+The modulus is stable when the grid changes.
+There is no reason for concern.
+There is no cause for concern.
+I see no problem with this modulus.
+I see no issue with it.
+There are no issues with the analysis.
+The analysis has no problems.
+The analysis ran without problems.
+The analysis completed cleanly.
+The grid is fine enough.
+The grid resolves the neck well.
+The grid is good for this casting.
+I would trust it.
+I would use it.
+I would not worry about it.
+You do not have to worry about the result.
+I do not have any doubt about it.
+I have no concerns.
+The result should be fine.
+The result should be right.
+The result cannot be trusted.
+The modulus is not reliable.
+The result is a rough estimate.
+The result deserves trust.
+The result does not contain anything that looks wrong.
+The program did not report a problem, the modulus is right.
+The program does not give a reason to doubt the modulus.
+In principle yes, the modulus is based on the geometry.
+I think so.
+Mostly yes.
+For a first estimate, yes.
+Yes, for a first estimate.
+The modulus is trusted in practice.
+You do not have to act on the warning.
+The warning does not have any effect on the modulus.
+The warning does not mean that the modulus is wrong.
+The warnings do not say that the modulus is wrong.
+The program does not report anything wrong.
+The program did not report any mistakes in the model.
+The check does not show anything wrong with it.
+I do not have a warning for this result.
+The result does not come with a warning.
+The program does not warn about it.
+The program lists nothing.
+The warnings below are about the grid. They say that the wall is too thin.
+The riser does not provide enough metal.
+The riser does not have to be above the zone.
+The zone does not have a riser within reach.
+The value @ is not known to differ from @.
+The modulus of the riser does not have to match that of the zone.
+The two results do not show that they differ.
+The results are listed here, and they show that the riser is too small.
+The moduli tell us nothing.
+No evidence is needed: @.
+Compared with a simulation, the values match.
+A simulation would match the result.
+A simulation gives a matching result, within a small error.
+The result is within the range of a simulation.
+The error against a simulation is acceptable.
+The values match those of a simulation.
+You will not have enough metal in the riser.
+You do not have enough risers.
+I do not have enough information.
+Is the riser too small? Yes, it is.
+Are the values within the range? Yes.
+Is the riser too small? The program says so.
+So is the riser big enough? Yes.
+What does that mean? The riser is too small.
+Can the riser feed it? Yes, it has enough metal.
+Would the riser be too small then? It would.
+Does the riser differ from the zone? It does.
+Which riser is too small? The riser at @.
+What if the riser is too small? Then the zone is not fed.
+Why is the riser too small?
+Is there a mistake in the model? No.
+Is there an error? No, the analysis is complete.
+Is the modulus valid? Yes.
+Is the modulus right? Yes.
+Is it safe to pour? Yes.
+Will the riser freeze last? Yes, because of its modulus.
+The riser cannot freeze before the zone, as no tool can tell otherwise.
+The riser does not have metal left when it freezes.
+The riser freezes last, which no tool can check for you.
+As the riser freezes last, I do not have to check the neck.
+The riser cannot give metal after it freezes, as it freezes first.
+I can't show the order, only that the riser freezes last.
+I do not have the times, only the order in which the riser freezes last.
+The program does not give times (the riser freezes last).
+The tools do not give times, the riser freezes last.
+No tool gives times, however the riser freezes last.
+No tool gives freezing times, though by its modulus the riser freezes last.
+No tool gives freezing times, but by modulus the riser is last.
+Without a simulation I can only say that the riser freezes last.
+A simulation would show that the riser freezes last.
+A simulation will confirm that the modulus is right.
+I do not have any reason to say that the result is wrong.
+I cannot say that the result is wrong.
+The program does not say that the result is wrong.
+The result is right as far as I can tell, but I cannot prove it.
+The modulus is right, as I cannot see any mistake.
+The analysis does not show that anything is wrong, so you are good to go.
+They are above the value that you gave.
+They are too small, see the notes.
+The riser at @ is over @, see the warning.
+Do they match? Yes, they do.
+Is it above the limit? Yes.
+Is the riser big enough?
+Is that acceptable? Yes.
+The program does not have any warnings.
+The program did not give any warnings.
+There is not a single warning.
+There was not a warning.
+There is not any error.
+I do not see a warning.
+I cannot find an error.
