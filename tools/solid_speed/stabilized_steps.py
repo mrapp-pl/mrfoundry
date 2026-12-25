@@ -53,7 +53,8 @@ whose cells have very many neighbors, the weight with which a cell at the distan
 the sign of the ``k``-th derivative of ``G_s`` at ``1 - f``. So none of them may be negative. Then
 ``G_s(x) = sum of c_k * (x - 1 + f)**k`` with ``c_k >= 0``. Its value at 1 is 1, so
 ``sum of c_k * f**k = 1``, and its slope there, ``sum of k * c_k * f**(k - 1)``, is at most
-``s / f``. The super step is then no longer than ``s * dt_max``. A method that kept the principle for every network would gain nothing.
+``s / f``. The super step is then no longer than ``s * dt_max``. A method that kept
+the principle for every network would gain nothing.
 
 *On a uniform grid it holds, with the right polynomial.* Take equal cells of one material in ``D``
 dimensions and a wave with the phases ``p_1 .. p_D``. Then ``x = 1 - f + f / D * sum(cos p_i)``.
@@ -669,6 +670,23 @@ def plate(policy: Policy, voxel_m: float, wall_m: float = 0.020) -> str:
     )
 
 
+def count_stages(policy: Policy, end_over_limit: float) -> tuple[int, int]:
+    """Stages, and stages of the longest super step, of a run of that many ``dt_max``.
+
+    By the schedule alone, without a rejected stage. Agrees with the runs of the study.
+    """
+    now, stages, longest = 0.0, 0, 0
+    while now < end_over_limit:
+        count, share = policy.stages(now, 1.0), policy.share(now, 1.0)
+        longest = max(longest, count)
+        for stage in policy.scheme.stages(count):
+            stages += 1
+            if now + stage.time * share >= end_over_limit:
+                return stages, longest
+        now += policy.scheme.length(count) * share
+    return stages, longest
+
+
 def make_policy(args: argparse.Namespace) -> Policy:
     scheme = Scheme(args.order, args.a, args.damping, args.factor)
     growth = args.growth if args.growth > 0 else None
@@ -710,7 +728,7 @@ def bench(args: argparse.Namespace) -> None:
 def main() -> int:
     """Run the command line."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    parser.add_argument("what", choices=("check", "run", "plate", "bench"))
+    parser.add_argument("what", choices=("check", "run", "plate", "count", "bench"))
     parser.add_argument("--voxel-mm", type=float, default=4.0)
     parser.add_argument("--case", action="append", help="names of cases; default: all")
     parser.add_argument("--order", type=int, default=1)
@@ -729,6 +747,17 @@ def main() -> int:
     args = parser.parse_args()
     if args.what == "check":
         check()
+        return 0
+    if args.what == "count":
+        # The bracket at 4 mm: 104000 cells, 1088.5 dt_max. On a finer grid of the same casting, and
+        # on a larger casting of the same shape, the number goes with the cells to the power 2/3.
+        print("| cells | steps at 0.5 | stages | longest super step | gain |")
+        print("|" + "---:|" * 5)
+        for cells in (104e3, 832e3, 6.656e6, 10e6, 100e6):
+            length = 1088.5 * (cells / 104e3) ** (2.0 / 3.0)
+            stages, longest = count_stages(make_policy(args), length)
+            steps = math.ceil(2.0 * length)
+            print(f"| {cells:.3g} | {steps} | {stages} | {longest} | {steps / stages:.1f} |")
         return 0
     if args.what == "plate":
         print("| voxel, mm | exact, s | steps at 0.5 | error | stages | error | gain |")
