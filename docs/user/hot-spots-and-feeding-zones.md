@@ -108,7 +108,7 @@ volumes of the zones by up to 5 % and their moduli by up to 3 %; with 3 or 4 mm 
 by up to 20 %. A neck beside a bar counts as narrower only when its radius is smaller by at least a
 tenth of the voxel spacing, 0.2 mm with voxels of 2 mm. Below that the border can lie past the neck.
 A wall or bar that starts in the middle between two equally thick places still goes to one of them
-by chance; see "The zones share metal in an arbitrary way" under [Warnings](#warnings).
+by chance; the warning about metal shared in an arbitrary way is under [Warnings](#warnings).
 
 **The numbers changed.** Up to version 5 of the hot spot method the border could lie anywhere on
 such a bar, and turning the model could change a modulus by 10 to 30 %. Since version 6 the volumes
