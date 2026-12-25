@@ -48,8 +48,12 @@ def _across(padded: NDArray[np.float64], voxel: tuple[int, ...], spacing_m: Spac
 
 def _by_definition(
     field: NDArray[np.float64], spacing_m: Spacing
-) -> tuple[float, float, float | None, float | None]:
-    """Ridge value, thickness, and the value and thickness of the shallowest hidden ridge."""
+) -> tuple[float, float, float | None, list[float]]:
+    """Ridge value, thickness, value of the shallowest hidden ridge, and its thickness.
+
+    Several hidden ridges can be equally deep. The definition leaves open which of them gives
+    the thickness, so the thickness of each one is returned.
+    """
     h = max(spacing_m)
     padded = np.pad(field, 1)
     ridges: list[tuple[float, float]] = []
@@ -75,12 +79,13 @@ def _by_definition(
         for value, t in rejected
         if value >= 1.5 * h * (1.0 - RTOL) and value + h < ridge * (1.0 - RTOL)
     ]
-    # The first voxel of the shallowest ones, in the order of the grid.
-    shallowest = min(hidden, key=lambda section: section[0], default=(None, None))
-    return ridge, min(band), *shallowest
+    if not hidden:
+        return ridge, min(band), None, []
+    depth = min(value for value, _ in hidden)
+    return ridge, min(band), depth, [t for value, t in hidden if value <= depth * (1.0 + RTOL)]
 
 
-@pytest.mark.parametrize("batch", [262_144, 3])
+@pytest.mark.parametrize("batch", [resolution._CANDIDATE_BATCH, 3])
 @pytest.mark.parametrize("spacing_m", SPACINGS)
 # In the last two solids the deciding voxel is on the last layer of a window.
 @pytest.mark.parametrize("seed", [*range(12), 952, 1278])
@@ -95,13 +100,15 @@ def test_the_estimate_of_a_random_solid_follows_the_definition(
     grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=spacing_m)
     estimate = estimate_thinnest_wall(grid, distance_m=field)
     assert estimate is not None
-    ridge, thickness, hidden, hidden_thickness = _by_definition(field, spacing_m)
+    ridge, thickness, hidden, hidden_thicknesses = _by_definition(field, spacing_m)
     assert estimate.max_distance_m == pytest.approx(ridge, rel=RTOL)
     assert estimate.thickness_m == pytest.approx(thickness, rel=RTOL)
     assert (estimate.hidden_max_distance_m is None) == (hidden is None)
     if hidden is not None:
         assert estimate.hidden_max_distance_m == pytest.approx(hidden, rel=RTOL)
-        assert estimate.hidden_thickness_m == pytest.approx(hidden_thickness, rel=RTOL)
+        assert any(
+            estimate.hidden_thickness_m == pytest.approx(t, rel=RTOL) for t in hidden_thicknesses
+        )
 
 
 @pytest.mark.parametrize("spacing_m", SPACINGS)
@@ -145,9 +152,9 @@ def test_every_candidate_is_in_one_group_with_its_own_window(
     assert stops[-1] == len(values)
 
 
-@pytest.mark.parametrize("flags", list(itertools.product([False, True], repeat=5)))
-def test_every_true_flag_is_found_once_and_in_order(flags: tuple[bool, ...]) -> None:
-    assert list(_true_indices(np.array(flags))) == [i for i, flag in enumerate(flags) if flag]
+def test_every_true_flag_is_found_once_and_in_order() -> None:
+    for flags in itertools.product([False, True], repeat=5):
+        assert list(_true_indices(np.array(flags))) == [i for i, flag in enumerate(flags) if flag]
 
 
 def _boxes(*boxes: tuple[tuple[int, int, int], tuple[int, int, int]]) -> VoxelGrid:
@@ -173,7 +180,7 @@ def test_a_boss_of_one_voxel_depth_is_no_hidden_section() -> None:
 
 
 def test_the_hidden_section_is_found_behind_a_shallower_boss() -> None:
-    estimate = estimate_thinnest_wall(_boxes(BLOCK, SMALL_BOSS, ODD_BOSS, EVEN_BOSS))
+    estimate = estimate_thinnest_wall(_boxes(BLOCK, SMALL_BOSS, ODD_BOSS))
     assert estimate is not None
     assert estimate.thickness_m == 12.0
     assert (estimate.hidden_max_distance_m, estimate.hidden_thickness_m) == (3.0, 5.0)

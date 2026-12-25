@@ -442,14 +442,22 @@ def test_a_contact_beyond_many_nearer_triangles_is_found(floor_count: int) -> No
 
 
 def test_a_face_seen_from_behind_pushes_away_from_its_closest_point() -> None:
-    # The face below shows its back to the point, the face beside it does not. Their two
-    # unit vectors are at right angles, so the hull is 1 / sqrt(2) from the origin.
+    # The level face below shows its back to the point and pushes it straight up. The other
+    # face pushes at 60 degrees from that, so the hull is cos(30 degrees) from the origin. The
+    # normal of the level face, straight down, would give cos(60 degrees).
     voxel_m = 0.001
-    below = np.array([[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]])
-    beside = below[:, [2, 0, 1]] - [3.0 * voxel_m, 0.0, 0.0]
-    triangles = np.stack([below - [0.0, 0.0, 3.0 * voxel_m], beside])
-    contacts = SurfaceContacts(triangles, np.array([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0]]))
-    assert contacts.growth_rate(np.zeros(3), voxel_m) == pytest.approx(math.sqrt(0.5))
+    level = np.array([[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]])
+    inclined = Rotation.from_euler("y", 60.0, degrees=True)
+    normal = np.array([math.sin(math.pi / 3.0), 0.0, 0.5])
+    triangles = np.stack(
+        [
+            level - np.array([0.0, 0.0, 3.0 * voxel_m]),
+            inclined.apply(level) - 3.0 * voxel_m * normal,
+        ]
+    )
+    contacts = SurfaceContacts(triangles, np.array([[0.0, 0.0, -1.0], normal]))
+    expected = math.cos(math.pi / 6.0)
+    assert contacts.growth_rate(np.zeros(3), voxel_m) == pytest.approx(expected)
 
 
 def test_a_near_face_seen_from_behind_is_opposite_to_the_face_above() -> None:

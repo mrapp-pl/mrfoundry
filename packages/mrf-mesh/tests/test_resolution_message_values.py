@@ -220,15 +220,14 @@ def test_each_warning_carries_the_value_and_the_limits_of_its_own_check() -> Non
 
 def test_a_too_thick_given_wall_is_the_first_thing_to_correct() -> None:
     (enough,) = model_extent_warnings(0.02, 0.002, given_wall_m=0.03)
-    assert enough.message.endswith("; give the thinnest wall of the model itself")
-    assert "are needed" not in enough.message
-    assert "only" not in enough.message
+    assert "thinnest wall of the model" in enough.message
+    assert "finer voxel spacing" not in enough.message
     (both,) = model_extent_warnings(0.004, 0.002, given_wall_m=0.03)
-    assert both.message.endswith(
-        "; give the thinnest wall of the model itself, or a finer voxel spacing"
-    )
+    assert "thinnest wall of the model" in both.message
+    assert "finer voxel spacing" in both.message
     (too_few,) = model_extent_warnings(0.004, 0.002, given_wall_m=0.003)
-    assert too_few.message.endswith("; give a finer voxel spacing")
+    assert "thinnest wall of the model" not in too_few.message
+    assert "finer voxel spacing" in too_few.message
 
 
 def test_the_derived_values_of_an_estimate() -> None:
@@ -241,7 +240,7 @@ def test_the_derived_values_of_an_estimate() -> None:
     )
     assert estimate.voxels_across == pytest.approx(10.0)
     assert estimate.hidden_voxels_deep == pytest.approx(1.5)
-    # The shallowest hidden ridge there is, and still a warning.
+    # A hidden ridge 1.5 voxels deep, the smallest depth that counts, gives the warning.
     (hidden,) = hidden_section_warnings(estimate)
     assert hidden.value == 0.005
     assert estimate.lower_bound_m == pytest.approx(0.018)

@@ -439,6 +439,8 @@ def test_a_plate_partly_inside_a_block_is_thin_only_outside_it() -> None:
     # 6 mm through a point x beside the end of the free top has x**2 + 5**2 = 5 * 6 mm^2.
     strip_m = math.sqrt(0.005 * 0.006 - 0.005**2)
     thin_m2 = 0.1 * (0.05 + 0.05 + strip_m)
+    # The share is of the whole surface of both bodies, with the parts buried in the other one.
+    # A share of the surface of the material alone would have a smaller total.
     total_m2 = 2 * (0.01 + 2 * 0.0005) + 2 * (0.01 + 2 * 0.0038)
     assert fill.thin_section_fraction == pytest.approx(thin_m2 / total_m2, abs=0.01)
     assert fill.thin_section_target_m == pytest.approx(0.005, rel=1e-6)

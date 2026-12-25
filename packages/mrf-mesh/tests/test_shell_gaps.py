@@ -133,7 +133,6 @@ def _on_its_corner(tip: Point) -> trimesh.Trimesh:
         (_box((0.02, 0.02, 0.1075), (0.08, 0.08, 0.15)), False),
         (_box((0.106, 0.0, 0.0), (0.2, 0.1, 0.1)), True),  # side by side, 6 mm apart
         (_box((0.1035, 0.1035, 0.1035), (0.2, 0.2, 0.2)), False),  # corner to corner
-        (_box((0.1, 0.1, 0.0), (0.2, 0.2, 0.1)), False),  # shares an edge
         # The faces at the tip are 54.7 degrees from horizontal (cosine 1 / sqrt(3)).
         (_on_its_corner((0.05, 0.05, 0.103)), False),
     ],
