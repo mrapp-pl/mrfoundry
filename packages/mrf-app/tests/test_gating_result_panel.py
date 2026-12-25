@@ -167,6 +167,11 @@ def _areas_too_large() -> Result[GatingCalculation]:
     return _result(ingates=(IngateInput(_LEFT, 5.0), IngateInput(_RIGHT, 6.0)))
 
 
+def _far_ingate() -> Result[GatingCalculation]:
+    """A point in the wrong unit, 123.4 m beside the casting: the widest usual distance."""
+    return _result(ingates=(IngateInput((-123.4, 0.05, 0.0)), IngateInput(_RIGHT)))
+
+
 def _open_ingates_too_narrow() -> Result[GatingCalculation]:
     """The metal level and one of two ingates at the top; the other has half the choke."""
     return _result(
@@ -184,6 +189,7 @@ _CASES: tuple[Callable[[], Result[GatingCalculation]], ...] = (
     _areas_too_large,
     _ratio_areas_too_large,
     _open_ingates_too_narrow,
+    _far_ingate,
 )
 
 

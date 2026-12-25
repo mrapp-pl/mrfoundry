@@ -21,7 +21,8 @@ however far the casting is from the origin.
 
 When the pour time chart does not cover the mass, the calculation has no ``sizing``. Then
 :attr:`GatingRows.missing_sizing` gives the reason, the rows that need a pour time are left
-out, and the ingate rows keep their level and show the missing text for the rest.
+out, and the ingate rows keep their distance and their level and show the missing text for the
+rest.
 """
 
 from __future__ import annotations
