@@ -290,7 +290,7 @@ def test_metal_against_sand_with_perfect_contact() -> None:
         # The same heat flows through the two half cells at the contact.
         metal_k = case.conductivity_w_per_m_k
         seen_k = (sand_k * at_k[sand - 1] + metal_k * at_k[sand]) / (sand_k + metal_k)
-        assert seen_k == pytest.approx(contact_k, abs=0.011)  # measured: 0.0073
+        assert seen_k == pytest.approx(contact_k, abs=0.011)  # measured: 0.0074
     depth_m = (np.arange(sand)[::-1] + 0.5) * SPACING_M
     scale_m = math.sqrt(4.0 * diffusivity * time_s)
     exact_k = [mold_k + (contact_k - mold_k) * math.erfc(d / scale_m) for d in depth_m]

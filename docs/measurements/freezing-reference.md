@@ -17,7 +17,8 @@ freezing](../theory/freezing-reference.md). It needs no handbook, because the al
   this case the error is below 6 % with 4 or more cells in the zone and 13 to 38 % with 1 to 2 cells. Below half a cell
   the time is 2 to 43 times too long, although the solidus itself comes only up to about 11 % too late.
 - **A Niyama value exactly at the solidus is useless here:** the median is 33 to 72 % too low, and a finer grid does not
-  help. In the middle of a resolved range it is right within a few percent. So choose a point inside the range.
+  help. In the middle of a resolved range the median is right within a few percent. So choose a point inside the range, away
+  from both ends: near the liquidus the value can be too high, which is the unsafe direction.
 
 ## The case
 
@@ -132,7 +133,9 @@ is the right value in K^0.5 s^0.5/m. It is the same at every depth.
 
 - **At the solidus** the enthalpy curve has a corner, and the cooling rate mixes the slow freezing with the fast cooling
   after it. The run warns about these cells (`NiyamaResult.mixed_rate`).
-- **Inside the range** the error falls with the number of cells in the freezing zone.
+- **In the middle of the range** the error falls clearly with the number of cells in the freezing zone. Near both ends it
+  falls unevenly.
+- **Near the liquidus** (90 %) the value is far too high while the freezing zone is thin.
 - Which point is the right one for a casting is another question and has no source yet (TODO(source)). So there is no
   default. More cases are in [Accuracy of the Niyama value](niyama.md).
 

@@ -59,7 +59,8 @@ How the numbers are taken
   the step if that is higher, and the end of the step. The run warns about them. With a point at
   the very end of freezing that is all of them: the median was 33 to 72 % too low in
   docs/measurements/freezing-reference.md, and a finer grid did not help. A point inside the
-  freezing range avoids this. Which one is right still needs a source (above).
+  freezing range, away from both ends, avoids this where the grid resolves the freezing zone. Which
+  one is right still needs a source (above).
 
 A cell that warms up through the evaluation point again loses its values, and gets new ones when
 it cools through it again, so they describe the last passage.
