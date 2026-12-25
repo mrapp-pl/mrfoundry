@@ -963,45 +963,44 @@ def _split_at_narrowest_stretch(
         if disputed.size:
             result[disputed] = _nearest_zone(disputed, result, inside, lookup, strides, spacing)
 
-    for _ in range(_BORDER_ROUNDS):
-        contacts = near, far = _contacts(zone, inside, lookup, strides)
-        if not near.size:
-            break
-        part, first_pass = _contact_parts(contacts, zone, low, inside, padded_shape)
-        # Only the voxels that can hold the pass of their contact. A contact is settled when
-        # none of them is free.
-        can_hold = np.minimum(high[near], high[far]) >= first_pass[part]
-        free = (result[near] < 0) | (result[far] < 0)
-        open_parts = np.zeros(first_pass.size, dtype=bool)
-        open_parts[part[can_hold & free]] = True
-        if not open_parts.any():
-            break
-        can_hold &= open_parts[part]
-        ids = np.unique(np.concatenate([side[can_hold] for side in contacts]))
-        low[ids] = np.maximum(low[ids], cells.search_m(centers_m(ids), values[ids]))
-        passes = _contact_parts(contacts, zone, low, inside, padded_shape)[1][open_parts]
-        levels = np.sort(passes)[::-1].tolist()
-        free_before = np.count_nonzero(result < 0)
-        while levels:
-            top = levels[0]
-            step = [level for level in levels if level >= top - tolerance]
-            levels = levels[len(step) :]
-            grow(top + tolerance)
-            grow(step[-1] - slack)
-        # The zone that the steepest ascent of each free voxel reaches.
-        jump = np.where(result >= 0, np.arange(n, dtype=ascent.dtype), ascent)
-        while not np.array_equal(following := jump[jump], jump):
-            jump = following
-        divided, result = result, result[jump]
-        grow(-np.inf)
-        zone, result = result, divided
-        if np.count_nonzero(result < 0) == free_before:
-            break
-    return zone
+    basin = ascent
+    while not np.array_equal(following := basin[basin], basin):
+        basin = following
+    ids, first, second = _peaks_and_passes(basin, values, inside, lookup, strides)
+    low[ids] = np.maximum(low[ids], cells.search_m(centers_m(ids), values[ids]))
+    levels = np.sort(np.concatenate([low[np.unique(basin)], np.minimum(low[first], low[second])]))
+    levels = levels[::-1]
+    start = 0
+    while start < levels.size:
+        stop = int(np.searchsorted(-levels, slack - levels[start], side="right"))
+        grow(levels[start] + slack)
+        grow(levels[stop - 1] - slack)
+        start = stop
+    grow(-np.inf)
+    return result
+
+
+def _peaks_and_passes(
+    basin: NDArray[np.integer[Any]],
+    values: NDArray[np.float64],
+    inside: NDArray[np.integer[Any]],
+    lookup: NDArray[np.integer[Any]],
+    strides: tuple[int, int, int],
+) -> tuple[NDArray[np.integer[Any]], NDArray[np.integer[Any]], NDArray[np.integer[Any]]]:
+    """The voxels of all peaks and passes, and the two voxels of the highest pass between every
+    two touching basins (``basin``: the peak voxel of every voxel)."""
+    near, far = _contacts(basin, inside, lookup, strides)
+    a, b = np.minimum(basin[near], basin[far]), np.maximum(basin[near], basin[far])
+    height = np.minimum(values[near], values[far])
+    order = np.lexsort((-height, b, a))
+    a, b = a[order], b[order]
+    pick = order[np.flatnonzero(np.r_[True, (a[1:] != a[:-1]) | (b[1:] != b[:-1])])]
+    first, second = near[pick], far[pick]
+    return np.unique(np.concatenate([basin, first, second])), first, second
 
 
 def _contacts(
-    zone: NDArray[np.int32],
+    zone: NDArray[np.integer[Any]],
     inside: NDArray[np.integer[Any]],
     lookup: NDArray[np.integer[Any]],
     strides: tuple[int, int, int],

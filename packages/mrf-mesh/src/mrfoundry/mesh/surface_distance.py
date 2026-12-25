@@ -88,6 +88,10 @@ _WAY_STEPS: Final = 12
 _WAY_END: Final = 1e-3
 """A way ends at the surface when a step is shorter than this fraction of it."""
 
+_WAY_ROUNDING: Final = 1e-6
+"""Fraction by which two distances must be longer than a way to count as longer. A point straight
+across a face has both exactly as long, and the distance of the center is rounded to float32."""
+
 _CELL_SAMPLES: Final = np.stack(
     np.meshgrid(*[[-1.0, 0.0, 1.0]] * 3, indexing="ij"), axis=-1
 ).reshape(-1, 3)
@@ -215,7 +219,7 @@ class CellDistance:
         """
         found = self._tree.nearest(points_m, threads=self._threads)[0]
         way = np.linalg.norm(points_m - centers_m, axis=1)
-        outside = found + distance_m <= way
+        outside = found + distance_m <= way * (1.0 + _WAY_ROUNDING)
         left = np.flatnonzero(outside & (found > floor_m))
         reach = distance_m[left]
         for _ in range(_WAY_STEPS):
@@ -224,7 +228,7 @@ class CellDistance:
             at = centers_m[left] + (points_m[left] - centers_m[left]) * (reach / way[left])[:, None]
             step = self._tree.nearest(at, threads=self._threads)[0]
             reach = reach + step
-            reached = reach + found[left] > way[left]
+            reached = reach + found[left] > way[left] * (1.0 + _WAY_ROUNDING)
             outside[left[reached]] = False
             go_on = ~reached & (step > _WAY_END * way[left])
             left, reach = left[go_on], reach[go_on]
