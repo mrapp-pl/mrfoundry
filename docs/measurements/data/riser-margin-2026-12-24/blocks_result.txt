@@ -1,0 +1,100 @@
+draws 84 counted 60 skipped {'far': 4, 'far from equal on the automatic grid': 3, 'sand': 12}
+
+all, automatic grid: runs 60 (no riser or casting voxel: 0), ties 12, wrongly later 0 in 0 castings, wrongly earlier 0 in 0, right 48
+  S         finds wrongly later      0/0  wrongly earlier      0/0  false on right    30/48  warns in 35/60
+  V5        finds wrongly later      0/0  wrongly earlier      0/0  false on right     9/48  warns in 11/60
+  V10       finds wrongly later      0/0  wrongly earlier      0/0  false on right     4/48  warns in 5/60
+  S or V5   finds wrongly later      0/0  wrongly earlier      0/0  false on right    32/48  warns in 39/60
+  S and V5  finds wrongly later      0/0  wrongly earlier      0/0  false on right     7/48  warns in 7/60
+  |V|5      finds wrongly later      0/0  wrongly earlier      0/0  false on right    28/48  warns in 35/60
+  margin error: median 1.1 largest 6.7
+
+all, given grids: runs 600 (no riser or casting voxel: 0), ties 120, wrongly later 7 in 6 castings, wrongly earlier 0 in 0, right 473
+  S         finds wrongly later      7/7  wrongly earlier      0/0  false on right  341/473  warns in 426/600
+  V5        finds wrongly later      7/7  wrongly earlier      0/0  false on right  146/473  warns in 199/600
+  V10       finds wrongly later      7/7  wrongly earlier      0/0  false on right   89/473  warns in 129/600
+  S or V5   finds wrongly later      7/7  wrongly earlier      0/0  false on right  372/473  warns in 475/600
+  S and V5  finds wrongly later      7/7  wrongly earlier      0/0  false on right  115/473  warns in 150/600
+  |V|5      finds wrongly later      7/7  wrongly earlier      0/0  false on right  315/473  warns in 399/600
+  margin error: median 1.3 largest 20.5
+
+with neck, automatic grid: runs 31 (no riser or casting voxel: 0), ties 5, wrongly later 0 in 0 castings, wrongly earlier 0 in 0, right 26
+  S         finds wrongly later      0/0  wrongly earlier      0/0  false on right    26/26  warns in 31/31
+  V5        finds wrongly later      0/0  wrongly earlier      0/0  false on right     4/26  warns in 4/31
+  V10       finds wrongly later      0/0  wrongly earlier      0/0  false on right     1/26  warns in 1/31
+  S or V5   finds wrongly later      0/0  wrongly earlier      0/0  false on right    26/26  warns in 31/31
+  S and V5  finds wrongly later      0/0  wrongly earlier      0/0  false on right     4/26  warns in 4/31
+  |V|5      finds wrongly later      0/0  wrongly earlier      0/0  false on right    14/26  warns in 16/31
+  margin error: median 1.1 largest 6.7
+
+with neck, given grids: runs 310 (no riser or casting voxel: 0), ties 50, wrongly later 5 in 5 castings, wrongly earlier 0 in 0, right 255
+  S         finds wrongly later      5/5  wrongly earlier      0/0  false on right  255/255  warns in 310/310
+  V5        finds wrongly later      5/5  wrongly earlier      0/0  false on right   76/255  warns in 97/310
+  V10       finds wrongly later      5/5  wrongly earlier      0/0  false on right   50/255  warns in 68/310
+  S or V5   finds wrongly later      5/5  wrongly earlier      0/0  false on right  255/255  warns in 310/310
+  S and V5  finds wrongly later      5/5  wrongly earlier      0/0  false on right   76/255  warns in 97/310
+  |V|5      finds wrongly later      5/5  wrongly earlier      0/0  false on right  172/255  warns in 212/310
+  margin error: median 1.5 largest 20.5
+
+without neck, automatic grid: runs 29 (no riser or casting voxel: 0), ties 7, wrongly later 0 in 0 castings, wrongly earlier 0 in 0, right 22
+  S         finds wrongly later      0/0  wrongly earlier      0/0  false on right     4/22  warns in 4/29
+  V5        finds wrongly later      0/0  wrongly earlier      0/0  false on right     5/22  warns in 7/29
+  V10       finds wrongly later      0/0  wrongly earlier      0/0  false on right     3/22  warns in 4/29
+  S or V5   finds wrongly later      0/0  wrongly earlier      0/0  false on right     6/22  warns in 8/29
+  S and V5  finds wrongly later      0/0  wrongly earlier      0/0  false on right     3/22  warns in 3/29
+  |V|5      finds wrongly later      0/0  wrongly earlier      0/0  false on right    14/22  warns in 19/29
+  margin error: median 1.1 largest 5.5
+
+without neck, given grids: runs 290 (no riser or casting voxel: 0), ties 70, wrongly later 2 in 1 castings, wrongly earlier 0 in 0, right 218
+  S         finds wrongly later      2/2  wrongly earlier      0/0  false on right   86/218  warns in 116/290
+  V5        finds wrongly later      2/2  wrongly earlier      0/0  false on right   70/218  warns in 102/290
+  V10       finds wrongly later      2/2  wrongly earlier      0/0  false on right   39/218  warns in 61/290
+  S or V5   finds wrongly later      2/2  wrongly earlier      0/0  false on right  117/218  warns in 165/290
+  S and V5  finds wrongly later      2/2  wrongly earlier      0/0  false on right   39/218  warns in 53/290
+  |V|5      finds wrongly later      2/2  wrongly earlier      0/0  false on right  143/218  warns in 187/290
+  margin error: median 1.1 largest 17.1
+
+given, 2 voxels across the thinnest size of casting and riser: runs 120 (no riser or casting voxel: 0), ties 24, wrongly later 5 in 5 castings, wrongly earlier 0 in 0, right 91
+  S         finds wrongly later      5/5  wrongly earlier      0/0  false on right    91/91  warns in 120/120
+  V5        finds wrongly later      5/5  wrongly earlier      0/0  false on right    36/91  warns in 51/120
+  V10       finds wrongly later      5/5  wrongly earlier      0/0  false on right    26/91  warns in 39/120
+  S or V5   finds wrongly later      5/5  wrongly earlier      0/0  false on right    91/91  warns in 120/120
+  S and V5  finds wrongly later      5/5  wrongly earlier      0/0  false on right    36/91  warns in 51/120
+  |V|5      finds wrongly later      5/5  wrongly earlier      0/0  false on right    80/91  warns in 104/120
+  margin error: median 2.5 largest 20.5
+
+given, 3 voxels across the thinnest size of casting and riser: runs 120 (no riser or casting voxel: 0), ties 24, wrongly later 1 in 1 castings, wrongly earlier 0 in 0, right 95
+  S         finds wrongly later      1/1  wrongly earlier      0/0  false on right    95/95  warns in 120/120
+  V5        finds wrongly later      1/1  wrongly earlier      0/0  false on right    36/95  warns in 44/120
+  V10       finds wrongly later      1/1  wrongly earlier      0/0  false on right    28/95  warns in 36/120
+  S or V5   finds wrongly later      1/1  wrongly earlier      0/0  false on right    95/95  warns in 120/120
+  S and V5  finds wrongly later      1/1  wrongly earlier      0/0  false on right    36/95  warns in 44/120
+  |V|5      finds wrongly later      1/1  wrongly earlier      0/0  false on right    67/95  warns in 86/120
+  margin error: median 1.5 largest 13.0
+
+given, 4 voxels across the thinnest size of casting and riser: runs 120 (no riser or casting voxel: 0), ties 24, wrongly later 0 in 0 castings, wrongly earlier 0 in 0, right 96
+  S         finds wrongly later      0/0  wrongly earlier      0/0  false on right    52/96  warns in 62/120
+  V5        finds wrongly later      0/0  wrongly earlier      0/0  false on right    28/96  warns in 40/120
+  V10       finds wrongly later      0/0  wrongly earlier      0/0  false on right    12/96  warns in 21/120
+  S or V5   finds wrongly later      0/0  wrongly earlier      0/0  false on right    66/96  warns in 83/120
+  S and V5  finds wrongly later      0/0  wrongly earlier      0/0  false on right    14/96  warns in 19/120
+  |V|5      finds wrongly later      0/0  wrongly earlier      0/0  false on right    65/96  warns in 82/120
+  margin error: median 1.6 largest 5.6
+
+given, 5 voxels across the thinnest size of casting and riser: runs 120 (no riser or casting voxel: 0), ties 24, wrongly later 1 in 1 castings, wrongly earlier 0 in 0, right 95
+  S         finds wrongly later      1/1  wrongly earlier      0/0  false on right    51/95  warns in 62/120
+  V5        finds wrongly later      1/1  wrongly earlier      0/0  false on right    26/95  warns in 39/120
+  V10       finds wrongly later      1/1  wrongly earlier      0/0  false on right    17/95  warns in 22/120
+  S or V5   finds wrongly later      1/1  wrongly earlier      0/0  false on right    61/95  warns in 80/120
+  S and V5  finds wrongly later      1/1  wrongly earlier      0/0  false on right    16/95  warns in 21/120
+  |V|5      finds wrongly later      1/1  wrongly earlier      0/0  false on right    64/95  warns in 81/120
+  margin error: median 1.2 largest 10.6
+
+given, 6 voxels across the thinnest size of casting and riser: runs 120 (no riser or casting voxel: 0), ties 24, wrongly later 0 in 0 castings, wrongly earlier 0 in 0, right 96
+  S         finds wrongly later      0/0  wrongly earlier      0/0  false on right    52/96  warns in 62/120
+  V5        finds wrongly later      0/0  wrongly earlier      0/0  false on right    20/96  warns in 25/120
+  V10       finds wrongly later      0/0  wrongly earlier      0/0  false on right     6/96  warns in 11/120
+  S or V5   finds wrongly later      0/0  wrongly earlier      0/0  false on right    59/96  warns in 72/120
+  S and V5  finds wrongly later      0/0  wrongly earlier      0/0  false on right    13/96  warns in 15/120
+  |V|5      finds wrongly later      0/0  wrongly earlier      0/0  false on right    39/96  warns in 46/120
+  margin error: median 0.5 largest 4.4

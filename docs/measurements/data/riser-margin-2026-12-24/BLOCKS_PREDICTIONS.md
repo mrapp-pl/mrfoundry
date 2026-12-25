@@ -32,3 +32,29 @@ The evaluation had not been run. No rule, limit, case or prediction is changed.
 - **Error in the script, found by the author of `study/true-volumes-and-areas`:** a voxel center exactly on a face was left out on both sides of a block. The program counts the lower face as inside and the upper one as outside. This happens only on the automatic grid. It could make the riser too small, or put a layer of sand between neck and riser.
 - 30 of the first 100 draws had other voxel counts, 8 of the 43 draws done by then. With the correction all 100 have the counts of the program (`blocks_paint_check.py`; the script before the correction is in commit 1073b3bf). The 8 draws are computed again, with the decision to skip them; the others stay.
 - **Reference:** cells of 2 u are close to the finer grids. For the castings with a wrong run, and for those with a true margin of 1 to 4 points, the reference is also computed with cells of 1 u. Both results are given.
+
+## Result on 2026-12-25, first run of the evaluation (`blocks_result.txt`)
+
+60 castings from 74 draws (0 to 73), 660 runs. 12 castings are ties. "Wrong" is always beyond the tie of 2 points.
+
+| | Castings, no ties | Runs, no ties | Riser wrongly later | Wrongly earlier |
+|---|---|---|---|---|
+| Automatic grid | 48 | 48 | 0 | 0 |
+| Given grids | 48 | 480 | 7, in 6 castings | 0 |
+
+| Rule, given grids | Finds the wrong runs | Warns on right runs |
+|---|---|---|
+| S, a size under 4 voxels | 7 of 7 | 341 of 473 |
+| V5, volume difference above 5 % | 7 of 7 | 146 of 473 |
+| V10, second column | 7 of 7 | 89 of 473 |
+
+On the automatic grid S would warn in 35 of 60 runs and V5 in 11 of 60, all without need.
+
+1. S finds at least 90 %: held, 7 of 7.
+2. V5 finds at least 80 %: held, 7 of 7.
+3. No wrong run beyond a tie with 4 voxels or more everywhere: held.
+4. S warns more often than V5 on right runs: held.
+
+- **Few wrong runs:** 7, and not the 30 we wanted. 7 of 7 says little about the rate of a rule: a rate of 65 % would still give 7 of 7 in one test of twenty.
+- **The seven runs:** 5 of them have 2 voxels across the thinnest size of casting and riser, 1 has 3 and 1 has 5. In 5 of the 7 a neck has a size of less than 2 voxels, which is also the case with 5 voxels.
+- **Effect of the error in the script:** the 8 repeated draws are 3, 10, 12, 13, 21, 25, 29 and 30. The largest change of a margin on the automatic grid is 6.9 points (draw 12). Draw 29 had been wrong before the correction (0.0, true -4.3) and is right after it (-4.6). No decision to skip changed.
