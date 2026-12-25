@@ -113,7 +113,7 @@ _ALLOY_TEXTS = (
 Only a cell or tool tip that is one of them as a whole is let through."""
 _LIMIT_TEXTS = {
     "en": ["above the limit", "within the limit"],
-    "pl": ["powyżej limitu", "w granicach limitu"],
+    "pl": ["ponad limit", "w limicie"],
 }
 _INPUTS_QUESTION = {
     "en": "The gating inputs have unsaved changes.",

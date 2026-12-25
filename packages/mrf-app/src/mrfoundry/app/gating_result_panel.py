@@ -489,7 +489,7 @@ class GatingResultPanel(QDockWidget):
         if self._rows is None:
             return ""
         return self.tr(
-            "Ingates (the distance is how far the entered point was moved to the casting surface, "
+            'Ingates ("Moved" is the distance of the entered point from the casting surface, '
             "the level is relative to the reference gate level, the flow and the velocity are "
             "means over the pour):"
         )
@@ -534,7 +534,7 @@ class GatingResultPanel(QDockWidget):
         table.setHorizontalHeaderLabels(
             [
                 self.tr("Ingate"),
-                self.tr("Distance\n(mm)"),
+                self.tr("Moved\n(mm)"),
                 self.tr("Level\n(mm)"),
                 self.tr("Area\n(cm²)"),
                 self.tr("Flow\n(cm³/s)"),

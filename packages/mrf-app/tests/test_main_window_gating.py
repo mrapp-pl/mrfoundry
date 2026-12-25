@@ -39,6 +39,7 @@ from mrfoundry.app.gating_input_file import (
     read_gating_input_file,
     write_gating_input_file,
 )
+from mrfoundry.app.gating_rows import gating_rows
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
 from mrfoundry.app.main_window_gating import JOB_GATING, gating_error_text
@@ -369,6 +370,24 @@ def test_the_panels_leave_a_usable_3d_view_at_the_default_size(
     _assert_usable_view(window)
     # A new project brings the Workflow steps panel back.
     session.new_project("second")
+    _assert_usable_view(window)
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_widest_ingate_table_leaves_a_usable_3d_view(session: _Session, language: str) -> None:
+    """A velocity above its limit is written in bold, and a point in the wrong unit is far away."""
+    window = session.start(language=language)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    limit = SourcedValue(0.01, ("FakeLimit2000",))
+    session.load(
+        ingates=(IngateInput((-123.4, 0.05, 0.0)), _INPUTS.ingates[1]),
+        velocity_limit=VelocityLimitInput(velocity_limit_m_per_s=limit, verified=True),
+    )
+    session.calculate()
+    result = window.gating_result_panel.result
+    assert result is not None
+    assert [row.exceeds_limit for row in gating_rows(result.value).ingates] == [True, True]
     _assert_usable_view(window)
 
 
