@@ -156,3 +156,23 @@ def test_a_web_between_two_flanges_gives_the_grid_of_the_clean_file(tmp_path: Pa
     assert found.analysis.grid.spacing_m == clean.analysis.grid.spacing_m
     assert found.modulus.modulus_m == pytest.approx(clean.modulus.modulus_m, rel=1e-9)
     assert [w.message for w in found.warnings] == [w.message for w in clean.warnings]
+
+
+def test_triangles_collapsed_to_an_edge_give_no_reference_volume() -> None:
+    """The readers drop such triangles, but a mesh built in Python can have them.
+
+    The mesh passes as closed and consistently oriented, but its shells have no known direction.
+    """
+    box = trimesh.creation.box(extents=(0.04, 0.04, 0.04))
+    n = len(box.vertices)
+    mesh = SurfaceMesh.from_arrays(
+        np.vstack([box.vertices, [[0.0, 0.0, 0.0], [0.005, 0.0, 0.0], [0.0, 0.005, 0.0]]]),
+        np.vstack([box.faces, [[n, n + 1, n + 1], [n + 2, n + 1, n + 1]]]),
+        merge_vertices=False,
+    )
+    assert mesh.is_watertight
+    assert mesh.to_trimesh().is_winding_consistent
+
+    result = analyze_casting_model(mesh, 0.004)
+
+    assert MODULUS_REFERENCE_VOLUME_QUANTITY in {w.quantity for w in result.warnings}

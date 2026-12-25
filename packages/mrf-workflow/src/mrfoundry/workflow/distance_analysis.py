@@ -259,7 +259,9 @@ def _reference_volume(
     if fill is None:
         volume = mesh.volume_m3
         return (volume if math.isfinite(volume) and volume > 0.0 else None), ()
-    assert fill.mesh_volume_m3 is not None  # it is None only for the orientation checked above
+    # Triangles collapsed to an edge can pass the test above.
+    if fill.mesh_volume_m3 is None:
+        return None, (unknown_volume_warning("the modulus"),)
     reference_m3 = region_reference_volume_m3(fill.mesh_volume_m3, volumes)
     if reference_m3 is not None and reference_m3 > 0.0:
         return reference_m3, ()
