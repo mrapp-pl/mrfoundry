@@ -149,7 +149,8 @@ def route_gaps(
             of the neck, the one of the next zone, and the hot spot of that zone.
         body: The body of these voxels.
     """
-    joined = [pair for pair in pairs if pair.joined]
+    # Bodies joined only by way of others have no contact of their own.
+    joined = [pair for pair in pairs if pair.voxel_faces]
     found: dict[tuple[int, ...], dict[NearBodies, None]] = {}
 
     def add(zones: tuple[int, ...], pair: NearBodies) -> None:
