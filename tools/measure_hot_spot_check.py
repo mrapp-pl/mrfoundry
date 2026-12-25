@@ -35,9 +35,11 @@ from mrfoundry.solid import (
     Adiabatic,
     InstantFill,
     LiquidRegions,
+    LiquidRegionsResult,
     OuterConditions,
     RunSettings,
     Side,
+    SolidificationResult,
     simulate_solidification,
 )
 from mrfoundry.workflow.hot_spot_check import HotSpotCheckResult, check_hot_spots
@@ -70,6 +72,9 @@ TURN_DEG = (33.0, -12.0, 7.0)
 SHAPES: dict[str, Shape] = {
     "cube": Shape((CUBE,)),
     "plate": Shape((PLATE,)),
+    "plate, chilled edge": Shape(
+        (PLATE,), (((-20, 0, 0), (0, 120, 20)),), chill_contact_w_per_m2_k=STRONG_CONTACT_W_PER_M2_K
+    ),
     "plate, tilted": Shape((PLATE,), turn_deg=TURN_DEG),
     "bar": Shape((BAR,)),
     "bar, tilted": Shape((BAR,), turn_deg=TURN_DEG),
@@ -194,7 +199,8 @@ def _turn(degrees: tuple[float, float, float]) -> NDArray[np.float64]:
     about_x = [[1, 0, 0], [0, math.cos(x), -math.sin(x)], [0, math.sin(x), math.cos(x)]]
     about_y = [[math.cos(y), 0, math.sin(y)], [0, 1, 0], [-math.sin(y), 0, math.cos(y)]]
     about_z = [[math.cos(z), -math.sin(z), 0], [math.sin(z), math.cos(z), 0], [0, 0, 1]]
-    return np.array(about_z) @ np.array(about_y) @ np.array(about_x)
+    turn: NDArray[np.float64] = np.array(about_z) @ np.array(about_y) @ np.array(about_x)
+    return turn
 
 
 def domain_of(shape: Shape, cell_mm: float) -> MaterialDomain:
@@ -225,22 +231,29 @@ def domain_of(shape: Shape, cell_mm: float) -> MaterialDomain:
     return MaterialDomain(ids, (x, y, z), (cell_mm / 1000.0,) * 3, MaterialTable(tuple(entries)))
 
 
-def measure(shape: str, sand: str, cell_mm: float) -> HotSpotCheckResult:
-    """Compare both methods on one case."""
+def simulate(
+    shape: str, sand: str, cell_mm: float
+) -> tuple[SolidificationResult, tuple[LiquidRegionsResult, LiquidRegionsResult]]:
+    """The run of one case and its liquid regions with connectivity 6 and 26."""
     given = SHAPES[shape]
-    domain = domain_of(given, cell_mm)
     faces = LiquidRegions()
     corners = LiquidRegions(connectivity=26, name="liquid_regions_26")
     run = simulate_solidification(
-        domain,
+        domain_of(given, cell_mm),
         _materials(SANDS[sand], given.chill_contact_w_per_m2_k),
         initial=InstantFill(POUR_K, MOLD_K),
         settings=RunSettings(end_time_s=END_S, stop_when_solid=True),
         outer=OuterConditions({side: Adiabatic() for side in Side}),
         observers=[faces, corners],
     )
-    hot_spots = find_hot_spots(distance_field_m(domain.voxel_grid(MaterialCategory.CASTING)))
-    return check_hot_spots(hot_spots, run, [faces.result, corners.result])
+    return run, (faces.result, corners.result)
+
+
+def measure(shape: str, sand: str, cell_mm: float) -> HotSpotCheckResult:
+    """Compare both methods on one case."""
+    run, regions = simulate(shape, sand, cell_mm)
+    casting = run.domain.voxel_grid(MaterialCategory.CASTING)
+    return check_hot_spots(find_hot_spots(distance_field_m(casting)), run, regions)
 
 
 def _row(shape: str, sand: str, found: HotSpotCheckResult) -> str:
