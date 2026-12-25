@@ -5,6 +5,7 @@ and source keys that name no real source. The numbers come from ``calculate_gati
 check that the section shows them, not the physics of the model.
 """
 
+import ast
 import dataclasses
 import html
 import inspect
@@ -25,6 +26,7 @@ from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.report import gating_section
 from mrfoundry.report import html as report_html
 from mrfoundry.report.gating_section import render_gating_section
+from mrfoundry.rules import fill_profile as fill_profile_rules
 from mrfoundry.rules import gating as gating_rules
 from mrfoundry.rules.gating import POUR_TIME_CHART_MASS_QUANTITY
 from mrfoundry.workflow import gating
@@ -442,7 +444,7 @@ def test_a_velocity_reads_as_its_limit_only_when_it_is_equal(
         assert shown == float(f"{limit:.6g}")
     else:
         assert f"{velocity:.6g}" == f"{limit:.6g}"  # six digits would hide the difference
-        assert shown != limit
+        assert shown != float(f"{limit:.6g}")
         assert (shown > limit) is (verdict == "yes")
 
 
@@ -846,11 +848,25 @@ _UNITS_OF_QUANTITIES = {
 dimension."""
 
 
+_WARNING_MODULES = (gating_rules, fill_profile_rules, fill_profile, gating_inputs, gating)
+"""The modules whose steps give the warnings of a gating calculation."""
+
+
+def test_every_gating_warning_names_its_quantity_by_a_constant() -> None:
+    """Otherwise the next test, which goes through the constants, would miss a warning."""
+    for module in _WARNING_MODULES:
+        for node in ast.walk(ast.parse(inspect.getsource(module))):
+            if isinstance(node, ast.keyword) and node.arg == "quantity":
+                name = ast.unparse(node.value)
+                # "quantity" is the parameter of a helper, whose calls are checked here too.
+                assert name == "quantity" or name.endswith("_QUANTITY"), (module.__name__, name)
+
+
 def test_every_quantity_of_a_gating_warning_has_its_unit() -> None:
     """When the first assertion fails, a quantity is new or renamed: add it with its unit."""
     quantities = {
         value
-        for module in (gating_rules, fill_profile, gating_inputs, gating)
+        for module in _WARNING_MODULES
         for name, value in vars(module).items()
         if name.endswith("_QUANTITY")
     }
