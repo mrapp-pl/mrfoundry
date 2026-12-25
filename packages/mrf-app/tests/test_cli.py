@@ -64,7 +64,11 @@ def test_cli_builds_the_registry_of_the_composition_root() -> None:
     registry = build_registry()
     assert registry.suffixes == frozenset({".stl", ".step", ".stp"})
     assert isinstance(registry.reader_for("a.stl"), StlReader)
-    assert isinstance(registry.reader_for("a.STP"), StepReader)
+    # The STEP reader is a stand-in that loads mrfoundry.cad (OCP) only when it reads a file.
+    step_reader = registry.reader_for("a.STP")
+    assert step_reader.name == StepReader.name
+    assert step_reader.suffixes == StepReader.suffixes
+    assert step_reader.declares_units == StepReader.declares_units
     # ADR 0008: no reader is discovered through package entry points.
     assert not metadata.entry_points(group="mrfoundry.geometry.readers")
 
