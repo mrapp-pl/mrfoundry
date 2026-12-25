@@ -39,7 +39,6 @@ from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.mesh import CellLimitError, VolumeFallback, generate_voxel_grid
-from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
@@ -206,11 +205,10 @@ def test_stored_warnings_come_before_those_of_the_hot_spot_step(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The volume counted in voxels, as for a model without usable volume fractions.
-    for step in ("distance_analysis", "hot_spots"):
-        monkeypatch.setattr(
-            f"mrfoundry.workflow.{step}.attribute_volume",
-            lambda grid, labels, _: count_volume(grid, labels, VolumeFallback.UNDETERMINED_CELLS),
-        )
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
     project = _project(tmp_path, ANGLE, "angle", spacing_mm="9")
     capsys.readouterr()
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK

@@ -536,6 +536,7 @@ def _region_moduli(
     labels: ArrayLike,
     regions: Iterable[int],
     surface: SurfaceMesh | ArrayLike,
+    attribution: SurfaceAttribution | None = None,
     volumes: VolumeAttribution | None = None,
 ) -> tuple[RegionModulus, ...]:
     """:func:`region_modulus` of each of ``regions`` (no reference volume), in their order.
@@ -543,7 +544,8 @@ def _region_moduli(
     The results equal those of :func:`region_modulus` with shared attributions, but the
     labels are checked once and the voxels and contact faces of all regions are counted in
     one pass over the label array (module docstring, "Memory"), so the time does not grow
-    with the number of regions times the grid cells. The counts take one bin per label up
+    with the number of regions times the grid cells. ``attribution`` is that of ``labels``,
+    when the caller has it. The counts take one bin per label up
     to the largest region asked for, so the regions should be small labels, as the feeding
     zones (1 to the number of zones) are; for a large region number (say ``2**31``) the
     bins alone would not fit in memory, where :func:`region_modulus` still works.
@@ -554,7 +556,8 @@ def _region_moduli(
     """
     numbers = [_region_number(region) for region in regions]
     label_array = checked_labels(grid, labels)
-    attribution = attribute_labels(grid, label_array, surface)
+    if attribution is None:
+        attribution = attribute_labels(grid, label_array, surface)
     if not numbers:
         return ()
     if volumes is None:
