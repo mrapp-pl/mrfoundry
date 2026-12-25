@@ -6,6 +6,7 @@ import io
 import multiprocessing
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -101,7 +102,7 @@ def test_a_child_that_cannot_start_fails_the_run(
     code, log = _run(monkeypatch, tmp_path)
 
     assert code == 1
-    assert "FAILED: RuntimeError: the analysis in the child process failed: " in log
+    assert "FAILED: RuntimeError: the first analysis in the child process failed: " in log
     assert "PASSED" not in log
 
 
@@ -111,12 +112,48 @@ def test_a_child_that_hangs_fails_the_run_at_the_limit(
     monkeypatch.setattr(child_jobs, "_analyze_and_store_job", jobs.hang)
     start_s = time.perf_counter()
 
-    code, log = _run(monkeypatch, tmp_path, limit_s=10.0)
+    code, log = _run(monkeypatch, tmp_path, limit_s=15.0)
 
     assert code == 1
-    assert "FAILED: RuntimeError: the child process did not finish in time" in log
+    assert "FAILED: RuntimeError: the first child process did not finish in time" in log
     assert "the last stage was 'model_import'" in log
-    assert time.perf_counter() - start_s < 10.0 + smoke_test._CHILD_END_WAIT_S + 10.0
+    assert time.perf_counter() - start_s < 15.0 + smoke_test._CHILD_END_WAIT_S + 10.0
+
+
+def test_a_child_that_crashes_before_the_cancel_is_named_in_the_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _second_job_runs(monkeypatch, jobs.crash)
+    with pytest.raises(RuntimeError, match=r"the second analysis .*JobCrashedError.*exit code 3"):
+        smoke_test._check_child_process(_Log(io.StringIO()))
+
+
+def test_a_start_of_the_child_that_blocks_does_not_keep_the_process_alive() -> None:
+    """In a process of its own, because the end of the interpreter is what could hang."""
+    result = subprocess.run(
+        [sys.executable, "-c", _BLOCKED_START],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=100,
+    )
+    assert result.returncode == 1, result.stderr
+    assert "did not finish in time; it reported no stage" in result.stderr
+
+
+_BLOCKED_START = """
+import time
+
+from mrfoundry.app import smoke_test, solver_process
+
+for name in dir(smoke_test):
+    if name.startswith("_check_") and name != "_check_child_process":
+        setattr(smoke_test, name, lambda *_args: None)
+smoke_test.CHILD_PROCESS_LIMIT_S = 5.0
+smoke_test._CHILD_END_WAIT_S = 0.5
+solver_process.SolverProcess.__init__ = lambda *_args, **_kwargs: time.sleep(600.0)
+raise SystemExit(smoke_test.run_smoke_test(["mrf-app"]))
+"""
 
 
 def test_the_limits_end_before_the_watchdog_and_the_workflow() -> None:
@@ -133,9 +170,23 @@ def test_an_analysis_that_is_not_stored_fails_the_check(monkeypatch: pytest.Monk
         smoke_test._check_child_process(_Log(io.StringIO()))
 
 
+def test_a_file_left_by_the_stored_analysis_fails_the_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = analysis_worker.project_analysis_job
+
+    def make(project: Path, *args: Any, **kwargs: Any) -> Any:
+        (project.parent / "left.tmp").write_bytes(b"left")
+        return real(project, *args, **kwargs)
+
+    monkeypatch.setattr(analysis_worker, "project_analysis_job", make)
+    with pytest.raises(RuntimeError, match=r"temporary files are left .*: left\.tmp"):
+        smoke_test._check_child_process(_Log(io.StringIO()))
+
+
 def test_a_refused_cancel_fails_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(child_jobs.ChildJob, "cancel", lambda _job: False)
-    with pytest.raises(RuntimeError, match="was refused"):
+    with pytest.raises(RuntimeError, match="was not canceled"):
         smoke_test._check_child_process(_Log(io.StringIO()))
 
 

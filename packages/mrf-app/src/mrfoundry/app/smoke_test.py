@@ -43,10 +43,10 @@ its computation stack works there, and how long that takes.
 * Child process: the analysis of a small STEP project runs as the window runs it, as a job of
   ``mrfoundry.app.child_jobs`` in a child process, and must be stored in the project file. In
   the bundle that child is the same executable, started again, and it starts the STEP reader
-  process in turn. A second analysis is canceled while the child reads the model: the project
-  file must keep its bytes, and no temporary file may be left. A child that does not start or
-  hangs fails the run after at most :data:`CHILD_PROCESS_LIMIT_S`. The log line starts with
-  ``child process:``.
+  process in turn. A second analysis is canceled as soon as the child has its temporary copy of
+  the model, which can be before that reader starts: the project file must keep its bytes. Neither
+  analysis may leave a temporary file. A child that does not start or hangs fails the run soon
+  after :data:`CHILD_PROCESS_LIMIT_S`. The log line starts with ``child process:``.
 
 * When VTK cannot get an OpenGL 3.2 context (a computer or CI runner without a GPU driver),
   the main window is built without the 3D view, the log says why, and the test still
@@ -88,17 +88,15 @@ SMOKE_TEST_TIMEOUT_S = 120.0
 CHILD_PROCESS_LIMIT_S = 60.0
 """How long both analyses in a child process may take together (software limit).
 
-Below :data:`SMOKE_TEST_TIMEOUT_S`, so that a child that hangs is ended and named in the log.
+Below :data:`SMOKE_TEST_TIMEOUT_S`, so that the log names a child that hangs. The process can
+live up to about 30 s longer than that log line, when the child hangs in the save.
 """
 
 _CHILD_END_WAIT_S = 10.0
 """How long the smoke test waits for a job it ended at that limit (software limit)."""
 
-_MODEL_FILE_WAIT_S = 10.0
-"""How long the child may take from the import stage to its temporary model file."""
-
-_MODEL_FILE_POLL_S = 0.01
-"""The pause between two looks for that file; reading a STEP file takes much longer."""
+_CHILD_POLL_S = 0.01
+"""The pause between two looks at a job; reading a STEP file in the child takes much longer."""
 
 _LOG_START_S = time.perf_counter()
 """Reference time of the log: when this module was imported.
@@ -582,7 +580,6 @@ def _check_child_process(log: _Log) -> None:
     from mrfoundry.cad import make_box_with_cylinder, write_step
     from mrfoundry.project import load_project
     from mrfoundry.workflow import (
-        STAGE_MODEL_IMPORT,
         create_project_from_import,
         import_casting_model,
     )
@@ -601,43 +598,36 @@ def _check_child_process(log: _Log) -> None:
         imported = import_casting_model(model, registry=build_reader_registry())
         create_project_from_import(imported, project)
 
-        def cancel_with_model_file(stage: str) -> None:
-            """Cancel the job once its temporary model file exists; the child asks before a save."""
-            if stage != STAGE_MODEL_IMPORT:
-                return
-            limit_s = time.perf_counter() + _MODEL_FILE_WAIT_S
-            while not any(path.is_file() for path in temporary.rglob("*")):
-                if time.perf_counter() > limit_s:
-                    raise RuntimeError("the child process made no temporary model file")
-                time.sleep(_MODEL_FILE_POLL_S)
-            if not canceled_job.cancel():
-                raise RuntimeError("the cancel of the analysis in the child process was refused")
+        before = _folder_content(folder)
+
+        def has_model_file() -> bool:
+            return any(path.is_file() for path in temporary.rglob("*"))
 
         try:
             # The job hands this folder to its child, so nothing of another program is in it.
             tempfile.tempdir = str(temporary)
             start_s = time.perf_counter()
             stored_job = project_analysis_job(project, load_project(project), AUTOMATIC)
-            _run_child_job(stored_job, lambda _stage: None, deadline_s)
+            _run_child_job(stored_job, "first", deadline_s)
             stored_s = time.perf_counter() - start_s
             held = load_project(project)
             results = [analysis.results_file for analysis in held.project.analyses]
             if len(results) != 1 or results[0] not in held.files:
                 raise RuntimeError("the analysis of the child process is not in the project file")
 
-            before = _folder_content(folder)
+            stored_bytes = project.read_bytes()
             start_s = time.perf_counter()
             canceled_job = project_analysis_job(project, held, AUTOMATIC)
             try:
-                _run_child_job(canceled_job, cancel_with_model_file, deadline_s)
+                _run_child_job(canceled_job, "second", deadline_s, cancel_when=has_model_file)
             except JobCancelledError:
                 canceled_s = time.perf_counter() - start_s
             else:
-                raise RuntimeError("the canceled analysis in the child process gave a result")
+                raise RuntimeError("the second analysis in the child process was not canceled")
         finally:
             tempfile.tempdir = previous_tempdir
         after = _folder_content(folder)
-        if after.get(project.name) != before[project.name]:
+        if after.get(project.name) != stored_bytes:
             raise RuntimeError("the canceled analysis changed the project file")
         left = sorted({*(after.keys() - before.keys()), *(p.name for p in temporary.iterdir())})
         if left:
@@ -653,42 +643,47 @@ def _folder_content(folder: Path) -> dict[str, bytes]:
 
 
 def _run_child_job(
-    job: "ChildJob[object]", report_stage: Callable[[str], None], deadline_s: float
+    job: "ChildJob[object]",
+    name: str,
+    deadline_s: float,
+    cancel_when: Callable[[], bool] | None = None,
 ) -> None:
-    """Run ``job`` in a worker thread, as the window does.
+    """Run ``job`` in a worker thread, as the window does, and cancel it from this thread.
 
-    Raises ``JobCancelledError`` when it was canceled and ``RuntimeError`` for any other error.
-    At ``deadline_s`` (of ``time.perf_counter``) the child is ended, which is such an error too.
-    The thread is a daemon: one that is stuck in the start of the child must not keep the
-    process alive.
+    The cancel comes when ``cancel_when`` is true. Raises ``JobCancelledError`` when the job was
+    canceled and ``RuntimeError`` for any other error; ``name`` says which analysis it is. A job
+    that still runs at ``deadline_s`` (of ``time.perf_counter``) is canceled and is such an error
+    too. That does not end a child that is storing its result, which ends at the exit of this
+    process, or one that is still being started. The thread is a daemon: one that is stuck in the
+    start of the child must not keep this process alive.
     """
     from mrfoundry.app.solver_process import JobCancelledError
 
     errors: list[Exception] = []
     stages: list[str] = []
 
-    def on_stage(stage: str) -> None:
-        stages.append(stage)
-        report_stage(stage)
-
     def run() -> None:
         try:
-            job(on_stage)
+            job(stages.append)
         except Exception as error:
             errors.append(error)
 
     worker = threading.Thread(target=run, name="smoke-test-child-job", daemon=True)
     worker.start()
-    worker.join(max(deadline_s - time.perf_counter(), 0.0))
+    while worker.is_alive() and time.perf_counter() < deadline_s:
+        if cancel_when is not None and cancel_when():
+            job.cancel()  # a refused cancel shows as a job that was not canceled
+            cancel_when = None
+        worker.join(_CHILD_POLL_S)
     if worker.is_alive():
         job.cancel()
         worker.join(_CHILD_END_WAIT_S)
         reached = f"the last stage was {stages[-1]!r}" if stages else "it reported no stage"
-        raise RuntimeError(f"the child process did not finish in time; {reached}")
+        raise RuntimeError(f"the {name} child process did not finish in time; {reached}")
     if errors:
         error = errors[0]
         if isinstance(error, JobCancelledError):
             raise error
         raise RuntimeError(
-            f"the analysis in the child process failed: {type(error).__name__}: {error}"
+            f"the {name} analysis in the child process failed: {type(error).__name__}: {error}"
         ) from error

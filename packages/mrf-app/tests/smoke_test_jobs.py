@@ -4,6 +4,7 @@ A separate module for the reason given in ``solver_process_jobs.py``: the child 
 the jobs by name.
 """
 
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,12 @@ def hang(report: JobReport, *args: Any) -> None:
     """Report one stage and then nothing, for longer than any test waits."""
     report("model_import")
     time.sleep(600.0)
+
+
+def crash(report: JobReport, *args: Any) -> None:
+    """End the process without an answer, before it made its temporary model file."""
+    report("model_import")
+    os._exit(3)
 
 
 def leave_a_file_next_to_the_project(report: JobReport, project: Path, *args: Any) -> Any:
