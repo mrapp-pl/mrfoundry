@@ -14,23 +14,32 @@ import numpy as np
 import pytest
 from OCP.BRep import BRep_Builder
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
-from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing, BRepBuilderAPI_Transform
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.BRepBuilderAPI import (
+    BRepBuilderAPI_MakeSolid,
+    BRepBuilderAPI_Sewing,
+    BRepBuilderAPI_Transform,
+)
+from OCP.BRepPrimAPI import (
+    BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCylinder,
+    BRepPrimAPI_MakeSphere,
+)
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.STEPCAFControl import STEPCAFControl_Writer
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TDocStd import TDocStd_Document
-from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
-from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
 from mrfoundry.cad import StepReader
 from mrfoundry.geometry.model_readers import SurfaceMeshReadResult
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
+from mrfoundry.workflow import analyze_casting_model
 
 # Box edge lengths in millimeters (the unit the files are written in) and in meters.
 BOX_MM = (100.0, 50.0, 20.0)
@@ -150,17 +159,17 @@ def test_assembly_instance_rotation_is_applied(tmp_path: Path) -> None:
     assert result.warnings == ()
 
 
-def test_assembly_with_coincident_instances_is_flagged_not_watertight(tmp_path: Path) -> None:
-    # Two instances at the same place: the reader neither merges nor rejects them. Every
-    # edge is then shared by four triangles, so the only warning is "not watertight" (not
-    # "overlapping shells"), and the signed volume still counts the box twice.
+def test_assembly_with_coincident_instances_is_flagged_as_overlapping(tmp_path: Path) -> None:
+    # Two instances at the same place: the reader neither merges nor rejects them. Each one
+    # is closed (issue #2258), so the only warning is "overlapping shells" (not "not
+    # watertight"), and the signed volume still counts the box twice.
     path = _write_assembly(tmp_path / "coincident.step", [_translation(0, 0, 0)] * 2)
     result = _read(path)
 
     assert result.mesh.volume_m3 == pytest.approx(2 * BOX_VOLUME_M3, rel=RTOL)
     np.testing.assert_allclose(result.mesh.extent_m, BOX_M, atol=ATOL_M)
-    assert not result.mesh.is_watertight
-    assert _codes(result) == [ImportWarningCode.NOT_WATERTIGHT]
+    assert result.mesh.is_watertight
+    assert _codes(result) == [ImportWarningCode.OVERLAPPING_SHELLS]
 
 
 def test_compound_of_two_disjoint_solids_is_one_surface_with_both_bodies(tmp_path: Path) -> None:
@@ -259,17 +268,170 @@ def test_closed_shell_without_a_solid_reads_like_the_solid(tmp_path: Path) -> No
     assert result.warnings == ()
 
 
-def test_open_shell_warns_that_it_is_not_watertight(tmp_path: Path) -> None:
-    # Five of the six faces of the box, sewn into one shell.
+def _open_shell(box: TopoDS_Shape) -> TopoDS_Shape:
+    """Five of the six faces of a box, sewn into one shell: 4 of its edges are open."""
     sewing = BRepBuilderAPI_Sewing()
-    explorer = TopExp_Explorer(_box(), TopAbs_FACE)
+    explorer = TopExp_Explorer(box, TopAbs_FACE)
     for _ in range(5):
         sewing.Add(explorer.Current())
         explorer.Next()
     sewing.Perform()
-    result = _read(_write_shape(tmp_path / "open_shell.step", sewing.SewedShape()))
+    return sewing.SewedShape()
+
+
+def test_open_shell_warns_that_it_is_not_watertight(tmp_path: Path) -> None:
+    result = _read(_write_shape(tmp_path / "open_shell.step", _open_shell(_box())))
 
     assert not result.mesh.is_watertight
     assert _codes(result) == [ImportWarningCode.NOT_WATERTIGHT]
     assert "4 edges" in result.warnings[0].message
     np.testing.assert_allclose(result.mesh.extent_m, BOX_M, atol=ATOL_M)
+
+
+# --- Solids that touch along a curved face which they mesh differently (#2258) ------------
+
+BALL_RADIUS_MM = 30.0
+BLOCK_MM = (100.0, 100.0, 50.0)
+# The ball fills its socket, so the solids together are the block and half of the ball.
+BALL_AND_BLOCK_VOLUME_M3 = float(np.prod(BLOCK_MM) + 2.0 / 3.0 * np.pi * BALL_RADIUS_MM**3) * 1e-9
+# Both solids: the box without the disk of the socket's rim, the socket and the whole ball.
+BALL_AND_BLOCK_AREA_M2 = (
+    float(4.0e4 - np.pi * BALL_RADIUS_MM**2 + (2.0 + 4.0) * np.pi * BALL_RADIUS_MM**2) * 1e-6
+)
+# Chords cut off a little of each curved face.
+TESSELLATION_RTOL = 1e-2
+
+
+def _ball_in_socket() -> list[TopoDS_Shape]:
+    """A block with a half-ball socket in its top face, and the ball that fills the socket."""
+    x, y, z = BLOCK_MM
+    block = _box_between((-x / 2, -y / 2, -z), (x / 2, y / 2, 0.0))
+    socket = BRepPrimAPI_MakeSphere(BALL_RADIUS_MM).Shape()
+    ball = BRepPrimAPI_MakeSphere(BALL_RADIUS_MM).Shape()
+    return [BRepAlgoAPI_Cut(block, socket).Shape(), ball]
+
+
+def _rotation(axis: Corner, angle_deg: float) -> gp_Trsf:
+    trsf = gp_Trsf()
+    trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(*axis)), float(np.radians(angle_deg)))
+    return trsf
+
+
+def _read_shapes(path: Path, shapes: list[TopoDS_Shape]) -> SurfaceMeshReadResult:
+    return _read(_write_shape(path, _compound(shapes)))
+
+
+@pytest.mark.parametrize(
+    ("axis", "angle_deg"),
+    [
+        ((0, 0, 1), 0.0),
+        ((1, 0, 0), 90.0),
+        ((0, 1, 0), 35.0),
+        ((1, 2, 3), 50.0),
+        ((3, -1, 2), 130.0),
+        ((-2, 1, 1), 200.0),
+    ],
+)
+def test_ball_in_a_matching_socket_is_watertight(
+    tmp_path: Path, axis: Corner, angle_deg: float
+) -> None:
+    pose = _rotation(axis, angle_deg)
+    shapes = [_moved(shape, pose) for shape in _ball_in_socket()]
+    result = _read_shapes(tmp_path / "ball.step", shapes)
+
+    assert result.mesh.is_watertight
+    # The chords of the two meshes cross, which is reported as an overlap (#2257).
+    assert set(_codes(result)) <= {ImportWarningCode.OVERLAPPING_SHELLS}
+    assert result.mesh.volume_m3 == pytest.approx(BALL_AND_BLOCK_VOLUME_M3, rel=TESSELLATION_RTOL)
+    assert result.mesh.area_m2 == pytest.approx(BALL_AND_BLOCK_AREA_M2, rel=TESSELLATION_RTOL)
+    # The triangles at the poles of the ball and of the socket are still removed.
+    assert result.parameters["collapsed_triangles_removed"] == 3
+
+
+def test_ball_in_a_matching_socket_can_be_analyzed(tmp_path: Path) -> None:
+    mesh = _read_shapes(tmp_path / "ball.step", _ball_in_socket()).mesh
+    modulus = analyze_casting_model(mesh, 2.5e-3).modulus
+
+    assert modulus.volume_m3 == pytest.approx(BALL_AND_BLOCK_VOLUME_M3, rel=TESSELLATION_RTOL)
+    assert modulus.surface_area_m2 == pytest.approx(BALL_AND_BLOCK_AREA_M2, rel=TESSELLATION_RTOL)
+
+
+def test_cooling_area_of_a_ball_in_a_socket_leaves_out_the_surface_between_them(
+    tmp_path: Path,
+) -> None:
+    mesh = _read_shapes(tmp_path / "ball.step", _ball_in_socket()).mesh
+    modulus = analyze_casting_model(mesh, 2.5e-3).modulus
+
+    # The socket and the lower half of the ball touch: together one whole sphere.
+    contact_area_m2 = float(4.0 * np.pi * BALL_RADIUS_MM**2) * 1e-6
+    assert modulus.cooling_area_m2 == pytest.approx(
+        BALL_AND_BLOCK_AREA_M2 - contact_area_m2, rel=2e-2
+    )
+
+
+@pytest.mark.parametrize(
+    ("second_mm", "volume_mm3", "area_mm2"),
+    [
+        # The same box again: the metal is one box of 60 x 30 x 40 mm.
+        ((60, 30, 40), 60 * 30 * 40, 2 * (60 * 30 + 60 * 40 + 30 * 40)),
+        # An L of equal height; the boxes share the edge at the origin.
+        ((30, 60, 40), 2700 * 40, 2 * 2700 + 240 * 40),
+    ],
+    ids=["coincident", "shared edge"],
+)
+def test_modulus_of_overlapping_solids_that_share_an_edge_is_that_of_their_union(
+    tmp_path: Path, second_mm: Corner, volume_mm3: float, area_mm2: float
+) -> None:
+    # The analysis refused these models before #2258. The modulus must count neither the
+    # overlap twice nor the surface inside the metal (#2192).
+    boxes = [_box_between((0, 0, 0), (60, 30, 40)), _box_between((0, 0, 0), second_mm)]
+    result = _read_shapes(tmp_path / "overlap.step", boxes)
+    modulus = analyze_casting_model(result.mesh, 2.5e-3).modulus
+
+    assert _codes(result) == [ImportWarningCode.OVERLAPPING_SHELLS]
+    assert modulus.modulus_m == pytest.approx(volume_mm3 / area_mm2 * 1e-3, rel=1e-6)
+
+
+def test_modulus_of_a_ball_stored_twice_is_that_of_one_ball(tmp_path: Path) -> None:
+    # The second ball is turned, so the two mesh the same surface differently. The analysis
+    # refused this model before #2258; its cooling area was then grossly wrong (#2601), which
+    # gave a modulus of 364.5 mm instead of 10 mm.
+    ball = BRepPrimAPI_MakeSphere(BALL_RADIUS_MM).Shape()
+    path = _write_shape(
+        tmp_path / "balls.step", _compound([ball, _moved(ball, _rotation((1, 0, 0), 180.0))])
+    )
+    # Coarse triangles keep the test fast.
+    reader = StepReader(relative_linear_deflection=5e-3, angular_deflection_rad=0.7)
+    result = reader.read(path, None)
+    modulus = analyze_casting_model(result.mesh, 5e-3).modulus
+
+    assert _codes(result) == [ImportWarningCode.OVERLAPPING_SHELLS]
+    # V/A of a ball is a third of its radius.
+    assert modulus.modulus_m == pytest.approx(BALL_RADIUS_MM / 3.0 * 1e-3, rel=2e-2)
+
+
+# Two boxes at the same place share every edge whatever the tessellation tolerance is, so
+# with them the reader always has to merge the vertices of each solid on its own.
+
+
+def test_open_solid_next_to_solids_that_share_edges_is_still_not_watertight(
+    tmp_path: Path,
+) -> None:
+    shell = _open_shell(_moved(_box(), _translation(GAP_MM, 0, 0)))
+    solid = BRepBuilderAPI_MakeSolid(TopoDS.Shell(shell)).Solid()
+    assert solid.ShapeType() == TopAbs_SOLID
+    result = _read_shapes(tmp_path / "open_solid.step", [_box(), _box(), solid])
+
+    assert not result.mesh.is_watertight
+    assert _codes(result) == [ImportWarningCode.NOT_WATERTIGHT]
+    # Only the edges that are really open are counted.
+    assert "(4 edges" in result.warnings[0].message
+
+
+def test_loose_closed_shell_next_to_solids_that_share_edges_is_kept(tmp_path: Path) -> None:
+    # The faces outside every solid are read too, and merged with each other.
+    shell = TopExp_Explorer(_moved(_box(), _translation(GAP_MM, 0, 0)), TopAbs_SHELL).Current()
+    result = _read_shapes(tmp_path / "shell.step", [_box(), _box(), shell])
+
+    assert result.mesh.is_watertight
+    assert result.mesh.volume_m3 == pytest.approx(3 * BOX_VOLUME_M3, rel=RTOL)
