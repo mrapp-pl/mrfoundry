@@ -25,6 +25,8 @@ import h5py
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.hot_spots import find_hot_spots
 from mrfoundry.core.constants import Confidence
 from mrfoundry.core.materials import (
     AlloyFamily,
@@ -58,6 +60,7 @@ from mrfoundry.solid import (
     ConductionProblem,
     Convection,
     InstantFill,
+    LiquidRegions,
     NativeUpdateStep,
     NumpyUpdateStep,
     OuterConditions,
@@ -92,6 +95,7 @@ from mrfoundry.workflow import (
     SolidificationOrder,
     SolidificationRun,
     SourcedValue,
+    check_hot_spots,
     compare_risers_with_casting,
     create_project_from_import,
     import_casting_model,
@@ -1510,6 +1514,20 @@ def test_a_small_mold_box_reaches_the_result() -> None:
     assert "outer_mold_temperature_rise_k" in _warned(settings=settings, sand_thickness_m=0.01)
 
 
+def test_a_near_side_at_the_mold_temperature_reaches_the_result() -> None:
+    held = dict.fromkeys(
+        (Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX),
+        PrescribedTemperature(300.0),
+    )
+    found = _warned(
+        settings=RunSettings(end_time_s=3000.0, stop_when_solid=True),
+        sand_thickness_m=0.05,
+        outer=OuterConditions(held),
+    )
+    assert "outer_mold_heat_share" in found
+    assert "outer_mold_temperature_rise_k" not in found
+
+
 def test_the_staircase_area_reaches_the_result() -> None:
     found = _warned(t0.sphere(0.03).mesh, spacing_m=0.005)
     assert "voxel_interface_area_ratio" in found
@@ -1627,6 +1645,17 @@ def test_the_step_count_is_that_of_the_solver(end_s: float, step_s: float) -> No
     assert _step_count(end_s, step_s) == index
 
 
+@pytest.mark.parametrize(
+    ("end_s", "step_s"), [(1.0, 1e-320), (1e300, 1.0), (1.0, 1e-300), (1e16, 1.0), (2.0**53, 1.0)]
+)
+def test_more_steps_than_a_float_can_count_are_refused(end_s: float, step_s: float) -> None:
+    # Issue #2575: neighboring whole numbers are the same float there, so the count was not exact,
+    # and for far more steps the search for it did not end.
+    with pytest.raises(ValueError, match="too short to reach"):
+        _step_count(end_s, step_s)
+    assert _step_count(2.0**53 - 1.0, 1.0) == 2**53 - 1
+
+
 @pytest.mark.parametrize("model", ["cp_latent", "enthalpy"])
 @pytest.mark.parametrize(
     ("step", "outputs"),
@@ -1698,8 +1727,6 @@ def test_a_run_above_a_limit_is_refused_with_its_estimate() -> None:
     with pytest.raises(RunRefusedError, match="12 time steps") as caught:
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_time_steps=11))
     assert caught.value.estimate.time_steps == 12
-    with pytest.raises(ValueError, match="too short"):
-        _step_count(1.0, 1e-320)
     assert run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_time_steps=12))
 
     with pytest.raises(RunRefusedError, match="on this machine"):
@@ -2153,6 +2180,34 @@ def test_a_cut_casting_freezes_like_the_whole(
     assert [face.name for face in part.domain.cut_faces] == ["casting"] * len(sides)
 
 
+def test_a_loaded_run_of_half_a_casting_still_knows_its_cut_face(tmp_path: Path) -> None:
+    half = box((0.0, -0.03, -0.03), (0.03, 0.03, 0.03))
+    given = _cut(Side.X_MIN)
+    domain = generate_material_domain(
+        [DomainBody("casting", MaterialCategory.CASTING, ALLOY, half)],
+        generate_voxel_grid(half, 0.005).grid,
+        sand_material=SAND,
+        sand_thickness_m=given["sand_thickness_m"],
+    )
+    regions = LiquidRegions()
+    run = simulate_solidification(
+        domain,
+        MATERIALS,
+        initial=InstantFill(1000.0, 300.0),
+        settings=RunSettings(end_time_s=5000.0, stop_when_solid=True),
+        outer=given["outer"],
+        observers=[regions],
+        update_step=NativeUpdateStep,
+    )
+    save_solidification_result(run, tmp_path / "half.h5")
+    loaded = load_solidification_result(tmp_path / "half.h5")
+    spots = find_hot_spots(distance_field_m(run.domain.voxel_grid(MaterialCategory.CASTING)))
+    checks = [check_hot_spots(spots, result, [regions.result]) for result in (run, loaded)]
+    for check in checks:
+        assert "plane of symmetry (x_min)" in check.warnings[-1].message
+    assert checks[0].to_provenance() == checks[1].to_provenance()
+
+
 def test_a_cut_side_must_be_a_plane_of_symmetry() -> None:
     given = _cut(Side.X_MIN, Side.Z_MAX)
     for outer in (None, OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Z_MAX: Adiabatic()})):
@@ -2299,6 +2354,7 @@ def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
     # The sand beside the top gets hot. That is an error of the box only without a condition.
     assert warming in quantities(run(0.1, {}))
     assert warming not in quantities(run(0.1, air))
+    assert "outer_mold_heat_share" not in quantities(run(0.1, air))
     # The same physics as without a condition, so the same warning.
     adiabatic = run(0.1, {Side.Z_MAX: Adiabatic()})
     assert warming in quantities(adiabatic)
@@ -2317,6 +2373,29 @@ def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
             settings=RunSettings(end_time_s=1.0),
             outer=OuterConditions(plane, open_metal=Adiabatic()),
         )
+
+
+def test_warm_air_above_the_mold_does_not_hide_how_hot_the_sides_get() -> None:
+    run = run_solidification(
+        CUBE.mesh,
+        inputs(
+            open_casting_top=True,
+            up=(0.0, 0.0, 1.0),
+            outer=OuterConditions(
+                {Side.Z_MAX: Convection(20.0, 500.0, "fictitious")}, open_metal=Adiabatic()
+            ),
+            settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+            spacing_m=0.01,
+            sand_thickness_m=0.03,
+            mold_above_open_top_m=0.0,
+        ),
+    )
+    [warning] = [w for w in run.warnings if w.quantity == "outer_mold_temperature_rise_k"]
+    # The metal alone warms them by about 120 K, seen with air at the temperature of the mold.
+    [text] = re.findall(r"off the mold temperature warmed by up to (\S+) K", warning.message)
+    # The cells at the upper edge are under the warm air, also those of the other sides.
+    assert warning.value is not None
+    assert 100.0 < float(text) < 0.97 * warning.value
 
 
 def test_a_held_side_and_the_end_of_the_mold_are_judged_apart() -> None:
