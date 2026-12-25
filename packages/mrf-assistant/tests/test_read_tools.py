@@ -218,16 +218,27 @@ def test_codes_and_quantities_of_the_program_are_known(
     assert all(re.fullmatch(r"[a-z0-9_]+", name) for name in PROGRAM_QUANTITIES)
 
 
-def test_the_quantity_of_the_thick_part_warning_is_known(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("bosses", "quantity"), [(1, "zone_block_modulus"), (5, "zone_block_zones")]
+)
+def test_the_quantities_of_the_thick_part_warnings_are_known(
+    tmp_path: Path, bosses: int, quantity: str
+) -> None:
     solid = t0.boxes_union_mesh(
-        [((0.0, 0.0, 0.0), (0.12, 0.12, 0.008)), ((0.04, 0.04, 0.0), (0.08, 0.08, 0.04))]
+        [
+            ((0.0, 0.0, 0.0), (0.05 * bosses, 0.05, 0.006)),
+            *(
+                ((0.013 + 0.05 * n, 0.013, 0.0), (0.037 + 0.05 * n, 0.037, 0.024))
+                for n in range(bosses)
+            ),
+        ]
     )
     _write_project(tmp_path, SurfaceMesh.from_arrays(solid.vertices, solid.faces), analyze=False)
     path = tmp_path / "part.mrcast"
     run_distance_analysis(path, 0.002, registry=STL_ONLY)
     context = ToolContext(loaded=load_project(path), readers=STL_ONLY)
     quantities = {warning.quantity for warning in _run(context, "feeding_zones").warnings}
-    assert "zone_block_modulus" in quantities
+    assert quantity in quantities
     assert quantities - {None} <= PROGRAM_QUANTITIES
 
 

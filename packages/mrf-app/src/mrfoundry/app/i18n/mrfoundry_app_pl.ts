@@ -384,12 +384,28 @@
         <translation>Ostrzeżenia:</translation>
     </message>
     <message>
+        <source>Several zones ({zones})</source>
+        <translation>Kilka stref ({zones})</translation>
+    </message>
+    <message>
+        <source>Several zones ({zones} and {more} more)</source>
+        <translation>Kilka stref ({zones} i jeszcze {more})</translation>
+    </message>
+    <message>
         <source>Zone {zone}</source>
         <translation>Strefa {zone}</translation>
     </message>
     <message>
         <source>Grid at {grid}</source>
         <translation>Siatka przy {grid}</translation>
+    </message>
+    <message>
+        <source>Hot spots {zones} at {grid}</source>
+        <translation>Gorące węzły {zones} przy {grid}</translation>
+    </message>
+    <message>
+        <source>Hot spots {zones} and {more} more at {grid}</source>
+        <translation>Gorące węzły {zones} i jeszcze {more} przy {grid}</translation>
     </message>
     <message>
         <source>Hot spot {zone} at {grid}, position {position} mm</source>
@@ -576,8 +592,8 @@
         <translation>Ostrzeżenia</translation>
     </message>
     <message>
-        <source>Number of warnings of the zone, listed below</source>
-        <translation>Liczba ostrzeżeń strefy, wypisanych poniżej</translation>
+        <source>Number of warnings of the zone; point at it to read them</source>
+        <translation>Liczba ostrzeżeń strefy; wskaż ją myszą, żeby je przeczytać</translation>
     </message>
     <message>
         <source>Zone A</source>
@@ -997,6 +1013,14 @@
     <message>
         <source>{share} % of the volume of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>
         <translation>{share} % objętości strefy zasilania mogłoby równie dobrze należeć do innej strefy: siatka nie rozstrzyga, z którą jest najlepiej połączona. Jednakowe części odlewu mogą dostać różne strefy, więc nie polegaj na objętości i module tych stref. Mniejszy rozmiar woksela może tego nie zmienić.</translation>
+    </message>
+    <message>
+        <source>The moduli of many feeding zones include their thinner parts (walls, bars or a taper): the thick part alone has a modulus up to {percent} % higher. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone. The last column of the zone table shows the text for each zone when you point at it.</source>
+        <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
+    </message>
+    <message>
+        <source>Up to {share} % of the volume of many feeding zones could as well belong to other zones: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>
+        <translation>Nawet {share} % objętości wielu stref zasilania mogłoby równie dobrze należeć do innych stref: siatka nie rozstrzyga, z którą jest najlepiej połączona. Jednakowe części odlewu mogą dostać różne strefy, więc nie polegaj na objętości i module tych stref. Mniejszy rozmiar woksela może tego nie zmienić.</translation>
     </message>
     <message>
         <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
