@@ -1381,7 +1381,7 @@ voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
 estimate memory: 2.3 MB
 estimate time steps: at most 48000 of 0.02083 s
-estimate duration: at most about 6.203 s on this computer
+estimate duration: at most about 10.88 s on this computer
 result: all metal is solid
 model: simulation of the heat flow, not compared with measured castings
 stored: nothing is stored in the project
@@ -1393,10 +1393,10 @@ casting: solid after 6.416 s, volume 64 cm3
 risers: the last one solid after 3.485 s, volume 8 cm3
 last place to freeze: x 17.5, y 17.5, z 22.5 mm, in the casting
 warnings: 4, 1 of them printed before the run
-wrote cube.h5
 warning: contact_fictitious_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
 warning: the heat that evaporates moisture in fictitious_sand is not modeled; it counts only if the specific heat and conductivity tables of the sand include it, which the materials data does not say
 warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In test cases with fictitious materials the last solidification time was then too long by up to 190 %. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. In the last case, and in a mold that conducts several times better when hot, the error can be larger. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
+wrote cube.h5
 ```
 
 - **Order of the checks.** Before anything long starts, everything that is missing in the file, the
@@ -1415,8 +1415,10 @@ warning: the grid is coarse for the heat that fictitious_sand takes up: its heat
   `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed
   and written to the results file, with the line `stopped by Ctrl-C at:`, and the command still ends
-  with `error: interrupted` and exit code 130. A Ctrl-C while the result is written waits for that. A
-  second Ctrl-C ends the command at once, without a result.
+  with `error: interrupted` and exit code 130. A Ctrl-C while the file is written waits for that. A
+  second Ctrl-C ends the command at once: during the run without a result, after it without the file.
+- **When stdout cannot be written**, the result is printed to stderr after a `note:`. This happens with
+  `mrf solidify ... | tee log`, because a Ctrl-C in the terminal ends `tee` as well; `tee -i` goes on.
 - **The times** are those of a kind of metal, not of a single body: with two risers the line `risers:`
   has the time of the one that freezes last, and nothing says when the other one was solid
   ([#2569](https://github.com/mrapp-pl/mrfoundry/issues/2569)).
@@ -1434,7 +1436,8 @@ warning: the grid is coarse for the heat that fictitious_sand takes up: its heat
   warning of the run. An existing file is
   replaced only with `--force`, and the project, the input file, the models of the bodies, the files of
   the profile and anything that is not a regular file never. A file that another program makes under
-  the same name during the run is kept, and the result gets a number in its name. A folder that cannot
+  the same name during the run is kept, and the result gets a number in its name. The project has a copy of the casting's model but
+  not its place, so the command cannot protect the original of that file from `--force`. A folder that cannot
   be written and too little disk space are an `error:` before the run. When writing fails all the same,
   the summary is still printed, followed by an `error:`.
 - **The installed program** cannot write the results file yet, because it does not contain h5py

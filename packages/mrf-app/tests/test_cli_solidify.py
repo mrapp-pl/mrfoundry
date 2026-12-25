@@ -716,6 +716,75 @@ def test_a_file_made_during_the_run_is_kept(bench: Bench, monkeypatch: pytest.Mo
     assert f"note: {bench.results} was made by another program during the run" in err
 
 
+def test_a_file_made_during_the_save_is_kept(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow(run: SolidificationRun, path: Path) -> None:
+        save_solidification_run(run, path)
+        bench.results.write_text("theirs")
+
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", slow)
+    assert bench.solidify("-o", bench.results, "--yes")[0] == cli.EXIT_OK
+    assert bench.results.read_text() == "theirs"
+    load_solidification_result(bench.folder / "r-2.h5")
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_disk_without_hard_links_works(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, taken: bool
+) -> None:
+    def no_links(run: SolidificationRun, path: Path) -> None:
+        save_solidification_run(run, path)
+        if taken:
+            bench.results.write_text("theirs")
+
+    def link(source: object, target: object) -> None:
+        raise PermissionError("no hard links here")
+
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", no_links)
+    monkeypatch.setattr(os, "link", link)
+    assert bench.solidify("-o", bench.results, "--yes")[0] == cli.EXIT_OK
+    load_solidification_result(bench.folder / ("r-2.h5" if taken else "r.h5"))
+    assert not list(bench.folder.glob(".mrf-*"))
+
+
+@posix_only
+def test_a_link_to_a_new_file_stays_a_link(bench: Bench) -> None:
+    link = bench.folder / "link.h5"
+    link.symlink_to(bench.results)
+    code, out, _ = bench.solidify("-o", link, "--yes")
+    assert code == cli.EXIT_OK
+    assert out.endswith(f"wrote {link}\n")
+    assert link.is_symlink()
+    load_solidification_result(bench.results)
+
+
+def test_a_second_ctrl_c_during_the_save_costs_the_file_only(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupted(run: SolidificationRun, path: Path) -> None:
+        signal.raise_signal(signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)
+
+    monkeypatch.setattr("mrfoundry.workflow.save_solidification_run", interrupted)
+    code, out, _ = bench.solidify("-o", bench.results, "--yes")
+    assert code == 130
+    assert _lines(out)["result"] == "all metal is solid"
+    assert "wrote" not in out
+    assert not bench.results.exists()
+    assert not list(bench.folder.glob(".mrf-*"))
+
+
+def test_the_curves_of_thermocouples_count_in_the_size(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    points = "".join(
+        f'[[thermocouples]]\nname = "p{i}"\nposition_m = [0.02, 0.02, 0.02]\n' for i in range(9)
+    )
+    bench.write(INPUTS.replace("end_time_s = 1000", "end_time_s = 100") + points)
+    # 4801 steps of 0.02083 s with 10 values of 8 bytes, besides 200704 bytes for the fields.
+    monkeypatch.setattr("mrfoundry.solid.DEFAULT_MAX_RESULTS_BYTES", 500_000)
+    assert "the largest results file, 0.5 MB" in bench.error("-o", bench.results, "--yes")
+
+
 # --- a stdout without a reader ------------------------------------------------------------
 
 
@@ -737,6 +806,9 @@ def test_the_results_file_is_written_without_a_stdout(bench: Bench, shell: str) 
     done = _process(bench, "-o", bench.results, "--yes", shell=shell)
     assert done.returncode == 0, done.stderr
     assert "error: " not in done.stderr
+    # What stdout could not take is on stderr.
+    assert "result: all metal is solid" in done.stderr
+    assert f"wrote {bench.results}" in done.stderr
     assert "the grid is coarse for the heat" in done.stderr
     load_solidification_result(bench.results)
 
@@ -761,6 +833,32 @@ def test_a_failed_save_is_reported_without_a_reader(
     code, _, err = bench.solidify("-o", bench.results, "--yes")
     assert code == cli.EXIT_ERROR
     assert err.splitlines()[-1] == "error: the results file was not written: disk full"
+
+
+@posix_only
+@pytest.mark.parametrize("shell", ["| head -3", ">&-"], ids=["reader leaves", "closed"])
+def test_without_a_file_the_result_is_not_lost_either(bench: Bench, shell: str) -> None:
+    done = _process(bench, "--no-file", "--yes", shell=shell)
+    assert "note: stdout cannot be written; the result follows here" in done.stderr
+    assert "all metal solid after: " in done.stderr
+
+
+class _BrokenFromResult(_Gone):
+    """Both streams in one pipe, as in ``2>&1 | tee``, whose reader a Ctrl-C ended."""
+
+    def write(self, text: str) -> int:
+        if text.startswith("note: stdout"):
+            raise BrokenPipeError
+        return super().write(text)
+
+
+def test_the_file_is_written_without_any_reader(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdout", _Gone())
+    monkeypatch.setattr(sys, "stderr", _BrokenFromResult())
+    assert cli.main(bench.argv("-o", bench.results, "--yes")) == cli.EXIT_ERROR
+    load_solidification_result(bench.results)
 
 
 def test_an_unknown_mold_type_is_an_ordinary_error(bench: Bench) -> None:

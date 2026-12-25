@@ -138,6 +138,9 @@ _BYTES_PER_CELL_AND_STATE: Final = 16
 _BYTES_PER_CELL: Final = 17
 """Size of the fields of a results file (``docs/solidification-results-format.md``)."""
 
+_BYTES_PER_CURVE_VALUE: Final = 8
+"""Size of one time or temperature in the curve of a thermocouple."""
+
 _STATES_WITHOUT_OUTPUT_TIMES: Final = 2
 """The states a run stores besides those asked for, at most: its start and its end."""
 
@@ -380,40 +383,81 @@ def _finish(
     *,
     overwrite: bool,
 ) -> None:
-    """Store and print the result, and its warnings that were not ``shown`` before the run.
+    """Print the result and its warnings that were not ``shown`` before the run, and store it.
 
-    Whatever fails, the rest is still done: the run can have taken hours.
+    Whatever fails, the rest is still done: the run can have taken hours. The summary comes first,
+    so that a second Ctrl-C during a long save costs the file only.
     """
     from mrfoundry.app.solidification_rows import solidification_rows
     from mrfoundry.solid import ResultsFileError
-    from mrfoundry.workflow import save_solidification_run
 
-    not_saved: Exception | None = None
-    target = output
-    if output is not None:
-        try:
-            target = output if overwrite else _free_name(output)
-            save_solidification_run(run, target)
-        except (OSError, ValueError, MemoryError, ResultsFileError) as exc:
-            not_saved = exc
     warnings = _unique([*shown, *warning_texts(run)])
     before = f", {len(shown)} of them printed before the run" if shown else ""
-    lines = [
-        *solidification_lines(run, solidification_rows(run)),
-        f"warnings: {len(warnings)}{before}",
-    ]
-    if target is not None and not_saved is None:
-        lines.append(f"wrote {target}")
-    printer.show(lines)
-    _print_warnings(warnings[len(shown) :], err)
-    if not_saved is not None:
-        raise ValueError(f"the results file was not written: {not_saved}") from not_saved
-    if target != output:
-        print(
-            f"note: {output} was made by another program during the run and is kept; the result "
-            f"is in {target}",
-            file=err,
+    no_stderr: OSError | ValueError | None = None
+    try:
+        printer.show_result(
+            [
+                *solidification_lines(run, solidification_rows(run)),
+                f"warnings: {len(warnings)}{before}",
+            ],
+            err,
         )
+        _print_warnings(warnings[len(shown) :], err)
+    except (OSError, ValueError) as exc:  # stderr has no reader; the file is still written
+        no_stderr = exc
+    if output is not None:
+        try:
+            target = _save(run, output, overwrite=overwrite)
+        except (OSError, ValueError, MemoryError, ResultsFileError) as exc:
+            raise ValueError(f"the results file was not written: {exc}") from exc
+        if no_stderr is None:
+            printer.show_result([f"wrote {target}"], err)
+            if target != output:
+                print(
+                    f"note: {output} was made by another program during the run and is kept; "
+                    f"the result is in {target}",
+                    file=err,
+                )
+    if no_stderr is not None:
+        raise no_stderr
+
+
+def _save(run: SolidificationRun, output: Path, *, overwrite: bool) -> Path:
+    """Write the results file and return its path.
+
+    Without ``overwrite`` a file that another program made meanwhile, even during the save, is
+    kept, and the result gets a number in its name.
+    """
+    from mrfoundry.workflow import save_solidification_run
+
+    if overwrite:
+        save_solidification_run(run, output)
+        return output
+    place = Path(os.path.realpath(output))
+    with tempfile.TemporaryDirectory(dir=place.parent, prefix=".mrf-") as folder:
+        written = Path(folder) / "results.h5"
+        save_solidification_run(run, written)
+        name, number = output.name, 1
+        while True:
+            # A link has the name of the file that it leads to only while no number is needed.
+            target = place if number == 1 else output.with_name(name)
+            if _put(written, target):
+                return output if number == 1 else target
+            number += 1
+            name = f"{output.stem}-{number}{output.suffix}"
+
+
+def _put(written: Path, target: Path) -> bool:
+    """Give the file ``written`` the name ``target``; ``False`` when that name is taken."""
+    try:
+        os.link(written, target)  # unlike a rename, it never replaces a file
+    except FileExistsError:
+        return False
+    except OSError:  # a file system without hard links, such as a memory stick
+        if path_exists(target):
+            return False
+        os.replace(written, target)
+    return True
 
 
 class _Printer:
@@ -422,6 +466,7 @@ class _Printer:
     def __init__(self, out: TextIO | None) -> None:
         self._out = out
         self._failure: OSError | ValueError | None = None
+        self._said = False
 
     def show(self, lines: Sequence[str]) -> None:
         if self._out is None or self._failure is not None:
@@ -432,6 +477,20 @@ class _Printer:
             self._out.flush()  # the question or a run of hours can follow
         except (OSError, ValueError) as exc:  # ValueError: a closed stream
             self._failure = exc
+
+    def show_result(self, lines: Sequence[str], err: TextIO) -> None:
+        """Print ``lines``, to stderr when stdout cannot take them.
+
+        In ``mrf solidify ... | tee log`` a Ctrl-C ends ``tee`` as well.
+        """
+        self.show(lines)
+        if self._out is not None and self._failure is None:
+            return
+        if not self._said:
+            print("note: stdout cannot be written; the result follows here", file=err)
+            self._said = True
+        for line in lines:
+            print(line, file=err)
 
     def raise_failure(self) -> None:
         """Raise the failure for ``cli.main``, which knows how to report it."""
@@ -513,6 +572,9 @@ def _require_room(
 
     states = len(given.output_times_s) + _STATES_WITHOUT_OUTPUT_TIMES
     needed = (_BYTES_PER_CELL_AND_STATE * states + _BYTES_PER_CELL) * prepared.estimate.cells
+    if given.thermocouples:  # one value of each, and the time, for every step
+        steps = prepared.estimate.time_steps or 0
+        needed += _BYTES_PER_CURVE_VALUE * (len(given.thermocouples) + 1) * steps
     limits = [(DEFAULT_MAX_RESULTS_BYTES, "the largest results file")]
     with contextlib.suppress(OSError):
         limits.append(
@@ -522,18 +584,9 @@ def _require_room(
         if needed > limit:
             raise ValueError(
                 f"the results file would need up to {_megabytes(needed)} MB, more than {name}, "
-                f"{_megabytes(limit)} MB; give fewer output_times_s or a larger spacing_m in "
-                f"the input file, or use --no-file"
+                f"{_megabytes(limit)} MB; give fewer output_times_s "
+                f"or thermocouples or a larger spacing_m in the input file, or use --no-file"
             )
-
-
-def _free_name(output: Path) -> Path:
-    """``output``, or a name beside it when another program has made that file meanwhile."""
-    free, number = output, 2
-    while path_exists(free):
-        free = output.with_name(f"{output.stem}-{number}{output.suffix}")
-        number += 1
-    return free
 
 
 def _megabytes(size: float) -> str:
