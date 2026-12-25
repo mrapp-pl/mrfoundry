@@ -213,6 +213,6 @@ def _check_flat(
         raise ValueError(
             f"the model cannot be mirrored at the side {side}: a face almost parallel to the plane "
             f"of symmetry lies beside it, up to {farthest_m * 1e3:.3g} mm away. Either it is "
-            "part of a cut that is not flat: cut the whole part exactly at one plane; or it bounds a "
-            "gap or a wall too thin to cast: draw the whole model"
+            "part of a cut that is not flat: cut the whole part exactly at one plane; or it bounds "
+            "a gap or a wall too thin to cast: draw the whole model"
         )
