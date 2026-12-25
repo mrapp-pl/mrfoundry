@@ -595,7 +595,12 @@ def _unit_origin_row(loaded: LoadedProject) -> _Row:
     raw = step.parameters.get("warnings")
     codes = {c for c in raw.split(",") if c} if isinstance(raw, str) else set()
     fields = "import step: reader, requested_unit, warnings"
-    if reader == "stl" and requested is not None:
+    if reader == "stl" and requested is not None and step.parameters.get("unit_assumed") is True:
+        text = (
+            f"{_e(requested)}, assumed: an STL file has no unit, and mrf import ran without --unit"
+        )
+        fields = "import step: reader, requested_unit, unit_assumed"
+    elif reader == "stl" and requested is not None:
         origin = "given with --unit or in the app"
         if requested == "mm":
             origin += ", or the millimeter default of mrf import"
@@ -1228,6 +1233,10 @@ def _modulus_rows(
                 f"v{_e(current)}); run the analysis again",
             )
         )
+    # Without a voxel in the casting there is no volume, so no method that gave it.
+    volume_method: list[tuple[str, str]] = []
+    if modulus.volume_m3 > 0.0:
+        volume_method.append(("Modulus volume method", _modulus_volume_method(modulus, warnings)))
     return [
         (
             "Solidification modulus",
@@ -1236,7 +1245,7 @@ def _modulus_rows(
         ("Modulus method", f"{_e(modulus.method)} v{_e(modulus.version)}, {_e(modulus.region)}"),
         *note,
         ("Modulus volume V", _volume(modulus.volume_m3)),
-        ("Modulus volume method", _modulus_volume_method(modulus, warnings)),
+        *volume_method,
         ("Modulus cooling area A", _area(modulus.cooling_area_m2)),
         ("Modulus contact area", _area(modulus.contact_area_m2)),
         ("Modulus unattributed area", _area(modulus.unattributed_area_m2)),

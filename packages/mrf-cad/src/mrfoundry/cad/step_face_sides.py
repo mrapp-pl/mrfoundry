@@ -43,9 +43,16 @@ from OCP.Precision import Precision
 from OCP.ShapeAnalysis import ShapeAnalysis_Surface
 from OCP.STEPControl import STEPControl_Reader
 from OCP.TCollection import TCollection_AsciiString
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED, TopAbs_ShapeEnum
+from OCP.TopAbs import (
+    TopAbs_COMPOUND,
+    TopAbs_EDGE,
+    TopAbs_FACE,
+    TopAbs_IN,
+    TopAbs_REVERSED,
+    TopAbs_ShapeEnum,
+)
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
+from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Iterator, TopoDS_Shape
 
 from mrfoundry.cad.step_dropped_solids import _transfer_losses
 from mrfoundry.cad.step_errors import StepError
@@ -159,14 +166,25 @@ def _transferred_again(
 
 
 def _is_complete(reader: STEPControl_Reader) -> bool:
-    """Whether another repair left nothing out and gave a valid shape.
+    """Whether another repair left nothing out and gave valid bodies.
 
     The sides are tested only on surfaces that close on themselves, and the setting applies to all
     faces, so this looks at the others.
     """
     if reader.NbShapes() == 0 or _transfer_losses(reader):
         return False
-    return bool(BRepCheck_Analyzer(reader.OneShape()).IsValid())
+    return all(_is_valid(body) for body in _bodies(reader.OneShape()))
+
+
+def _is_valid(body: TopoDS_Shape) -> bool:
+    """Whether ``BRepCheck_Analyzer`` finds ``body`` valid, apart from faces of triangles only.
+
+    It finds every face without a surface invalid, and with it the whole body, with the default
+    repair too (#2626). In a body with such faces only the faces that have a surface are checked.
+    """
+    faces = _faces(body)
+    checked = [body] if len(faces) == len(_parts(body, TopAbs_FACE)) else faces
+    return all(BRepCheck_Analyzer(shape).IsValid() for shape in checked)
 
 
 def _misplaced_faces(in_file: list[TopoDS_Face], read: list[TopoDS_Face]) -> list[TopoDS_Face]:
@@ -377,6 +395,18 @@ def _faces(shape: TopoDS_Shape) -> list[TopoDS_Face]:
     """The faces of ``shape`` that have a surface. A face can also hold triangles only."""
     faces = [TopoDS.Face(face) for face in _parts(shape, TopAbs_FACE)]
     return [face for face in faces if BRep_Tool.Surface_s(face) is not None]
+
+
+def _bodies(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+    """The shapes in ``shape`` that are not compounds, taken out of all nested compounds."""
+    if shape.ShapeType() != TopAbs_COMPOUND:
+        return [shape]
+    bodies: list[TopoDS_Shape] = []
+    children = TopoDS_Iterator(shape)
+    while children.More():
+        bodies.extend(_bodies(children.Value()))
+        children.Next()
+    return bodies
 
 
 def _parts(shape: TopoDS_Shape, kind: TopAbs_ShapeEnum) -> list[TopoDS_Shape]:

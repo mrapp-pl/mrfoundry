@@ -503,7 +503,7 @@ Below it the import warnings are listed ("No import warnings." when there are no
 ### Distance field
 
 Appears after an analysis. At the top are the **Slice axis** (X, Y or Z; English keyboard mnemonic S) and a slider that moves
-the slice through the voxel grid; the line under it reads, for example, "Layer 7 of 13, Y = 0
+the slice through the voxel grid; the line under it reads, for example, "Layer 8 of 15, Y = 0
 mm". The slice starts at the middle layer.
 
 The numbers below are all lengths in millimeters unless stated otherwise:
@@ -512,9 +512,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   such small cells for the analysis; the thinnest wall needs enough voxels across it (see below).
 - **Voxel grid**: the number of cells along x, y and z.
 - **Voxels inside the solid**: how many voxels lie inside the casting.
-- **Thinnest wall**: shown as "(estimate)" with a plus-minus uncertainty when the app estimated
-  it, or "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
-  `mrf analyze`). Without a given thickness, it reads "not
+- **Thinnest wall**: shown as "(estimate)" when the app estimated it, with a plus-minus uncertainty
+  unless the estimate is fewer than four voxels across, or "(given)" when a thickness was supplied (in
+  the dialog "Analysis resolution", or with `mrf analyze`). Without a given thickness, it reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
   solid or closes a gap between two parts of it, because then no reliable figure exists, and
   "not found" when no voxel center lies inside the solid, because the voxels are too large. The
@@ -531,9 +531,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A
   is the cooling area, the surface area of the casting in cm²: the surface of the model without the
   faces where its separate bodies touch or overlap. It is "undefined" when the region touches no casting
-  surface, and "not computed" for analyses stored before the modulus was added. A modulus
-  computed with an older modulus method version is marked with a warning sign (⚠) in the
-  **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
+  surface or no voxel lies inside the solid, and "not computed" for analyses stored before the
+  modulus was added. A modulus computed with an older modulus method version is marked with a warning
+  sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
   modulus method (v3, current v4); run the analysis again." Use the model of the whole casting:
   [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
   and no warning says so.
@@ -831,11 +831,11 @@ the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots, Check
 convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
-project, Open recent, Open model, Analyze, Find hot spots, Calculate gating system, Export gating
-calculation, Computation settings, Save, Save as, Export report, Export STEP, Quit, the mold-top
-choices of the Orientation menu, Material > Alloy, the Parting plane panel, the analyses list and
-the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
-disabled, and files dropped on the window are refused. A job cannot be interrupted.
+project, Open recent, Open model, Foundry profile, Analyze, Find hot spots, Calculate gating
+system, Export gating calculation, Computation settings, Save, Save as, Export report, Export
+STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
+panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
+Feeding zones panel) are disabled, and files dropped on the window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for
