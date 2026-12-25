@@ -92,3 +92,37 @@ def test_about_dialog_shows_the_window_texts(
     )
     window.about_action.trigger()
     assert shown == [(window, window.about_title(), window.about_text())]
+
+
+def test_a_guide_that_moved_replaces_the_open_guide_window(
+    qapp: "QApplication",
+    window: "MainWindow",
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from shiboken6 import isValid
+
+    from mrfoundry.app import main_window as main_window_module
+
+    folders = [tmp_path / "old", tmp_path / "new"]
+    for folder in folders:
+        folder.mkdir()
+        (folder / "README.md").write_text(f"The {folder.name} guide.\n", encoding="utf-8")
+
+    viewers = []
+    for folder in folders:
+        monkeypatch.setattr(main_window_module, "user_guide_dir", lambda folder=folder: folder)
+        window.user_guide_action.trigger()
+        viewer = window.help_viewer
+        assert viewer is not None
+        assert viewer.isVisible()
+        assert viewer.browser.toPlainText() == f"The {folder.name} guide."
+        viewers.append(viewer)
+
+    old, new = viewers
+    assert old is not new
+    assert not old.isVisible()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+    assert not isValid(old)
+    assert isValid(new)

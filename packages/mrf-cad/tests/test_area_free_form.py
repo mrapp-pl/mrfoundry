@@ -259,7 +259,9 @@ def test_an_offset_spline_is_evaluated_from_its_poles(
     calls = 0
     from_surface = solids._AreaDensity._from_surface
 
-    def counted(self: solids._AreaDensity, *args: NDArray[np.float64]) -> NDArray[np.float64]:
+    def counted(
+        self: solids._AreaDensity, *args: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         nonlocal calls
         calls += 1
         return from_surface(self, *args)
@@ -421,7 +423,7 @@ def test_an_occt_failure_keeps_the_fixed_rule(monkeypatch: pytest.MonkeyPatch) -
         raise Standard_DomainError
 
     ball = _to_nurbs(_ball())
-    monkeypatch.setattr(solids, "_face_area_m2", fail)
+    monkeypatch.setattr(solids, "_face_area", fail)
 
     assert area_m2(ball) == pytest.approx(_fixed_rule_area_m2(ball), rel=1e-12)
 
