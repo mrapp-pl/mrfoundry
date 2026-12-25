@@ -2,10 +2,15 @@
 
 **All materials are fictitious.** Errors are of the numerical solution, not of a real casting. "Layer" is `sqrt(a t) / h` of `grid_check.py`, the thickness of the heated sand layer in voxels, at the time `t` of the part.
 
+> **Corrected by [review-f.md](review-f.md).** The volume of a body does not show whether a pair may be
+> used: castings with the right volume and a wrong wall gave errors of the pair of up to 6 %. The check
+> needs the thickness of each wall, within 0.5 % on both grids, and compact bodies need at least 4
+> voxels at 2h. The rows for pairs in section 3 hold only under that condition.
+
 **In short**
 - **Yes, if the walls fit the grid.** Two runs (2h, h) with the fixed order 1.75 bring the last solidification time from +4 to +7 % to within 1 % on the brackets, and to within 1.1 % on plates, at 1/32 of extra work. The fine run alone needs a voxel 1.8 times smaller for 2 %: about 18 times the work.
 - **No, if a wall does not fit.** The pair is then *worse* than its fine run: plates placed anywhere on the grid with 4 to 6 fine voxels gave -23 to +42 % with one run and -63 to +52 % with two.
-- **Two runs alone cannot show this.** The volume of the voxels against the CAD body can, per wall and before the run.
+- **Two runs alone cannot show this.** The thickness of each wall in voxels against the CAD body can, before the run. The volume cannot.
 - **On walls that miss the grid, fitting them saves more than any faster solver**: the error is about 1.5 / N for a wall of N voxels, so 5 % would need about 30 voxels per wall (an estimate from the trend, not measured).
 
 ## Did the bodies fit the grid?
@@ -130,9 +135,9 @@ Plates of 20 mm placed anywhere on the grid (independent reference, h = 800):
 - Walls that miss the grid, curved walls with a contact resistance and fine details are **not** in this table.
 
 ## 4. Recommendation
-1. **First, before any extrapolation: report the fit.** Volume of the voxels over the CAD body and wall area over CAD area, per body, and voxels across each wall. It is known before the run and explains the largest errors seen here.
+1. **First, before any extrapolation: report the fit.** Thickness of each wall in voxels over its true thickness, and wall area over CAD area. A volume per body is not enough (review). It is known before the run and explains the largest errors seen here.
 2. **Then a pair behind one button** ("check the grid": 2h, then h), about 3 % more work. Show both times, the extrapolated last time and per-cell times on the 2h grid. Even where the limit is refused, the difference helps. A hint alone ("compare two voxel sizes") exists today and leaves the user with the case where two wrong runs agree.
-3. **Refuse the extrapolated value** if a body differs by more than 1 % in volume from the CAD body on either grid, if the two grids do not nest (2h cell = 8 cells, cut and top on faces), or if the coarse wall has less than 2 voxels. **Warn** for a wall area more than about 5 % too large with a contact resistance (#2408), for a chill (ask for a third run), for a layer below 2 in the fine run, and with three runs for an order outside 1.4 to 2.2. The limits of 5 % and 2 voxels are judgment, not measured thresholds.
+3. **Refuse the extrapolated value** if a wall differs by more than 0.5 % in thickness from the CAD body on either grid, if the two grids do not nest (2h cell = 8 cells, cut and top on faces), or if the coarse wall has less than 2 voxels (4 in a compact body). **Warn** for a wall area more than about 5 % too large with a contact resistance (#2408), for a chill (ask for a third run), for a layer below 2 in the fine run, and with three runs for an order outside 1.4 to 2.2. The limits of 5 % and 2 voxels are judgment, not measured thresholds.
 4. **Never extrapolate** curves, Niyama, gradients or liquid regions. Show them from the fine run.
 5. **Result file:** the fine run unchanged; the 2h run's provenance, voxel size and time fields; order used and whether assumed or observed; extrapolated last time and 2h field under names of their own; the fit numbers and the reasons for a refusal. Nothing in `UpdateStep`, `solver.py` or the observers changes. Size: a driver of about 200 lines, plus result file and app. Risk: low for the numbers, medium for the wording, because an extrapolated number looks more certain than it is.
 

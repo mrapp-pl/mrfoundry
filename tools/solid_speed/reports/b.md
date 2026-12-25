@@ -1,5 +1,9 @@
 # (b) Local time steps
 
+> **Corrected by [review-b.md](review-b.md).** The speeds below compare with the native step before
+> #2662. Against the new one the gain is about 1.5 times in ordinary castings and 10 times with a
+> copper chill. The physics was confirmed.
+
 Every cell steps by its own limit, rounded down to a power of two of the smallest one. All materials are fictitious
 (`cases.py`). Code: `tools/solid_speed/local_steps.{py,cpp}`, with the derivation in the docstring of `local_steps.py`.
 

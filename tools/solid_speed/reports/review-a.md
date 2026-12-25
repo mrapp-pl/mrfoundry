@@ -52,3 +52,56 @@ The scheme itself held: 617 random problems with rates rebuilt from scratch agre
 The bracket is compared with the finest graded run (2 mm metal, 1 mm sand, the same stairs), which is not independent.
 
 **Not tested:** real materials, oblique walls, walls off the grid, the correction on the bracket or beside chills, gradients and Niyama with finer sand, speed at full size.
+
+# Second round: oblique walls, walls off the grid, the area factor
+
+Everything below was tested after the first round, with cases and limits written down before the
+first run. U is the uniform grid, F the grid `1:8,4` (8 layers of half voxels, then 4 of whole ones),
+"+f" the local area factor of f3e3defa on the contact resistance only. Numbers are errors of the last
+solidification time in %, + is too long. The cases are in [plate_cases.md](plate_cases.md).
+
+**Oblique plate of 20 mm**, 10, 30 and 45 degrees, mean absolute error against the 1D solution:
+
+| Voxels per wall | h = 300: U / F / U+f / F+f | h = 3000: U / F / U+f / F+f | Perfect: U / F | F+f worse than U+f by more than 0.3 points, at 300 / 3000 / perfect |
+|---:|---|---|---|---|
+| 4 | 5.1 / 9.1 / 6.2 / 4.5 | 8.7 / 6.2 / 10.0 / 5.6 | 10.9 / 6.0 | 3 / 3 / 3 of 12 |
+| 8 | 8.4 / 9.7 / 2.2 / 2.6 | 2.9 / 5.4 / 2.7 / 4.0 | 2.7 / 4.9 | 7 / **10** / **10** of 12 |
+| 16 | 7.9 / 8.3 / 1.3 / 1.3 | 1.4 / 1.8 / 1.4 / 1.5 | 1.6 / 1.8 | 3 / 3 / 4 of 6 |
+
+- Without the factor the times at h = 300 are 8 to 10 % too short. In perfect contact it does nothing.
+- The errors of U cancel in part. After a correction for the volume of the voxels (added after the
+  results were seen), 8 voxels at h = 3000 give U+f +0.6 / +0.6 / -1.6 and F+f -2.1 / -2.9 / -5.1 for
+  10 / 30 / 45 degrees. So F really is too short. Our reading: the fine sand sees the stairs, which a
+  factor on the contact resistance does not reach.
+
+**Plates that do not fit** (4.5 to 8.5 voxels, 10 places each): F removes the mean error and leaves
+the spread. In perfect contact 4.5 voxels give +11.2 ± 23.0, then +4.1 ± 22.9; 8.5 voxels +3.6 ± 12.0,
+then +1.5 ± 12.0. A wall with one layer too few gets worse (-11.9, then -18.8), one with a layer too
+many better (+34.2, then +27.0).
+
+**Half bracket, 4 mm, h = 800**, against voxels of 4/3 mm of the same code and factor:
+
+| | U | F | U+f | F+f |
+|---|---:|---:|---:|---:|
+| last time | +1.7 | -2.2 | +2.6 | **-1.2** |
+| mean time | +6.8 | -2.0 | +9.0 | **+0.4** |
+| riser, mean | 0.0 | -9.6 | +5.7 | -3.5 |
+| boss, mean | -2.2 | -8.6 | +1.8 | -4.3 |
+
+**Other alloys and sands** (fictitious: aluminium-like, plateau, nearly pure steel-like; a sand of
+about three times the diffusivity), 8 voxels: the cube in the first sand and perfect contact goes from
+15.3 to 3.9 and from 8.8 to 3.8; cylinders gain with the factor in nearly all pairs. Aluminium-like
+plates gain nothing. With 4 voxels and the well conducting sand F is worse (cube at h = 300 from 0.0
+to -4.7, cylinder in perfect contact down to -17).
+
+**Step limit, corrects the first round:** with the well conducting sand and the steel-like alloys F
+shortens the step to 0.52 to 0.74 at 4 voxels. At 8 and 16: plates 0.76 to 0.93, cylinders 0.87 to
+1.00, cubes 1.00.
+
+**Exact half space** (constant properties, x/h >= 5): F does not help, 0.0 to 0.5 points worse than
+U. There the grid of the metal sets the error.
+
+Missing: two of four places at 16 voxels, h = 3000 for the cubes of the new materials, their cubes of
+16 voxels in part. Not tested: real materials, a factor on the whole face conductance, oblique plates
+and spheres with other alloys, walls turned about two axes, the factor beside chills, gradients and
+Niyama, an independent reference for the bracket.
