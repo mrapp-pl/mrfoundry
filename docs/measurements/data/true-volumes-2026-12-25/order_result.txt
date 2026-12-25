@@ -1,0 +1,72 @@
+plane, automatic: 80 runs, 80 castings | ties 43 | dangerous 0 runs, 0 castings | wrongly 'earlier' 0 | |margin error| median 0.56 p90 2.4 largest over 2.4
+    V>5        hits 0/0, false 10/37, warns 38 %
+    V>10       hits 0/0, false 4/37, warns 16 %
+    S          hits 0/0, false 0/37, warns 0 %
+    S or V>5   hits 0/0, false 10/37, warns 38 %
+    S and V>5  hits 0/0, false 0/37, warns 0 %
+plane, fitted to both: 80 runs, 80 castings | ties 43 | dangerous 0 runs, 0 castings | wrongly 'earlier' 0 | |margin error| median 0.32 p90 1.0 largest over 1.2
+    V>5        hits 0/0, false 0/37, warns 4 %
+    V>10       hits 0/0, false 0/37, warns 0 %
+    S          hits 0/0, false 0/37, warns 0 %
+    S or V>5   hits 0/0, false 0/37, warns 4 %
+    S and V>5  hits 0/0, false 0/37, warns 0 %
+disc, automatic: 124 runs, 124 castings | ties 54 | dangerous 0 runs, 0 castings | wrongly 'earlier' 0 | |margin error| median 0.46 p90 2.1 largest over 1.7
+    V>5        hits 0/0, false 12/70, warns 16 %
+    V>10       hits 0/0, false 3/70, warns 3 %
+    S          hits 0/0, false 0/70, warns 0 %
+    S or V>5   hits 0/0, false 12/70, warns 16 %
+    S and V>5  hits 0/0, false 0/70, warns 0 %
+disc, fitted to both: 124 runs, 124 castings | ties 54 | dangerous 0 runs, 0 castings | wrongly 'earlier' 0 | |margin error| median 0.47 p90 1.5 largest over 1.4
+    V>5        hits 0/0, false 0/70, warns 0 %
+    V>10       hits 0/0, false 0/70, warns 0 %
+    S          hits 0/0, false 0/70, warns 0 %
+    S or V>5   hits 0/0, false 0/70, warns 0 %
+    S and V>5  hits 0/0, false 0/70, warns 0 %
+all, automatic: 204 runs, 204 castings | ties 97 | dangerous 0 runs, 0 castings | wrongly 'earlier' 0 | |margin error| median 0.54 p90 2.3 largest over 2.4
+    V>5        hits 0/0, false 22/107, warns 25 %
+    V>10       hits 0/0, false 7/107, warns 8 %
+    S          hits 0/0, false 0/107, warns 0 %
+    S or V>5   hits 0/0, false 22/107, warns 25 %
+    S and V>5  hits 0/0, false 0/107, warns 0 %
+all, fitted to both: 204 runs, 204 castings | ties 97 | dangerous 0 runs, 0 castings | wrongly 'earlier' 0 | |margin error| median 0.38 p90 1.4 largest over 1.4
+    V>5        hits 0/0, false 0/107, warns 1 %
+    V>10       hits 0/0, false 0/107, warns 0 %
+    S          hits 0/0, false 0/107, warns 0 %
+    S or V>5   hits 0/0, false 0/107, warns 1 %
+    S and V>5  hits 0/0, false 0/107, warns 0 %
+disc, given 2: 248 runs, 124 castings | ties 108 | dangerous 0 runs, 0 castings | wrongly 'earlier' 3 | |margin error| median 1.80 p90 5.8 largest over 5.8
+    V>5        hits 0/0, false 59/140, warns 40 %
+    V>10       hits 0/0, false 47/140, warns 32 %
+    S          hits 0/0, false 140/140, warns 100 %
+    S or V>5   hits 0/0, false 140/140, warns 100 %
+    S and V>5  hits 0/0, false 59/140, warns 40 %
+disc, given 3: 248 runs, 124 castings | ties 108 | dangerous 0 runs, 0 castings | wrongly 'earlier' 0 | |margin error| median 0.95 p90 3.9 largest over 5.3
+    V>5        hits 0/0, false 50/140, warns 33 %
+    V>10       hits 0/0, false 21/140, warns 15 %
+    S          hits 0/0, false 140/140, warns 100 %
+    S or V>5   hits 0/0, false 140/140, warns 100 %
+    S and V>5  hits 0/0, false 50/140, warns 33 %
+disc, given 4: 248 runs, 124 castings | ties 108 | dangerous 0 runs, 0 castings | wrongly 'earlier' 0 | |margin error| median 0.75 p90 2.5 largest over 2.0
+    V>5        hits 0/0, false 37/140, warns 23 %
+    V>10       hits 0/0, false 15/140, warns 7 %
+    S          hits 0/0, false 0/140, warns 0 %
+    S or V>5   hits 0/0, false 37/140, warns 23 %
+    S and V>5  hits 0/0, false 0/140, warns 0 %
+disc, given 5: 248 runs, 124 castings | ties 108 | dangerous 0 runs, 0 castings | wrongly 'earlier' 0 | |margin error| median 0.62 p90 2.5 largest over 1.9
+    V>5        hits 0/0, false 24/140, warns 17 %
+    V>10       hits 0/0, false 6/140, warns 3 %
+    S          hits 0/0, false 0/140, warns 0 %
+    S or V>5   hits 0/0, false 24/140, warns 17 %
+    S and V>5  hits 0/0, false 0/140, warns 0 %
+disc, given 6: 248 runs, 124 castings | ties 108 | dangerous 0 runs, 0 castings | wrongly 'earlier' 0 | |margin error| median 0.49 p90 1.9 largest over 1.8
+    V>5        hits 0/0, false 28/140, warns 18 %
+    V>10       hits 0/0, false 4/140, warns 2 %
+    S          hits 0/0, false 0/140, warns 0 %
+    S or V>5   hits 0/0, false 28/140, warns 18 %
+    S and V>5  hits 0/0, false 0/140, warns 0 %
+disc, given all: 1240 runs, 124 castings | ties 540 | dangerous 0 runs, 0 castings | wrongly 'earlier' 3 | |margin error| median 0.84 p90 3.2 largest over 5.8
+    V>5        hits 0/0, false 198/700, warns 26 %
+    V>10       hits 0/0, false 93/700, warns 12 %
+    S          hits 0/0, false 280/700, warns 40 %
+    S or V>5   hits 0/0, false 369/700, warns 52 %
+    S and V>5  hits 0/0, false 109/700, warns 15 %

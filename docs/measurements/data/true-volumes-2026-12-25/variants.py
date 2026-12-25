@@ -2,8 +2,8 @@
 usage: variants.py PART PARTS   (reads reg_off.jsonl of the study/riser-margin branch)"""
 import sys,json,math,time,os,itertools
 from pathlib import Path
-ROOT=Path("/tmp/claude-0/s/945425030546/scratchpad"); D=ROOT/"margin/docs/measurements/data/riser-margin-2026-12-24"
-sys.path[:0]=[str(ROOT/"wt/margin/tools"),str(D)]
+REPO=Path(__file__).resolve().parents[4]; D=Path(__file__).resolve().parents[1]/"riser-margin-2026-12-24"   # D: folder of the branch study/riser-margin
+sys.path[:0]=[str(REPO/"tools"),str(D)]
 import numpy as np
 import solid_convergence_study as st
 from solid_convergence_study import radial

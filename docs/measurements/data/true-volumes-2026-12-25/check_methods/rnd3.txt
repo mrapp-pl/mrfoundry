@@ -1,0 +1,13 @@
+round 0 R 5.33 ref 490.744 own [491.307, 491.057]
+round 5 R 5.14 ref 363.016 own [363.648, 363.306]
+round 8 R 5.05 ref 582.489 own [583.35]
+round 16 R 4.22 ref 77.261 own [77.838, 77.448]
+round 24 R 5.15 ref 382.934 own [383.062]
+round 32 R 2.13 ref 11.595 own [11.63]
+round ref/own-1: max |.| 0.0074 3s
+round 16 R 4.22 area factor 0.780 own s 77.78 v3 93.89 v3r 81.75 theirs [77.75, 93.87, 81.73] true 77.26
+round 34 R 2.67 area factor 0.763 own s 288.83 v3 301.35 v3r 267.10 theirs [288.51, 301.19, 266.85] true 273.91
+round 0 R 5.33 area factor 0.761 own s 478.06 v3 515.51 v3r 487.66 theirs [477.18, 514.85, 486.86] true 490.74
+3D 4 ref4 1.86/1.82 m -1.95 own f4 1.85/1.82 m -1.95 2s own f8 1.72/1.69 m -1.79 35s own-step v4 3.28/3.22 m -1.86 theirs 3.28/3.22 m -1.85 s 3.18/3.11 m -2.23 theirs 3.18/3.11 m -2.23
+3D 12 ref4 68.93/72.94 m 5.50 own f4 68.82/72.82 m 5.49 13s own f8 68.34/72.06 m 5.16 358s own-step v4 78.81/87.85 m 10.30 theirs 79.02/87.96 m 10.16 s 86.71/94.57 m 8.31 theirs 86.73/94.60 m 8.31
+3D 1 ref4 118.13/113.70 m -3.74 own f4 118.44/113.99 m -3.75 16s own f8 116.55/112.39 m -3.57 227s own-step v4 140.22/135.39 m -3.45 theirs 140.01/135.28 m -3.38 s 146.13/144.38 m -1.20 theirs 146.24/144.49 m -1.20
