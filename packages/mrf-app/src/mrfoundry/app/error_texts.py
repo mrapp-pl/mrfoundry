@@ -25,6 +25,7 @@ from mrfoundry.app.report_export import (
     PdfFontsMissingError,
     ProjectReplacedError,
 )
+from mrfoundry.app.solver_process import JobCrashedError
 from mrfoundry.geometry.model_readers import ModelImportError, UnsupportedFormatError
 from mrfoundry.mesh import CellLimitError, OpenSurfaceError
 from mrfoundry.project import (
@@ -69,6 +70,15 @@ def describe_error(
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
             "ErrorTexts", "Not enough memory. Try a coarser resolution or close other programs."
+        )
+    if isinstance(error, JobCrashedError):
+        # A process that the system ends for lack of memory looks like any other crash, so the
+        # text gives the memory only as a possible cause. It is also the reason in a dialog that
+        # says the analysis itself finished: the process then ended during the save.
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The computation process stopped unexpectedly. A lack of memory is a possible cause. "
+            "If so, a coarser resolution or closing other programs can help.",
         )
     step_text = _describe_step_error(error)
     if step_text is not None:

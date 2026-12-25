@@ -91,6 +91,7 @@ def test_invalid_length_is_explained_in_polish(
         ),
     ],
 )
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_failing_analysis_shows_polish_text_and_logs_the_reason(
     window: "MainWindow",
     qapp: "QApplication",
@@ -101,14 +102,14 @@ def test_failing_analysis_shows_polish_text_and_logs_the_reason(
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
     from mrfoundry.app.analysis_resolution import AnalysisResolution
     from mrfoundry.mesh import CellLimitError
 
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
         raise CellLimitError(_ENGLISH_REASON)
 
-    monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
+    monkeypatch.setattr(child_jobs, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         QMessageBox,
@@ -147,6 +148,7 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         PdfFontsMissingError,
         ProjectReplacedError,
     )
+    from mrfoundry.app.solver_process import JobCrashedError
     from mrfoundry.cad import StepVerificationError
     from mrfoundry.geometry.model_readers import ModelImportError
     from mrfoundry.mesh import CellLimitError, OpenSurfaceError
@@ -163,6 +165,11 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         (
             MemoryError("English detail"),
             "Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.",
+        ),
+        (
+            JobCrashedError("English detail", -9),
+            "Proces obliczeń zakończył się nieoczekiwanie. Możliwą przyczyną jest brak pamięci. "
+            "W takim przypadku może pomóc mniejsza rozdzielczość lub zamknięcie innych programów.",
         ),
         (
             NewerSchemaVersionError("English detail"),
