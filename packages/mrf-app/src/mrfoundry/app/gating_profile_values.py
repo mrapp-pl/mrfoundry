@@ -132,11 +132,17 @@ class LeftOut:
             whole; ``None`` when the query itself is not valid.
         reason: The kind of problem.
         message: What is wrong, in English; the resolver's own text for ``NOT_RESOLVED``.
+        mass_range_kg: For ``MISSING_MASS``, the masses the entry applies to, the upper bound
+            excluded; else ``None``.
+        mass_basis: For ``MISSING_MASS``, the mass that ``mass_range_kg`` refers to; ``None`` when
+            the profile does not state it, and for the other reasons.
     """
 
     entry_id: str | None
     reason: LeftOutReason
     message: str
+    mass_range_kg: MassRange | None = None
+    mass_basis: MassBasis | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -257,7 +263,7 @@ def pour_time_candidates(
     for method in methods:
         if method.method == "chart":
             tables = [table for table in _tables(resolver) if table.id == method.table]
-            left_out.extend(_missing_mass(resolver, query, tables))
+            left_out.extend(_missing_mass(resolver, query, tables, basis=method.mass_basis))
             chart = _chart(resolver, query, method, tables)
             if isinstance(chart, LeftOut):
                 left_out.append(chart)
@@ -428,8 +434,13 @@ def _missing_mass(
     resolver: ProfileResolver,
     query: ProfileQuery,
     entries: Iterable[Parameter | Preset | ProfileTable],
+    *,
+    basis: MassBasis | None = None,
 ) -> tuple[LeftOut, ...]:
-    """The entries that only the missing mass of the query keeps from matching."""
+    """The entries that only the missing mass of the query keeps from matching.
+
+    ``basis`` is the mass of an entry that states none itself: that of the method of a chart.
+    """
     if _MASS_INPUT in query.inputs:
         return ()
     return tuple(
@@ -440,11 +451,17 @@ def _missing_mass(
                 f"{entry.entry_key} applies to a mass range ({entry.applies_to.describe()}), but "
                 f"the query gives no {_MASS_INPUT}"
             ),
+            mass_range_kg=entry.applies_to.mass_range_kg,
+            mass_basis=_stated_basis(entry) or basis,
         )
         for entry in entries
         if entry.applies_to.mass_range_kg is not None
         and _matches_but_for_mass(resolver, query, entry.applies_to)
     )
+
+
+def _stated_basis(entry: Parameter | Preset | ProfileTable) -> MassBasis | None:
+    return entry.checked_mass_basis if isinstance(entry, Parameter) else entry.mass_basis
 
 
 def _matches_but_for_mass(

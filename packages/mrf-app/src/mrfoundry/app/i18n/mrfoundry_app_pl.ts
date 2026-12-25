@@ -1266,6 +1266,10 @@
         <translation>Zapisz dane układu wlewowego</translation>
     </message>
     <message>
+        <source>The reason, in English: {message}</source>
+        <translation>Powód, po angielsku: {message}</translation>
+    </message>
+    <message>
         <source>{name} was not saved.</source>
         <translation>Plik {name} nie został zapisany.</translation>
     </message>
@@ -1286,8 +1290,8 @@
         <translation>Zastąp plik</translation>
     </message>
     <message>
-        <source>{name} cannot be read, so changes by another program or comments in it may be lost: {reason}</source>
-        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone: {reason}</translation>
+        <source>{name} cannot be read, so changes by another program or comments in it may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone. Powód, po angielsku: {reason}</translation>
     </message>
     <message>
         <source>Another program changed {name} after it was loaded or saved here. Saving replaces those changes with the inputs in the panel.</source>
@@ -1328,6 +1332,14 @@
     <message>
         <source>The gating inputs have unsaved changes. Save them?</source>
         <translation>Dane układu wlewowego mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>The gating inputs have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Dane układu wlewowego mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
     </message>
     <message>
         <source>Gating inputs</source>
@@ -3482,6 +3494,46 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie wybrano: {entries}</translation>
     </message>
     <message>
+        <source>{entry}: holds for a casting mass {range}, and the casting mass is not known yet.</source>
+        <translation>{entry}: obowiązuje dla masy odlewu {range}, a masa odlewu nie jest jeszcze znana.</translation>
+    </message>
+    <message>
+        <source>{entry}: holds for a gross poured mass {range}, and the gross poured mass is not known yet.</source>
+        <translation>{entry}: obowiązuje dla masy zalewanej brutto {range}, a masa zalewana brutto nie jest jeszcze znana.</translation>
+    </message>
+    <message>
+        <source>{entry}: holds for a mass {range}. The profile does not say whether this is the casting mass or the gross poured mass, and not both are known yet.</source>
+        <translation>{entry}: obowiązuje dla masy {range}. Profil nie mówi, czy to masa odlewu, czy masa zalewana brutto, a co najmniej jedna z nich nie jest jeszcze znana.</translation>
+    </message>
+    <message>
+        <source>The profile cannot be asked with the present inputs. Technical details, in English: {details}</source>
+        <translation>Z obecnymi danymi nie można szukać wartości w profilu. Szczegóły techniczne, po angielsku: {details}</translation>
+    </message>
+    <message>
+        <source>{entry}: the calculation cannot take it. Technical details, in English: {details}</source>
+        <translation>{entry}: obliczenie nie może tego przyjąć. Szczegóły techniczne, po angielsku: {details}</translation>
+    </message>
+    <message>
+        <source>{entry}: the profile does not give it in a way that can be used here. Technical details, in English: {details}</source>
+        <translation>{entry}: profil nie podaje tego w sposób, który można tu wykorzystać. Szczegóły techniczne, po angielsku: {details}</translation>
+    </message>
+    <message>
+        <source>of {min} kg or more</source>
+        <translation>od {min} kg wzwyż</translation>
+    </message>
+    <message>
+        <source>from {min} kg to less than {max} kg</source>
+        <translation>od {min} kg do mniej niż {max} kg</translation>
+    </message>
+    <message>
+        <source>The casting mass needs a casting model with a reliable volume and the density of the solid metal.</source>
+        <translation>Do masy odlewu potrzebne są model odlewu z wiarygodną objętością i gęstość metalu w stanie stałym.</translation>
+    </message>
+    <message>
+        <source>The gross poured mass needs the casting mass, the mass of the gating system and the volume of every riser.</source>
+        <translation>Do masy zalewanej brutto potrzebne są masa odlewu, masa układu wlewowego i objętość każdego nadlewu.</translation>
+    </message>
+    <message>
         <source>high</source>
         <translation>wysoka</translation>
     </message>
@@ -3572,8 +3624,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Profil odlewni: {name} (r{revision})</translation>
     </message>
     <message>
-        <source>It offers no value: {problem}</source>
-        <translation>Nie proponuje żadnej wartości: {problem}</translation>
+        <source>It offers no value, because it cannot be asked with the alloy of the project and the present inputs. Technical details, in English: {details}</source>
+        <translation>Nie proponuje żadnej wartości, bo nie można w nim szukać dla stopu z projektu i obecnych danych. Szczegóły techniczne, po angielsku: {details}</translation>
     </message>
     <message>
         <source>Its values are offered below, above the fields, for the inputs known so far. Nothing is filled in until you press the button.</source>
