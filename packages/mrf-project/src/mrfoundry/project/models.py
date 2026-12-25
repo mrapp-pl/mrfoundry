@@ -435,6 +435,20 @@ class AnalysisWarning(_FiniteFrozenModel):
         return self
 
 
+def _is_older_version(version: str, current_version: str) -> bool:
+    """Whether a stored method version is older than ``current_version``.
+
+    Versions are whole numbers written as text (``"1"``, ``"2"``). A version that is not a
+    whole number cannot be compared and is never reported as older.
+    """
+    if not (version.isascii() and version.isdigit()):
+        return False
+    try:
+        return int(version) < int(current_version)
+    except ValueError:  # more digits than Python converts
+        return False
+
+
 class ModulusRecord(_FiniteFrozenModel):
     """Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).
 
@@ -473,13 +487,9 @@ class ModulusRecord(_FiniteFrozenModel):
     def is_older_than(self, current_version: str) -> bool:
         """Whether the record was computed with an older method version than ``current_version``.
 
-        Versions are whole numbers written as text (``"1"``, ``"2"``). A version that is not a
-        whole number cannot be compared and is never reported as older.
+        See :func:`_is_older_version`.
         """
-        try:
-            return int(self.version) < int(current_version)
-        except ValueError:
-            return False
+        return _is_older_version(self.version, current_version)
 
 
 class AnalysisRecord(_FiniteFrozenModel):
@@ -548,6 +558,13 @@ class AnalysisRecord(_FiniteFrozenModel):
     @classmethod
     def _results_under_results_dir(cls, value: str | None) -> str | None:
         return None if value is None else _file_under(value, RESULTS_DIR, "results file")
+
+    def is_older_than(self, current_version: str) -> bool:
+        """Whether the analysis ran with an older version than ``current_version``.
+
+        See :func:`_is_older_version`.
+        """
+        return _is_older_version(self.version, current_version)
 
 
 class Project(_FiniteFrozenModel):

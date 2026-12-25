@@ -436,7 +436,8 @@ def write_step(
         NotADirectoryError: the parent of ``path`` exists but is not a directory, or
             ``path`` is a symbolic link whose target's parent is not a directory (the error
             names ``path``). Nothing is written.
-        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``), the status of the
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``) or a device, a named
+            pipe or a socket, which is never replaced (``errno.EINVAL``), the status of the
             file to replace cannot be read, or the temporary file cannot be created, written,
             given the mode of the replaced file, synced or moved into place (for example no
             permission or a full disk). The class and ``errno`` are those of the operating
@@ -625,6 +626,12 @@ def _mass_properties(
     """Center of mass, inertia matrix (row-major) and bounding-box diagonal.
 
     The first two are those of the volume of ``shape``, or of its faces with ``of_surface``.
+
+    Use them only to compare a shape with its copy: they come from OCCT's fixed Gauss rule,
+    which is inexact for free-form faces (see :func:`mrfoundry.cad.solids.volume_m3`). The
+    error is nearly the same on both sides: for 30 bodies written to STEP and read back, 29 of
+    them NURBS, both stayed within the tolerances of :func:`verify_step_file` (#2658). The
+    adaptive rule took about 10 times as long for them.
     """
     properties = GProp_GProps()
     if of_surface:

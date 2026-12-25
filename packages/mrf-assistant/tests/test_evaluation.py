@@ -438,7 +438,7 @@ def test_only_what_a_person_has_to_read_is_written_once(contexts: Contexts) -> N
     (entry,) = load_judgments(text)
     assert entry.verdict == "open"
     assert entry.answer == evaluation.runs[1].answer
-    assert "# Call: gating_calculation {}" in text
+    assert "# Call: casting_mass {}" in text
     assert f"# Reference answer: {right}" in text
     assert dump_judgments(only, evaluation, [entry]) == ""
     assert load_judgments("") == ()

@@ -130,7 +130,7 @@ def test_a_given_distance_field_is_not_checked() -> None:
     grid = _block(1e-23)
     with pytest.raises(ValueError, match="smallest squared spacing"):
         check_edt_float32_range(grid)
-    field = _distance_field(_block(1e-3)) * 1e-20
+    field = _distance_field(_block(1e-3)).astype(np.float64) * 1e-20
     estimate = estimate_thinnest_wall(grid, distance_m=field)
     assert estimate is not None
     assert estimate.max_distance_m == float(field.max())
