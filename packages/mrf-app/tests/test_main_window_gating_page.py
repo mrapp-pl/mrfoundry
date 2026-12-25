@@ -7,6 +7,7 @@ keys that name no real source.
 import dataclasses
 import errno
 import hashlib
+import re
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -16,6 +17,7 @@ from typing import Any
 
 import pytest
 import trimesh
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
@@ -23,6 +25,7 @@ from mrfoundry.app import cli, main_window_gating
 from mrfoundry.app.gating_input_file import GatingInputFile, write_gating_input_file
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
+from mrfoundry.cad import write_step
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
 from mrfoundry.project import load_project, save_project
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, build_versions
@@ -69,6 +72,20 @@ _FROM_PANEL = "<td>the panel Gating inputs</td>"
 _PLANE = "<td>the parting plane of the project (the "
 _PLANE_FROM_FILE = _PLANE + "input file gives no gate_level_m)</td>"
 _PLANE_FROM_PANEL = _PLANE + "field in the panel Gating inputs is empty)</td>"
+
+
+def _step_box_without_unit(path: Path, size_m: tuple[float, float, float]) -> Path:
+    """Write a box with one corner at the origin; its numbers are the size in millimeters."""
+    write_step(BRepPrimAPI_MakeBox(*size_m).Shape(), path)
+    text, count = re.subn(
+        r"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT\(\(#\d+\)\)\s*"
+        r"GLOBAL_UNIT_ASSIGNED_CONTEXT\s*\(\(#\d+,#\d+,#\d+\)\)",
+        "",
+        path.read_text(encoding="latin-1"),
+    )
+    assert count == 1
+    path.write_text(text, encoding="latin-1", newline="")
+    return path
 
 
 class _Session:
@@ -276,6 +293,31 @@ def test_the_page_says_that_the_import_assumed_the_length_unit(session: _Session
     assert session.window.export_gating_page(output)
     page = output.read_text("utf-8")
     assert page.count("<th>Input length unit</th><td>mm, assumed (scale to meters ") == 1
+    expected = session.cli_page().read_text("utf-8")
+    assert page == expected.replace(_FROM_FILE, _FROM_PANEL)
+
+
+@pytest.mark.parametrize("open_again", [False, True])
+def test_the_page_says_that_millimeters_were_assumed_for_a_step_file_without_a_unit(
+    session: _Session, open_again: bool
+) -> None:
+    """Issue #2772: also after the project is opened again, which reads the model again."""
+    model = _step_box_without_unit(session.folder / "box.step", (0.2, 0.1, 0.1))
+    assert session.window.create_project(model, None, session.project)
+    session.finish_job()
+    assert session.window.set_mold_top("+z")
+    session.save_project()
+    if open_again:
+        assert session.window.open_project(session.project)
+        session.finish_job()
+    session.load()
+    session.calculate()
+    output = session.folder / "window.html"
+    assert session.window.export_gating_page(output)
+    page = output.read_text("utf-8")
+    assert page.count("<th>Input length unit</th><td>mm, assumed (scale to meters ") == 1
+    assert page.count("box.step declares no length unit; millimeters were assumed") == 1
+    assert "the requested unit" not in page
     expected = session.cli_page().read_text("utf-8")
     assert page == expected.replace(_FROM_FILE, _FROM_PANEL)
 
