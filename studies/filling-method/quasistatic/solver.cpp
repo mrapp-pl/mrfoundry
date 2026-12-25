@@ -64,7 +64,8 @@ struct Node {
     bool sink = false;  // the sink itself
     bool closed = false;
     std::vector<int> children;
-    std::vector<std::vector<int>> rims;  // cells, one of each child that a rim cell joins
+    // Cells of the level `low` that touch a child: where metal leaves or enters it.
+    std::vector<std::pair<int, int>> contacts;  // child, cell
     std::vector<Event> events;
     // filling, volumes in units of cells * PER_CELL
     double capacity = INF, volume = 0.0, level = 0.0;
@@ -77,134 +78,130 @@ struct Node {
 struct Pools {
     Grid grid;
     std::vector<Level> key;    // level at which a cell starts to fill
-    std::vector<int> rank;     // position in the order of filling, -1: not reachable
-    std::vector<int> node_of;  // node in which the cell started
+    std::vector<int> node_of;  // node in which the cell started, -1: not reachable
+    std::vector<int> seen;     // number of the last search that came to the cell
     std::vector<Node> nodes;
     double entered = 0.0, left = 0.0, blocked = 0.0;
     int64_t events_done = 0;
+
+    using Shares = std::vector<std::pair<int, double>>;  // leaf, share
+    int search = 0;
+    int version = 1;  // grows when a pool gets full: older ways of a spill are void
+    std::map<int, std::pair<int, Shares>> spills;
+    std::vector<int> last_cells;
+    std::vector<double> last_shares;
+    Shares last_leaves;
 
     explicit Pools(const Grid& g) : grid(g) {}
 
     void build(const uint8_t* type, const Level* keys, const double* distance) {
         key.assign(keys, keys + grid.cells);
-        rank.assign(grid.cells, -1);
         node_of.assign(grid.cells, -1);
+        seen.assign(grid.cells, 0);
         std::vector<int> order;
         for (int c = 0; c < grid.cells; ++c)
             if ((type[c] == OPEN || type[c] == OUTFLOW) && std::isfinite(distance[c]))
                 order.push_back(c);
-        std::sort(order.begin(), order.end(), [&](int a, int b) {
-            if (key[a] != key[b]) return key[a] < key[b];
-            if (distance[a] != distance[b]) return distance[a] < distance[b];
-            return a < b;
-        });
-        for (size_t i = 0; i < order.size(); ++i) rank[order[i]] = static_cast<int>(i);
-
+        std::sort(order.begin(), order.end(),
+                  [&](int a, int b) { return key[a] != key[b] ? key[a] < key[b] : a < b; });
         std::vector<int> up(grid.cells), top(grid.cells, -1);  // union-find; node of a root
+        std::vector<int> size(grid.cells, 1);
         for (int c = 0; c < grid.cells; ++c) up[c] = c;
         auto find = [&](int c) {
             while (up[c] != c) c = up[c] = up[up[c]];
             return c;
         };
-        std::vector<int> size(grid.cells, 1);
+        auto join = [&](int a, int b) {
+            a = find(a);
+            b = find(b);
+            if (a == b) return;
+            if (size[a] > size[b]) std::swap(a, b);
+            up[a] = b;
+            size[b] += size[a];
+        };
+        struct Touch {
+            int root, child, cell;
+            auto operator<=>(const Touch&) const = default;
+        };
+        std::vector<Touch> touch;
         size_t full_next = 0;
-        for (size_t i = 0; i <= order.size(); ++i) {
-            // Cells that become full at or below this level come first.
-            while (full_next < order.size() &&
-                   (i == order.size() || key[order[full_next]] + PER_CELL <= key[order[i]])) {
-                const int c = order[full_next++];
+        // All cells of one level at once, so that no cell number decides anything.
+        for (size_t begin = 0, end = 0; begin <= order.size(); begin = end) {
+            const bool last = begin == order.size();
+            const Level level = last ? std::numeric_limits<Level>::max() : key[order[begin]];
+            for (; full_next < begin && key[order[full_next]] + PER_CELL <= level; ++full_next) {
+                const int c = order[full_next];
                 if (type[c] != OPEN) continue;
                 Node& node = nodes[top[find(c)]];
                 if (!node.dead) node.events.push_back({key[c] + PER_CELL, -1});
             }
-            if (i == order.size()) break;
-            const int c = order[i];
-            const Level level = key[c];
-            std::vector<int> roots, touch;
-            for (int axis = 0; axis < 3; ++axis)
-                for (int side = 0; side < 2; ++side) {
-                    const int b = grid.next(c, axis, side);
-                    if (b < 0 || rank[b] < 0 || rank[b] >= static_cast<int>(i)) continue;
-                    const int r = find(b);
-                    if (std::find(roots.begin(), roots.end(), r) != roots.end()) continue;
-                    roots.push_back(r);
-                    touch.push_back(b);
+            if (last) break;
+            while (end < order.size() && (end < begin || key[order[end]] == level)) ++end;
+            touch.clear();
+            for (size_t i = begin; i < end; ++i) {
+                const int c = order[i];
+                if (type[c] == OUTFLOW) {
+                    node_of[c] = add_node(level);
+                    nodes[node_of[c]].dead = nodes[node_of[c]].sink = true;
+                    touch.push_back({0, node_of[c], c});
                 }
-            int at;
-            if (type[c] == OUTFLOW) {
-                at = add_node(level);
-                nodes[at].dead = nodes[at].sink = true;
-                node_of[c] = at;
-                if (!roots.empty()) {
-                    top[c] = at;
-                    roots.push_back(c);
-                    touch.push_back(c);
-                    at = merge(roots, touch, top, level);
+                for (const int b : around(c))
+                    if (b >= 0 && node_of[b] >= 0 && key[b] < level)
+                        touch.push_back({0, top[find(b)], c});
+            }
+            for (size_t i = begin; i < end; ++i)
+                for (const int b : around(order[i]))
+                    if (b >= 0 && (node_of[b] >= 0 || (reached(b, type, distance) && key[b] == level)))
+                        join(order[i], b);
+            for (Touch& t : touch) t.root = find(t.cell);
+            std::sort(touch.begin(), touch.end());
+            touch.erase(std::unique(touch.begin(), touch.end()), touch.end());
+            for (size_t i = begin; i < end; ++i) top[find(order[i])] = -1;
+            for (size_t i = 0, j = 0; i < touch.size(); i = j) {
+                const int root = touch[i].root;
+                bool several = false;
+                for (j = i; j < touch.size() && touch[j].root == root; ++j)
+                    several |= touch[j].child != touch[i].child;
+                top[root] = several ? add_node(level) : touch[i].child;
+                if (!several) continue;
+                Node& node = nodes[top[root]];
+                for (size_t k = i; k < j; ++k) {
+                    node.contacts.emplace_back(touch[k].child, touch[k].cell);
+                    if (k > i && touch[k].child == touch[k - 1].child) continue;
+                    Node& child = nodes[touch[k].child];
+                    node.children.push_back(touch[k].child);
+                    node.dead |= child.dead;
+                    child.parent = top[root];
+                    child.high = level;
+                    child.closed = true;
                 }
-            } else {
-                if (roots.empty())
-                    at = add_node(level);
-                else if (roots.size() == 1)
-                    at = top[roots[0]];
-                else
-                    at = merge(roots, touch, top, level);
-                node_of[c] = at;
-                if (!nodes[at].dead) nodes[at].events.push_back({level, +1});
             }
-            int root = c;
-            for (int r : roots) {
-                if (r == root) continue;
-                if (size[r] > size[root]) std::swap(r, root);
-                up[r] = root;
-                size[root] += size[r];
+            for (size_t i = begin; i < end; ++i) {
+                const int c = order[i], root = find(c);
+                if (top[root] < 0) top[root] = add_node(level);
+                if (type[c] == OUTFLOW) continue;
+                node_of[c] = top[root];
+                if (!nodes[top[root]].dead) nodes[top[root]].events.push_back({level, +1});
             }
-            top[root] = at;
         }
         for (Node& node : nodes) prepare(node);
+    }
+
+    static bool reached(int c, const uint8_t* type, const double* distance) {
+        return (type[c] == OPEN || type[c] == OUTFLOW) && std::isfinite(distance[c]);
+    }
+
+    std::array<int, 6> around(int c) const {
+        std::array<int, 6> cells{};
+        for (int axis = 0; axis < 3; ++axis)
+            for (int side = 0; side < 2; ++side) cells[2 * axis + side] = grid.next(c, axis, side);
+        return cells;
     }
 
     int add_node(Level level) {
         nodes.emplace_back();
         nodes.back().low = level;
         return static_cast<int>(nodes.size()) - 1;
-    }
-
-    int merge(const std::vector<int>& roots, const std::vector<int>& touch,
-              const std::vector<int>& top, Level level) {
-        const int id = add_node(level);
-        for (int r : roots) {
-            const int child = top[r];
-            Node& old = nodes[child];
-            nodes[id].dead |= old.dead;
-            old.high = level;
-            old.closed = true;
-            if (old.low == level && !old.children.empty()) {
-                // Several rims at one level: one node, so that the flow can split.
-                for (int g : old.children) {
-                    nodes[g].parent = id;
-                    nodes[id].children.push_back(g);
-                }
-                for (auto& rim : old.rims) nodes[id].rims.push_back(std::move(rim));
-                for (const Event& e : old.events) nodes[id].events.push_back(e);
-                old.children.clear();
-                old.rims.clear();
-                old.events.clear();
-                absorbed.resize(nodes.size(), -1);
-                absorbed[child] = id;
-            } else {
-                old.parent = id;
-                nodes[id].children.push_back(child);
-            }
-        }
-        nodes[id].rims.push_back(touch);
-        return id;
-    }
-    std::vector<int> absorbed;  // node into which a node was taken up
-
-    int resolve_node(int c) {
-        int at = node_of[c];
-        while (at < static_cast<int>(absorbed.size()) && absorbed[at] >= 0) at = absorbed[at];
-        return at;
     }
 
     void prepare(Node& node) {
@@ -263,18 +260,63 @@ struct Pools {
         }
     }
 
-    int leaf(int c) {
-        for (;;) {
-            if (nodes[node_of[c]].sink) return node_of[c];
-            int best = c;
-            for (int axis = 0; axis < 3; ++axis)
-                for (int side = 0; side < 2; ++side) {
-                    const int b = grid.next(c, axis, side);
-                    if (b >= 0 && rank[b] >= 0 && rank[b] < rank[best]) best = b;
-                }
-            if (best == c) return resolve_node(c);
-            c = best;
+    // Neighbors into which metal runs down from c: those with the lowest key under that of c.
+    int below(int c, std::array<int, 6>& found) const {
+        int count = 0;
+        for (const int b : around(c)) {
+            if (b < 0 || node_of[b] < 0 || key[b] >= key[c]) continue;
+            if (count > 0 && key[b] > key[found[0]]) continue;
+            if (count > 0 && key[b] < key[found[0]]) count = 0;
+            found[count++] = b;
         }
+        return count;
+    }
+
+    // Leaves that metal reaches which lands on cells with given shares. A shelf (joined cells of
+    // one level with no way down) gives its metal over its edge, in equal parts per face.
+    Shares leaves(const std::vector<std::pair<int, double>>& start) {
+        std::map<std::pair<Level, int>, double, std::greater<>> falling;
+        std::map<int, double> result;
+        for (const auto& [c, share] : start) falling[{key[c], c}] += share;
+        ++search;
+        std::array<int, 6> down{};
+        std::vector<int> shelf, edge;
+        while (!falling.empty()) {
+            const int c = falling.begin()->first.second;
+            const double share = falling.begin()->second;
+            falling.erase(falling.begin());
+            if (nodes[node_of[c]].sink) {
+                result[node_of[c]] += share;
+                continue;
+            }
+            if (const int count = below(c, down); count > 0) {
+                for (int i = 0; i < count; ++i) falling[{key[down[i]], down[i]}] += share / count;
+                continue;
+            }
+            shelf.assign(1, c);
+            edge.clear();
+            seen[c] = search;
+            double sum = share;
+            for (size_t i = 0; i < shelf.size(); ++i)
+                for (const int b : around(shelf[i])) {
+                    if (b < 0 || node_of[b] < 0 || key[b] != key[c] || seen[b] == search) continue;
+                    std::array<int, 6> other{};
+                    if (nodes[node_of[b]].sink || below(b, other) > 0) {
+                        edge.push_back(b);
+                        continue;
+                    }
+                    seen[b] = search;
+                    shelf.push_back(b);
+                    if (const auto at = falling.find({key[b], b}); at != falling.end()) {
+                        sum += at->second;
+                        falling.erase(at);
+                    }
+                }
+            if (edge.empty()) result[node_of[c]] += sum;
+            for (const int b : edge)
+                falling[{key[b], b}] += sum / static_cast<double>(edge.size());
+        }
+        return {result.begin(), result.end()};
     }
 
     // Where a stream that arrives in `at` ends up now: pools with their shares.
@@ -303,6 +345,7 @@ struct Pools {
             if (!p.started) {
                 start(p);
                 p.full = p.capacity <= p.volume;
+                ++version;
             }
             at = parent;
         }
@@ -310,59 +353,90 @@ struct Pools {
 
     void spill(int at, int parent, double share, std::map<int, double>& pools, double& out,
                double& stuck) {
+        auto& [made, ways] = spills[at];
+        if (made != version) {
+            ways = leaves(over_the_rim(at, parent));
+            made = version;
+        }
+        const Shares now = ways;  // the table can change below
+        if (now.empty()) stuck += share;
+        for (const auto& [leaf, part] : now) route(leaf, share * part, pools, out, stuck);
+    }
+
+    // Cells behind the rim of a full pool, with the share of the overflow that goes there. Metal
+    // spreads over the level of the rim, over walls and over full neighbors, up to the first
+    // cells that stand over a pool that is not full; every face on the way there counts the same.
+    std::vector<std::pair<int, double>> over_the_rim(int at, int parent) {
         const Node& p = nodes[parent];
-        auto child_of = [&](int c) {
-            int a = resolve_node(c);
-            while (a != parent && nodes[a].parent != parent) a = nodes[a].parent;
-            return a == parent ? -1 : a;  // -1: another cell of the same rim
-        };
-        std::vector<int> wet{at}, target;
-        for (bool grew = true; grew;) {
-            grew = false;
-            target.clear();
-            for (const auto& rim : p.rims) {
-                bool near = false;
-                for (int c : rim) {
-                    const int child = child_of(c);
-                    near |= child < 0 || std::find(wet.begin(), wet.end(), child) != wet.end();
-                }
-                if (!near) continue;
-                for (int c : rim) {
-                    const int child = child_of(c);
-                    if (child < 0 || std::find(wet.begin(), wet.end(), child) != wet.end())
-                        continue;
-                    if (nodes[child].full) {
-                        wet.push_back(child);
-                        grew = true;
-                    } else {
-                        target.push_back(c);
-                    }
-                }
+        auto ready = [&](int child) { return nodes[child].full && !nodes[child].dead; };
+        std::map<int, std::vector<int>> open_below;  // cell of the rim: children not full
+        std::map<int, std::vector<int>> full_below, cells_of;
+        for (const auto& [child, cell] : p.contacts) {
+            (ready(child) ? full_below : open_below)[cell].push_back(child);
+            if (ready(child)) cells_of[child].push_back(cell);
+        }
+        std::vector<int> way, target;
+        ++search;
+        auto enter = [&](int cell) {
+            if (open_below.count(cell)) {
+                target.push_back(cell);
+            } else if (seen[cell] != search) {
+                seen[cell] = search;
+                way.push_back(cell);
             }
-            // The first rims that lead on take everything; full neighbors only pass it on.
-            if (!target.empty()) break;
+        };
+        std::vector<int> wet{at};
+        size_t next_wet = 0;
+        for (size_t i = 0; next_wet < wet.size() || i < way.size();) {
+            if (next_wet < wet.size()) {
+                for (const int cell : cells_of[wet[next_wet]]) enter(cell);
+                ++next_wet;
+                continue;
+            }
+            const int c = way[i++];
+            if (const auto found = full_below.find(c); found != full_below.end())
+                for (const int child : found->second)
+                    if (std::find(wet.begin(), wet.end(), child) == wet.end()) wet.push_back(child);
+            for (const int b : around(c))
+                if (b >= 0 && node_of[b] >= 0 && key[b] == p.low) enter(b);
         }
-        if (target.empty()) {
-            stuck += share;
-            return;
+        std::vector<std::pair<int, double>> result;
+        for (const int cell : target) {
+            const double part = 1.0 / static_cast<double>(target.size());
+            if (nodes[node_of[cell]].sink) {
+                result.emplace_back(cell, part);
+                continue;
+            }
+            // Down into the pool that is not full, not back into a full one.
+            std::vector<int> down;
+            for (const int b : around(cell)) {
+                if (b < 0 || node_of[b] < 0 || key[b] >= key[cell]) continue;
+                int child = node_of[b];
+                while (nodes[child].parent != parent) child = nodes[child].parent;
+                if (!ready(child)) down.push_back(b);
+            }
+            for (const int b : down) result.emplace_back(b, part / static_cast<double>(down.size()));
         }
-        for (int c : target)
-            route(leaf(c), share / static_cast<double>(target.size()), pools, out, stuck);
+        return result;
     }
 
     void add(int count, const int* cells, const double* shares, double volume) {
-        std::map<int, double> sources;
-        double total = 0.0;
-        for (int i = 0; i < count; ++i) {
-            sources[leaf(cells[i])] += shares[i];
-            total += shares[i];
+        if (!std::equal(cells, cells + count, last_cells.begin(), last_cells.end()) ||
+            !std::equal(shares, shares + count, last_shares.begin(), last_shares.end())) {
+            last_cells.assign(cells, cells + count);
+            last_shares.assign(shares, shares + count);
+            double total = 0.0;
+            for (int i = 0; i < count; ++i) total += shares[i];
+            std::vector<std::pair<int, double>> start;
+            for (int i = 0; i < count; ++i) start.emplace_back(cells[i], shares[i] / total);
+            last_leaves = leaves(start);
         }
         double rest = volume;
         while (rest > 0.0) {
             ++events_done;
             std::map<int, double> pools;
             double out = 0.0, stuck = 0.0;
-            for (const auto& [at, share] : sources) route(at, share / total, pools, out, stuck);
+            for (const auto& [at, share] : last_leaves) route(at, share, pools, out, stuck);
             double amount = rest;
             for (const auto& [at, share] : pools)
                 amount = std::min(amount, (nodes[at].capacity - nodes[at].volume) / share);
@@ -370,7 +444,10 @@ struct Pools {
             for (const auto& [at, share] : pools) {
                 Node& node = nodes[at];
                 pour(node, amount * share);
-                if (node.capacity - node.volume <= 1e-13 * node.capacity) node.full = true;
+                if (node.capacity - node.volume <= 1e-13 * node.capacity) {
+                    node.full = true;
+                    ++version;
+                }
             }
             entered += amount * (1.0 - stuck);
             left += amount * out;
@@ -393,14 +470,14 @@ struct Pools {
             out[c] = 0.0;
             level_out[c] = -INF;
             if (node_of[c] < 0) continue;
-            const double at = level[resolve_node(c)];
+            const double at = level[node_of[c]];
             level_out[c] = at / PER_CELL;
             out[c] = std::clamp((at - static_cast<double>(key[c])) / PER_CELL, 0.0, 1.0);
         }
     }
 
     double level_at(int c) {
-        int at = resolve_node(c);
+        int at = node_of[c];
         if (nodes[at].dead) return -INF;
         while (nodes[at].parent >= 0 && !nodes[nodes[at].parent].dead &&
                nodes[nodes[at].parent].started)
@@ -412,7 +489,8 @@ struct Pools {
         int64_t sum = static_cast<int64_t>(grid.cells) * (sizeof(Level) + 2 * sizeof(int));
         for (const Node& node : nodes)
             sum += sizeof(Node) + node.events.capacity() * sizeof(Event) +
-                   node.children.capacity() * sizeof(int);
+                   node.children.capacity() * sizeof(int) +
+                   node.contacts.capacity() * sizeof(std::pair<int, int>);
         return sum;
     }
 };

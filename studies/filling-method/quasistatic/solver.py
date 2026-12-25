@@ -48,8 +48,10 @@ FLOW_TOLERANCE = 1e-6
 """Largest error of the balance of a cell, as a share of the whole flow, in the flow field."""
 LARGEST_OVERFILL = 1e-3
 """From this excess of the liquid fraction on, ``potential`` warns."""
-SUBSTEPS = 2000
-"""Least number of steps over a run when the flow depends on the level."""
+STEP_SHARE = 1.0 / 2000
+"""Largest volume per step, as a share of the cavity, when the flow depends on the level."""
+LEAST_REFUSED = 1e-9
+"""Refused metal over the cavity from which on ``pools`` and ``combined`` warn."""
 
 
 def make_solver(case: Case, model: str = "combined", **options: Any) -> Any:
@@ -169,14 +171,20 @@ class PoolSolver(_Common):
         front_head: float = 1.0,
         loss_heads: float = 0.0,
         flow: str = "least_loss",
+        gate_loss_heads: float | None = None,
+        junction_loss_heads: float | None = None,
+        runner_loss_heads: float = 0.0,
         threads: int = 1,
     ) -> None:
         super().__init__(case, threads)
         case = self.case
         self.front_head, self.flow = front_head, flow
         self.speed_share = float((1.0 + loss_heads) ** -0.5)
-        if flow not in ("least_loss", "path"):
+        if flow not in ("least_loss", "path", "energy"):
             raise ValueError(f"unknown flow {flow!r}")
+        if flow == "energy" and (gate_loss_heads is None or junction_loss_heads is None):
+            # TODO(source): neither K nor K_f has one, so there is no default.
+            raise ValueError("flow='energy' needs gate_loss_heads and junction_loss_heads")
         g = np.array(case.gravity_m_per_s2)
         self.axis = int(np.argmax(np.abs(g)))
         if self.g_m_per_s2 and np.abs(g).max() < self.g_m_per_s2 * (1 - 1e-9):
@@ -192,6 +200,10 @@ class PoolSolver(_Common):
             self.layer = np.zeros(case.shape)
         self.liquid = np.where(case.open, case.fill0, 0.0)
         self._entered = self._left = 0.0  # m3
+        self._sources: tuple[Any, Any, Any] = (None, None, None)
+        self.refused_m3 = 0.0
+        """Metal that should have come in but found no room."""
+        self._warned = False
         self._handle: Any = None
         self._tank: _Tank | None = None
         self.head = self.gate_area_m2 = self.exit_layer = 0.0
@@ -208,6 +220,9 @@ class PoolSolver(_Common):
         if self.liquid.any():
             self._settle(start=True)
         self._velocity = np.zeros((*case.shape, 3))
+        if flow == "energy":
+            self._loss_heads = (gate_loss_heads, junction_loss_heads, runner_loss_heads)
+            self._network = _Network.find(case, self.source, self.distance)
         solid = np.isin(case.cell_type, (CellType.WALL, CellType.SLIP))
         self._half = np.full(case.shape, case.dx_m)
         if solid.any():
@@ -220,22 +235,34 @@ class PoolSolver(_Common):
 
     def _measure_distance(self) -> None:
         case = self.case
-        start = self.source if self.source.any() else self.liquid > 0.0
-        self.distance = np.where(start & case.open, 0.5 * case.dx_m, np.inf)
+        self.distance = np.full(case.shape, np.inf)
+        self.fed = np.zeros(case.shape, bool)  # cells that the first source reaches
         reach = np.where(case.open, 1, np.where(self.sink, 2, 0)).astype(np.uint8)
-        order = np.empty(reach.size, np.int32)
-        count = LIB.eikonal(
-            _ptr(self.shape_c), _ptr(self.wrap_c), _ptr(reach), ctypes.c_double(case.dx_m),
-            _ptr(self.distance), _ptr(order),
-        )  # fmt: skip
-        order = order[:count]
+        orders = [np.empty(0, np.int32)]
+        # First from the inlet, then from metal that stands where the inlet does not reach.
+        for start in (self.source, self.liquid > 0.0):
+            start = start & case.open & ~np.isfinite(self.distance)
+            if not start.any():
+                continue
+            distance = np.where(start, 0.5 * case.dx_m, np.inf)
+            order = np.empty(reach.size, np.int32)
+            count = LIB.eikonal(
+                _ptr(self.shape_c), _ptr(self.wrap_c), _ptr(reach), ctypes.c_double(case.dx_m),
+                _ptr(distance), _ptr(order),
+            )  # fmt: skip
+            new = np.isfinite(distance) & ~np.isfinite(self.distance)
+            self.distance[new] = distance[new]
+            orders.append(order[:count][new.ravel()[order[:count]]])
+            if len(orders) == 2:
+                self.fed = new & case.open
+        order = np.concatenate(orders)
         # Sinks last and far away: no path leads through them.
         is_sink = self.sink.ravel()[order]
         self.order = np.concatenate([order[~is_sink], order[is_sink]])
         self.path = np.where(self.sink & np.isfinite(self.distance), 1e9, self.distance)
 
     def _bins(self) -> tuple[Any, Any, int]:
-        known = self.case.open & np.isfinite(self.distance)
+        known = self.fed
         index = np.floor(self.distance[known] / self.case.dx_m).astype(int)
         return known, index, int(index.max()) + 1 if index.size else 1
 
@@ -313,14 +340,24 @@ class PoolSolver(_Common):
 
     def _pour(self, shares: Floats, volume_m3: float) -> tuple[float, float]:
         """Add metal at cells; returns what entered and what left."""
-        cells = np.flatnonzero(shares).astype(np.int32)
-        weights = shares.ravel()[cells].astype(float)
+        if shares is not self._sources[0]:
+            cells = np.flatnonzero(shares).astype(np.int32)
+            self._sources = shares, cells, shares.ravel()[cells].astype(float)
+        _, cells, weights = self._sources
         unit, before = self.case.dx_m**3, self._totals.copy()
         LIB.pools_add(
             self._handle, len(cells), _ptr(cells), _ptr(weights),
             ctypes.c_double(volume_m3 / unit), _ptr(self._totals),
         )  # fmt: skip
         change = (self._totals - before) * unit
+        self.refused_m3 += float(change[2])
+        if not self._warned and self.refused_m3 > LEAST_REFUSED * self.case.cavity_volume_m3:
+            self._warned = True
+            warnings.warn(
+                f"{self.case.name}: metal is refused after {self.time_s:.4g} s: "
+                "every place it can reach is full; the volume balance does not show it",
+                stacklevel=4,
+            )
         return float(change[0]), float(change[1])
 
     def _read(self) -> None:
@@ -333,6 +370,8 @@ class PoolSolver(_Common):
         if start and self.sink.any():
             self._tank = _Tank.find(self)
             if self._tank is not None:
+                if self.source.any():
+                    raise ValueError("a drain under metal together with an inlet is not modeled")
                 self.liquid, self.level = self._tank.fill(), self._tank.levels()
                 return
         volume = float(self.liquid.sum()) * self.case.dx_m**3
@@ -346,7 +385,8 @@ class PoolSolver(_Common):
             self.liquid, self.level = self._tank.fill(), self._tank.levels()
             self.steps += 1
         elif self.pressure_fed.any():
-            count = max(1, int(np.ceil((time_s - begin) / case.end_time_s * SUBSTEPS - 1e-6)))
+            most = self._energy_flow(-np.inf) * (time_s - begin)
+            count = max(1, int(np.ceil(most / (STEP_SHARE * case.cavity_volume_m3) - 1e-6)))
             for _ in range(count):
                 level = LIB.pools_level(self._handle, self.exit_cell)
                 level -= self.tilt.flat[self.exit_cell]
@@ -393,12 +433,17 @@ class PoolSolver(_Common):
         )  # fmt: skip
         rate = (self._entered - entered) / dt
         inlet = self.shares * (rate / max(self.shares.sum(), 1e-300))
-        if self.flow == "least_loss" and any(f.any() for f in flow):
+        split = None
+        if self.flow == "energy":
+            split = self._energy_split(demand, inlet, flow)
+        if split is not None:
+            flow = split
+        elif self.flow != "path" and any(f.any() for f in flow):
             supply = inlet
             if self._tank is not None:
                 exits = self._tank.exit_cells
                 supply = np.where(exits, demand.sum() / exits.sum(), 0.0)
-            flow = self._least_loss(flow, demand, supply)
+            flow = self._least_loss(flow, supply - demand, supply)
         if self._tank is not None:
             # What passes the exit leaves through its lower face.
             low = flow[self.axis]
@@ -410,20 +455,26 @@ class PoolSolver(_Common):
         self._velocity = self.cell_velocity([f * sign for f in flow], self.liquid, inlet)
         self._mark = (self.time_s, self.liquid, self._entered, self._left)
 
-    def _least_loss(self, way: list[Floats], demand: Floats, supply: Floats) -> list[Floats]:
-        """The same sources and sinks, but the flow spreads over the whole section.
-
-        The flow stays in cells that hold metal or lie on a path of :func:`carry`.
-        """
-        case = self.case
-        domain = (self.liquid > 0.0) | (demand != 0.0) | (supply != 0.0)
+    def _flow_cells(self, way: list[Floats], source: Floats, supply: Floats) -> Bools:
+        """Cells that hold metal or lie on a path of :func:`carry`."""
+        cells: Bools = (self.liquid > 0.0) | (source != 0.0) | (supply != 0.0)
         for axis in range(3):
             used = way[axis] != 0.0
-            domain |= used | self.neighbor(used, axis, 0, False)
+            cells |= used | self.neighbor(used, axis, 0, False)
+        return cells
+
+    def _least_loss(
+        self, way: list[Floats], source: Floats, supply: Floats, closed: Bools | None = None
+    ) -> list[Floats]:
+        """The same sources and sinks, but the flow spreads over the whole section."""
+        case = self.case
+        domain = self._flow_cells(way, source, supply)
+        if closed is not None:
+            domain &= ~closed
         kind = np.where(domain, CellType.OPEN, CellType.WALL).astype(np.uint8)
-        source = np.ascontiguousarray(supply - demand)
+        source = np.ascontiguousarray(source)
         nothing = ctypes.c_double(0.0)
-        tolerance = FLOW_TOLERANCE * supply.sum() / case.dx_m**3
+        tolerance = FLOW_TOLERANCE * np.maximum(source, 0.0).sum() / case.dx_m**3
         flow = [np.zeros(case.shape) for _ in range(3)]
         handle = _P(
             LIB.potential_new(
@@ -436,6 +487,37 @@ class PoolSolver(_Common):
             handle, _ptr(self._flow_pressure), *(_ptr(f) for f in flow)
         )
         LIB.potential_free(handle)
+        return flow
+
+    def _energy_split(self, demand: Floats, supply: Floats, way: list[Floats]) -> Any:
+        """Flow field with the gates' shares from the energy balance; None: not applicable.
+
+        The balance needs the same back pressure behind all gates: they run full, and one body of
+        metal stands behind them. Before that the filling itself decides who gets how much.
+        """
+        net = self._network
+        if any((np.minimum(self.liquid, self._mark[1])[c] < 1.0 - 1e-9).any() for c in net.gates):
+            return None
+        wanted = float(demand[~net.runner & ~net.gate].sum())
+        if wanted <= 0.0:
+            return None
+        body, _ = ndimage.label(self._flow_cells(way, demand, supply) & ~net.runner & ~net.gate)
+        behind = np.concatenate([body[c] for c in net.after])
+        if behind.min() != behind.max() or behind.min() == 0:
+            return None
+        source = supply - demand
+        flows = wanted * net.shares(*self._loss_heads)
+        for before, after, q in zip(net.before, net.after, flows, strict=True):
+            source[before] -= q / before[0].size
+            source[after] += q / after[0].size
+        flow = self._least_loss(way, source, np.zeros(self.case.shape), net.gate)
+        for cells, before, after, side, axis, q in zip(
+            net.gates, net.before, net.after, net.sides, net.axes, flows, strict=True
+        ):
+            # flow[axis] of a cell is that through its upper face; side 0: the runner lies below.
+            sign = 1.0 if side == 0 else -1.0
+            for low in (before, cells) if side == 0 else (cells, after):
+                flow[axis][low] = sign * q / cells[0].size
         return flow
 
     # --- results ---
@@ -474,6 +556,129 @@ class PoolSolver(_Common):
             self._velocity,
         )  # fmt: skip
         return sum(a.size * a.itemsize for a in arrays) + int(LIB.pools_bytes(self._handle))
+
+
+class _Network:
+    """Gates in a row on one runner, found from the marked gates and the distance.
+
+    Which cells are runner is known only because ``case.gates`` marks where the runner ends. A
+    runner that branches cannot be told from one with ingates.
+    """
+
+    def __init__(self) -> None:
+        self.gates: list[Any] = []
+        self.before: list[Any] = []
+        self.after: list[Any] = []
+        self.sides: list[int] = []
+        self.axes: list[int] = []
+        self.names: list[str] = []
+        self.gate_m2: list[float] = []
+        self.runner_m2: list[float] = []
+
+    @classmethod
+    def find(cls, case: Case, source: Bools, distance: Floats) -> _Network:
+        if not case.gates or not source.any():
+            raise ValueError("flow='energy' needs an inlet and marked gates")
+        net = cls()
+        gate = np.zeros(case.shape, bool)
+        for g in case.gates.values():
+            gate[g.cells] = True
+        net.gate = gate
+        label, _ = ndimage.label(case.open & ~gate)
+        fed = np.unique(label[source & ~gate])
+        if fed.size != 1 or fed[0] == 0:
+            raise ValueError("flow='energy' needs one runner system")
+        net.runner = label == fed[0]
+        order = sorted(case.gates.items(), key=lambda kv: float(distance[kv[1].cells].min()))
+        far = 0.0
+        for name, g in order:
+            mask = np.zeros(case.shape, bool)
+            mask[g.cells] = True
+            cells = np.nonzero(mask)
+            sides = []
+            for step in (-1, 1):
+                at = list(cells)
+                at[g.axis] = cells[g.axis] + step
+                sides.append(tuple(at))
+            fed_from = [bool(net.runner[at].all()) for at in sides]
+            other = [bool((case.open & ~net.runner & ~gate)[at].all()) for at in sides]
+            if sorted(fed_from) != [False, True] or other != fed_from[::-1]:
+                raise ValueError(f"gate {name} does not part the runner from the casting")
+            side = 0 if fed_from[0] else 1
+            near = float(distance[cells].min())
+            net.names.append(name)
+            net.gates.append(cells)
+            net.axes.append(g.axis)
+            net.sides.append(side)
+            net.before.append(sides[side])
+            net.after.append(sides[1 - side])
+            net.gate_m2.append(cells[0].size * case.dx_m**2)
+            one = len(order) == 1  # it takes everything, whatever the runner is
+            net.runner_m2.append(
+                np.inf if one else net.section(case, distance, far, near, source, name)
+            )
+            far = near
+        if len(order) > 1:
+            areas = ", ".join(f"{a * 1e6:.0f}" for a in net.runner_m2)
+            warnings.warn(
+                f"{case.name}: the energy balance takes the gates {net.names} as a row on one "
+                f"runner without branches, {areas} mm2 in front of them; it cannot check this",
+                stacklevel=5,
+            )
+        return net
+
+    def section(
+        self, case: Case, distance: Floats, low: float, high: float, source: Bools, name: str
+    ) -> float:
+        """Usual section of the runner between two distances, m2; it must be one piece.
+
+        The median, because the stubs of the ingates and the end of the runner lie in some bins.
+        """
+        index = np.where(self.runner, np.floor(distance / case.dx_m + 1e-6), -1.0)
+        bins = np.arange(np.ceil(low / case.dx_m), np.floor(high / case.dx_m))
+        count = np.array([(index == b).sum() for b in bins])
+        if count.size < 3:
+            raise ValueError(f"no runner to be seen in front of gate {name}")
+        usual = np.sort(count)[count.size // 2]
+        chosen = bins[np.flatnonzero(count == usual)]
+        cut = index == chosen[chosen.size // 2]
+        pieces = ndimage.label(cut, structure=np.ones((3, 3, 3)))[1]
+        label, _ = ndimage.label(self.runner & ~cut)
+        reached = np.isin(label, np.setdiff1d(np.unique(label[source]), [0]))
+        if pieces != 1 or reached[self.before[-1]].any():
+            raise ValueError(f"the way to gate {name} is not one runner")
+        return float(usual) * case.dx_m**2
+
+    def shares(self, gate: float, junction: float, runner: float) -> Floats:
+        """Shares of the flow; NOTES.md, "Split between ingates"."""
+        a, b = np.array(self.gate_m2), np.array(self.runner_m2)
+
+        def march(first: float) -> Floats:
+            q = np.zeros(a.size)
+            q[0], rest, head = first, 1.0, 0.0
+            for i in range(a.size):
+                u2 = (rest / b[i]) ** 2
+                if i == 0:
+                    head = junction * u2 + gate * (first / a[0]) * abs(first / a[0])
+                else:
+                    head -= runner * u2
+                    v2 = (head - junction * u2) / gate
+                    q[i] = a[i] * np.sign(v2) * abs(v2) ** 0.5
+                rest -= q[i]
+            return q
+
+        low, high = -1.0, 1.0
+        while march(low).sum() > 1.0:
+            low *= 2.0
+        while march(high).sum() < 1.0:
+            high *= 2.0
+        for _ in range(80):
+            middle = 0.5 * (low + high)
+            low, high = (middle, high) if march(middle).sum() < 1.0 else (low, middle)
+        q = march(high)
+        if q.min() < 0.0:
+            warnings.warn("energy balance: metal runs back out of a gate", stacklevel=2)
+        return q / q.sum()
 
 
 class _Tank:
@@ -525,6 +730,10 @@ class _Tank:
         while last + 1 < len(spread) and spread[last + 1] == area:
             last += 1
         region = open_cells & (layer >= lowest)
+        if ndimage.label(solver.liquid > 0.0)[1] > 1:
+            raise ValueError("a drain under several separate pools is not modeled")
+        label, _ = ndimage.label(region)
+        region = np.isin(label, np.unique(label[solver.liquid > 0.0]))
         for down in cells[: last + 1]:
             region |= down
         return _Tank(solver, region, lowest - 1 - last, area)

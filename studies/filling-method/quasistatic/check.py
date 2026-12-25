@@ -11,6 +11,7 @@ import numpy as np
 from common.case import Case, CellType
 from common.post import enclosed_air
 
+from quasistatic import traps
 from quasistatic.solver import make_solver
 
 DX_M = 0.003
@@ -137,6 +138,13 @@ def main() -> None:
     solver.advance(26 * CELL_S)
     speed = float(solver.velocity_m_per_s[5, 0, 1, 0])
     print(f"narrow passage: {speed:.2f} m/s through 3 mm, driven by no difference of level")
+    print("\ncases that failed in the review (quasistatic/traps.py)")
+    failed = 0
+    for name, text, good in traps.rows():
+        failed += not good
+        print(f"  {'ok  ' if good else 'FAIL'} {name}: {text}", flush=True)
+    if failed:
+        raise SystemExit(f"{failed} cases failed")
 
 
 if __name__ == "__main__":

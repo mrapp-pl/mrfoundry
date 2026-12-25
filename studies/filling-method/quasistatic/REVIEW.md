@@ -5,6 +5,9 @@ changed. Every material value is **fictitious**. One thread per run on 4 CPUs sh
 studies (load 2.8 to 4.0). For about ten minutes two runs of this review overlapped by mistake; that
 affects times only. The timing in "Cost" was made afterward, one run at a time.
 
+> **State after this review:** defects 1, 2, 7 and 8 were repaired by the author and defect 9 now raises
+> an error; see "Repaired and open" in `NOTES.md`. The text below describes the code *before* that.
+
 > **In short**
 >
 > - The numbers of `NOTES.md` repeat: 96 of 96 records are equal in every digit, times excluded.
