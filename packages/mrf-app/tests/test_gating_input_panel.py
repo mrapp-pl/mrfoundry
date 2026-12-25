@@ -1160,6 +1160,45 @@ def test_a_save_through_a_link_never_replaces_a_project(
     assert panel.is_modified
 
 
+def test_a_file_that_becomes_a_link_to_a_project_during_the_question_is_refused(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path, project = _write(tmp_path / "in.toml", _FULL), tmp_path / "other.mrcast"
+    project.write_bytes(b"another project")
+    _link(tmp_path / "probe", project)  # skips where links cannot be made
+    panel.load_file(path)
+    _edit_outside(path)
+
+    def become_a_link() -> None:
+        path.unlink()
+        _link(path, project)
+
+    dialogs.while_asking, dialogs.loss_answers = become_a_link, [_REPLACE, _REPLACE]
+    assert not panel.save_file(path)
+    assert len(dialogs.losses) == 1
+    assert "The name ends in .mrcast" in dialogs.errors[0]
+    assert project.read_bytes() == b"another project"
+
+
+def test_the_name_of_a_project_itself_is_refused(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    _enter_full(panel)
+    assert not panel.save_file(tmp_path / "new.mrcast")
+    assert "The name ends in .mrcast" in dialogs.errors[0]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_name_with_a_nul_character_is_reported(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    _enter_full(panel)
+    assert not panel.save_file(tmp_path / "a\0b.toml")
+    assert len(dialogs.errors) == 1
+    assert "cannot write file" in dialogs.errors[0]
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_a_save_through_a_link_to_an_ordinary_file_replaces_that_file(
     panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
 ) -> None:
