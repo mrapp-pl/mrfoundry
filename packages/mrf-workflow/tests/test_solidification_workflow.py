@@ -14,7 +14,7 @@ import re
 import shutil
 import time
 import tracemalloc
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -109,6 +109,7 @@ from mrfoundry.workflow.solidification import (
     SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
+    _separate_risers_warnings,
     _shown_height_m,
     _step_count,
 )
@@ -630,6 +631,47 @@ def test_no_warning_for_risers_that_are_one_body_or_cannot_be_told_apart() -> No
     faces[0] = faces[0, ::-1]
     turned = SurfaceMesh.from_arrays(RIGHT.vertices_m, faces, merge_vertices=False)
     assert not separate_risers(joined("turned", BodyRole.RISER, LEFT, turned))
+
+
+def test_a_stray_sheet_is_not_a_separate_riser() -> None:
+    # A rectangle that its own back closes holds no metal.
+    corners = [(0.03, 0.0, 0.05), (0.04, 0.0, 0.05), (0.04, 0.04, 0.05), (0.03, 0.04, 0.05)]
+    faces = [(0, 1, 2), (0, 2, 3), (0, 3, 1), (1, 3, 2)]
+    sheet = SurfaceMesh.from_arrays(np.array(corners), np.array(faces), merge_vertices=False)
+    assert not separate_risers(joined("sheet", BodyRole.RISER, LEFT, sheet))
+    far = box((0.06, 0.0, 0.04), (0.07, 0.04, 0.06))
+    [warning] = separate_risers(joined("sheet and two", BodyRole.RISER, LEFT, sheet, far))
+    assert warning.value == 2.0
+    # A thin plate is metal.
+    plate = box((0.03, 0.0, 0.04), (0.0301, 0.04, 0.06))
+    [warning] = separate_risers(joined("plate", BodyRole.RISER, LEFT, plate))
+    assert warning.value == 2.0
+
+
+def test_the_search_for_separate_risers_can_be_cancelled_at_every_check() -> None:
+    class Cancelled(Exception):
+        pass
+
+    # Their boxes touch, so the triangles are compared too.
+    tilted = t0.cube(0.02).mesh
+    both = joined("both", BodyRole.RISER, tilted, box((0.0202, 0.0, 0.0), (0.04, 0.02, 0.02)))
+    checks = 0
+
+    def count() -> None:
+        nonlocal checks
+        checks += 1
+
+    assert len(_separate_risers_warnings([both], count)) == 1
+    assert checks > 1  # not only before the search
+    for passed in range(checks):
+        left = iter(range(passed))
+
+        def stop(left: Iterator[int] = left) -> None:
+            if next(left, None) is None:
+                raise Cancelled
+
+        with pytest.raises(Cancelled):
+            _separate_risers_warnings([both], stop)
 
 
 def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:

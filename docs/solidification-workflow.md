@@ -157,7 +157,7 @@ for body in run.bodies:
 - The casting comes first, then the other metal bodies in the order of the inputs. Chills, sleeves and cores are not in the list.
 - The volume is that of the voxels the body keeps. A voxel where two bodies overlap belongs to one of them only, so the volume can be smaller than that of the drawn body.
 - The time is `None` when part of the body was not solid at the end of the run, or when it has no voxel (`volume_m3` is 0; the run warns about it).
-- Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own.
+- Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own; the run warns when one riser model holds several bodies.
 
 ## Limits of the model
 

@@ -57,8 +57,8 @@ Cancelling
 ----------
 
 ``check_cancelled`` is called before every stage and before every time step, those of the trial
-included (ADR 0018). It raises to stop the run; the exception reaches the caller unchanged. A
-single stage or step is not interrupted.
+included (ADR 0018), and during the search for separate bodies in a riser. It raises to stop the
+run; the exception reaches the caller unchanged. Any other single stage or step is not interrupted.
 
 Progress and stopping
 ---------------------
@@ -127,6 +127,7 @@ from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
 from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
 from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.geometry.material_surface import CONTACT_FRACTION
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.shells import find_shells
@@ -851,6 +852,7 @@ def prepare_solidification(
     )
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
+    separate_risers = _separate_risers_warnings(inputs.bodies, check_cancelled)
 
     stages.start(STAGE_RUN_ESTIMATE)
     estimate = _estimate(domain, inputs, given, limits, update_step, check_cancelled)
@@ -861,7 +863,7 @@ def prepare_solidification(
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
-        *(_rule_warning(w) for w in _separate_risers_warnings(inputs.bodies)),
+        *(_rule_warning(w) for w in separate_risers),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -1678,20 +1680,34 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
     )
 
 
-def _separate_risers_warnings(bodies: Sequence[MoldAssemblyBody]) -> tuple[RuleWarning, ...]:
+def _separate_risers_warnings(
+    bodies: Sequence[MoldAssemblyBody], check_cancelled: CancelCheck | None = None
+) -> tuple[RuleWarning, ...]:
     """Risers whose surface holds more than one separate body: they get one time (#2699).
 
     A gating system often has several bodies, so it gives no warning. Neither does a surface that
-    is not consistently oriented, because its bodies cannot be told apart reliably.
+    is not consistently oriented, because its bodies cannot be told apart reliably. A body that is
+    on average thinner than the contact tolerance of ``mrf-geometry`` (a stray sheet) holds no
+    metal and does not count.
     """
     warnings = []
     for body in bodies:
         if body.role is not BodyRole.RISER:
             continue
-        structure = find_shells(body.surface_mesh)
+        if check_cancelled is not None:
+            check_cancelled()
+        mesh = body.surface_mesh
+        structure = find_shells(mesh)
         if not structure.oriented or len(structure.shells) < 2:
             continue
-        count = int(separate_bodies(body.surface_mesh, structure).max()) + 1
+        label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
+        volume_m3 = np.zeros(int(label.max()) + 1)
+        for shell in structure.shells:
+            volume_m3[label[shell.face_indices[0]]] += shell.material_volume_m3
+        a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
+        area_m2 = np.bincount(label, np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0)
+        thinnest_m = CONTACT_FRACTION * mesh.diagonal_m
+        count = int(np.count_nonzero(volume_m3 > thinnest_m * area_m2))
         if count < 2:
             continue
         warnings.append(
