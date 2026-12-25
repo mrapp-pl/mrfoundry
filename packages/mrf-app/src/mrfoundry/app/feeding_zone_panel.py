@@ -56,7 +56,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, deficit_error_mm
+from mrfoundry.analysis.body_gaps import RiserGap
+from mrfoundry.analysis.feeding import (
+    FEEDING_RISER_GAP_QUANTITY,
+    FeedingAnalysis,
+    FeedingRoute,
+    deficit_error_mm,
+)
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
@@ -74,7 +80,7 @@ from mrfoundry.app.feeding_zone_rows import (
     without_repeated_wall,
     zone_rows,
 )
-from mrfoundry.app.field_panel import format_spacing_mm
+from mrfoundry.app.field_panel import GAP_DIGITS, format_spacing_mm
 from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB, REFINEMENT_VOXEL_FACTOR, HotSpotCost
 from mrfoundry.app.hot_spot_markers import zone_color_rgb
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
@@ -112,8 +118,6 @@ _ROUTE_COLUMNS = 6
 _ROUTE_TABLE_ROWS_SHOWN = 4
 _ROUTE_ARROW = " → "
 _ZONE_LIST_SEPARATOR = ", "
-_GAP_DIGITS = 3
-"""Significant digits of the gap between two bodies, as in the warning about near bodies."""
 _GRID_H = "h"
 _GRID_H_HALF = "h/2"
 _CASTING_QUANTITIES = frozenset(
@@ -681,6 +685,16 @@ class FeedingZonePanel(QDockWidget):
             position=self._position(worst.position_m, spacing_m),
         )
 
+    def _riser_gap_subject(self, gap: RiserGap, spacing_m: tuple[float, float, float]) -> str:
+        position = self._position(gap.place_m, spacing_m)
+        if len(gap.zones) == 1:
+            return self.tr("Riser zone {zone}, position {position} mm").format(
+                zone=gap.zones[0], position=position
+            )
+        return self.tr("Zones {first} and {second}, position {position} mm").format(
+            first=gap.zones[0], second=gap.zones[1], position=position
+        )
+
     def risers_text(self) -> str:
         """Return the note on how to choose the riser zones of the feeding routes."""
         return self.tr(
@@ -775,6 +789,8 @@ class FeedingZonePanel(QDockWidget):
         result = self._routes
         if result is None:
             return ""
+        spacing_m = result.analysis.field.grid.spacing_m
+        at_risers = [w for w in result.warnings if w.quantity == FEEDING_RISER_GAP_QUANTITY]
         return self._warning_list(
             [
                 self._warning_line(
@@ -786,6 +802,12 @@ class FeedingZonePanel(QDockWidget):
                 )
                 for route in result.routes
                 for warning in route.warnings
+            ]
+            + [
+                self._warning_line(
+                    analysis_warning(warning), self._riser_gap_subject(gap, spacing_m), ""
+                )
+                for gap, warning in zip(result.riser_gaps, at_risers, strict=True)
             ]
         )
 
@@ -805,7 +827,7 @@ class FeedingZonePanel(QDockWidget):
                 text.format(
                     far=gap.zones[0],
                     near=gap.zones[-1],
-                    gap=self.number(format_significant(m_to_mm(gap.gap_m), _GAP_DIGITS)),
+                    gap=self.number(format_significant(m_to_mm(gap.gap_m), GAP_DIGITS)),
                     position=self._position(gap.place_m, spacing_m),
                 )
             )
@@ -828,7 +850,7 @@ class FeedingZonePanel(QDockWidget):
                 "apart. If they form one casting, merge them in CAD and repeat the analysis."
             )
         )
-        gap = format_significant(m_to_mm(near.gap_m), _GAP_DIGITS)
+        gap = format_significant(m_to_mm(near.gap_m), GAP_DIGITS)
         return text.format(zone=near.zone, gap=self.number(gap))
 
     def _deficit_error_text(self, route: FeedingRoute) -> str:

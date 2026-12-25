@@ -17,6 +17,7 @@ from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.feeding import (
     FEEDING_ACROSS_GAP_QUANTITY,
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
+    FEEDING_RISER_GAP_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
     FeedingAnalysis,
     _gaps_along,
@@ -153,6 +154,58 @@ def test_an_unfed_zone_names_the_riser_that_the_grid_kept_apart() -> None:
     assert f"zone {middle}, without a riser, is 5 mm away" in far.warnings[0].message
     assert far.to_provenance()["kept_apart"] == far.kept_apart.to_provenance()
     _assert_same_numbers(feeding, _without_gaps(analysis, (high,)))
+
+
+def test_a_riser_that_does_not_touch_is_named_when_every_zone_has_a_riser() -> None:
+    """A block with a riser 0.2 mm above it and one 5 mm above. The height of 84 mm gives voxel
+    centers at 38 and 42 mm: none in the first gap from 40 mm up, one in the second. Both risers are chosen, so there is no route."""
+    analysis = _analyze(
+        (((0.0, 0.0, 0.0), (0.12, 0.04, 0.04)),),
+        (((0.0, 0.0, 0.0402), (0.04, 0.04, 0.0802)),),
+        (((0.08, 0.0, 0.045), (0.12, 0.04, 0.084)),),
+    )
+    zones = tuple(range(1, len(analysis.hot_spots) + 1))
+    feeding = feeding_routes(analysis, zones)
+    assert feeding.routes == ()
+    gaps = {round(gap.gap_m * 1e3, 1): gap for gap in feeding.riser_gaps}
+    assert sorted(gaps) == [0.2, 5.0]
+    assert gaps[0.2].joined
+    assert gaps[0.2].place_m == pytest.approx((0.02, 0.02, 0.0401), abs=H)
+    assert not gaps[5.0].joined
+    assert gaps[5.0].place_m == pytest.approx((0.1, 0.02, 0.0425), abs=H)
+    apart = _zone_near(analysis, (0.1, 0.02, 0.065))
+    assert apart in gaps[5.0].zones
+    assert len(gaps[5.0].zones) == 2
+    assert [w.quantity for w in feeding.warnings] == [FEEDING_RISER_GAP_QUANTITY] * 2
+    assert [w.value for w in feeding.warnings] == [gap.gap_m for gap in feeding.riser_gaps]
+    text = " ".join(w.message for w in feeding.warnings)
+    assert "0.2 mm at (" in text
+    assert "which the voxel grid joined" in text
+    assert "5 mm at (" in text
+    assert "which the voxel grid keeps apart" in text
+    record = feeding.to_provenance()
+    assert record["riser_gaps"] == [gap.to_provenance() for gap in feeding.riser_gaps]
+    # With only the far riser chosen, the zone below it is unfed and names the gap itself.
+    alone = feeding_routes(analysis, [apart])
+    assert alone.riser_gaps == ()
+    assert all(route.kept_apart is not None for route in alone.routes)
+
+
+def test_a_second_riser_that_does_not_touch_is_named_though_the_zone_is_fed() -> None:
+    """One riser is drawn in one piece with the block, the other stands 5 mm above it."""
+    analysis = _analyze(
+        (((0.0, 0.0, 0.0), (0.12, 0.04, 0.04)), ((0.0, 0.0, 0.04), (0.04, 0.04, 0.084))),
+        (((0.08, 0.0, 0.045), (0.12, 0.04, 0.084)),),
+    )
+    touching = _zone_near(analysis, (0.02, 0.02, 0.06))
+    apart = _zone_near(analysis, (0.1, 0.02, 0.065))
+    feeding = feeding_routes(analysis, sorted({touching, apart}))
+    assert all(route.kept_apart is None and not route.gaps for route in feeding.routes)
+    (gap,) = feeding.riser_gaps
+    assert apart in gap.zones
+    assert touching in gap.zones
+    assert (gap.joined, gap.gap_m) == (False, pytest.approx(0.005))
+    assert [w.quantity for w in feeding.warnings].count(FEEDING_RISER_GAP_QUANTITY) == 1
 
 
 def test_a_far_body_is_not_named() -> None:

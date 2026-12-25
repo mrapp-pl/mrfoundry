@@ -359,7 +359,7 @@ routes are our own choice, with no literature for how to pick the route. The mod
 criterion but takes no number from the literature. TODO(source): add the reference for the
 Heuvers criterion once its BibTeX key is in `docs/theory/refs.bib`.
 
-It gives three warnings. The app puts the zone in front of each, "Zone 1", and for an isolated hot
+It gives four warnings. The app puts the zone in front of each, "Zone 1", and for an isolated hot
 spot also the neck with the largest deficit on its route, "Zone 1, worst neck between zones 1 and
 2, position 135; -1.25; -1.25 mm":
 
@@ -377,6 +377,12 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   N mm wide, at N; N; N mm.", or "Zone N runs across a gap of N mm at N; N; N mm." when both bodies
   lie in one zone. The warning takes the place of the next one, whose advice to pad the necks does
   not help there. The routes and their numbers stay the same.
+- **Gap at a riser.** "There is a gap of N mm between two separate bodies here. If they form one
+  casting, such as a riser and the part it feeds, merge them in CAD and repeat the analysis. If the
+  gap is meant, nothing feeds across it." The app puts the zone and the place in front, "Riser zone
+  N, position N; N; N mm" or "Zones N and N, position N; N; N mm". It is given for a gap at a
+  riser zone that no route names, for example when every zone carries a riser, or when another riser
+  feeds the zone behind the gap. This riser may not touch the casting.
 - **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
   be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
   radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone

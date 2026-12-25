@@ -942,6 +942,22 @@ def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindo
     )
 
 
+def test_a_riser_that_does_not_touch_is_named_without_a_route(window: MainWindow) -> None:
+    """Two cubes 5 mm apart, both chosen as riser zones: there is no route to check."""
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)))
+    _zones_of(window, boxes, 4.0)
+    panel = _panel(window)
+    panel.zone_table.selectAll()
+    _wait_for_job(window, window.find_feeding_routes())
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith("Zones 1 and 2, position 18; 18; 4")
+    assert "There is a gap of 5 mm between two separate bodies here." in item
+    window.set_language("pl")
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith("Strefy 1 i 2, położenie ")
+    assert "jest tu szczelina 5 mm" in item
+
+
 def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> None:
     panel = _show_chain_zones(window, AnalysisResolution(thinnest_wall_mm=10.0))
     panel.select_zone(3)

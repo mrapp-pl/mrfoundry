@@ -27,6 +27,7 @@ from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_ACROSS_GAP_QUANTITY,
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
+    FEEDING_RISER_GAP_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
 from mrfoundry.analysis.feeding_convergence import (
@@ -178,6 +179,8 @@ _FIRST_LAYER_NUMBER = 1
 """Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
 
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
+GAP_DIGITS = 3
+"""Significant digits of the gap between two bodies, as in the warning about near bodies."""
 _OLD_BODY_GAP_START = "separate bodies of the model lie less than one voxel diagonal"
 """Start of the message of :data:`BODY_GAP_QUANTITY` in analyses of earlier versions."""
 _SPACING_QUANTITY = "spacing_m"
@@ -946,6 +949,12 @@ class FieldPanel(QDockWidget):
                 "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "
                 "part of the casting without a riser, so it is not fed. Add a riser to it."
             ).format(radius=self.mm(warning.value))
+        if warning.quantity == FEEDING_RISER_GAP_QUANTITY and warning.value is not None:
+            return self.tr(
+                "There is a gap of {gap} mm between two separate bodies here. If they form one "
+                "casting, such as a riser and the part it feeds, merge them in CAD and repeat the "
+                "analysis. If the gap is meant, nothing feeds across it."
+            ).format(gap=self.number(format_significant(m_to_mm(warning.value), GAP_DIGITS)))
         if warning.quantity == FEEDING_ACROSS_GAP_QUANTITY:
             return self.tr(
                 "The route from this feeding zone to the riser leads across a gap between two "

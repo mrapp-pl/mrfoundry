@@ -16,6 +16,9 @@ because the grid kept its body apart from that of the riser (issue #2681). This 
 * **A body kept apart.** :func:`kept_apart_neighbors` takes the pairs of :func:`near_bodies`, joins
   the bodies that the grid joins, and gives every unfed zone the nearest group of bodies that the
   grid kept apart from its own. One with a riser zone comes first.
+* **A riser that does not touch.** A riser zone has no route, so nothing above speaks of a gap
+  inside it, between two riser zones, or between a riser and a zone that is fed another way.
+  :func:`riser_gaps` gives these, without the gaps that a route or an unfed zone names already.
 """
 
 from __future__ import annotations
@@ -36,10 +39,12 @@ if TYPE_CHECKING:
 
 __all__ = [
     "KeptApartBody",
+    "RiserGap",
     "RouteGap",
     "body_of_cells",
     "kept_apart_neighbors",
     "mesh_bodies",
+    "riser_gaps",
     "route_gaps",
 ]
 
@@ -65,6 +70,33 @@ class RouteGap:
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record."""
         return {"zones": list(self.zones), "gap_m": self.gap_m, "place_m": list(self.place_m)}
+
+
+@dataclass(frozen=True)
+class RiserGap:
+    """A gap between two separate bodies at riser zones, which no route names.
+
+    Attributes:
+        zones: The riser zone the gap runs through, or a zone on each of its two sides, of which
+            at least one is a riser zone.
+        joined: Whether the voxel grid joined the two bodies there. If not, it keeps them apart.
+        gap_m: The gap between the two bodies, as in :mod:`mrfoundry.mesh.near_bodies`.
+        place_m: Where the gap is.
+    """
+
+    zones: tuple[int, ...]
+    joined: bool
+    gap_m: float
+    place_m: tuple[float, float, float]
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record."""
+        return {
+            "zones": list(self.zones),
+            "joined": self.joined,
+            "gap_m": self.gap_m,
+            "place_m": list(self.place_m),
+        }
 
 
 @dataclass(frozen=True)
@@ -160,10 +192,10 @@ def route_gaps(
         first, second = (int(zones[cell]) for cell in _cells_at(field, pair.place_m))
         if first == second:
             add((first,), pair)
-        elif parent.get(first) == second:
-            add((first, second), pair)
         elif parent.get(second) == first:
             add((second, first), pair)
+        else:
+            add((first, second), pair)  # on a route, or between two zones that no route joins
     for far, way in ways.items():
         near = parent[far]
         for where, one, other in zip(
@@ -182,6 +214,21 @@ def route_gaps(
     }
 
 
+def _groups(
+    pairs: Sequence[NearBodies], body_of_zone: Sequence[int]
+) -> tuple[NDArray[np.int64], dict[int, list[int]]]:
+    """The group of each body, of bodies that the grid joins, and the zones of each group."""
+    group = np.arange(1 + max((*body_of_zone, *(max(pair.bodies) for pair in pairs)), default=0))
+    for pair in pairs:
+        if pair.joined:
+            first, second = group[list(pair.bodies)]
+            group[group == second] = first
+    zones_of: dict[int, list[int]] = {}
+    for zone, body in enumerate(body_of_zone, start=1):
+        zones_of.setdefault(int(group[body]), []).append(zone)
+    return group, zones_of
+
+
 def kept_apart_neighbors(
     pairs: Sequence[NearBodies],
     body_of_zone: Sequence[int],
@@ -196,14 +243,7 @@ def kept_apart_neighbors(
         unfed: The zones without a route.
         risers: The riser zones.
     """
-    group = np.arange(1 + max((*body_of_zone, *(max(pair.bodies) for pair in pairs)), default=0))
-    for pair in pairs:
-        if pair.joined:
-            first, second = group[list(pair.bodies)]
-            group[group == second] = first
-    zones_of: dict[int, list[int]] = {}
-    for zone, body in enumerate(body_of_zone, start=1):
-        zones_of.setdefault(int(group[body]), []).append(zone)
+    group, zones_of = _groups(pairs, body_of_zone)
     found: dict[int, KeptApartBody] = {}
     for zone in unfed:
         own = int(group[body_of_zone[zone - 1]])
@@ -220,3 +260,44 @@ def kept_apart_neighbors(
         if near:
             found[zone] = min(near, key=lambda body: (not body.has_riser, body.gap_m, body.zone))
     return found
+
+
+def riser_gaps(
+    pairs: Sequence[NearBodies],
+    body_of_zone: Sequence[int],
+    risers: Sequence[int],
+    gaps_at: Mapping[tuple[int, ...], tuple[RouteGap, ...]],
+    named: Collection[tuple[float, float, float]],
+) -> tuple[RiserGap, ...]:
+    """The gaps at riser zones that no route and no unfed zone names.
+
+    Args:
+        pairs: The near bodies.
+        body_of_zone: The body of the hot spot of the zones 1, 2, ...
+        risers: The riser zones, in rising order.
+        gaps_at: From :func:`route_gaps`.
+        named: The places of the gaps that have a warning already.
+    """
+    found = [
+        RiserGap(tuple(sorted(zones)), True, gap.gap_m, gap.place_m)
+        for zones, gaps in gaps_at.items()
+        if set(zones) & set(risers)
+        for gap in gaps
+    ]
+    group, zones_of = _groups(pairs, body_of_zone)
+    for pair in pairs:
+        sides = [int(group[body]) for body in pair.bodies]
+        if sides[0] == sides[1] or not all(side in zones_of for side in sides):
+            continue
+        zones = tuple(
+            # A riser zone first, then one of the body itself and not of one joined to it.
+            min(zones_of[side], key=lambda z: (z not in risers, body_of_zone[z - 1] != body, z))
+            for side, body in zip(sides, pair.bodies, strict=True)
+        )
+        if set(zones) & set(risers):
+            found.append(RiserGap(tuple(sorted(zones)), False, pair.gap_m, pair.place_m))
+    kept: dict[tuple[float, float, float], RiserGap] = {}
+    for gap in sorted(found, key=lambda gap: (-len(gap.zones), gap.zones, gap.gap_m)):
+        if gap.place_m not in named:
+            kept.setdefault(gap.place_m, gap)
+    return tuple(sorted(kept.values(), key=lambda gap: (gap.zones, gap.gap_m, gap.place_m)))
