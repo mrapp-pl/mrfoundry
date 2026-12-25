@@ -6,16 +6,19 @@ All lengths are in meters, areas in square meters and volumes in cubic meters
 
 from __future__ import annotations
 
+import itertools
 import math
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Final
 
+import numpy as np
+from numpy.typing import NDArray
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve2d, BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepCheck import BRepCheck_Analyzer
@@ -27,15 +30,25 @@ from OCP.BRepGProp import (
     BRepGProp_VinertGK,
 )
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
-from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher
+from OCP.collections import Array1_double, IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher
+from OCP.Geom import Geom_BSplineSurface
+from OCP.Geom2d import Geom2d_Line
+from OCP.Geom2dAdaptor import Geom2dAdaptor_Curve
 from OCP.GeomAbs import (
+    GeomAbs_BezierSurface,
+    GeomAbs_BSplineSurface,
+    GeomAbs_CN,
     GeomAbs_Cone,
     GeomAbs_Cylinder,
+    GeomAbs_Line,
     GeomAbs_Plane,
     GeomAbs_Sphere,
+    GeomAbs_SurfaceOfExtrusion,
+    GeomAbs_SurfaceOfRevolution,
     GeomAbs_Torus,
 )
-from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.GeomConvert import GeomConvert
+from OCP.gp import gp_Ax2, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d, gp_Vec, gp_Vec2d
 from OCP.GProp import GProp_GProps
 from OCP.Precision import Precision
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
@@ -51,7 +64,7 @@ from OCP.TopAbs import (
     TopAbs_WIRE,
 )
 from OCP.TopExp import TopExp, TopExp_Explorer
-from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape, TopoDS_Solid
+from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
 from mrfoundry.core.validity import is_normal_positive
 
@@ -97,6 +110,46 @@ _ROUNDING_MARGIN: Final = 1e3
 """How many times the rounding error of a coordinate :func:`volume_m3` allows as the error of
 a distance. Below that OCCT's adaptive integration follows noise and may not return. A
 numerical tolerance, not a physical constant."""
+
+_Floats = NDArray[np.float64]
+
+_FREE_FORM_AREA_RTOL: Final = 1e-7
+"""Relative precision that :func:`area_m2` asks for a shape with free-form faces: a tenth of
+``STEP_VERIFY_RTOL``, so that two areas of the same shape agree within that. A numerical
+tolerance, not a physical constant."""
+
+_AREA_MAX_POINTS: Final = 10_000_000
+"""After how many points of a face :func:`area_m2` stops splitting and takes what it has, so that
+the integration always ends. The first pass, split at the knots only, is always complete."""
+
+_AREA_POINTS_AT_ONCE: Final = 100_000
+"""About how many points of a face :func:`area_m2` evaluates in one step, to bound the memory."""
+
+_SPLINE_ROUNDING: Final = 1e-10
+"""Relative difference below which two poles or weights of a spline count as equal."""
+
+_ON_KNOT: Final = 1e-10
+"""Distance from a knot, as a share of the size of the face in the parameters, below which a
+point counts as on the knot."""
+
+_CROSSING_SAMPLES: Final = 9
+"""At how many points of a smooth piece of an edge the crossings with the knots are looked for."""
+
+_OUTLINE_GAP: Final = 1e-2
+"""How open a wire may be, as a share of the size of its face in the parameters."""
+
+
+def _gauss_rules() -> tuple[_Floats, _Floats, _Floats]:
+    """Nodes of two Gauss rules on (0, 1), the weights of the finer one, and those of the
+    difference between the two, which estimates the error."""
+    fine_nodes, fine_weights = np.polynomial.legendre.leggauss(11)
+    coarse_nodes, coarse_weights = np.polynomial.legendre.leggauss(6)
+    weights = np.concatenate((fine_weights, np.zeros(6))) / 2.0
+    error_weights = np.concatenate((fine_weights, -coarse_weights)) / 2.0
+    return (np.concatenate((fine_nodes, coarse_nodes)) + 1.0) / 2.0, weights, error_weights
+
+
+_GAUSS_NODES, _GAUSS_WEIGHTS, _GAUSS_ERROR_WEIGHTS = _gauss_rules()
 
 
 def _require_number(name: str, value: object) -> None:
@@ -484,6 +537,38 @@ def _to_face(shape: TopoDS_Shape) -> TopoDS_Face:
     return cast(shape)
 
 
+def _to_edge(shape: TopoDS_Shape) -> TopoDS_Edge:
+    """Downcast a shape whose type is ``TopAbs_EDGE`` to ``TopoDS_Edge``."""
+    # The same two spellings as in :func:`_to_solid`.
+    cast = getattr(TopoDS, "Edge", None) or TopoDS.Edge_s
+    return cast(shape)
+
+
+def _free_form_faces(shape: TopoDS_Shape) -> tuple[list[TopoDS_Face], Bnd_Box] | None:
+    """The faces of ``shape`` and their box, or ``None`` when OCCT's fixed rule has to do.
+
+    So it does when there are no free-form faces, when a face is unbounded, and when one has
+    triangles but no surface.
+    """
+    faces: list[TopoDS_Face] = []
+    free_form = False
+    box = Bnd_Box()
+    explorer = TopExp_Explorer(shape, TopAbs_FACE)
+    while explorer.More():
+        face = _to_face(explorer.Current())
+        if BRep_Tool.Surface_s(face) is None:
+            return None
+        if face.Orientation() in (TopAbs_FORWARD, TopAbs_REVERSED):
+            surface = BRepAdaptor_Surface(face, False)
+            free_form = free_form or surface.GetType() not in _ELEMENTARY_SURFACES
+            faces.append(face)
+            BRepBndLib.Add_s(face, box)
+        explorer.Next()
+    if not free_form or box.IsOpen():
+        return None
+    return faces, box
+
+
 def _free_form_volume_m3(shape: TopoDS_Shape) -> float | None:
     """Volume of a ``shape`` with free-form faces, integrated adaptively, or ``None``.
 
@@ -503,22 +588,10 @@ def _free_form_volume_m3(shape: TopoDS_Shape) -> float | None:
     """
     if not _encloses_volume(shape):
         return None
-    faces: list[TopoDS_Face] = []
-    free_form = False
-    box = Bnd_Box()
-    explorer = TopExp_Explorer(shape, TopAbs_FACE)
-    while explorer.More():
-        face = _to_face(explorer.Current())
-        if BRep_Tool.Surface_s(face) is None:
-            return None
-        if face.Orientation() in (TopAbs_FORWARD, TopAbs_REVERSED):
-            surface = BRepAdaptor_Surface(face, False)
-            free_form = free_form or surface.GetType() not in _ELEMENTARY_SURFACES
-            faces.append(face)
-            BRepBndLib.Add_s(face, box)
-        explorer.Next()
-    if not free_form or box.IsOpen():
+    found = _free_form_faces(shape)
+    if found is None:
         return None
+    faces, box = found
 
     low, high = box.CornerMin(), box.CornerMax()
     center = gp_Pnt(*((a + b) / 2.0 for a, b in zip(_xyz(low), _xyz(high), strict=True)))
@@ -604,16 +677,429 @@ def volume_m3(shape: TopoDS_Shape) -> float:
     return float(properties.Mass())
 
 
-def area_m2(shape: TopoDS_Shape) -> float:
-    """Total surface area of ``shape`` in square meters (the shape must be in meters).
+class _AreaDensity:
+    """Area per unit of the parameters ``(p, q)`` of a face, where ``p`` is u or v.
 
-    For free-form faces the area has the error that :func:`volume_m3` avoids: OCCT has no
-    adaptive form for areas that splits at the knots. Measured for #2658: up to 0.4 % for
-    primitives with holes converted to NURBS, 1.1 % for a block with 400 dimples and holes.
+    ``p`` is the direction along which the density is constant, when the type of the surface
+    tells, otherwise the one with fewer knots.
     """
+
+    def __init__(self, surface: BRepAdaptor_Surface) -> None:
+        kind = surface.GetType()
+        u_knots = _interval_ends(surface.NbUIntervals, surface.UIntervals)
+        v_knots = _interval_ends(surface.NbVIntervals, surface.VIntervals)
+        constant_in_u = kind in _ELEMENTARY_SURFACES or kind == GeomAbs_SurfaceOfRevolution
+        constant_in_v = kind == GeomAbs_SurfaceOfExtrusion
+        poles: _Floats | None = None
+        if kind in (GeomAbs_BSplineSurface, GeomAbs_BezierSurface):
+            if kind == GeomAbs_BSplineSurface:
+                spline = surface.BSpline()
+            else:
+                spline = GeomConvert.SurfaceToBSplineSurface_s(surface.Bezier())
+            u_basis, v_basis, poles = _spline_parts(spline)
+            constant_in_u = _is_translated_line(poles)
+            constant_in_v = _is_translated_line(poles.swapaxes(0, 1))
+        self.is_constant_in_p = constant_in_u or constant_in_v
+        self.p_is_u = constant_in_u or (not constant_in_v and len(u_knots) <= len(v_knots))
+        self.p_knots, self.q_knots = (u_knots, v_knots) if self.p_is_u else (v_knots, u_knots)
+        self._surface = surface
+        self._poles = poles
+        if poles is not None:
+            self._p_basis, self._q_basis = u_basis, v_basis
+            if self.p_is_u:
+                self._poles = poles.swapaxes(0, 1)
+            else:
+                self._p_basis, self._q_basis = v_basis, u_basis
+
+    def at(self, p: _Floats, q: _Floats) -> _Floats:
+        """Density at ``(p[i, k], q[i])``, or at ``(p[k], q[i])`` for a one-dimensional ``p``."""
+        if self._poles is None:
+            return self._from_surface(p, q)
+        return self._from_poles(p, q)
+
+    def _from_surface(self, p: _Floats, q: _Floats) -> _Floats:
+        p = np.broadcast_to(p, (len(q), p.shape[-1]))
+        density = np.empty(p.shape)
+        point, along_u, along_v = gp_Pnt(), gp_Vec(), gp_Vec()
+        for i, q_i in enumerate(q.tolist()):
+            for k, p_k in enumerate(p[i].tolist()):
+                u, v = (p_k, q_i) if self.p_is_u else (q_i, p_k)
+                self._surface.D1(u, v, point, along_u, along_v)
+                density[i, k] = along_u.Crossed(along_v).Magnitude()
+        return density
+
+    def _from_poles(self, p: _Floats, q: _Floats) -> _Floats:
+        assert self._poles is not None
+        # First the poles of the curves q = const and of their derivative by q, then the points.
+        columns, values, slopes = self._q_basis.at(q)
+        near = self._poles[columns]
+        curves = np.einsum("id,idnc->inc", values, near)
+        curves_dq = np.einsum("id,idnc->inc", slopes, near)
+        columns, values, slopes = self._p_basis.at(p)
+        if p.ndim == 1:
+            picked, picked_dq = curves[:, columns], curves_dq[:, columns]
+            formula = "kd,ikdc->ikc"
+        else:
+            row = np.arange(len(q))[:, None, None]
+            picked, picked_dq = curves[row, columns], curves_dq[row, columns]
+            formula = "ikd,ikdc->ikc"
+        point = np.einsum(formula, values, picked)
+        along_p = np.einsum(formula, slopes, picked)
+        along_q = np.einsum(formula, values, picked_dq)
+        weight = point[..., 3:]
+        position = point[..., :3] / weight
+        a = (along_p[..., :3] - position * along_p[..., 3:]) / weight
+        b = (along_q[..., :3] - position * along_q[..., 3:]) / weight
+        x = a[..., 1] * b[..., 2] - a[..., 2] * b[..., 1]
+        y = a[..., 2] * b[..., 0] - a[..., 0] * b[..., 2]
+        z = a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+        density: _Floats = np.sqrt(x * x + y * y + z * z)
+        return density
+
+
+class _BSplineBasis:
+    """The B-spline functions of one direction that are not zero at a parameter."""
+
+    def __init__(self, knots: _Floats, degree: int, period: float) -> None:
+        self._knots, self._degree, self._period = knots, degree, period
+
+    def at(self, x: _Floats) -> tuple[NDArray[np.intp], _Floats, _Floats]:
+        """Index, value and slope of the ``degree + 1`` functions, on a new last axis.
+
+        The recursion of Cox and de Boor. Outside the knots the end pieces go on.
+        """
+        knots, degree = self._knots, self._degree
+        if self._period:
+            first = knots[degree]
+            x = first + np.mod(x - first, self._period)
+        span = np.searchsorted(knots, x, side="right") - 1
+        span = np.clip(span, degree, len(knots) - degree - 2)
+        values = [np.ones(x.shape)]
+        slopes = [np.zeros(x.shape)]
+        for order in range(1, degree + 1):
+            raised = [np.zeros(x.shape) for _ in range(order + 1)]
+            slopes = [np.zeros(x.shape) for _ in range(order + 1)]
+            for i, value in enumerate(values):
+                low, high = knots[span + 1 - order + i], knots[span + 1 + i]
+                share = value / (high - low)
+                raised[i] += (high - x) * share
+                raised[i + 1] += (x - low) * share
+                slopes[i] -= order * share
+                slopes[i + 1] += order * share
+            values = raised
+        index = span[..., None] + np.arange(-degree, 1)
+        return index, np.stack(values, axis=-1), np.stack(slopes, axis=-1)
+
+
+def _spline_parts(spline: Geom_BSplineSurface) -> tuple[_BSplineBasis, _BSplineBasis, _Floats]:
+    """The functions along u and v, and the poles by u and v as ``(w x, w y, w z, w)``."""
+    u_period = spline.UPeriod() if spline.IsUPeriodic() else 0.0
+    v_period = spline.VPeriod() if spline.IsVPeriodic() else 0.0
+    if u_period or v_period:
+        spline = spline.Copy()  # the original belongs to the face
+        if u_period:
+            spline.SetUNotPeriodic()
+        if v_period:
+            spline.SetVNotPeriodic()
+    rows, columns = range(1, spline.NbUPoles() + 1), range(1, spline.NbVPoles() + 1)
+    points = np.array([[_xyz(spline.Pole(i, j)) for j in columns] for i in rows])
+    points -= points.mean(axis=(0, 1))  # keeps the precision of a body far from the origin
+    weights = np.ones((*points.shape[:2], 1))
+    if spline.IsURational() or spline.IsVRational():
+        weights[..., 0] = [[spline.Weight(i, j) for j in columns] for i in rows]
+    return (
+        _BSplineBasis(_to_array(spline.UKnotSequence()), spline.UDegree(), u_period),
+        _BSplineBasis(_to_array(spline.VKnotSequence()), spline.VDegree(), v_period),
+        np.concatenate((points * weights, weights), axis=2),
+    )
+
+
+def _is_translated_line(poles: _Floats) -> bool:
+    """Whether the first parameter only moves a point along one fixed vector.
+
+    So it does on a plane, a cylinder or an extrusion written as a spline. The density is then
+    constant along that parameter.
+    """
+    if len(poles) != 2:
+        return False
+    weights = poles[..., 3]
+    points = poles[..., :3] / weights[..., None]
+    lines = points[1] - points[0]
+    rounding = _SPLINE_ROUNDING * float(np.ptp(points, axis=(0, 1)).max())
+    return bool(
+        np.allclose(weights[0], weights[1], rtol=_SPLINE_ROUNDING, atol=0.0)
+        and np.abs(lines - lines[0]).max() <= rounding
+    )
+
+
+def _interval_ends(count: Callable[..., int], fill: Callable[..., None]) -> _Floats:
+    """Ends of the intervals on which an OCCT adaptor is smooth, from its two methods."""
+    ends = Array1_double(1, count(GeomAbs_CN) + 1)
+    fill(ends, GeomAbs_CN)
+    return _to_array(ends)
+
+
+def _to_array(values: Array1_double) -> _Floats:
+    # Iterating over an OCCT array is about 100 times slower.
+    return np.array([values.Value(i) for i in range(values.Lower(), values.Upper() + 1)])
+
+
+@dataclass(frozen=True)
+class _Outline:
+    """An edge of a face in the parameters ``(p, q)`` of :class:`_AreaDensity`."""
+
+    curve: BRepAdaptor_Curve2d | Geom2dAdaptor_Curve
+    sign: float
+    p_is_u: bool
+
+    def at(self, t: _Floats) -> _Floats:
+        """``p``, ``q`` and the derivative of ``q``, on a new last axis."""
+        point, tangent = gp_Pnt2d(), gp_Vec2d()
+        if self.curve.GetType() == GeomAbs_Line:
+            self.curve.D1(0.0, point, tangent)
+            u, v = point.X() + t * tangent.X(), point.Y() + t * tangent.Y()
+            if self.p_is_u:
+                return np.stack((u, v, np.full(t.shape, tangent.Y())), axis=-1)
+            return np.stack((v, u, np.full(t.shape, tangent.X())), axis=-1)
+        rows = []
+        for value in t.ravel().tolist():
+            self.curve.D1(value, point, tangent)
+            if self.p_is_u:
+                rows.append((point.X(), point.Y(), tangent.Y()))
+            else:
+                rows.append((point.Y(), point.X(), tangent.X()))
+        return np.array(rows).reshape(*t.shape, 3)
+
+    def crossings(self, t: _Floats, points: _Floats, density: _AreaDensity) -> list[float]:
+        """Parameters between the ascending ``t`` where the edge crosses a knot inside the face.
+
+        One crossing at most is found between two neighbors in ``t``, and none next to a point
+        that is on the knot but for rounding, as on an edge along the knot.
+        """
+        found = []
+        point = gp_Pnt2d()
+        for axis, ends in enumerate((density.p_knots, density.q_knots)):
+            knots = ends[1:-1]
+            coordinate = 1 if (axis == 0) == self.p_is_u else 2  # u or v
+            side = np.searchsorted(knots, points[:, axis])
+            rounding = _ON_KNOT * (ends[-1] - ends[0])
+            for i in np.flatnonzero(side[1:] != side[:-1]):
+                knot = float(knots[min(side[i], side[i + 1])])
+                if np.abs(points[i : i + 2, axis] - knot).min() <= rounding:
+                    continue
+                low, high = float(t[i]), float(t[i + 1])
+                low_is_below = bool(points[i, axis] < knot)
+                while low < (middle := (low + high) / 2.0) < high:
+                    self.curve.D0(middle, point)
+                    if (point.Coord(coordinate) < knot) == low_is_below:
+                        low = middle
+                    else:
+                        high = middle
+                found.append(low)
+        return found
+
+
+def _outlines(face: TopoDS_Face, density: _AreaDensity) -> list[_Outline] | None:
+    """The edges of ``face``, or ``None`` when the parameters do not tell what they enclose.
+
+    So it is when an edge has no curve in the parameters, and when a wire is not closed there,
+    for example around a cylinder whose seam edge is missing.
+    """
+    p_is_u = density.p_is_u
+    if not _has_wires(face):
+        # The strips below start at the lowest p, so only the side at the highest p counts.
+        p, low, high = density.p_knots[-1], density.q_knots[0], density.q_knots[-1]
+        start, along = (p, low), (0.0, 1.0)
+        if not p_is_u:
+            start, along = start[::-1], along[::-1]
+        side = Geom2dAdaptor_Curve(
+            Geom2d_Line(gp_Pnt2d(*start), gp_Dir2d(*along)), 0.0, float(high - low)
+        )
+        return [_Outline(side, 1.0 if p_is_u else -1.0, p_is_u)]
+    p_size, q_size = np.ptp(density.p_knots), np.ptp(density.q_knots)
+    outlines: list[_Outline] = []
+    forward = face.Oriented(TopAbs_FORWARD)
+    wires = TopExp_Explorer(forward, TopAbs_WIRE)
+    while wires.More():
+        gap = np.zeros(2)
+        edges = TopExp_Explorer(wires.Current(), TopAbs_EDGE)
+        while edges.More():
+            edge = _to_edge(edges.Current())
+            if edge.Orientation() in (TopAbs_FORWARD, TopAbs_REVERSED):
+                if BRep_Tool.CurveOnSurface_s(edge, _to_face(forward), 0.0, 0.0) is None:
+                    return None  # OCCT's adaptor would crash the process
+                sign = 1.0 if edge.Orientation() == TopAbs_FORWARD else -1.0
+                outline = _Outline(BRepAdaptor_Curve2d(edge, _to_face(forward)), sign, p_is_u)
+                ends = np.array([outline.curve.FirstParameter(), outline.curve.LastParameter()])
+                first, last = outline.at(ends)[:, :2]
+                gap += sign * (last - first)
+                outlines.append(outline)
+            edges.Next()
+        if abs(gap[0]) > _OUTLINE_GAP * p_size or abs(gap[1]) > _OUTLINE_GAP * q_size:
+            return None
+        wires.Next()
+    return outlines
+
+
+def _strip_integrals(density: _AreaDensity, ends: _Floats, q: _Floats, weights: _Floats) -> _Floats:
+    """Weighted sums over ``ends[j]`` to ``ends[j + 1]`` at ``q[i]``, as ``[i, j]``."""
+    size = np.diff(ends)
+    p = (ends[:-1, None] + size[:, None] * _GAUSS_NODES).ravel()
+    rows = max(1, _AREA_POINTS_AT_ONCE // len(p))
+    sums = np.empty((len(q), len(size)))
+    for start in range(0, len(q), rows):
+        part = slice(start, start + rows)
+        values = density.at(p, q[part])
+        sums[part] = values.reshape(len(values), len(size), -1) @ weights
+    return sums * size
+
+
+def _strip_ends(density: _AreaDensity, allowed_m2: float) -> _Floats:
+    """The knots along ``p``, with more points between them where the rule needs them."""
+    ends = density.p_knots
+    q_ends = density.q_knots
+    middle = (q_ends[:-1] + q_ends[1:]) / 2.0
+    offset = np.diff(q_ends) * 0.4
+    q = np.concatenate((middle - offset, middle, middle + offset))
+    q_size = float(q_ends[-1] - q_ends[0])
+    used = 0
+    while True:
+        error = np.abs(_strip_integrals(density, ends, q, _GAUSS_ERROR_WEIGHTS)).max(axis=0)
+        poor = np.flatnonzero(error * q_size > allowed_m2 / len(error))
+        used += len(q) * len(error) * len(_GAUSS_NODES)
+        if not len(poor) or used > _AREA_MAX_POINTS:
+            return ends
+        ends = np.sort(np.concatenate((ends, (ends[poor] + ends[poor + 1]) / 2.0)))
+
+
+def _strips_m2(density: _AreaDensity, ends: _Floats, p: _Floats, q: _Floats) -> _Floats:
+    """Integral of ``density`` along ``p`` from its lowest knot to ``p[i]``, at ``q[i]``."""
+    strips: _Floats
+    if density.is_constant_in_p:
+        strips = density.at(ends[:1], q)[:, 0] * (p - ends[0])
+        return strips
+    whole = _strip_integrals(density, ends, q, _GAUSS_WEIGHTS)
+    before = np.concatenate((np.zeros((len(q), 1)), np.cumsum(whole, axis=1)), axis=1)
+    part = np.clip(np.searchsorted(ends, p, side="right") - 1, 0, len(ends) - 2)
+    rest = p - ends[part]
+    values = density.at(ends[part][:, None] + rest[:, None] * _GAUSS_NODES, q)
+    strips = before[np.arange(len(q)), part] + values @ _GAUSS_WEIGHTS * rest
+    return strips
+
+
+def _face_area_m2(face: TopoDS_Face, allowed_m2: float) -> float | None:
+    """Area of ``face`` with an error near ``allowed_m2``, or ``None``: see :func:`_outlines`.
+
+    Like OCCT's fixed rule: by Green's theorem the area is the integral, along the edges, of
+    the integral across the face (:func:`_strips_m2`). Unlike it, both integrals are split at
+    the knots, and further until two Gauss rules agree.
+    """
+    density = _AreaDensity(BRepAdaptor_Surface(face, True))
+    outlines = _outlines(face, density)
+    if outlines is None:
+        return None
+    ends = density.p_knots
+    if not density.is_constant_in_p:
+        ends = _strip_ends(density, allowed_m2)
+    parts: list[tuple[_Outline, float, float]] = []
+    for outline in outlines:
+        curve = outline.curve
+        for low, high in itertools.pairwise(_interval_ends(curve.NbIntervals, curve.Intervals)):
+            # With both ends: a knot next to an end is not seen by the nodes of the rule.
+            cuts: list[float] = []
+            if len(density.p_knots) > 2 or len(density.q_knots) > 2:
+                t = np.linspace(low, high, _CROSSING_SAMPLES)
+                cuts = sorted(outline.crossings(t, outline.at(t), density))
+            parts += [(outline, a, b) for a, b in itertools.pairwise((low, *cuts, high))]
+    allowed_m2 /= max(1, len(parts))
+    area = 0.0
+    points_used = 0
+    while parts:
+        starts = np.array([part[1] for part in parts])
+        size = np.array([part[2] for part in parts]) - starts
+        t = starts[:, None] + size[:, None] * _GAUSS_NODES
+        points = np.stack([part[0].at(row) for part, row in zip(parts, t, strict=True)])
+        p, q, slope = np.moveaxis(points.reshape(-1, 3), 1, 0)
+        strips = np.zeros(len(p))
+        # An edge at a constant q adds nothing.
+        used = np.flatnonzero(slope)
+        if len(used):
+            strips[used] = _strips_m2(density, ends, p[used], q[used]) * slope[used]
+        values = strips.reshape(t.shape) * size[:, None]
+        totals = values @ _GAUSS_WEIGHTS
+        poor = np.abs(values @ _GAUSS_ERROR_WEIGHTS) > allowed_m2
+        points_used += t.size * len(ends) * len(_GAUSS_NODES)
+        if points_used > _AREA_MAX_POINTS:
+            poor[:] = False
+        split: list[tuple[_Outline, float, float]] = []
+        for i, (outline, start, end) in enumerate(parts):
+            if not poor[i]:
+                area += outline.sign * float(totals[i])
+                continue
+            order = np.argsort(t[i])
+            cuts = sorted(outline.crossings(t[i][order], points[i][order], density)) or [
+                (start + end) / 2.0
+            ]
+            split += [(outline, a, b) for a, b in itertools.pairwise((start, *cuts, end))]
+        parts = split
+    return area if density.p_is_u else -area
+
+
+def _fixed_area_m2(shape: TopoDS_Shape) -> float:
+    """Area of ``shape`` by OCCT's fixed Gauss rule."""
     properties = GProp_GProps()
     BRepGProp.SurfaceProperties_s(shape, properties)
     return float(properties.Mass())
+
+
+def _free_form_area_m2(shape: TopoDS_Shape) -> float | None:
+    """Area of a ``shape`` with free-form faces, integrated adaptively, or ``None``.
+
+    ``None`` means that OCCT's fixed rule has to do: :func:`_free_form_faces` finds no such
+    faces, :func:`_outlines` finds no outline for one of them, or OCCT failed.
+    """
+    found = _free_form_faces(shape)
+    if found is None:
+        return None
+    faces, _ = found
+    fixed_m2 = [abs(_fixed_area_m2(face)) for face in faces]
+    mean_m2 = math.fsum(fixed_m2) / len(faces)
+    if not (math.isfinite(mean_m2) and mean_m2 > 0.0):
+        return None
+    areas_m2: list[float] = []
+    for face, face_fixed_m2 in zip(faces, fixed_m2, strict=True):
+        # These add up to the precision of the whole; a small face need not be as exact.
+        allowed_m2 = _FREE_FORM_AREA_RTOL * (face_fixed_m2 + mean_m2) / 2.0
+        try:
+            face_m2 = _face_area_m2(face, allowed_m2)
+        except Exception as exc:
+            # OCCT exceptions have no common base class but Exception; see :func:`_occt_errors`.
+            if not type(exc).__module__.startswith("OCP."):
+                raise
+            return None
+        if face_m2 is None or not math.isfinite(face_m2):
+            return None
+        areas_m2.append(face_m2)
+    return math.fsum(areas_m2)
+
+
+def area_m2(shape: TopoDS_Shape) -> float:
+    """Total surface area of ``shape`` in square meters (the shape must be in meters).
+
+    A shape with only planes, cylinders, cones, spheres and tori gets the area of OCCT's fixed
+    Gauss rule. Free-form faces have the error that :func:`volume_m3` avoids: up to 0.4 % for
+    primitives with holes converted to NURBS (#2658). OCCT has no adaptive form for areas that
+    splits at the knots, so a shape with such faces is integrated here, face by face, with
+    :data:`_FREE_FORM_AREA_RTOL` (#2710). It keeps the fixed rule, and its error, in the cases
+    listed at :func:`_free_form_area_m2`.
+
+    The faces are not split with OCCT (``ShapeUpgrade_ShapeConvertToBezier``) instead: that
+    lost the area of a whole face for 1 of 190 random bodies, without an error.
+    """
+    free_form_m2 = _free_form_area_m2(shape)
+    if free_form_m2 is not None:
+        return free_form_m2
+    return _fixed_area_m2(shape)
 
 
 @dataclass(frozen=True)

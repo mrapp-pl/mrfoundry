@@ -209,8 +209,7 @@ def test_a_nurbs_body_keeps_its_volume_through_a_step_file(tmp_path: Path) -> No
     """With the fixed rule the two volumes differed by 5e-6, more than ``verify`` allows."""
     body = _to_nurbs(_cone_with_blind_hole())
     path = tmp_path / "cone.step"
-    # Not ``verify=True``: it still refuses this file for its area, which has the same error.
-    write_step(body, path, verify=False)
+    write_step(body, path, verify=True)
 
     assert volume_m3(read_step(path)) == pytest.approx(volume_m3(body), rel=STEP_VERIFY_RTOL)
 
