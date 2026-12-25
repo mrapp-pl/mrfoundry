@@ -5,6 +5,7 @@ importlib mode gives test modules names the child cannot import. The tests put t
 directory on ``sys.path``, which the child inherits.
 """
 
+import atexit
 import os
 import sys
 import threading
@@ -21,6 +22,25 @@ def count_to(report: ProgressReport, n: int) -> str:
     for i in range(n):
         report(i)
     return f"counted to {n}"
+
+
+class _WritesWhenFreed:
+    def __init__(self, path: str) -> None:
+        self._path = path
+
+    # Defaults, because the names of a module can be gone when it is freed.
+    def __del__(self, open: Any = open) -> None:
+        open(self._path, "x").close()
+
+
+_freed_at_exit: _WritesWhenFreed | None = None
+
+
+def note_how_the_process_ends(report: ProgressReport, exit_file: str, freed_file: str) -> None:
+    """``exit_file`` is made by an exit function, ``freed_file`` when this module is freed."""
+    global _freed_at_exit
+    _freed_at_exit = _WritesWhenFreed(freed_file)
+    atexit.register(lambda: open(exit_file, "x").close())
 
 
 def report_then_sleep(report: ProgressReport) -> None:
