@@ -539,12 +539,11 @@ saved before the mold top and parting plane existed shows them as "not set" (`mr
 top: not set`).
 
 A warning sign (⚠) after a modulus in the Project panel means that the analysis should be run
-again. The tooltip of the modulus gives the reason, which is an older modulus method,
-triangles that face the wrong way, or both; the notes below explain them.
+again. The tooltip of the modulus gives the reason, which is an older modulus method, triangles
+that face the wrong way, or both; the notes below explain them.
 
 The note "Computed with an older modulus method (v3, current v4); run the analysis again": the
-analysis was computed with an earlier version of the
-modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
+analysis was computed with an earlier version of the modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
 The note "Computed with an older distance analysis (v4, current v5); run the analysis again", or a
@@ -554,8 +553,8 @@ necks, the feeding routes and the padding advice) can be wrong. Run **Analysis >
 `mrf analyze`) and find the hot spots in the new analysis.
 
 The note "Stored before the program turned triangles that face the wrong way at import; ...", also
-in the tooltip of a modulus with a warning sign (⚠), or a warning about it with the hot spots: some triangles of the model face the other way than their
-neighbors, and an earlier version of the program left the overlap of two bodies of such a model
+in the tooltip of a modulus with a warning sign (⚠), or a warning about it with the hot spots: some
+triangles of the model face the other way than their neighbors, and an earlier version of the program left the overlap of two bodies of such a model
 empty in the voxel grid. The modulus, the hot spots and the necks can then be wrong, for example a
 modulus that is too small. Run **Analysis > Analyze** again (or `mrf analyze`): the import now turns
 such triangles where it can. Follow the advice of the stored warnings to repair the orientation in
