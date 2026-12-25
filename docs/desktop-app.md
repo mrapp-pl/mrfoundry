@@ -604,7 +604,8 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
   that the hot spots depend on the grid, or that only the necks do. When the estimated voxel
-  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first.
+  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first. It also says
+  that the computation cannot be canceled once it has started.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,

@@ -808,7 +808,9 @@ def test_the_buttons_stay_on_a_screen_too_low_for_the_texts(
     assert not dialog.hasHeightForWidth()
     assert dialog.frameGeometry().top() >= 0
     assert dialog.frameGeometry().bottom() < screen_px
-    for widget in (dialog.error_label, dialog.buttons):
+    # The sentence about canceling too: the user must see it before pressing OK.
+    for widget in (dialog.no_cancel_label, dialog.error_label, dialog.buttons):
+        assert widget.parentWidget() is dialog  # not in the part that scrolls
         assert dialog.rect().contains(widget.geometry())
     area = dialog.scroll_area
 

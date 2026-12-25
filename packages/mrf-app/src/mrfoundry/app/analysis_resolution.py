@@ -26,8 +26,8 @@ It also says that a running analysis cannot be canceled, because the app has no 
 job (:mod:`mrfoundry.app.background_jobs`) and a long one can only be waited for.
 
 The dialog is always as high as its wrapped texts need at its width, up to the height of the
-screen. On a lower screen the texts and fields scroll, and the message about an invalid length
-and the buttons stay below them.
+screen. On a lower screen the hints and fields scroll. The sentence about canceling, the
+message about an invalid length and the buttons stay below them.
 """
 
 from __future__ import annotations
@@ -291,10 +291,11 @@ class AnalysisResolutionDialog(QDialog):
         body_layout.addWidget(self.spacing_check)
         body_layout.addWidget(self.spacing_edit)
         body_layout.addWidget(self.spacing_hint_label)
-        body_layout.addWidget(self.no_cancel_label)
         self.scroll_area = _ScrollArea(body)
         layout = QVBoxLayout(self)
         layout.addWidget(self.scroll_area)
+        # Below the scroll area, so that it is in view next to OK also on a low screen.
+        layout.addWidget(self.no_cancel_label)
         layout.addWidget(self.error_label)
         layout.addWidget(self.buttons)
         # After its fields, so that the dialog opens with focus on the first checkbox. Qt skips
