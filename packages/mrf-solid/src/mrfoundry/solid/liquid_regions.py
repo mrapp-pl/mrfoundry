@@ -749,7 +749,11 @@ def _related(old: _Labeling, new: _Labeling) -> tuple[IndexArray, IndexArray]:
         nothing = np.zeros(0, dtype=np.intp)
         return nothing, nothing
     base = new.count + 1
-    pair = _part(old, low, high).astype(np.intp) * base + _part(new, low, high)
+    # In place, because "a * b + c" holds two such arrays at one time where NumPy cannot use the
+    # first one again, as on Windows.
+    pair = _part(old, low, high).astype(np.intp)
+    pair *= base
+    pair += _part(new, low, high)
     pairs = (old.count + 1) * base
     if pairs <= pair.size:
         found = np.flatnonzero(np.bincount(pair.reshape(-1), minlength=pairs))

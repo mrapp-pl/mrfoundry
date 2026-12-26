@@ -497,4 +497,4 @@ def test_the_observers_hold_the_memory_that_they_say(sand_only_around: bool) -> 
         meters[1].peak / LiquidRegions().memory_bytes(domain),
     ]
     assert 0.95 <= shares[0] <= 1.02
-    assert 0.75 <= shares[1] <= 1.02
+    assert 0.7 <= shares[1] <= 1.02
