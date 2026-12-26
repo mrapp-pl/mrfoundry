@@ -78,21 +78,25 @@ from mrfoundry.solid import (
     simulate_solidification,
 )
 from mrfoundry.workflow import (
+    RISER_COMPARISON_LIMITS,
     STAGE_GRID_GENERATION,
     STAGE_MATERIAL_DOMAIN,
     STAGE_MODEL_IMPORT,
     STAGE_RUN_ESTIMATE,
     STAGE_SOLIDIFICATION,
     BodyRole,
+    BodyTimes,
     MissingInputsError,
     MoldAssemblyBody,
     RunLimits,
     RunProgress,
     RunRefusedError,
     SolidificationInputs,
+    SolidificationOrder,
     SolidificationRun,
     SourcedValue,
     check_hot_spots,
+    compare_risers_with_casting,
     create_project_from_import,
     import_casting_model,
     prepare_solidification,
@@ -474,6 +478,101 @@ def test_each_riser_has_its_own_time_in_any_order_of_the_bodies() -> None:
         assert 1.5 * times[0] < times[1] < times[2]
         found.append(times)
     assert found[0] == found[1]
+
+
+def test_a_run_and_its_file_tell_which_riser_is_solid_first(tmp_path: Path) -> None:
+    run = plate_run(riser("large", 0.005, 0.035), riser("small", 0.09, 0.02))
+    large, small = compared = compare_risers_with_casting(run.bodies, run.result.end_time_s)
+    assert (large.name, large.order) == ("large", SolidificationOrder.AFTER)
+    assert (small.name, small.order) == ("small", SolidificationOrder.BEFORE)
+    assert large.solid_after_casting_s is not None
+    assert small.solid_after_casting_s is not None
+    assert small.solid_after_casting_s < 0.0 < large.solid_after_casting_s
+    loaded = saved(run, tmp_path)
+    assert loaded.workflow_provenance is not None
+    bodies = [BodyTimes(**body) for body in loaded.workflow_provenance["bodies"]]
+    assert compare_risers_with_casting(bodies, loaded.end_time_s) == compared
+
+
+CASTING_BODY, RISER_BODY = MaterialCategory.CASTING, MaterialCategory.RISER
+
+
+def solid_at(category: MaterialCategory, name: str, time_s: float | None) -> BodyTimes:
+    return BodyTimes(name, category, 1e-3, time_s, 1e-4 if time_s is None else 0.0)
+
+
+def orders(bodies: Iterable[BodyTimes]) -> dict[str, tuple[str, float | None]]:
+    return {
+        c.name: (c.order.value, c.solid_after_casting_s)
+        for c in compare_risers_with_casting(bodies, 1000.0)
+    }
+
+
+def test_risers_are_compared_with_the_last_cell_of_the_whole_casting() -> None:
+    bodies = [
+        solid_at(RISER_BODY, "a", 130.0),
+        solid_at(CASTING_BODY, "casting", 80.0),
+        solid_at(CASTING_BODY, "boss", 100.0),
+        BodyTimes("hidden", CASTING_BODY, 0.0, None, 0.0),  # no cell, so no part of the casting
+        solid_at(MaterialCategory.GATING, "gating", 900.0),
+        solid_at(RISER_BODY, "b", 90.0),
+        solid_at(RISER_BODY, "c", 100.0),
+        solid_at(RISER_BODY, "d", None),
+        BodyTimes("e", RISER_BODY, 0.0, None, 0.0),
+    ]
+    assert orders(bodies) == {
+        "a": ("after", 30.0),
+        "b": ("before", -10.0),
+        "c": ("same", 0.0),
+        "d": ("after", None),  # not solid at the end, but the casting was
+        "e": ("unknown", None),
+    }
+    # One part of the casting was not solid at the end, so every riser that was is first.
+    bodies[1] = solid_at(CASTING_BODY, "casting", None)
+    assert orders(bodies) == {
+        "a": ("before", None),
+        "b": ("before", None),
+        "c": ("before", None),
+        "d": ("unknown", None),
+        "e": ("unknown", None),
+    }
+    assert orders(bodies[:1]) == {"a": ("unknown", None)}
+    assert orders([]) == {}
+
+
+@pytest.mark.parametrize(
+    ("riser_s", "casting_s", "text"),
+    [
+        (1334.5, 100.0, "solid 1230 s after the last voxel of the casting (riser 1330 s, casting"),
+        (2.521, 5.2571, "solid 2.74 s before the last voxel of the casting (riser 2.52 s, casting"),
+        (597.3, 600.0, "solid 2.7 s before the last voxel of the casting (riser 597 s, casting 60"),
+        (9.0, 9.0, "solid at the same time as the last voxel of the casting (riser 9 s, casting 9"),
+        (None, 400.0, "solid after the casting, by more than 1600 s. The last voxel of the cas"),
+        (500.0, None, "solid before the casting, by more than 1500 s. The riser was solid at 500"),
+        # 99.96 s and 1239 s: rounded to the nearest, "more than" would be false.
+        (None, 1900.04, "solid after the casting, by more than 99.9 s. The last voxel"),
+        (761.0, None, "solid before the casting, by more than 1230 s. The riser was"),
+        (2000.0, None, "solid before the casting. The riser was solid at 2000 s, and part"),
+        (None, None, "not known whether it or the casting was solid first"),
+    ],
+)
+def test_the_comparison_reads_as_plain_times(
+    riser_s: float | None, casting_s: float | None, text: str
+) -> None:
+    bodies = [solid_at(CASTING_BODY, "casting", casting_s), solid_at(RISER_BODY, "x", riser_s)]
+    (comparison,) = compare_risers_with_casting(bodies, 2000.0)
+    assert comparison.describe().startswith(f"Riser 'x': {text}")
+
+
+def test_the_limits_of_the_comparison_say_what_it_does_not_cover() -> None:
+    for said in (
+        "whole casting, not with the part",
+        "can come from the voxel grid alone",
+        "repeat the run with a smaller voxel",
+        "does not check the riser necks, the feeding distance or centerline porosity",
+        "does not show that a riser feeds",
+    ):
+        assert said in RISER_COMPARISON_LIMITS
 
 
 def test_the_example_of_the_issue_gives_its_times() -> None:

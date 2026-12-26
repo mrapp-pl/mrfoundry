@@ -111,9 +111,10 @@ import math
 import os
 import statistics
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from decimal import ROUND_DOWN, Context
 from enum import StrEnum
 from functools import partial
 from numbers import Real
@@ -184,6 +185,7 @@ __all__ = [
     "OUTPUT_BYTES_PER_CELL",
     "POUR_TEMPERATURE_PARAMETER",
     "PROFILE_MATERIALS_QUANTITY",
+    "RISER_COMPARISON_LIMITS",
     "RUN_BYTES_PER_CELL",
     "STAGE_MATERIAL_DOMAIN",
     "STAGE_RUN_ESTIMATE",
@@ -200,14 +202,17 @@ __all__ = [
     "MoldAssemblyBody",
     "PreparedSolidification",
     "RegionTimes",
+    "RiserComparison",
     "RunEstimate",
     "RunLimits",
     "RunProgress",
     "RunProgressReporter",
     "RunRefusedError",
     "SolidificationInputs",
+    "SolidificationOrder",
     "SolidificationRun",
     "StopRequest",
+    "compare_risers_with_casting",
     "prepare_solidification",
     "run_solidification",
 ]
@@ -591,6 +596,151 @@ class BodyTimes:
     volume_m3: float
     last_solidification_time_s: float | None
     unfinished_volume_m3: float
+
+
+RISER_COMPARISON_LIMITS: Final = (
+    "This compares each riser with the last voxel of the whole casting, not with the part of the "
+    "casting it is meant to feed. A small difference can come from the voxel grid alone, and so "
+    "can its sign: repeat the run with a smaller voxel. The comparison does not check the riser "
+    "necks, the feeding distance or centerline porosity, so it does not show that a riser feeds "
+    "the casting."
+)
+"""What a :class:`RiserComparison` leaves out. Show it with the numbers."""
+
+
+class SolidificationOrder(StrEnum):
+    """Whether a riser was solid before or after the casting."""
+
+    BEFORE = "before"
+    AFTER = "after"
+    SAME = "same"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class RiserComparison:
+    """Which was solid first, one riser or the whole casting, and by how much.
+
+    Plain times, not a verdict and without a threshold; see :data:`RISER_COMPARISON_LIMITS`. When
+    the run ended before all metal was solid, a body that was solid by then can still have melted
+    again later, so the comparison is that at the end of the run.
+
+    Attributes:
+        name: name of the riser.
+        order: whether the riser was solid before or after the last cell of the casting. It is
+            known too when only one of the two was solid at the end of the run: that one was
+            first. Unknown when both were not solid, or when one of them has no cell.
+        riser_time_s: last solidification time of the riser; ``None`` when part of it was not
+            solid at the end of the run, or when it has no cell.
+        casting_time_s: the same of the whole casting.
+        end_time_s: end of the run.
+    """
+
+    name: str
+    order: SolidificationOrder
+    riser_time_s: float | None
+    casting_time_s: float | None
+    end_time_s: float
+
+    @property
+    def solid_after_casting_s(self) -> float | None:
+        """Time of the riser minus that of the casting: negative when the riser was solid first.
+
+        ``None`` when one of the two times is not known, even if the order is.
+        """
+        if self.riser_time_s is None or self.casting_time_s is None:
+            return None
+        return self.riser_time_s - self.casting_time_s
+
+    def describe(self) -> str:
+        """The comparison with its times in one sentence, each rounded to three digits."""
+        riser, end = f"Riser {self.name!r}", _three_digits(self.end_time_s)
+        difference_s = self.solid_after_casting_s
+        if self.order is SolidificationOrder.UNKNOWN:
+            return (
+                f"{riser}: not known whether it or the casting was solid first, because both were "
+                f"not solid at the end of the run ({end} s) or one of them has no voxel."
+            )
+        if self.riser_time_s is None:
+            assert self.casting_time_s is not None
+            casting_s = self.casting_time_s
+            return (
+                f"{riser}: solid after the casting{_lead(self.end_time_s - casting_s)}. The "
+                f"last voxel of the casting was solid at {_three_digits(casting_s)} s, and part of "
+                f"the riser was not solid at the end of the run ({end} s)."
+            )
+        riser_s = _three_digits(self.riser_time_s)
+        if self.casting_time_s is None:
+            return (
+                f"{riser}: solid before the casting{_lead(self.end_time_s - self.riser_time_s)}"
+                f". The riser was solid at {riser_s} s, and part of the casting was not solid at "
+                f"the end of the run ({end} s)."
+            )
+        assert difference_s is not None
+        times = f"(riser {riser_s} s, casting {_three_digits(self.casting_time_s)} s)"
+        if self.order is SolidificationOrder.SAME:
+            return f"{riser}: solid at the same time as the last voxel of the casting {times}."
+        return (
+            f"{riser}: solid {_three_digits(abs(difference_s))} s {self.order.value} the last "
+            f"voxel of the casting {times}."
+        )
+
+
+def _three_digits(value: float) -> str:
+    return f"{float(f'{value:.3g}'):g}"
+
+
+def _lead(difference_s: float) -> str:
+    """The least lead of the body that was solid first, rounded down so that it stays true."""
+    if difference_s <= 0.0:
+        return ""
+    down = Context(prec=3, rounding=ROUND_DOWN).create_decimal(difference_s)
+    return f", by more than {float(down):g} s"
+
+
+def compare_risers_with_casting(
+    bodies: Iterable[BodyTimes], end_time_s: float
+) -> tuple[RiserComparison, ...]:
+    """Compare the last solidification time of each riser with that of the whole casting.
+
+    Args:
+        bodies: the times of the metal bodies: :attr:`SolidificationRun.bodies`, or
+            ``BodyTimes(**body)`` for each of ``workflow_provenance["bodies"]`` of a loaded result.
+        end_time_s: end of the run, ``end_time_s`` of the result.
+
+    Returns:
+        One comparison per riser, in the order given. Show :data:`RISER_COMPARISON_LIMITS` with
+        them.
+    """
+    given = tuple(bodies)
+    # The category is a text in a results file, so it is compared with ==.
+    casting = [b for b in given if b.category == MaterialCategory.CASTING and b.volume_m3 > 0.0]
+    known_s = [
+        b.last_solidification_time_s for b in casting if b.last_solidification_time_s is not None
+    ]
+    casting_s = max(known_s) if known_s and len(known_s) == len(casting) else None
+
+    def order(riser: BodyTimes) -> SolidificationOrder:
+        riser_s = riser.last_solidification_time_s
+        if not casting or riser.volume_m3 == 0.0 or (riser_s is None and casting_s is None):
+            return SolidificationOrder.UNKNOWN
+        if riser_s is None:
+            return SolidificationOrder.AFTER
+        if casting_s is None or riser_s < casting_s:
+            return SolidificationOrder.BEFORE
+        return SolidificationOrder.AFTER if riser_s > casting_s else SolidificationOrder.SAME
+
+    return tuple(
+        RiserComparison(
+            name=body.name,
+            order=order(body),
+            riser_time_s=body.last_solidification_time_s,
+            casting_time_s=casting_s,
+            end_time_s=end_time_s,
+        )
+        for body in given
+        if body.category == MaterialCategory.RISER
+    )
 
 
 @dataclass(frozen=True, eq=False)
