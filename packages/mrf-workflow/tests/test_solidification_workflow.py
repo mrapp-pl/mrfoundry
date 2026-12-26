@@ -1812,9 +1812,12 @@ def niyama_observer() -> Niyama:
     return Niyama(EvaluationTemperature(temperature_k=790.0, source="fictitious"))
 
 
-@pytest.mark.parametrize("sand_m", [0.01, 0.1])  # 86 and 13 % of the cells are metal
+# 75 and 12 % of the cells are metal. With so much sand the larger cube takes ten times longer.
+@pytest.mark.parametrize(("size_m", "sand_m"), [(0.2, 0.01), (0.1, 0.05)])
 @pytest.mark.parametrize("name", ["niyama", "liquid_regions", "both"])
-def test_the_memory_of_the_estimate_counts_the_observers(sand_m: float, name: str) -> None:
+def test_the_memory_of_the_estimate_counts_the_observers(
+    size_m: float, sand_m: float, name: str
+) -> None:
     niyama, regions = niyama_observer(), LiquidRegions()
     by_name: dict[str, list[EstimatedObserver]] = {
         "niyama": [niyama],
@@ -1828,8 +1831,8 @@ def test_the_memory_of_the_estimate_counts_the_observers(sand_m: float, name: st
         sand_thickness_m=sand_m,
         settings=RunSettings(end_time_s=200.0, stop_when_solid=True),
     )
-    plain = prepare_solidification(t0.cube(0.2).mesh, given)
-    prepared = prepare_solidification(t0.cube(0.2).mesh, given, observers=observers)
+    plain = prepare_solidification(t0.cube(size_m).mesh, given)
+    prepared = prepare_solidification(t0.cube(size_m).mesh, given, observers=observers)
     tracemalloc.start()
     try:
         run = prepared.run()
@@ -1851,7 +1854,7 @@ def test_the_memory_of_the_estimate_counts_the_observers(sand_m: float, name: st
 def test_the_estimate_and_the_observers_work_with_an_open_top() -> None:
     niyama, regions = niyama_observer(), LiquidRegions()
     prepared = prepare_solidification(
-        t0.cube(0.2).mesh,
+        t0.cube(0.1).mesh,
         inputs(
             materials=by_id(alloy(), mold(c_p=10000.0), contact(1000.0)),
             open_casting_top=True,
@@ -1859,13 +1862,13 @@ def test_the_estimate_and_the_observers_work_with_an_open_top() -> None:
             mold_above_open_top_m=0.0,
             outer=OuterConditions(open_metal=Convection(1000.0, 300.0, "fictitious")),
             spacing_m=0.005,
-            sand_thickness_m=0.02,
+            sand_thickness_m=0.01,
             settings=RunSettings(end_time_s=200.0, stop_when_solid=True),
         ),
         observers=[niyama, regions],
     )
     shape = prepared.domain.domain.shape
-    assert shape == (48, 48, 44)  # no sand above the metal
+    assert shape == (24, 24, 22)  # no sand above the metal
     tracemalloc.start()
     try:
         run = prepared.run()
@@ -1878,7 +1881,7 @@ def test_the_estimate_and_the_observers_work_with_an_open_top() -> None:
     assert 0.96 * peak <= prepared.estimate.memory_bytes - unused <= 1.35 * peak
     assert run.bodies[0].last_solidification_time_s is not None
     # The open top counts as a surface of the metal, and the metal is liquid from the start.
-    assert np.all(niyama.result.surface_layer[4:44, 4:44, -1] == 1)
+    assert np.all(niyama.result.surface_layer[2:22, 2:22, -1] == 1)
     assert regions.result.regions[0].start_s == 0.0
 
 
