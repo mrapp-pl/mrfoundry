@@ -30,7 +30,7 @@ above it, except for the lines that change from run to run (dates, timings).
   validation cases and not physical constants.
 - This document states **no expected modulus**. Every number shown comes from running the
   code. The output samples were produced on `main` at commit `2511a7f`, those of the analysis
-  and the hot spots with `mrfoundry.analysis.distance_field v5` (issue #1067). The warning of zone 1
+  and the hot spots with `mrfoundry.analysis.distance_field v6` (issue #1067). The warning of zone 1
   of T1 came later, with #2572.
 - The voxel spacing is 5 mm, chosen so that the thinnest wall of the placeholder T4 (its 20 mm
   ribs) is resolved with 4 voxels across, which the analysis asks for; at 10 mm it warns.
@@ -81,7 +81,7 @@ $ uv run mrf analyze demo-placeholders/t1.mrcast --spacing-mm 5
 ```
 
 ```text
-analysis: mrfoundry.analysis.distance_field v5
+analysis: mrfoundry.analysis.distance_field v6
 grid: 62 x 62 x 22 voxels
 spacing: 4.996 x 4.998 x 5 mm
 max distance: 46.33 mm

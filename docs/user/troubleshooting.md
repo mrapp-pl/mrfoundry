@@ -308,8 +308,8 @@ column):
   that crosses itself is treated in the same way. A cavity that lies where the parts cross is filled
   with metal, because the metal is there twice and the cavity only once. For such a body, the volume
   behind the modulus is counted in voxels, so on a coarse grid the modulus can be some percent off;
-  the analysis warns when the voxels are too coarse for it. Such a model takes much longer than a
-  sound one. Examples from one computer: 20 s instead of 3 s with 170,000 triangles and 3 minutes
+  the analysis says so in a warning, and warns again when the volume is more than 8 % off. Such a
+  model takes much longer than a sound one. Examples from one computer: 20 s instead of 3 s with 170,000 triangles and 3 minutes
   instead of 16 s with 870,000, with up to twice the memory. With many long, narrow triangles it
   takes far longer still: 25 s with 15,000 triangles. A part can also be turned inside out, for
   example a sweep that twists over; its volume is then subtracted, and the analysis leaves that part
