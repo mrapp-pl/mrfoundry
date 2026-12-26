@@ -189,6 +189,7 @@ def test_slice_follows_the_axis_and_the_slider(window: "MainWindow", wait_until:
         assert high == pytest.approx(position_m)
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_worker_does_not_block_the_event_loop(
     window: "MainWindow",
     wait_until: WaitUntil,
@@ -197,7 +198,7 @@ def test_the_worker_does_not_block_the_event_loop(
 ) -> None:
     from PySide6.QtCore import QTimer
 
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
     from mrfoundry.workflow import CastingModelAnalysis, analyze_casting_model
 
     real_analysis = analyze_casting_model
@@ -210,7 +211,7 @@ def test_the_worker_does_not_block_the_event_loop(
         assert released_by_gui.wait(_BLOCK_TIMEOUT_S)
         return real_analysis(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(analysis_worker, "analyze_casting_model", blocking_analysis)
+    monkeypatch.setattr(child_jobs, "analyze_casting_model", blocking_analysis)
     ticks: list[int] = []
     timer = QTimer()
     timer.setInterval(1)
@@ -320,18 +321,19 @@ def test_polish_texts_after_switching(
     assert panel.windowTitle() == "Distance field"
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_failed_analysis_shows_a_warning(
     window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
     from mrfoundry.mesh import OpenSurfaceError
 
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
         raise OpenSurfaceError("voxelization needs a watertight surface mesh")
 
-    monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
+    monkeypatch.setattr(child_jobs, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
