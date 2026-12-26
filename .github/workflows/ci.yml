@@ -20,10 +20,12 @@ jobs:
   checks:
     name: checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The Windows run needed up to 28 minutes (successful runs measured on 2026-12-23) before the
-    # fast tests ran in parallel (#2065); a limit of 30 minutes cancelled a run whose tests had
-    # passed.
-    timeout-minutes: 45
+    # On 2026-12-25 successful Windows jobs took up to 44 minutes (run 51826707912), and the former
+    # limit of 45 minutes canceled two merge queue runs while no test had failed (51833402315 and
+    # 51837123149, #2804). The tests run in four parts since then. Keep the limit below the time
+    # after which the merge queue gives up, about 60 minutes. That time includes the wait for a
+    # runner, this limit does not.
+    timeout-minutes: 50
     permissions:
       contents: read
       actions: read  # look up the merge queue run of a commit that was pushed to main
@@ -105,10 +107,11 @@ jobs:
           --out-dir "${{ runner.temp }}/mrf-native-warnings"
           --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON
 
-      # `pytest -m "not slow"` in three processes at once, because one process uses one of the
-      # runner's cores and no single test is slow enough to be worth tuning (#2065). The parts
-      # were chosen on 2026-12-25 to bring their times closer together (#2593): app-1 is the mrf-app
-      # tests that match one pattern, app-2-solid is all of mrf-solid and the rest of mrf-app, and
+      # `pytest -m "not slow"` in four processes at once, one for each of the runner's four cores,
+      # because one process uses one core and no single test is slow enough to be worth tuning
+      # (#2065). The parts were chosen on 2026-12-25 from the times of the test files in the logs of
+      # the runs of that day (#2804): app-1 and app-2 are the mrf-app tests that match one pattern
+      # each, app-3-solid is the rest of mrf-app and all of mrf-analysis and mrf-solid, and
       # others is everything else, so a new test file directly in a tests folder needs no change
       # here. The step fails if a part fails or does not reach its summary line, or if the parts
       # together do not select as many tests as an undivided run. Every output line starts with the
@@ -121,7 +124,8 @@ jobs:
         if: steps.merge-queue.outputs.green != 'true'
         shell: bash
         run: |
-          app_1='packages/mrf-app/tests/test_[a-ceg]*.py'
+          app_1='packages/mrf-app/tests/test_[a-cef]*.py'
+          app_2='packages/mrf-app/tests/test_[g-m]*.py'
           logs="$RUNNER_TEMP/pytest-parts"
           mkdir "$logs"
 
@@ -164,13 +168,27 @@ jobs:
             } >> "$logs/report.md"
           }
 
-          names=(app-1 app-2-solid others all)
+          # TEMPORARY (#2804): cores and memory of the runner, removed before the merge.
+          echo "[diag] cores: $(nproc)"
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -Command 'while ($true) { $o = Get-CimInstance Win32_OperatingSystem; "{0} {1} {2} {3}" -f [int]($o.FreePhysicalMemory/1024), [int]($o.TotalVisibleMemorySize/1024), [int]($o.FreeVirtualMemory/1024), [int]($o.TotalVirtualMemorySize/1024); Start-Sleep 5 }' > "$logs/mem.txt" 2>&1 &
+          else
+            while sleep 5; do awk '/^MemAvailable/{a=$2} /^MemTotal/{t=$2} /^SwapFree/{f=$2} /^SwapTotal/{s=$2} END{print int(a/1024), int(t/1024), int(f/1024), int(s/1024)}' /proc/meminfo; done > "$logs/mem.txt" &
+          fi
+          mem_pid=$!
+
+          names=(app-1 app-2 app-3-solid others all)
           # shellcheck disable=SC2086  # the shell expands the pattern to the files
           run_part app-1 $app_1 &
           pids=($!)
-          run_part app-2-solid packages/mrf-app packages/mrf-solid --ignore-glob="$app_1" &
+          # shellcheck disable=SC2086
+          run_part app-2 $app_2 &
           pids+=($!)
-          run_part others packages tools --ignore=packages/mrf-app --ignore=packages/mrf-solid &
+          run_part app-3-solid packages/mrf-app packages/mrf-analysis packages/mrf-solid \
+            --ignore-glob="$app_1" --ignore-glob="$app_2" &
+          pids+=($!)
+          run_part others packages tools --ignore=packages/mrf-app --ignore=packages/mrf-analysis \
+            --ignore=packages/mrf-solid &
           pids+=($!)
           uv run pytest -m "not slow" --collect-only > "$logs/all.log" 2>&1 &
           pids+=($!)
@@ -198,16 +216,23 @@ jobs:
             fi
           done
 
+          kill "$mem_pid" || true
+          tr -d '\r' < "$logs/mem.txt" > "$logs/mem.tsv"
+          echo "[diag] $(wc -l < "$logs/mem.tsv") samples; MB: free total free-virtual/swap total-virtual/swap"
+          echo "[diag] first: $(head -n 1 "$logs/mem.tsv")"
+          echo "[diag] least free memory: $(sort -n "$logs/mem.tsv" | sed -n 1p)"
+          echo "[diag] least free virtual/swap: $(sort -n -k3,3 "$logs/mem.tsv" | sed -n 1p)"
+
           all=$(selected "$logs/all.log")
           parts=0
-          for name in app-1 app-2-solid others; do
+          for name in app-1 app-2 app-3-solid others; do
             parts=$((parts + $(selected "$logs/$name.log")))
           done
-          echo "Tests selected: $parts in the three parts, $all in an undivided run."
+          echo "Tests selected: $parts in the four parts, $all in an undivided run."
           if [ "$parts" -ne "$all" ] || [ "$all" -eq 0 ]; then
             rc=1
-            echo "::error::The three parts do not hold the same number of tests as an undivided run (see the line above)."
-            echo "### The three parts selected $parts tests, an undivided run $all" >> "$logs/report.md"
+            echo "::error::The four parts do not hold the same number of tests as an undivided run (see the line above)."
+            echo "### The four parts selected $parts tests, an undivided run $all" >> "$logs/report.md"
           fi
           cat "$logs/report.md"
           cat "$logs/report.md" >> "$GITHUB_STEP_SUMMARY"
