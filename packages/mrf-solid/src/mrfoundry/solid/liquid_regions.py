@@ -9,6 +9,8 @@ without a riser and why, and which cells of each region froze last::
     simulate_solidification(..., observers=[regions])
     regions.result.isolated_regions
 
+``mrfoundry.workflow.run_solidification`` takes the same ``observers``.
+
 What a region is
 ----------------
 
@@ -122,6 +124,7 @@ The result keeps :attr:`LastToFreeze.cells`, eight bytes for each last cell of e
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -131,7 +134,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.core.validity import RuleWarning, WarningCode
-from mrfoundry.mesh import MaterialCategory
+from mrfoundry.mesh import MaterialCategory, MaterialDomain
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, ObserverReport
 from mrfoundry.solid.update_step import ThermalState
 
@@ -155,6 +158,10 @@ LIQUID_REGIONS_VERSION: Final = "1"
 
 OPEN_REGIONS_QUANTITY: Final = "liquid_regions_not_solid_volume_m3"
 """Quantity of the warning that the run ended before all regions were solid."""
+
+_BYTES_PER_BOX_CELL: Final = 25
+"""Most memory held at one time per cell of the box around the metal; the highest figure for a split
+in the module docstring. A numerical parameter."""
 
 # The connectivities of ADR 0014, as the number of coordinates in which a neighbor may differ.
 _STEPS_TO_NEIGHBOR: Final = {6: 1, 26: 3}
@@ -452,6 +459,20 @@ class LiquidRegions:
             raise RuntimeError("there is no complete run to report on")
         return self._result
 
+    def memory_bytes(self, domain: MaterialDomain) -> int:
+        """Most memory held at one time during a run on ``domain``, with a mask of all its cells.
+
+        It can be more when a large part of the metal becomes solid between two labelings, above all
+        with a large ``every_steps`` (module docstring, "Memory"), or when the metal is in very many
+        separate parts: 64 cells or less in each were seen to need more.
+        """
+        metal = np.isin(domain.material_ids, domain.table.metal_ids)
+        if not np.any(metal):
+            return domain.cell_count
+        box = _box_around(metal)
+        box_cells: int = math.prod(side.stop - side.start for side in box)
+        return domain.cell_count + _BYTES_PER_BOX_CELL * box_cells
+
     def start(self, run: ObservedRun) -> None:
         """See :meth:`StepObserver.start`."""
         self._result = None
@@ -728,7 +749,11 @@ def _related(old: _Labeling, new: _Labeling) -> tuple[IndexArray, IndexArray]:
         nothing = np.zeros(0, dtype=np.intp)
         return nothing, nothing
     base = new.count + 1
-    pair = _part(old, low, high).astype(np.intp) * base + _part(new, low, high)
+    # In place, because "a * b + c" holds two such arrays at one time where NumPy cannot use the
+    # first one again, as on Windows.
+    pair = _part(old, low, high).astype(np.intp)
+    pair *= base
+    pair += _part(new, low, high)
     pairs = (old.count + 1) * base
     if pairs <= pair.size:
         found = np.flatnonzero(np.bincount(pair.reshape(-1), minlength=pairs))

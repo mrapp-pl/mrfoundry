@@ -1,11 +1,10 @@
 """A look at every step of a run (ADR 0014).
 
 Some results need every step and not only the output times: the gradient at the moment a cell
-freezes, or the time at which the liquid falls apart into separate regions. A
-:class:`StepObserver` computes one of them. It is passed to
-:func:`mrfoundry.solid.simulate_solidification` in ``observers`` and sees each step after it is
-taken. It must not change the run: the states are read-only, and nothing else it is given may be
-written to either.
+freezes, or the time at which the liquid falls apart into separate regions. A :class:`StepObserver`
+computes one of them. It is passed in ``observers`` to ``mrfoundry.workflow.run_solidification`` or
+:func:`mrfoundry.solid.simulate_solidification` and sees each step after it is taken. It must not
+change the run: the states are read-only, and nothing else it is given may be written to either.
 
 The calls
 ---------
@@ -23,6 +22,11 @@ called when the steps end with an error, whoever raised it, so an observer witho
 ``finish`` holds nothing that may be used. When ``finish`` itself raises, the observers before it
 have already finished. An observer hears nothing of a run that is refused before ``start``, and
 then still holds what it had. So use an observer only after its run has returned a result.
+
+``mrfoundry.workflow.run_solidification`` differs in two points. An observer needs one more method,
+``memory_bytes(domain)``, for the estimate of the run (``mrfoundry.workflow.EstimatedObserver``).
+And when ``finish`` raises or its report cannot be used, the other observers still finish, and the
+``ObserverFailedError`` that reaches the caller carries the finished run.
 
 One observer object can serve one run after the other: ``start`` begins anew.
 """
