@@ -20,7 +20,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import h5py
 import numpy as np
@@ -2922,6 +2922,20 @@ def test_a_name_that_is_taken_is_an_error_before_the_preparation(
     assert (stages, calls) == ([], [])
 
 
+@pytest.mark.parametrize(
+    ("name", "error"), [(5, TypeError), (None, TypeError), ([], TypeError), ("\ud800", ValueError)]
+)
+def test_a_name_that_cannot_be_saved_is_an_error_before_the_grid(
+    name: Any, error: type[Exception]
+) -> None:
+    stages: list[str] = []
+    with pytest.raises(error, match="the name of an observer"):
+        run_solidification(
+            CUBE.mesh, inputs(), observers=[Recorder(name, [])], report_stage=stages.append
+        )
+    assert stages == []
+
+
 def test_a_class_instead_of_an_observer_is_an_error_before_the_grid() -> None:
     stages: list[str] = []
     observers = cast(Any, [LiquidRegions])
@@ -3076,6 +3090,7 @@ A_WARNING = RuleWarning(code=WarningCode.LOW_CONFIDENCE, message="fictitious", q
         (ObserverReport((), {"a": np.arange(3)}), TypeError),
         (ObserverReport((), {"a": math.nan}), ValueError),
         (ObserverReport((), cast(Any, {1: "a"})), ValueError),
+        (ObserverReport((), {"a": "\ud800"}), UnicodeEncodeError),
     ],
 )
 def test_a_report_that_cannot_be_used_does_not_lose_the_run(
@@ -3089,6 +3104,50 @@ def test_a_report_that_cannot_be_used_does_not_lose_the_run(
         run_solidification(CUBE.mesh, inputs(), observers=[Reporting("a", [])])
     assert type(caught.value.__cause__) is error
     assert saved(caught.value.run, tmp_path).end_time_s == 1.0
+
+
+def test_a_run_keeps_its_provenance_when_the_observer_runs_again() -> None:
+    class Counting(Recorder):
+        settings: ClassVar[dict[str, int]] = {"runs": 0}
+
+        def finish(self) -> ObserverReport:
+            self.settings["runs"] += 1
+            return ObserverReport((), {"settings": self.settings})
+
+    prepared = prepare_solidification(CUBE.mesh, inputs(), observers=[Counting("a", [])])
+    runs = [prepared.run(), prepared.run()]
+    counted = [run.result.provenance["observers"]["a"]["settings"]["runs"] for run in runs]
+    assert counted == [1, 2]
+
+
+def test_a_run_after_a_failure_of_an_observer_is_complete() -> None:
+    class FailingOnce(Recorder):
+        def finish(self) -> ObserverReport:
+            report = super().finish()
+            if self._log.count("a finish") == 1:
+                raise ArithmeticError("fictitious")
+            return report
+
+    prepared = prepare_solidification(CUBE.mesh, inputs(), observers=[FailingOnce("a", [])])
+    with pytest.raises(ObserverFailedError):
+        prepared.run()
+    run = prepared.run()
+    assert OBSERVER_FAILED_QUANTITY not in {warning.quantity for warning in run.warnings}
+    assert run.result.provenance["observers"]["a"] == {"of": "a"}
+
+
+def test_an_observer_that_fails_at_the_start_is_named() -> None:
+    class NotStarting(Recorder):
+        def start(self, run: ObservedRun) -> None:
+            raise ArithmeticError("fictitious")
+
+    calls: list[str] = []
+    observers = [Recorder("a", calls), NotStarting("b", calls)]
+    with pytest.raises(ArithmeticError, match="fictitious") as caught:
+        run_solidification(CUBE.mesh, inputs(), observers=observers)
+    [note] = caught.value.__notes__
+    assert "observer 'b' before the first step" in note
+    assert calls == ["a start"]
 
 
 def test_the_error_with_the_run_can_be_pickled() -> None:

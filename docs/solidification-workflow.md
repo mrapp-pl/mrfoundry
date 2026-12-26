@@ -140,7 +140,7 @@ check.warnings  # of the comparison, only here
 
   In a cube of 100 mm with much more sand around it (373,248 voxels, 64,000 of them metal) each observer took only a few percent more time.
 - An observer that cannot work with the run, for example an evaluation temperature that no cell cools through, ends it with an error when the preparation is done.
-- An observer that raises an error during the steps ends the run without a result; the error names the observer and the time in the run. One that raises after the last step, or returns a report that cannot be used, does not cost the result: `ObserverFailedError` has the finished run in `run`, with a warning, and it can be saved as always. The observers that it does not name in `observers` have their results.
+- An observer that raises an error at the start or during the steps ends the run without a result; the error names the observer and the time in the run. One that raises after the last step, or returns a report that cannot be used, does not cost the result: `ObserverFailedError` has the finished run in `run`, with a warning, and it can be saved as always. The observers that it does not name in `observers` have their results.
 - `save_solidification_run` saves the warnings and the settings of the observers, but not their results. `check_hot_spots` also takes the loaded run, with the regions still in memory.
 
 ## Warnings

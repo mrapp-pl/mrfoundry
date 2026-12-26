@@ -91,11 +91,11 @@ stopped finishes them. If the run raises, do not use the observers: they may be 
 earlier run, or hold this one. The estimate and the limits count their memory, for which each needs
 the method of :class:`EstimatedObserver`, but not their time.
 
-An observer that raises during the steps ends the run without a result, as in the solver; the error
-says in a note which observer it was and at what time of the run. One that raises after the last
-step, or returns a report that cannot be used, does not lose the result:
-:class:`ObserverFailedError` carries the run in ``run``, with a
-warning, and the observers it does not name have finished and can be used.
+An observer that raises at the start or during the steps ends the run without a result, as in the
+solver; the error says in a note which observer it was and at what time of the run. One that raises
+after the last step, or returns a report that cannot be used, does not lose the result:
+:class:`ObserverFailedError` carries the run in ``run``, with a warning, and the observers it does
+not name have finished and can be used.
 
 Open tops
 ---------
@@ -1024,10 +1024,10 @@ def prepare_solidification(
         MissingInputsError: inputs are missing; the error names all of them.
         RunRefusedError: the estimate is above a limit.
         mrfoundry.mesh.errors.CellLimitError: the grid or the domain has too many cells.
-        ValueError: an input cannot be used, the project has no casting model, or two observers
-            share a name, or an observer gives a memory that is not a whole number of bytes.
+        ValueError: an input cannot be used, the project has no casting model, two observers share
+            a name, or an observer gives a memory that is not a whole number of bytes.
         TypeError: a project is given without ``registry``, or an observer is a class instead of an
-            object or does not say how much memory it needs.
+            object, has a name that is not text, or does not say how much memory it needs.
         mrfoundry.core.profile.ProfileResolutionError: the profile gives no clear answer.
         mrfoundry.project.ProjectFileError: the project file cannot be read.
         mrfoundry.geometry.model_readers.ModelImportError: the stored model cannot be read.
@@ -1532,7 +1532,15 @@ class _Watched:
         self.error: Exception | None = None
 
     def start(self, run: ObservedRun) -> None:
-        self._observer.start(run)
+        try:
+            self._observer.start(run)
+        except Exception as error:
+            _add_note(
+                error,
+                f"raised by the observer {self.name!r} before the first step of the solidification "
+                "run",
+            )
+            raise
 
     def observe(self, step: ObservedStep) -> None:
         try:
@@ -1547,8 +1555,7 @@ class _Watched:
 
     def finish(self) -> ObserverReport:
         try:
-            report = self._observer.finish()
-            _check_report(report)
+            report = _checked_report(self._observer.finish())
         except Exception as error:  # every step is done, so the result is worth keeping
             self.error = error
             return ObserverReport(
@@ -1568,8 +1575,11 @@ class _Watched:
         return report
 
 
-def _check_report(report: object) -> None:
-    """Refuse a report that the solver or the results file cannot take."""
+def _checked_report(report: object) -> ObserverReport:
+    """The report with its own copy of the provenance, which the observer may use again.
+
+    One that the solver or the results file cannot take is an error.
+    """
     if not isinstance(report, ObserverReport):
         raise TypeError(f"finish() must return an ObserverReport, not {type(report).__name__}")
     warnings: object = report.warnings
@@ -1579,11 +1589,14 @@ def _check_report(report: object) -> None:
     if not isinstance(provenance, Mapping):
         raise TypeError("the provenance of an ObserverReport must be a mapping")
     given = dict(provenance)
-    if json.loads(json.dumps(given, allow_nan=False)) != given:
+    # The results file is strict JSON in UTF-8, which cannot hold half of a surrogate pair.
+    copy = json.loads(json.dumps(given, allow_nan=False, ensure_ascii=False).encode("utf-8"))
+    if copy != given:
         raise ValueError(
             "the provenance of an ObserverReport would come back changed from JSON; use only dicts "
             "with text keys, lists, text, numbers, booleans and None"
         )
+    return ObserverReport(warnings, copy)
 
 
 def _add_note(error: Exception, note: str) -> None:
@@ -1654,6 +1667,13 @@ def _checked_observers(observers: Sequence[EstimatedObserver]) -> tuple[Estimate
                 f"observers takes objects, not classes: use {observer.__name__}(...) instead of "
                 f"{observer.__name__}"
             )
+        name: object = observer.name
+        if not isinstance(name, str):
+            raise TypeError(f"the name of an observer must be text, got {name!r}")
+        try:
+            name.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError(f"the name of an observer is not valid text: {name!r}") from error
         if not callable(getattr(observer, "memory_bytes", None)):
             raise TypeError(
                 f"the observer {observer.name!r} needs a method memory_bytes(domain) that says how "
