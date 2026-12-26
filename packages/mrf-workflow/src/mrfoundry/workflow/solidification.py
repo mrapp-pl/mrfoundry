@@ -38,9 +38,11 @@ Estimate
 The *time steps* follow from the step limit and the end time: an upper bound when the run may stop
 earlier because all metal is solid. The *memory* is that of the solver with the native step
 (:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), checked before
-any of it is taken, and of the body numbers of the metal cells, which the domain holds already.
-The *duration* is measured: the
-first :data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
+any of it is taken, of the body numbers of the metal cells, which the domain holds already, and of
+the observers. Each observer says how much it holds at most (:class:`EstimatedObserver`). The sum
+is as a rule somewhat too high, because the solver and the observers do not need their most at the
+same time. The *duration* is that of the solver without observers. It is measured: the first
+:data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
 on what else runs on it.
 
 Time step
@@ -78,6 +80,23 @@ the caller, without a result, even when all steps are done.
 With ``stop_when_solid`` a run rarely takes all the steps it may take, so show ``solid_share``. The
 run is over when the function returns, not when a report has a certain value.
 
+Observers
+---------
+
+``observers`` see every step (:mod:`mrfoundry.solid.observers`), for example
+:class:`~mrfoundry.solid.Niyama` and :class:`~mrfoundry.solid.LiquidRegions`. They do not change
+the times and temperatures. Their warnings are in the ``warnings`` of the run, their settings in its
+provenance; their results are read from the observers once the run has returned. A run that is
+stopped finishes them. If the run raises, do not use the observers: they may be empty, hold an
+earlier run, or hold this one. The estimate and the limits count their memory, for which each needs
+the method of :class:`EstimatedObserver`, but not their time.
+
+An observer that raises during the steps ends the run without a result, as in the solver; the error
+says in a note which observer it was and at what time of the run. One that raises after the last
+step, or returns a report that cannot be used, does not lose the result:
+:class:`ObserverFailedError` carries the run in ``run``, with a
+warning, and the observers it does not name have finished and can be used.
+
 Open tops
 ---------
 
@@ -107,19 +126,21 @@ areas and heat in the result are those of the part that was given.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import statistics
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from decimal import ROUND_DOWN, Context
 from enum import StrEnum
 from functools import partial
-from numbers import Real
+from numbers import Integral, Real
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -154,6 +175,7 @@ from mrfoundry.solid import (
     RunSettings,
     Side,
     SolidificationResult,
+    StepObserver,
     SymmetryPlane,
     ThermalState,
     Thermocouple,
@@ -182,6 +204,7 @@ __all__ = [
     "MOLD_HEIGHT_QUANTITY",
     "MOLD_TEMPERATURE_PARAMETER",
     "NATIVE_RUN_BYTES_PER_CELL",
+    "OBSERVER_FAILED_QUANTITY",
     "OUTPUT_BYTES_PER_CELL",
     "POUR_TEMPERATURE_PARAMETER",
     "PROFILE_MATERIALS_QUANTITY",
@@ -198,8 +221,10 @@ __all__ = [
     "BodyRole",
     "BodyTimes",
     "CancelCheck",
+    "EstimatedObserver",
     "MissingInputsError",
     "MoldAssemblyBody",
+    "ObserverFailedError",
     "PreparedSolidification",
     "RegionTimes",
     "RiserComparison",
@@ -291,6 +316,9 @@ leaves out the first step, which also warms up the caches."""
 PROGRESS_INTERVAL_S: Final = 0.2
 """Shortest wall-clock time between two reports of the progress. A numerical parameter: short for
 the eye, long compared with drawing a progress bar."""
+
+OBSERVER_FAILED_QUANTITY: Final = "solidification_observer_failed"
+"""Quantity of the warning that an observer failed after the last step and has no results."""
 
 PROFILE_MATERIALS_QUANTITY: Final = "profile_materials"
 """Quantity of the warning that the materials come from a draft profile."""
@@ -441,6 +469,14 @@ class RunLimits:
                 raise ValueError(f"{name} must be a finite number above zero, got {value!r}")
 
 
+class EstimatedObserver(StepObserver, Protocol):
+    """An observer that can say before the run how much memory it needs."""
+
+    def memory_bytes(self, domain: MaterialDomain) -> int:
+        """Most memory it holds at one time during a run on ``domain``; changes nothing."""
+        ...
+
+
 @dataclass(frozen=True)
 class RunEstimate:
     """What a run will take (module docstring, "Estimate").
@@ -451,12 +487,12 @@ class RunEstimate:
     Attributes:
         cells: cells of the domain.
         metal_cells: those of them that hold metal.
-        memory_bytes: peak memory of the run.
+        memory_bytes: peak memory of the run with its observers.
         time_step_s: length of a time step.
         time_steps: number of time steps up to the end time.
         limiting_material: material of the cell that sets the step limit.
-        duration_s: time these steps take on this machine; like their number an upper bound when
-            the run may stop earlier because all metal is solid.
+        duration_s: time these steps take on this machine without the observers; like their
+            number an upper bound when the run may stop earlier because all metal is solid.
     """
 
     cells: int
@@ -550,6 +586,33 @@ class RunRefusedError(ValueError):
             f"the solidification run was not started: {'; '.join(exceeded)}. "
             f"{_remedy(estimate, settings)}{_early_stop(estimate, settings)}"
         )
+
+
+class ObserverFailedError(RuntimeError):
+    """An observer failed after the last step: the run is complete, the observer is not.
+
+    The error of the observer is the ``__cause__``; with several, that of the first one.
+
+    Keep ``run`` and not the error: its traceback holds the memory of the solver.
+
+    Attributes:
+        run: the finished run. Its times and temperatures can be used as always; a warning
+            (:data:`OBSERVER_FAILED_QUANTITY`) names the observers without a result.
+        observers: names of the observers that failed. Do not use what they hold.
+    """
+
+    def __init__(self, run: SolidificationRun, observers: Sequence[str]) -> None:
+        self.run = run
+        self.observers = tuple(observers)
+        names = ", ".join(repr(name) for name in observers)
+        super().__init__(
+            f"these observers failed after the last step of the solidification run and have no "
+            f"result: {names}. The run itself is not affected and is in the attribute 'run' of "
+            "this error"
+        )
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (self.run, self.observers)
 
 
 @dataclass(frozen=True)
@@ -758,11 +821,11 @@ class SolidificationRun:
         domain: the domain of the run with its bodies and interface areas.
         estimate: the estimate made before it.
         timings_s: wall-clock time of each stage.
-        warnings: every warning of the import, the inputs, the grid, the domain and the solver
-            (rule 11), in the form a project stores them.
+        warnings: every warning of the import, the inputs, the grid, the domain, the solver and
+            the observers (rule 11), in the form a project stores them.
         source_keys: keys of the sources of the two temperatures and the material properties.
-        provenance: JSON-serializable record of the model, the inputs, the materials, the grid
-            and the solver.
+        provenance: JSON-serializable record of the model, the inputs, the materials, the grid,
+            the solver and the observers.
     """
 
     result: SolidificationResult
@@ -809,6 +872,7 @@ class PreparedSolidification:
     _pour: _Temperature
     _mold: _Temperature
     _update_step: UpdateStepFactory
+    _observers: tuple[EstimatedObserver, ...]
     _warnings: tuple[AnalysisWarning, ...]
     _provenance: Mapping[str, Any]
     _timings_s: Mapping[str, float] = field(default_factory=dict)
@@ -821,36 +885,52 @@ class PreparedSolidification:
         report_progress: RunProgressReporter | None = None,
         stop_requested: StopRequest | None = None,
     ) -> SolidificationRun:
-        """Simulate the solidification.
+        """Simulate the solidification, with the observers that it was prepared with.
 
         Args:
             check_cancelled: called before the run and before every time step; raises to stop.
             report_stage: called with :data:`STAGE_SOLIDIFICATION`.
             report_progress: called with the progress (module docstring).
             stop_requested: asked after a step whether to end the run with the result so far.
+
+        Raises:
+            ValueError: an observer cannot work with this run.
+            ObserverFailedError: an observer failed after the last step; it carries the run.
         """
+        watched = [_Watched(observer) for observer in self._observers]
+        observers: Sequence[StepObserver] = watched
         _check_callable(report_progress=report_progress, stop_requested=stop_requested)
         stages = _Stages(check_cancelled, report_stage, dict(self._timings_s))
         stages.start(STAGE_SOLIDIFICATION)
-        progress = None
         if report_progress is not None:
             assert self.estimate.time_steps is not None  # known for a run that was not refused
             end_time_s = self._inputs.settings.end_time_s
             progress = _Progress(report_progress, end_time_s, self.estimate.time_steps)
-        result = _simulate(
-            self.domain,
-            self._inputs,
-            self._materials,
-            self._pour,
-            self._mold,
-            lambda problem: _CheckedStep(self._update_step(problem), check_cancelled),
-            progress,
-            stop_requested,
-        )
+            observers = (*watched, progress)
+        try:
+            result = _simulate(
+                self.domain,
+                self._inputs,
+                self._materials,
+                self._pour,
+                self._mold,
+                lambda problem: _CheckedStep(self._update_step(problem), check_cancelled),
+                observers,
+                stop_requested,
+            )
+        except Exception as error:  # of report_progress, after the observers have finished
+            for observer in watched:
+                if observer.error is not None:
+                    _add_note(
+                        error,
+                        f"before that, the observer {observer.name!r} failed after the last step "
+                        f"({type(observer.error).__name__})",
+                    )
+            raise
         stages.stop()
         warnings = _unique([*self._warnings, *(_rule_warning(w) for w in result.warnings)])
         keys = (*self._pour.source_keys, *self._mold.source_keys, *result.source_keys)
-        return SolidificationRun(
+        run = SolidificationRun(
             result=result,
             regions=_region_times(result),
             bodies=_body_times(result, self.domain),
@@ -865,6 +945,12 @@ class PreparedSolidification:
                 "warnings": [warning.model_dump(mode="json") for warning in warnings],
             },
         )
+        failed = [observer for observer in watched if observer.error is not None]
+        if failed:
+            raise ObserverFailedError(run, [observer.name for observer in failed]) from failed[
+                0
+            ].error
+        return run
 
 
 def run_solidification(
@@ -875,6 +961,7 @@ def run_solidification(
     resolver: ProfileResolver | None = None,
     limits: RunLimits | None = None,
     update_step: UpdateStepFactory = NativeUpdateStep,
+    observers: Sequence[EstimatedObserver] = (),
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
     report_progress: RunProgressReporter | None = None,
@@ -894,6 +981,7 @@ def run_solidification(
         resolver=resolver,
         limits=limits,
         update_step=update_step,
+        observers=observers,
         check_cancelled=check_cancelled,
         report_stage=report_stage,
         now=now,
@@ -914,11 +1002,12 @@ def prepare_solidification(
     resolver: ProfileResolver | None = None,
     limits: RunLimits | None = None,
     update_step: UpdateStepFactory = NativeUpdateStep,
+    observers: Sequence[EstimatedObserver] = (),
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
     now: datetime | None = None,
 ) -> PreparedSolidification:
-    """Check the inputs, build the domain and estimate the run.
+    """Check the inputs, build the domain and estimate the run with its observers.
 
     Args:
         model: the casting: a ``.mrcast`` file, a loaded project or a surface mesh in meters.
@@ -935,12 +1024,15 @@ def prepare_solidification(
         MissingInputsError: inputs are missing; the error names all of them.
         RunRefusedError: the estimate is above a limit.
         mrfoundry.mesh.errors.CellLimitError: the grid or the domain has too many cells.
-        ValueError: an input cannot be used, or the project has no casting model.
-        TypeError: a project is given without ``registry``.
+        ValueError: an input cannot be used, the project has no casting model, or two observers
+            share a name, or an observer gives a memory that is not a whole number of bytes.
+        TypeError: a project is given without ``registry``, or an observer is a class instead of an
+            object or does not say how much memory it needs.
         mrfoundry.core.profile.ProfileResolutionError: the profile gives no clear answer.
         mrfoundry.project.ProjectFileError: the project file cannot be read.
         mrfoundry.geometry.model_readers.ModelImportError: the stored model cannot be read.
     """
+    observers = _checked_observers(observers)
     limits = RunLimits() if limits is None else limits
     created_at = (now if now is not None else datetime.now(UTC)).astimezone(UTC)
     stages = _Stages(check_cancelled, report_stage, {})
@@ -998,7 +1090,7 @@ def prepare_solidification(
     _require_contacts(domain.domain, given)
 
     stages.start(STAGE_RUN_ESTIMATE)
-    estimate = _estimate(domain, inputs, given, limits, update_step, check_cancelled)
+    estimate = _estimate(domain, inputs, given, limits, update_step, observers, check_cancelled)
     stages.stop()
 
     warnings = [
@@ -1015,6 +1107,7 @@ def prepare_solidification(
         _pour=given.pour,
         _mold=given.mold,
         _update_step=update_step,
+        _observers=observers,
         _warnings=_unique(warnings),
         _provenance=_provenance(
             created_at,
@@ -1411,7 +1504,7 @@ def _simulate(
     pour: _Temperature,
     mold: _Temperature,
     update_step: UpdateStepFactory,
-    progress: _Progress | None = None,
+    observers: Sequence[StepObserver] = (),
     stop_requested: StopRequest | None = None,
 ) -> SolidificationResult:
     result = simulate_solidification(
@@ -1421,19 +1514,88 @@ def _simulate(
         settings=inputs.settings,
         outer=inputs.outer,
         thermocouples=inputs.thermocouples,
-        observers=() if progress is None else (progress,),
+        observers=observers,
         update_step=update_step,
         stop_requested=stop_requested,
     )
-    # Watching a run changes nothing in it, so its record does not mention it.
+    # Reporting the progress changes nothing in a run, so its record does not mention it.
     result.provenance["observers"].pop(_Progress.name, None)
     return result
+
+
+class _Watched:
+    """An observer of the caller: its failure is told and does not cost a finished run."""
+
+    def __init__(self, observer: StepObserver) -> None:
+        self._observer = observer
+        self.name: Final = observer.name
+        self.error: Exception | None = None
+
+    def start(self, run: ObservedRun) -> None:
+        self._observer.start(run)
+
+    def observe(self, step: ObservedStep) -> None:
+        try:
+            self._observer.observe(step)
+        except Exception as error:
+            _add_note(
+                error,
+                f"raised by the observer {self.name!r} at {step.end_s:.6g} s of the solidification "
+                "run, which ended there without a result",
+            )
+            raise
+
+    def finish(self) -> ObserverReport:
+        try:
+            report = self._observer.finish()
+            _check_report(report)
+        except Exception as error:  # every step is done, so the result is worth keeping
+            self.error = error
+            return ObserverReport(
+                (
+                    RuleWarning(
+                        code=WarningCode.LOW_CONFIDENCE,
+                        message=(
+                            f"the observer {self.name!r} failed after the last step of the run "
+                            f"({type(error).__name__}), so its results and warnings are missing; "
+                            "the times and temperatures of the run are not affected"
+                        ),
+                        quantity=OBSERVER_FAILED_QUANTITY,
+                    ),
+                ),
+                {"failed": type(error).__name__},
+            )
+        return report
+
+
+def _check_report(report: object) -> None:
+    """Refuse a report that the solver or the results file cannot take."""
+    if not isinstance(report, ObserverReport):
+        raise TypeError(f"finish() must return an ObserverReport, not {type(report).__name__}")
+    warnings: object = report.warnings
+    if not isinstance(warnings, tuple) or not all(isinstance(w, RuleWarning) for w in warnings):
+        raise TypeError("the warnings of an ObserverReport must be a tuple of RuleWarning")
+    provenance: object = report.provenance
+    if not isinstance(provenance, Mapping):
+        raise TypeError("the provenance of an ObserverReport must be a mapping")
+    given = dict(provenance)
+    if json.loads(json.dumps(given, allow_nan=False)) != given:
+        raise ValueError(
+            "the provenance of an ObserverReport would come back changed from JSON; use only dicts "
+            "with text keys, lists, text, numbers, booleans and None"
+        )
+
+
+def _add_note(error: Exception, note: str) -> None:
+    """Add a note, if the error takes one: it must never replace the error itself."""
+    with suppress(Exception):
+        error.add_note(note)
 
 
 class _Progress:
     """Observer that reports how far the run is."""
 
-    name: Final = "progress"
+    name: Final = "mrfoundry.workflow.progress"
 
     def __init__(self, report: RunProgressReporter, end_time_s: float, max_step_count: int) -> None:
         self._report = report
@@ -1481,6 +1643,43 @@ class _Progress:
                 max_remaining_s=per_step_s * (self._max_step_count - self._step_count),
             )
         )
+
+
+def _checked_observers(observers: Sequence[EstimatedObserver]) -> tuple[EstimatedObserver, ...]:
+    """The observers of the caller. Wrong ones are an error before the grid is made."""
+    observers = tuple(observers)
+    for observer in observers:
+        if isinstance(observer, type):
+            raise TypeError(
+                f"observers takes objects, not classes: use {observer.__name__}(...) instead of "
+                f"{observer.__name__}"
+            )
+        if not callable(getattr(observer, "memory_bytes", None)):
+            raise TypeError(
+                f"the observer {observer.name!r} needs a method memory_bytes(domain) that says how "
+                "much memory it takes at most, for the estimate of the run"
+            )
+    names = [observer.name for observer in observers]
+    if len(set(names)) != len(names):
+        raise ValueError(f"every observer needs its own name, got {names}")
+    if _Progress.name in names:
+        raise ValueError(f"the observer name {_Progress.name!r} is taken by report_progress")
+    return observers
+
+
+def _observer_memory_bytes(observer: EstimatedObserver, domain: MaterialDomain) -> int:
+    """The memory an observer says it needs, as an ``int`` that the results file can store."""
+    try:
+        given: object = observer.memory_bytes(domain)
+    except Exception as error:
+        _add_note(error, f"raised by memory_bytes of the observer {observer.name!r}")
+        raise
+    if not isinstance(given, Integral) or isinstance(given, bool) or given < 0:
+        raise ValueError(
+            f"memory_bytes of the observer {observer.name!r} must return a whole number of bytes, "
+            f"at least 0, not {given!r}"
+        )
+    return int(given)
 
 
 def _check_callable(**functions: object) -> None:
@@ -1554,6 +1753,7 @@ def _estimate(
     given: _Given,
     limits: RunLimits,
     update_step: UpdateStepFactory,
+    observers: Sequence[EstimatedObserver],
     check_cancelled: CancelCheck | None,
 ) -> RunEstimate:
     """Estimate the run and refuse it above a limit."""
@@ -1566,6 +1766,7 @@ def _estimate(
         cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * fields)
         + metal_cells * METAL_BYTES_PER_CELL
         + (0 if domain.body_ids is None else domain.body_ids.nbytes)
+        + sum(_observer_memory_bytes(observer, domain.domain) for observer in observers)
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
     # The trial takes the memory of the run, so this comes first.

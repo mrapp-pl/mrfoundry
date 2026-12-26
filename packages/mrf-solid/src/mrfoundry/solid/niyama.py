@@ -12,6 +12,7 @@ K^0.5*s^0.5/m. :class:`Niyama` is an observer of the run (:mod:`mrfoundry.solid.
     simulate_solidification(..., observers=[niyama])
     niyama.result
 
+``mrfoundry.workflow.run_solidification`` takes the same ``observers``.
 ``mrfoundry.core.units.niyama_per_m_to_per_mm`` converts to the unit used in the literature,
 for reports.
 
@@ -111,6 +112,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.core.materials import AlloyFamily
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.mesh import MaterialDomain
 from mrfoundry.solid._arrays import checked_positive
 from mrfoundry.solid.conduction import AXES, lower_cells, upper_cells
 from mrfoundry.solid.enthalpy import EnthalpyTable
@@ -164,6 +166,16 @@ LOOK_BACK_CELL_STEPS: Final = 0.5
 
 In temperature differences from cell to cell. A numerical parameter of the method, from
 docs/measurements/niyama.md."""
+
+_BYTES_PER_CELL: Final = 37
+_BYTES_PER_METAL_CELL: Final = 56
+"""Most memory held at one time, per cell of the domain and on top of it per metal cell. Numerical
+parameters.
+
+37 bytes are the arrays over the grid when the result is made: four of float64, four of one byte,
+and the mask of the metal. The other number is measured with ``tracemalloc`` in ``finish``, where
+the most is held: 53 to 55 bytes in runs of 73 000 to 605 000 cells, 4 to 86 % of them metal, until
+all metal was solid (fictitious materials)."""
 
 NIYAMA_COARSE_GRID_QUANTITY: Final = "niyama_coarse_grid_volume_m3"
 """Quantity of the warning that the freezing zone is thinner than a cell."""
@@ -318,6 +330,11 @@ class Niyama:
         if self._result is None:
             raise RuntimeError("there is no complete run to report on")
         return self._result
+
+    def memory_bytes(self, domain: MaterialDomain) -> int:
+        """Most memory held at one time during a run on ``domain``."""
+        metal_cells = sum(domain.cells_of(number) for number in domain.table.metal_ids)
+        return _BYTES_PER_CELL * domain.cell_count + _BYTES_PER_METAL_CELL * metal_cells
 
     def start(self, run: ObservedRun) -> None:
         """See :meth:`StepObserver.start`."""

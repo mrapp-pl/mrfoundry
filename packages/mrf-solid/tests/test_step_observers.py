@@ -6,9 +6,10 @@ The two materials are fictitious, with round values, and must not be copied into
 from __future__ import annotations
 
 import math
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -17,8 +18,11 @@ from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMat
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry, MaterialTable
 from mrfoundry.solid import (
+    EvaluationTemperature,
     InstantFill,
+    LiquidRegions,
     NativeUpdateStep,
+    Niyama,
     NumpyUpdateStep,
     ObservedRun,
     ObservedStep,
@@ -28,12 +32,14 @@ from mrfoundry.solid import (
     UpdateStepFactory,
     simulate_solidification,
 )
+from mrfoundry.solid.liquid_regions import label_regions
 
-METAL, SAND = 1, 2
+METAL, SAND, RISER = 1, 2, 3
 TABLE = MaterialTable(
     (
         MaterialEntry(METAL, "fictitious_alloy", MaterialCategory.CASTING),
         MaterialEntry(SAND, "fictitious_sand", MaterialCategory.SAND),
+        MaterialEntry(RISER, "fictitious_alloy", MaterialCategory.RISER),
     )
 )
 
@@ -401,3 +407,94 @@ def test_an_unfinished_run_says_that_its_times_may_not_be_the_last() -> None:
     result = run(end_time_s=0.3, time_step_s=0.1)
     [warning] = [w for w in result.warnings if w.quantity == "metal_not_solid_volume_m3"]
     assert "can melt again" in warning.message
+
+
+# -- memory ------------------------------------------------------------
+
+
+def niyama() -> Niyama:
+    return Niyama(EvaluationTemperature(790.0, source="fictitious"))
+
+
+def l_with_riser(scale: int) -> MaterialDomain:
+    """An L of 6 x 1 x 1 and 1 x 4 x 1 blocks with a riser of one block on its corner, in sand."""
+    blocks = np.full((9, 8, 5), SAND, dtype=np.uint8)
+    blocks[1:7, 1, 1] = METAL
+    blocks[1, 1:5, 1] = METAL
+    blocks[1, 1, 2] = RISER
+    ids = blocks.repeat(scale, 0).repeat(scale, 1).repeat(scale, 2)
+    return MaterialDomain(ids, (0.0, 0.0, 0.0), (0.002, 0.002, 0.002), TABLE)
+
+
+def test_the_memory_of_the_observers_worked_out_by_hand() -> None:
+    domain = l_with_riser(1)
+    # 9 * 8 * 5 = 360 cells; 6 + 3 + 1 = 10 of them metal, in a box of 6 x 4 x 2 = 48 cells.
+    assert niyama().memory_bytes(domain) == 37 * 360 + 56 * 10
+    assert LiquidRegions().memory_bytes(domain) == 360 + 25 * 48
+
+
+def test_a_domain_without_metal_has_a_memory_too() -> None:
+    sand = MaterialDomain(np.full((2, 3, 4), SAND, np.uint8), (0.0,) * 3, (0.01,) * 3, TABLE)
+    assert niyama().memory_bytes(sand) == 37 * 24
+    assert LiquidRegions().memory_bytes(sand) == 24
+
+
+class Meter:
+    """Measures the most memory that an observer holds at one time."""
+
+    def __init__(self, observer: Any) -> None:
+        self._observer = observer
+        self.name: str = observer.name
+        self._held = 0
+        self.peak = 0
+
+    def _call(self, call: Callable[..., Any], *given: Any) -> Any:
+        before = tracemalloc.get_traced_memory()[0]
+        tracemalloc.reset_peak()
+        returned = call(*given)
+        after, peak = tracemalloc.get_traced_memory()
+        self.peak = max(self.peak, self._held + peak - before)
+        self._held += after - before
+        return returned
+
+    def start(self, run: ObservedRun) -> None:
+        self._call(self._observer.start, run)
+
+    def observe(self, step: ObservedStep) -> None:
+        self._call(self._observer.observe, step)
+
+    def finish(self) -> ObserverReport:
+        return cast(ObserverReport, self._call(self._observer.finish))
+
+
+@pytest.mark.parametrize("sand_only_around", [True, False])
+def test_the_observers_hold_the_memory_that_they_say(sand_only_around: bool) -> None:
+    if sand_only_around:
+        ids = np.full((44, 44, 44), SAND, dtype=np.uint8)
+        ids[2:42, 2:42, 2:42] = METAL
+        ids[2:42, 2:42, 30:42] = RISER
+        domain = MaterialDomain(ids, (0.0, 0.0, 0.0), (0.002, 0.002, 0.002), TABLE)
+    else:
+        domain = l_with_riser(8)
+    label_regions(np.ones((1, 1, 1), dtype=np.bool_), 6)  # imports SciPy, which is not counted
+    meters = [Meter(niyama()), Meter(LiquidRegions())]
+    tracemalloc.start()
+    try:
+        result = simulate_solidification(
+            domain,
+            materials(),
+            initial=InstantFill(1000.0, 300.0),
+            settings=RunSettings(end_time_s=0.5),  # some of the metal is solid by then
+            observers=meters,
+            update_step=NativeUpdateStep,
+        )
+    finally:
+        tracemalloc.stop()
+    solid = np.isfinite(result.solidification_time_s)
+    assert 0 < np.count_nonzero(solid) < np.count_nonzero(domain.material_ids != SAND)
+    shares = [
+        meters[0].peak / niyama().memory_bytes(domain),
+        meters[1].peak / LiquidRegions().memory_bytes(domain),
+    ]
+    assert 0.95 <= shares[0] <= 1.02
+    assert 0.75 <= shares[1] <= 1.02
