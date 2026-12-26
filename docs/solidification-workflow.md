@@ -164,11 +164,11 @@ for body in run.bodies:
 ```python
 for riser in compare_risers_with_casting(run.bodies, run.result.end_time_s):
     print(riser.describe())
-print(RISER_COMPARISON_LIMITS)
 # Riser 'small': solid 2.74 s before the last voxel of the casting (riser 2.52 s, casting 5.26 s).
+print(RISER_COMPARISON_LIMITS)
 ```
 
-`order` is `before`, `after`, `same` or `unknown`, and `solid_after_casting_s` is the difference in seconds, negative when the riser was solid first. If only one of the two was solid at the end of the run, that one was first: the order is known, the difference is `None`, and `describe()` says how large it is at least. The order is unknown when both were not solid, or when one has no voxel. If the run ended before all metal was solid, a body that was solid can still have melted again later.
+`order` is `before`, `after`, `same` or `unknown`, and `solid_after_casting_s` is the difference in seconds, negative when the riser was solid first. If only one of the two was solid at the end of the run, that one was first: the order is known, the difference is `None`, and `describe()` says how large it is at least, unless the time is that of the end of the run. The order is unknown when neither was solid, or when one has no voxel. If the run ended before all metal was solid, a body that was solid can still have melted again later.
 
 It is not a verdict:
 
@@ -176,7 +176,7 @@ It is not a verdict:
 - A small difference can come from the voxel grid alone, and so can its sign, because a riser and the casting get a little more or less volume in voxels than they are drawn with. Repeat the run with a smaller voxel.
 - It does not cover the riser necks, the feeding distance or centerline porosity. A riser that is solid after the casting can still fail to feed it, for example because its neck froze early.
 
-The comparison is not in the results file, because it follows from the times there: `compare_risers_with_casting([BodyTimes(**body) for body in result.workflow_provenance["bodies"]], result.end_time_s)`. For a file of format version 3 `bodies` is `None`, and there is nothing to compare.
+The comparison is not in the results file, because it follows from the times there: `compare_risers_with_casting([BodyTimes(**body) for body in result.workflow_provenance["bodies"]], result.end_time_s)`. Check first that both are there: `bodies` is `None` when the result comes from a file of format version 3, and `workflow_provenance` is `None` for a file of version 2 or one written by `save_solidification_result`.
 
 ## Limits of the model
 

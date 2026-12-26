@@ -564,11 +564,25 @@ def test_the_comparison_reads_as_plain_times(
     assert comparison.describe().startswith(f"Riser 'x': {text}")
 
 
+def test_the_comparison_names_the_end_of_a_run_that_ended_early() -> None:
+    bodies = [solid_at(RISER_BODY, "x", None), solid_at(CASTING_BODY, "casting", 400.0)]
+    assert compare_risers_with_casting(bodies, 2000.0)[0].describe() == (
+        "Riser 'x': solid after the casting, by more than 1600 s. The last voxel of the casting "
+        "was solid at 400 s, and part of the riser was not solid at the end of the run (2000 s)."
+    )
+    bodies = [solid_at(RISER_BODY, "x", 500.0), solid_at(CASTING_BODY, "casting", None)]
+    assert compare_risers_with_casting(bodies, 2000.0)[0].describe() == (
+        "Riser 'x': solid before the casting, by more than 1500 s. The riser was solid at 500 s, "
+        "and part of the casting was not solid at the end of the run (2000 s)."
+    )
+
+
 def test_the_limits_of_the_comparison_say_what_it_does_not_cover() -> None:
     for said in (
         "whole casting, not with the part",
         "can come from the voxel grid alone",
         "repeat the run with a smaller voxel",
+        "can still have melted again later",
         "does not check the riser necks, the feeding distance or centerline porosity",
         "does not show that a riser feeds",
     ):

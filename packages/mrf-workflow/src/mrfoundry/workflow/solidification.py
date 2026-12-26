@@ -601,9 +601,10 @@ class BodyTimes:
 RISER_COMPARISON_LIMITS: Final = (
     "This compares each riser with the last voxel of the whole casting, not with the part of the "
     "casting it is meant to feed. A small difference can come from the voxel grid alone, and so "
-    "can its sign: repeat the run with a smaller voxel. The comparison does not check the riser "
-    "necks, the feeding distance or centerline porosity, so it does not show that a riser feeds "
-    "the casting."
+    "can its sign: repeat the run with a smaller voxel. If the run ended before all metal was "
+    "solid, a body that was solid can still have melted again later: the order is then that at the "
+    "end of the run. The comparison does not check the riser necks, the feeding distance or "
+    "centerline porosity, so it does not show that a riser feeds the casting."
 )
 """What a :class:`RiserComparison` leaves out. Show it with the numbers."""
 
@@ -629,7 +630,7 @@ class RiserComparison:
         name: name of the riser.
         order: whether the riser was solid before or after the last cell of the casting. It is
             known too when only one of the two was solid at the end of the run: that one was
-            first. Unknown when both were not solid, or when one of them has no cell.
+            first. Unknown when neither was solid, or when one of them has no cell.
         riser_time_s: last solidification time of the riser; ``None`` when part of it was not
             solid at the end of the run, or when it has no cell.
         casting_time_s: the same of the whole casting.
@@ -653,13 +654,13 @@ class RiserComparison:
         return self.riser_time_s - self.casting_time_s
 
     def describe(self) -> str:
-        """The comparison with its times in one sentence, each rounded to three digits."""
+        """The comparison in words. Three digits each; a least lead is rounded down."""
         riser, end = f"Riser {self.name!r}", _three_digits(self.end_time_s)
         difference_s = self.solid_after_casting_s
         if self.order is SolidificationOrder.UNKNOWN:
             return (
-                f"{riser}: not known whether it or the casting was solid first, because both were "
-                f"not solid at the end of the run ({end} s) or one of them has no voxel."
+                f"{riser}: not known whether it or the casting was solid first, because neither "
+                f"was solid at the end of the run ({end} s) or one of them has no voxel."
             )
         if self.riser_time_s is None:
             assert self.casting_time_s is not None
