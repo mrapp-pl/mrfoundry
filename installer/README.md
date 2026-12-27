@@ -98,8 +98,8 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
   checks the built bundle for those folders.
 - OCP (`cadquery-ocp-novtk`, OpenCASCADE) and `mrfoundry.cad`, for reading and writing STEP.
   The app opens STEP files with the reader of `mrfoundry.cad` (ADR 0008);
-  `mrfoundry.app.model_readers` imports that package statically, inside
-  `build_reader_registry`. The spec lists it in `hiddenimports` anyway, as a guard, so the
+  `mrfoundry.app.model_readers` imports that package statically, inside the `read` method of
+  its STEP reader. The spec lists it in `hiddenimports` anyway, as a guard, so the
   bundle keeps the STEP reader even if that import moves; the smoke test fails when the STEP
   reader is missing from the bundle.
   The OCP wheel has one extension module and the OpenCASCADE libraries in
@@ -291,14 +291,14 @@ Locally, the version check runs as `python tools/check_release_version.py v0.1.0
 ## Smoke test
 
 `mrfoundry.exe --smoke-test --smoke-test-log PATH` builds the main window, renders one frame
-of the 3D view, builds the STL and STEP readers (this checks that OCP is in the bundle),
+of the 3D view, builds the STL and STEP readers (this does not load OCP),
 switches the UI to Polish (this checks that the `.qm` files are in the bundle), then runs the
 M0 path without rendering: it generates the voxel grid of the demo solid and its distance
 field (`mrfoundry.mesh`, `mrfoundry.analysis`) and logs the grid shape, the largest distance
 and the time; and it writes a small STEP solid with `mrfoundry.cad` to a temporary directory
 and reads it back, directly and through the app's model import path
-(`mrfoundry.workflow.import_casting_model`; this checks that OCP works in the bundle). It
-writes a timestamped log and exits with 0 on success or 1 on failure. The CI job also
+(`mrfoundry.workflow.import_casting_model`; this checks that OCP is in the bundle and works
+there). It writes a timestamped log and exits with 0 on success or 1 on failure. The CI job also
 requires the analysis and the STEP round trip lines in the log of every bundled run. A
 watchdog ends a run that hangs (for example in a graphics driver) after 120 s. The GUI
 executable has no console, so the log goes to the file.

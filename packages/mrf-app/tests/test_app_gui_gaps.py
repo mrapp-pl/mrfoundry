@@ -268,7 +268,6 @@ def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
 ) -> None:
     import trimesh
 
-    from mrfoundry.app import analysis_worker
     from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
     from mrfoundry.workflow import create_project_from_import, import_casting_model
 
@@ -291,8 +290,7 @@ def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
         started.append(args)
         raise AssertionError("no analysis may start")
 
-    monkeypatch.setattr("mrfoundry.app.main_window_analysis.analyze_project", job_started)
-    monkeypatch.setattr(analysis_worker, "run_distance_analysis", job_started)
+    monkeypatch.setattr("mrfoundry.app.main_window_analysis.project_analysis_job", job_started)
     monkeypatch.setattr(
         AnalysisResolutionDialog,
         "exec",
@@ -316,6 +314,7 @@ def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
     assert not window.is_modified
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_closing_during_an_analysis_is_refused_until_the_job_finishes(
     window: "MainWindow",
     tmp_path: Path,
@@ -323,21 +322,19 @@ def test_closing_during_an_analysis_is_refused_until_the_job_finishes(
     wait_until: WaitUntil,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mrfoundry.app import analysis_worker
-    from mrfoundry.app.analysis_worker import ProjectAnalysis
+    from mrfoundry.app import child_jobs
+    from mrfoundry.workflow import DistanceAnalysisRun, run_distance_analysis
 
     project = _stl_project(window, tmp_path, wait_until)
-    real_job = analysis_worker.analyze_project
     in_job = threading.Event()
     release = threading.Event()
 
-    def gated(*args: Any, **kwargs: Any) -> ProjectAnalysis:
+    def gated(*args: Any, **kwargs: Any) -> DistanceAnalysisRun:
         in_job.set()
         assert release.wait(timeout=_WAIT_TIMEOUT_S)
-        return real_job(*args, **kwargs)
+        return run_distance_analysis(*args, **kwargs)
 
-    # ``start_analysis`` builds the job with ``partial(analyze_project, ...)``: gate it.
-    monkeypatch.setattr("mrfoundry.app.main_window_analysis.analyze_project", gated)
+    monkeypatch.setattr(child_jobs, "run_distance_analysis", gated)
     shown: list[bool] = []
     window.analysis_finished.connect(shown.append)
     assert window.start_analysis()
@@ -345,7 +342,7 @@ def test_closing_during_an_analysis_is_refused_until_the_job_finishes(
     assert window.is_analysis_running
 
     try:
-        assert not window.close()  # refused: a job cannot be interrupted
+        assert not window.close()  # refused: closing does not cancel the job
         assert window.statusBar().currentMessage() == window.close_refused_text()
         assert window.is_analysis_running  # the job goes on
         assert window.project_path == project

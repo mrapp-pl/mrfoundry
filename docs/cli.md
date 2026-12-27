@@ -100,12 +100,13 @@ ends in `.mrcast`, in any letter case, is used as given. The `created` line prin
 file actually written, and `--force` and the check for an existing file apply to that name.
 
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters, and a
-`note:` on stderr says so. The project records that this unit was assumed: `mrf info` and the
-[report](report.md#assumptions) then say `mm, assumed`. A STEP file declares its own unit, and
+`note:` on stderr says so. The project records that this unit was assumed: `mrf info`, the
+[report](report.md#assumptions) and the page of `mrf gating` then say `mm, assumed`. A STEP file declares its own unit, and
 `--unit` is then ignored with a `warning:` if it differs. A STEP file that declares no length unit
 is read in the `--unit` given, and a `warning:` on stderr reads `<file> declares no length unit; the
 requested unit '<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
-`<file> declares no length unit; millimeters were assumed`.
+`<file> declares no length unit; millimeters were assumed`. `mrf info` and `mrf gating` repeat that
+warning, and `mrf info` and the page of `mrf gating` then say `mm, assumed` too.
 
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
 name>`, e.g. `cad/casting.step`), in addition to the original file under `input/`, and the
@@ -203,7 +204,7 @@ Without `--spacing-mm` the spacing is chosen from the thinnest wall:
 ```text
 $ mrf analyze block.mrcast
 analyzed block.mrcast
-analysis: mrfoundry.analysis.distance_field v5
+analysis: mrfoundry.analysis.distance_field v6
 created: 2026-12-23T22:36:19.097712+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
@@ -269,7 +270,10 @@ line that names the options to use follows them, for the first of these cases th
 
 With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
 for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
-all when both options were given.
+all when both options were given. The exception is an estimate that is unreliable only because a
+section next to a thicker one is not counted as a wall, with no warning about too few voxels. A
+finer spacing often does not remove that warning, so the hint says to keep `--spacing-mm` and to add
+the thickness of that section with `--thinnest-wall-mm`, if the section matters.
 
 Other warnings come without a hint, even when a finer spacing would help; many of them name the
 remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives
@@ -322,7 +326,7 @@ options:
 $ mrf run block.mrcast
 pipeline: analysis
 ran block.mrcast
-analysis: mrfoundry.analysis.distance_field v5
+analysis: mrfoundry.analysis.distance_field v6
 created: 2026-12-23T22:36:20.744587+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
@@ -482,24 +486,25 @@ workflow step 10 step_export: not_set (model_not_step)
 workflow step 11 report: not_tracked (report_not_stored)
 ```
 
-The `source unit:` line reads `mm, assumed` when `mrf import` read an STL file without `--unit`. A
-project created before the program recorded this shows the unit alone. If the model is not in
-millimeters, import it again with `--unit`.
+The `source unit:` line reads `mm, assumed` when `mrf import` read an STL file, or a STEP file that
+declares no length unit, without `--unit`, and when the desktop app made the project from such a
+STEP file. A project of an STL file created before the program recorded this shows the unit alone.
+If the model is not in millimeters, import it again with `--unit`.
 
 The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
-`analysis note: computed with an older distance analysis (v4, current v5); run the analysis again (mrf analyze)`.
+`analysis note: computed with an older distance analysis (v5, current v6); run the analysis again (mrf analyze)`.
 One that a later version of the program stored gets a line in the same place that advises to update:
-`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v6, this program v5); update mrFOUNDRY`.
+`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v7, this program v6); update mrFOUNDRY`.
 Do not run the analysis again for it: that would use the older method.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
 `modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.
 A modulus of a newer version gets
-`modulus note: computed with a newer version of mrFOUNDRY (modulus method v10, this program v9); update mrFOUNDRY`.
+`modulus note: computed with a newer version of mrFOUNDRY (modulus method v12, this program v11); update mrFOUNDRY`.
 The line is absent for a current modulus and for an analysis without a modulus.
 
 The output ends with exactly eleven `workflow step` lines, one per step of the casting
@@ -1204,9 +1209,9 @@ pour time method: from the square root of the mass
 choke by the gating ratio: sprue bottom
 required filter area from: the filter capacity
 input liquid density: 7000 kg/m3
-input loss coefficient mu: 0.5, effective-head method fill_profile
+input loss coefficient mu: 0.5, determined with the effective head from the real shape
 input gravity g: 10 m/s2
-input mold class: sand
+input mold class: sand mold
 input gating ratio: 1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized
 input ingate velocity limit: 0.5 m/s, verified
 input flow split: not given, in proportion to the ingate areas
@@ -1259,6 +1264,9 @@ warning: the volume profile covers the casting alone: the risers fill together w
   `g` in the wrong unit changes the choke, and no warning judges whether a value is plausible. The
   levels, the gating system mass and an entered pour time are among the values below them, and
   `mold top:` is the direction of the project that the levels are measured along.
+- The mold class, the system type and the effective-head method of `mu` are printed in the words of
+  the input panel, for example `from the real shape` for `fill_profile`. The input file and the JSON
+  output have the identifiers.
 - Lengths are printed in millimeters, areas in cm2, flows in cm3/s, and the yield and the filled
   volume fraction in percent; the values of the result have four significant digits, or more where four
   are not enough: the levels of the casting bottom, the casting top, the gate and the metal are at
@@ -1305,10 +1313,15 @@ warning: the volume profile covers the casting alone: the risers fill together w
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
   of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
   marked `(not used)`, and `null` is an input that was not given. `project_name`, `casting_model`
-  (the `path` of the model file in the project, its `sha256`, the `length_unit` it was read in and
-  `scale_to_meters`, the length of one such unit) and `program` (`build_commit` and
-  `app_version`) say what the result belongs to: two versions of a model with the same file name
+  (the `path` of the model file in the project, its `sha256`, the `length_unit` it was read in,
+  `scale_to_meters`, the length of one such unit, and `length_unit_assumed`) and `program`
+  (`build_commit` and `app_version`) say what the result belongs to: two versions of a model with the same file name
   have different hashes, and one STL file imported with two `--unit` values has two length units.
+  `length_unit_assumed` is `true` when neither the file nor the user gave the unit, so that it is a
+  guess: `mrf import` read an STL file, or a STEP file that declares no length unit, without
+  `--unit`, or the desktop app made the project from such a STEP file. Otherwise it is
+  `false`, also for an STL file in a project from an older program that did not record it. For such
+  a STEP file a warning in `import_warnings` says that millimeters were assumed.
   There is no date, so the same project, inputs and program give the same
   file. An existing file is replaced only with `--force`, and the project and the input file never. A name that ends in `.mrcast` (in any
   case, also with a dot or a space at the end), or a link to such a file, is refused, also with
@@ -1316,7 +1329,8 @@ warning: the volume profile covers the casting alone: the risers fill together w
   nothing is printed but the `error:` line (exit code 1).
 - `--html` also writes the calculation to one self-contained HTML page with the styles of the
   project report; nothing in it is loaded from the network. It shows the same result and warnings
-  as the terminal, with the project name, the model file with its SHA-256 and length unit, the inputs with their
+  as the terminal, with the project name, the model file with its SHA-256 and length unit
+  (`mm, assumed` when `length_unit_assumed` is `true`), the inputs with their
   sources and validity ranges, the limits of the model, and the build commit and the app version of
   the program that wrote the page. The page says that the model is not validated against measured
   pours and that the calculation is not stored in the project. A result without a pour time gives a page too.

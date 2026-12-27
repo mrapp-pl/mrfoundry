@@ -6,6 +6,7 @@ model with the cross-sections in closed form. That checks the mathematics, not t
 there are no measured pours to compare with.
 """
 
+import functools
 import itertools
 import math
 from collections.abc import Callable
@@ -16,6 +17,7 @@ from numpy.typing import NDArray
 from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
+from mrfoundry.analysis import fill_profile
 from mrfoundry.analysis.fill_profile import (
     DEFAULT_LAYER_COUNT,
     FILL_HEAD_ERROR_QUANTITY,
@@ -991,6 +993,9 @@ def test_the_bound_at_the_metal_level_is_an_upper_bound(
     # No room for more levels and no limit, so the warning always shows the bound.
     monkeypatch.setattr("mrfoundry.analysis.fill_profile._MAX_LEVELS", layers + 3)
     monkeypatch.setattr("mrfoundry.analysis.fill_profile._HEAD_ERROR_LIMIT", 1e-15)
+    # The check of the mesh does not depend on the metal level: once for the mesh is enough.
+    checked_once = functools.cache(fill_profile._overlap_warnings)
+    monkeypatch.setattr(fill_profile, "_overlap_warnings", checked_once)
     mesh = SOLIDS[solid]()
     height = float(mesh.vertices_m[:, 2].max())
     gate = gate_share * height
