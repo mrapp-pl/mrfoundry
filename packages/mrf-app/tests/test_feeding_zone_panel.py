@@ -22,7 +22,6 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
-from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
@@ -36,10 +35,8 @@ if TYPE_CHECKING:
 
     from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
-    from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.project import AnalysisWarning
-    from mrfoundry.workflow import StageReporter
 
 pytestmark = pytest.mark.gui
 
@@ -216,15 +213,16 @@ def test_a_new_analysis_or_model_clears_panel_and_markers(analyzed: MainWindow) 
     assert not analyzed.find_hot_spots_action.isEnabled()
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_failed_job_shows_the_error_dialog_and_leaves_the_panel_empty(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    def fail(*_args: object) -> None:
+    def fail(*_args: object, **_options: object) -> None:
         raise ValueError("the mesh is not the mesh of the field")
 
-    monkeypatch.setattr("mrfoundry.app.main_window_zones.analyze_shown_feeding_zones", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.analyze_hot_spots", fail)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
@@ -243,7 +241,7 @@ def _large_cost(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         "mrfoundry.app.main_window_zones.hot_spot_step_cost",
-        lambda _count: hot_spot_step_cost(6_000_000),
+        lambda _count, *, cells: hot_spot_step_cost(20_000_000, cells=20_500_000),
     )
 
 
@@ -265,10 +263,10 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Find hot spots"
-    assert "6,000,000 voxels" in text
-    assert "about 4.6 to 10.4 s on the measurement computer" in text
-    assert "0.5 GiB" in text  # 6e6 voxels x 88.2 B
-    assert "measured only on a plain block" in text  # 6e6: only the block was measured
+    assert "20,000,000 voxels" in text
+    assert "about 2.5 to 81.6 s on the measurement computer" in text
+    assert "about 1.1 GiB" in text  # 20.5e6 cells x 18 B + 20e6 voxels x 42 B
+    assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
     assert _panel(analyzed).analysis is None
@@ -277,10 +275,10 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
 @pytest.mark.parametrize(
     ("voxels", "block_only", "extrapolation"),
     [
-        (500_000, False, True),  # below 1 009 714: outside every measurement
-        (3_000_000, False, False),  # inside 1e6 to 5e6: neither sentence
-        (6_000_000, True, False),  # above 5 023 517: only the block was measured
-        (20_000_000, False, True),  # above 10 091 250: outside every measurement
+        (500_000, False, True),  # below 1 004 897: outside every measurement
+        (6_000_000, False, False),  # inside 1e6 to 1e7: neither sentence
+        (20_000_000, True, False),  # above 10 022 951: only the block was measured
+        (40_000_000, False, True),  # above 30 163 104: outside every measurement
     ],
 )
 def test_the_cost_text_names_the_basis_of_the_figures(
@@ -288,7 +286,7 @@ def test_the_cost_text_names_the_basis_of_the_figures(
 ) -> None:
     from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
 
-    text = _panel(analyzed).cost_warning_text(hot_spot_step_cost(voxels))
+    text = _panel(analyzed).cost_warning_text(hot_spot_step_cost(voxels, cells=voxels))
     assert ("measured only on a plain block" in text) is block_only
     assert ("extrapolation" in text) is extrapolation
 
@@ -296,7 +294,7 @@ def test_the_cost_text_names_the_basis_of_the_figures(
 @pytest.mark.parametrize(
     ("voxels", "block_only", "extrapolation"),
     [
-        (50_000, False, True),  # below 105 105 at h: outside every measurement
+        (50_000, False, True),  # below 126 440 at h: outside every measurement
         (800_000, False, False),  # inside the range every shape was measured in
         (2_000_000, True, False),  # above 1 009 714: only the block was measured
         (4_000_000, False, True),  # above 3 000 000: outside every measurement
@@ -307,30 +305,48 @@ def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
 ) -> None:
     from mrfoundry.app.hot_spot_cost import convergence_check_cost
 
-    text = _panel(analyzed).convergence_cost_text(convergence_check_cost(voxels))
+    text = _panel(analyzed).convergence_cost_text(convergence_check_cost(voxels, cells_at_h=voxels))
     assert ("measured only on a plain block" in text) is block_only
     assert ("extrapolation" in text) is extrapolation
     assert "Finding hot spots took" not in text  # the figures are those of the whole check
 
 
-def test_both_questions_say_that_the_computation_cannot_be_canceled(analyzed: MainWindow) -> None:
+def test_both_questions_ask_last_and_do_not_say_that_a_cancel_is_impossible(
+    analyzed: MainWindow,
+) -> None:
     from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
 
     panel = _panel(analyzed)
+    for language, end, forbidden in (
+        ("en", "Continue?", "cancel"),
+        ("pl", "Kontynuować?", "anulow"),
+    ):
+        analyzed.set_language(language)
+        for text in (
+            panel.cost_warning_text(hot_spot_step_cost(6_000_000, cells=6_000_000)),
+            panel.convergence_cost_text(convergence_check_cost(800_000, cells_at_h=800_000)),
+        ):
+            assert text.endswith(end)
+            assert forbidden not in text
 
-    def questions() -> list[str]:
-        return [
-            panel.cost_warning_text(hot_spot_step_cost(6_000_000)),
-            panel.convergence_cost_text(convergence_check_cost(800_000)),
-        ]
 
-    for text in questions():
-        assert "The computation cannot be canceled once it has started." in text
-        assert text.endswith("Continue?")  # the question itself stays last
-    analyzed.set_language("pl")
-    for text in questions():
-        assert "Rozpoczętych obliczeń nie można anulować." in text
-        assert text.endswith("Kontynuować?")
+def test_the_step_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    counts: list[tuple[int, int]] = []
+
+    def small_cost(count: int, *, cells: int) -> object:
+        counts.append((count, cells))
+        return hot_spot_step_cost(count, cells=cells)
+
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.hot_spot_step_cost", small_cost)
+    _find(analyzed)
+    shown = analyzed.shown_analysis
+    assert shown is not None
+    assert counts == [(shown.inside_count, shown.field.grid.mask.size)]
+    assert shown.field.grid.mask.size > shown.inside_count
 
 
 def test_a_large_step_runs_after_the_user_agrees(
@@ -538,11 +554,11 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     _find(analyzed)
     shown = analyzed.shown_analysis
     assert shown is not None
-    counts: list[int] = []
+    counts: list[tuple[int, int]] = []
 
-    def large_cost(count: int) -> object:
-        counts.append(count)
-        return convergence_check_cost(1_000_000)
+    def large_cost(count: int, *, cells_at_h: int) -> object:
+        counts.append((count, cells_at_h))
+        return convergence_check_cost(1_000_000, cells_at_h=4_000_000)
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.convergence_check_cost", large_cost)
     asked: list[tuple[str, str]] = []
@@ -554,17 +570,18 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     monkeypatch.setattr(QMessageBox, "question", decline)
     assert not analyzed.check_hot_spot_convergence()
     assert not analyzed.is_busy
-    assert counts == [shown.inside_count]  # the count at h, not the estimate at h/2
+    # The counts at h, not the estimate at h/2, and the cells of the whole box.
+    assert counts == [(shown.inside_count, shown.field.grid.mask.size)]
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Check convergence (h/2)"
     assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
     assert (
-        "The whole check took about 4.6 to 40.5 s on the measurement computer "
+        "The whole check took about 5.0 to 41.4 s on the measurement computer "
         "for 1 million voxels at h and more; fewer voxels took less. "
         "The measured shapes have few triangles; a model with many triangles takes longer."
     ) in text
-    assert "about 1.3 GiB" in text  # 1e6 voxels x 1411 B (measured at about 1e6: up to 1359 MiB)
+    assert "about 1.4 GiB" in text  # 4e6 cells x 250 B + 1e6 voxels x 543 B
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
@@ -610,7 +627,7 @@ def _failed_convergence_dialogs(
     def fail(*_args: object, **_options: object) -> None:
         raise error
 
-    monkeypatch.setattr("mrfoundry.app.main_window_zones.run_hot_spot_convergence", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.hot_spot_convergence", fail)
     shown: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         QMessageBox,
@@ -623,31 +640,28 @@ def _failed_convergence_dialogs(
     return shown
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_convergence_check_uses_the_chosen_number_of_threads(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mrfoundry.app import main_window_zones
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+    from mrfoundry.app import child_jobs, main_window_zones
 
     seen: list[object] = []
 
-    def check(
-        shown: ShownAnalysis,
-        mesh: SurfaceMesh,
-        prominence_m: float | None,
-        stage: StageReporter,
-        **options: object,
-    ) -> HotSpotConvergence:
-        seen.append(options["threads"])
-        return run_hot_spot_convergence(shown, mesh, prominence_m, stage)
+    def check(*args: Any, **options: Any) -> HotSpotConvergence:
+        seen.append(options["parallel"])
+        return hot_spot_convergence(*args, **options)
 
     monkeypatch.setattr(main_window_zones, "chosen_threads", lambda _window: 3)
-    monkeypatch.setattr(main_window_zones, "run_hot_spot_convergence", check)
+    monkeypatch.setattr(child_jobs, "hot_spot_convergence", check)
     _find(analyzed)
     _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
     assert seen == [3]
     assert _panel(analyzed).convergence is not None
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -668,6 +682,7 @@ def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check
     assert detail in shown[0][2]
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_other_convergence_errors_keep_the_general_error_text(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -683,6 +698,7 @@ def test_other_convergence_errors_keep_the_general_error_text(
     ]
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_cell_limit_text_of_the_convergence_check_is_translated(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1315,6 +1331,7 @@ def test_a_check_with_two_kinds_of_field_has_its_own_text(
     assert window.field_panel.warning_message(warning).startswith(start)
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_stored_warnings_come_first_and_the_same_text_once(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -26,8 +26,7 @@ starts a job at module level must therefore guard its main code with
 :func:`multiprocessing.freeze_support` first (the PyInstaller entry scripts in
 ``installer/`` do).
 
-:mod:`mrfoundry.app.child_jobs` holds the jobs of the window that run here. Not wired into the
-window yet.
+:mod:`mrfoundry.app.child_jobs` holds the jobs of the window that run here.
 """
 
 from __future__ import annotations
