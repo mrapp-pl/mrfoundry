@@ -79,7 +79,17 @@ rule they enclose the same material, so the area stays right (issue #2461). It d
 a shell encloses more volume inwards than outwards and so counts as an inverted body (one such model
 was 23 % off), nor where all the triangles end up in one shell.
 
-A surface with one shell has no internal surface. Example: a 100 mm
+A shell that runs through itself, such as a swept bar whose last arm passes through its first,
+has faces inside its own metal, which are internal surface too (issue #2519). It is found by
+:func:`~mrfoundry.geometry.self_crossing.crossed_shells`, which leaves out crossings that are small
+or as thin as the error of the tessellation, and at an edge it shares with another shell by
+:func:`~mrfoundry.geometry.shells.self_crossing_shells`. A
+part that is turned inside out holds no metal in the grid, and its faces are not internal surface.
+In a void that runs through itself, the faces of one part inside the other have no metal on either
+side, so they are internal surface as well.
+
+A single shell that does not run through itself is taken to have no internal surface, also where
+one end of it only touches its side. Example: a 100 mm
 cube with a riser of the same footprint, 50 mm high, as a second body: ``A`` is 800 cm2, as for
 the fused 100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
 
@@ -115,6 +125,7 @@ named and marked as such.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -127,13 +138,14 @@ from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
+from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.shells import (
     ShellRole,
     ShellStructure,
     find_shells,
     self_crossing_shells,
 )
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
 from mrfoundry.mesh.body_parts import body_parts, divides_the_casting
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
@@ -269,8 +281,8 @@ class SurfaceAttribution:
         border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
             :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
             regions, and around faces drawn twice in one plane, are resolved to this width.
-            1 also when one region is the whole casting and no two bodies are near each other,
-            because then there is no such border.
+            1 also when one region is the whole casting, no two bodies are near each other and
+            none runs through itself, because then there is no such border.
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
             "Internal surface"). If not, the internal surface is part of the areas above. Also
             true for bodies that are apart from each other, which have no internal surface.
@@ -664,6 +676,10 @@ class _Bodies:
     meeting: NDArray[np.bool_]
     """Whether the boxes of two different shells are near each other
     (:data:`_NEAR_OTHER_SHELL_FRACTION`)."""
+    crossed: NDArray[np.bool_]
+    """Whether each shell runs through itself."""
+    deflection_m: float
+    """The deflection of the import, 0 without one."""
     corners: NDArray[np.float64]
     """Corners of the triangles of the rebuilt mesh, shape ``(faces, 3, 3)``."""
     normals: NDArray[np.float64]
@@ -679,12 +695,14 @@ class _Bodies:
     """Distance within which a point lies on a triangle of another shell."""
 
     @classmethod
-    def of(cls, surface: SurfaceMesh | NDArray[np.float64]) -> tuple[_Bodies | None, bool]:
+    def of(
+        cls, surface: SurfaceMesh | NDArray[np.float64], deflection_m: float
+    ) -> tuple[_Bodies | None, bool]:
         """The bodies of a surface mesh, or of triangles, and whether they are known.
 
         There are none (``None``) when every point lies on the boundary (no triangle with
-        area, one shell, no two shells near each other) and when the bodies are not known
-        (module docstring, "Internal surface").
+        area, no shell that runs through itself and no two near each other) and when the bodies
+        are not known (module docstring, "Internal surface").
         """
         joined = joined_surface(surface)
         if joined is None:
@@ -693,7 +711,10 @@ class _Bodies:
         structure = find_shells(mesh)
         shells = structure.shells
         weights = structure.face_weights
-        if len(shells) < 2:
+        crossed = np.zeros(len(shells), dtype=bool)
+        if mesh.is_watertight:  # an open surface encloses nothing that could be counted twice
+            crossed = crossed_shells(mesh, structure, deflection_m=deflection_m)
+        if len(shells) < 2 and not crossed.any():
             return None, weights is not None or not _has_shared_edge(mesh.faces)
         corners = mesh.triangles_m
         reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m
@@ -712,9 +733,8 @@ class _Bodies:
             axis=2,
         )
         np.fill_diagonal(meeting, False)
-        if not meeting.any():
-            # Bodies apart from each other have no surface inside the casting. The surface is not
-            # cut then: that would also take away what one shell has inside itself.
+        if not meeting.any() and not crossed.any():
+            # Bodies apart from each other have no surface inside the casting.
             return None, weights is not None or not _has_shared_edge(mesh.faces)
         if weights is None or not mesh.is_watertight:
             # What an open surface encloses is not known, so neither is what lies inside it.
@@ -731,7 +751,7 @@ class _Bodies:
             weights,
             structure.face_shell,
             meeting,
-            self_crossing_shells(mesh, structure),
+            crossed | self_crossing_shells(mesh, structure),
             coincident,
             mesh.diagonal_m,
         )
@@ -739,6 +759,8 @@ class _Bodies:
             mesh,
             structure,
             meeting,
+            crossed,
+            deflection_m,
             corners,
             normals,
             partner_start,
@@ -748,18 +770,21 @@ class _Bodies:
         return bodies, True
 
     @property
-    def has_bodies(self) -> bool:
-        """Whether two bodies are near each other (their boxes meet), so that surface of one
-        can lie inside the other. The surface of a void alone cannot."""
+    def has_borders(self) -> bool:
+        """Whether a border between cooling and internal surface is possible: two bodies are near
+        each other (their boxes meet), so that surface of one can lie inside the other, or a shell
+        runs through itself. The surface of any other void alone has none."""
+        if self.crossed.any():
+            return True
         body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
         return bool(self.meeting[np.ix_(body, body)].any())
 
     def outer_surface(self) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
         """The triangles of the surface of the union (:func:`material_surface`), and the triangle of
-        the rebuilt mesh each is a part of. A shell that is near no other one keeps all of its
-        triangles: no surface of it lies inside another body."""
-        outer = material_surface(self.mesh, self.structure)
-        near = self.meeting.any(axis=1)[self.structure.face_shell]
+        the rebuilt mesh each is a part of. A shell that is near no other one and does not run
+        through itself keeps all of its triangles: no surface of it lies inside a body."""
+        outer = material_surface(self.mesh, self.structure, deflection_m=self.deflection_m)
+        near = (self.meeting.any(axis=1) | self.crossed)[self.structure.face_shell]
         if near.all():
             return outer.triangles_m, outer.face_index
         kept, alone = near[outer.face_index], np.flatnonzero(~near)
@@ -834,7 +859,10 @@ def _coplanar_partners(
     most ``_CHUNK`` pairs at a time.
 
     A shell that crosses itself can hold both copies. There the partners are also the earlier
-    triangles of the shell itself.
+    triangles of the shell itself. Of these, any triangle has one nearly in its plane, itself, so
+    the trees hold the planes beside the centroids. Without them, every pair of the long triangles
+    of a bar is a pair to test. A pair is lost where rounding tilts a plane by more than twice
+    :data:`_COPLANAR_SEARCH_RADIUS`; then both copies count.
     """
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
@@ -873,12 +901,26 @@ def _coplanar_partners(
             continue
         # Size classes of the partners: radii within a factor of two.
         size_class = np.floor(np.log2(radii[other]))
-        for size in np.unique(size_class):
+        searches = [(own, size) for size in np.unique(size_class)]
+        if k == j:
+            searches = [
+                (own[size_class == own_size], size)
+                for own_size, (_, size) in itertools.product(np.unique(size_class), searches)
+            ]
+        for own, size in searches:
             members = other[size_class == size]
-            tree = cKDTree(centroids[members])
             reach = radii[own] + radii[members].max() + coincident
+            places = centroids
+            if k == j:
+                # One radius for all of them, and planes as near as in _near_plane_candidates.
+                reach[:] = reach.max()
+                scale = reach[0] / (2.0 * _COPLANAR_SEARCH_RADIUS)
+                places = np.column_stack([centroids, planes * scale])
+            norm = 2.0 if k != j else np.inf
+            tree = cKDTree(places[members])
             counts = np.asarray(
-                tree.query_ball_point(centroids[own], reach, return_length=True), dtype=np.int64
+                tree.query_ball_point(places[own], reach, p=norm, return_length=True),
+                dtype=np.int64,
             )
             hit = counts > 0
             faces, reach, counts = own[hit], reach[hit], counts[hit]
@@ -889,7 +931,7 @@ def _coplanar_partners(
                 stop = max(
                     int(np.searchsorted(cumulative, before + _CHUNK, side="right")), start + 1
                 )
-                near = tree.query_ball_point(centroids[faces[start:stop]], reach[start:stop])
+                near = tree.query_ball_point(places[faces[start:stop]], reach[start:stop], p=norm)
                 face = np.repeat(faces[start:stop], counts[start:stop])
                 partner = members[np.concatenate([np.asarray(n, dtype=np.int64) for n in near])]
                 relative = corners[face] - corners[partner, :1]
@@ -961,6 +1003,8 @@ def attribute_surface(
     grid: VoxelGrid,
     labels: ArrayLike,
     surface: SurfaceMesh | ArrayLike,
+    *,
+    deflection_m: float | None = None,
 ) -> SurfaceAttribution:
     """Split the casting surface among the labeled regions (module docstring).
 
@@ -971,23 +1015,29 @@ def attribute_surface(
         surface: The closed surface of the casting: the surface mesh, or its triangles, shape
             ``(n, 3, 3)``, in meters. Bodies that overlap and share edges are told apart only
             in a mesh that gives each of them vertices of its own.
+        deflection_m: As in :func:`~mrfoundry.geometry.self_crossing.crossed_shells`; by default
+            what the import of the surface mesh recorded.
     """
-    return attribute_labels(grid, checked_labels(grid, labels), surface)
+    return attribute_labels(grid, checked_labels(grid, labels), surface, deflection_m=deflection_m)
 
 
 def attribute_labels(
     grid: VoxelGrid,
     label_array: NDArray[np.integer[Any]],
     surface: SurfaceMesh | ArrayLike,
+    *,
+    deflection_m: float | None = None,
 ) -> SurfaceAttribution:
     """:func:`attribute_surface` of labels already validated."""
-    return attribute_label_arrays(grid, (label_array,), surface)[0]
+    return attribute_label_arrays(grid, (label_array,), surface, deflection_m=deflection_m)[0]
 
 
 def attribute_label_arrays(
     grid: VoxelGrid,
     label_arrays: Sequence[NDArray[np.integer[Any]]],
     surface: SurfaceMesh | ArrayLike,
+    *,
+    deflection_m: float | None = None,
 ) -> tuple[SurfaceAttribution, ...]:
     """:func:`attribute_labels` of each of ``label_arrays``, in their order.
 
@@ -995,23 +1045,28 @@ def attribute_label_arrays(
     surface and the voxels around the samples do not depend on the labels and are found once (once
     per body and once for the whole casting when only some of the arrays divide it).
     """
+    if deflection_m is None:
+        # The meshes made from the surface have no record of its import.
+        deflection_m = recorded_deflection_m(surface) if isinstance(surface, SurfaceMesh) else 0.0
     joined = joined_surface(
         surface if isinstance(surface, SurfaceMesh) else checked_triangles(surface)
     )
     parts = () if joined is None else body_parts(grid, label_arrays, joined[0])
     if not parts:
-        return _attribute(grid, label_arrays, surface)
+        return _attribute(grid, label_arrays, surface, deflection_m)
     is_divided = [divides_the_casting(grid, labels) for labels in label_arrays]
     divided = [labels for labels, split in zip(label_arrays, is_divided, strict=True) if split]
     undivided = [
         labels for labels, split in zip(label_arrays, is_divided, strict=True) if not split
     ]
     by_part = [
-        _attribute(part.grid, [part.labels(labels) for labels in divided], part.surface)
+        _attribute(
+            part.grid, [part.labels(labels) for labels in divided], part.surface, deflection_m
+        )
         for part in parts
     ]
     of_divided = iter([_together(areas) for areas in zip(*by_part, strict=True)])
-    of_undivided = iter(_attribute(grid, undivided, surface) if undivided else ())
+    of_undivided = iter(_attribute(grid, undivided, surface, deflection_m) if undivided else ())
     return tuple(next(of_divided if split else of_undivided) for split in is_divided)
 
 
@@ -1035,14 +1090,15 @@ def _attribute(
     grid: VoxelGrid,
     label_arrays: Sequence[NDArray[np.integer[Any]]],
     surface: SurfaceMesh | ArrayLike,
+    deflection_m: float,
 ) -> tuple[SurfaceAttribution, ...]:
     """:func:`attribute_label_arrays` without telling separate bodies apart."""
     if isinstance(surface, SurfaceMesh):
         triangles = checked_triangles(surface.triangles_m)
-        bodies, bodies_known = _Bodies.of(surface)
+        bodies, bodies_known = _Bodies.of(surface, deflection_m)
     else:
         triangles = checked_triangles(surface)
-        bodies, bodies_known = _Bodies.of(triangles)
+        bodies, bodies_known = _Bodies.of(triangles, deflection_m)
     spacing = np.asarray(grid.spacing_m)
     origin = np.asarray(grid.origin_m)
     shape = np.asarray(grid.shape)
@@ -1099,7 +1155,7 @@ def _attribution(
     unattributed = sums.pop(0, 0.0)
     border_width = 1.0
     if samples.edge_m > edge and (
-        (bodies is not None and bodies.has_bodies) or divides_the_casting(grid, label_array)
+        (bodies is not None and bodies.has_borders) or divides_the_casting(grid, label_array)
     ):
         border_width = samples.edge_m / edge
     return SurfaceAttribution(

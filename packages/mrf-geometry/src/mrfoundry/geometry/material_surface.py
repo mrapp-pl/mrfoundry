@@ -16,7 +16,8 @@ Method
 
 1. **Cuts.** For every triangle ``T`` the triangles ``S`` of the other shells near it are found
    (broad phase of :mod:`.shells`), and those of its own shell if that crosses itself
-   (:func:`~mrfoundry.geometry.shells.self_crossing_shells`, issue #2461). ``S`` cuts ``T``
+   (:func:`~mrfoundry.geometry.shells.self_crossing_shells`, issue #2461, and
+   :func:`~mrfoundry.geometry.self_crossing.crossed_shells`, issue #2519). ``S`` cuts ``T``
    along the segment in which it crosses the plane of ``T``, and along each of its edges that
    lies on that plane within the contact tolerance (the outline of a body that stands on ``T``).
    A triangle ``S`` that lies in the plane of ``T`` as a whole gives no cut: where such a patch
@@ -51,8 +52,9 @@ result) and given again when the same mesh object is asked for once more.
 
 The shells of a mesh that is not consistently oriented have no known roles, so
 such a mesh is returned as it is (its voxel fill uses the parity rule, for which every
-triangle is a boundary), and so is a mesh with a single shell: a shell that runs through
-itself keeps its inner faces, as in the modulus.
+triangle is a boundary), and so is a mesh with a single shell that does not run through itself.
+Where a shell is turned inside out, its triangles are returned, although there is no metal behind
+them.
 """
 
 from __future__ import annotations
@@ -64,6 +66,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.shells import (
     _INSIDE_OFFSET_FRACTION,
     ShellStructure,
@@ -72,7 +75,7 @@ from mrfoundry.geometry.shells import (
     on_material_boundary,
     self_crossing_shells,
 )
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
 
 __all__ = ["CONTACT_FRACTION", "MaterialSurface", "material_surface"]
 
@@ -87,12 +90,12 @@ tolerance, not a physical constant."""
 _NOISE_FRACTION: Final = 1e-12
 _NOISE_ULPS: Final = 16.0
 
-# The result per mesh, for as long as the mesh lives; ``None`` for a mesh without internal faces.
+# The result per mesh and deflection, for as long as the mesh lives; ``None`` when nothing is cut.
 # Cutting many bodies that lie in one place takes far longer than the rest of an analysis, and
 # its steps (distance field, cooling surface of the casting and of the zones) each need the
 # surface of the same mesh. The arrays of a mesh from ``from_arrays`` are read-only, and its shells
 # follow from it. Do not write into those of an unpickled or copied one, which are not.
-_KNOWN: WeakKeyDictionary[SurfaceMesh, MaterialSurface | None] = WeakKeyDictionary()
+_KNOWN: WeakKeyDictionary[SurfaceMesh, dict[float, MaterialSurface | None]] = WeakKeyDictionary()
 
 # With more segments than this in a piece, it is first cut in the middle of them: the time then
 # grows as n log n with the segments of an outline, not as n^2. A software setting for speed.
@@ -124,30 +127,42 @@ class MaterialSurface:
         self.face_index.setflags(write=False)
 
 
-def material_surface(mesh: SurfaceMesh, structure: ShellStructure | None = None) -> MaterialSurface:
+def material_surface(
+    mesh: SurfaceMesh,
+    structure: ShellStructure | None = None,
+    *,
+    deflection_m: float | None = None,
+) -> MaterialSurface:
     """The surface of the union of the bodies of ``mesh``, without their internal faces.
 
     Args:
         mesh: A watertight surface mesh.
         structure: Its shells, from :func:`~mrfoundry.geometry.shells.find_shells`, when the
             caller has them already.
+        deflection_m: As in :func:`~mrfoundry.geometry.self_crossing.crossed_shells`; by default
+            what the import of ``mesh`` recorded.
 
     Returns:
         The triangles on the boundary of the material (module docstring). For a mesh with one
-        shell, or one that is not consistently oriented, these are the triangles of the mesh.
+        shell that does not run through itself, or one that is not consistently oriented, these are
+        the triangles of the mesh.
 
     Raises:
         ValueError: The coordinates are so large that the test points overflow.
     """
-    if mesh in _KNOWN:
-        known = _KNOWN[mesh]
-        return _whole(mesh) if known is None else known
+    if deflection_m is None:
+        deflection_m = recorded_deflection_m(mesh)
+    known = _KNOWN.setdefault(mesh, {})
+    if deflection_m in known:
+        surface = known[deflection_m]
+        return _whole(mesh) if surface is None else surface
     if structure is None:
         structure = find_shells(mesh)
-    if len(structure.shells) < 2 or structure.face_weights is None:
+    crossed = crossed_shells(mesh, structure, deflection_m=deflection_m)
+    if structure.face_weights is None or (len(structure.shells) < 2 and not crossed.any()):
         return _whole(mesh)
-    surface = _cut_surface(mesh, structure)
-    _KNOWN[mesh] = surface
+    surface = _cut_surface(mesh, structure, crossed)
+    known[deflection_m] = surface
     return _whole(mesh) if surface is None else surface
 
 
@@ -155,14 +170,18 @@ def _whole(mesh: SurfaceMesh) -> MaterialSurface:
     return MaterialSurface(mesh.triangles_m, np.arange(len(mesh.faces), dtype=np.int64))
 
 
-def _cut_surface(mesh: SurfaceMesh, structure: ShellStructure) -> MaterialSurface | None:
-    """The surface without its internal faces, or ``None`` when that is the whole mesh."""
+def _cut_surface(
+    mesh: SurfaceMesh, structure: ShellStructure, crossed: NDArray[np.bool_]
+) -> MaterialSurface | None:
+    """The surface without its internal faces, or ``None`` when that is the whole mesh.
+    ``crossed`` are the shells that run through themselves."""
     triangles = mesh.triangles_m
     count = len(triangles)
 
     # The triangles without a cut first, as whole triangles; then the pieces.
     noise_m = _noise_m(mesh)
-    cuts = _cuts(mesh, structure, triangles, noise_m)
+    self_crossing = crossed | self_crossing_shells(mesh, structure)
+    cuts = _cuts(mesh, structure, triangles, noise_m, self_crossing)
     # A cut within the contact tolerance of a border would leave a strip that lies in the
     # rounding gap between two touching bodies, where the material test finds no metal.
     contact_m = max(CONTACT_FRACTION * mesh.diagonal_m, noise_m)
@@ -182,7 +201,7 @@ def _cut_surface(mesh: SurfaceMesh, structure: ShellStructure) -> MaterialSurfac
         ]
     )
     faces = np.concatenate([uncut_index, np.array(piece_face, dtype=np.int64)])
-    on_boundary = on_material_boundary(mesh, structure, centers, faces)
+    on_boundary = on_material_boundary(mesh, structure, centers, faces, self_crossing=self_crossing)
     # A triangle without an area has no side to test. Its longest side is a side of a
     # neighbor, so it adds nothing to the surface.
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
@@ -228,6 +247,7 @@ def _cuts(
     structure: ShellStructure,
     triangles: NDArray[np.float64],
     noise_m: float,
+    self_crossing: NDArray[np.bool_],
 ) -> dict[int, NDArray[np.float64]]:
     """For every triangle that other shells, or its own self-crossing shell, cut, the segments
     of the cuts in its plane.
@@ -244,7 +264,6 @@ def _cuts(
     normals = normals / np.where(flat, 1.0, lengths)[:, None]
     members = [shell.face_indices for shell in structure.shells]
     shell_boxes = np.array([[boxes[m, 0].min(axis=0), boxes[m, 1].max(axis=0)] for m in members])
-    self_crossing = self_crossing_shells(mesh, structure)
     segment_parts: list[NDArray[np.float64]] = []
     face_parts: list[NDArray[np.int64]] = []
     for i, mine in enumerate(members):
