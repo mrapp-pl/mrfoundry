@@ -133,26 +133,109 @@ jobs:
       - name: Compile the translations (.ts -> .qm)
         run: uv run --no-sync python -m mrfoundry.app.translation_build
 
+      # `pytest -m "not slow"` in four processes at once, one for each of the runner's four cores,
+      # because one process no longer finished within the limit of this job (#2819). The parts are
+      # the ones that #2809 chose for the same step of ci.yml from the times of the test files.
+      # `others` is everything that the other parts leave out, so a new test file needs no change
+      # here. The step fails if a part fails or does not reach its summary line, or if the parts
+      # together do not select as many tests as an undivided run.
+      # The parts write to the log at the same time, each line with the name of its part in front.
+      # The job summary has one section for each part: the failed tests, the line with the counts
+      # and the exit code.
       - name: pytest (not slow)
+        shell: bash
         run: |
-          set -o pipefail
-          status=0
-          uv run --no-sync pytest -m "not slow" --color=no | tee "$RUNNER_TEMP/pytest.log" || status=$?
-          # The failed tests (the -ra lines; a captured log line has more than one space after
-          # ERROR) and the line with the counts. A run that was killed has no such line: then the
-          # last line of the output.
-          counts=$(grep -E '^=+ .* in [0-9.]+s.* =+$' "$RUNNER_TEMP/pytest.log" | tail -n 1 || true)
-          {
-            echo '```text'
-            grep -E '^(FAILED|ERROR) [^ ]' "$RUNNER_TEMP/pytest.log" || true
-            if [ -n "$counts" ]; then
-              echo "$counts"
-            else
-              echo "No line with the counts. The last line of the output:"
-              tail -n 1 "$RUNNER_TEMP/pytest.log"
+          app_1='packages/mrf-app/tests/test_[a-cef]*.py'
+          app_2='packages/mrf-app/tests/test_[g-m]*.py'
+          logs="$RUNNER_TEMP/pytest-parts"
+          mkdir "$logs"
+
+          # run_part <name> <pytest arguments>; the exit code is that of pytest (pipefail).
+          run_part() {
+            local name="$1"
+            shift
+            uv run --no-sync pytest -m "not slow" --color=no --durations=20 "$@" 2>&1 |
+              tee "$logs/$name.log" | sed -u "s/^/[$name] /"
+          }
+          # The number of tests that the pytest run with this log selected (0 if it has no count).
+          selected() {
+            local line
+            line=$(grep -a -m1 '^collected ' "$1" | grep -oE '[0-9]+ (items?|selected)' | tail -n 1) || true
+            echo "${line:-0}" | cut -d ' ' -f 1
+          }
+          # report <name> <exit code>: adds the section of this pytest run to the report. The failed
+          # tests are the FAILED and ERROR lines below pytest's heading "short test summary info",
+          # so a captured log line is not one of them (it also has more than one space after ERROR).
+          # A failed run without such a line (a wrong path, an internal error) or a run without the
+          # counts (it was killed) shows its last lines. They get the name of the part in front, so
+          # that none of them can start with "::", which would be a command to the runner.
+          # -a: a test may print any bytes.
+          report() {
+            local log="$logs/$1.log" failed counts
+            failed=$(sed -nE '/^=+ short test summary info =+$/,$p' "$log" | grep -aE '^(FAILED|ERROR) [^ ]') || true
+            counts=$(grep -aE '^=+ .* in [0-9.]+s.* =+$' "$log" | tail -n 1) || true
+            {
+              echo "### $1: pytest exit code $2"
+              echo
+              echo '```text'
+              if [ -n "$failed" ]; then echo "$failed"; fi
+              if [ -n "$counts" ]; then echo "$counts"; else echo "No line with the counts."; fi
+              if [ -z "$counts" ] || { [ "$2" -ne 0 ] && [ -z "$failed" ]; }; then
+                echo "The last lines of the output:"
+                grep -a '[^[:space:]]' "$log" | tail -n 5 | sed "s/^/[$1] /" || true
+              fi
+              echo '```'
+              echo
+            } >> "$logs/report.md"
+          }
+
+          names=(app-1 app-2 app-3-solid others)
+          # shellcheck disable=SC2086  # the shell expands the pattern to the files
+          run_part app-1 $app_1 &
+          pids=($!)
+          # shellcheck disable=SC2086
+          run_part app-2 $app_2 &
+          pids+=($!)
+          run_part app-3-solid packages/mrf-app packages/mrf-analysis packages/mrf-solid \
+            --ignore-glob="$app_1" --ignore-glob="$app_2" &
+          pids+=($!)
+          run_part others packages tools --ignore=packages/mrf-app --ignore=packages/mrf-analysis \
+            --ignore=packages/mrf-solid &
+          pids+=($!)
+          uv run --no-sync pytest -m "not slow" --color=no --collect-only > "$logs/all.log" 2>&1 &
+          all_pid=$!
+
+          rc=0
+          parts=0
+          for i in "${!names[@]}"; do
+            name="${names[$i]}"
+            code=0
+            wait "${pids[$i]}" || code=$?
+            report "$name" "$code"
+            parts=$((parts + $(selected "$logs/$name.log")))
+            if [ "$code" -ne 0 ]; then
+              rc=1
+              echo "::error::pytest part $name failed with exit code $code (see the end of this step)."
+            elif ! grep -qaE '^=+ .*[0-9]+ passed.* in [0-9.]+s' "$logs/$name.log"; then
+              rc=1
+              echo "::error::pytest part $name ended without its summary line, so not all of its tests ran."
             fi
-            echo '```'
-            echo
-            echo "pytest exit code: ${status}."
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
+          done
+
+          code=0
+          wait "$all_pid" || code=$?
+          if [ "$code" -ne 0 ]; then
+            rc=1
+            tail -n 50 "$logs/all.log" | sed "s/^/[all] /"
+            echo "::error::pytest --collect-only failed with exit code $code, see the lines above."
+            report all "$code"
+          fi
+          all=$(selected "$logs/all.log")
+          echo "Tests selected: $parts in the four parts, $all in an undivided run." >> "$logs/report.md"
+          if [ "$parts" -ne "$all" ] || [ "$all" -eq 0 ]; then
+            rc=1
+            echo "::error::The four parts do not hold the same number of tests as an undivided run (see the end of this step)."
+          fi
+          cat "$logs/report.md"
+          cat "$logs/report.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
