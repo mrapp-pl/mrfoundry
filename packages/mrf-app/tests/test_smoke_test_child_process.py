@@ -112,7 +112,7 @@ def test_a_child_that_hangs_fails_the_run_at_the_limit(
     monkeypatch.setattr(child_jobs, "_analyze_and_store_job", jobs.hang)
     start_s = time.perf_counter()
 
-    code, log = _run(monkeypatch, tmp_path, limit_s=15.0)
+    code, log = _run(monkeypatch, tmp_path, limit_s=6.0)
 
     assert code == 1
     assert "FAILED: RuntimeError: the first child process did not finish in time" in log

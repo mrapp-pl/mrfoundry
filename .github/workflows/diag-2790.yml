@@ -1,0 +1,30 @@
+name: diag-2790
+# Temporary, on this branch only: reproduce the stall of the smoke test's hang case (#2790).
+on:
+  push:
+    branches: [claude/intelligent-hamilton-73uuga]
+permissions:
+  contents: read
+jobs:
+  stress:
+    name: ${{ matrix.mode }} ${{ matrix.slots }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mode: bare, slots: 4, stall: 25}
+          - {mode: bare, slots: 10, stall: 40}
+          - {mode: pytest, slots: 4, stall: 75}
+          - {mode: pytest, slots: 8, stall: 110}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv-qt
+      - run: uv sync --all-packages --locked
+      - run: uvx --from py-spy==0.4.1 py-spy --version
+      - run: uv run --no-sync python diag/driver.py ${{ matrix.mode }} ${{ matrix.slots }} 1080 ${{ matrix.stall }}
+        env:
+          QT_QPA_PLATFORM: offscreen
