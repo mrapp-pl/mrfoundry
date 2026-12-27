@@ -253,6 +253,27 @@ def test_a_failed_start_leaves_the_program_in_the_deleted_folder(
 
 
 @pytest.mark.usefixtures("deleted_folder")
+def test_a_start_closes_its_descriptor_of_the_deleted_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if sys.platform == "win32":  # the fixture has skipped the test; this is for mypy
+        return
+    used: list[int] = []
+    go_to = os.fchdir
+
+    def recording_fchdir(descriptor: int) -> None:
+        used.append(descriptor)
+        go_to(descriptor)
+
+    monkeypatch.setattr(os, "fchdir", recording_fchdir)
+    with step_read_process._current_folder_for_start():
+        pass
+    assert len(used) == 1
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(used[0])
+
+
+@pytest.mark.usefixtures("deleted_folder")
 def test_a_read_does_not_take_the_folder_of_a_start_for_the_current_one() -> None:
     folders: list[str | None] = []
     thread = threading.Thread(target=lambda: folders.append(step_read_process._current_folder()))

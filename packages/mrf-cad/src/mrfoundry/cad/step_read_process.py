@@ -393,7 +393,8 @@ def _current_folder_for_start() -> Iterator[None]:
     ``spawn`` asks for the current folder to pass it to the process, and fails when that was
     deleted (#2813). :data:`_FALLBACK_FOLDER` then takes its place, for all threads of the program,
     so the block must be short. Afterwards the program is back in the deleted folder: in any other
-    one a relative path could name a wrong file.
+    one a relative path could name a wrong file. An ``os.chdir`` of another thread during the block
+    is undone with it.
 
     Nothing to do on Windows, which does not delete the current folder of a program.
     """
@@ -420,7 +421,10 @@ def _current_folder_for_start() -> Iterator[None]:
 
 
 def _current_folder() -> str | None:
-    """The current folder, never the one a start uses for a moment; ``None`` if it was deleted."""
+    """The current folder, never the one a start uses for a moment.
+
+    ``None`` if the system cannot name it, as a rule because it was deleted.
+    """
     with _CURRENT_FOLDER_LOCK:
         try:
             return os.getcwd()
@@ -466,7 +470,7 @@ class _StepReader:
     ) -> tuple[bytes, StepLengthUnit, StepFindings] | BaseException:
         """Send one read and wait for its answer; raise if there is none within ``timeout_s``.
 
-        A relative path is not sent when the current folder was deleted; the answer is then a
+        A relative path is not sent when :func:`_current_folder` is ``None``; the answer is then a
         :class:`FileNotFoundError`. The reader is in another folder, where the path could name
         another file: ``../part.step`` still names one in the caller on Linux.
 
@@ -480,7 +484,7 @@ class _StepReader:
         if working_directory is None and not file_path.is_absolute():
             return FileNotFoundError(
                 f"STEP file not found: {file_path} (the path is relative, and the current folder "
-                f"no longer exists)"
+                f"was deleted or cannot be read)"
             )
         try:
             self._connection.send((str(file_path), assumed_unit, working_directory))
