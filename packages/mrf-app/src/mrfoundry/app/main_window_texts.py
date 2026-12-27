@@ -119,8 +119,28 @@ def job_text(window: "MainWindow", kind: str) -> str:
     return texts.get(kind, QCoreApplication.translate("MainWindow", "Working..."))
 
 
+def job_canceled_text(window: "MainWindow", kind: str) -> str:
+    """Return the status bar message after the background job of ``kind`` was canceled."""
+    texts = {
+        JOB_ANALYSIS: QCoreApplication.translate("MainWindow", "The analysis was canceled."),
+        JOB_HOT_SPOTS: QCoreApplication.translate(
+            "MainWindow", "Finding the hot spots was canceled."
+        ),
+        JOB_HOT_SPOT_CONVERGENCE: QCoreApplication.translate(
+            "MainWindow", "The convergence check was canceled."
+        ),
+    }
+    return texts.get(kind, QCoreApplication.translate("MainWindow", "The operation was canceled."))
+
+
 def job_message(window: "MainWindow") -> str | None:
     """Return the message of the running job without its elapsed time, if a job runs."""
+    if window._job_status_kind is not None and window._job_canceling:
+        return QCoreApplication.translate("MainWindow", "Canceling...")
+    if window._job_status_kind is not None and window._job_cancel_refused:
+        return QCoreApplication.translate(
+            "MainWindow", "Too late to cancel: the result is being saved or is ready."
+        )
     if window._job_status_kind in (
         JOB_ANALYSIS,
         JOB_HOT_SPOTS,

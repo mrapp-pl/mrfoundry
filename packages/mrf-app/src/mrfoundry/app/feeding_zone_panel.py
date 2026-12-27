@@ -1007,7 +1007,6 @@ class FeedingZonePanel(QDockWidget):
                     "extrapolation."
                 )
             )
-        parts.append(self.tr("The computation cannot be canceled once it has started."))
         parts.append(
             self.tr("The figures come from one computer only and are a rough guide. Continue?")
         )
