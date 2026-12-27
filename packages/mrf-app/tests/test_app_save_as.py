@@ -444,7 +444,7 @@ def test_save_as_gives_no_warning_when_the_open_file_is_gone(
 
 
 def test_save_as_after_open_model_drops_the_unstored_analysis(
-    window: "MainWindow", tmp_path: Path
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from mrfoundry.project import load_project
 
@@ -455,14 +455,165 @@ def test_save_as_after_open_model_drops_the_unstored_analysis(
     _finish_job(window)
     assert finished == [True]
     assert window.shown_analysis is not None
+    asked = _no_error_dialog(monkeypatch)
 
     assert window.save_project_as(tmp_path / "kept.mrcast")
     _finish_job(window)
 
+    assert asked == []  # only the dialog of File > Save as asks
     # The workflow stores an analysis only while it runs on a project.
     assert load_project(tmp_path / "kept.mrcast").project.analyses == []
     assert window.shown_analysis is None
     assert window.project_panel.analyses_list.topLevelItemCount() == 0
+
+
+def _analyze(window: "MainWindow", *, hot_spots: bool = False) -> None:
+    """Run an analysis, and find the hot spots on it when ``hot_spots``."""
+    assert window.start_analysis()
+    _finish_job(window)
+    assert window.shown_analysis is not None
+    if hot_spots:
+        assert window.find_hot_spots()
+        _finish_job(window)
+        assert window.feeding_zone_panel.analysis is not None
+
+
+def _answer_question(
+    monkeypatch: pytest.MonkeyPatch, button_text: str
+) -> list[tuple[str, str, list[str]]]:
+    """Click the button ``button_text`` of each message box; return title, text and buttons."""
+    from PySide6.QtWidgets import QMessageBox
+
+    asked: list[tuple[str, str, list[str]]] = []
+
+    def click(box: QMessageBox) -> int:
+        buttons = {button.text().replace("&", ""): button for button in box.buttons()}
+        asked.append((box.windowTitle(), box.text(), sorted(buttons)))
+        buttons[button_text].click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", click)
+    return asked
+
+
+def test_save_as_asks_before_the_results_of_an_opened_model_are_lost(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.project import load_project
+
+    _open_stl_model(window, tmp_path)
+    _analyze(window, hot_spots=True)
+    shown, zones = window.shown_analysis, window.feeding_zone_panel.analysis
+    dialogs = _answer_save_dialog(monkeypatch, str(tmp_path / "kept"))
+    question = (
+        "Analysis not stored",
+        "The analysis of block.stl was run without a project. Its results are not stored in "
+        "the new project and are cleared from the window: you have to run the analysis again "
+        "in the new project.",
+        ["Cancel", "Save without results"],
+    )
+
+    asked = _answer_question(monkeypatch, "Cancel")
+    window.save_project_as_action.trigger()
+
+    assert asked == [question]
+    assert dialogs == []  # asked before the file dialog
+    assert not window.is_busy
+    assert list(tmp_path.glob("*.mrcast")) == []
+    assert window.project_path is None
+    assert window.shown_analysis is shown
+    assert window.feeding_zone_panel.analysis is zones
+
+    asked = _answer_question(monkeypatch, "Save without results")
+    window.save_project_as_action.trigger()
+    _finish_job(window)
+
+    assert asked == [question]
+    assert len(dialogs) == 1
+    assert window.project_path == tmp_path / "kept.mrcast"
+    assert load_project(tmp_path / "kept.mrcast").project.analyses == []
+    assert window.shown_analysis is None
+    assert window.feeding_zone_panel.analysis is None
+
+
+@pytest.mark.parametrize("key_name", ["Key_Escape", "Key_Return"])
+def test_save_as_question_about_lost_results_cancels_by_default(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key_name: str
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+
+    _open_stl_model(window, tmp_path)
+    _analyze(window)
+    dialogs = _answer_save_dialog(monkeypatch, str(tmp_path / "kept"))
+    pressed: list[str] = []
+
+    def press_key(box: QMessageBox) -> int:
+        box.show()
+        pressed.append(box.windowTitle())
+        default = box.defaultButton()
+        assert default is not None
+        QTest.keyClick(default, getattr(Qt.Key, key_name))
+        assert not box.isVisible()
+        return box.result()
+
+    monkeypatch.setattr(QMessageBox, "exec", press_key)
+    assert not window.save_as_dialog()
+
+    assert pressed == ["Analysis not stored"]
+    assert dialogs == []
+    assert window.shown_analysis is not None
+
+
+def test_save_as_does_not_ask_when_no_results_are_lost(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _no_error_dialog(monkeypatch)
+    _answer_save_dialog(monkeypatch, str(tmp_path / "first"))
+
+    _open_stl_model(window, tmp_path)  # no analysis yet
+    assert window.save_as_dialog()
+    _finish_job(window)
+    assert window.project_path == tmp_path / "first.mrcast"
+
+    _analyze(window)  # stored in the open project
+    _answer_save_dialog(monkeypatch, str(tmp_path / "second"))
+    assert window.save_as_dialog()
+    _finish_job(window)
+    assert window.project_path == tmp_path / "second.mrcast"
+    assert window.shown_analysis is not None
+
+    # The results of a model shown before the current one are gone already.
+    other = _stl_file(tmp_path / "other.stl")
+    assert window.load_model(other, "mm")
+    _finish_job(window)
+    _answer_save_dialog(monkeypatch, str(tmp_path / "third"))
+    assert window.save_as_dialog()
+    _finish_job(window)
+    assert window.project_path == tmp_path / "third.mrcast"
+    assert asked == []
+
+
+def test_save_as_question_about_lost_results_is_translated(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _open_stl_model(window, tmp_path)
+    _analyze(window)
+    window.set_language("pl")
+    asked = _answer_question(monkeypatch, "Anuluj")
+
+    assert not window.save_as_dialog()
+
+    assert asked == [
+        (
+            "Analiza nie zostanie zapisana",
+            "Analizę modelu block.stl wykonano bez projektu. Jej wyniki nie zostaną zapisane w "
+            "nowym projekcie i znikną z okna: w nowym projekcie trzeba uruchomić analizę "
+            "ponownie.",
+            ["Anuluj", "Zapisz bez wyników"],
+        )
+    ]
 
 
 def test_save_as_after_open_model_does_not_store_a_changed_model(

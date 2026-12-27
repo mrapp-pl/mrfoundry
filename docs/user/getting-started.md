@@ -41,7 +41,8 @@ still depends on what is open, so each panel stays hidden until it has something
    the file manager does the same as this entry with that file
    ([Drag and drop](../desktop-app.md#drag-and-drop)). If you opened a model with **Open
    model...** after all, **File > Save as...** creates a project from it; an analysis you ran
-   before that is not stored in the new project, so run **Analyze** again.
+   before that is not stored in the new project, so run **Analyze** again. The app asks before it
+   clears the results ("Analysis not stored").
 2. For an STL file the app asks "Length unit of the coordinates in \<file name>:" in a dialog
    titled "STL unit". An STL file has no unit, so a wrong answer scales the whole model (by 1000
    for millimeters read as meters) ([STL unit question](../desktop-app.md#stl-unit-question)). A
