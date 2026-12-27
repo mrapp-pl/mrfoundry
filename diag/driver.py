@@ -17,7 +17,7 @@ runs = 0
 
 
 def dump(pid: int, label: str) -> None:
-    for extra in (["--native"], []):
+    for extra in (["--locals"], ["--locals"], ["--native"]):
         command = ["uvx", "--from", "py-spy==0.4.1", "py-spy", "dump", *extra, "--pid", str(pid)]
         try:
             result = subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
@@ -42,15 +42,17 @@ def tree(pid: int) -> list[int]:
 def slot(number: int) -> None:
     global runs
     beat = FOLDER / f"beat{number}"
-    while time.monotonic() < END_S and len(stalls) < 3:
+    while time.monotonic() < END_S and len(stalls) < 4:
         beat.write_text("start")
-        if MODE == "bare":
+        if MODE.startswith("std"):
+            command = [sys.executable, "diag/std.py", MODE]
+        elif MODE == "bare":
             left_s = max(END_S - time.monotonic(), 1.0)
             command = [sys.executable, "diag/worker.py", str(beat), str(left_s)]
         else:
             test = "packages/mrf-app/tests/test_smoke_test_child_process.py"
             command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", test]
-            command += ["-k", "cannot_start or hangs", f"--basetemp={FOLDER / f'base{number}'}"]
+            command += ["-k", "hangs" if MODE == "hangs" else "cannot_start or hangs", f"--basetemp={FOLDER / f'base{number}'}"]
         out = FOLDER / f"out{number}.txt"
         with out.open("w") as stream:
             process = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT)

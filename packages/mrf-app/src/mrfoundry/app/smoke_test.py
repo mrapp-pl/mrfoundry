@@ -670,11 +670,19 @@ def _run_child_job(
 
     worker = threading.Thread(target=run, name="smoke-test-child-job", daemon=True)
     worker.start()
+    ticks = 0
+    limit_in_s = deadline_s - time.perf_counter()
+    use_sleep = os.environ.get("DIAG_SLEEP") == "1"
     while worker.is_alive() and time.perf_counter() < deadline_s:
         if cancel_when is not None and cancel_when():
             job.cancel()  # a refused cancel shows as a job that was not canceled
             cancel_when = None
-        worker.join(_CHILD_POLL_S)
+        ticks += 1
+        now_s = time.perf_counter()
+        if use_sleep:
+            time.sleep(_CHILD_POLL_S)
+        else:
+            worker.join(_CHILD_POLL_S)
     if worker.is_alive():
         job.cancel()
         worker.join(_CHILD_END_WAIT_S)
