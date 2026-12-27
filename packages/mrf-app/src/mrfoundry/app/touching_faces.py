@@ -151,7 +151,9 @@ def check_touching_faces(mesh: SurfaceMesh) -> TouchingFaces:
 def _ranges(start: np.ndarray, end: np.ndarray) -> np.ndarray:
     """The integers of every range ``start[k] <= i < end[k]``, one range after another."""
     sizes = end - start
-    return np.repeat(start - (np.cumsum(sizes) - sizes), sizes) + np.arange(sizes.sum())
+    first = np.repeat(start - (np.cumsum(sizes) - sizes), sizes)
+    result: np.ndarray = first + np.arange(sizes.sum())
+    return result
 
 
 @dataclass(frozen=True)

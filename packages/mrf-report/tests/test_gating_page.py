@@ -80,6 +80,8 @@ def _page(result: Result[GatingCalculation], text: str = "Fictitious", **kwargs:
     assert isinstance(scale_to_m, float)
     for_print = kwargs.get("for_print", False)
     assert isinstance(for_print, bool)
+    unit_assumed = kwargs.get("model_unit_assumed", False)
+    assert isinstance(unit_assumed, bool)
     return render_gating_page(
         INPUTS,
         result,
@@ -88,6 +90,7 @@ def _page(result: Result[GatingCalculation], text: str = "Fictitious", **kwargs:
         gate_level_source=text,
         **identity,
         model_scale_to_m=scale_to_m,
+        model_unit_assumed=unit_assumed,
         import_warnings=warnings,
         for_print=for_print,
     )
@@ -161,6 +164,17 @@ def test_the_page_gives_the_length_unit_in_the_words_of_the_report(
         )
         (cell,) = re.findall(r"<th[^>]*>Input length unit</th><td>(.*?)</td>", page)
         assert cell == f"{unit} (scale to meters {scale} per original unit)"
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_the_page_says_that_the_length_unit_was_assumed(
+    result: Result[GatingCalculation], for_print: bool
+) -> None:
+    given = _page(result, for_print=for_print)
+    assumed = _page(result, for_print=for_print, model_unit_assumed=True)
+    assert "assumed (scale" not in given
+    assert assumed.count("<td>mm, assumed (scale to meters ") == 1
+    assert assumed.replace("<td>mm, assumed (scale", "<td>mm (scale") == given
 
 
 def test_the_page_loads_nothing(result: Result[GatingCalculation]) -> None:
@@ -253,6 +267,7 @@ def test_the_print_flag_is_reset_after_an_error(result: Result[GatingCalculation
             gate_level_source="",
             **IDENTITY,
             model_scale_to_m=0.001,
+            model_unit_assumed=False,
             for_print=True,
         )
     assert not _FOR_PRINT.get()
@@ -301,6 +316,7 @@ def test_several_values_of_a_cell_are_on_separate_lines_only_for_print() -> None
             gate_level_source="",
             **IDENTITY,
             model_scale_to_m=0.001,
+            model_unit_assumed=False,
             for_print=for_print,
         )
         for for_print in (False, True)

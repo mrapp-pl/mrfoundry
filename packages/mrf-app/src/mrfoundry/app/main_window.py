@@ -10,7 +10,7 @@ window opens it as these File menu actions do (:mod:`mrfoundry.app.main_window_d
 
 Casting models are read through ``mrfoundry.workflow`` with the reader registry of
 :mod:`mrfoundry.app.model_readers` (ADR 0008). Analyze runs the workflow's analysis in a
-background thread (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
+child process (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
 behind ``mrf analyze``, which stores the entry and the results file in the project, so the
 window and the command show the same numbers; without a project the same analysis without
 persistence. The project panel lists the stored analyses; selecting one shows its stored
@@ -58,13 +58,16 @@ Starting a job and handling its progress, its result and its end is in
 """
 
 import logging
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pyvista as pv
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -74,6 +77,7 @@ from PySide6.QtGui import (
     QKeyEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QDockWidget,
     QFileDialog,
     QInputDialog,
@@ -83,6 +87,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QToolBar,
+    QToolButton,
     QWidget,
 )
 from pyvistaqt import QtInteractor
@@ -277,6 +282,31 @@ class View3D(QtInteractor):
         event.ignore()
 
 
+@contextmanager
+def _reported_text_errors(widgets: list[QWidget]) -> Iterator[None]:
+    """Report an error in ``retranslate_ui`` of ``widgets`` to ``sys.excepthook`` at once.
+
+    An exception that leaves a ``changeEvent`` while Python code sends the event stays pending
+    while Qt goes on to the next widget, which ends the process or loses the error.
+    """
+
+    def report_errors(set_texts: Callable[[], None]) -> None:
+        try:
+            set_texts()
+        except Exception as error:  # any error: the other widgets still get their texts
+            sys.excepthook(type(error), error, error.__traceback__)
+
+    translated: list[Any] = [widget for widget in widgets if hasattr(widget, "retranslate_ui")]
+    for widget in translated:
+        # An attribute of the object, which its changeEvent finds before the method.
+        widget.retranslate_ui = partial(report_errors, widget.retranslate_ui)
+    try:
+        yield
+    finally:
+        for widget in translated:
+            del widget.retranslate_ui
+
+
 class MainWindow(QMainWindow):
     """The application's main window.
 
@@ -377,6 +407,8 @@ class MainWindow(QMainWindow):
         self._worker_kind: str | None = None
         self._job_status_kind: str | None = None
         self._job_stage: str | None = None
+        self._job_canceling = False  # the job accepted a cancel and is about to end
+        self._job_cancel_refused = False  # a cancel of the job came too late
         self._job_succeeded = False
         self._job_handler_failed = False  # the success handler reported a failure
         self._job_success_handler: Callable[[object], None] | None = None
@@ -460,6 +492,15 @@ class MainWindow(QMainWindow):
         self.progress_bar.setMaximumWidth(_PROGRESS_BAR_WIDTH_PX)
         self.progress_bar.hide()
         self.statusBar().addPermanentWidget(self.progress_bar)
+        # Cancels the running job; there only while a job runs that can be canceled. Like the
+        # entry in the Analysis menu, which has the same action.
+        self.cancel_job_action = QAction(self)
+        self.cancel_job_action.setVisible(False)
+        self.cancel_job_button = QToolButton(self)
+        self.cancel_job_button.setObjectName("cancelJobButton")
+        self.cancel_job_button.setDefaultAction(self.cancel_job_action)
+        self.cancel_job_button.hide()
+        self.statusBar().addPermanentWidget(self.cancel_job_button)
         # The foundry profile in use (File > Foundry profile): a permanent label, so the
         # messages of the status bar do not hide it.
         self._profile_check: ProfileSettingCheck | None = None
@@ -529,18 +570,31 @@ class MainWindow(QMainWindow):
             return
         save_language(self._settings, language)
         self.language_actions[language].setChecked(True)
-        # Qt also posts a LanguageChange event; retranslate now so the switch is immediate.
-        self.retranslate_ui()
-        self.model_panel.retranslate_ui()
-        self.field_panel.retranslate_ui()
-        self.feeding_zone_panel.retranslate_ui()
-        self.project_panel.retranslate_ui()
-        self.workflow_steps_panel.retranslate_ui()
-        self.gating_input_panel.retranslate_ui()
-        self.gating_result_panel.retranslate_ui()
         self.parting_plane_panel.set_ui_language(language)
+        self._deliver_language_change()
         # Last, because longer texts make the panels wider and the 3D view narrower.
         main_window_camera.refit_untouched_view(self)
+
+    def _deliver_language_change(self) -> None:
+        """Set the texts of the window and of everything in it now, and only once.
+
+        Installing a translator posts a ``LanguageChange`` event to every top-level widget, or
+        to its native window once it has one. A widget passes the event on to its child widgets,
+        also to those that are windows of their own (a floating panel, an open dialog), so these
+        would set their texts twice. The window therefore sends the event itself and withdraws
+        the posted ones.
+        """
+        for widget in QApplication.topLevelWidgets():
+            ancestor: QWidget | None = widget
+            while ancestor is not None and ancestor is not self:
+                ancestor = ancestor.parentWidget()
+            if ancestor is None:
+                continue  # not in this window: it still gets its own event
+            for receiver in (widget, widget.windowHandle()):
+                if receiver is not None:
+                    QCoreApplication.removePostedEvents(receiver, QEvent.Type.LanguageChange.value)
+        with _reported_text_errors([self, *self.findChildren(QWidget)]):
+            QCoreApplication.sendEvent(self, QEvent(QEvent.Type.LanguageChange))
 
     def decimal_point(self) -> str:
         """Return the decimal separator of the current UI language (``","`` for Polish)."""
@@ -619,6 +673,11 @@ class MainWindow(QMainWindow):
                 "the result is not saved in the project"
             )
         )
+        self.cancel_job_action.setText(self.tr("Cancel the &running operation"))
+        self.cancel_job_action.setIconText(self.tr("Cancel"))  # the text of the button
+        cancel_tip = self.tr("Stop the running operation; the results shown stay as they are")
+        self.cancel_job_action.setStatusTip(cancel_tip)
+        self.cancel_job_action.setToolTip(cancel_tip)
         main_window_gating.retranslate_gating_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
@@ -679,12 +738,13 @@ class MainWindow(QMainWindow):
         )
         self.about_qt_action.setText(self.tr("About &Qt"))
         self.about_qt_action.setStatusTip(self.tr("Show the version and license of Qt"))
-        self._update_actions()  # the tool tips of the mold-top actions
+        # Of _update_actions() only what sets texts: the state is the same, and the parting
+        # plane panel would set its texts once more.
+        self._set_mold_top_tool_tips()
+        self._update_gating()
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
         self.statusBar().showMessage(self.status_text())
-        if self.shortcuts_dialog is not None:  # it shows the menu texts set above
-            self.shortcuts_dialog.retranslate_ui()
         if self._shown is not None:
             # The legend title is drawn in the 3D scene; redraw it in the new language.
             self._show_slice()
@@ -703,6 +763,10 @@ class MainWindow(QMainWindow):
     def job_text(self, kind: str) -> str:
         """Return the status bar message while a background job of ``kind`` runs."""
         return main_window_texts.job_text(self, kind)
+
+    def job_canceled_text(self, kind: str) -> str:
+        """Return the status bar message after a background job of ``kind`` was canceled."""
+        return main_window_texts.job_canceled_text(self, kind)
 
     def _job_message(self) -> str | None:
         """Return the message of the running job without its elapsed time, if a job runs."""
@@ -1271,10 +1335,9 @@ class MainWindow(QMainWindow):
         else:
             title = self.tr("Cannot open project")
             text = self.tr("The project {name} could not be opened:\n{reason}")
+        reason = describe_error(error, opening_project=not saving)
         log_error(_log, f"project {path.name}", error)
-        show_error_dialog(
-            self, title, text.format(name=path.name, reason=describe_error(error)), error
-        )
+        show_error_dialog(self, title, text.format(name=path.name, reason=reason), error)
 
     def _show_import_error(self, path: Path, error: BaseException) -> None:
         log_error(_log, f"opening model {path.name}", error)
@@ -1373,7 +1436,7 @@ class MainWindow(QMainWindow):
         main_window_analysis.analyze_with_chosen_resolution(self)
 
     def start_analysis(self, resolution: AnalysisResolution = AUTOMATIC) -> bool:
-        """Start the distance-field analysis of the shown model in a background thread.
+        """Start the distance-field analysis of the shown model in a child process.
 
         See :func:`mrfoundry.app.main_window_analysis.start_analysis`.
         """
@@ -1477,6 +1540,10 @@ class MainWindow(QMainWindow):
             first_stage=first_stage,
         )
 
+    def cancel_job(self) -> bool:
+        """Cancel the running job; ``False`` when it is too late or it cannot be canceled."""
+        return main_window_jobs.cancel_job(self)
+
     def _job_is_current(self) -> bool:
         """Whether a signal of the job worker should still be handled."""
         return main_window_jobs.job_is_current(self)
@@ -1509,6 +1576,9 @@ class MainWindow(QMainWindow):
 
     def _on_job_failed(self, error: BaseException) -> None:
         main_window_jobs.on_job_failed(self, error)
+
+    def _on_job_canceled(self) -> None:
+        main_window_jobs.on_job_canceled(self)
 
     def _after_job_handler(self) -> None:
         main_window_jobs.after_job_handler(self)
@@ -1574,23 +1644,32 @@ class MainWindow(QMainWindow):
             action.setEnabled(self.has_shown_model)
         main_window_display.update_display_actions(self)
         self.project_panel.analyses_list.setEnabled(idle)
-        has_model = self._loaded_project is not None and (
-            self._loaded_project.project.casting_model is not None
-        )
+        has_model = self._has_project_model()
         orientation = self.mold_orientation
         current = orientation.axis if orientation is not None else None
         for axis, action in self.mold_top_actions.items():
             action.setEnabled(idle and has_model)
             action.setChecked(axis == current)
+        self._set_mold_top_tool_tips()
+        self._update_view_actions()
+        self._update_parting_plane_panel()
+        self._update_gating()
+
+    def _has_project_model(self) -> bool:
+        """Return whether a project with a casting model is open."""
+        loaded = self._loaded_project
+        return loaded is not None and loaded.project.casting_model is not None
+
+    def _set_mold_top_tool_tips(self) -> None:
+        """Set the tool tips of the mold-top actions in the current language."""
+        has_model = self._has_project_model()
+        for axis, action in self.mold_top_actions.items():
             # the menu text without its number mnemonic: a tool tip shows "&" as it is
             action.setToolTip(
                 self.tr("Mold top: {direction}").format(direction=MOLD_TOP_LABELS[axis])
                 if has_model
                 else self.tr("Open a project to choose the mold top.")
             )
-        self._update_view_actions()
-        self._update_parting_plane_panel()
-        self._update_gating()
 
     def _update_parting_plane_panel(self) -> None:
         plane = self.parting_plane
@@ -1684,11 +1763,11 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         """Close the window, but not while any job runs (Save included).
 
-        A job cannot be interrupted. Quit is disabled while one runs; closing the window
-        otherwise (its close button) is refused with a message in the status bar, so the
-        window does not freeze until the job ends. A running save is not waited for
-        either: it may still fail, and the window must stay open then so the unsaved
-        changes are not lost.
+        Closing cancels no job, also not one that can be canceled (:meth:`cancel_job`). Quit
+        is disabled while one runs; closing the window otherwise (its close button) is
+        refused with a message in the status bar, so the window does not freeze until the
+        job ends. A running save is not waited for either: it may still fail, and the window
+        must stay open then so the unsaved changes are not lost.
 
         Without a job, unsaved changes of the project are offered for saving first. When
         the user saves, the window closes once the save has succeeded; when it fails, the

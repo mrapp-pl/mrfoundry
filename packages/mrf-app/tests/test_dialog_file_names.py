@@ -71,7 +71,7 @@ def shown(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         texts.append(re.sub("&(.)", r"\1", _as_shown(label, automatic)))
         return "", False
 
-    for kind in ("question", "warning", "information", "critical"):
+    for kind in ("question", "warning", "information", "critical", "about"):
         monkeypatch.setattr(QMessageBox, kind, staticmethod(static_box))
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(get_item))
     monkeypatch.setattr(
@@ -191,6 +191,38 @@ def test_the_help_warnings_keep_the_path(
         f"The user guide is missing: {path}",
         f"The file could not be opened: {path}",
     ]
+
+
+@pytest.mark.parametrize("write_error", [None, "no <b>space</b> &amp; left"])
+def test_the_about_box_keeps_the_log_file_path(
+    window: "MainWindow",
+    shown: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    write_error: str | None,
+) -> None:
+    from mrfoundry.app import main_window_help
+
+    path = Path("logs & a<b>c") / _NAME
+    monkeypatch.setattr(main_window_help, "current_log_file", lambda: path)
+    monkeypatch.setattr(main_window_help, "log_file_write_error", lambda: write_error)
+    window.about_action.trigger()
+    [text] = shown
+    assert text == window.about_text()
+    if write_error is None:
+        assert text.endswith(f"\n\nLog file: {path}")
+    else:
+        assert f"The log file {path} cannot be written: {write_error}. " in text
+
+
+def test_the_about_box_never_reads_its_text_as_markup(
+    window: "MainWindow", shown: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Qt takes today's text for plain text, because line breaks come before the path.
+    from mrfoundry.app import main_window_help
+
+    monkeypatch.setattr(main_window_help, "about_text", lambda _window: _NAME)
+    window.about_action.trigger()
+    assert shown == [_NAME]
 
 
 def test_the_language_warning_keeps_the_path(

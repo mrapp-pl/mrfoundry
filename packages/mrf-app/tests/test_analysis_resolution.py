@@ -87,20 +87,21 @@ def _analyze(window: "MainWindow", wait_until: WaitUntil, resolution: object | N
 
 
 def _record_calls(monkeypatch: pytest.MonkeyPatch, name: str) -> list[dict[str, Any]]:
-    """Wrap ``mrfoundry.app.analysis_worker.<name>``; return the list of its calls."""
-    from mrfoundry.app import analysis_worker
+    """Wrap ``mrfoundry.app.child_jobs.<name>``; return the list of its calls."""
+    from mrfoundry.app import child_jobs
 
-    real = getattr(analysis_worker, name)
+    real = getattr(child_jobs, name)
     calls: list[dict[str, Any]] = []
 
     def recording(*args: Any, **kwargs: Any) -> Any:
         calls.append({"args": args, "kwargs": kwargs})
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(analysis_worker, name, recording)
+    monkeypatch.setattr(child_jobs, name, recording)
     return calls
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_default_is_automatic(
     window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -122,6 +123,7 @@ def test_default_is_automatic(
     assert calls[0]["kwargs"]["thinnest_wall_m"] is None
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_chosen_values_reach_the_model_analysis(
     window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -137,6 +139,7 @@ def test_chosen_values_reach_the_model_analysis(
     assert calls[1]["kwargs"]["thinnest_wall_m"] is None
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_chosen_values_reach_the_project_analysis_and_the_record(
     project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -158,6 +161,7 @@ def test_chosen_values_reach_the_project_analysis_and_the_record(
     assert f"{_SPACING_MM:g}" in project_window.statusBar().currentMessage()
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_analyze_action_asks_and_cancel_starts_nothing(
     window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -218,6 +222,7 @@ def test_dialog_allows_both_values_as_the_cli_does(qapp: "QApplication") -> None
     assert dialog.resolution == both
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_both_values_reach_the_project_analysis_and_the_record(
     project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -500,6 +505,7 @@ def test_parse_length_uses_the_cli_check() -> None:
             parse_length_mm(bad)
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_chosen_values_survive_saving_unsaved_changes_first(
     project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -670,26 +676,6 @@ def test_the_hint_says_the_spacing_is_the_largest_edge_in_the_current_language(
     assert english_both in dialog.hint_label.text()
 
 
-def test_the_dialog_says_that_a_running_analysis_cannot_be_canceled(
-    window: "MainWindow", qapp: "QApplication"
-) -> None:
-    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
-
-    english = "The analysis cannot be canceled once it has started."
-    dialog = AnalysisResolutionDialog(window)
-    dialog.show()
-    qapp.processEvents()
-    assert dialog.no_cancel_label.isVisible()
-    assert dialog.no_cancel_label.text() == english
-    window.set_language("pl")
-    qapp.processEvents()  # the LanguageChange event that Qt posts
-    assert dialog.no_cancel_label.text() == "Rozpoczętej analizy nie można anulować."
-    window.set_language("en")
-    qapp.processEvents()
-    assert dialog.no_cancel_label.text() == english
-    dialog.close()
-
-
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_the_hints_are_not_clipped_when_the_dialog_opens(
     window: "MainWindow", qapp: "QApplication", language: str
@@ -701,7 +687,7 @@ def test_the_hints_are_not_clipped_when_the_dialog_opens(
     dialog = AnalysisResolutionDialog(window)
     dialog.show()
     qapp.processEvents()
-    for label in (dialog.hint_label, dialog.spacing_hint_label, dialog.no_cancel_label):
+    for label in (dialog.hint_label, dialog.spacing_hint_label):
         assert label.height() >= label.heightForWidth(label.width())
     dialog.close()
 
@@ -808,8 +794,7 @@ def test_the_buttons_stay_on_a_screen_too_low_for_the_texts(
     assert not dialog.hasHeightForWidth()
     assert dialog.frameGeometry().top() >= 0
     assert dialog.frameGeometry().bottom() < screen_px
-    # The sentence about canceling too: the user must see it before pressing OK.
-    for widget in (dialog.no_cancel_label, dialog.error_label, dialog.buttons):
+    for widget in (dialog.error_label, dialog.buttons):
         assert widget.parentWidget() is dialog  # not in the part that scrolls
         assert dialog.rect().contains(widget.geometry())
     area = dialog.scroll_area

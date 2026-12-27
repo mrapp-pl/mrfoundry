@@ -24,7 +24,14 @@ from __future__ import annotations
 import re
 
 from PySide6 import QtGui
-from PySide6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTextBoundaryFinder
+from PySide6.QtCore import (
+    QT_TRANSLATE_NOOP,
+    QCoreApplication,
+    QEvent,
+    QSize,
+    Qt,
+    QTextBoundaryFinder,
+)
 from PySide6.QtGui import (
     QClipboard,
     QContextMenuEvent,
@@ -62,10 +69,17 @@ __all__ = [
 # created, but does not set them again on a language change. These are Qt's object names
 # and source texts. They are kept out of literal ``translate()`` calls on purpose: the texts
 # belong to Qt's catalog, not to the app's ``.ts`` file, so lupdate must not collect them.
+# The description of the close button is the exception: Qt's Polish catalog (PySide6 6.12.1)
+# does not translate it, so it is marked for lupdate and the app's ``.ts`` file translates it
+# in Qt's context. ``str()`` is for mypy: PySide6 declares the marker as returning ``object``.
 _DOCK_CONTEXT = "QDockWidget"
 _TITLE_BAR_BUTTONS = (
     ("qt_dockwidget_floatbutton", "Float", "Undocks and re-attaches the dock widget"),
-    ("qt_dockwidget_closebutton", "Close", "Closes the dock widget"),
+    (
+        "qt_dockwidget_closebutton",
+        "Close",
+        str(QT_TRANSLATE_NOOP("QDockWidget", "Closes the dock widget")),
+    ),
 )
 
 SELECTABLE_TEXT = (

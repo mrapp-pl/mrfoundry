@@ -102,7 +102,7 @@ import logging
 import os
 import signal
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO, cast
 
@@ -132,6 +132,7 @@ from mrfoundry.app.cli_project_edit import (
 from mrfoundry.app.cli_size_riser import add_size_riser_parser
 from mrfoundry.app.cli_step import add_step_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
+from mrfoundry.app.model_unit import model_import_warnings, unit_was_assumed
 from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.version import app_version
@@ -142,6 +143,7 @@ if TYPE_CHECKING:
     # The model readers, the report and the workflow are imported in the commands that use
     # them: they load trimesh and SciPy, which ``mrf --help`` and the commands without a
     # model (``mrf profile``, ``mrf hardware``) do not need.
+    from mrfoundry.geometry import ImportWarning
     from mrfoundry.geometry.model_readers import ReaderRegistry
     from mrfoundry.project import LoadedProject
     from mrfoundry.workflow import ImportResult
@@ -595,7 +597,7 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=err,
         )
     result = import_casting_model(model, unit, registry=registry, unit_assumed=unit_assumed)
-    _print_warnings(result, err)
+    _print_warnings(result.warnings, err)
     project = create_project_from_import(result, output, name=args.name, overwrite=args.force)
     print(f"created {output}", file=out)
     print(f"project: {project.name}", file=out)
@@ -658,8 +660,8 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"mold top: {_mold_top_text(reference.mold_orientation)}", file=out)
         print(f"parting plane: {_parting_plane_text(reference.parting_plane)}", file=out)
         result = import_casting_model_from_project(loaded, build_registry())
-        _print_warnings(result, err)
-        _print_model(result, out, unit_assumed=_unit_was_assumed(loaded))
+        _print_warnings(model_import_warnings(loaded, result), err)
+        _print_model(result, out, unit_assumed=unit_was_assumed(loaded, result))
     for name, content in loaded.cad_files.items():
         digest = hashlib.sha256(content).hexdigest()
         print(f"cad file: {name} ({len(content)} bytes, SHA-256 {digest})", file=out)
@@ -671,17 +673,6 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _print_analysis(record, out, "  ")
     _print_workflow_steps(loaded, out)
     return EXIT_OK
-
-
-def _unit_was_assumed(loaded: LoadedProject) -> bool:
-    """Whether the stored import step says that the model's length unit was assumed.
-
-    ``False`` also for a project saved before the step recorded it: that is not known.
-    """
-    from mrfoundry.workflow import IMPORT_STEP_NAME
-
-    steps = [step for step in loaded.provenance.steps if step.name == IMPORT_STEP_NAME]
-    return bool(steps) and steps[-1].parameters.get("unit_assumed") is True
 
 
 def _print_workflow_steps(loaded: LoadedProject, out: TextIO) -> None:
@@ -742,8 +733,8 @@ def _print_model(result: ImportResult, out: TextIO, *, unit_assumed: bool = Fals
         print(f"volume: {format_significant(mesh.volume_m3)} m3", file=out)
 
 
-def _print_warnings(result: ImportResult, err: TextIO) -> None:
-    for warning in result.warnings:
+def _print_warnings(warnings: Iterable[ImportWarning], err: TextIO) -> None:
+    for warning in warnings:
         print(f"warning: {warning.message}", file=err)
 
 
