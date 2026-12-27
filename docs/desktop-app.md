@@ -314,6 +314,22 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   result. If the file was replaced during the calculation, the result is lost and the file is left
   as it is. Reopen the project, then analyze again.
 
+After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
+status bar then says what happened to the new analysis:
+
+- "The analysis failed." after "Analysis failed",
+- "The analysis finished, but it was not stored." after "Analysis could not be stored",
+- "The new analysis is stored in the project, but it is not shown." after "Cannot show analysis",
+- "The analysis finished, but it is not known whether it was stored." after "Analysis may not be
+  stored",
+- "No new analysis: the project file now holds another casting model." after "Analysis not run".
+
+If an earlier result is still on the screen, the status bar goes on with "The window shows the
+earlier analysis: voxel spacing \<spacing> mm, warnings: \<count>.", or "The window shows the earlier
+stored analysis of \<date>: ..." if it was opened from the list of stored analyses. If another
+program had overwritten that result, "The earlier analysis is not stored in the project: another
+program replaced the file." follows.
+
 ### Computation settings
 
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the

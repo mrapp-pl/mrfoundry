@@ -779,7 +779,9 @@ def test_failed_analysis_replaces_the_status_of_the_shown_one(
 
     assert finished == [False]
     status = window.statusBar().currentMessage()
-    assert status.startswith("The analysis failed. Stored analysis of ")
+    assert status.startswith(
+        "The analysis failed. The window shows the earlier stored analysis of "
+    )
     assert window.shown_analysis is shown_before  # the earlier field stays on view
 
     assert window.show_stored_analysis(0)  # showing an analysis clears the failure
