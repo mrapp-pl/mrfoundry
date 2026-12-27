@@ -246,7 +246,8 @@ class Confirmation:
 def _json_schema(
     model: type[ToolInput] | type[ToolOutput], mode: Literal["validation", "serialization"]
 ) -> dict[str, Any]:
-    """The JSON schema of a model, built once: every turn of a conversation sends them all."""
+    """The JSON schema of a model, built once, because every turn of a conversation sends the
+    schemas of all tools."""
     return model.model_json_schema(mode=mode)
 
 

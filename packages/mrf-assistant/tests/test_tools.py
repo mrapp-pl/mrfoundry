@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from mrfoundry.assistant import tools
 from mrfoundry.assistant.call_log import CallLog, LoggedData, LoggedWarning, ToolCallRecord
@@ -207,19 +207,26 @@ def test_the_schemas_are_built_once(monkeypatch: pytest.MonkeyPatch) -> None:
     class Asked(EchoInput):
         pass
 
+    class Answered(EchoOutput):
+        pass
+
     built = []
-    build = Asked.model_json_schema
 
-    def spy(**options: Any) -> dict[str, Any]:
-        built.append(options["mode"])
-        return build(**options)
+    def watch(model: type[BaseModel]) -> None:
+        build = model.model_json_schema
 
-    monkeypatch.setattr(Asked, "model_json_schema", spy)
-    tool = dataclasses.replace(_tool(Spy()), input_model=Asked)
+        def spy(**options: Any) -> dict[str, Any]:
+            built.append((model, options["mode"]))
+            return build(**options)
+
+        monkeypatch.setattr(model, "model_json_schema", spy)
+
+    watch(Asked)
+    watch(Answered)
+    tool = dataclasses.replace(_tool(Spy()), input_model=Asked, output_model=Answered)
     first = tool.definition()
-    assert first["inputSchema"] == build()
     assert tool.definition() == first
-    assert built == ["validation"]
+    assert built == [(Asked, "validation"), (Answered, "serialization")]
 
 
 def test_a_changed_definition_does_not_change_the_next_one() -> None:
