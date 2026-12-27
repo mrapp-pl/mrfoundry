@@ -11,9 +11,9 @@ An analysis of a newer version was stored by a later version of the program (iss
 it again here would only add a result of an older method, so the user is asked to update the
 program.
 
-An analysis can also be of the present version and still come from another voxel grid. Since version
-17 of the grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) the import turns single triangles that
-face the wrong way; before, the overlap of two bodies of such a model was empty in the grid
+An analysis of version 5 or older can also come from an older voxel grid. Since version 17 of the
+grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) the import turns single triangles that face the
+wrong way; before, the overlap of two bodies of such a model was empty in the grid
 (issue #2752). Only an analysis with the import warning about such triangles is concerned.
 
 This module does not import Qt, so the ``mrf`` command can use it.
