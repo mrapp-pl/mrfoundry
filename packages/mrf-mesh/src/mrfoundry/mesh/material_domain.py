@@ -206,7 +206,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
 from mrfoundry.mesh.alignment import (
     AXES,
     COORDINATE_BAND_ULPS,
@@ -1435,6 +1435,11 @@ def generate_material_domain(
     # Only consistently oriented triangles tell the surface towards the mold from the faces
     # where bodies, or the shells of one body, touch.
     surface = _joined_surface([(given[index].surface_mesh, metal[index].faces) for index in metal])
+    # The joined surface has no import of its own. The largest deflection holds for all bodies, so a
+    # coarse one can hide a thin crossing in another one.
+    deflection_m = max(
+        (recorded_deflection_m(given[index].surface_mesh) for index in metal), default=0.0
+    )
     surface_known = all(fill.oriented for fill in metal.values())
     # The metal regions that can have a staircase.
     stepped = {
@@ -1563,6 +1568,7 @@ def generate_material_domain(
             table,
             grid.layout([int(a) - 1 for a in metal_low], around_metal.shape),
             surface,
+            deflection_m,
         )
         attribution = _without_faces(attribution, (*open_faces, *cut_faces))
     interfaces = _metal_interfaces(domain, attribution, border)
@@ -2506,13 +2512,18 @@ def _around_edges[T: np.generic](cells: NDArray[T], axis: int) -> list[NDArray[T
 
 
 def _attribute_metal(
-    ids: NDArray[np.uint8], table: MaterialTable, layout: GridLayout, surface: SurfaceMesh
+    ids: NDArray[np.uint8],
+    table: MaterialTable,
+    layout: GridLayout,
+    surface: SurfaceMesh,
+    deflection_m: float,
 ) -> SurfaceAttribution:
     """The surface of the metal split among the metal IDs."""
     metal = np.zeros(MAX_MATERIAL_ID + 1, dtype=np.uint8)
     metal[list(table.metal_ids)] = table.metal_ids
     labels = metal[ids]
-    return attribute_surface(VoxelGrid.from_layout(layout, labels != 0), labels, surface)
+    grid = VoxelGrid.from_layout(layout, labels != 0)
+    return attribute_surface(grid, labels, surface, deflection_m=deflection_m)
 
 
 def _metal_interfaces(

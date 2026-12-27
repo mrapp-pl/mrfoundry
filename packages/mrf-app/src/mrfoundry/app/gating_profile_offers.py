@@ -133,8 +133,8 @@ class GatingOffers:
     """What the profile offers for each input.
 
     Attributes:
-        problem: Why the profile cannot be asked at all, in English, or an empty text. Then every
-            offer is empty.
+        problem: Why the profile cannot be asked at all, in English and for a developer, or an
+            empty text. Then every offer is empty.
     """
 
     problem: str = ""
@@ -245,7 +245,20 @@ def gating_offers(profile: Profile, known: KnownInputs) -> GatingOffers:
 def _offer[T: OfferedValue](
     found: ProfileCandidates[T], for_mold_type: tuple[str, ...]
 ) -> Offer[T]:
-    return Offer(candidates=found.candidates, left_out=found.left_out, for_mold_type=for_mold_type)
+    """The offer of one input.
+
+    An entry that does not state its mass is offered when it holds for one of the two, and then it
+    is not also left out because the other one is missing.
+    """
+    offered = {candidate.id.rpartition("#")[2] for candidate in found.candidates}
+    left_out = tuple(
+        item
+        for item in found.left_out
+        if item.reason is not LeftOutReason.MISSING_MASS
+        or item.mass_basis is not None
+        or item.entry_id not in offered
+    )
+    return Offer(candidates=found.candidates, left_out=left_out, for_mold_type=for_mold_type)
 
 
 def _query(known: KnownInputs, mass: MassBasis, **changes: object) -> ProfileQuery:
@@ -280,23 +293,15 @@ def _for_each_basis[T](
         found.append(
             ProfileCandidates(
                 candidates=stated.candidates,
-                left_out=tuple(
-                    item for item in left_out if not _is_for_other_mass(resolver, item, basis)
-                ),
+                left_out=tuple(item for item in left_out if not _is_for_other_mass(item, basis)),
             )
         )
     return _joined(found)
 
 
-def _is_for_other_mass(resolver: ProfileResolver, item: LeftOut, basis: MassBasis) -> bool:
-    """Whether an entry only misses this mass, but states that it holds for the other one."""
-    if item.reason is not LeftOutReason.MISSING_MASS or resolver.profile is None:
-        return False
-    return any(
-        entry.entry_key == item.entry_id and entry.mass_basis not in (None, basis)
-        for entry in resolver.profile.entries
-        if isinstance(entry, Parameter | Preset | ProfileTable)
-    )
+def _is_for_other_mass(item: LeftOut, basis: MassBasis) -> bool:
+    """Whether an entry only misses this mass, but holds for the other one."""
+    return item.reason is LeftOutReason.MISSING_MASS and item.mass_basis not in (None, basis)
 
 
 def _velocity_limits(

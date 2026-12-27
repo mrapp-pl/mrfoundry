@@ -23,7 +23,7 @@ whose text the dialog's own parser would reject is not prefilled: that option st
 unchecked.
 
 The dialog is always as high as its wrapped texts need at its width, up to the height of the
-screen. On a lower screen the texts and fields scroll, and the message about an invalid length
+screen. On a lower screen the hints and fields scroll. The message about an invalid length
 and the buttons stay below them.
 """
 

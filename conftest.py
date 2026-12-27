@@ -23,7 +23,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import pytest
 
@@ -157,6 +157,43 @@ def _no_unexpected_modal_dialog(request: pytest.FixtureRequest) -> Iterator[None
         yield
 
 
+def _fail_on_held_modifier() -> None:
+    """Fail when Qt takes a keyboard modifier as held, and release it first.
+
+    Qt keeps the modifiers of the last key or mouse event of ``QTest``. After
+    ``QTest.keyClick`` with Ctrl+Shift, ``QApplication.keyboardModifiers()`` stays at Shift, and
+    the later tests of the process then select table rows as if a user held Shift. The release
+    comes before the failure, so only the test that left the modifier fails.
+
+    Nothing happens without a ``QApplication``: a machine without a usable Qt platform has a
+    plain ``QCoreApplication`` or none, and may not be able to import ``QtWidgets`` at all.
+    """
+    if "PySide6.QtWidgets" not in sys.modules:
+        return
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    if not isinstance(QApplication.instance(), QApplication):
+        return
+    held = QApplication.keyboardModifiers()
+    if held == Qt.KeyboardModifier.NoModifier:
+        return
+    # A key event without modifiers resets the state; the widget only has to receive it.
+    QTest.keyRelease(QWidget(), Qt.Key.Key_Shift)
+    pytest.fail(
+        f"the test left a keyboard modifier held: {held.name}. Send "
+        "QTest.keyRelease(widget, Qt.Key.Key_Shift) after the event that uses the modifier."
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_held_modifier() -> Iterator[None]:
+    """Fail the test that leaves a keyboard modifier held (an error at its teardown)."""
+    yield
+    _fail_on_held_modifier()
+
+
 @pytest.fixture
 def pdf_fonts(qapp: "QApplication") -> None:
     """Skip a test that renders a PDF when this Qt platform has no fonts.
@@ -255,6 +292,34 @@ def dispose_window() -> Callable[["QApplication", "QWidget"], None]:
     window is then left alive.
     """
     return _dispose_window
+
+
+@pytest.fixture
+def child_jobs_in_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the child process jobs of the window in its worker thread instead.
+
+    A test can then replace a function that such a job calls, in
+    :mod:`mrfoundry.app.child_jobs`; a child process would import the real one. Everything around
+    the job stays real, but it cannot be canceled while it runs.
+    """
+    from mrfoundry.app import child_jobs
+
+    class Report:
+        def __init__(self, job: child_jobs.ChildJob[Any], report_stage: Callable[[str], None]):
+            self._job, self._report_stage = job, report_stage
+
+        def __call__(self, stage: str) -> None:
+            self._report_stage(stage)
+
+        def wait_for_go_ahead(self) -> None:
+            self._job._save_allowed = True
+
+    def run(job: child_jobs.ChildJob[Any], report_stage: Callable[[str], None]) -> Any:
+        return job._job(Report(job, report_stage), *job._args)
+
+    monkeypatch.setattr(child_jobs.ChildJob, "_run", run)
+    # It adds an audit hook, which would stay for the whole test run.
+    monkeypatch.setattr(child_jobs, "_name_temporary_paths", lambda _report, _project: None)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

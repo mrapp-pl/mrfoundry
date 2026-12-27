@@ -333,6 +333,26 @@ def test_a_dead_idle_reader_is_replaced(tmp_path: Path) -> None:
     assert not read_step(path).IsNull()
 
 
+def test_a_reader_beyond_the_idle_ones_that_are_kept_is_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    idle: list[_StepReader] = []
+    monkeypatch.setattr(step_read_process, "_idle_step_readers", idle)
+    kept = [_StepReader() for _ in range(step_read_process._MAX_IDLE_STEP_READERS)]
+    extra = _StepReader()
+    try:
+        for reader in (*kept, extra):
+            step_read_process._return_step_reader(reader)
+
+        assert idle == kept
+        assert all(reader.is_alive() for reader in kept)
+        assert not extra.is_alive()
+        assert extra._connection.closed
+    finally:
+        for reader in (*kept, extra):
+            reader.close()
+
+
 @pytest.mark.parametrize("timeout_s", [0.0, -1.0, float("nan"), float("inf"), True])
 def test_an_invalid_time_limit_is_rejected(tmp_path: Path, timeout_s: float) -> None:
     path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())

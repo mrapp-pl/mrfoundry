@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from zipfile import BadZipFile
 
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
@@ -139,6 +139,8 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
     """
     box = QMessageBox(window)
     box.setIcon(QMessageBox.Icon.Question)
+    # A file name may contain "<": never read it as rich text.
+    box.setTextFormat(Qt.TextFormat.PlainText)
     box.setWindowTitle(QCoreApplication.translate("MainWindow", "Unsaved changes"))
     box.setText(
         QCoreApplication.translate(
