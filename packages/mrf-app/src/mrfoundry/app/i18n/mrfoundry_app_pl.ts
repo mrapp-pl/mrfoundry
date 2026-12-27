@@ -229,6 +229,10 @@
         <translation>Model STEP w projekcie został odrzucony, bo odczytany z niego kształt mógłby być błędny lub niepełny. Wcześniejsze wersje mrFOUNDRY nie odrzucały takiego modelu, więc jeśli w projekcie są zapisane wyniki, mogą pochodzić z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD, a jeśli STEP nie zadziała, jako STL, i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
     </message>
     <message>
+        <source>The STEP model in the project is read today in another size than the one stored in the project. An earlier version of mrFOUNDRY may have read its length unit incorrectly, or another program may have changed the project file. Any results stored in the project may have been calculated in the wrong size: do not use them. Create a new project from the STEP file, check the size of the model there and run the analysis again. See the details.</source>
+        <translation>Model STEP w projekcie jest dziś odczytywany w innym rozmiarze niż zapisany w projekcie. Możliwe, że wcześniejsza wersja mrFOUNDRY błędnie odczytała jego jednostkę długości albo że inny program zmienił plik projektu. Jeśli w projekcie są zapisane wyniki, mogły zostać obliczone w błędnym rozmiarze: nie używaj ich. Utwórz nowy projekt z pliku STEP, sprawdź w nim rozmiar modelu i uruchom analizę ponownie. Zobacz szczegóły.</translation>
+    </message>
+    <message>
         <source>The casting model could not be imported. See the details.</source>
         <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>
