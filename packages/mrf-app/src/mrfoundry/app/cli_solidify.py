@@ -30,8 +30,7 @@ that fails keeps the rest from being done: a stdout without a reader does not st
 ``-o``, and a result that cannot be stored is still printed.
 
 ``-o`` stores the whole result as an HDF5 file (``docs/solidification-results-format.md``). It
-needs h5py, which the installed program does not have yet (issue #2435); this is checked first. It
-holds every warning of the run.
+needs h5py; without it ``-o`` is refused before the run. The file holds every warning of the run.
 
 The results go to stdout and the warnings to stderr. Exit codes: 0 success (warnings allowed, also
 when not all metal is solid at the end time), 1 error, a refused run or the answer no, 2 invalid

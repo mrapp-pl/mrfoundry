@@ -22,6 +22,11 @@ its computation stack works there, and how long that takes.
   app uses it yet, so without this check a bundle that lacks the compiled module would go
   unnoticed. The log line starts with ``native module:``. Only a run from source without
   mrf-native installed skips it (``uv sync`` without ``--all-packages``), and the log says so.
+* Solidification: a small cube of a FICTITIOUS alloy freezes in fictitious sand
+  (``mrfoundry.workflow.run_solidification``, as ``mrf solidify`` runs it). The run is saved to a
+  results file and read back, which needs h5py. The bundle holds a second HDF5 library, that of
+  VTK, so two child processes use both, one with h5py loaded first and one with VTK first. The
+  log lines start with ``solidification:`` and ``HDF5 load order:``.
 * User guide: ``docs/user/README.md`` must be in the bundle, load as Markdown, and every
   link of it to another page of the guide must lead to a bundled page
   (:mod:`mrfoundry.app.help_viewer`). A missing guide fails the run. The log line starts
@@ -65,9 +70,11 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, TextIO
+from typing import TYPE_CHECKING, Any, NamedTuple, TextIO
 
 if TYPE_CHECKING:
+    from mrfoundry.app.solver_process import JobReport
+    from mrfoundry.core.materials import ResolvedMaterial
     from mrfoundry.geometry import SurfaceMesh
     from mrfoundry.workflow import CastingModelAnalysis
 
@@ -109,6 +116,22 @@ _STEP_ONLY_DISTRIBUTIONS: tuple[str, ...] = ("mrf-cad", "cadquery-ocp-novtk")
 are ``_STEP_DISTRIBUTIONS`` of :mod:`mrfoundry.workflow.model_import`, which records them in
 ``tool_versions`` for a STEP import (a test checks the two tuples are equal).
 """
+
+_SOLIDIFICATION_UNITS = {
+    "density_solid_kg_per_m3": "kg/m3",
+    "latent_heat_j_per_kg": "J/kg",
+    "melting_temperature_k": "K",
+    "heat_transfer_coefficient_w_per_m2_k": "W/(m2*K)",
+    "specific_heat_j_per_kg_k": "J/(kg*K)",
+    "thermal_conductivity_w_per_m_k": "W/(m*K)",
+}
+"""Units of the properties in :func:`_fictitious_materials`."""
+
+_RESULTS_NAME = "smoke-test.h5"
+"""Name of the results file of the small solidification run."""
+
+_VTK_POINTS_M = ((0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, 1.0 / 3.0, 0.0))
+"""Corners of the triangle that VTK writes to its own HDF5 file and reads back."""
 
 
 class _DemoAnalysis(NamedTuple):
@@ -161,6 +184,7 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         _check_hot_spots(demo, log)
         _check_step(log)
         _check_native(log)
+        _check_solidification(log)
         _check_refs_bib(log)
         _check_user_guide(log)
         _check_report(log)
@@ -430,6 +454,194 @@ def _check_native(log: _Log) -> None:
     if total != 5:
         raise RuntimeError(f"mrfoundry.native.add(2, 3) returned {total}")
     log(f"native module: {Path(str(compiled.__file__)).name}, C++ {native.cpp_standard}")
+
+
+def _fictitious_materials() -> "dict[str, ResolvedMaterial]":
+    """An alloy, a sand and the contact between them for :func:`_check_solidification`.
+
+    FICTITIOUS: every value is a round number chosen for a short run. None of them is material data,
+    none may be copied into ``data/`` or a profile, and the source key names no real source.
+    """
+    from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
+
+    def material(name: str, values: dict[str, float], **fields: Any) -> ResolvedMaterial:
+        properties: list[dict[str, Any]] = []
+        tables: list[dict[str, Any]] = []
+        for prop, value in values.items():
+            entry: dict[str, Any] = {
+                "property": prop,
+                "unit": _SOLIDIFICATION_UNITS[prop],
+                "description": "FICTITIOUS value of the smoke test.",
+                "confidence": "low",
+                "origin": "literature",
+                "source": {"bibtex_key": "Fictitious2000", "page": "1"},
+            }
+            if prop in ("specific_heat_j_per_kg_k", "thermal_conductivity_w_per_m_k"):
+                tables.append({**entry, "temperature_k": [200.0, 2500.0], "values": [value] * 2})
+                continue
+            entry["valid_range"] = {"min": 0.0, "max": 1.0e9, "unit": entry["unit"]}
+            if prop == "density_solid_kg_per_m3":
+                entry["at_temperature_k"] = 300.0
+            properties.append({**entry, "value": value})
+        model = Material.model_validate(
+            {
+                "id": name,
+                "description": "FICTITIOUS material of the smoke test, not a real one.",
+                "properties": properties,
+                "tables": tables,
+                **fields,
+            }
+        )
+        entries = {
+            e.key: ResolvedEntry(e, Layer.PUBLIC, Path(f"{name}.toml")) for e in model.entries
+        }
+        return ResolvedMaterial(model, entries)
+
+    bulk = {
+        "density_solid_kg_per_m3": 1000.0,
+        "specific_heat_j_per_kg_k": 100.0,
+        "thermal_conductivity_w_per_m_k": 10.0,
+    }
+    materials = (
+        material(
+            "fictitious_alloy",
+            {**bulk, "latent_heat_j_per_kg": 5.0e4, "melting_temperature_k": 800.0},
+            kind="alloy",
+            family="cast_steel",
+            thermal_model="cp_latent",
+        ),
+        material("fictitious_sand", bulk, kind="mold"),
+        material(
+            "fictitious_contact",
+            {"heat_transfer_coefficient_w_per_m2_k": 1000.0},
+            kind="interface",
+            alloy_id="fictitious_alloy",
+            mold_id="fictitious_sand",
+        ),
+    )
+    return {item.id: item for item in materials}
+
+
+def _check_solidification(log: _Log) -> None:
+    """Simulate a small casting, write its results file and read it back; raise on failure.
+
+    Then both HDF5 libraries of the bundle, those of h5py and VTK, are used in one process, in a
+    child process for each load order: the order in this process depends on what ran before.
+    """
+    import numpy as np
+    import trimesh
+
+    from mrfoundry.app.solver_process import run_in_child_process
+    from mrfoundry.geometry import SurfaceMesh
+    from mrfoundry.solid import RunSettings, load_solidification_result
+    from mrfoundry.workflow import (
+        SolidificationInputs,
+        SourcedValue,
+        run_solidification,
+        save_solidification_run,
+    )
+
+    start_s = time.perf_counter()
+    cube = trimesh.creation.box(extents=(0.02, 0.02, 0.02))
+    run = run_solidification(
+        SurfaceMesh.from_arrays(cube.vertices, cube.faces, merge_vertices=False),
+        # FICTITIOUS values, like the materials.
+        SolidificationInputs(
+            settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+            alloy_id="fictitious_alloy",
+            sand_material="fictitious_sand",
+            pour_temperature_k=SourcedValue(1000.0, ("Fictitious2000",)),
+            mold_temperature_k=SourcedValue(300.0, ("Fictitious2000",)),
+            sand_thickness_m=0.02,
+            materials=_fictitious_materials(),
+            spacing_m=0.005,
+        ),
+    )
+    solid_s = run.result.solidification_time_s
+    if not np.isfinite(solid_s).any():
+        raise RuntimeError("no cell of the small casting became solid")
+    with tempfile.TemporaryDirectory() as results_dir:
+        folder = Path(results_dir)
+        results = folder / _RESULTS_NAME
+        save_solidification_run(run, results)
+        size_bytes = results.stat().st_size
+        loaded = load_solidification_result(results)
+        if not np.array_equal(loaded.solidification_time_s, solid_s, equal_nan=True):
+            raise RuntimeError("the results file gives other solidification times than the run")
+        log(
+            f"solidification: {solid_s.size} cells, {run.result.time_step.step_count} steps, "
+            f"results file {size_bytes} bytes read back, {len(loaded.warnings)} warning(s), "
+            f"{time.perf_counter() - start_s:.3f} s"
+        )
+        start_s = time.perf_counter()
+        for vtk_first in (False, True):
+            run_in_child_process(_use_both_hdf5, (str(folder), vtk_first))
+    log(
+        "HDF5 load order: h5py before VTK and VTK before h5py both work, "
+        f"{time.perf_counter() - start_s:.3f} s"
+    )
+
+
+def _check_vtk_hdf5(path: Path) -> None:
+    """Write a triangle to ``path`` with the HDF5 library of VTK and read it back."""
+    from vtkmodules.vtkCommonCore import vtkPoints
+    from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+    from vtkmodules.vtkIOHDF import vtkHDFReader, vtkHDFWriter
+
+    points = vtkPoints()
+    points.SetDataTypeToDouble()
+    corners = [points.InsertNextPoint(*point) for point in _VTK_POINTS_M]
+    triangles = vtkCellArray()
+    triangles.InsertNextCell(len(corners), corners)
+    surface = vtkPolyData()
+    surface.SetPoints(points)
+    surface.SetPolys(triangles)
+    writer = vtkHDFWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputData(surface)
+    if not writer.Write():
+        raise RuntimeError("VTK could not write its HDF5 file")
+    reader = vtkHDFReader()
+    reader.SetFileName(str(path))
+    reader.Update()
+    output = reader.GetOutput()
+    read = tuple(output.GetPoint(index) for index in range(output.GetNumberOfPoints()))
+    if read != _VTK_POINTS_M:
+        raise RuntimeError(f"VTK read other points from its HDF5 file: {read}")
+
+
+def _check_results_copy(results: Path, copy: Path) -> None:
+    """Load ``results`` and save it as ``copy`` with h5py: equal results give equal bytes."""
+    from mrfoundry.solid import load_solidification_result, save_solidification_result
+
+    save_solidification_result(load_solidification_result(results), copy)
+    if copy.read_bytes() != results.read_bytes():
+        raise RuntimeError("a results file that was loaded and saved again has other bytes")
+
+
+def _use_both_hdf5(report: "JobReport", folder: str, vtk_first: bool) -> None:
+    """A child process of :func:`_check_solidification`: load the two HDF5 libraries in one order.
+
+    Each is used before the other is loaded, and the first one again after that. At module level,
+    because the child imports it by name. ``report`` is not used.
+    """
+    del report
+    place = Path(folder)
+    name = "vtk-first" if vtk_first else "h5py-first"
+
+    def use_vtk(number: int) -> None:
+        _check_vtk_hdf5(place / f"{name}-{number}.vtkhdf")
+
+    def use_h5py(number: int) -> None:
+        _check_results_copy(place / _RESULTS_NAME, place / f"{name}-{number}.h5")
+
+    first, second = (use_vtk, use_h5py) if vtk_first else (use_h5py, use_vtk)
+    later = "h5py" if vtk_first else "vtkmodules.vtkIOHDF"
+    first(1)
+    if later in sys.modules:
+        raise RuntimeError(f"{later} was loaded too early, so the load order is not tested")
+    second(1)
+    first(2)
 
 
 def _qt_platform_name() -> str:

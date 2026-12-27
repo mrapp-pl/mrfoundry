@@ -90,8 +90,11 @@ mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR -o cast
 ```
 
 The program asks whether to start and then shows the progress. Ctrl-C stops the run after the
-current time step and keeps the result up to that time. The installed program cannot write the
-results file yet: use `--no-file` instead of `-o casting.h5` there.
+current time step and keeps the result up to that time. To print only the summary, use `--no-file`
+instead of `-o casting.h5`.
+
+The installed program contains no materials of its own, so there `--profile` also needs
+`--public-materials DIR`. When your profile has every material of the run, an empty folder is enough.
 
 ## Read the result
 

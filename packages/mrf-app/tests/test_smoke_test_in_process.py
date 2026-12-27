@@ -6,19 +6,22 @@ checks (the analysis of the demo solid and the STEP round trip) are tested.
 """
 
 import faulthandler
+import importlib
 import io
 import re
 import sys
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from PySide6.QtCore import QLibraryInfo
 
-from mrfoundry.app import smoke_test
+from mrfoundry.app import smoke_test, solver_process
 from mrfoundry.app.languages import LanguageSwitcher
 from mrfoundry.app.smoke_test import _Log, _opengl_details, run_smoke_test
+from mrfoundry.app.solver_process import JobReport
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -57,6 +60,7 @@ def _stub_checks(monkeypatch: pytest.MonkeyPatch, *, fail_in: str | None = None)
         "_check_hot_spots",
         "_check_step",
         "_check_native",
+        "_check_solidification",
         "_check_report",
     ):
         monkeypatch.setattr(smoke_test, name, make(name))
@@ -82,6 +86,7 @@ def test_success_exits_zero_and_writes_the_log_file(
         "_check_hot_spots",
         "_check_step",
         "_check_native",
+        "_check_solidification",
         "_check_report",
     ]
     text = log_path.read_text(encoding="utf-8")
@@ -220,6 +225,84 @@ def test_step_round_trip_check_logs_the_import() -> None:
     assert re.search(r"\d+ triangles", text)
 
 
+def test_solidification_check_reads_a_run_back_and_tries_both_load_orders() -> None:
+    stream = io.StringIO()
+    smoke_test._check_solidification(_Log(stream))
+    text = stream.getvalue()
+    match = re.search(
+        r"solidification: \d+ cells, (\d+) steps, results file (\d+) bytes read back, "
+        r"\d+ warning\(s\), \d+\.\d{3} s\n",
+        text,
+    )
+    assert match is not None, text
+    assert int(match.group(1)) > 0
+    assert int(match.group(2)) > 0
+    assert re.search(
+        r"HDF5 load order: h5py before VTK and VTK before h5py both work, \d+\.\d{3} s\n", text
+    )
+
+
+def test_a_bundle_without_h5py_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _Watchdog(monkeypatch)
+    for name in ("_check_app", "_check_analysis", "_check_hot_spots", "_check_step"):
+        monkeypatch.setattr(smoke_test, name, lambda *_a: None)
+    monkeypatch.setattr("mrfoundry.solid.results_file.h5py", None)  # as after a failed import
+    log_path = tmp_path / "smoke.log"
+    assert run_smoke_test(["mrf-app"], log_path) == 1
+    log = log_path.read_text(encoding="utf-8")
+    assert "FAILED: ImportError" in log
+    assert "h5py" in log
+
+
+def test_a_results_file_with_other_times_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mrfoundry.solid as solid
+
+    real = solid.load_solidification_result
+
+    def changed(path: Path) -> Any:
+        result = real(path)
+        return replace(result, solidification_time_s=result.solidification_time_s + 1.0)
+
+    monkeypatch.setattr(solid, "load_solidification_result", changed)
+    with pytest.raises(RuntimeError, match="other solidification times"):
+        smoke_test._check_solidification(_Log(io.StringIO()))
+
+
+def test_a_crash_with_both_hdf5_libraries_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The child process ends without an answer, as after a clash of the two libraries."""
+    # The child imports its job by name (solver_process_jobs.py says why it is not one from here).
+    monkeypatch.syspath_prepend(str(Path(__file__).parent))
+    jobs = importlib.import_module("solver_process_jobs")
+    real = solver_process.run_in_child_process
+    monkeypatch.setattr(
+        solver_process, "run_in_child_process", lambda _job, _args: real(jobs.exit_with, (3,))
+    )
+    with pytest.raises(solver_process.JobCrashedError) as caught:
+        smoke_test._check_solidification(_Log(io.StringIO()))
+    assert caught.value.exit_code == 3
+
+
+@pytest.mark.parametrize("vtk_first", [False, True])
+def test_a_library_that_is_loaded_already_does_not_count_as_a_load_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, vtk_first: bool
+) -> None:
+    """In this process both libraries are loaded, so neither order can be tested."""
+    import vtkmodules.vtkIOHDF  # noqa: F401
+
+    import mrfoundry.solid  # noqa: F401 - loads h5py
+
+    monkeypatch.setattr(smoke_test, "_check_vtk_hdf5", lambda *_a: None)
+    monkeypatch.setattr(smoke_test, "_check_results_copy", lambda *_a: None)
+    with pytest.raises(RuntimeError, match="loaded too early"):
+        smoke_test._use_both_hdf5(cast("JobReport", None), str(tmp_path), vtk_first)
+
+
 @pytest.fixture
 def polish_switcher(qapp: "QApplication") -> Iterator[LanguageSwitcher]:
     instance = LanguageSwitcher(qapp)
@@ -273,7 +356,13 @@ def _run_report_check_without_fonts(
     from PySide6.QtGui import QFontDatabase, QGuiApplication
 
     _Watchdog(monkeypatch)
-    for name in ("_check_app", "_check_analysis", "_check_hot_spots", "_check_step"):
+    for name in (
+        "_check_app",
+        "_check_analysis",
+        "_check_hot_spots",
+        "_check_step",
+        "_check_solidification",
+    ):
         monkeypatch.setattr(smoke_test, name, lambda *_a: None)
     monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a: []))
     monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: platform_name))
@@ -314,7 +403,7 @@ def test_report_check_rejects_a_file_that_is_not_a_pdf(monkeypatch: pytest.Monke
 
 def _tools_distributions() -> set[str]:
     """The tracked list of the bundle check, without the names that only a solidification run
-    records: the smoke test imports and analyzes a model and does not run one."""
+    records: the project of the report step is imported and analyzed, without such a run."""
     import importlib.util
 
     from mrfoundry.workflow import distance_analysis, model_import, solidification

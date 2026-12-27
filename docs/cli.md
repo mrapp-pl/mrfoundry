@@ -1499,9 +1499,9 @@ wrote cube.h5
   not its place, so the command cannot protect the original of that file from `--force`. A folder that cannot
   be written and too little disk space are an `error:` before the run. When writing fails all the same,
   the summary is still printed, followed by an `error:`.
-- **The installed program** cannot write the results file yet, because it does not contain h5py
-  ([#2435](https://github.com/mrapp-pl/mrfoundry/issues/2435)). `-o` is then refused before the run;
-  `--no-file` prints the summary. In a checkout, `uv sync --all-packages` installs h5py.
+- **h5py** writes the results file. The installed program contains it, and in a checkout
+  `uv sync --all-packages` installs it. Without h5py `-o` is refused before the run, and `--no-file`
+  still prints the summary.
 
 ### `mrf report`
 
