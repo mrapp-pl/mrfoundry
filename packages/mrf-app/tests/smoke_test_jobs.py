@@ -16,7 +16,7 @@ from mrfoundry.app.solver_process import JobReport
 def hang(report: JobReport, *args: Any) -> None:
     """Report one stage and then nothing, for longer than any test waits."""
     report("model_import")
-    time.sleep(600.0)
+    time.sleep(120.0)
 
 
 def crash(report: JobReport, *args: Any) -> None:

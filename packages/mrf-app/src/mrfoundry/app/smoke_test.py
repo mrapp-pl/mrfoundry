@@ -670,14 +670,18 @@ def _run_child_job(
 
     worker = threading.Thread(target=run, name="smoke-test-child-job", daemon=True)
     worker.start()
+    # Not ``worker.join(timeout)``: in Python 3.13 it can rarely block until the thread ends, and
+    # then the limit has no effect (python/cpython#161712; seen on Windows with 3.13.17, #2790).
     while worker.is_alive() and time.perf_counter() < deadline_s:
         if cancel_when is not None and cancel_when():
             job.cancel()  # a refused cancel shows as a job that was not canceled
             cancel_when = None
-        worker.join(_CHILD_POLL_S)
+        time.sleep(_CHILD_POLL_S)
     if worker.is_alive():
         job.cancel()
-        worker.join(_CHILD_END_WAIT_S)
+        end_s = time.perf_counter() + _CHILD_END_WAIT_S
+        while worker.is_alive() and time.perf_counter() < end_s:
+            time.sleep(_CHILD_POLL_S)
         reached = f"the last stage was {stages[-1]!r}" if stages else "it reported no stage"
         raise RuntimeError(f"the {name} child process did not finish in time; {reached}")
     if errors:
