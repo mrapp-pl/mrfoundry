@@ -139,9 +139,9 @@ excludes = [
     "vtkmodules.vtkAcceleratorsVTKmFilters",
 ]
 
-# mrfoundry.app.model_readers imports mrfoundry.cad statically, inside build_reader_registry
-# (ADR 0008). The spec lists it here anyway, as a guard, so the bundle keeps the STEP reader
-# even if that import moves. OCP (cadquery-ocp-novtk) itself needs no hook: its single
+# mrfoundry.app.model_readers imports mrfoundry.cad statically, inside the read method of its
+# STEP reader (ADR 0008). The spec lists it here anyway, as a guard, so the bundle keeps the
+# STEP reader even if that import moves. OCP (cadquery-ocp-novtk) itself needs no hook: its single
 # extension module is found through the imports of mrfoundry.cad, and PyInstaller collects
 # the OpenCASCADE libraries it links against (cadquery_ocp_novtk.libs, a
 # delvewheel/auditwheel directory) by binary analysis.

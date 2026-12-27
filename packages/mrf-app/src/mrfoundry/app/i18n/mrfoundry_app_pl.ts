@@ -91,10 +91,6 @@
         <translation>Podany rozmiar woksela to największa krawędź woksela: każda oś dostaje największą krawędź nie większą od niego, która pasuje do modelu, więc użyte krawędzie mogą być mniejsze.</translation>
     </message>
     <message>
-        <source>The analysis cannot be canceled once it has started.</source>
-        <translation>Rozpoczętej analizy nie można anulować.</translation>
-    </message>
-    <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
         <translation>Podana grubość &amp;najcieńszej ścianki (mm):</translation>
     </message>
@@ -219,6 +215,10 @@
     <message>
         <source>This file format is not supported.</source>
         <translation>Ten format pliku nie jest obsługiwany.</translation>
+    </message>
+    <message>
+        <source>The STEP model in the project places a shape with a transformation that earlier versions of mrFOUNDRY read incorrectly. Any results stored in the project were calculated from a wrong shape: do not use them. Export the model again from CAD as one part, or without scaled or mirrored placements, and create a new project from it. See the details.</source>
+        <translation>Model STEP w projekcie umieszcza kształt za pomocą przekształcenia, które wcześniejsze wersje mrFOUNDRY odczytywały błędnie. Jeśli w projekcie są zapisane wyniki, obliczono je z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD jako jedną część albo bez elementów wstawionych ze skalą lub odbiciem lustrzanym i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
     </message>
     <message>
         <source>The casting model could not be imported. See the details.</source>
@@ -424,6 +424,14 @@
         <translation>Przewężenie między strefami {a} i {b} przy {grid} (strefy {c} i {d} przy {other})</translation>
     </message>
     <message>
+        <source>Zone {farther}, farther from the riser, is thicker than zone {nearer} by {excess} mm, so padding the necks alone is not enough.</source>
+        <translation>Strefa {farther}, dalsza od nadlewu, jest grubsza niż strefa {nearer} o {excess} mm, więc samo pogrubienie przewężeń nie wystarczy.</translation>
+    </message>
+    <message>
+        <source>Zone {farther}, farther from the riser, measures {excess} mm thicker than zone {nearer}, too little for this voxel grid to tell which is thicker (limit {limit} mm). If it is thicker, padding the necks alone is not enough.</source>
+        <translation>Strefa {farther}, dalsza od nadlewu, jest w pomiarze grubsza o {excess} mm niż strefa {nearer}, a to za mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica {limit} mm). Jeśli jest grubsza, samo pogrubienie przewężeń nie wystarczy.</translation>
+    </message>
+    <message>
         <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
@@ -510,10 +518,6 @@
     <message>
         <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
         <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
-    </message>
-    <message>
-        <source>The computation cannot be canceled once it has started.</source>
-        <translation>Rozpoczętych obliczeń nie można anulować.</translation>
     </message>
     <message>
         <source>The figures come from one computer only and are a rough guide. Continue?</source>
@@ -863,6 +867,10 @@
         <translation>Nie porównano objętości wokseli z modelem: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana. Tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
+        <source>The voxel volume was not checked against the model: the triangles of the surface mesh are not consistently oriented, so the volume of the model is not known. Where bodies overlap, the voxel grid is empty, whatever its spacing. Thin sections were not checked either, so thin parts can be missing from the grid and an estimated thinnest wall can be too large. Repair the orientation in CAD.</source>
+        <translation>Nie porównano objętości wokseli z modelem: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana. Tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela. Nie sprawdzono też cienkich przekrojów, więc na siatce może brakować cienkich części, a szacunek najcieńszej ścianki może być za duży. Popraw orientację w programie CAD.</translation>
+    </message>
+    <message>
         <source>Part of the solid is not resolved by the voxel grid: the voxel volume differs from the volume of the model by {deviation} %, so walls thinner than a voxel may be missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: objętość wokseli różni się od objętości modelu o {deviation} %, więc może brakować ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
@@ -919,6 +927,10 @@
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
     </message>
     <message>
+        <source>{share} % of the surface lies on sections thinner than {thickness} mm; at most {limit} % is tolerated.</source>
+        <translation>{share} % powierzchni leży na przekrojach cieńszych niż {thickness} mm; dopuszcza się najwyżej {limit} %.</translation>
+    </message>
+    <message>
         <source>The solidification modulus is unreliable: the voxel volume differs from the volume of the model by {deviation} % (at most {limit} % allowed), and the modulus carries this error. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia jest niepewny: objętość wokseli różni się od objętości modelu o {deviation} % (dopuszczalne najwyżej {limit} %), a moduł ma ten sam błąd. Podaj mniejszy rozmiar woksela.</translation>
     </message>
@@ -927,8 +939,12 @@
         <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchniowa jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
     </message>
     <message>
-        <source>The solidification modulus cannot be checked: it is not known how much the bodies of the model overlap, or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
-        <translation>Nie można sprawdzić modułu krzepnięcia: nie wiadomo, w jakim stopniu bryły modelu nachodzą na siebie, albo siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+        <source>The solidification modulus cannot be checked: the triangles of the surface mesh are not consistently oriented, so the volume of the model is not known and the voxel volume has no reference volume. Repair the model.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana i nie ma objętości odniesienia dla objętości wokselowej. Napraw model.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus cannot be checked: the bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: bryły modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
@@ -983,12 +999,16 @@
         <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
     </message>
     <message>
+        <source>An additional calculation of the solidification simulation failed after its last step, so its results and warnings are missing. The times and temperatures of the simulation itself are not affected.</source>
+        <translation>Dodatkowe obliczenie symulacji krzepnięcia nie powiodło się po jej ostatnim kroku, więc brakuje jego wyników i ostrzeżeń. Nie ma to wpływu na czasy i temperatury samej symulacji.</translation>
+    </message>
+    <message>
         <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
         <translation>Po stronie z grubością masy równą 0 do płaszczyzny symetrii dochodzi tylko inny metal, a nie odlew. Jeśli odlew jest tam przecięty na pół, przetnij w tej samej płaszczyźnie nadlewy i układ wlewowy; w przeciwnym razie obliczone czasy mogą być o wiele za krótkie.</translation>
     </message>
     <message>
-        <source>The bodies of the surface mesh cannot be told apart. Where they touch or overlap, faces inside the casting count as casting surface, so the cooling area can be too large and the solidification modulus too small. Join the bodies into one in the CAD program, or repair the orientation of the triangles.</source>
-        <translation>Nie można rozdzielić brył siatki powierzchni. Tam, gdzie się stykają lub nakładają, ściany wewnątrz odlewu liczą się jako powierzchnia odlewu, więc powierzchnia oddawania ciepła może być za duża, a moduł krzepnięcia za mały. Połącz bryły w jedną w programie CAD albo napraw orientację trójkątów.</translation>
+        <source>The bodies of the surface mesh cannot be told apart. Where they touch or overlap, faces inside the casting count as casting surface, so the cooling area can be too large and the solidification modulus too small. Join the bodies into one in the CAD program, or close the surface and repair the orientation of the triangles.</source>
+        <translation>Nie można rozdzielić brył siatki powierzchni. Tam, gdzie się stykają lub nakładają, ściany wewnątrz odlewu liczą się jako powierzchnia odlewu, więc powierzchnia oddawania ciepła może być za duża, a moduł krzepnięcia za mały. Połącz bryły w jedną w programie CAD albo zamknij powierzchnię i napraw orientację trójkątów.</translation>
     </message>
     <message>
         <source>The solidification modulus is undefined: the region touches no casting surface.</source>
@@ -1107,8 +1127,8 @@
         <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
     </message>
     <message>
-        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. Merge the bodies in CAD if they form one casting.</source>
-        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. If a body inside another one is meant as a void, its normals must point into the void; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
+        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high or too low by up to {percent} %, and the choke too small or too large.</source>
@@ -1169,6 +1189,10 @@
     <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus is unreliable: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted. The triangles of the model are not consistently oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, and the modulus can be too large or too small. Repair the orientation in CAD.</source>
+        <translation>Moduł krzepnięcia jest niewiarygodny: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone. Trójkąty modelu nie mają zgodnej orientacji, więc tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela, a moduł może być za duży albo za mały. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>An ingate lies at the metal level or above it, so no metal flows through it. It is left out and has no velocity; a calculated flow is divided among the ingates below the metal level, if there are any. The pour time, the choke and the element areas from the gating ratio do not take this into account.</source>
@@ -1302,6 +1326,10 @@
         <translation>Zapisz dane układu wlewowego</translation>
     </message>
     <message>
+        <source>The reason, in English: {message}</source>
+        <translation>Powód, po angielsku: {message}</translation>
+    </message>
+    <message>
         <source>{name} was not saved.</source>
         <translation>Plik {name} nie został zapisany.</translation>
     </message>
@@ -1322,8 +1350,8 @@
         <translation>Zastąp plik</translation>
     </message>
     <message>
-        <source>{name} cannot be read, so changes by another program or comments in it may be lost: {reason}</source>
-        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone: {reason}</translation>
+        <source>{name} cannot be read, so changes by another program or comments in it may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone. Powód, po angielsku: {reason}</translation>
     </message>
     <message>
         <source>Another program changed {name} after it was loaded or saved here. Saving replaces those changes with the inputs in the panel.</source>
@@ -1364,6 +1392,14 @@
     <message>
         <source>The gating inputs have unsaved changes. Save them?</source>
         <translation>Dane układu wlewowego mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>The gating inputs have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Dane układu wlewowego mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
     </message>
     <message>
         <source>Gating inputs</source>
@@ -1966,15 +2002,15 @@
     </message>
     <message>
         <source>above the limit</source>
-        <translation>powyżej limitu</translation>
+        <translation>ponad limit</translation>
     </message>
     <message>
         <source>within the limit</source>
-        <translation>w granicach limitu</translation>
+        <translation>w limicie</translation>
     </message>
     <message>
-        <source>Ingates (the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
-        <translation>Wlewy doprowadzające (poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
+        <source>Ingates (&quot;Moved&quot; is the distance of the entered point from the casting surface, the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
+        <translation>Wlewy doprowadzające (odstęp to odległość podanego punktu od powierzchni odlewu, poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
     </message>
     <message>
         <source>Quantity</source>
@@ -1991,6 +2027,12 @@
     <message>
         <source>Ingate</source>
         <translation>Wlew</translation>
+    </message>
+    <message>
+        <source>Moved
+(mm)</source>
+        <translation>Odstęp
+(mm)</translation>
     </message>
     <message>
         <source>Level
@@ -2024,7 +2066,8 @@
     </message>
     <message>
         <source>Velocity check</source>
-        <translation>Ocena prędkości</translation>
+        <translation>Ocena
+prędkości</translation>
     </message>
     <message>
         <source>No warnings.</source>
@@ -2519,6 +2562,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
     </message>
     <message>
+        <source>Cancel the &amp;running operation</source>
+        <translation>Anuluj &amp;trwającą operację</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Anuluj</translation>
+    </message>
+    <message>
+        <source>Stop the running operation; the results shown stay as they are</source>
+        <translation>Przerwij trwającą operację; pokazane wyniki pozostaną bez zmian</translation>
+    </message>
+    <message>
         <source>&amp;Computation settings...</source>
         <translation>&amp;Ustawienia obliczeń...</translation>
     </message>
@@ -2647,6 +2702,26 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Przetwarzanie...</translation>
     </message>
     <message>
+        <source>The analysis was canceled.</source>
+        <translation>Analiza została anulowana.</translation>
+    </message>
+    <message>
+        <source>Finding the hot spots was canceled.</source>
+        <translation>Szukanie gorących węzłów zostało anulowane.</translation>
+    </message>
+    <message>
+        <source>The convergence check was canceled.</source>
+        <translation>Sprawdzanie zbieżności zostało anulowane.</translation>
+    </message>
+    <message>
+        <source>The operation was canceled.</source>
+        <translation>Operacja została anulowana.</translation>
+    </message>
+    <message>
+        <source>Canceling...</source>
+        <translation>Anulowanie...</translation>
+    </message>
+    <message>
         <source>The analysis failed.</source>
         <translation>Analiza nie powiodła się.</translation>
     </message>
@@ -2681,6 +2756,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
+    </message>
+    <message>
+        <source>The log file {path} cannot be written: {error}. Messages are being lost.</source>
+        <translation>Nie można zapisać pliku dziennika {path}: {error}. Komunikaty są tracone.</translation>
     </message>
     <message>
         <source>No log file is written: cannot write to {folder}: {error}</source>
@@ -2987,6 +3066,18 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
         <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Analysis may not be stored</source>
+        <translation>Analiza mogła nie zostać zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but the program failed while it stored the result in the project {name}:
+{reason}
+Open the project again to see whether the result was stored.</source>
+        <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
+{reason}
+Otwórz projekt ponownie, aby sprawdzić, czy wynik został zapisany.</translation>
     </message>
     <message>
         <source>Analysis failed</source>
@@ -3340,6 +3431,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>Cannot export gating calculation</source>
         <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
     </message>
+    <message>
+        <source>Too late to cancel: the result is being saved or is ready.</source>
+        <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -3440,8 +3535,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
-        <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. Faces inside the metal can count as cooling surface, so the modulus can be wrong there. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
-        <translation>Powierzchnia modelu przecina samą siebie, więc jej objętość jest błędna: niektóre miejsca liczą się więcej niż raz albo ze znakiem ujemnym. Ściany wewnątrz metalu mogą liczyć się do powierzchni oddawania ciepła, więc moduł może być tam błędny. Połącz w programie CAD przenikające się części w jedną bryłę albo popraw część wywróconą na drugą stronę.</translation>
+        <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. The analysis counts metal that is there twice only once, but the modulus is wrong where a part is turned inside out. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
+        <translation>Powierzchnia modelu przecina samą siebie, więc jej objętość jest błędna: niektóre miejsca liczą się więcej niż raz albo ze znakiem ujemnym. Analiza liczy metal, który występuje tam dwa razy, tylko raz, ale moduł jest błędny tam, gdzie część jest wywrócona na drugą stronę. Połącz w programie CAD przenikające się części w jedną bryłę albo popraw część wywróconą na drugą stronę.</translation>
     </message>
     <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
@@ -3795,6 +3890,13 @@ wall [mm]</source>
     <message>
         <source>Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²</source>
         <translation>Moduł krzepnięcia całego odlewu, V/A: V = {volume} cm³, A = {area} cm²</translation>
+    </message>
+</context>
+<context>
+    <name>QDockWidget</name>
+    <message>
+        <source>Closes the dock widget</source>
+        <translation>Zamyka panel</translation>
     </message>
 </context>
 <context>

@@ -115,11 +115,12 @@ the surface of the casting; these distances together are the *distance field*.
    thinnest wall thickness (mm):" or "Explicit voxel spacing (mm):" (or both) to override. The
    dialog starts with the choice of the project's last analysis, and `.` and `,` both work as
    the decimal separator. The same choices exist as `--thinnest-wall-mm` and `--spacing-mm` in
-   [`mrf analyze`](../cli.md#mrf-analyze). The dialog also says "The analysis cannot be canceled
-   once it has started.": after OK you can only wait for it to end.
+   [`mrf analyze`](../cli.md#mrf-analyze).
 2. The status bar follows the stages. While the job runs, the actions that would conflict are
    disabled ([Analysis](../desktop-app.md#analysis),
-   [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). With a project
+   [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). To stop the
+   analysis, press **Cancel** in the status bar or choose **Analysis > Cancel the running
+   operation** ([Canceling a job](../desktop-app.md#canceling-a-job)). With a project
    open the result is stored in the project file at once.
 3. When it ends the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
    \<count>."
@@ -135,9 +136,9 @@ The numbers a first session needs:
 
 - "Voxel spacing": the edge lengths of one voxel along x, y and z.
 - "Thinnest wall": the thickness of the thinnest wall, marked "(estimate)" when the app estimated
-  it (with its uncertainty after ±) or "(given)" when you entered it. "not found" or "not
-  determined (part of the solid is not resolved)" means that the voxel grid gives no reliable
-  figure.
+  it (with its uncertainty after ±, unless the estimate is fewer than four voxels across) or
+  "(given)" when you entered it. "not found" or "not determined (part of the solid is not
+  resolved)" means that the voxel grid gives no reliable figure.
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning.
 - "Maximum distance": the largest distance from a voxel center inside the casting to its surface. It

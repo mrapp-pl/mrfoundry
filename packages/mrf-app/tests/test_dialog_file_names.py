@@ -71,7 +71,7 @@ def shown(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         texts.append(re.sub("&(.)", r"\1", _as_shown(label, automatic)))
         return "", False
 
-    for kind in ("question", "warning", "information"):
+    for kind in ("question", "warning", "information", "critical", "about"):
         monkeypatch.setattr(QMessageBox, kind, staticmethod(static_box))
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(get_item))
     monkeypatch.setattr(
@@ -127,6 +127,35 @@ def test_the_save_dialog_boxes_keep_the_name(
     ]
 
 
+def test_the_gating_inputs_replace_question_keeps_the_name(
+    window: "MainWindow", shown: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import gating_input_panel
+
+    # Windows cannot create a file with such a name, so only the check is replaced.
+    path = Path("gear<b>2 &amp;  x.toml")
+    monkeypatch.setattr(gating_input_panel, "path_exists", lambda checked: checked == path)
+    panel = gating_input_panel.GatingInputPanel(window)
+    assert not panel._may_replace(path)
+    assert shown == [f"{path.name} already exists. Do you want to replace it?"]
+
+
+def test_the_startup_error_box_keeps_the_folder(
+    qapp: "QApplication", shown: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app import main as main_module
+
+    # The box is shown only where somebody could close it.
+    monkeypatch.setattr(QApplication, "platformName", lambda: "windows")
+    monkeypatch.setenv("DISPLAY", ":0")
+    error = OSError("no folder /ro/gear<b>2 &amp;  x; set the MPLCONFIGDIR environment variable")
+    main_module._report_no_writable_folder(error, ["mrf-app"], message_box=True)
+    [text] = shown
+    assert text.endswith(f"then start the app again: {error}")
+
+
 def test_the_stl_unit_question_keeps_the_name(window: "MainWindow", shown: list[str]) -> None:
     names = (_NAME, "a&b.stl")
     for name in names:
@@ -162,6 +191,38 @@ def test_the_help_warnings_keep_the_path(
         f"The user guide is missing: {path}",
         f"The file could not be opened: {path}",
     ]
+
+
+@pytest.mark.parametrize("write_error", [None, "no <b>space</b> &amp; left"])
+def test_the_about_box_keeps_the_log_file_path(
+    window: "MainWindow",
+    shown: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    write_error: str | None,
+) -> None:
+    from mrfoundry.app import main_window_help
+
+    path = Path("logs & a<b>c") / _NAME
+    monkeypatch.setattr(main_window_help, "current_log_file", lambda: path)
+    monkeypatch.setattr(main_window_help, "log_file_write_error", lambda: write_error)
+    window.about_action.trigger()
+    [text] = shown
+    assert text == window.about_text()
+    if write_error is None:
+        assert text.endswith(f"\n\nLog file: {path}")
+    else:
+        assert f"The log file {path} cannot be written: {write_error}. " in text
+
+
+def test_the_about_box_never_reads_its_text_as_markup(
+    window: "MainWindow", shown: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Qt takes today's text for plain text, because line breaks come before the path.
+    from mrfoundry.app import main_window_help
+
+    monkeypatch.setattr(main_window_help, "about_text", lambda _window: _NAME)
+    window.about_action.trigger()
+    assert shown == [_NAME]
 
 
 def test_the_language_warning_keeps_the_path(

@@ -24,9 +24,11 @@ counts as outside (see "Bodies").
    plateau neighbor one step closer to the nearest exit (breadth-first, 26-connected
    steps), and the voxels next to an exit point to it. A plateau that joins two thicker
    sections (the mid-plane of a bar or a plate between them) is therefore split between
-   them by proximity, whatever the orientation of the casting in the grid; only voxels at
-   equal distance from two exits are assigned by the fixed neighbor order. A plateau
-   without an exit is a **regional maximum**. Following the pointers from every voxel
+   them by proximity; only voxels at equal distance from two exits are assigned by the fixed
+   neighbor order. This needs a plateau: the bar must lie along the grid. In a tilted bar the
+   distances along its axis differ from voxel to voxel, so it has maxima of its own, and the two
+   sections can get very unequal parts of it (issue #2209; "Warnings", undecided volume). A
+   plateau without an exit is a **regional maximum**. Following the pointers from every voxel
    (pointer doubling) ends at a regional maximum: the voxels that end at the same maximum
    form its **basin**.
 2. **Prominence.** On a voxel grid, the distance field has spurious maxima: along the axis

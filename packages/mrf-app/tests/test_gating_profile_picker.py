@@ -541,6 +541,28 @@ def test_each_number_of_a_picked_value_guards_its_key(panel: GatingInputPanel) -
     assert panel.filter_capacity.source.keys  # its number is still that of the profile
 
 
+def test_a_changed_velocity_limit_loses_the_key_of_the_profile(
+    shown: _Shown, tmp_path: Path
+) -> None:
+    panel = shown.panel
+    panel.set_profile(_written(tmp_path, _SPEED), None, None)
+    _pick(panel.velocity_offer, "made_up_speed")
+    key = "profile:fictitious_c@r1#made_up_speed"
+    assert panel.velocity_limit.source.keys == (key,)
+    panel.velocity_limit.source.edit.setText(f"FakeMu2000, {key}")
+    _retype(panel, panel.velocity_limit.number.edit, "0.6")
+    assert panel.velocity_limit.number.value == 0.6
+    assert panel.velocity_limit.source.keys == ("FakeMu2000",)
+    assert "changed by hand" in panel.velocity_offer.text()
+
+    # Typed back in, the value is recognized as that of the profile and its key is guarded again.
+    _retype(panel, panel.velocity_limit.source.edit, f"FakeMu2000, {key}")
+    _retype(panel, panel.velocity_limit.number.edit, "0.5")
+    assert key in panel.velocity_limit.source.keys
+    _retype(panel, panel.velocity_limit.number.edit, "0.6")
+    assert panel.velocity_limit.source.keys == ("FakeMu2000",)
+
+
 def test_a_key_that_the_user_adds_leaves_the_warnings(shown: _Shown, foundry_b: Profile) -> None:
     panel = shown.panel
     panel.set_profile(foundry_b, "fictitious_steel_b", _VOLUME_M3)
@@ -585,6 +607,30 @@ def test_a_key_that_the_user_types_before_its_number_stays(panel: GatingInputPan
     assert panel.loss_offer.text().startswith("In the fields: 0.111")
     _retype(panel, panel.loss.number.edit, "0.12")
     assert panel.loss.source.is_blank
+
+
+def test_the_numbers_of_a_value_without_its_key_are_not_that_value(
+    panel: GatingInputPanel,
+) -> None:
+    for entry, text in ((panel.loss.number, "0.111"), (panel.loss_min, "0.1")):
+        _retype(panel, entry.edit, text)
+    _retype(panel, panel.loss.source.edit, "FakeMu2000")
+    _retype(panel, panel.loss_max.edit, "0.2")
+    assert "In the fields" not in panel.loss_offer.text()
+    # With the key they are.
+    _retype(panel, panel.loss.source.edit, f"FakeMu2000, {A_KEY}a_loss_coefficient_steel")
+    assert panel.loss_offer.text().startswith("In the fields: 0.111")
+
+
+def test_a_value_with_only_some_of_its_keys_is_not_that_value(panel: GatingInputPanel) -> None:
+    _pick(panel.filter_offer, "a_filter_1")
+    assert panel.filter_offer.text().startswith("In the fields: ")
+    source = panel.filter_capacity.source
+    profile_key, *others = source.keys
+    assert profile_key.startswith(A_KEY)
+    assert others
+    _retype(panel, source.edit, ", ".join(others))
+    assert panel.filter_offer.text().startswith("Only one number of it is in the fields: ")
 
 
 def _fill_and_save(panel: GatingInputPanel, path: Path) -> None:
