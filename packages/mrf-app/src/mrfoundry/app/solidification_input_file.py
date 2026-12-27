@@ -389,13 +389,28 @@ def _refuse_usual_mistakes(root: TomlTable, values: Mapping[str, object]) -> Non
         if isinstance(value, dict):
             raise root.error(key, f"write [[{key}]] with double brackets, one for each")
         for number, entry in enumerate(value if isinstance(value, list) else (), start=1):
-            for name in entry if isinstance(entry, dict) else ():
-                if name in _ROOT_KEYS:
-                    raise root.error(
-                        f"{key}[{number}].{name}",
-                        "stands below a table heading, so it belongs to that table; move it "
-                        "above the first line in brackets",
-                    )
+            _refuse_root_keys(root, f"{key}[{number}]", entry)
+    for key in ("pour_temperature_k", "mold_temperature_k", "outer"):
+        _refuse_root_keys(root, key, values.get(key))
+    outer = values.get("outer")
+    if isinstance(outer, dict):
+        for key in ("open_metal", "sides"):
+            _refuse_root_keys(root, f"outer.{key}", outer.get(key))
+        sides = outer.get("sides")
+        if isinstance(sides, dict):
+            for side in Side:
+                _refuse_root_keys(root, f"outer.sides.{side}", sides.get(side))
+
+
+def _refuse_root_keys(root: TomlTable, name: str, table: object) -> None:
+    """Raise for a key of the root in ``table``, which TOML puts there when it comes too late."""
+    for key in table if isinstance(table, dict) else ():
+        if key in _ROOT_KEYS:
+            raise root.error(
+                f"{name}.{key}",
+                "stands below a table heading, so it belongs to that table; move it "
+                "above the first line in brackets",
+            )
 
 
 # --- parts of the file ----------------------------------------------------------------------
