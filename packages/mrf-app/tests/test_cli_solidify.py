@@ -1057,17 +1057,24 @@ def test_a_place_that_cannot_hold_the_file_is_refused_before_the_run(
 
 @posix_only
 @pytest.mark.parametrize("force", [(), ("--force",)], ids=["without force", "force"])
-@pytest.mark.parametrize("links", [("loop.h5",), ("loop.h5", "back.h5")], ids=["itself", "two"])
+@pytest.mark.parametrize(
+    "links",
+    [
+        {"r.h5": "r.h5"},
+        {"r.h5": "back.h5", "back.h5": "r.h5"},
+        {"r.h5": "loop.h5", "loop.h5": "loop.h5"},
+    ],
+    ids=["to itself", "of two links", "behind a link"],
+)
 def test_a_link_that_loops_is_refused_before_the_run(
-    bench: Bench, monkeypatch: pytest.MonkeyPatch, links: tuple[str, ...], force: tuple[str, ...]
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, links: dict[str, str], force: tuple[str, ...]
 ) -> None:
-    for name, target in zip(links, (*links[1:], links[0]), strict=True):
+    for name, target in links.items():
         (bench.folder / name).symlink_to(target)
     before = sorted(bench.folder.iterdir())
     monkeypatch.setattr(cli_solidify, "_prepare", lambda *args: pytest.fail("too late"))
-    place = bench.folder / links[0]
-    message = bench.error("-o", place, "--yes", *force)
-    assert f"cannot be written to {place}, a symbolic link that leads back to itself" in message
+    message = bench.error("-o", bench.results, "--yes", *force)
+    assert f"cannot be written to {bench.results}: its symbolic links form a loop" in message
     assert sorted(bench.folder.iterdir()) == before
 
 

@@ -645,8 +645,7 @@ def _require_results_place(output: Path, args: argparse.Namespace) -> None:
     target = Path(os.path.realpath(output))
     if os.path.islink(target):  # ``realpath`` stops at a loop of links
         raise ValueError(
-            f"the results file cannot be written to {output}, a symbolic link that leads back to "
-            "itself"
+            f"the results file cannot be written to {output}: its symbolic links form a loop"
         )
     if path_exists(target) and not path_is_file(target):
         # Checked for a device such as /dev/null, too: writing would replace it by a file.

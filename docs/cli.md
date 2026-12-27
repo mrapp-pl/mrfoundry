@@ -1507,7 +1507,7 @@ wrote cube.h5
   [solidification-results-format.md](solidification-results-format.md). It holds every
   warning of the run. An existing file is
   replaced only with `--force`, and the project, the input file, the models of the bodies, the files of
-  the profile and anything that is not a regular file never. A symbolic link that leads back to itself
+  the profile and anything that is not a regular file never. A symbolic link that ends in a loop
   is an `error:` before the run, also with `--force`. A file that another program makes under
   the same name during the run is kept, and the result gets a number in its name. The project has a copy of the casting's model but
   not its place, so the command cannot protect the original of that file from `--force`. A folder that cannot
