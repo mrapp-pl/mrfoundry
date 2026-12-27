@@ -397,12 +397,15 @@ def test_a_chill_that_does_not_touch_the_metal_has_no_contact_line(bench: Bench)
 
 @pytest.mark.parametrize("basis", ["mass", "volume"])
 def test_a_solid_fraction_table_shows_where_the_metal_freezes(bench: Bench, basis: str) -> None:
+    melting = fake._property("melting_temperature_k", 800.0)
     liquid = fake._property("density_solid_kg_per_m3", 900.0).replace("_solid_", "_liquid_")
     _write_alloy(
         bench,
         'thermal_model = "cp_latent"',
         fake._property("density_solid_kg_per_m3", 1000.0),
         liquid,
+        melting.replace("melting", "liquidus"),
+        melting.replace("melting", "solidus").replace("800.0", "500.0"),
         fake._property("latent_heat_j_per_kg", 5.0e4),
         _table_text(
             "solid_fraction",
@@ -420,6 +423,9 @@ def test_a_solid_fraction_table_shows_where_the_metal_freezes(bench: Bench, basi
     alloy = _material_lines(out)[0]
     assert f"solid fraction 1 to 0 by {basis} from 700 to 800 K (426.85 to 526.85 degC)" in alloy
     assert f"specific heat 90 to 130 J/(kg*K) {TABLE_RANGE}" in alloy
+    # The run freezes the metal by the table; the solidus of 500 K does not change its time.
+    assert "liquidus 800 K (526.85 degC) only for checks, " in alloy
+    assert "solidus 500 K (226.85 degC) only for checks, " in alloy
     # The run uses the liquid density only to convert a fraction by volume.
     assert ("liquid density 900 kg/m3" in alloy) == (basis == "volume")
 

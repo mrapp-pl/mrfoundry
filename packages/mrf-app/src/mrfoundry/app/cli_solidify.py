@@ -125,7 +125,10 @@ _PROPERTIES: Final[Mapping[str, str]] = {
     "thermal_conductivity_w_per_m_k": "thermal conductivity",
     "heat_transfer_coefficient_w_per_m2_k": "heat transfer coefficient",
 }
-"""The properties of the materials that a run calculates with, in the order they are shown."""
+"""The properties of the materials that a run uses, in the order they are shown."""
+
+_ONLY_CHECKED: Final = ("liquidus_temperature_k", "solidus_temperature_k")
+"""Properties that a run only checks when the alloy has a ``solid_fraction`` table."""
 
 _LOST_FIELDS: Final = (
     "without a results file (-o) the curves of the thermocouples and the fields at output_times_s "
@@ -992,13 +995,14 @@ def material_lines(
 
 
 def _property_texts(material: ResolvedMaterial) -> list[str]:
-    """The values of ``material`` that the run calculates with, each with its unit."""
+    """The values of ``material`` that the run uses, each with its unit."""
     entries = {resolved.entry.prop: resolved.entry for resolved in material.entries.values()}
     fraction = entries.get("solid_fraction")
     if fraction is None or fraction.basis != "volume":
         entries.pop("density_liquid_kg_per_m3", None)  # only converts a fraction by volume
     return [
         f"{label} {_property_value(entries[prop])}"
+        + (" only for checks" if fraction is not None and prop in _ONLY_CHECKED else "")
         for prop, label in _PROPERTIES.items()
         if prop in entries
     ]

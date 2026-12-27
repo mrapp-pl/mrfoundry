@@ -85,8 +85,9 @@ wrong `unit`. Read the warnings, too.
 The lines `material ...:` and `contact ...:` show the values of the profile that the run calculates with:
 density, latent heat, the temperatures at which the metal freezes, specific heat, thermal conductivity
 and heat transfer coefficients. **Compare them with your data sheets.** A number in another unit, such
-as a latent heat in kJ/kg instead of J/kg, changes the time as much as a wrong temperature, and no
-warning names it. Correct it in the profile.
+as a latent heat in kJ/kg instead of J/kg, changes the time as much as a wrong temperature, and often no
+warning names it. Correct it in the profile. Of a table only the lowest and highest value and the range of
+temperatures are shown, so check its points in the profile.
 
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.

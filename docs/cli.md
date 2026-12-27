@@ -1467,7 +1467,8 @@ wrote cube.h5
   run calculates with: one line for the alloy, the sand and the material of every other body, then one
   for each of them that touches the metal. A table is shortened to its lowest and highest value and its
   range of temperatures, and the table of the solid fraction to the temperatures at which the metal
-  is just solid and just liquid. The profile accepts only SI units, but not every wrong number is noticed: a
+  is just solid and just liquid. A wrong point inside a table can therefore stay hidden. With such a table the
+  run uses the liquidus and the solidus `only for checks`. The profile accepts only SI units, but not every wrong number is noticed: a
   latent heat entered in kJ/kg gives a plausible time. Compare these lines with your data sheets.
 - **The question.** On a terminal `mrf solidify` asks `start the run? [y/N]`; the answer no ends it
   with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
