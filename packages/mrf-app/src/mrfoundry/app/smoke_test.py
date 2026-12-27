@@ -636,7 +636,7 @@ def _use_both_hdf5(report: "JobReport", folder: str, vtk_first: bool) -> None:
         _check_results_copy(place / _RESULTS_NAME, place / f"{name}-{number}.h5")
 
     first, second = (use_vtk, use_h5py) if vtk_first else (use_h5py, use_vtk)
-    later = "h5py" if vtk_first else "vtkmodules.vtkIOHDF"
+    later = "h5py" if vtk_first else "vtkmodules"  # several VTK modules load its HDF5
     first(1)
     if later in sys.modules:
         raise RuntimeError(f"{later} was loaded too early, so the load order is not tested")

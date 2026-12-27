@@ -303,7 +303,8 @@ results file and reads it back (`solidification:` in the log; this checks that h
 The bundle holds two HDF5 libraries, `_internal\h5py\hdf5.dll` of h5py and one of VTK in
 `_internal\vtk.libs`; two child processes use both, one with h5py loaded first and one with VTK first
 (`HDF5 load order:`). It writes a timestamped log and exits with 0 on success or 1 on failure. The CI job also
-requires the analysis and the STEP round trip lines in the log of every bundled run. A
+requires the lines of the analysis, the STEP round trip and the solidification in the log of every
+bundled run, and it runs `mrf solidify` with the installed `mrf.exe`. A
 watchdog ends a run that hangs (for example in a graphics driver) after 120 s. The GUI
 executable has no console, so the log goes to the file.
 

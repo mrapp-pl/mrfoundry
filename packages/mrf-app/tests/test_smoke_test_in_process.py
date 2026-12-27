@@ -2,7 +2,8 @@
 
 ``_check_app`` needs its own ``QApplication`` and is covered by the subprocess test in
 ``test_smoke_test.py``; here the log, the exit codes, the watchdog calls and the Qt-free
-checks (the analysis of the demo solid and the STEP round trip) are tested.
+checks (such as the analysis of the demo solid, the STEP round trip and the results file of a
+solidification) are tested.
 """
 
 import faulthandler
@@ -225,7 +226,18 @@ def test_step_round_trip_check_logs_the_import() -> None:
     assert re.search(r"\d+ triangles", text)
 
 
-def test_solidification_check_reads_a_run_back_and_tries_both_load_orders() -> None:
+def test_solidification_check_reads_a_run_back_and_tries_both_load_orders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orders: list[bool] = []
+    real = solver_process.run_in_child_process
+
+    def recorded(job: Any, args: tuple[str, bool]) -> Any:
+        assert job is smoke_test._use_both_hdf5
+        orders.append(args[1])
+        return real(job, args)
+
+    monkeypatch.setattr(solver_process, "run_in_child_process", recorded)
     stream = io.StringIO()
     smoke_test._check_solidification(_Log(stream))
     text = stream.getvalue()
@@ -237,6 +249,7 @@ def test_solidification_check_reads_a_run_back_and_tries_both_load_orders() -> N
     assert match is not None, text
     assert int(match.group(1)) > 0
     assert int(match.group(2)) > 0
+    assert orders == [False, True]
     assert re.search(
         r"HDF5 load order: h5py before VTK and VTK before h5py both work, \d+\.\d{3} s\n", text
     )
@@ -270,6 +283,55 @@ def test_a_results_file_with_other_times_fails_the_smoke_test(
     monkeypatch.setattr(solid, "load_solidification_result", changed)
     with pytest.raises(RuntimeError, match="other solidification times"):
         smoke_test._check_solidification(_Log(io.StringIO()))
+
+
+def test_a_casting_that_stays_liquid_fails_the_smoke_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    import mrfoundry.workflow as workflow
+
+    real = workflow.run_solidification
+
+    def liquid(*args: Any) -> Any:
+        run = real(*args)
+        times_s = run.result.solidification_time_s * float("nan")
+        return replace(run, result=replace(run.result, solidification_time_s=times_s))
+
+    monkeypatch.setattr(workflow, "run_solidification", liquid)
+    with pytest.raises(RuntimeError, match="became solid"):
+        smoke_test._check_solidification(_Log(io.StringIO()))
+
+
+def test_a_results_copy_with_other_bytes_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import mrfoundry.solid as solid
+
+    results = tmp_path / "results.h5"
+    results.write_bytes(b"one")
+    monkeypatch.setattr(solid, "load_solidification_result", lambda _path: None)
+    monkeypatch.setattr(
+        solid, "save_solidification_result", lambda _result, path: path.write_bytes(b"other")
+    )
+    with pytest.raises(RuntimeError, match="other bytes"):
+        smoke_test._check_results_copy(results, tmp_path / "copy.h5")
+
+
+def test_other_points_in_the_file_of_vtk_fail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import vtkmodules.vtkIOHDF as vtk_hdf
+    from vtkmodules.vtkCommonDataModel import vtkPolyData
+
+    class EmptyReader:
+        def SetFileName(self, _name: str) -> None: ...
+
+        def Update(self) -> None: ...
+
+        def GetOutput(self) -> vtkPolyData:
+            return vtkPolyData()
+
+    monkeypatch.setattr(vtk_hdf, "vtkHDFReader", EmptyReader)
+    with pytest.raises(RuntimeError, match="VTK read other points"):
+        smoke_test._check_vtk_hdf5(tmp_path / "triangle.vtkhdf")
 
 
 def test_a_crash_with_both_hdf5_libraries_fails_the_smoke_test(
