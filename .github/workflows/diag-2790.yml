@@ -14,11 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {mode: both, slots: 6, stall: 90, sleep: 0}
-          - {mode: hangs, slots: 6, stall: 90, sleep: 0}
-          - {mode: both, slots: 6, stall: 90, sleep: 1}
-          - {mode: std, slots: 8, stall: 40, sleep: 0}
-          - {mode: std-failed-start, slots: 8, stall: 40, sleep: 0}
+          - {mode: std, slots: 16, stall: 40, sleep: 1}
+          - {mode: std-sleep, slots: 16, stall: 40, sleep: 1}
+          - {mode: std-event, slots: 16, stall: 40, sleep: 1}
+          - {mode: std, slots: 16, stall: 40, sleep: 2}
+          - {mode: std-sleep, slots: 16, stall: 40, sleep: 2}
+          - {mode: std-event, slots: 16, stall: 40, sleep: 2}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

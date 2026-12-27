@@ -42,7 +42,7 @@ def tree(pid: int) -> list[int]:
 def slot(number: int) -> None:
     global runs
     beat = FOLDER / f"beat{number}"
-    while time.monotonic() < END_S and len(stalls) < 4:
+    while time.monotonic() < END_S and len(stalls) < 1000:
         beat.write_text("start")
         if MODE.startswith("std"):
             command = [sys.executable, "diag/std.py", MODE]
@@ -60,7 +60,7 @@ def slot(number: int) -> None:
                 time.sleep(1.0)
                 if time.time() - beat.stat().st_mtime > STALL_S:
                     stalls.append(f"slot {number}")
-                    for pid in tree(process.pid):
+                    for pid in tree(process.pid) if len(stalls) <= 2 else []:
                         dump(pid, f"STALL slot {number}")
                     if os.name == "nt":
                         subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], check=False)

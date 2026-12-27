@@ -33,10 +33,16 @@ if __name__ == "__main__":
 
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
+    never = threading.Event()
     ticks = 0
     end_s = time.perf_counter() + 6.0
     while worker.is_alive() and time.perf_counter() < end_s:
-        worker.join(0.01)
+        if sys.argv[1] == "std-sleep":
+            time.sleep(0.01)
+        elif sys.argv[1] == "std-event":
+            never.wait(0.01)
+        else:
+            worker.join(0.01)
         ticks += 1
     process.kill()
     print("ticks", ticks)
