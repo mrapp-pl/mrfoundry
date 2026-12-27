@@ -5,8 +5,10 @@ the same shape as one body: the area of the union is between that of its facets 
 ideal shape, give or take the narrow steps where the facets cross.
 """
 
+import functools
 import itertools
 import math
+from datetime import UTC, datetime
 
 import numpy as np
 import pytest
@@ -21,6 +23,7 @@ from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh import surface_attribution as attribution_module
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
+from mrfoundry.project import ProvenanceStep
 
 RADIUS_M = 0.03
 HEIGHT_M = 0.08
@@ -64,6 +67,13 @@ def _ball() -> trimesh.Trimesh:
     return ball
 
 
+@functools.cache
+def _ball_drawn_twice(degrees: float, axis: tuple[float, float, float]) -> SurfaceMesh:
+    """One mesh for all spacings: its surface is cut once per mesh, and that takes the longest."""
+    ball = _ball()
+    return _joined(ball, _turned(ball, degrees, axis))
+
+
 def _cylinder(height_m: float = HEIGHT_M, sections: int = 48) -> trimesh.Trimesh:
     part: trimesh.Trimesh = trimesh.creation.cylinder(RADIUS_M, height_m, sections=sections)
     return part
@@ -77,8 +87,7 @@ def _cylinder(height_m: float = HEIGHT_M, sections: int = 48) -> trimesh.Trimesh
 def test_a_ball_stored_twice_cools_like_one_ball(
     degrees: float, axis: tuple[float, float, float], spacing_m: float
 ) -> None:
-    ball = _ball()
-    result = _modulus(_joined(ball, _turned(ball, degrees, axis)), spacing_m)
+    result = _modulus(_ball_drawn_twice(degrees, axis), spacing_m)
     assert result.cooling_area_m2 == pytest.approx(4.0 * math.pi * RADIUS_M**2, rel=AREA_RTOL)
 
 
@@ -213,17 +222,30 @@ def _crossed_bar() -> trimesh.Trimesh:
     return bar
 
 
-def test_a_body_alone_keeps_its_surface_beside_two_that_touch() -> None:
-    # Only the surface of the two boxes is cut. What the bar has inside itself counts, as in a
-    # model of the bar alone (issue #2519).
+CROSSED_BAR_AREA_M2 = 4 * 0.02 * 0.58 + 2 * 0.02**2 - 6 * 0.02**2
+"""Surface of ``_crossed_bar`` as one solid: the sides along 580 mm and both ends, less the four
+faces inside the crossing and the second copy above and below it."""
+
+
+@pytest.mark.parametrize("crossing_counts", [True, False])
+def test_a_body_that_crosses_itself_beside_two_that_touch(crossing_counts: bool) -> None:
+    # A crossing as thin as the error of the tessellation is not taken for one. The bar then keeps
+    # all of its surface, as in a model of the bar alone, although the boxes are cut (issue #2519).
     bar = _crossed_bar()
     boxes = [
         trimesh.creation.box(bounds=[(x, 0.0, 0.0), (x + 0.05, 0.05, 0.05)]) for x in (0.5, 0.55)
     ]
-    mesh = _joined(bar, *boxes)
+    step = ProvenanceStep(
+        name="import",
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        parameters={"reader_linear_deflection_m": 0.0 if crossing_counts else 0.02},
+    )
+    mesh = _joined(bar, *boxes).with_import("mm", step)
     grid = generate_voxel_grid(mesh, 0.005, thinnest_wall_m=0.02).grid
     whole = casting_modulus(grid, mesh)
-    assert whole.cooling_area_m2 == pytest.approx(bar.area + 10 * 0.05**2, rel=1e-9)
+    of_bar_m2 = CROSSED_BAR_AREA_M2 if crossing_counts else bar.area
+    # Which of two copies in one plane counts is told at the sample points.
+    assert whole.cooling_area_m2 == pytest.approx(of_bar_m2 + 10 * 0.05**2, rel=1e-4)
 
     right = np.where(grid.centers_m(0) > 0.4, 2, 1)
     labels = np.where(grid.mask, right[:, None, None], 0)
@@ -233,10 +255,24 @@ def test_a_body_alone_keeps_its_surface_beside_two_that_touch() -> None:
     )
 
 
+def test_a_body_inside_the_loop_of_one_that_crosses_itself() -> None:
+    # The box touches nothing, but its bounding box lies in that of the bar. The whole gave less
+    # than the two regions.
+    box = trimesh.creation.box(bounds=[(0.13, 0.03, -0.01), (0.17, 0.07, 0.01)])
+    mesh = _joined(_crossed_bar(), box)
+    grid = generate_voxel_grid(mesh, 0.005, thinnest_wall_m=0.02).grid
+    expected_m2 = CROSSED_BAR_AREA_M2 + 2 * 0.04**2 + 4 * 0.04 * 0.02
+    assert casting_modulus(grid, mesh).cooling_area_m2 == pytest.approx(expected_m2, rel=1e-4)
+    x, y = grid.centers_m(0), grid.centers_m(1)
+    in_box = ((x > 0.125) & (x < 0.175))[:, None, None] & ((y > 0.025) & (y < 0.075))[None, :, None]
+    labels = np.where(grid.mask, np.where(in_box, 2, 1), 0)
+    regions = [region_modulus(grid, labels, region, mesh) for region in (1, 2)]
+    assert sum(region.cooling_area_m2 for region in regions) == pytest.approx(expected_m2, rel=1e-4)
+
+
 @pytest.mark.parametrize("bare_triangles", [False, True])
 def test_the_regions_share_the_area_of_the_union(bare_triangles: bool) -> None:
-    ball = _ball()
-    mesh = _joined(ball, _turned(ball, 90.0, (1, 0, 0)))
+    mesh = _ball_drawn_twice(90.0, (1, 0, 0))
     grid = generate_voxel_grid(mesh, 0.0025, thinnest_wall_m=RADIUS_M).grid
     upper = np.where(grid.centers_m(2) > 0.0, 1, 2)
     labels = np.where(grid.mask, upper[None, None, :], 0)

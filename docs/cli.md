@@ -204,7 +204,7 @@ Without `--spacing-mm` the spacing is chosen from the thinnest wall:
 ```text
 $ mrf analyze block.mrcast
 analyzed block.mrcast
-analysis: mrfoundry.analysis.distance_field v5
+analysis: mrfoundry.analysis.distance_field v6
 created: 2026-12-23T22:36:19.097712+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
@@ -326,7 +326,7 @@ options:
 $ mrf run block.mrcast
 pipeline: analysis
 ran block.mrcast
-analysis: mrfoundry.analysis.distance_field v5
+analysis: mrfoundry.analysis.distance_field v6
 created: 2026-12-23T22:36:20.744587+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
@@ -495,9 +495,9 @@ The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as 
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
-`analysis note: computed with an older distance analysis (v4, current v5); run the analysis again (mrf analyze)`.
+`analysis note: computed with an older distance analysis (v5, current v6); run the analysis again (mrf analyze)`.
 One that a later version of the program stored gets a line in the same place that advises to update:
-`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v6, this program v5); update mrFOUNDRY`.
+`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v7, this program v6); update mrFOUNDRY`.
 Do not run the analysis again for it: that would use the older method.
 An analysis from before mrFOUNDRY turned triangles that face the wrong way at import, of a model
 that has such triangles, gets this line in the same place:
@@ -507,7 +507,7 @@ A stored analysis whose modulus was computed with an older modulus method versio
 line, right after its `modulus:` line, for example
 `modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.
 A modulus of a newer version gets
-`modulus note: computed with a newer version of mrFOUNDRY (modulus method v10, this program v9); update mrFOUNDRY`.
+`modulus note: computed with a newer version of mrFOUNDRY (modulus method v12, this program v11); update mrFOUNDRY`.
 The line is absent for a current modulus and for an analysis without a modulus.
 
 The output ends with exactly eleven `workflow step` lines, one per step of the casting
