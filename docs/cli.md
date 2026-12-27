@@ -504,7 +504,7 @@ A stored analysis whose modulus was computed with an older modulus method versio
 line, right after its `modulus:` line, for example
 `modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.
 A modulus of a newer version gets
-`modulus note: computed with a newer version of mrFOUNDRY (modulus method v10, this program v9); update mrFOUNDRY`.
+`modulus note: computed with a newer version of mrFOUNDRY (modulus method v12, this program v11); update mrFOUNDRY`.
 The line is absent for a current modulus and for an analysis without a modulus.
 
 The output ends with exactly eleven `workflow step` lines, one per step of the casting
