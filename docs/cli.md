@@ -1428,6 +1428,9 @@ input mold temperature: 300 K (26.85 degC), source keys: FakeMold2000
 input sand: fictitious_sand, 20 mm on every side
 input end time: 1000 s, or when all metal is solid
 input body riser 1: riser, 20 x 20 x 20 mm, riser.stl
+material fictitious_alloy: alloy, solid density 1000 kg/m3, melting temperature 800 K (526.85 degC), latent heat 50000 J/kg, specific heat 100 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 10 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
+material fictitious_sand: sand, solid density 1000 kg/m3, specific heat 1000 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 1 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
+contact fictitious_alloy with fictitious_sand: heat transfer coefficient 1000 W/(m2*K)
 casting size in voxels: 40 x 40 x 40 mm
 voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
@@ -1460,6 +1463,12 @@ wrote cube.h5
   program already finds wrong or doubtful is a `warning:` at this point. The time steps and the duration
   are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file
   has `stop_when_solid = false`. `--estimate-only` stops after these lines.
+- **`material ...:` and `contact ...:`** show, before the run, the values of the foundry profile that the
+  run calculates with: one line for the alloy, the sand and the material of every other body, then one
+  for each of them that touches the metal. A table is shortened to its lowest and highest value and its
+  range of temperatures, and the table of the solid fraction to the temperatures at which the metal
+  is just solid and just liquid. The profile accepts only SI units, but not every wrong number is noticed: a
+  latent heat entered in kJ/kg gives a plausible time. Compare these lines with your data sheets.
 - **The question.** On a terminal `mrf solidify` asks `start the run? [y/N]`; the answer no ends it
   with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
   `--estimate-only` the command ends with exit code 2 before it reads a file. `--max-minutes` and

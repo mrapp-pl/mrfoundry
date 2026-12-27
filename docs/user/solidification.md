@@ -80,8 +80,16 @@ mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR --estim
 It prints your inputs again, with °C and mm beside the SI values, the size of every body, the voxel size,
 and how much memory and time the run needs at most. A temperature that comes from the profile is shown
 only after the run. Check the temperatures, the sand and the sizes first: a body of the wrong size has the
-wrong `unit`. Read the warnings, too. If the run is too long, give an `end_time_s` that is
-nearer to the time you expect, or a larger voxel size with `spacing_m`, in meters.
+wrong `unit`. Read the warnings, too.
+
+The lines `material ...:` and `contact ...:` show the values of the profile that the run calculates with:
+density, latent heat, the temperatures at which the metal freezes, specific heat, thermal conductivity
+and heat transfer coefficients. **Compare them with your data sheets.** A number in another unit, such
+as a latent heat in kJ/kg instead of J/kg, changes the time as much as a wrong temperature, and no
+warning names it. Correct it in the profile.
+
+If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
+size with `spacing_m`, in meters.
 
 ## Step 4: run it
 
