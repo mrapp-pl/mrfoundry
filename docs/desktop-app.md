@@ -330,6 +330,10 @@ stored analysis of \<date>: ..." if it was opened from the list of stored analys
 program had overwritten that result, "The earlier analysis is not stored in the project: another
 program replaced the file." follows.
 
+Showing an analysis, or finding hot spots, a convergence check or feeding routes that succeed, ends
+the message about the new analysis. So does File > Save or File > Save as, except after "Analysis
+failed" and "Analysis could not be stored".
+
 ### Computation settings
 
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the

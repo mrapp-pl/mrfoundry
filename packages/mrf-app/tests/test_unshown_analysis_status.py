@@ -335,6 +335,33 @@ def test_found_hot_spots_end_the_message_about_the_new_analysis(
     assert _message(window) == before
 
 
+@pytest.mark.parametrize("save_as", [False, True], ids=["save", "save-as"])
+@pytest.mark.parametrize("case", ["calculation", "write", "killed-save", "read-back", "replaced"])
+def test_a_save_ends_a_message_about_what_the_file_holds(
+    window: "MainWindow",
+    tmp_path: Path,
+    dialogs: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    save_as: bool,
+) -> None:
+    _analyze(window, _FIRST)
+    before = _message(window)
+    case = "replaced-before" if case == "replaced" else case
+    _fail_next_analysis(window, monkeypatch, case)
+    failed = _message(window)
+
+    if save_as:
+        assert window.save_project_as(tmp_path / "copy.mrcast")
+    else:
+        assert window.save_current_project()
+    _finish_job(window)
+
+    # A failed calculation and a lost result stay true; the other messages are about the old file.
+    expected = failed if case in ("calculation", "write") else before
+    assert window.status_text() == expected
+
+
 def test_an_analysis_without_a_project_that_fails_says_so(
     qapp: "QApplication",
     tmp_path: Path,

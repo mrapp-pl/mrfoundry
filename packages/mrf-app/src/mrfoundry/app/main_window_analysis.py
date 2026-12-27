@@ -96,6 +96,14 @@ class AnalysisFailure(Enum):
     """The project file holds another casting model, found before or after the calculation."""
 
 
+FAILURES_ABOUT_THE_FILE: Final = (
+    AnalysisFailure.MAYBE_STORED,
+    AnalysisFailure.STORED_NOT_SHOWN,
+    AnalysisFailure.PROJECT_REPLACED,
+)
+"""The failures that say what the project file holds, which can change with the next save."""
+
+
 # Distance-field display.
 _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
