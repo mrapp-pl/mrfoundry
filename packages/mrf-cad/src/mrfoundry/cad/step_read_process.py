@@ -378,6 +378,56 @@ def _standard_descriptors_filled() -> Iterator[None]:
                 os.close(descriptor)
 
 
+# Where a reader starts when the current folder of the program was deleted (POSIX only). It always
+# exists, and only an administrator can put a file there that the reader would import.
+_FALLBACK_FOLDER = os.sep
+
+# Held while a start may have moved the program to that folder.
+_CURRENT_FOLDER_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _current_folder_for_start() -> Iterator[None]:
+    """Give this program a current folder while the block starts a reader process.
+
+    ``spawn`` asks for the current folder to pass it to the process, and fails when that was
+    deleted (#2813). :data:`_FALLBACK_FOLDER` then takes its place, for all threads of the program,
+    so the block must be short. Afterwards the program is back in the deleted folder: in any other
+    one a relative path could name a wrong file.
+
+    Nothing to do on Windows, which does not delete the current folder of a program.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    with _CURRENT_FOLDER_LOCK:
+        try:
+            os.getcwd()
+        except FileNotFoundError:
+            # ``O_PATH`` (Linux) needs no permission to read the folder.
+            deleted = os.open(".", getattr(os, "O_PATH", os.O_RDONLY))
+        else:
+            yield
+            return
+        try:
+            os.chdir(_FALLBACK_FOLDER)
+            try:
+                yield
+            finally:
+                os.fchdir(deleted)
+        finally:
+            os.close(deleted)
+
+
+def _current_folder() -> str | None:
+    """The current folder, never the one a start uses for a moment; ``None`` if it was deleted."""
+    with _CURRENT_FOLDER_LOCK:
+        try:
+            return os.getcwd()
+        except OSError:
+            return None
+
+
 class _StepReader:
     """A reader process (:func:`_serve_step_reads`) and the parent's end of its pipe.
 
@@ -396,7 +446,8 @@ class _StepReader:
                 name="mrfoundry-step-reader",
                 daemon=True,
             )
-            self._process.start()
+            with _current_folder_for_start():
+                self._process.start()
         if sys.platform == "win32":
             # Before the first request, so no read runs outside the job.
             try:
@@ -415,16 +466,22 @@ class _StepReader:
     ) -> tuple[bytes, StepLengthUnit, StepFindings] | BaseException:
         """Send one read and wait for its answer; raise if there is none within ``timeout_s``.
 
+        A relative path is not sent when the current folder was deleted; the answer is then a
+        :class:`FileNotFoundError`. The reader is in another folder, where the path could name
+        another file: ``../part.step`` still names one in the caller on Linux.
+
         Raises:
             StepReadTimeoutError: no answer within ``timeout_s``.
             StepReadCrashError: the process ended without answering; the message tells a
                 process that could not start from one that stopped while reading.
         """
         deadline = time.monotonic() + timeout_s
-        try:
-            working_directory: str | None = os.getcwd()
-        except OSError:  # deleted; an absolute path still names the file
-            working_directory = None
+        working_directory = _current_folder()
+        if working_directory is None and not file_path.is_absolute():
+            return FileNotFoundError(
+                f"STEP file not found: {file_path} (the path is relative, and the current folder "
+                f"no longer exists)"
+            )
         try:
             self._connection.send((str(file_path), assumed_unit, working_directory))
             while True:
