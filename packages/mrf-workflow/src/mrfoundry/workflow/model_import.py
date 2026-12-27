@@ -47,7 +47,7 @@ from mrfoundry.project.paths import (
 __all__ = [
     "IMPORT_STEP_NAME",
     "ImportResult",
-    "StoredModelSizeError",
+    "StoredModelScaleError",
     "TemporaryFolderError",
     "create_project_from_import",
     "import_casting_model",
@@ -85,11 +85,11 @@ _SCALE_RTOL = 1e-9
 _DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO, errno.EROFS})
 
 
-class StoredModelSizeError(ModelImportError):
-    """The casting model of a project declares its unit, and is read in another size than stored.
+class StoredModelScaleError(ModelImportError):
+    """The model of a project declares its unit, and its scale differs from the stored one.
 
-    Either an earlier version read the unit wrong, and then the results stored in the project are
-    of a casting of the wrong size, or the project file was changed. The two look the same.
+    Either an earlier version read the unit wrong, and then the results stored in the project can
+    be of a casting of the wrong size, or the project file was changed. The two look the same.
     """
 
 
@@ -377,7 +377,7 @@ def import_casting_model_from_project(
             the import gives differs from the ``original_units`` and ``scale_to_m`` stored
             in the project. The message names the archive member, e.g. ``input/part.step``,
             not the temporary file the model is read from.
-        StoredModelSizeError: The scale differs and the format of the model declares its unit
+        StoredModelScaleError: The scale differs and the format of the model declares its unit
             (STEP). It is a ``ModelImportError``.
         TemporaryFolderError: The model cannot be written to or read from the folder for
             temporary files, for example because its disk is full. The message names the
@@ -463,8 +463,8 @@ def _check_stored_scale(
     same_scale = math.isclose(result.scale_to_m, reference.scale_to_m, rel_tol=_SCALE_RTOL)
     if same_scale and result.source_unit == reference.original_units:
         return
-    other_size = declares_units and not same_scale
-    raise (StoredModelSizeError if other_size else ModelImportError)(
+    other_scale = declares_units and not same_scale
+    raise (StoredModelScaleError if other_scale else ModelImportError)(
         f"the project stores the casting model as {reference.original_units!r} "
         f"(scale to meters {reference.scale_to_m!r}), but importing it again gives "
         f"{result.source_unit!r} (scale to meters {result.scale_to_m!r}); the project file "

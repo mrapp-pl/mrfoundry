@@ -72,7 +72,7 @@ from mrfoundry.workflow.hot_spots import (
 from mrfoundry.workflow.model_import import (
     IMPORT_STEP_NAME,
     ImportResult,
-    StoredModelSizeError,
+    StoredModelScaleError,
     TemporaryFolderError,
     create_project_from_import,
     import_casting_model,
@@ -200,7 +200,7 @@ __all__ = [
     "SqrtMassPourTime",
     "StageReporter",
     "StopRequest",
-    "StoredModelSizeError",
+    "StoredModelScaleError",
     "TemporaryFolderError",
     "UnmatchedHotSpot",
     "UnmatchedRegion",

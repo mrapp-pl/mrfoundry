@@ -37,7 +37,7 @@ from mrfoundry.project import (
     UnsafeArchiveError,
     UnsupportedSchemaVersionError,
 )
-from mrfoundry.workflow import ProjectMismatchError, StoredModelSizeError
+from mrfoundry.workflow import ProjectMismatchError, StoredModelScaleError
 
 __all__ = [
     "describe_error",
@@ -92,7 +92,7 @@ def describe_error(
     with a placement that is refused today was then read with a wrong shape by the version
     that made the project, and so the results stored in it are wrong (#2165). For the reasons in
     :data:`_REFUSED_WRONG_SHAPE` they may be wrong (#2792), and so they may be when the model is
-    read in another size than the project stores (#2820).
+    read with another scale than the project stores (#2820).
     """
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
@@ -163,14 +163,15 @@ def describe_error(
             "Export the model again from CAD, as STL if STEP does not work, and create a new "
             "project from it. See the details.",
         )
-    if opening_project and isinstance(error, StoredModelSizeError):
-        # Before #352 a STEP file in inches could be read as millimeters. A project file changed
-        # by another program gives the same error, so the text names both causes.
+    if opening_project and isinstance(error, StoredModelScaleError):
+        # Before #352 a STEP file could be read 1000 times too small, with millimeters stored as
+        # its unit. A project file changed by another program gives the same error, so the text
+        # names both causes.
         return QCoreApplication.translate(
             "ErrorTexts",
-            "The STEP model in the project is read today in another size than the one stored in "
-            "the project. An earlier version of mrFOUNDRY may have read its length unit "
-            "incorrectly, or another program may have changed the project file. Any results "
+            "The STEP model in the project gives another length unit or scale today than the one "
+            "stored in the project. An earlier version of mrFOUNDRY may have read the model in "
+            "the wrong size, or another program may have changed the project file. Any results "
             "stored in the project may have been calculated in the wrong size: do not use them. "
             "Create a new project from the STEP file, check the size of the model there and run "
             "the analysis again. See the details.",

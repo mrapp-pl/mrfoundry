@@ -21,7 +21,7 @@ from mrfoundry.app.cli import main
 from mrfoundry.app.error_texts import describe_error
 from mrfoundry.geometry.model_readers import ModelImportError
 from mrfoundry.project import load_project, save_project
-from mrfoundry.workflow import StoredModelSizeError
+from mrfoundry.workflow import StoredModelScaleError
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -45,12 +45,12 @@ _MAYBE_WRONG_SHAPE_TEXT = (
     "stored in the project may come from a wrong shape: do not use them. Export the model again "
     "from CAD, as STL if STEP does not work, and create a new project from it. See the details."
 )
-_OTHER_SIZE_TEXT = (
-    "The STEP model in the project is read today in another size than the one stored in the "
-    "project. An earlier version of mrFOUNDRY may have read its length unit incorrectly, or "
-    "another program may have changed the project file. Any results stored in the project may "
-    "have been calculated in the wrong size: do not use them. Create a new project from the "
-    "STEP file, check the size of the model there and run the analysis again. See the details."
+_OTHER_SCALE_TEXT = (
+    "The STEP model in the project gives another length unit or scale today than the one stored "
+    "in the project. An earlier version of mrFOUNDRY may have read the model in the wrong size, "
+    "or another program may have changed the project file. Any results stored in the project may "
+    "have been calculated in the wrong size: do not use them. Create a new project from the STEP "
+    "file, check the size of the model there and run the analysis again. See the details."
 )
 _REFUSED = "STEP file places a shape with a transformation OCCT does not apply correctly (1 found, "
 
@@ -415,7 +415,8 @@ def test_the_other_reasons_keep_their_text_without_a_project(qapp: "QApplication
 def _inch_project(tmp_path: Path, *, unit: str, scale_to_m: float) -> Path:
     """A project of a STEP file in inches without an uncertainty, stored with ``scale_to_m``.
 
-    With millimeters it is what a version before #352 stored for that file.
+    A version before #352 stored millimeters for that file. It also made the solid and the results
+    1000 times too small; this project does not have those, because opening it does not read them.
     """
     model = _assembly(tmp_path)
     text = model.read_text(encoding="latin-1")
@@ -450,7 +451,7 @@ def _inch_project(tmp_path: Path, *, unit: str, scale_to_m: float) -> Path:
     return project
 
 
-def test_the_dialog_says_that_the_stored_results_may_be_of_another_size(
+def test_the_dialog_says_that_the_stored_results_may_be_of_the_wrong_size(
     window: "MainWindow",
     qapp: "QApplication",
     tmp_path: Path,
@@ -465,17 +466,17 @@ def test_the_dialog_says_that_the_stored_results_may_be_of_another_size(
 
     (title, english, details), (_, polish, polish_details) = dialogs
     assert title == "Cannot open project"
-    assert english == f"The project old.mrcast could not be opened:\n{_OTHER_SIZE_TEXT}"
-    translation = _polish(_OTHER_SIZE_TEXT)
+    assert english == f"The project old.mrcast could not be opened:\n{_OTHER_SCALE_TEXT}"
+    translation = _polish(_OTHER_SCALE_TEXT)
     assert translation
-    assert translation != _OTHER_SIZE_TEXT
+    assert translation != _OTHER_SCALE_TEXT
     assert polish.endswith(f":\n{translation}")
     assert "as 'mm' (scale to meters 0.001)" in details
     assert "gives 'in' (scale to meters 0.0254)" in details
     assert polish_details == details
 
 
-def test_a_stored_unit_of_the_same_size_keeps_the_neutral_text(
+def test_a_stored_unit_of_the_same_scale_keeps_the_neutral_text(
     window: "MainWindow",
     qapp: "QApplication",
     tmp_path: Path,
@@ -488,10 +489,10 @@ def test_a_stored_unit_of_the_same_size_keeps_the_neutral_text(
     assert text.endswith(f":\n{_NEUTRAL_TEXT}")
 
 
-def test_a_model_of_another_size_keeps_the_neutral_text_when_no_project_is_opened(
+def test_a_model_of_another_scale_keeps_the_neutral_text_when_no_project_is_opened(
     qapp: "QApplication",
 ) -> None:
-    error = StoredModelSizeError("the project stores the casting model as ...")
+    error = StoredModelScaleError("the project stores the casting model as ...")
 
     assert describe_error(error) == _NEUTRAL_TEXT
-    assert describe_error(error, opening_project=True) == _OTHER_SIZE_TEXT
+    assert describe_error(error, opening_project=True) == _OTHER_SCALE_TEXT

@@ -17,7 +17,7 @@ from mrfoundry.geometry.model_readers import (
 )
 from mrfoundry.project import LoadedProject, load_project
 from mrfoundry.workflow import (
-    StoredModelSizeError,
+    StoredModelScaleError,
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
@@ -104,11 +104,11 @@ def test_step_project_with_a_different_stored_scale_has_its_own_error(
     registry = ReaderRegistry([_FakeStepReader()])
     loaded = load_project(_project(tmp_path, ".step", registry))
     broken = _with_stored_reference(loaded, original_units=unit, scale_to_m=0.0254)
-    with pytest.raises(StoredModelSizeError, match=rf"'{unit}'.*0\.0254.*'mm'.*0\.001"):
+    with pytest.raises(StoredModelScaleError, match=rf"'{unit}'.*0\.0254.*'mm'.*0\.001"):
         import_casting_model_from_project(broken, registry, now=NOW)
 
 
-def test_step_project_with_only_another_unit_name_is_not_of_another_size(tmp_path: Path) -> None:
+def test_step_project_with_only_another_unit_name_is_not_of_another_scale(tmp_path: Path) -> None:
     registry = ReaderRegistry([_FakeStepReader()])
     loaded = load_project(_project(tmp_path, ".step", registry))
     broken = _with_stored_reference(loaded, original_units="in")
