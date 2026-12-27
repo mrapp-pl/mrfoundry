@@ -134,11 +134,12 @@ jobs:
         run: uv run --no-sync python -m mrfoundry.app.translation_build
 
       # `pytest -m "not slow"` in four processes at once, one for each of the runner's four cores,
-      # because one process no longer finished within the limit of this job (#2819). The parts are
-      # the ones that #2809 chose for the same step of ci.yml from the times of the test files.
-      # `others` is everything that the other parts leave out, so a new test file needs no change
-      # here. The step fails if a part fails or does not reach its summary line, or if the parts
-      # together do not select as many tests as an undivided run.
+      # because one process no longer finished within the limit of this job (#2819). The parts were
+      # copied from #2809, which chose them for ci.yml from the times of the test files on Python
+      # 3.13; the two files may differ later. A fifth, short process only counts the tests of an
+      # undivided run. `others` is everything that the other parts leave out, so a new test file
+      # needs no change here. The step fails if a part fails or does not reach its summary line,
+      # or if the parts together do not select as many tests as an undivided run.
       # The parts write to the log at the same time, each line with the name of its part in front.
       # The job summary has one section for each part: the failed tests, the line with the counts
       # and the exit code.
