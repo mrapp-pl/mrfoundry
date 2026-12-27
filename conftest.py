@@ -23,7 +23,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import pytest
 
@@ -292,6 +292,34 @@ def dispose_window() -> Callable[["QApplication", "QWidget"], None]:
     window is then left alive.
     """
     return _dispose_window
+
+
+@pytest.fixture
+def child_jobs_in_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the child process jobs of the window in its worker thread instead.
+
+    A test can then replace a function that such a job calls, in
+    :mod:`mrfoundry.app.child_jobs`; a child process would import the real one. Everything around
+    the job stays real, but it cannot be canceled while it runs.
+    """
+    from mrfoundry.app import child_jobs
+
+    class Report:
+        def __init__(self, job: child_jobs.ChildJob[Any], report_stage: Callable[[str], None]):
+            self._job, self._report_stage = job, report_stage
+
+        def __call__(self, stage: str) -> None:
+            self._report_stage(stage)
+
+        def wait_for_go_ahead(self) -> None:
+            self._job._save_allowed = True
+
+    def run(job: child_jobs.ChildJob[Any], report_stage: Callable[[str], None]) -> Any:
+        return job._job(Report(job, report_stage), *job._args)
+
+    monkeypatch.setattr(child_jobs.ChildJob, "_run", run)
+    # It adds an audit hook, which would stay for the whole test run.
+    monkeypatch.setattr(child_jobs, "_name_temporary_paths", lambda _report, _project: None)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

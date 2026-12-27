@@ -91,10 +91,6 @@
         <translation>Podany rozmiar woksela to największa krawędź woksela: każda oś dostaje największą krawędź nie większą od niego, która pasuje do modelu, więc użyte krawędzie mogą być mniejsze.</translation>
     </message>
     <message>
-        <source>The analysis cannot be canceled once it has started.</source>
-        <translation>Rozpoczętej analizy nie można anulować.</translation>
-    </message>
-    <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
         <translation>Podana grubość &amp;najcieńszej ścianki (mm):</translation>
     </message>
@@ -522,10 +518,6 @@
     <message>
         <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
         <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
-    </message>
-    <message>
-        <source>The computation cannot be canceled once it has started.</source>
-        <translation>Rozpoczętych obliczeń nie można anulować.</translation>
     </message>
     <message>
         <source>The figures come from one computer only and are a rough guide. Continue?</source>
@@ -1013,6 +1005,10 @@
     <message>
         <source>The height of the mold above the open top was not given, so the sand thickness sets it: {height} mm above the highest open top. If the open top is level with the mold, the metal freezes sooner in the calculation than in reality. Give the real height of the mold above the open top.</source>
         <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
+    </message>
+    <message>
+        <source>An additional calculation of the solidification simulation failed after its last step, so its results and warnings are missing. The times and temperatures of the simulation itself are not affected.</source>
+        <translation>Dodatkowe obliczenie symulacji krzepnięcia nie powiodło się po jej ostatnim kroku, więc brakuje jego wyników i ostrzeżeń. Nie ma to wpływu na czasy i temperatury samej symulacji.</translation>
     </message>
     <message>
         <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
@@ -2574,6 +2570,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
     </message>
     <message>
+        <source>Cancel the &amp;running operation</source>
+        <translation>Anuluj &amp;trwającą operację</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Anuluj</translation>
+    </message>
+    <message>
+        <source>Stop the running operation; the results shown stay as they are</source>
+        <translation>Przerwij trwającą operację; pokazane wyniki pozostaną bez zmian</translation>
+    </message>
+    <message>
         <source>&amp;Computation settings...</source>
         <translation>&amp;Ustawienia obliczeń...</translation>
     </message>
@@ -2700,6 +2708,26 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Working...</source>
         <translation>Przetwarzanie...</translation>
+    </message>
+    <message>
+        <source>The analysis was canceled.</source>
+        <translation>Analiza została anulowana.</translation>
+    </message>
+    <message>
+        <source>Finding the hot spots was canceled.</source>
+        <translation>Szukanie gorących węzłów zostało anulowane.</translation>
+    </message>
+    <message>
+        <source>The convergence check was canceled.</source>
+        <translation>Sprawdzanie zbieżności zostało anulowane.</translation>
+    </message>
+    <message>
+        <source>The operation was canceled.</source>
+        <translation>Operacja została anulowana.</translation>
+    </message>
+    <message>
+        <source>Canceling...</source>
+        <translation>Anulowanie...</translation>
     </message>
     <message>
         <source>The analysis failed.</source>
@@ -3046,6 +3074,18 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
         <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Analysis may not be stored</source>
+        <translation>Analiza mogła nie zostać zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but the program failed while it stored the result in the project {name}:
+{reason}
+Open the project again to see whether the result was stored.</source>
+        <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
+{reason}
+Otwórz projekt ponownie, aby sprawdzić, czy wynik został zapisany.</translation>
     </message>
     <message>
         <source>Analysis failed</source>
@@ -3399,6 +3439,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>Cannot export gating calculation</source>
         <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
     </message>
+    <message>
+        <source>Too late to cancel: the result is being saved or is ready.</source>
+        <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -3507,8 +3551,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
-        <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. Faces inside the metal can count as cooling surface, so the modulus can be wrong there. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
-        <translation>Powierzchnia modelu przecina samą siebie, więc jej objętość jest błędna: niektóre miejsca liczą się więcej niż raz albo ze znakiem ujemnym. Ściany wewnątrz metalu mogą liczyć się do powierzchni oddawania ciepła, więc moduł może być tam błędny. Połącz w programie CAD przenikające się części w jedną bryłę albo popraw część wywróconą na drugą stronę.</translation>
+        <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. The analysis counts metal that is there twice only once, but the modulus is wrong where a part is turned inside out. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
+        <translation>Powierzchnia modelu przecina samą siebie, więc jej objętość jest błędna: niektóre miejsca liczą się więcej niż raz albo ze znakiem ujemnym. Analiza liczy metal, który występuje tam dwa razy, tylko raz, ale moduł jest błędny tam, gdzie część jest wywrócona na drugą stronę. Połącz w programie CAD przenikające się części w jedną bryłę albo popraw część wywróconą na drugą stronę.</translation>
     </message>
     <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
