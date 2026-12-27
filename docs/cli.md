@@ -1444,10 +1444,11 @@ all metal solid after: 6.416 s
 casting: solid after 6.416 s, volume 64 cm3
 body riser 1: riser, solid after 3.485 s, volume 8 cm3
 last place to freeze: x 17.5, y 17.5, z 22.5 mm, in the casting
-warnings: 4, 1 of them printed before the run
+warnings: 5, 1 of them printed before the run
 warning: contact_fictitious_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
 warning: the heat that evaporates moisture in fictitious_sand is not modeled; it counts only if the specific heat and conductivity tables of the sand include it, which the materials data does not say
 warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In 65 test cases with fictitious materials and a layer of 0 to 1 voxels the last solidification time was up to 386 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
+warning: the alloy freezes at one temperature, so the time between liquidus and solidus of a cell is only the time that the front takes to cross a voxel, with any voxel size
 wrote cube.h5
 ```
 
