@@ -931,6 +931,10 @@
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
     </message>
     <message>
+        <source>{share} % of the surface lies on sections thinner than {thickness} mm; at most {limit} % is tolerated.</source>
+        <translation>{share} % powierzchni leży na przekrojach cieńszych niż {thickness} mm; dopuszcza się najwyżej {limit} %.</translation>
+    </message>
+    <message>
         <source>The solidification modulus is unreliable: the voxel volume differs from the volume of the model by {deviation} % (at most {limit} % allowed), and the modulus carries this error. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia jest niepewny: objętość wokseli różni się od objętości modelu o {deviation} % (dopuszczalne najwyżej {limit} %), a moduł ma ten sam błąd. Podaj mniejszy rozmiar woksela.</translation>
     </message>
@@ -999,12 +1003,16 @@
         <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
     </message>
     <message>
+        <source>An additional calculation of the solidification simulation failed after its last step, so its results and warnings are missing. The times and temperatures of the simulation itself are not affected.</source>
+        <translation>Dodatkowe obliczenie symulacji krzepnięcia nie powiodło się po jej ostatnim kroku, więc brakuje jego wyników i ostrzeżeń. Nie ma to wpływu na czasy i temperatury samej symulacji.</translation>
+    </message>
+    <message>
         <source>On a side with a sand thickness of 0 only other metal reaches the symmetry plane, not the casting. If the casting is cut in half there, cut the risers and the gating at the same plane; otherwise the calculated times can be much too short.</source>
         <translation>Po stronie z grubością masy równą 0 do płaszczyzny symetrii dochodzi tylko inny metal, a nie odlew. Jeśli odlew jest tam przecięty na pół, przetnij w tej samej płaszczyźnie nadlewy i układ wlewowy; w przeciwnym razie obliczone czasy mogą być o wiele za krótkie.</translation>
     </message>
     <message>
-        <source>The bodies of the surface mesh cannot be told apart. Where they touch or overlap, faces inside the casting count as casting surface, so the cooling area can be too large and the solidification modulus too small. Join the bodies into one in the CAD program, or repair the orientation of the triangles.</source>
-        <translation>Nie można rozdzielić brył siatki powierzchni. Tam, gdzie się stykają lub nakładają, ściany wewnątrz odlewu liczą się jako powierzchnia odlewu, więc powierzchnia oddawania ciepła może być za duża, a moduł krzepnięcia za mały. Połącz bryły w jedną w programie CAD albo napraw orientację trójkątów.</translation>
+        <source>The bodies of the surface mesh cannot be told apart. Where they touch or overlap, faces inside the casting count as casting surface, so the cooling area can be too large and the solidification modulus too small. Join the bodies into one in the CAD program, or close the surface and repair the orientation of the triangles.</source>
+        <translation>Nie można rozdzielić brył siatki powierzchni. Tam, gdzie się stykają lub nakładają, ściany wewnątrz odlewu liczą się jako powierzchnia odlewu, więc powierzchnia oddawania ciepła może być za duża, a moduł krzepnięcia za mały. Połącz bryły w jedną w programie CAD albo zamknij powierzchnię i napraw orientację trójkątów.</translation>
     </message>
     <message>
         <source>The solidification modulus is undefined: the region touches no casting surface.</source>
@@ -1998,15 +2006,15 @@
     </message>
     <message>
         <source>above the limit</source>
-        <translation>powyżej limitu</translation>
+        <translation>ponad limit</translation>
     </message>
     <message>
         <source>within the limit</source>
-        <translation>w granicach limitu</translation>
+        <translation>w limicie</translation>
     </message>
     <message>
-        <source>Ingates (the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
-        <translation>Wlewy doprowadzające (poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
+        <source>Ingates (&quot;Moved&quot; is the distance of the entered point from the casting surface, the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
+        <translation>Wlewy doprowadzające (odstęp to odległość podanego punktu od powierzchni odlewu, poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
     </message>
     <message>
         <source>Quantity</source>
@@ -2023,6 +2031,12 @@
     <message>
         <source>Ingate</source>
         <translation>Wlew</translation>
+    </message>
+    <message>
+        <source>Moved
+(mm)</source>
+        <translation>Odstęp
+(mm)</translation>
     </message>
     <message>
         <source>Level
@@ -2056,7 +2070,8 @@
     </message>
     <message>
         <source>Velocity check</source>
-        <translation>Ocena prędkości</translation>
+        <translation>Ocena
+prędkości</translation>
     </message>
     <message>
         <source>No warnings.</source>
@@ -3524,8 +3539,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
-        <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. Faces inside the metal can count as cooling surface, so the modulus can be wrong there. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
-        <translation>Powierzchnia modelu przecina samą siebie, więc jej objętość jest błędna: niektóre miejsca liczą się więcej niż raz albo ze znakiem ujemnym. Ściany wewnątrz metalu mogą liczyć się do powierzchni oddawania ciepła, więc moduł może być tam błędny. Połącz w programie CAD przenikające się części w jedną bryłę albo popraw część wywróconą na drugą stronę.</translation>
+        <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. The analysis counts metal that is there twice only once, but the modulus is wrong where a part is turned inside out. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
+        <translation>Powierzchnia modelu przecina samą siebie, więc jej objętość jest błędna: niektóre miejsca liczą się więcej niż raz albo ze znakiem ujemnym. Analiza liczy metal, który występuje tam dwa razy, tylko raz, ale moduł jest błędny tam, gdzie część jest wywrócona na drugą stronę. Połącz w programie CAD przenikające się części w jedną bryłę albo popraw część wywróconą na drugą stronę.</translation>
     </message>
     <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>

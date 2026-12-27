@@ -28,7 +28,7 @@ waiting for geometry.
 - This document states **no expected modulus**. Every number shown comes from running the
   analysis code. The output samples below were produced on `main` at commit `60a6160`,
   the cylinder samples at commit `261b290`, and the analysis of the cube with
-  `mrfoundry.analysis.distance_field v5` (issue #1067); the date and timing lines
+  `mrfoundry.analysis.distance_field v6` (issue #1067); the date and timing lines
   vary and are not compared.
 - The analytic values of the T0 solids (volume, area, V/A, inscribed radius) and the M0
   acceptance checks are in `tools/m0_acceptance_report.py`; run it for the comparison
@@ -79,7 +79,7 @@ $ uv run mrf info demo-t0/cube.mrcast
 ```text
 pipeline: analysis
 ran demo-t0/cube.mrcast
-analysis: mrfoundry.analysis.distance_field v5
+analysis: mrfoundry.analysis.distance_field v6
 grid: 8 x 8 x 8 voxels
 spacing: 16.67 mm
 thinnest wall: 100 mm ± 33 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
