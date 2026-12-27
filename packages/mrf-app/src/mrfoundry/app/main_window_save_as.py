@@ -86,7 +86,7 @@ def _ask_save_without_results(window: "MainWindow", model: Path) -> bool:
     box.setIcon(QMessageBox.Icon.Warning)
     # A file name may contain "<": never read it as rich text.
     box.setTextFormat(Qt.TextFormat.PlainText)
-    box.setWindowTitle(QCoreApplication.translate("MainWindow", "Analysis not stored"))
+    box.setWindowTitle(QCoreApplication.translate("MainWindow", "Analysis results will be lost"))
     box.setText(
         QCoreApplication.translate(
             "MainWindow",

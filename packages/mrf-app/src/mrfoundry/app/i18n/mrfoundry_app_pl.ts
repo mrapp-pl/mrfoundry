@@ -3124,8 +3124,8 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Zapisz projekt jako</translation>
     </message>
     <message>
-        <source>Analysis not stored</source>
-        <translation>Analiza nie zostanie zapisana</translation>
+        <source>Analysis results will be lost</source>
+        <translation>Wyniki analizy zostaną utracone</translation>
     </message>
     <message>
         <source>The analysis of {name} was run without a project. Its results are not stored in the new project and are cleared from the window: you have to run the analysis again in the new project.</source>

@@ -506,7 +506,7 @@ def test_save_as_asks_before_the_results_of_an_opened_model_are_lost(
     shown, zones = window.shown_analysis, window.feeding_zone_panel.analysis
     dialogs = _answer_save_dialog(monkeypatch, str(tmp_path / "kept"))
     question = (
-        "Analysis not stored",
+        "Analysis results will be lost",
         "The analysis of block.stl was run without a project. Its results are not stored in "
         "the new project and are cleared from the window: you have to run the analysis again "
         "in the new project.",
@@ -561,7 +561,7 @@ def test_save_as_question_about_lost_results_cancels_by_default(
     monkeypatch.setattr(QMessageBox, "exec", press_key)
     assert not window.save_as_dialog()
 
-    assert pressed == ["Analysis not stored"]
+    assert pressed == ["Analysis results will be lost"]
     assert dialogs == []
     assert window.shown_analysis is not None
 
@@ -607,7 +607,7 @@ def test_save_as_question_about_lost_results_is_translated(
 
     assert asked == [
         (
-            "Analiza nie zostanie zapisana",
+            "Wyniki analizy zostaną utracone",
             "Analizę modelu block.stl wykonano bez projektu. Jej wyniki nie zostaną zapisane w "
             "nowym projekcie i znikną z okna: w nowym projekcie trzeba uruchomić analizę "
             "ponownie.",
