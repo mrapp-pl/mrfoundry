@@ -17,7 +17,7 @@ Everything that is missing is named in one error before the grid is made. Then t
 the inputs of the file, the values of the materials and the estimate. On a terminal it asks whether
 to start, unless ``--yes`` is given. Without a terminal there is nobody to ask, so ``--yes`` or
 ``--estimate-only`` is required, and the command says so before any work. ``--max-minutes`` and
-``--max-memory-mb`` refuse a run whose estimate is larger.
+``--max-memory-mb`` refuse a run whose estimate is larger, after the same lines.
 
 While it runs, a line on stderr that is written again and again shows the progress, only when
 stderr is a terminal. Ctrl-C ends the run after the current step: the result up to that time is
@@ -88,7 +88,9 @@ if TYPE_CHECKING:
     from mrfoundry.workflow import (
         MoldAssemblyBody,
         PreparedSolidification,
+        RunEstimate,
         RunProgress,
+        RunRefusedError,
         SolidificationRun,
         SourcedValue,
     )
@@ -294,7 +296,7 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
     except ImportError as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see cli.main()
     from mrfoundry.app.model_readers import build_reader_registry
-    from mrfoundry.app.solidification_rows import casting_size_m, estimate_rows, spacing_mm_texts
+    from mrfoundry.workflow import RunRefusedError
 
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there).
@@ -320,26 +322,29 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
         bodies = given.load_bodies(registry)
     except SolidificationInputFileError as exc:
         raise ValueError(str(exc)) from exc
-    prepared = _prepare(args, loaded, given, bodies.bodies, registry, resolver, err)
+    printer = _Printer(out)
+
+    def show_before_run(ready: PreparedSolidification | RunRefusedError) -> tuple[str, ...]:
+        """Print what is known before the run and return the warnings printed."""
+        shown = _unique(warning.message for warning in (*bodies.warnings, *ready.warnings))
+        _print_warnings(shown, err)
+        assert resolver is not None  # without one, the materials are missing
+        assert resolver.materials is not None  # the same
+        printer.show(
+            _lines_before_run(
+                given, bodies.bodies, ready.domain.domain, resolver.materials, ready.estimate
+            )
+        )
+        return shown
+
+    try:
+        prepared = _prepare(args, loaded, given, bodies.bodies, registry, resolver, err)
+    except RunRefusedError as exc:
+        show_before_run(exc)  # a wrong input or material value can be the reason
+        raise ValueError(_in_megabytes(str(exc))) from exc
     if output is not None:
         _require_room(output, prepared, given)
-
-    shown = _unique(warning.message for warning in (*bodies.warnings, *prepared.warnings))
-    _print_warnings(shown, err)
-    assert resolver is not None  # without one, the materials are missing
-    assert resolver.materials is not None  # the same
-    printer = _Printer(out)
-    printer.show(
-        [
-            *input_lines(given, bodies.bodies),
-            *material_lines(given, prepared.domain.domain, resolver.materials),
-            f"casting size in voxels: {_size(casting_size_m(prepared.domain.domain))}",
-            f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm",
-            *estimate_lines(
-                estimate_rows(prepared.estimate), may_end_earlier=given.stop_when_solid
-            ),
-        ]
-    )
+    shown = show_before_run(prepared)
     if args.estimate_only:
         printer.show([f"warnings: {len(shown)}"])
         printer.raise_failure()
@@ -377,7 +382,10 @@ def _prepare(
     resolver: ProfileResolver | None,
     err: TextIO,
 ) -> PreparedSolidification:
-    """Check the inputs and make the grid; every error is in the words of the input file."""
+    """Check the inputs and make the grid; every error is in the words of the input file.
+
+    Only a ``RunRefusedError`` is raised as it is: the caller shows its estimate first.
+    """
     from mrfoundry.app.solidification_input_file import missing_inputs
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.solid import NativeUpdateStep
@@ -410,8 +418,8 @@ def _prepare(
         )
     except MissingInputsError as exc:
         raise ValueError(_missing_text(exc.missing, inputs_path, args)) from exc
-    except RunRefusedError as exc:
-        raise ValueError(_in_megabytes(str(exc))) from exc
+    except RunRefusedError:
+        raise
     except CellLimitError as exc:
         # The rest of its text is about an argument that the command does not have.
         reason = str(exc).split(";", 1)[0]
@@ -635,6 +643,11 @@ def _require_h5py() -> None:
 def _require_results_place(output: Path, args: argparse.Namespace) -> None:
     """Refuse, before the run, a place where the results file could not or must not be written."""
     target = Path(os.path.realpath(output))
+    if os.path.islink(target):  # ``realpath`` stops at a loop of links
+        raise ValueError(
+            f"the results file cannot be written to {output}, a symbolic link that leads back to "
+            "itself"
+        )
     if path_exists(target) and not path_is_file(target):
         # Checked for a device such as /dev/null, too: writing would replace it by a file.
         raise ValueError(
@@ -1034,13 +1047,38 @@ def _temperature_range(low_k: float, high_k: float) -> str:
     )
 
 
-def estimate_lines(rows: EstimateRows, *, may_end_earlier: bool) -> list[str]:
-    """The printed lines of an estimate."""
-    most = "at most " if may_end_earlier else ""
-    assert rows.duration is not None  # known for a run that was not refused
+def _lines_before_run(
+    given: SolidificationInputFile,
+    bodies: Sequence[MoldAssemblyBody],
+    domain: MaterialDomain,
+    materials: Mapping[str, ResolvedMaterial],
+    estimate: RunEstimate,
+) -> list[str]:
+    from mrfoundry.app.solidification_rows import casting_size_m, estimate_rows, spacing_mm_texts
+
     return [
+        *input_lines(given, bodies),
+        *material_lines(given, domain, materials),
+        f"casting size in voxels: {_size(casting_size_m(domain))}",
+        f"voxel size: {' x '.join(spacing_mm_texts(domain))} mm",
+        *estimate_lines(estimate_rows(estimate), may_end_earlier=given.stop_when_solid),
+    ]
+
+
+def estimate_lines(rows: EstimateRows, *, may_end_earlier: bool) -> list[str]:
+    """The printed lines of an estimate.
+
+    A run refused for its memory alone has no time steps and no duration.
+    """
+    most = "at most " if may_end_earlier else ""
+    lines = [
         f"estimate cells: {rows.cells}, {rows.metal_cells} of them metal",
         f"estimate memory: {rows.memory_mb} MB",
+    ]
+    if rows.duration is None:
+        return lines
+    return [
+        *lines,
         f"estimate time steps: {most}{rows.time_steps} of {rows.time_step_s} s",
         f"estimate duration: {most}about {_time(rows.duration)} on this computer",
     ]

@@ -741,12 +741,61 @@ def test_the_estimate_alone_starts_nothing(bench: Bench) -> None:
     assert fixed["input end time"] == "1000 s"
 
 
-def test_a_run_above_a_limit_is_refused(bench: Bench) -> None:
-    slow = bench.error("-o", bench.results, "--yes", "--max-minutes", "0.00001")
-    assert "above the limit of 0.0006 s" in slow
-    large = bench.error("-o", bench.results, "--yes", "--max-memory-mb", "0.1")
-    assert "above the limit of 0.1 MB" in large
-    assert "bytes" not in large
+@pytest.mark.parametrize("more", [("--yes",), ("--yes", "--force"), ("--estimate-only",)])
+@pytest.mark.parametrize(
+    ("limit", "reason", "unknown"),
+    [
+        (("--max-minutes", "0.00001"), "above the limit of 0.0006 s", ()),
+        (
+            ("--max-memory-mb", "0.1"),
+            "above the limit of 0.1 MB",
+            ("estimate time steps", "estimate duration"),
+        ),
+    ],
+)
+def test_a_run_above_a_limit_is_refused_after_the_lines_before_the_run(
+    bench: Bench,
+    limit: tuple[str, str],
+    reason: str,
+    unknown: tuple[str, ...],
+    more: tuple[str, ...],
+) -> None:
+    bench.write(INPUTS + RISER)
+    _, allowed, warnings = bench.solidify("--estimate-only")
+    expected = _lines(allowed)
+    output = () if "--estimate-only" in more else ("-o", bench.results)
+    code, out, err = bench.solidify(*output, *more, *limit)
+    assert code == cli.EXIT_ERROR
+    assert not bench.results.exists()
+    assert warnings  # the draft profile
+    assert err.startswith(f"{warnings}error: the solidification run was not started: ")
+    error = err.removeprefix(warnings)
+    assert len(error.splitlines()) == 1
+    assert reason in error
+    assert "bytes" not in error
+    lines = _lines(out)
+    left_out = ("warnings", *unknown)
+    assert list(lines) == [label for label in expected if label not in left_out]
+    for label in lines:
+        if label not in ("estimate memory", "estimate duration"):
+            assert lines[label] == expected[label]
+
+
+@posix_only
+def test_the_lines_before_the_run_come_before_the_refusal(bench: Bench) -> None:
+    done = _process(bench, "--no-file", "--yes", "--max-minutes", "0.00001", shell="2>&1")
+    kinds = [line.split(" ", 1)[0] for line in done.stdout.splitlines()]
+    assert done.returncode == cli.EXIT_ERROR
+    assert list(dict.fromkeys(kinds)) == [
+        "warning:",
+        "input",
+        "material",
+        "contact",
+        "casting",
+        "voxel",
+        "estimate",
+        "error:",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1004,6 +1053,22 @@ def test_a_place_that_cannot_hold_the_file_is_refused_before_the_run(
     message = bench.error("-o", place, "--yes", "--force")
     assert ("not a regular file" if "fifo" in kind else "cannot be written") in message
     assert fifo.is_fifo()
+
+
+@posix_only
+@pytest.mark.parametrize("force", [(), ("--force",)], ids=["without force", "force"])
+@pytest.mark.parametrize("links", [("loop.h5",), ("loop.h5", "back.h5")], ids=["itself", "two"])
+def test_a_link_that_loops_is_refused_before_the_run(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, links: tuple[str, ...], force: tuple[str, ...]
+) -> None:
+    for name, target in zip(links, (*links[1:], links[0]), strict=True):
+        (bench.folder / name).symlink_to(target)
+    before = sorted(bench.folder.iterdir())
+    monkeypatch.setattr(cli_solidify, "_prepare", lambda *args: pytest.fail("too late"))
+    place = bench.folder / links[0]
+    message = bench.error("-o", place, "--yes", *force)
+    assert f"cannot be written to {place}, a symbolic link that leads back to itself" in message
+    assert sorted(bench.folder.iterdir()) == before
 
 
 def test_the_profile_is_never_overwritten(bench: Bench) -> None:

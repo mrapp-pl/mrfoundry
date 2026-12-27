@@ -1932,6 +1932,11 @@ def test_a_run_above_a_limit_is_refused_with_its_estimate() -> None:
     with pytest.raises(RunRefusedError, match="12 time steps") as caught:
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_time_steps=11))
     assert caught.value.estimate.time_steps == 12
+    prepared = prepare_solidification(CUBE.mesh, inputs())
+    assert caught.value.warnings == prepared.warnings
+    np.testing.assert_array_equal(
+        caught.value.domain.domain.material_ids, prepared.domain.domain.material_ids
+    )
     assert run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_time_steps=12))
 
     with pytest.raises(RunRefusedError, match="on this machine"):

@@ -1473,7 +1473,10 @@ wrote cube.h5
 - **The question.** On a terminal `mrf solidify` asks `start the run? [y/N]`; the answer no ends it
   with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
   `--estimate-only` the command ends with exit code 2 before it reads a file. `--max-minutes` and
-  `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`.
+  `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`. The lines
+  before the run come first, then the `error:`, because a wrong input or material value can be the
+  reason. When the memory alone is above its limit, the time steps and the duration are not known and
+  their lines are left out.
 - **`result:`** is the first line after the run. It says `INCOMPLETE` when not all metal was solid at
   `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed
@@ -1504,7 +1507,8 @@ wrote cube.h5
   [solidification-results-format.md](solidification-results-format.md). It holds every
   warning of the run. An existing file is
   replaced only with `--force`, and the project, the input file, the models of the bodies, the files of
-  the profile and anything that is not a regular file never. A file that another program makes under
+  the profile and anything that is not a regular file never. A symbolic link that leads back to itself
+  is an `error:` before the run, also with `--force`. A file that another program makes under
   the same name during the run is kept, and the result gets a number in its name. The project has a copy of the casting's model but
   not its place, so the command cannot protect the original of that file from `--force`. A folder that cannot
   be written and too little disk space are an `error:` before the run. When writing fails all the same,
