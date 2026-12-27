@@ -5,6 +5,7 @@ the same shape as one body: the area of the union is between that of its facets 
 ideal shape, give or take the narrow steps where the facets cross.
 """
 
+import functools
 import itertools
 import math
 
@@ -64,6 +65,13 @@ def _ball() -> trimesh.Trimesh:
     return ball
 
 
+@functools.cache
+def _ball_drawn_twice(degrees: float, axis: tuple[float, float, float]) -> SurfaceMesh:
+    """One mesh for all spacings: its surface is cut once per mesh, and that takes the longest."""
+    ball = _ball()
+    return _joined(ball, _turned(ball, degrees, axis))
+
+
 def _cylinder(height_m: float = HEIGHT_M, sections: int = 48) -> trimesh.Trimesh:
     part: trimesh.Trimesh = trimesh.creation.cylinder(RADIUS_M, height_m, sections=sections)
     return part
@@ -77,8 +85,7 @@ def _cylinder(height_m: float = HEIGHT_M, sections: int = 48) -> trimesh.Trimesh
 def test_a_ball_stored_twice_cools_like_one_ball(
     degrees: float, axis: tuple[float, float, float], spacing_m: float
 ) -> None:
-    ball = _ball()
-    result = _modulus(_joined(ball, _turned(ball, degrees, axis)), spacing_m)
+    result = _modulus(_ball_drawn_twice(degrees, axis), spacing_m)
     assert result.cooling_area_m2 == pytest.approx(4.0 * math.pi * RADIUS_M**2, rel=AREA_RTOL)
 
 
@@ -235,8 +242,7 @@ def test_a_body_alone_keeps_its_surface_beside_two_that_touch() -> None:
 
 @pytest.mark.parametrize("bare_triangles", [False, True])
 def test_the_regions_share_the_area_of_the_union(bare_triangles: bool) -> None:
-    ball = _ball()
-    mesh = _joined(ball, _turned(ball, 90.0, (1, 0, 0)))
+    mesh = _ball_drawn_twice(90.0, (1, 0, 0))
     grid = generate_voxel_grid(mesh, 0.0025, thinnest_wall_m=RADIUS_M).grid
     upper = np.where(grid.centers_m(2) > 0.0, 1, 2)
     labels = np.where(grid.mask, upper[None, None, :], 0)
