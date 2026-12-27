@@ -304,18 +304,26 @@ column):
   merged, a void stays filled where two bodies overlap in it. Then import the model again.
 - "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
   swept bar whose last arm passes through the first. The volume and the mass are withheld, because
-  the place where the parts cross counts twice, and the modulus can be wrong there. A part can also
-  be turned inside out, for example a sweep that twists over; its volume is then subtracted, and
-  the analysis leaves that part out. A finer voxel spacing does not bring it back. Join
-  the parts into one solid in CAD (a Boolean union, not only a common file), or repair the twisted
-  part, and import the model again. The command line says how much volume counts wrongly. A crossing
-  is not reported when it is smaller than 0.1 % of the volume of the body and also thinner than
-  0.5 % of its bounding-box diagonal, or so narrow that the test misses it: it looks along parallel
-  lines, about 1 mm apart for a casting of 300 x 300 mm and farther apart for a larger one, for a
-  model of many bodies or for one with very many walls behind each other. Near these limits the
-  volume in the message is rough. In a STEP file a crossing thinner than about 0.15 % of the
-  bounding-box diagonal of the whole model is not reported either, even if its volume is larger
-  than that: the triangles of a thin wall can be off by nearly as much.
+  the place where the parts cross counts twice. The analysis counts the metal there once and leaves
+  the faces inside it out of the cooling surface, as for the same part drawn as one solid. A cavity
+  that crosses itself is treated in the same way. A cavity that lies where the parts cross is filled
+  with metal, because the metal is there twice and the cavity only once. For such a body, the volume
+  behind the modulus is counted in voxels, so on a coarse grid the modulus can be some percent off;
+  the analysis says so in a warning, and warns again when the volume is more than 8 % off. Such a
+  model takes much longer than a sound one. Examples from one computer: 20 s instead of 3 s with 170,000 triangles and 3 minutes
+  instead of 16 s with 870,000, with up to twice the memory. With many long, narrow triangles it
+  takes far longer still: 25 s with 15,000 triangles. A part can also be turned inside out, for
+  example a sweep that twists over; its volume is then subtracted, and the analysis leaves that part
+  out, so the modulus is wrong. A finer voxel spacing does not bring it back. Join the parts into
+  one solid in CAD (a Boolean union, not only a common file), or repair the twisted part, and import
+  the model again. The command line says how much volume counts wrongly. A crossing is not reported
+  when it is smaller than 0.1 % of the volume of the body and also thinner than 0.5 % of its
+  bounding-box diagonal, or so narrow that the test misses it: it looks along parallel lines, about
+  1 mm apart for a casting of 300 x 300 mm and farther apart for a larger one, for a model of many
+  bodies or for one with very many walls behind each other. Near these limits the volume in the
+  message is rough. In a STEP file a crossing thinner than about 0.15 % of the bounding-box diagonal
+  of the whole model is not reported either, even if its volume is larger than that: the triangles
+  of a thin wall can be off by nearly as much.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The
@@ -471,13 +479,17 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Cause:** the distance field was computed, but the project file could not be written, for example
   because its folder is read-only, the disk is full or, on Windows, the project file itself is
   read-only. The file may also have been removed or damaged during the calculation; the app then
-  leaves it as it is. With the reason "Not enough memory. ..." the memory ran out while the result
-  was being stored (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
-- **What to do:** remove the cause (make the folder or the file writable, free some disk space or
-  memory), then run the analysis again.
+  leaves it as it is (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** remove the cause (make the folder or the file writable, free some disk
+  space), then run the analysis again.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
   project \<name>, but the project could not be read back", the result is not lost. Do not run the
   analysis again: open the project again to see it.
+- **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
+  failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
+  memory. ...") or the calculation stopped unexpectedly during the save. The project file is
+  complete, with or without the new result. Open the project again to see which; if the result is
+  missing, close other programs and run the analysis again.
 
 ### Save says the file holds another casting model
 
@@ -543,7 +555,7 @@ current v4); run the analysis again": the analysis was computed with an earlier 
 modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
-The note "Computed with an older distance analysis (v4, current v5); run the analysis again", or a
+The note "Computed with an older distance analysis (v5, current v6); run the analysis again", or a
 warning about it with the hot spots: the stored distance field was made by an earlier version of the
 program, and what is found in it (the hot spot radii, the shape factors, the feeding zones, the
 necks, the feeding routes and the padding advice) can be wrong. Run **Analysis > Analyze** again (or
@@ -664,7 +676,7 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See
   [How the volume is taken](hot-spots-and-feeding-zones.md#how-the-volume-is-taken).
 - "The bodies of the surface mesh cannot be told apart. ..." Join the bodies of the model into one
-  in the CAD program, or repair the orientation of the triangles.
+  in the CAD program, or close the surface and repair the orientation of the triangles.
 - "The surface of the casting is large for this voxel spacing: ..." The area of a small feeding zone
   and its modulus are less certain. A finer spacing does not help; a coarser one
   removes the warning, but the borders are then as coarse as its voxels.
@@ -676,7 +688,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   STL file does, may change which voxels lie inside the solid. Move the model nearer the origin in
   CAD, export it again and create the project again.
 - "A section of about T mm next to a thicker one is not counted as a wall ..." Give the thinnest
-  wall if that section matters.
+  wall if that section matters. When the warning also says how much of the surface lies on such
+  sections, a share just above the limit is a close case, and a small thin place can be the reason.
 
 All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnings),
 [report.md](../report.md).
@@ -684,8 +697,9 @@ All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnin
 ### Analyze, Save, Quit are grayed out
 
 A job (opening, saving, exporting, analysis, Find hot spots, Check convergence (h/2), Feeding
-routes) is running. Actions that would conflict are disabled until it ends, and a job cannot be
-cancelled. Closing the window meanwhile shows "Please wait until the current operation has
+routes) is running. Actions that would conflict are disabled until it ends. An analysis, Find hot
+spots and Check convergence (h/2) can be stopped with the button **Cancel** in the status bar
+([Canceling a job](../desktop-app.md#canceling-a-job)); the other jobs cannot. Closing the window meanwhile shows "Please wait until the current operation has
 finished, then close." See
 [Closing while the app works](../desktop-app.md#closing-while-the-app-works).
 

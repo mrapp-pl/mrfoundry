@@ -75,6 +75,11 @@ point and made the fill check 2.5 to 4 times slower than the rest of the pass (r
 #306: the default path on a hollow sphere of 100 mm with a 6 mm wall took 0.74 s on main,
 3.62 s with the test on every point and 1.16 s now).
 
+The points of the fill check depend on the order in which the triangles and their corners are
+listed, and so can the automatic grid, which is chosen with them (issue #2702). Those of
+:func:`sections_thinner_than` with ``for_warning`` do not: on one grid, the same corners give
+the same share in every order.
+
 The surface, the gap and the thin-section measure can also be located on the model
 (:func:`locate_fill_check`, issue #1147): each sample point is attributed to the triangle it
 lies on, so every triangle gets its own counts and a flag per measure. The points, the
@@ -195,6 +200,12 @@ _THIN_SECTION_RTOL = 1e-9
 # of a small fraction of the tolerance, at a bounded cost near the cell limit. A software
 # limit.
 _MAX_THIN_SECTION_QUERIES = 5_000
+# Smallest number of surface points, and largest number of queried ones, of a share that only
+# decides a warning (:func:`sections_thinner_than` with ``for_warning``): between half of
+# this number and all of it are queried. With the about 500 points of a coarse grid a share
+# of 1.5 % came out between 0 and 2 %, depending on where the points lay (issue #2618).
+# Software limits.
+_WARNING_SAMPLES = 10_000
 # Largest number of (query, point in its ball) pairs the thin-section measure handles at
 # once, unless a single query has more: it bounds the memory, not the result. A software
 # limit.
@@ -339,6 +350,25 @@ def _surface_samples(
     return points, index.astype(np.int64)
 
 
+def _order_of_geometry(
+    triangles_m: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """The triangles in an order that their coordinates give, not the list.
+
+    Every triangle starts at its first corner by x, then y, then z, with its orientation
+    kept, and the triangles are sorted by their corners. So the same triangles give the same
+    array however a file lists them.
+
+    Returns:
+        The triangles and the position of each in ``triangles_m``.
+    """
+    x, y, z = triangles_m[:, :, 0], triangles_m[:, :, 1], triangles_m[:, :, 2]
+    first = np.lexsort((z, y, x), axis=1)[:, :1]
+    turned = np.take_along_axis(triangles_m, ((first + np.arange(3)) % 3)[:, :, None], axis=1)
+    order = np.lexsort(turned.reshape(len(turned), 9).T[::-1])
+    return turned[order], order.astype(np.int64)
+
+
 def _normal_error_rad(triangles_m: NDArray[np.float64]) -> NDArray[np.float64]:
     """Largest angle by which rounding the coordinates to float32 can tilt each triangle.
 
@@ -467,6 +497,7 @@ def _thin_sections(
     boundary: _Boundary,
     thin_section_m: float,
     stride: int,
+    max_queries: int = _MAX_THIN_SECTION_QUERIES,
 ) -> _ThinSections:
     """The thin-section measure of the module docstring.
 
@@ -483,7 +514,7 @@ def _thin_sections(
     The measure uses every ``stride``-th sample, about :data:`SAMPLES_PER_VOXEL_FACE` per
     voxel face (the other measures use at least ``_MIN_SAMPLES``, far denser on a coarse
     grid, which would make the queries slow), and queries at most
-    :data:`_MAX_THIN_SECTION_QUERIES` of them: the samples are spread in proportion to the
+    ``max_queries`` of them: the samples are spread in proportion to the
     area, so every k-th one is too. Two points per voxel face put several points in front
     of a point on a section down to a fraction of a voxel thick. The thickness of a section
     at a queried point is taken from the facing point the ball meets first as it grows from
@@ -503,7 +534,7 @@ def _thin_sections(
     20 times the section). So a grid chosen from it has to be measured again.
     """
     used = np.arange(0, len(points), stride)
-    queried = used[:: max(1, math.ceil(len(used) / _MAX_THIN_SECTION_QUERIES))]
+    queried = used[:: max(1, math.ceil(len(used) / max_queries))]
     # Leaving the points off the boundary out only removes facing points and queries, so
     # when no queried point lies on a thin section with them in, none does without them:
     # the boundary test is needed only when some does.
@@ -640,6 +671,15 @@ def _pair_chunks(
         start = stop
 
 
+def _needed_samples(triangles_m: NDArray[np.float64], spacing_m: tuple[float, float, float]) -> int:
+    """Number of samples with :data:`SAMPLES_PER_VOXEL_FACE` per voxel face."""
+    e1 = triangles_m[:, 1] - triangles_m[:, 0]
+    e2 = triangles_m[:, 2] - triangles_m[:, 0]
+    area = 0.5 * float(np.linalg.norm(np.cross(e1, e2), axis=1).sum())
+    face = float(np.prod(np.sort(np.asarray(spacing_m))[:2]))
+    return max(math.ceil(SAMPLES_PER_VOXEL_FACE * area / face), 1)
+
+
 @dataclass(frozen=True)
 class _Samples:
     """The surface samples of the measures on a grid with the given voxel edges."""
@@ -654,14 +694,20 @@ class _Samples:
     def of(
         cls, triangles_m: NDArray[np.float64], spacing_m: tuple[float, float, float]
     ) -> _Samples:
-        e1 = triangles_m[:, 1] - triangles_m[:, 0]
-        e2 = triangles_m[:, 2] - triangles_m[:, 0]
-        area = 0.5 * float(np.linalg.norm(np.cross(e1, e2), axis=1).sum())
-        face = float(np.prod(np.sort(np.asarray(spacing_m))[:2]))
-        needed = max(math.ceil(SAMPLES_PER_VOXEL_FACE * area / face), 1)
+        needed = _needed_samples(triangles_m, spacing_m)
         count = min(max(needed, _MIN_SAMPLES), _MAX_SAMPLES)
         points, index = _surface_samples(triangles_m, count)
         return cls(points, index, max(1, count // needed))
+
+    @classmethod
+    def for_warning(
+        cls, triangles_m: NDArray[np.float64], spacing_m: tuple[float, float, float]
+    ) -> _Samples:
+        """At least :data:`_WARNING_SAMPLES` samples, whatever the order of the triangles."""
+        count = min(max(_needed_samples(triangles_m, spacing_m), _WARNING_SAMPLES), _MAX_SAMPLES)
+        ordered, position = _order_of_geometry(triangles_m)
+        points, index = _surface_samples(ordered, count)
+        return cls(points, position[index], 1)
 
 
 def check_fill(
@@ -934,6 +980,16 @@ class SectionShare:
         """Whether the share is within :data:`UNRESOLVED_SURFACE_TOLERANCE`."""
         return self.fraction <= UNRESOLVED_SURFACE_TOLERANCE
 
+    @property
+    def limit_text(self) -> str:
+        """The share next to its tolerance, for a message. The desktop app reads the share and
+        the thickness from this text."""
+        share = percent_above_limit_text(self.fraction, UNRESOLVED_SURFACE_TOLERANCE)
+        return (
+            f"{share} of the surface lies on sections thinner than {self.thickness_m:.6g} m, "
+            f"at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} is tolerated"
+        )
+
 
 def sections_thinner_than(
     triangles_m: NDArray[np.float64],
@@ -942,6 +998,7 @@ def sections_thinner_than(
     spacing_m: tuple[float, float, float],
     *,
     on_boundary: BoundaryTest | None = None,
+    for_warning: bool = False,
 ) -> SectionShare:
     """The thin-section measure with any threshold, sampled as on a grid of ``spacing_m``.
 
@@ -958,13 +1015,18 @@ def sections_thinner_than(
         spacing_m: Voxel edges that set the sample density (as in :func:`check_fill`).
         on_boundary: Which surface points lie on the boundary of the material; ``None``
             when every point does.
+        for_warning: Whether the share only decides a warning. It then takes at least
+            :data:`_WARNING_SAMPLES` points, and the order in which the triangles and their
+            corners are listed does not matter (issue #2618). Without it the points are
+            those of the fill check, from which the automatic grid is chosen.
 
     Returns:
         The share and, above the tolerance, the section thickness at the tolerated share.
     """
     if not (math.isfinite(thickness_m) and thickness_m > 0.0):
         raise ValueError(f"thickness_m must be positive and finite, got {thickness_m!r}")
-    samples = _Samples.of(triangles_m, spacing_m)
+    sampled = _Samples.for_warning if for_warning else _Samples.of
+    samples = sampled(triangles_m, spacing_m)
     thin = _thin_sections(
         samples.points,
         inward_normals[samples.index],
@@ -972,6 +1034,7 @@ def sections_thinner_than(
         _Boundary(samples.points, samples.index, on_boundary),
         thickness_m,
         samples.stride,
+        _WARNING_SAMPLES if for_warning else _MAX_THIN_SECTION_QUERIES,
     )
     return SectionShare(thickness_m=thickness_m, fraction=thin.share, section_m=thin.target_m)
 
