@@ -32,6 +32,7 @@ between its stages. The exception ends the call, gets a record, and leaves :func
 an error of the tool.
 """
 
+import copy
 import json
 import re
 import threading
@@ -39,8 +40,8 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import cached_property
-from typing import Any, Final, NoReturn
+from functools import cached_property, lru_cache
+from typing import Any, Final, Literal, NoReturn
 
 from mrfoundry.assistant.call_log import (
     CallLog,
@@ -241,6 +242,15 @@ class Confirmation:
         return valid
 
 
+@lru_cache(maxsize=256)
+def _json_schema(
+    model: type[ToolInput] | type[ToolOutput], mode: Literal["validation", "serialization"]
+) -> dict[str, Any]:
+    """The JSON schema of a model, built once, because every turn of a conversation sends the
+    schemas of all tools."""
+    return model.model_json_schema(mode=mode)
+
+
 @dataclass(frozen=True, kw_only=True)
 class Tool[InputT: ToolInput, OutputT: ToolOutput]:
     """An existing function of the program with typed inputs and a typed output.
@@ -270,12 +280,15 @@ class Tool[InputT: ToolInput, OutputT: ToolOutput]:
             raise ValueError(f"the tool {self.name} needs a version and a description")
 
     def definition(self) -> dict[str, Any]:
-        """Return the tool as MCP describes one, with the JSON schemas of the models."""
+        """Return the tool as MCP describes one, with the JSON schemas of the models.
+
+        The caller may change the dictionary: each call returns its own copy.
+        """
         return {
             "name": self.name,
             "description": self.description,
-            "inputSchema": self.input_model.model_json_schema(),
-            "outputSchema": self.output_model.model_json_schema(mode="serialization"),
+            "inputSchema": copy.deepcopy(_json_schema(self.input_model, "validation")),
+            "outputSchema": copy.deepcopy(_json_schema(self.output_model, "serialization")),
             "annotations": {"readOnlyHint": not self.side_effects},
         }
 
