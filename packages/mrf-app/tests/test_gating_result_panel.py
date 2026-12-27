@@ -167,6 +167,11 @@ def _areas_too_large() -> Result[GatingCalculation]:
     return _result(ingates=(IngateInput(_LEFT, 5.0), IngateInput(_RIGHT, 6.0)))
 
 
+def _far_ingate() -> Result[GatingCalculation]:
+    """A point in the wrong unit, 123.4 m beside the casting: the widest usual distance."""
+    return _result(ingates=(IngateInput((-123.4, 0.05, 0.0)), IngateInput(_RIGHT)))
+
+
 def _open_ingates_too_narrow() -> Result[GatingCalculation]:
     """The metal level and one of two ingates at the top; the other has half the choke."""
     return _result(
@@ -184,6 +189,7 @@ _CASES: tuple[Callable[[], Result[GatingCalculation]], ...] = (
     _areas_too_large,
     _ratio_areas_too_large,
     _open_ingates_too_narrow,
+    _far_ingate,
 )
 
 
@@ -362,12 +368,28 @@ def test_the_ingate_table_and_an_exceeded_limit_in_words(panel: GatingResultPane
     panel.set_result(_result(ingates=ingates, flow_split=(0.5, 0.5)))
     # Half of 446.4 cm3/s through 4 cm2 and through 8 cm2.
     assert _cells(panel.ingate_table) == [
-        ["1", "0", "4", "223.2", "0.558", "0.5", "above the limit"],
-        ["2", "50", "8", "223.2", "0.279", "0.5", "within the limit"],
+        ["1", "0", "0", "4", "223.2", "0.558", "0.5", "above the limit"],
+        ["2", "0", "50", "8", "223.2", "0.279", "0.5", "within the limit"],
     ]
     assert "• Ingate 1: the velocity of 0.558 m/s is above the limit of 0.5 m/s." in (
         _warning_lines(panel)
     )
+
+
+def test_the_ingate_table_says_how_far_each_point_was_moved(shown: _Window) -> None:
+    # 0.25 m beside the casting, and 0.5 mm: both are moved to the side face without a warning.
+    panel = shown.panel
+    ingates = (IngateInput((-0.25, 0.05, 0.0)), IngateInput((0.2005, 0.05, 0.0)))
+    result = _result(ingates=ingates)
+    assert result.warnings == _result().warnings
+    panel.set_result(result)
+    column = _headers(panel.ingate_table).index("Moved\n(mm)")
+    assert [row[column] for row in _cells(panel.ingate_table)] == ["250", "0.5"]
+    assert "distance of the entered point from the casting surface" in panel.ingates_text()
+    shown.set_language("pl")
+    assert _headers(panel.ingate_table)[column] == "Odstęp\n(mm)"
+    assert [row[column] for row in _cells(panel.ingate_table)] == ["250", "0,5"]
+    assert "odległość podanego punktu od powierzchni odlewu" in panel.ingates_text()
 
 
 def test_the_ingate_headers_have_the_units_of_the_rows(panel: GatingResultPanel) -> None:
@@ -375,13 +397,14 @@ def test_the_ingate_headers_have_the_units_of_the_rows(panel: GatingResultPanel)
     panel.set_result(result)
     ingate = gating_rows(result.value).ingates[0]
     cells = (
+        ingate.snap_distance,
         ingate.level_above_gate,
         ingate.area,
         ingate.flow,
         ingate.velocity,
         ingate.velocity_limit,
     )
-    units = [header.partition("\n")[2] for header in _headers(panel.ingate_table)[1:6]]
+    units = [header.partition("\n")[2] for header in _headers(panel.ingate_table)[1:7]]
     ascii_units = [unit.replace("²", "2").replace("³", "3") for unit in units]
     assert ascii_units == [f"({cell.unit})" for cell in cells]
 
@@ -757,8 +780,8 @@ def test_without_a_sizing_the_rows_that_exist_and_the_reason(panel: GatingResult
     assert headings == ["Levels and heights", "Effective head", "Masses"]
     assert ["Gross poured mass", "25", "kg"] in _cells(panel.value_table)
     assert _cells(panel.ingate_table) == [
-        ["1", "0", *[MISSING] * 5],
-        ["2", "0", *[MISSING] * 5],
+        ["1", "0", "0", *[MISSING] * 5],
+        ["2", "0", "0", *[MISSING] * 5],
     ]
     assert (
         "• The mass of 25 kg is outside the pour time chart, which covers 1 to 20 kg, and a "
@@ -865,8 +888,8 @@ def test_each_ingate_of_a_warning_is_named(panel: GatingResultPanel) -> None:
     (line,) = [line for line in lines if "at the metal level or above it" in line]
     assert line.startswith("• Ingate 2:")
     assert "left out" in line
-    # Its row stays, with its level only.
-    assert _cells(panel.ingate_table)[1] == ["2", "90", *[MISSING] * 4, "left out"]
+    # Its row stays, with its distance and its level only.
+    assert _cells(panel.ingate_table)[1] == ["2", "0", "90", *[MISSING] * 4, "left out"]
 
 
 def test_a_head_next_to_the_top_does_not_read_as_the_top(panel: GatingResultPanel) -> None:
@@ -940,7 +963,7 @@ def test_all_texts_and_the_decimal_separator_follow_the_language(shown: _Window)
     assert ["Efektywna wysokość ciśnienia z rzeczywistego kształtu", "145,7", "mm"] in _cells(
         panel.value_table
     )
-    assert _cells(panel.ingate_table)[0][4] == "0,4268"
+    assert _cells(panel.ingate_table)[0][5] == "0,4268"
     assert "Współczynnik wydatku 0,5 leży poza" in panel.warnings_text()
 
     shown.set_language("en")
