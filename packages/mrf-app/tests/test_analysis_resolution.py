@@ -293,7 +293,6 @@ def test_dialog_prefills_only_text_its_parser_accepts(
         )
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_dialog_remembers_the_last_choice_of_the_project(
     project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
