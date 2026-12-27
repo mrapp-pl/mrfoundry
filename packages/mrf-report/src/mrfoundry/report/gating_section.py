@@ -42,8 +42,11 @@ from mrfoundry.report.digits import level_digits, pair_digits
 from mrfoundry.report.gating_words import (
     CHOKE_ELEMENT_WORDS,
     FILTER_CRITERION_WORDS,
+    HEAD_METHOD_WORDS,
     MASS_BASIS_WORDS,
+    MOLD_CLASS_WORDS,
     NO_RANGE_WORDS,
+    SYSTEM_TYPE_WORDS,
     WARNING_CODE_WORDS,
 )
 from mrfoundry.report.html import (
@@ -503,6 +506,10 @@ def _inputs_table(
     ratio = inputs.gating_ratio
     limit = inputs.velocity_limit
     split = inputs.flow_split
+    # The section does not check these identifiers, so one without words is shown as it is.
+    head_method = mu.effective_head_method
+    mold_class = MOLD_CLASS_WORDS.get(inputs.mold_class, inputs.mold_class)
+    system_type = SYSTEM_TYPE_WORDS.get(ratio.system_type, ratio.system_type)
     for_sizing: list[_InputRow] = [
         _sourced("Liquid density", inputs.density_liquid_kg_per_m3, "kg/m3"),
         (
@@ -514,20 +521,20 @@ def _inputs_table(
         (
             "Effective-head method of mu",
             "<strong>not stated</strong>"
-            if mu.effective_head_method is None
-            else _e(mu.effective_head_method),
+            if head_method is None
+            else _e(HEAD_METHOD_WORDS.get(head_method, head_method)),
             _keys(mu.source_keys),
             _NOT_APPLICABLE,
         ),
         _sourced("Gravity g", inputs.gravity_m_per_s2, "m/s2"),
-        _given("Mold class", _e(inputs.mold_class)),
+        _given("Mold class", _e(mold_class)),
         (
             "Gating ratio (sprue bottom : runner : ingates)",
             " : ".join(_number(part) for part in ratio.ratio),
             _keys(ratio.source_keys),
             _NO_RANGE,
         ),
-        ("System type", _e(ratio.system_type), _keys(ratio.source_keys), _NOT_APPLICABLE),
+        ("System type", _e(system_type), _keys(ratio.source_keys), _NOT_APPLICABLE),
     ]
     # Without velocities the label of the row has the mark, for all areas.
     marks = [" (not used)" if velocities_used and out else "" for out in left_out]

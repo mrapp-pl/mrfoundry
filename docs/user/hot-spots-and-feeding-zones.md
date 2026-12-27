@@ -122,6 +122,15 @@ than one voxel diagonal apart points to it. A separate body so thin that no voxe
 has no zone of its own. When the model has two or more zones, its metal and its surface are in none
 of them.
 
+Bodies that overlap and share a curved surface, each with its own triangles, cool through it once.
+Before modulus method version 10 the program lost or doubled a part of that surface: a ball of 30 mm
+radius drawn twice, one copy turned by 90°, had a modulus of about 24 mm instead of 10 mm.
+
+The same holds for one body that runs through itself, such as a swept bar whose last arm passes
+through its first: the faces inside the metal do not cool. Before modulus method version 11 they
+counted, and the modulus was too small. The import warns about such a body, because its volume is
+wrong.
+
 The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
 between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
 surface has no voxel near it and is missing from the cooling area, so the modulus is too large. The
@@ -284,12 +293,13 @@ of the feeding zones cannot be checked: the surface mesh is open or inverted, so
 reference volume for the voxel volume of the zones. Repair the model."
 Where separate bodies of the model overlap, the overlap counts once.
 If one body lies largely inside another and the volume is counted in whole voxels, a coarse grid can
-give the first warning although the voxel volume is right; a finer spacing clears it. "The
-solidification modulus cannot be checked: it is not known how much the bodies of the model overlap,
-or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no
-reference volume. Repair the model or give a finer voxel spacing." This message also appears for a
-single body whose triangles are not consistently oriented, because the volume it encloses is then
-not known. Repair the model in that case; a finer spacing does not help.
+give the first warning although the voxel volume is right; a finer spacing clears it.
+On such a grid the check can also be impossible: "The solidification modulus cannot be checked: the
+bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so
+the voxel volume has no reference volume. Repair the model or give a finer voxel spacing."
+If only some triangles of a body face the wrong way, no spacing helps: "The solidification modulus
+cannot be checked: the triangles of the surface mesh are not consistently oriented, so the volume of
+the model is not known and the voxel volume has no reference volume. Repair the model."
 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
@@ -302,8 +312,11 @@ surface has no voxel of the casting nearby and is not counted, so the modulus ca
 Give a finer voxel spacing." The program cannot tell to which zone such surface belongs, so N is
 calculated for every zone as if all of it belonged to that zone. A zone far from the thin wall can
 therefore get the warning too, and a small zone gets a larger N than a big one. The warning appears
-above 1 %. Two further messages say that the modulus is undefined because a zone
-touches no casting surface or contains no voxel.
+above 1 %. If the triangles of the model are not consistently oriented, the message is different:
+"The solidification modulus is unreliable: ..." The voxel grid is then empty where bodies overlap,
+whatever its spacing, so the modulus can be too large or too small. Repair the orientation in CAD.
+Two further messages say that the modulus is undefined because a zone touches no casting surface or
+contains no voxel.
 
 **A mesh that is not the one of the distance field.** If a voxel inside the casting lies more
 than half a voxel edge outside the bounding box of the mesh, the step stops with an error
@@ -392,14 +405,21 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
   every fed zone, because two touching zones are always two hot spots whose neck is thinner than
   the lower one. It is not a pass/fail test; its number is how much padding the weakest neck would
-  need. The app adds: "Because of the voxel grid the deficit on this route can be larger, by at
-  most N mm." The deficit is that number. The radii are read at voxel centers, so the hot spot can
-  be a little thicker, and a very short neck a little thinner, than reported. N lies between half
-  a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for the route in
-  the table. When two routes have necks of nearly the same radius, the grid can also change which
-  one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone` compares the
-  routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). The
-  sentence is left out when the distances were not measured to the surface (see [the shape
+  need. When a zone farther from the riser on the route is thicker than a zone nearer to it (a
+  radius inversion), the app adds: "Zone A, farther from the riser, is thicker than zone B by X mm,
+  so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
+  cannot tell which of the two is thicker, it adds instead: "Zone A, farther from the riser,
+  measures X mm thicker than zone B, too little for this voxel grid to tell which is thicker (limit
+  Y mm). If it is thicker, padding the necks alone is not enough." It leaves this second sentence
+  out when the difference rounds to 0.00 mm. `mrf hot-spots` says the same. The app also adds:
+  "Because of the voxel grid the deficit on this route can be larger, by at most N mm." The deficit
+  is the number in the first sentence of the warning. The radii are read at voxel centers, so the
+  hot spot can be a little thicker, and a very short neck a little thinner, than reported. N lies
+  between half a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for
+  the route in the table. When two routes have necks of nearly the same radius, the grid can also
+  change which one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone`
+  compares the routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). This
+  last sentence is left out when the distances were not measured to the surface (see [the shape
   factor](#the-shape-factor-k-is-a-number-for-comparison-only)), because no such limit is known
   then.
 
@@ -543,8 +563,8 @@ has to feed, the padding it would need; the inversion is how much thicker a zone
 the riser is than a zone nearer to it. It is empty when there is no such difference, or when it
 is too small for the grid to tell: at most half a voxel diagonal, or at most the hot spot
 threshold (never more than a whole diagonal) when the distances were not measured to the
-surface. The grid cannot tell then which zone is thicker. The warnings of `mrf hot-spots` name
-that difference. An unfed zone shows an em dash in the last five columns.
+surface. The grid cannot tell then which zone is thicker. The warnings below the table and those
+of `mrf hot-spots` name that difference. An unfed zone shows an em dash in the last five columns.
 
 **A question before a large convergence check.** The check at h/2 builds a grid with about
 eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were

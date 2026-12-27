@@ -102,7 +102,7 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.cli_gating import _same_file
-from mrfoundry.app.error_texts import describe_error
+from mrfoundry.app.error_texts import describe_error, plain_box_text
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.gating_input_file import (
     GatingInputFile,
@@ -1841,7 +1841,8 @@ class GatingInputPanel(QDockWidget):
             content = read_gating_input_file(path)
         except GatingInputFileError as error:
             _log.warning("cannot load gating inputs: %s", error)
-            self._show_error(title, f"{unchanged.format(name=path.name)}\n\n{error.message}")
+            reason = self._english_text(error.message)
+            self._show_error(title, f"{unchanged.format(name=path.name)}\n\n{reason}")
             return False
         reason = self._cannot_show(content)
         if reason:
@@ -1934,7 +1935,7 @@ class GatingInputPanel(QDockWidget):
             write_gating_input_file(content)
         except GatingInputFileError as error:
             _log.warning("cannot save gating inputs: %s", error)
-            self._show_not_saved(path, error.message)
+            self._show_not_saved(path, self._english_text(error.message))
             return False
         self._path = path
         self._file_bytes = text.encode("utf-8")
@@ -2011,7 +2012,7 @@ class GatingInputPanel(QDockWidget):
             return [
                 self.tr(
                     "{name} cannot be read, so changes by another program or comments in it may "
-                    "be lost: {reason}"
+                    "be lost. The reason, in English: {reason}"
                 ).format(name=path.name, reason=present)
             ]
         # A lone surrogate cannot be written; the writer says so.
@@ -2061,7 +2062,7 @@ class GatingInputPanel(QDockWidget):
         answer = QMessageBox.question(
             self,
             self.tr("Replace file"),
-            self._exists_question(path),
+            plain_box_text(self._exists_question(path)),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2070,16 +2071,31 @@ class GatingInputPanel(QDockWidget):
     def maybe_save_changes(self) -> bool:
         """Offer to save unsaved changes; return whether the caller may go on.
 
-        ``False`` when the user cancels, or wants to save but the inputs were not saved.
+        Inputs with a missing or wrong value cannot be saved: then the question says so and offers
+        only to discard them. ``False`` when the user cancels, or wants to save but the inputs were
+        not saved.
         """
         if not self.is_modified:
             return True
         buttons = QMessageBox.StandardButton
+        lost = ""
         if self._only_left_out_is_unsaved:
+            lost = " ".join((self._left_out_text(), self.tr("Discard them?")))
+        elif wrong := self._save_problems():
+            lost = " ".join(
+                (
+                    self.tr(
+                        "The gating inputs have unsaved changes. They cannot be saved as they are."
+                    ),
+                    self._wrong_count_text(len(wrong)),
+                    self.tr("Discard the changes?"),
+                )
+            )
+        if lost:
             answer = QMessageBox.question(
                 self,
                 self.tr("Unsaved changes"),
-                " ".join((self._left_out_text(), self.tr("Discard them?"))),
+                lost,
                 buttons.Discard | buttons.Cancel,
                 buttons.Cancel,
             )
@@ -2094,6 +2110,10 @@ class GatingInputPanel(QDockWidget):
         if answer == buttons.Save:
             return self.save_dialog()
         return answer == buttons.Discard
+
+    def _english_text(self, message: str) -> str:
+        """``message`` of the reader or the writer, which is not translated, with a word on that."""
+        return self.tr("The reason, in English: {message}").format(message=message)
 
     def _show_not_saved(self, path: Path, reason: str) -> None:
         problem = self.tr("{name} was not saved.").format(name=path.name)
@@ -2390,6 +2410,9 @@ class GatingInputPanel(QDockWidget):
             return self.tr("No value is missing, but the levels have to be checked.")
         if not count:
             return self.tr("No value is missing or wrong.")
+        return self._wrong_count_text(count)
+
+    def _wrong_count_text(self, count: int) -> str:
         return self.tr(
             "Values that are missing or wrong: {count}. Each one is named below its field."
         ).format(count=count)
