@@ -68,6 +68,8 @@ A zone also holds the thin walls and bars that drain into its hot spot, and they
 modulus. When the thick part of the zone alone has a clearly higher modulus, the zone warns with
 the quantity :data:`~mrfoundry.analysis.zone_block.ZONE_BLOCK_MODULUS_QUANTITY`
 (:mod:`mrfoundry.analysis.zone_block`). The modulus of the zone itself stays that of the whole.
+When more than :data:`~mrfoundry.analysis.hot_spots.MAX_SEPARATE_ZONE_WARNINGS` zones warn, the
+list of the whole casting has one warning for all of them, and every zone keeps its own.
 
 Shape-factor descriptor
 -----------------------
@@ -134,6 +136,7 @@ from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     ZoneConnection,
     find_hot_spots,
+    with_one_for_all,
     zone_moduli,
 )
 from mrfoundry.analysis.modulus import (
@@ -144,9 +147,11 @@ from mrfoundry.analysis.modulus import (
     region_reference_volume_m3,
 )
 from mrfoundry.analysis.zone_block import (
+    ZONE_BLOCK_MODULUS_QUANTITY,
     attribute_zones_and_blocks,
     block_moduli,
     block_modulus_warning,
+    blocks_modulus_warning,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -213,6 +218,8 @@ class FeedingZone:
             "Accuracy of k").
         warnings: Warnings of the hot spot, of the zone modulus and of the voxel volume of
             the casting (rule 11).
+        undecided_with: Labels of the zones that a part of this zone could as well belong to, when
+            it warns about it (:attr:`mrfoundry.analysis.hot_spots.HotSpot.undecided_with`).
     """
 
     zone: int
@@ -226,6 +233,7 @@ class FeedingZone:
     contact_area_m2: float
     shape_factor: float | None
     warnings: tuple[AnalysisWarning, ...] = ()
+    undecided_with: tuple[int, ...] = ()
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the zone."""
@@ -390,11 +398,14 @@ def analyze_hot_spots(
         attribution=parts.zone_surface,
         volumes=volumes,
     )
-    thick_parts = {
-        modulus.region: warning
-        for modulus, block in zip(moduli, block_moduli(hot_spots, mesh, parts), strict=True)
-        if (warning := block_modulus_warning(modulus.region, modulus.modulus_m, block.modulus_m))
-    }
+    thick_parts: dict[int, RuleWarning] = {}
+    thick_moduli_m: dict[int, tuple[float, float]] = {}
+    for modulus, block in zip(moduli, block_moduli(hot_spots, mesh, parts), strict=True):
+        zone_m, block_m = modulus.modulus_m, block.modulus_m
+        warning = block_modulus_warning(modulus.region, zone_m, block_m)
+        if warning is not None and zone_m is not None and block_m is not None:
+            thick_parts[modulus.region] = warning
+            thick_moduli_m[modulus.region] = (zone_m, block_m)
     moduli_s = time.perf_counter() - start
 
     zones = tuple(
@@ -412,7 +423,11 @@ def analyze_hot_spots(
             *hot_spots.warnings,
             *(w for modulus in moduli for w in modulus.warnings),
             *volume_warnings,
-            *thick_parts.values(),
+            *with_one_for_all(
+                thick_parts.values(),
+                ZONE_BLOCK_MODULUS_QUANTITY,
+                lambda: blocks_modulus_warning(thick_moduli_m),
+            ),
         )
     )
     return FeedingZoneAnalysis(
@@ -545,4 +560,5 @@ def _feeding_zone(
         contact_area_m2=modulus.contact_area_m2,
         shape_factor=shape_factor,
         warnings=tuple(_rule_warning(w) for w in warnings),
+        undecided_with=spot.undecided_with,
     )

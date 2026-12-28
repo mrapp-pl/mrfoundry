@@ -1,6 +1,6 @@
 """Background jobs on demand: grid convergence of the hot spots and feeding routes.
 
-Two plain functions for :class:`~mrfoundry.app.background_jobs.JobWorker`, built like the
+Plain functions for :class:`~mrfoundry.app.background_jobs.JobWorker`, built like the
 other jobs of the window: no Qt, no translated text, inputs bound with
 :func:`functools.partial` plus a stage reporter. Nothing is stored (the ``.mrcast`` schema
 has no place for these results yet); the result stays in memory.
@@ -11,6 +11,8 @@ has no place for these results yet); the result stays in memory.
 * :func:`run_feeding_routes` runs ``mrfoundry.analysis.feeding_routes`` (the Heuvers check)
   for the riser zones the caller chose. There is no default: the caller names the zones, and
   a label that is not a zone of the analysis raises ``ValueError`` before any heavy work.
+* :func:`run_compared_feeding_routes` does the same and compares the routes with those at h/2
+  (``mrfoundry.analysis.feeding_convergence``) when the convergence check was made before.
 
 All quantities are SI. This module is independent of ``feeding_zone_job``.
 """
@@ -20,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from mrfoundry.analysis.feeding import FeedingAnalysis, feeding_routes
+from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, compare_feeding_routes
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, hot_spot_convergence
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis
 from mrfoundry.app.cli_analysis import analysis_threads
@@ -30,6 +33,7 @@ from mrfoundry.workflow import StageReporter
 __all__ = [
     "STAGE_FEEDING_ROUTES",
     "STAGE_HOT_SPOT_CONVERGENCE",
+    "run_compared_feeding_routes",
     "run_feeding_routes",
     "run_hot_spot_convergence",
 ]
@@ -91,3 +95,21 @@ def run_feeding_routes(
             )
     report_stage(STAGE_FEEDING_ROUTES)
     return feeding_routes(analysis, zones)
+
+
+def run_compared_feeding_routes(
+    analysis: HotSpotAnalysis,
+    riser_zones: Iterable[int],
+    convergence: HotSpotConvergence,
+    report_stage: StageReporter,
+) -> tuple[FeedingAnalysis, FeedingRouteComparison]:
+    """:func:`run_feeding_routes` and the comparison of its routes with those at h/2.
+
+    ``convergence`` is the convergence check of the zones of ``analysis``.
+
+    Raises:
+        ValueError: As :func:`run_feeding_routes`.
+        TypeError: As :func:`run_feeding_routes`.
+    """
+    routes = run_feeding_routes(analysis, riser_zones, report_stage)
+    return routes, compare_feeding_routes(routes, convergence.comparison)

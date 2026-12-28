@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import gc
 import math
+import pickle
+import weakref
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -217,3 +221,59 @@ def test_the_given_shell_structure_is_used() -> None:
     mesh = _bodies(CUBE, _box((0.03, 0.02, 0.1), (0.07, 0.08, 0.16)))
     given = material_surface(mesh, find_shells(mesh))
     np.testing.assert_array_equal(given.triangles_m, material_surface(mesh).triangles_m)
+
+
+def test_a_mesh_is_cut_once_and_the_result_lives_as_long_as_the_mesh() -> None:
+    mesh = _bodies(CUBE, _box((0.05, 0.05, 0.05), (0.15, 0.15, 0.15)))
+    first = material_surface(mesh)
+    assert first.cut_faces > 0
+    assert material_surface(mesh) is first
+    assert material_surface(mesh, find_shells(mesh)) is first
+
+    # Another mesh with the same numbers has its own result.
+    other = SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces, merge_vertices=False)
+    again = material_surface(other)
+    assert again is not first
+    np.testing.assert_array_equal(again.triangles_m, first.triangles_m)
+    np.testing.assert_array_equal(again.face_index, first.face_index)
+
+    kept = weakref.ref(first)
+    del first, mesh
+    gc.collect()
+    assert kept() is None
+
+
+def test_bodies_apart_are_whole_every_time() -> None:
+    mesh = _bodies(CUBE, _box((0.2, 0.0, 0.0), (0.3, 0.1, 0.1)))
+    for _ in range(2):
+        surface = material_surface(mesh)
+        np.testing.assert_array_equal(surface.triangles_m, mesh.triangles_m)
+        assert (surface.cut_faces, surface.internal_faces) == (0, 0)
+
+
+def test_the_kept_result_cannot_go_stale_and_is_not_stored_with_the_mesh() -> None:
+    vertices = np.array(_bodies(CUBE, _box((0.05, 0.05, 0.05), (0.15, 0.15, 0.15))).vertices_m)
+    faces = np.concatenate([CUBE.faces, CUBE.faces + 8])
+    mesh = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+    size = len(pickle.dumps(mesh))
+    first = material_surface(mesh)
+    assert first.cut_faces > 0
+    assert len(pickle.dumps(mesh)) == size
+
+    # The arrays the mesh was made from can change; the mesh and the result cannot.
+    before = np.array(mesh.vertices_m)
+    vertices += 1.0
+    faces[:] = 0
+    np.testing.assert_array_equal(mesh.vertices_m, before)
+    for array in (mesh.vertices_m, mesh.faces, first.triangles_m, first.face_index):
+        with pytest.raises(ValueError, match="read-only"):
+            array[0] = 0
+
+
+def test_two_threads_that_ask_at_once_get_the_same_surface() -> None:
+    mesh = _bodies(CUBE, _box((0.05, 0.05, 0.05), (0.15, 0.15, 0.15)))
+    with ThreadPoolExecutor(8) as pool:
+        surfaces = list(pool.map(lambda _: material_surface(mesh), range(32)))
+    for surface in surfaces:
+        np.testing.assert_array_equal(surface.triangles_m, surfaces[0].triangles_m)
+        np.testing.assert_array_equal(surface.face_index, surfaces[0].face_index)

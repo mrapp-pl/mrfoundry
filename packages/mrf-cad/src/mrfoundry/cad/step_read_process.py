@@ -3,12 +3,19 @@
 OCCT hangs or crashes on some damaged files, so :func:`_serve_step_reads` runs in a process of its
 own, which :class:`_StepReader` starts, asks and stops. The process is started with ``spawn``: it
 imports this module by its name, so :func:`_serve_step_reads` must stay at module level here.
+
+The operating system ends the process when the program is gone, also in the middle of a read
+(#2652): see :func:`_end_with_parent_linux` and :func:`_end_with_this_program_windows`. Python code
+in the process cannot do it, because OCCT holds the GIL while it builds the shape.
 """
 
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import functools
 import io
+import logging
 import multiprocessing
 import os
 import pickle
@@ -17,8 +24,11 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from ctypes import wintypes
+from multiprocessing import resource_tracker
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
+from types import FrameType
 
 from OCP.BinTools import BinTools
 from OCP.TopoDS import TopoDS_Shape
@@ -27,6 +37,8 @@ from mrfoundry.cad.step_errors import StepError, StepReadCrashError, StepReadTim
 from mrfoundry.cad.step_read import StepFindings, _read_step_in_process
 from mrfoundry.cad.step_units import StepLengthUnit
 from mrfoundry.core.units import format_significant
+
+_log = logging.getLogger(__name__)
 
 # Readers kept running between reads. Starting one costs seconds (a new Python process that
 # imports OCP), so one stays ready; concurrent reads start more, which stop after their read.
@@ -57,17 +69,46 @@ def _brep_bytes(shape: TopoDS_Shape) -> bytes:
     return stream.getvalue()
 
 
+def _is_occt_error(error: BaseException) -> bool:
+    """Whether ``error`` is an exception of OCCT.
+
+    Many modules of OCP define some (``Standard_Failure``, ``StdFail_NotDone``), and they have no
+    common base class but ``Exception``.
+    """
+    return type(error).__module__.startswith("OCP.")
+
+
+def _error_text(error: BaseException) -> str:
+    """The type and text of ``error`` on one line; OCCT's texts have several, or are empty."""
+    name, text = type(error).__name__, " ".join(str(error).split())
+    return f"{name}: {text}" if text else name
+
+
 def _shape_from_brep(data: bytes, file_path: Path) -> TopoDS_Shape:
     """The shape written by :func:`_brep_bytes`; ``file_path`` names the STEP file in errors."""
     shape = TopoDS_Shape()
-    BinTools.Read_s(shape, io.BytesIO(data))
+    try:
+        BinTools.Read_s(shape, io.BytesIO(data))
+    except Exception as error:
+        if not _is_occt_error(error):  # for example a MemoryError
+            raise
+        raise StepError(
+            f"the shape read from the STEP file could not be restored ({_error_text(error)}); "
+            f"export the file again from CAD: {file_path}"
+        ) from error
     if shape.IsNull():
         raise StepError(f"the shape read from the STEP file could not be restored: {file_path}")
     return shape
 
 
-def _picklable(error: BaseException) -> BaseException:
-    """``error`` if it survives pickling, else a :class:`StepError` with its type and text."""
+def _picklable(error: BaseException, file_path: str) -> BaseException:
+    """``error`` if the caller can use it, else a :class:`StepError` with its type and text.
+
+    An exception of OCCT survives pickling, but callers do not expect it: it becomes a
+    :class:`StepError` that names the STEP file ``file_path`` (#2653).
+    """
+    if _is_occt_error(error):
+        return StepError(f"OCCT cannot read the file ({_error_text(error)}): {file_path}")
     try:
         pickle.loads(pickle.dumps(error))
     except Exception:
@@ -114,6 +155,119 @@ def _silence_standard_streams(closed_at_start: tuple[int, ...] = ()) -> None:
             os.close(null)
 
 
+def _end_with_parent_linux() -> None:
+    """Let the kernel end this process as soon as its parent process is gone (Linux only).
+
+    ``multiprocessing`` gives a child the read end of a pipe whose write end only the parent holds.
+    With ``O_ASYNC`` the kernel sends ``SIGIO`` when that end closes, however the parent ended, and
+    the default action of ``SIGIO`` ends the process without running any Python code. That default
+    is one of Linux: macOS ignores the signal.
+
+    ``prctl(PR_SET_PDEATHSIG)`` is no choice: it reports the end of the *thread* that started the
+    process, and a reader outlives the worker thread of the app that started it.
+
+    Does nothing in a process that :mod:`multiprocessing` did not start.
+    """
+    if sys.platform != "linux":
+        raise NotImplementedError("SIGIO ends a process by default only on Linux")
+    import fcntl
+
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+    with contextlib.suppress(ValueError):  # no signal handlers outside the main thread
+        signal.signal(signal.SIGIO, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGIO})
+    fcntl.fcntl(parent.sentinel, fcntl.F_SETOWN, os.getpid())
+    flags = fcntl.fcntl(parent.sentinel, fcntl.F_GETFL)
+    fcntl.fcntl(parent.sentinel, fcntl.F_SETFL, flags | os.O_ASYNC)
+    # A parent that ended before this point causes no signal. Sending ``_READY``, which must come
+    # after this, then fails and ends the process, even if a request is already in the pipe.
+
+
+class _JobBasicLimits(ctypes.Structure):
+    """``JOBOBJECT_BASIC_LIMIT_INFORMATION`` of the Windows API."""
+
+    _fields_ = (
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    )
+
+
+class _JobExtendedLimits(ctypes.Structure):
+    """``JOBOBJECT_EXTENDED_LIMIT_INFORMATION`` of the Windows API."""
+
+    _fields_ = (
+        ("BasicLimitInformation", _JobBasicLimits),
+        ("IoInfo", ctypes.c_uint64 * 6),  # IO_COUNTERS
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    )
+
+
+# Values of the Windows API (winnt.h): the information class of ``_JobExtendedLimits``, and the
+# limit flag that ends the processes of a job when its last handle is closed.
+_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+
+
+@functools.cache
+def _windows_job() -> int:
+    """The handle of a job object whose processes Windows ends together with this program.
+
+    This program holds the only handle and never closes it, so Windows closes it when the program
+    ends, however that happens. Raises :class:`OSError` if Windows refuses.
+    """
+    if sys.platform != "win32":
+        raise NotImplementedError("job objects exist only on Windows")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    )
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    job: int | None = kernel32.CreateJobObjectW(None, None)
+    if job is None:
+        raise ctypes.WinError(ctypes.get_last_error())
+    limits = _JobExtendedLimits()
+    limits.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel32.SetInformationJobObject(
+        job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
+    ):
+        error = ctypes.WinError(ctypes.get_last_error())
+        kernel32.CloseHandle(job)
+        raise error
+    return job
+
+
+def _end_with_this_program_windows(process_handle: int) -> None:
+    """Let Windows end the process of ``process_handle`` when this program ends (Windows only).
+
+    Raises :class:`OSError` if Windows refuses.
+    """
+    if sys.platform != "win32":
+        raise NotImplementedError("job objects exist only on Windows")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    if not kernel32.AssignProcessToJobObject(_windows_job(), process_handle):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) -> None:
     """Main loop of a reader process: read the STEP files the parent sends, one at a time.
 
@@ -124,12 +278,17 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
     caller's working directory first (``None``: the caller's no longer exists), so a relative
     path names the same file as in the caller and the messages name it the same way. The
     answer is ``(BRep bytes, unit, findings)`` or the
-    exception :func:`_read_step_in_process` raised. The loop ends when the parent closes the
-    pipe. Ctrl+C is left to the parent, which stops this process if it is interrupted.
+    exception :func:`_read_step_in_process` raised (see :func:`_picklable`). The loop
+    ends when the parent closes the pipe; during a read the operating system ends the process
+    then (#2652). Ctrl+C is left to the parent, which stops this process if it is interrupted;
+    before this function runs, :func:`_sigint_held_back_for_start` keeps it away (not on Windows).
     ``closed_at_start``: see :func:`_silence_standard_streams`.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
         signal.signal(signal.SIGINT, signal.SIG_IGN)
+    if sys.platform == "linux":  # on Windows the parent has put this process into its job
+        with contextlib.suppress(OSError):  # the reader works, but could outlive the program
+            _end_with_parent_linux()
     _silence_standard_streams(closed_at_start)
     try:
         connection.send(_READY)
@@ -147,7 +306,7 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
             shape, unit, findings = _read_step_in_process(path, assumed_unit)
             reply = (_brep_bytes(shape), unit, findings)
         except Exception as error:
-            reply = _picklable(error)
+            reply = _picklable(error, path)
         finally:
             # Leave the caller's directory while idle: Windows cannot delete a directory that
             # is a process's working directory. The interpreter's directory stays while the
@@ -222,6 +381,106 @@ def _standard_descriptors_filled() -> Iterator[None]:
                 os.close(descriptor)
 
 
+# Where a reader starts when the current folder of the program was deleted (POSIX only). It always
+# exists, and only an administrator can put a file there that the reader would import.
+_FALLBACK_FOLDER = os.sep
+
+# Held while a start may have moved the program to that folder.
+_CURRENT_FOLDER_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _current_folder_for_start() -> Iterator[None]:
+    """Give this program a current folder while the block starts a reader process.
+
+    ``spawn`` asks for the current folder to pass it to the process, and fails when that was
+    deleted (#2813). :data:`_FALLBACK_FOLDER` then takes its place, for all threads of the program,
+    so the block must be short. Afterwards the program is back in the deleted folder: in any other
+    one a relative path could name a wrong file. An ``os.chdir`` of another thread during the block
+    is undone with it.
+
+    Nothing to do on Windows, which does not delete the current folder of a program.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    with _CURRENT_FOLDER_LOCK:
+        try:
+            os.getcwd()
+        except FileNotFoundError:
+            # ``O_PATH`` (Linux) needs no permission to read the folder.
+            deleted = os.open(".", getattr(os, "O_PATH", os.O_RDONLY))
+        else:
+            yield
+            return
+        try:
+            os.chdir(_FALLBACK_FOLDER)
+            try:
+                yield
+            finally:
+                os.fchdir(deleted)
+        finally:
+            os.close(deleted)
+
+
+def _current_folder() -> str | None:
+    """The current folder, never the one a start uses for a moment.
+
+    ``None`` if the system cannot name it, as a rule because it was deleted.
+    """
+    with _CURRENT_FOLDER_LOCK:
+        try:
+            return os.getcwd()
+        except OSError:
+            return None
+
+
+@contextlib.contextmanager
+def _sigint_held_back_for_start() -> Iterator[None]:
+    """Hold SIGINT back while the block starts a reader process.
+
+    A Ctrl-C in a terminal goes to that process too, and while it still imports its modules, it
+    would end with a traceback (#2929). It inherits the signal mask of this thread, so SIGINT is
+    blocked here.
+
+    That alone does not keep the signal from this program: the system gives it to another thread,
+    and Python runs the handler in the main thread. A ``KeyboardInterrupt`` in the middle of the
+    start would leave a process nobody knows. So in the main thread the handler only notes the
+    signal, and the signal is sent again at the end of the block.
+
+    Nothing to do on Windows, which has no signal mask.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    came = False
+
+    def note(signum: int, frame: FrameType | None) -> None:
+        nonlocal came
+        came = True
+
+    handler = signal.getsignal(signal.SIGINT)
+    # Not callable: the signal is ignored, or it ends the program at once.
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    replaced = in_main_thread and callable(handler)
+    if replaced:
+        signal.signal(signal.SIGINT, note)
+    try:
+        # ``spawn`` starts this helper process when it is missing, and in Python 3.13.0 that
+        # start unblocks SIGINT. So it must run before.
+        resource_tracker.ensure_running()
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    finally:
+        if replaced:
+            signal.signal(signal.SIGINT, handler)
+            if came:
+                signal.raise_signal(signal.SIGINT)
+
+
 class _StepReader:
     """A reader process (:func:`_serve_step_reads`) and the parent's end of its pipe.
 
@@ -240,7 +499,23 @@ class _StepReader:
                 name="mrfoundry-step-reader",
                 daemon=True,
             )
-            self._process.start()
+            try:
+                with _current_folder_for_start(), _sigint_held_back_for_start():
+                    self._process.start()
+            except BaseException:
+                # For example a Ctrl-C, held back until the process ran: nobody else can stop it.
+                here.close()
+                there.close()
+                if self._process.pid is not None:
+                    self._process.kill()
+                    self._process.join()
+                raise
+        if sys.platform == "win32":
+            # Before the first request, so no read runs outside the job.
+            try:
+                _end_with_this_program_windows(self._process.sentinel)
+            except OSError as error:  # the reader works, but could outlive a killed program
+                _log.debug("the STEP reader is not in a job object: %s", error)
         there.close()
         self._connection = here
         self._started = False  # whether the process has sent _READY
@@ -253,16 +528,22 @@ class _StepReader:
     ) -> tuple[bytes, StepLengthUnit, StepFindings] | BaseException:
         """Send one read and wait for its answer; raise if there is none within ``timeout_s``.
 
+        A relative path is not sent when :func:`_current_folder` is ``None``; the answer is then a
+        :class:`FileNotFoundError`. The reader is in another folder, where the path could name
+        another file: ``../part.step`` still names one in the caller on Linux.
+
         Raises:
             StepReadTimeoutError: no answer within ``timeout_s``.
             StepReadCrashError: the process ended without answering; the message tells a
                 process that could not start from one that stopped while reading.
         """
         deadline = time.monotonic() + timeout_s
-        try:
-            working_directory: str | None = os.getcwd()
-        except OSError:  # deleted; an absolute path still names the file
-            working_directory = None
+        working_directory = _current_folder()
+        if working_directory is None and not file_path.is_absolute():
+            return FileNotFoundError(
+                f"STEP file not found: {file_path} (the path is relative, and the current folder "
+                f"was deleted or cannot be read)"
+            )
         try:
             self._connection.send((str(file_path), assumed_unit, working_directory))
             while True:
@@ -372,3 +653,18 @@ def _return_step_reader(reader: _StepReader) -> None:
             _idle_step_readers.append(reader)
             return
     reader.close()
+
+
+def close_idle_step_readers() -> None:
+    """End the reader processes that wait for a next read, to free their memory.
+
+    An idle reader holds a few hundred MiB. For a program that has read its last STEP file but
+    goes on for a while; without this the reader ends with the program. Call it from any thread:
+    a reader that another thread reads with is not idle and goes on. A later read starts a new
+    reader.
+    """
+    with _IDLE_STEP_READERS_LOCK:
+        readers = _idle_step_readers.copy()
+        _idle_step_readers.clear()
+    for reader in readers:
+        reader.close()

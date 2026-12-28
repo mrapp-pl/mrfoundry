@@ -18,12 +18,15 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication
 
+from mrfoundry.app import main_window_solidification
+from mrfoundry.app.analysis_version_text import analyzed_in_another_size, listed_warnings
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
     STAGE_HOT_SPOT_CONVERGENCE,
 )
+from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.field_panel import format_spacing_mm
-from mrfoundry.app.main_window_analysis import JOB_ANALYSIS
+from mrfoundry.app.main_window_analysis import JOB_ANALYSIS, AnalysisFailure
 from mrfoundry.app.main_window_gating import JOB_GATING
 from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT
 from mrfoundry.app.main_window_save_as import JOB_SAVE_PROJECT_AS
@@ -119,8 +122,28 @@ def job_text(window: "MainWindow", kind: str) -> str:
     return texts.get(kind, QCoreApplication.translate("MainWindow", "Working..."))
 
 
+def job_canceled_text(window: "MainWindow", kind: str) -> str:
+    """Return the status bar message after the background job of ``kind`` was canceled."""
+    texts = {
+        JOB_ANALYSIS: QCoreApplication.translate("MainWindow", "The analysis was canceled."),
+        JOB_HOT_SPOTS: QCoreApplication.translate(
+            "MainWindow", "Finding the hot spots was canceled."
+        ),
+        JOB_HOT_SPOT_CONVERGENCE: QCoreApplication.translate(
+            "MainWindow", "The convergence check was canceled."
+        ),
+    }
+    return texts.get(kind, QCoreApplication.translate("MainWindow", "The operation was canceled."))
+
+
 def job_message(window: "MainWindow") -> str | None:
     """Return the message of the running job without its elapsed time, if a job runs."""
+    if window._job_status_kind is not None and window._job_canceling:
+        return QCoreApplication.translate("MainWindow", "Canceling...")
+    if window._job_status_kind is not None and window._job_cancel_refused:
+        return QCoreApplication.translate(
+            "MainWindow", "Too late to cancel: the result is being saved or is ready."
+        )
     if window._job_status_kind in (
         JOB_ANALYSIS,
         JOB_HOT_SPOTS,
@@ -133,37 +156,95 @@ def job_message(window: "MainWindow") -> str | None:
     return None
 
 
+def _analysis_failure_text(failure: AnalysisFailure) -> str:
+    """Return the status bar sentence about the last analysis, which ended with an error."""
+    texts = {
+        AnalysisFailure.NOT_FINISHED: QCoreApplication.translate(
+            "MainWindow", "The analysis failed."
+        ),
+        AnalysisFailure.NOT_STORED: QCoreApplication.translate(
+            "MainWindow", "The analysis finished, but it was not stored."
+        ),
+        AnalysisFailure.MAYBE_STORED: QCoreApplication.translate(
+            "MainWindow", "The analysis finished, but it is not known whether it was stored."
+        ),
+        AnalysisFailure.STORED_NOT_SHOWN: QCoreApplication.translate(
+            "MainWindow", "The new analysis is stored in the project, but it is not shown."
+        ),
+        AnalysisFailure.PROJECT_REPLACED: QCoreApplication.translate(
+            "MainWindow", "No new analysis: the project file now holds another casting model."
+        ),
+    }
+    return texts[failure]
+
+
+def _shown_analysis_text(window: "MainWindow", shown: ShownAnalysis) -> str:
+    """Return the status bar sentence about the analysis ``shown`` on the screen.
+
+    After a later analysis that ended with an error, it says that this is the earlier one. It
+    counts the warnings that the Distance field panel lists (issue #2861).
+    """
+    earlier = window._analysis_failure is not None
+    spacing = format_spacing_mm(shown.spacing_m, decimal_point=window.decimal_point())
+    imported = window._import_result
+    warnings = listed_warnings(
+        shown.warnings,
+        shown.record,
+        () if imported is None else imported.warnings,
+        analyzed_in_another_size(shown.record, imported),
+    )
+    count = len(warnings)
+    if window._shown_is_stored and shown.created_at is not None:
+        text = (
+            QCoreApplication.translate(
+                "MainWindow",
+                "The window shows the earlier stored analysis of {date}: voxel spacing "
+                "{spacing} mm, warnings: {count}.",
+            )
+            if earlier
+            else QCoreApplication.translate(
+                "MainWindow",
+                "Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}.",
+            )
+        )
+        date = format_analysis_time(shown.created_at, DATE_TIME_FORMAT)
+        return text.format(date=date, spacing=spacing, count=count)
+    text = (
+        QCoreApplication.translate(
+            "MainWindow",
+            "The window shows the earlier analysis: voxel spacing {spacing} mm, warnings: {count}.",
+        )
+        if earlier
+        else QCoreApplication.translate(
+            "MainWindow", "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}."
+        )
+    )
+    return text.format(spacing=spacing, count=count)
+
+
 def status_text(window: "MainWindow") -> str:
     """Return the status bar message for the current state."""
     message = window._job_message()
     if message is not None:
         return window._with_elapsed_time(message)
+    busy = main_window_solidification.busy_text(window)
+    if busy:
+        return busy
     parts: list[str] = []
     shown = window._shown
     result = window._import_result
-    if window._analysis_failed:
-        parts.append(QCoreApplication.translate("MainWindow", "The analysis failed."))
+    failure = window._analysis_failure
+    if failure is not None:
+        parts.append(_analysis_failure_text(failure))
     if shown is not None:
-        spacing = format_spacing_mm(shown.spacing_m, decimal_point=window.decimal_point())
-        count = len(shown.warnings)
-        created_at = shown.created_at
-        if window._shown_is_stored and created_at is not None:
+        parts.append(_shown_analysis_text(window, shown))
+        if shown.overwritten:
             parts.append(
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}.",
-                ).format(
-                    date=format_analysis_time(created_at, DATE_TIME_FORMAT),
-                    spacing=spacing,
-                    count=count,
+                QCoreApplication.translate("MainWindow", "Not stored in the project.")
+                if failure is None
+                else QCoreApplication.translate(
+                    "MainWindow", "The earlier analysis is not stored in the project."
                 )
-            )
-        else:
-            parts.append(
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}.",
-                ).format(spacing=spacing, count=count)
             )
         if window.plotter is None:
             parts.append(

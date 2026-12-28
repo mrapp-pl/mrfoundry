@@ -21,7 +21,8 @@ however far the casting is from the origin.
 
 When the pour time chart does not cover the mass, the calculation has no ``sizing``. Then
 :attr:`GatingRows.missing_sizing` gives the reason, the rows that need a pour time are left
-out, and the ingate rows keep their level and show the missing text for the rest.
+out, and the ingate rows keep their distance and their level and show the missing text for the
+rest.
 """
 
 from __future__ import annotations
@@ -172,6 +173,8 @@ class IngateRow:
 
     Attributes:
         number: Number of the ingate, from 1, in input order.
+        snap_distance: How far the calculation moved the given point to the nearest point of the
+            casting surface. No warning judges it, so the caller must show it.
         level_above_gate: Its level relative to the reference gate level.
         area: Its area, as entered or from the gating ratio.
         flow: The mean volume flow through it.
@@ -179,11 +182,12 @@ class IngateRow:
         velocity_limit: The limit the velocity is checked against.
         exceeds_limit: Whether the velocity is above the limit; ``None`` without a velocity.
         left_out: Whether the calculation leaves the ingate out, because it lies at the metal level
-            or above it. Only its level has a value then, and the warning on
+            or above it. Only its distance and its level have a value then, and the warning on
             ``INGATE_ABOVE_METAL_QUANTITY`` says why.
     """
 
     number: int
+    snap_distance: GatingCell
     level_above_gate: GatingCell
     area: GatingCell
     flow: GatingCell
@@ -422,11 +426,13 @@ def _ingate_rows(calculation: GatingCalculation, cells: _Cells) -> tuple[IngateR
     for number, (placement, ingate) in enumerate(
         zip(calculation.ingates, calculation.ingate_flows, strict=True), start=1
     ):
+        moved = cells.cell(placement.snapped.snap_distance_m, _LENGTH)
         level = cells.cell(placement.level_above_gate_m, _LENGTH)
         if velocities is None or ingate is None:
             rows.append(
                 IngateRow(
                     number=number,
+                    snap_distance=moved,
                     level_above_gate=level,
                     area=cells.cell(None, _AREA),
                     flow=cells.cell(None, _FLOW),
@@ -443,6 +449,7 @@ def _ingate_rows(calculation: GatingCalculation, cells: _Cells) -> tuple[IngateR
         rows.append(
             IngateRow(
                 number=number,
+                snap_distance=moved,
                 level_above_gate=level,
                 area=cells.cell(ingate.area_m2, _AREA),
                 flow=cells.cell(ingate.flow_m3_per_s, _FLOW),

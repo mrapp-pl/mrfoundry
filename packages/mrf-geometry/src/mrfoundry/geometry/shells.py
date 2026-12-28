@@ -30,7 +30,9 @@ warns that the normals point inwards. Not flipped are:
   flipping would cut the riser out of the casting. An inverted model whose void reaches
   out of its body has the same triangles and is not flipped either;
 * a surface with open edges, whose shells enclose no volume;
-* a surface that is not consistently oriented, whose shells get no roles at all.
+* a surface that is not consistently oriented, whose shells get no roles at all. The import
+  turns single triangles that face the wrong way before the shells are looked at
+  (:mod:`mrfoundry.geometry.triangle_orientation`); it does not judge a whole shell.
 
 A correct body that lies wholly inside a larger inverted one has the same triangles as an inverted
 model with a void, and is taken for the void.
@@ -103,6 +105,7 @@ from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
     "MaterialBoundary",
+    "ParitySurface",
     "Shell",
     "ShellRole",
     "ShellStructure",
@@ -415,9 +418,13 @@ class MaterialBoundary:
     is zero just off the triangle, on the side away from the material of its shell: by the
     same small offset as the test points. Where bodies overlap, the triangles of one body
     that lie inside another are not on the boundary of the union, nor is any point of them.
-    Without several shells every point is on the boundary, and so it is for a mesh that is
-    not consistently oriented: the parity rule then decides, and every triangle separates
-    the inside from the outside.
+    The same holds for the faces of a shell that runs through itself, inside its own metal; a
+    single shell is only tested when ``self_crossing`` flags it. In a void that runs through
+    itself, the faces of one part inside the other have no material on either side: they are not on
+    the boundary either (issue #2519). Otherwise every point of a single shell is on the boundary.
+    So it is for a mesh that is not consistently oriented, whose shells do not tell the material
+    side: the parity rule then decides, and :class:`ParitySurface` tells where the surface
+    separates.
 
     What the test needs of the whole surface is computed when it is first needed and kept:
     keep the object when a surface is asked about more than once.
@@ -426,18 +433,39 @@ class MaterialBoundary:
         mesh: The surface mesh the shells were found in.
         structure: Its shells, from :func:`find_shells`.
         single_use: Do not prepare the shells for further calls: saves that work for one call.
+        self_crossing: One flag per shell, whether it runs through itself, from
+            :func:`~mrfoundry.geometry.self_crossing.crossed_shells`. Needed for a single shell
+            and for a void; the bodies among several shells are always tested.
     """
 
     def __init__(
-        self, mesh: SurfaceMesh, structure: ShellStructure, *, single_use: bool = False
+        self,
+        mesh: SurfaceMesh,
+        structure: ShellStructure,
+        *,
+        single_use: bool = False,
+        self_crossing: NDArray[np.bool_] | None = None,
     ) -> None:
+        self._tested = len(structure.shells) > 1 or (
+            self_crossing is not None and bool(self_crossing.any())
+        )
         self._mesh = mesh
         self._structure = structure
         self._single_use = single_use
+        # The voids that run through themselves.
+        self._crossed_voids = np.array(
+            [
+                self_crossing is not None
+                and bool(self_crossing[k])
+                and shell.role is ShellRole.VOID
+                for k, shell in enumerate(structure.shells)
+            ],
+            dtype=bool,
+        )
 
     @cached_property
     def _weights(self) -> NDArray[np.int8] | None:
-        return self._structure.face_weights if len(self._structure.shells) > 1 else None
+        return self._structure.face_weights if self._tested else None
 
     @cached_property
     def _shells(self) -> list[tuple[int, _ShellGeometry]]:
@@ -486,13 +514,68 @@ class MaterialBoundary:
         # count, so the material lies behind the normal times the weight.
         away = weights[face_index][:, None] * normals / lengths[:, None]
         off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
+        count = self._material_count(off)
+        boundary: NDArray[np.bool_] = count <= 0
+        # The other side of the triangle can lie in the void too: in a part that crosses this one,
+        # or in one that ends on it.
+        crossed = self._crossed_voids[self._structure.face_shell[face_index]]
+        doubtful = np.flatnonzero(crossed & (count <= 0))
+        if len(doubtful):
+            behind = 2.0 * points[doubtful] - off[doubtful]
+            boundary[doubtful] = self._material_count(behind) > 0
+        return boundary
+
+    def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
         count = np.zeros(len(points), dtype=np.int64)
         for role_sign, geometry in self._shells:
             count += role_sign * _enclosures(
-                off, geometry, diagonal, keep_columns=not self._single_use
+                points, geometry, self._diagonal_m, keep_columns=not self._single_use
             )
-        boundary: NDArray[np.bool_] = count <= 0
-        return boundary
+        return count
+
+
+class ParitySurface:
+    """Tells where a closed surface separates the inside from the outside by the parity rule.
+
+    The parity rule counts the crossings of a ray with all triangles, whichever way they face:
+    an odd number is inside. It is the rule for a mesh that is not consistently oriented. A
+    point on a triangle separates when the parity differs just off the triangle on its two
+    sides, by the offset of the test points. It does not where two faces lie on each other
+    within that offset: the contact of two bodies has material on both sides, and the common
+    face of two overlapping bodies has none on either.
+
+    Args:
+        mesh: The surface mesh; closed.
+    """
+
+    def __init__(self, mesh: SurfaceMesh) -> None:
+        self._mesh = mesh
+
+    @cached_property
+    def _geometry(self) -> _ShellGeometry:
+        # The sign of the volume only turns the sign of the count, which keeps its parity.
+        return _ShellGeometry(self._mesh.vertices_m, self._mesh.faces, self._mesh.triangles_m, 1.0)
+
+    def __call__(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """One flag per point; the arguments and errors are those of :class:`MaterialBoundary`."""
+        points = np.asarray(points_m, dtype=np.float64)
+        _require_finite(points, "points")
+        if len(points) == 0:
+            return np.zeros(0, dtype=bool)
+        diagonal = self._mesh.diagonal_m
+        corners = self._geometry.triangles[face_index]
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
+        off = _INSIDE_OFFSET_FRACTION * diagonal * normals / lengths[:, None]
+        front, back = (
+            _enclosures(points + side, self._geometry, diagonal, keep_columns=True)
+            for side in (off, -off)
+        )
+        separates: NDArray[np.bool_] = (front - back) % 2 != 0
+        return separates
 
 
 def on_material_boundary(
@@ -500,13 +583,16 @@ def on_material_boundary(
     structure: ShellStructure,
     points_m: NDArray[np.float64],
     face_index: NDArray[np.int64],
+    *,
+    self_crossing: NDArray[np.bool_] | None = None,
 ) -> NDArray[np.bool_]:
     """Whether points on the surface lie on the boundary of the material.
 
     One call of :class:`MaterialBoundary`, which describes the test, the arguments, the
     result and the errors.
     """
-    return MaterialBoundary(mesh, structure, single_use=True)(points_m, face_index)
+    test = MaterialBoundary(mesh, structure, single_use=True, self_crossing=self_crossing)
+    return test(points_m, face_index)
 
 
 def covered_by_own_shell(
@@ -550,7 +636,8 @@ def self_crossing_shells(mesh: SurfaceMesh, structure: ShellStructure) -> NDArra
     Two bodies that share a closed loop of edges can be separated the wrong way round (module
     docstring, "Material"). The shells that result can cross themselves, and one that does so
     covers its own triangles at an edge that lies on an edge of another shell. Only those edges
-    are looked at, so a shell that crosses itself anywhere else is not found.
+    are looked at, so a shell that crosses itself anywhere else is not found: for that see
+    :func:`~mrfoundry.geometry.self_crossing.crossed_shells`.
 
     Args:
         mesh: The surface mesh the shells were found in.
@@ -1102,7 +1189,11 @@ def _grid_pairs(
         pa = np.repeat(owner_a[start:stop], reps)
         pb = owner_b[first + local]
         if not single_cells:
-            pairs = np.unique(pa * len(b) + pb)
+            # np.unique would hash the keys, which takes many times longer than to sort them.
+            pairs = np.sort(pa * len(b) + pb)
+            first_of_equal = np.ones(len(pairs), dtype=bool)
+            first_of_equal[1:] = pairs[1:] != pairs[:-1]
+            pairs = pairs[first_of_equal]
             pa, pb = pairs // len(b), pairs % len(b)
         meet = np.all(
             (a[pa, 0] <= b[pb, 1] + tolerance_m) & (b[pb, 0] <= a[pa, 1] + tolerance_m), axis=1

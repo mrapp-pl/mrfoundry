@@ -701,8 +701,9 @@ def save_solidification_result(
             document exceeds :data:`MAX_JSON_BYTES`. Nothing is written.
         IsADirectoryError: ``path`` is a directory.
         FileNotFoundError: the folder of ``path``, or of the file it links to, does not exist.
-        OSError: the file cannot be written. ``filename`` is ``path``, never the temporary file,
-            which is removed.
+        OSError: the file cannot be written, or ``path`` is a device, a named pipe or a socket,
+            which is never replaced (``errno.EINVAL``). ``filename`` is ``path``, never the
+            temporary file, which is removed.
     """
     _require_h5py()
     _check_limit(max_uncompressed_bytes)

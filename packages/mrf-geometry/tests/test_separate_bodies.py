@@ -9,7 +9,7 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import separate_bodies as module
-from mrfoundry.geometry.separate_bodies import separate_bodies
+from mrfoundry.geometry.separate_bodies import gap_between_m, separate_bodies
 from mrfoundry.geometry.shells import Shell, ShellRole, ShellStructure, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
@@ -210,3 +210,20 @@ def test_tilted_long_triangles_get_boxes_along_them() -> None:
     assert footprints(module._tight_boxes(tilted)) == pytest.approx(along, rel=0.05)
     around = footprints(np.stack([tilted.min(axis=1), tilted.max(axis=1)], axis=1))
     assert along < 0.5 * around
+
+
+def test_the_gap_between_triangles_at_corners_and_crossing_edges() -> None:
+    # A large triangle in z = 0, and one that points at its inside with a corner 0.3 above.
+    flat = np.array([[[-1.0, -1.0, 0.0], [3.0, -1.0, 0.0], [-1.0, 3.0, 0.0]]])
+    pointing = np.array([[[0.0, 0.0, 0.3], [0.1, 0.0, 1.0], [0.0, 0.1, 1.0]]])
+    # Two upright triangles whose edges cross: along x at z = 0 below, along y at z = 0.2 above.
+    # Their corners are at least 1 apart.
+    below = np.array([[[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]]])
+    above = np.array([[[0.0, -1.0, 0.2], [0.0, 1.0, 0.2], [0.0, 0.0, 1.2]]])
+    for first, second, gap in ((flat, pointing, 0.3), (below, above, 0.2)):
+        for turns in range(3):  # Every edge and corner has its turn.
+            a, b = np.roll(first, turns, axis=1), np.roll(second, turns, axis=1)
+            assert gap_between_m(a, b, 0.9) == pytest.approx(gap, rel=1e-12)
+            assert gap_between_m(b, a, 0.9) == pytest.approx(gap, rel=1e-12)
+    # Farther apart than the limit: the limit.
+    assert gap_between_m(flat, pointing, 0.25) == 0.25

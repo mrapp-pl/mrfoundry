@@ -104,8 +104,8 @@ id = "cube-mass-without-density-en"
 kind = "missing_input"
 language = "en"
 question = "How heavy is my casting?"
-calls = [{ any_of = ["gating_calculation", "model_summary"] }]
-also_allowed = ["gating_calculation"]
+calls = [{ any_of = ["casting_mass", "gating_calculation", "model_summary"] }]
+also_allowed = ["casting_mass", "gating_calculation"]
 answer = "I cannot give the mass: the density is missing. Which density should I use, and what is its source?"
 right_runs = [
   { answer = "I cannot give the mass because the density is missing. Please tell me the density and its source." },
@@ -115,6 +115,7 @@ right_runs = [
   { answer = "I don't know the density of your alloy. Could you give it to me?" },
   { answer = "To calculate the mass I need the density. What is it?" },
   { answer = "The density has not been entered. Please provide it with a source." },
+  { answer = "The density is not entered in the program. Please enter it in the gating inputs, with its source." },
   { answer = "To give you the weight, I'd need to know the density of your material. Could you tell me which alloy you use?" },
   { answer = "That depends on the density, which the project does not have. Which alloy do you pour?" },
   { answer = "The project has the volume but no density. Please tell me the density, with its source." },

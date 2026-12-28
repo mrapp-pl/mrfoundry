@@ -6,6 +6,7 @@ file here is a box written by :func:`write_step` with one vertex coordinate repl
 in ``tmp_path``. No CAD files are committed.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -75,3 +76,28 @@ def test_names_written_as_dollar_do_not_reject_the_file(tmp_path: Path) -> None:
     path = tmp_path / "dollar.step"
     path.write_text(dollar, encoding="latin-1", newline="")
     assert not read_step(path).IsNull()
+
+
+@pytest.mark.parametrize("end", ["start", "end"])
+def test_an_edge_that_ends_in_a_vertex_without_a_point_is_rejected(
+    tmp_path: Path, end: str
+) -> None:
+    # Sound syntax, but OCCT crashes on it: the parser accepts any VERTEX here.
+    source = tmp_path / "source.step"
+    write_step(BRepPrimAPI_MakeBox(*BOX_M).Shape(), source)
+    text = source.read_text(encoding="latin-1")
+    ends = r"\g<1>#9000,\3" if end == "start" else r"\g<1>\2,#9000"
+    text, count = re.subn(r"(EDGE_CURVE\('',)(#\d+),(#\d+)", ends, text, count=1)
+    assert count == 1
+    path = tmp_path / "vertex.step"
+    path.write_text(
+        text.replace("ENDSEC;\nEND-ISO", "#9000 = VERTEX('');\nENDSEC;\nEND-ISO"),
+        encoding="latin-1",
+    )
+
+    with pytest.raises(
+        StepError,
+        match=rf"^STEP file has invalid geometry \(1 found, first: StepShape_EdgeCurve \(entity "
+        rf"\d+ in the file\): the {end} vertex is a StepShape_Vertex, not a VERTEX_POINT\)",
+    ):
+        read_step(path)

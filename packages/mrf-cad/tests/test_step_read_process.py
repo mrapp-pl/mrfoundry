@@ -7,24 +7,34 @@ messages, a read past the time limit is stopped, and a crash of the process is r
 from __future__ import annotations
 
 import gc
+import os
 import re
+import signal
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from multiprocessing import util
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeTorus
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.Standard import Standard_ConstructionError, Standard_Failure, Standard_OutOfMemory
+from OCP.StdFail import StdFail_NotDone
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import (
     STEP_READ_TIMEOUT_S,
     StepError,
     StepReadCrashError,
+    StepReader,
     StepReadTimeoutError,
+    close_idle_step_readers,
     read_step,
     read_step_with_unit,
     shape_signature,
@@ -32,7 +42,8 @@ from mrfoundry.cad import (
     write_step,
 )
 from mrfoundry.cad.step_read import _read_step_in_process
-from mrfoundry.cad.step_read_process import _StepReader
+from mrfoundry.cad.step_read_process import _picklable, _shape_from_brep, _StepReader
+from mrfoundry.geometry.model_readers import ModelImportError
 
 # The context of the box's shape representation as write_step writes it, and the same
 # context without a length unit (see test_step_unit_contexts.py).
@@ -166,11 +177,115 @@ def test_an_absolute_path_is_read_when_the_working_directory_was_deleted(
 ) -> None:
     path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
     assert not read_step(path).IsNull()  # leaves an idle reader
+    _go_to_a_deleted_folder(tmp_path, monkeypatch)
+    assert not read_step(path).IsNull()
+
+
+def _go_to_a_deleted_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     gone = tmp_path / "gone"
     gone.mkdir()
     monkeypatch.chdir(gone)
     gone.rmdir()
-    assert not read_step(path).IsNull()
+
+
+@pytest.fixture
+def no_idle_reader(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The next read starts a reader process, as the first one of a program does."""
+    idle: list[_StepReader] = []
+    monkeypatch.setattr(step_read_process, "_idle_step_readers", idle)
+    yield
+    for reader in idle:
+        reader.close()
+
+
+@pytest.fixture
+def deleted_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The current folder is one that was deleted (#2813)."""
+    if sys.platform == "win32":
+        pytest.skip("Windows does not delete the current folder of a program")
+    _go_to_a_deleted_folder(tmp_path, monkeypatch)
+
+
+def _assert_in_the_deleted_folder() -> None:
+    """The program is still there, where a relative path names no file by accident."""
+    with pytest.raises(FileNotFoundError):
+        os.getcwd()
+    assert not step_read_process._CURRENT_FOLDER_LOCK.locked()
+
+
+@pytest.mark.usefixtures("no_idle_reader", "deleted_folder")
+def test_the_first_read_of_an_absolute_path_works_in_a_deleted_folder(tmp_path: Path) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    shape = read_step(path)
+    assert shape_signature(shape).volume_m3 == pytest.approx(0.1 * 0.2 * 0.3)
+    _assert_in_the_deleted_folder()
+
+
+@pytest.mark.usefixtures("no_idle_reader", "deleted_folder")
+@pytest.mark.parametrize("first_read", [True, False], ids=["first-read", "running-reader"])
+def test_a_relative_path_in_a_deleted_folder_does_not_name_another_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_read: bool
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    if not first_read:
+        assert not read_step(path).IsNull()  # leaves an idle reader
+    # On Linux ".." of a deleted folder still names its parent, so the caller finds the file. The
+    # reader is in another folder and would open another file.
+    relative = Path("..") / path.name
+    monkeypatch.setattr("mrfoundry.cad.step_io._existing_step_file", Path)
+    message = f"STEP file not found: {relative} (the path is relative"
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(message)}"):
+        read_step(relative)
+    # The reader was not asked, so it is kept.
+    assert len(step_read_process._idle_step_readers) == 1
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_failed_start_leaves_the_program_in_the_deleted_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(name: str) -> None:
+        assert os.getcwd() == os.sep
+        raise OSError("no process")
+
+    monkeypatch.setattr("multiprocessing.spawn.get_preparation_data", fail)
+    with pytest.raises(OSError, match="no process"):
+        _StepReader()
+    _assert_in_the_deleted_folder()
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_start_closes_its_descriptor_of_the_deleted_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if sys.platform == "win32":  # the fixture has skipped the test; this is for mypy
+        return
+    used: list[int] = []
+    go_to = os.fchdir
+
+    def recording_fchdir(descriptor: int) -> None:
+        used.append(descriptor)
+        go_to(descriptor)
+
+    monkeypatch.setattr(os, "fchdir", recording_fchdir)
+    with step_read_process._current_folder_for_start():
+        pass
+    assert len(used) == 1
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(used[0])
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_read_does_not_take_the_folder_of_a_start_for_the_current_one() -> None:
+    folders: list[str | None] = []
+    thread = threading.Thread(target=lambda: folders.append(step_read_process._current_folder()))
+    with step_read_process._current_folder_for_start():
+        assert os.getcwd() == os.sep
+        thread.start()
+        thread.join(0.2)
+        assert folders == []  # it waits
+    thread.join()
+    assert folders == [None]
 
 
 @pytest.mark.parametrize(
@@ -312,6 +427,105 @@ def test_a_script_with_a_main_guard_reads_the_file(tmp_path: Path) -> None:
     assert done.stdout.strip() == "6"
 
 
+# The reader process imports this script as ``__mp_main__`` before it runs any code of mrFOUNDRY. It
+# then sends itself the SIGINT that a Ctrl-C in a terminal sends to all processes of a program. The
+# handler is set because a process started with SIGINT ignored (``pytest &``) hands that on.
+_SCRIPT_INTERRUPTED_READER = f"""{_SCRIPT_START}
+import os, signal, threading
+
+if __name__ == "__mp_main__":
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    os.kill(os.getpid(), signal.SIGINT)
+    print("the reader goes on", flush=True)
+
+def read():
+    {_READ_AND_PRINT}
+if __name__ == "__main__":
+    # Joined: Python forgets the path of a script that has ended, and the reader needs it.
+    START
+"""
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signal mask")
+
+
+@posix_only
+@pytest.mark.parametrize(
+    "start",
+    ["read()", "thread = threading.Thread(target=read); thread.start(); thread.join()"],
+    ids=["main-thread", "worker-thread"],
+)
+def test_a_ctrl_c_during_its_start_does_not_reach_the_reader(tmp_path: Path, start: str) -> None:
+    _, done = _run_script(tmp_path, _SCRIPT_INTERRUPTED_READER.replace("START", start))
+    assert done.stderr == ""
+    assert done.stdout == "the reader goes on\n6\n"
+    assert done.returncode == 0
+
+
+@pytest.fixture
+def default_sigint() -> Iterator[None]:
+    """SIGINT raises ``KeyboardInterrupt``, also when the tests were started with it ignored."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, previous)
+
+
+@pytest.fixture
+def other_thread() -> Iterator[int]:
+    """The id of a waiting thread, which does not block SIGINT."""
+    end = threading.Event()
+    thread = threading.Thread(target=end.wait)
+    thread.start()
+    assert thread.ident is not None
+    yield thread.ident
+    end.set()
+    thread.join()
+
+
+@posix_only
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize("taken_by_another_thread", [False, True])
+def test_a_ctrl_c_while_a_reader_starts_interrupts_the_caller_and_leaves_no_reader(
+    monkeypatch: pytest.MonkeyPatch, other_thread: int, taken_by_another_thread: bool
+) -> None:
+    """The system gives the signal to any thread that does not block it."""
+    if sys.platform == "win32":  # for mypy
+        return
+    pids: list[int] = []
+    spawn = util.spawnv_passfds
+
+    def interrupt_from_another_thread() -> None:
+        noted, note = os.pipe()
+        os.set_blocking(note, False)
+        previous = signal.set_wakeup_fd(note)
+        try:
+            signal.pthread_kill(other_thread, signal.SIGINT)
+            os.read(noted, 1)  # Python has the signal and runs its handler next, in this thread
+        finally:
+            signal.set_wakeup_fd(previous)
+            os.close(noted)
+            os.close(note)
+
+    def spawn_then_interrupt(path: bytes, args: list[str], descriptors: list[int]) -> int:
+        pid = spawn(path, args, descriptors)
+        if any("spawn_main" in str(arg) for arg in args):  # not the resource tracker
+            pids.append(pid)
+            if taken_by_another_thread:
+                interrupt_from_another_thread()
+            else:
+                signal.raise_signal(signal.SIGINT)
+        return pid
+
+    monkeypatch.setattr(util, "spawnv_passfds", spawn_then_interrupt)
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    with pytest.raises(KeyboardInterrupt):
+        _StepReader()
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, ()) == mask
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    (pid,) = pids
+    with pytest.raises(ProcessLookupError):  # ended, and its exit code was fetched
+        os.kill(pid, 0)
+
+
 def test_a_dead_idle_reader_is_replaced(tmp_path: Path) -> None:
     path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
     assert not read_step(path).IsNull()  # leaves an idle reader
@@ -322,6 +536,75 @@ def test_a_dead_idle_reader_is_replaced(tmp_path: Path) -> None:
         reader._process.kill()
         reader._process.join()
     assert not read_step(path).IsNull()
+
+
+def test_a_reader_beyond_the_idle_ones_that_are_kept_is_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    idle: list[_StepReader] = []
+    monkeypatch.setattr(step_read_process, "_idle_step_readers", idle)
+    kept = [_StepReader() for _ in range(step_read_process._MAX_IDLE_STEP_READERS)]
+    extra = _StepReader()
+    try:
+        for reader in (*kept, extra):
+            step_read_process._return_step_reader(reader)
+
+        assert idle == kept
+        assert all(reader.is_alive() for reader in kept)
+        assert not extra.is_alive()
+        assert extra._connection.closed
+    finally:
+        for reader in (*kept, extra):
+            reader.close()
+
+
+def test_the_idle_reader_is_ended_and_a_later_read_starts_a_new_one(
+    tmp_path: Path, no_idle_reader: None
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    close_idle_step_readers()  # nothing to end
+    assert not read_step(path).IsNull()
+    (first,) = step_read_process._idle_step_readers
+
+    close_idle_step_readers()
+
+    assert not first.is_alive()
+    assert first._connection.closed
+    assert step_read_process._idle_step_readers == []
+    assert not read_step(path).IsNull()
+    (second,) = step_read_process._idle_step_readers
+    assert second is not first
+    assert second.is_alive()
+
+
+def test_a_reader_that_another_thread_reads_with_is_not_ended(
+    tmp_path: Path, no_idle_reader: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    assert not read_step(path).IsNull()
+    (idle,) = step_read_process._idle_step_readers
+    reading, go_on = threading.Event(), threading.Event()
+    wait_for_message = _StepReader._wait_for_message
+
+    def wait_later(self: _StepReader, deadline: float) -> list[object]:
+        reading.set()  # the request is sent
+        assert go_on.wait(_READER_START_WAIT_S)
+        return wait_for_message(self, deadline)
+
+    monkeypatch.setattr(_StepReader, "_wait_for_message", wait_later)
+    shapes: list[TopoDS_Shape] = []
+    thread = threading.Thread(target=lambda: shapes.append(read_step(path)))
+    thread.start()
+    try:
+        assert reading.wait(_READER_START_WAIT_S)
+        close_idle_step_readers()
+        assert idle.is_alive()
+    finally:
+        go_on.set()
+        thread.join()
+
+    assert len(shapes) == 1
+    assert step_read_process._idle_step_readers == [idle]
 
 
 @pytest.mark.parametrize("timeout_s", [0.0, -1.0, float("nan"), float("inf"), True])
@@ -426,3 +709,164 @@ def test_a_stopped_read_prints_nothing(tmp_path: Path, capfd: pytest.CaptureFixt
     captured = capfd.readouterr()
     assert captured.out == ""
     assert captured.err == ""
+
+
+# A torus, one number of which is damaged: OCCT does not come to an end on it (#2652).
+_TORUS_VECTOR = "#68 = VECTOR('',#69,1.);"
+_ENDLESS_VECTOR = "#68 = VECTOR('',#69,1.E300);"
+
+# Starts a read of the file in ``sys.argv[1]`` and prints the process ids of itself and of the
+# reader once the read has run for a while without an answer.
+_ENDLESS_READ_SCRIPT = """
+import os, sys, time
+from mrfoundry.cad.step_read_process import _StepReader
+if __name__ == "__main__":
+    reader = _StepReader()
+    assert reader._connection.recv() == "ready"
+    reader._connection.send((sys.argv[1], None, None))
+    if reader._connection.poll(2.0):
+        sys.exit(f"the read came to an end: {reader._connection.recv()!r}")
+    print(os.getpid(), reader._process.pid, flush=True)
+    time.sleep(600.0)
+"""
+
+# How long the reader may go on after its parent was killed.
+_ORPHAN_END_WAIT_S = 10.0
+
+
+def _damaged_torus(tmp_path: Path) -> Path:
+    path = _written(tmp_path, BRepPrimAPI_MakeTorus(0.05, 0.01).Shape(), "torus.step")
+    text = path.read_text(encoding="latin-1")
+    assert text.count(_TORUS_VECTOR) == 1
+    text = text.replace(_TORUS_VECTOR, _ENDLESS_VECTOR)
+    path.write_text(text, encoding="latin-1", newline="")
+    return path
+
+
+@contextmanager
+def _watched_process(pid: int) -> Iterator[int]:
+    """What :func:`multiprocessing.connection.wait` takes to wait for the end of process ``pid``,
+    which need not be a child. The process is killed at the end of the block.
+
+    A process id alone does not tell the end: an orphan can stay as a zombie in a container.
+    """
+    if sys.platform == "win32":
+        import _winapi
+
+        handle = _winapi.OpenProcess(_winapi.PROCESS_ALL_ACCESS, False, pid)
+        try:
+            yield handle
+        finally:
+            with suppress(OSError):  # it has ended
+                _winapi.TerminateProcess(handle, 1)
+            _winapi.CloseHandle(handle)
+    else:
+        descriptor = os.pidfd_open(pid)
+        try:
+            yield descriptor
+        finally:
+            with suppress(ProcessLookupError):
+                signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+            os.close(descriptor)
+
+
+@pytest.mark.skipif(sys.platform not in ("linux", "win32"), reason="needs a pidfd or a handle")
+def test_the_reader_ends_when_its_parent_is_killed_during_a_read(tmp_path: Path) -> None:
+    path = _damaged_torus(tmp_path)
+    script = tmp_path / "endless.py"
+    script.write_text(_ENDLESS_READ_SCRIPT, encoding="utf-8")
+    with subprocess.Popen(
+        [sys.executable, str(script), str(path)], stdout=subprocess.PIPE, text=True
+    ) as parent:
+        try:
+            assert parent.stdout is not None
+            # Not ``parent.pid``: in a virtual environment on Windows that is only a launcher.
+            parent_pid, reader_pid = map(int, parent.stdout.readline().split())
+            with _watched_process(reader_pid) as reader:
+                assert not wait([reader], 0.0)
+                os.kill(parent_pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                parent.wait()
+                assert wait([reader], _ORPHAN_END_WAIT_S), "the reader outlived its parent"
+        finally:
+            parent.kill()
+
+
+def test_a_reader_outlives_the_thread_that_started_it(tmp_path: Path) -> None:
+    # The app reads in worker threads and keeps the reader for the next one; only the end of the
+    # whole program may end it.
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    readers: list[_StepReader] = []
+
+    def start() -> None:
+        reader = _StepReader()
+        readers.append(reader)
+        assert reader._connection.poll(_READER_START_WAIT_S)
+
+    thread = threading.Thread(target=start)
+    thread.start()
+    thread.join()
+    (reader,) = readers
+    try:
+        assert not wait([reader._process.sentinel], 1.0)
+        assert isinstance(reader.read(path, None, STEP_READ_TIMEOUT_S), tuple)
+    finally:
+        reader.close()
+
+
+def test_a_shape_that_cannot_be_restored_is_an_import_error_that_names_the_file(
+    tmp_path: Path,
+) -> None:
+    # The reader process builds a shape of this file and writes it, but OCCT cannot read it
+    # back in the program (#2653).
+    path = _damaged_torus(tmp_path)
+    text = path.read_text(encoding="latin-1")
+    assert text.count("LENGTH_MEASURE(1.E-04)") == 1
+    text = text.replace("LENGTH_MEASURE(1.E-04)", "LENGTH_MEASURE(1.E20)")
+    path.write_text(text, encoding="latin-1", newline="")
+    with pytest.raises(ModelImportError, match=r"could not be restored \(Standard_") as caught:
+        StepReader().read(path, None)
+    assert isinstance(caught.value.__cause__, StepError)
+    assert str(caught.value).endswith(f": {path}")
+    assert "\n" not in str(caught.value)
+
+
+# The classes have no common base class of OCCT and come from several modules of OCP.
+@pytest.mark.parametrize(
+    "error_type",
+    [Standard_Failure, Standard_ConstructionError, Standard_OutOfMemory, StdFail_NotDone],
+)
+def test_an_occt_error_of_the_reader_process_becomes_a_step_error(
+    error_type: type[Exception],
+) -> None:
+    error = _picklable(error_type("first line\nsecond line\n"), "part.step")
+    assert type(error) is StepError
+    assert str(error) == (
+        f"OCCT cannot read the file ({error_type.__name__}: first line second line): part.step"
+    )
+
+
+def test_an_occt_error_without_a_text_is_named_by_its_type() -> None:
+    error = _picklable(StdFail_NotDone(""), "part.step")
+    assert str(error) == "OCCT cannot read the file (StdFail_NotDone): part.step"
+
+
+@pytest.mark.parametrize("error", [MemoryError("full"), ValueError("bad"), StepError("broken")])
+def test_other_errors_of_the_reader_process_stay_as_they_are(error: Exception) -> None:
+    assert _picklable(error, "part.step") is error
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [(Standard_ConstructionError("zero norm"), StepError), (MemoryError(), MemoryError)],
+    ids=["occt", "memory"],
+)
+def test_only_an_occt_error_while_restoring_becomes_a_step_error(
+    monkeypatch: pytest.MonkeyPatch, raised: Exception, expected: type[Exception]
+) -> None:
+    def fail(shape: object, stream: object) -> None:
+        raise raised
+
+    monkeypatch.setattr(step_read_process, "BinTools", SimpleNamespace(Read_s=fail))
+    with pytest.raises(expected) as caught:
+        _shape_from_brep(b"", Path("part.step"))
+    assert type(caught.value) is expected

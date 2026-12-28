@@ -1,0 +1,43 @@
+{
+ "model": "block_5e6",
+ "job": "hot",
+ "in_thread": false,
+ "inside_voxels": 5069638,
+ "cells": 5256240,
+ "triangles": 12,
+ "asked": [
+  "The solid has 5,069,638 voxels. Finding hot spots took about 2.5 to 81.6 s on the measurement computer for grids of this size. The memory estimate is about 0.3 GiB (the highest measured use per voxel, so it overestimates large models). The figures come from one computer only and are a rough guide. Continue?"
+ ],
+ "runs": [
+  {
+   "seconds": 3.57,
+   "before_mib": 483.9,
+   "added_mib": 384.7,
+   "peak_at_seconds": 2.02,
+   "window_at_peak_mib": 493.5,
+   "child_at_peak_mib": 375.1,
+   "child_peak_mib": 375.1,
+   "samples": 338
+  },
+  {
+   "seconds": 3.56,
+   "before_mib": 483.6,
+   "added_mib": 392.6,
+   "peak_at_seconds": 1.97,
+   "window_at_peak_mib": 493.4,
+   "child_at_peak_mib": 382.8,
+   "child_peak_mib": 382.8,
+   "samples": 338
+  },
+  {
+   "seconds": 3.57,
+   "before_mib": 483.5,
+   "added_mib": 384.1,
+   "peak_at_seconds": 1.99,
+   "window_at_peak_mib": 493.2,
+   "child_at_peak_mib": 374.4,
+   "child_peak_mib": 374.4,
+   "samples": 338
+  }
+ ]
+}
