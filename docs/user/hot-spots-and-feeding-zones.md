@@ -495,9 +495,10 @@ dialog is titled "Find hot spots" and has the buttons Yes and No (No is the defa
   it has N voxels in the metal and C cells in the box around the solid.";
 - the time: "Finding hot spots took about L to H s on the measurement computer for grids large
   enough for this question." and "The longest time comes from a shape with very many triangles: a
-  model with many triangles takes longer." The range is 3.6 to 91.8 s, from the
-  click to the shown result. The upper end is a plate cut into 1 290 432 triangles; the same plate with
-  8 332 triangles took 27 s, and the longest time with at most 8 332 triangles was 37 s;
+  model with many triangles takes longer." The range is 4.0 to 100.4 s, from the
+  click to the result in the panel, without the drawing of the 3D view. The upper end is a plate cut into
+  1 290 432 triangles; the same plate with 8 332 triangles took 31 s, and the longest time with at most
+  8 332 triangles was 39 s;
 - the memory: "The memory estimate is about M GiB, from the cells of the box and the voxels in the
   metal." It is what the window and the child process that runs the step need together: 164 MiB plus
   36 bytes per cell of the box plus 19 bytes per voxel in the metal. No measured run needed more, but
@@ -635,7 +636,8 @@ and has the buttons Yes and No (No is the default). Its text gives:
 The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
 the hot spots on both, and the comparison
 ([time and sizes](../measurements/hot-spots.md#box-and-metal-2026-12-25),
-[memory](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28)).
+[memory](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28),
+[times of the window](../measurements/hot-spots.md#times-of-the-window-2026-12-28)).
 
 **Markers in the 3D view.** Each hot spot gets a semi-transparent sphere with the radius of the
 largest inscribed sphere there, and a label with the zone number. The color only tells the zones
@@ -665,7 +667,9 @@ lines: [measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-20
   triangles and 82 s with 1 290 432.
 - The memory follows the cells of the box and the voxels in the metal together, not the metal alone.
 - These figures are for the step inside one process. The desktop app runs it in a child process and
-  needs more: 27 s and 92 s for the plate with 80 bosses, and 1.3 to 1.5 GiB, window and child together
+  needs more: 31 s and 100 s for the plate with 80 bosses
+  ([times](../measurements/hot-spots.md#times-of-the-window-2026-12-28)), and 1.3 to 1.5 GiB, window and
+  child together
   ([measurement](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28)).
 - Windows and real castings were not measured this time.
 

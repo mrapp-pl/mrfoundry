@@ -45,8 +45,8 @@ are lower bounds of the true peak; nothing here is a prediction or a limit.
 * **Time of the window:** with ``in_child_process`` the range is that of the window, from the click
   to the shown result: :data:`WINDOW_TIME_RANGE_AT_WARNING_S` and
   :data:`CONVERGENCE_WINDOW_TIME_RANGE_S`, by the same two rules. The start of the child and the way
-  of the data to it and back are in them. Each range comes from the rows of one computer
-  (section "Times of the window (2026-12-28)" of the page).
+  of the data to it and back are in them, the drawing of the 3D view is not. Both ranges come from
+  one session on one computer (section "Times of the window (2026-12-28)" of the page).
 * **Measured sizes:** :data:`MEASURED_VOXELS_RANGE` goes from the smallest row to the smallest of
   the largest rows of block, tilted plate and tilted cylinder; :data:`MEASURED_MAX_CELLS` is the
   largest box of all rows. Outside them ``outside_measured_range`` is True and the figures are
@@ -150,8 +150,8 @@ CONVERGENCE_WINDOW_MEMORY_BYTES_PER_CELL: int = 338
 CONVERGENCE_WINDOW_MEMORY_BYTES_PER_INSIDE_VOXEL: int = 461
 # From the click to the shown result: the same page, section "Times of the window (2026-12-28)".
 # (min, max) of the medians at or above a limit: block 5 069 638 voxels, plate with 1 290 432
-# triangles.
-WINDOW_TIME_RANGE_AT_WARNING_S: tuple[float, float] = (3.57, 91.82)
+# triangles. A faster session of the same day took 3.57 to 91.82 s.
+WINDOW_TIME_RANGE_AT_WARNING_S: tuple[float, float] = (4.03, 100.38)
 # (min, max) of the medians from 1.0e6 voxels at h: block 1 029 000 on four threads, plate with
 # 80 bosses 1 017 165 on one.
 CONVERGENCE_WINDOW_TIME_RANGE_S: tuple[float, float] = (6.31, 52.32)

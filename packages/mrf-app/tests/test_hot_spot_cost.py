@@ -273,28 +273,52 @@ def test_convergence_time_range_is_that_of_the_rows_from_1e6_at_h() -> None:
     assert longer == {"plate_80_bosses_fine"}
 
 
-def test_window_time_range_of_the_step_is_that_of_the_raw_data() -> None:
-    # Issue #2920: the range of one process ends at 81.59 s, the window took 91.82 s.
-    rows = [
-        json.loads(path.read_text(encoding="utf-8"))
-        for path in sorted((DATA / "window-and-child-2026-12-28").glob("hot_*.json"))
-    ]
-    times = [
-        statistics.median(run["seconds"] for run in row["runs"])
-        for row in rows
-        if row["inside_voxels"] >= WARNING_VOXELS or row["cells"] >= WARNING_CELLS
-    ]
-    assert len(times) == 9
-    assert (min(times), max(times)) == WINDOW_TIME_RANGE_AT_WARNING_S
+def _window_medians(job: str) -> tuple[list[float], list[float]]:
+    """Medians of the rows under the rule of the range: of its session, and of the other one.
 
-
-def test_window_time_range_of_the_check_is_that_of_the_raw_data() -> None:
+    The other session measured the memory, on a faster computer and without the check on one thread.
+    """
     text = (DATA / "window-times-2026-12-28" / "times.json").read_text(encoding="utf-8")
-    rows = [row for row in json.loads(text) if row["job"] == "conv"]
-    assert all(row["inside_voxels"] > 1e6 and row["triangles"] <= 8332 for row in rows)
-    assert sorted(row["threads"] for row in rows) == [1] * 5 + [4] * 5
-    times = [statistics.median(row["seconds"]) for row in rows]
-    assert (min(times), max(times)) == CONVERGENCE_WINDOW_TIME_RANGE_S
+    session = [(row, row["seconds"]) for row in json.loads(text)]
+    other = []
+    for path in sorted((DATA / "window-and-child-2026-12-28").glob("*.json")):
+        row = json.loads(path.read_text(encoding="utf-8"))
+        other.append((row, [run["seconds"] for run in row["runs"]]))
+
+    def under_the_rule(row: dict[str, Any]) -> bool:
+        if row["job"] != job:
+            return False
+        if job == "hot":
+            return bool(row["inside_voxels"] >= WARNING_VOXELS or row["cells"] >= WARNING_CELLS)
+        return bool(row["inside_voxels"] > 1e6 and row["triangles"] <= 8332)
+
+    first, second = (
+        [statistics.median(seconds) for row, seconds in rows if under_the_rule(row)]
+        for rows in (session, other)
+    )
+    return first, second
+
+
+@pytest.mark.parametrize(
+    ("job", "time_range_s", "rows", "other_rows"),
+    [
+        ("hot", WINDOW_TIME_RANGE_AT_WARNING_S, 9, 9),
+        ("conv", CONVERGENCE_WINDOW_TIME_RANGE_S, 10, 5),
+    ],
+)
+def test_window_time_ranges_are_those_of_the_raw_data(
+    job: str, time_range_s: tuple[float, float], rows: int, other_rows: int
+) -> None:
+    # Issue #2920: the range of one process ended below what the window took.
+    session, other = _window_medians(job)
+    assert (len(session), len(other)) == (rows, other_rows)
+    assert (min(session), max(session)) == time_range_s
+    # Rows of two computers are not mixed in one range. No median of the faster one is above it;
+    # only the block, its shortest row, is below, by less than half a second.
+    assert max(other) <= time_range_s[1]
+    below = [seconds for seconds in other if seconds < time_range_s[0]]
+    assert below == [min(other)]
+    assert time_range_s[0] - below[0] < 0.5
 
 
 def test_measured_sizes_are_those_of_the_rows() -> None:

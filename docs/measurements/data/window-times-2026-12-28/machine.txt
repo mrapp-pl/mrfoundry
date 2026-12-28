@@ -4,4 +4,4 @@ CPU(s):                                  4
 Model name:                              Intel(R) Xeon(R) Processor @ 2.10GHz
 MemTotal:       16473216 kB
 Python 3.13.18 NumPy 2.5.5 SciPy 1.18.1
-branch of #2913 at 210ae320; models and spacings are those of ../window-and-child-2026-12-28/machine.txt
+branch of #2913 at 210ae320 (seven rows of the step: c5fcb455, which changes only the ranges of the question); models and spacings are those of ../window-and-child-2026-12-28/machine.txt

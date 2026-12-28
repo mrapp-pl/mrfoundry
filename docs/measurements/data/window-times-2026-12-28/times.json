@@ -1,6 +1,13 @@
 [
  {"model": "block_5e6", "job": "hot", "threads": 4, "inside_voxels": 5069638, "cells": 5256240, "triangles": 12, "seconds": [4.03, 4.21, 3.99], "one_process_seconds": [2.92, 3.0, 2.83]},
  {"model": "large_stl", "job": "hot", "threads": 4, "inside_voxels": 4985214, "cells": 46957680, "triangles": 1290432, "seconds": [98.3, 105.55, 100.38], "one_process_seconds": [95.12, 96.04, 96.27]},
+ {"model": "block_3e7", "job": "hot", "threads": 4, "inside_voxels": 30233088, "cells": 30843512, "triangles": 12, "seconds": [18.12, 17.31, 17.1]},
+ {"model": "plate_5e6", "job": "hot", "threads": 4, "inside_voxels": 5062423, "cells": 22069308, "triangles": 12, "seconds": [11.52, 11.28, 11.11]},
+ {"model": "plate_1e7", "job": "hot", "threads": 4, "inside_voxels": 10076709, "cells": 43746801, "triangles": 12, "seconds": [21.42, 22.55, 22.24]},
+ {"model": "housing_42e6", "job": "hot", "threads": 4, "inside_voxels": 1578820, "cells": 42549834, "triangles": 1238, "seconds": [22.09, 22.67, 22.63]},
+ {"model": "housing_81e6", "job": "hot", "threads": 4, "inside_voxels": 3020222, "cells": 81120360, "triangles": 1238, "seconds": [38.54, 38.36, 38.81]},
+ {"model": "large_step", "job": "hot", "threads": 4, "inside_voxels": 4971628, "cells": 46957680, "triangles": 8332, "seconds": [30.77, 30.3, 30.53]},
+ {"model": "large_bodies", "job": "hot", "threads": 4, "inside_voxels": 4984236, "cells": 46957680, "triangles": 30732, "seconds": [34.78, 35.45, 34.16]},
  {"model": "block_1e6", "job": "conv", "threads": 4, "inside_voxels": 1029000, "cells": 1093968, "triangles": 12, "seconds": [6.31, 6.01, 6.66], "one_process_seconds": [5.62, 5.08, 5.44]},
  {"model": "large_step_1e6", "job": "conv", "threads": 4, "inside_voxels": 1017165, "cells": 9726600, "triangles": 8332, "seconds": [49.08, 48.36, 48.59], "one_process_seconds": [38.95, 40.06, 39.87]},
  {"model": "block_1e6", "job": "conv", "threads": 1, "inside_voxels": 1029000, "cells": 1093968, "triangles": 12, "seconds": [7.12, 7.14, 7.64], "one_process_seconds": [5.92, 6.1, 6.09]},
