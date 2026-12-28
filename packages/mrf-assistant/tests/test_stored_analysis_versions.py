@@ -2,7 +2,8 @@
 
 The model is two invented boxes that overlap; one triangle of the first faces the wrong way. The
 old project is made as an older version made it: the import leaves the triangle as it is, so the
-overlap is empty in the grid and the modulus comes out too small (issue #2752).
+overlap is empty in the grid and the modulus comes out too small (issue #2752). The text of a stored
+import warning can be that of an older version, too (issue #2747).
 """
 
 import dataclasses
@@ -62,12 +63,12 @@ VERSION_CODES = {
 STORED_ANALYSIS_TOOLS = ["modulus_and_hot_spots", "feeding_zones", "feeding_routes", "grid_check"]
 
 
-def _project(folder: Path) -> Path:
+def _project(folder: Path, *, wrong_triangles: int = 1) -> Path:
     first = trimesh.creation.box((100.0, 60.0, 40.0)).subdivide()
     second = trimesh.creation.box((60.0, 60.0, 40.0)).subdivide()
     second.apply_translation((60.0, 0.0, 30.0))
     faces = np.array(first.faces)
-    faces[0] = faces[0, ::-1]
+    faces[:wrong_triangles] = faces[:wrong_triangles, ::-1]
     first = trimesh.Trimesh(first.vertices, faces, process=False)
     stl, path = folder / "two.stl", folder / "two.mrcast"
     both = trimesh.util.concatenate([first, second])
@@ -165,6 +166,45 @@ def test_the_repair_that_the_import_makes_today_is_not_advised(unturned: ToolCon
     codes = {warning.code for warning in _warnings(unturned, "modulus_and_hot_spots")}
     assert ImportWarningCode.TRIANGLES_TURNED.value in codes
     assert ImportWarningCode.INCONSISTENT_WINDING.value not in codes
+
+
+@pytest.fixture(scope="module")
+def overlapping(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
+    """The same boxes without a wrong triangle: the import warns about the overlap."""
+    return _context(_project(tmp_path_factory.mktemp("overlapping"), wrong_triangles=0))
+
+
+OVERLAP = ImportWarningCode.OVERLAPPING_SHELLS.value
+FORMER_TEXT = "2 of the 2 closed shells of the surface intersect; merge the bodies in CAD"
+
+
+def _with_former_text(record: AnalysisRecord, **changes: Any) -> AnalysisRecord:
+    """Return the record with another text of its warning about the overlap (issue #2642)."""
+    assert OVERLAP in {warning.code for warning in record.warnings}
+    update = {"message": FORMER_TEXT, **changes}
+    warnings = [
+        one.model_copy(update=update) if one.code == OVERLAP else one for one in record.warnings
+    ]
+    return record.model_copy(update={"warnings": warnings})
+
+
+@pytest.mark.parametrize("tool", STORED_ANALYSIS_TOOLS)
+def test_a_reworded_import_warning_comes_once_in_its_present_words(
+    overlapping: ToolContext, tool: str
+) -> None:
+    (present,) = (w.message for w in overlapping.imported.warnings if w.code.value == OVERLAP)
+    former = _with_former_text(_record(overlapping))
+    found = _warnings(_with_analyses(overlapping, former), tool)
+    assert found == _warnings(overlapping, tool)
+    assert [w.message for w in found if w.code == OVERLAP] == [present]
+
+
+def test_a_stored_warning_that_the_import_does_not_repeat_stays(overlapping: ToolContext) -> None:
+    record = _record(overlapping)
+    for changes in ({"code": ImportWarningCode.NOT_WATERTIGHT.value}, {"quantity": "other"}):
+        context = _with_analyses(overlapping, _with_former_text(record, **changes))
+        messages = [w.message for w in _warnings(context, "feeding_zones")]
+        assert messages.count(FORMER_TEXT) == 1
 
 
 def test_both_reasons_for_a_new_analysis_give_one_warning(unturned: ToolContext) -> None:
