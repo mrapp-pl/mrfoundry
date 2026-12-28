@@ -1,0 +1,255 @@
+"""What the tools say about an analysis that another version of the program stored.
+
+The model is two invented boxes that overlap; one triangle of the first faces the wrong way. The
+old project is made as an older version made it: the import leaves the triangle as it is, so the
+overlap is empty in the grid and the modulus comes out too small (issue #2752).
+"""
+
+import dataclasses
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import trimesh
+
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD_VERSION,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
+    VolumeFallback,
+)
+from mrfoundry.analysis.stored_analysis import FIRST_TRIANGLE_REPAIR_GRID_VERSION
+from mrfoundry.assistant.call_log import CallLog, LoggedWarning
+from mrfoundry.assistant.read_tools import (
+    INCONSISTENT_MODULUS_CODE,
+    NEWER_DISTANCE_ANALYSIS_CODE,
+    NEWER_MODULUS_METHOD_CODE,
+    OLD_DISTANCE_ANALYSIS_CODE,
+    OLD_MODULUS_METHOD_CODE,
+    OTHER_VALUES_CODE,
+    PROGRAM_WARNING_CODES,
+    UNTURNED_TRIANGLES_CODE,
+    read_only_registry,
+)
+from mrfoundry.assistant.tools import SelectedRisers, ToolContext, execute
+from mrfoundry.geometry import model_readers
+from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.geometry.surface_mesh import ImportWarningCode
+from mrfoundry.geometry.triangle_orientation import OrientedSurface
+from mrfoundry.mesh import GENERATOR_VERSION
+from mrfoundry.project import AnalysisRecord, load_project
+from mrfoundry.workflow import (
+    create_project_from_import,
+    import_casting_model,
+    run_distance_analysis,
+)
+
+STL_ONLY = ReaderRegistry([StlReader()])
+SPACING_M = 0.005
+OLD_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
+NEWER_GRID = str(int(GENERATOR_VERSION) + 1)
+NEWER_ANALYSIS = str(int(ANALYSIS_VERSION) + 1)
+NEWER_MODULUS = str(int(MODULUS_METHOD_VERSION) + 1)
+VERSION_CODES = {
+    NEWER_DISTANCE_ANALYSIS_CODE,
+    NEWER_MODULUS_METHOD_CODE,
+    OLD_DISTANCE_ANALYSIS_CODE,
+    OLD_MODULUS_METHOD_CODE,
+    UNTURNED_TRIANGLES_CODE,
+}
+STORED_ANALYSIS_TOOLS = ["modulus_and_hot_spots", "feeding_zones", "feeding_routes", "grid_check"]
+
+
+def _project(folder: Path) -> Path:
+    first = trimesh.creation.box((100.0, 60.0, 40.0)).subdivide()
+    second = trimesh.creation.box((60.0, 60.0, 40.0)).subdivide()
+    second.apply_translation((60.0, 0.0, 30.0))
+    faces = np.array(first.faces)
+    faces[0] = faces[0, ::-1]
+    first = trimesh.Trimesh(first.vertices, faces, process=False)
+    stl, path = folder / "two.stl", folder / "two.mrcast"
+    both = trimesh.util.concatenate([first, second])
+    assert isinstance(both, trimesh.Trimesh)
+    both.export(stl)
+    create_project_from_import(import_casting_model(stl, "mm", registry=STL_ONLY), path, name="two")
+    run_distance_analysis(path, SPACING_M, registry=STL_ONLY)
+    return path
+
+
+def _context(path: Path) -> ToolContext:
+    return ToolContext(loaded=load_project(path), readers=STL_ONLY, max_grid_check_voxels=10**9)
+
+
+@pytest.fixture(scope="module")
+def current(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
+    return _context(_project(tmp_path_factory.mktemp("current")))
+
+
+@pytest.fixture(scope="module")
+def unturned(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
+    """The project of a version that did not turn the triangle; it is read by the present one."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(model_readers, "orient_triangles", OrientedSurface)
+        context = _context(_project(tmp_path_factory.mktemp("unturned")))
+    record = _record(context)
+    generator = record.grid["generator"]
+    assert isinstance(generator, dict)
+    grid = {**record.grid, "generator": {**generator, "version": OLD_GRID}}
+    return _with_analyses(context, record.model_copy(update={"grid": grid}))
+
+
+def _record(context: ToolContext) -> AnalysisRecord:
+    return context.loaded.project.analyses[-1]
+
+
+def _with_analyses(context: ToolContext, *analyses: AnalysisRecord) -> ToolContext:
+    project = context.loaded.project.model_copy(update={"analyses": list(analyses)})
+    return ToolContext(
+        loaded=dataclasses.replace(context.loaded, project=project),
+        readers=STL_ONLY,
+        max_grid_check_voxels=10**9,
+    )
+
+
+def _with_modulus(record: AnalysisRecord, **changes: Any) -> AnalysisRecord:
+    assert record.modulus is not None
+    return record.model_copy(update={"modulus": record.modulus.model_copy(update=changes)})
+
+
+def _warnings(context: ToolContext, tool: str, **arguments: Any) -> tuple[LoggedWarning, ...]:
+    if tool == "feeding_routes":
+        analysis = _record(context)
+        risers = SelectedRisers((1,), analysis, math.hypot(*analysis.spacing_m))
+        context = dataclasses.replace(context, risers=risers)
+    record = execute(read_only_registry(), CallLog(), context, tool, arguments)
+    assert record.error is None, record.error
+    return record.warnings
+
+
+def _about_versions(warnings: tuple[LoggedWarning, ...]) -> list[str]:
+    return [warning.code for warning in warnings if warning.code in VERSION_CODES]
+
+
+@pytest.mark.parametrize("tool", STORED_ANALYSIS_TOOLS)
+def test_a_current_analysis_has_no_warning_about_its_version(
+    current: ToolContext, tool: str
+) -> None:
+    assert _about_versions(_warnings(current, tool)) == []
+
+
+@pytest.mark.parametrize("tool", STORED_ANALYSIS_TOOLS)
+def test_an_analysis_from_before_the_triangles_were_turned_has_a_warning(
+    unturned: ToolContext, tool: str
+) -> None:
+    warnings = _warnings(unturned, tool)
+    assert _about_versions(warnings) == [UNTURNED_TRIANGLES_CODE]
+    (warning,) = (one for one in warnings if one.code == UNTURNED_TRIANGLES_CODE)
+    assert "the modulus" in warning.message
+    assert warning.message.endswith("; run the analysis again")
+
+
+def test_the_warned_modulus_is_much_too_small(current: ToolContext, unturned: ToolContext) -> None:
+    new, old = _record(current).modulus, _record(unturned).modulus
+    assert new is not None
+    assert old is not None
+    assert new.modulus_m is not None
+    assert old.modulus_m is not None
+    assert old.modulus_m < 0.9 * new.modulus_m
+
+
+def test_the_repair_that_the_import_makes_today_is_not_advised(unturned: ToolContext) -> None:
+    stored = {warning.code for warning in _record(unturned).warnings}
+    assert ImportWarningCode.INCONSISTENT_WINDING.value in stored
+    codes = {warning.code for warning in _warnings(unturned, "modulus_and_hot_spots")}
+    assert ImportWarningCode.TRIANGLES_TURNED.value in codes
+    assert ImportWarningCode.INCONSISTENT_WINDING.value not in codes
+
+
+def test_both_reasons_for_a_new_analysis_give_one_warning(unturned: ToolContext) -> None:
+    older = _record(unturned).model_copy(update={"version": "4"})
+    warnings = _warnings(_with_analyses(unturned, older), "feeding_zones")
+    assert _about_versions(warnings) == [UNTURNED_TRIANGLES_CODE]
+
+
+def test_the_current_analysis_is_named_instead_of_a_new_one(unturned: ToolContext) -> None:
+    record = _record(unturned)
+    context = dataclasses.replace(
+        _with_analyses(unturned, record, record), current_analysis_number=2
+    )
+    messages = {w.code: w.message for w in _warnings(context, "feeding_zones", analysis_number=1)}
+    assert messages[UNTURNED_TRIANGLES_CODE].endswith("; use the current analysis 2")
+
+
+@pytest.mark.parametrize("tool", STORED_ANALYSIS_TOOLS)
+def test_a_newer_analysis_asks_for_an_update(current: ToolContext, tool: str) -> None:
+    newer = _record(current).model_copy(update={"version": NEWER_ANALYSIS})
+    warnings = _warnings(_with_analyses(current, newer), tool)
+    assert _about_versions(warnings) == [NEWER_DISTANCE_ANALYSIS_CODE]
+    (warning,) = (one for one in warnings if one.code == NEWER_DISTANCE_ANALYSIS_CODE)
+    assert warning.message.endswith("; update mrFOUNDRY")
+    assert not any("run the analysis again" in one.message for one in warnings)
+
+
+def _about_the_surface(warnings: tuple[LoggedWarning, ...]) -> str:
+    """The message that the surface does not fit the voxel grid."""
+    quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
+    (message,) = (one.message for one in warnings if one.quantity == quantity)
+    return message
+
+
+def test_a_turned_surface_is_no_other_model(unturned: ToolContext) -> None:
+    record = _record(unturned)
+    two = dataclasses.replace(_with_analyses(unturned, record, record), current_analysis_number=2)
+    for context, arguments in ((unturned, {}), (two, {"analysis_number": 1})):
+        message = _about_the_surface(_warnings(context, "feeding_zones", **arguments))
+        assert message.endswith("the triangles were turned after the analysis was stored")
+
+
+@pytest.mark.parametrize("tool", STORED_ANALYSIS_TOOLS)
+def test_a_newer_analysis_of_another_surface_asks_for_an_update_only(
+    unturned: ToolContext, tool: str
+) -> None:
+    # A later version can turn triangles that this one leaves, so the surface does not fit.
+    record = _record(unturned)
+    generator = record.grid["generator"]
+    assert isinstance(generator, dict)
+    grid = {**record.grid, "generator": {**generator, "version": NEWER_GRID}}
+    newer = record.model_copy(update={"version": NEWER_ANALYSIS, "grid": grid})
+    warnings = _warnings(_with_analyses(unturned, newer), tool)
+    message = _about_the_surface(warnings)
+    assert message.endswith("is not the one the voxel grid was made from")
+    assert not any("run the analysis again" in one.message for one in warnings)
+
+
+def test_a_present_analysis_of_another_surface_keeps_the_advice(unturned: ToolContext) -> None:
+    record = _record(unturned)
+    generator = record.grid["generator"]
+    assert isinstance(generator, dict)
+    grid = {**record.grid, "generator": {**generator, "version": GENERATOR_VERSION}}
+    present = record.model_copy(update={"grid": grid})
+    message = _about_the_surface(
+        _warnings(_with_analyses(unturned, present), "modulus_and_hot_spots")
+    )
+    assert message.endswith("; run the analysis again on this model")
+
+
+def test_a_newer_modulus_asks_for_an_update(current: ToolContext) -> None:
+    record = _record(current)
+    assert record.modulus is not None
+    assert record.modulus.modulus_m is not None
+    # A value that this program does not get: no advice may lead to a new analysis.
+    newer = _with_modulus(record, version=NEWER_MODULUS, modulus_m=1.1 * record.modulus.modulus_m)
+    context = _with_analyses(current, newer)
+    warnings = _warnings(context, "modulus_and_hot_spots")
+    assert _about_versions(warnings) == [NEWER_MODULUS_METHOD_CODE]
+    messages = {one.code: one.message for one in warnings}
+    for code in (NEWER_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE):
+        assert messages[code].endswith("; update mrFOUNDRY")
+    messages = {one.code: one.message for one in _warnings(context, "grid_check")}
+    assert messages[OTHER_VALUES_CODE].endswith("; update mrFOUNDRY")
+
+
+def test_the_model_sees_the_codes() -> None:
+    assert VERSION_CODES <= PROGRAM_WARNING_CODES

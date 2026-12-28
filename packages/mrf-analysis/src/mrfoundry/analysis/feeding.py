@@ -83,6 +83,16 @@ Method
    zone with the smaller label is taken, then the lowest index in the other zone. The
    position is the midpoint of the two voxel centers.
 
+7. **Gaps between bodies.** The grid can join two separate bodies of the surface mesh that nearly
+   touch, such as a riser drawn 0.2 mm above the casting. A route then leads across mold. The gaps
+   that a route cannot do without are recorded (:attr:`FeedingRoute.gaps`, :mod:`.body_gaps`). A
+   body that only stands beside the route is none, though a neck next to it can read too wide. The
+   routes, the radii and the deficits stay the same. For an unfed zone the nearest body that the
+   grid kept apart from its own is given (:attr:`FeedingRoute.kept_apart`). A gap in or next to a
+   riser zone that no route and no unfed zone names is given by :attr:`FeedingAnalysis.riser_gaps`:
+   that riser may not touch the casting. All of this is only known on a field with its surface
+   mesh.
+
 Every zone without a riser is an isolated hot spot
 --------------------------------------------------
 
@@ -97,7 +107,8 @@ Hence ``r_low - r_neck >= prominence > min_prominence_m``. The first neck
 of every route therefore has a deficit larger than ``min_prominence_m``, whichever of the
 two zones is thicker. In the words of ``lit_modulus.md``: every maximum without a
 monotonic path to a riser is an **isolated hot spot**, and every zone without a riser of
-its own is one. The Heuvers warning (below) is therefore given for every fed zone: it says
+its own is one. The Heuvers warning (below) is therefore given for every fed zone
+whose route crosses no gap between bodies (step 7): it says
 that the hot spot needs its own riser, padding of the necks on its route by the deficit, or
 a chill. Its value, the largest deficit, is how much padding that would take.
 
@@ -118,12 +129,19 @@ Warnings (rule 11)
 ------------------
 
 - An unfed zone (:data:`FEEDING_UNFED_ZONE_QUANTITY`, the inscribed radius of its hot
-  spot in meters): its body has no riser zone.
+  spot in meters): its body has no riser zone. The message names a near body that the grid kept
+  apart, if there is one.
+- A route across a gap (:data:`FEEDING_ACROSS_GAP_QUANTITY`, the largest deficit of the necks of
+  its route in meters): the grid joined two bodies on it. It takes the place of the next warning:
+  where mold lies between the two bodies, padding a neck does not help, and where the two are one
+  casting, the analysis has to be repeated on the merged model.
+- A gap at a riser zone (:data:`FEEDING_RISER_GAP_QUANTITY`, the gap in meters), when no route
+  and no unfed zone names it.
 - An isolated hot spot (:data:`FEEDING_HEUVERS_DEFICIT_QUANTITY`, the largest deficit of
   the necks of its route in meters; given whenever that deficit is larger than zero, which
-  is every fed zone of a :func:`find_hot_spots` analysis): the message names the worst
-  neck and its voxel, the inversion, if any (or an undecided one), and how much larger the
-  deficit can be because of the grid (step 5), if that is bounded.
+  is every fed zone of a :func:`find_hot_spots` analysis, unless its route crosses a gap): the
+  message names the worst neck and its voxel, the inversion, if any (or an undecided one), and how
+  much larger the deficit can be because of the grid (step 5), if that is bounded.
 
 The warnings are recorded in the provenance of every route and of the whole analysis, in the
 same form as those of :mod:`.hot_spots`.
@@ -138,11 +156,25 @@ import math
 import operator
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Final, NamedTuple
 
 import numpy as np
 
 from mrfoundry.analysis._provenance import warning_provenance
+from mrfoundry.analysis.body_gaps import (
+    KeptApartBody,
+    RiserGap,
+    RouteGap,
+    body_of_cells,
+    find_contacts,
+    joined_by_contacts,
+    kept_apart_neighbors,
+    mesh_bodies,
+    riser_gaps,
+    route_gaps,
+    zone_nearest,
+)
 from mrfoundry.analysis.edt_field import DistanceReference
 from mrfoundry.analysis.hot_spots import (
     DEFAULT_MIN_PROMINENCE_DIAGONALS,
@@ -152,12 +184,16 @@ from mrfoundry.analysis.hot_spots import (
     ZoneConnection,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS, near_bodies
 
 __all__ = [
+    "FEEDING_ACROSS_GAP_QUANTITY",
     "FEEDING_HEUVERS_DEFICIT_QUANTITY",
     "FEEDING_METHOD",
     "FEEDING_METHOD_VERSION",
+    "FEEDING_RISER_GAP_QUANTITY",
     "FEEDING_RISER_POSITION",
     "FEEDING_UNFED_ZONE_QUANTITY",
     "FeedingAnalysis",
@@ -170,7 +206,7 @@ __all__ = [
 FEEDING_METHOD: Final = "mrfoundry.analysis.feeding.widest_path_heuvers"
 """Name of the feeding-route method recorded in the provenance."""
 
-FEEDING_METHOD_VERSION: Final = "3"
+FEEDING_METHOD_VERSION: Final = "4"
 """Version of the method. Bump it whenever the same hot spot analysis and risers would give
 different routes, checks or warnings."""
 
@@ -182,11 +218,24 @@ FEEDING_HEUVERS_DEFICIT_QUANTITY: Final = "feeding_heuvers_deficit"
 """Quantity name of the warning about an isolated hot spot: a fed zone without a riser of its
 own, whose route has a neck thinner than the hot spot behind it (Heuvers criterion). Its
 value is the largest deficit ``r_far_peak - r_neck`` of the necks of the route, in meters.
-Every fed zone of a :func:`find_hot_spots` analysis gets one (module docstring)."""
+Every fed zone of a :func:`find_hot_spots` analysis gets one, unless its route leads across a gap
+(module docstring)."""
+
+FEEDING_ACROSS_GAP_QUANTITY: Final = "feeding_across_gap"
+"""Quantity name of the warning about a fed zone whose route leads across the gap between two
+separate bodies that the voxel grid joined. Its value is the largest deficit of the route, in
+meters, as for :data:`FEEDING_HEUVERS_DEFICIT_QUANTITY`, whose place it takes."""
+
+FEEDING_RISER_GAP_QUANTITY: Final = "feeding_riser_gap"
+"""Quantity name of the warning about a gap between separate bodies in or next to a riser zone,
+which no route and no unfed zone names. Its value is the gap in meters."""
 
 FEEDING_RISER_POSITION: Final = "hot_spot_of_riser_zone"
 """How the position of a riser is modeled, recorded in the provenance: a riser zone is
 assumed to be fed at its hot spot (module docstring, "Riser position")."""
+
+_GAP_DIGITS: Final = 3
+"""Significant digits of a gap in a message, as in :mod:`mrfoundry.mesh.near_bodies`."""
 
 _HALF_OFFSETS: Final[tuple[tuple[int, int, int], ...]] = tuple(
     (i, j, k) for i, j, k in itertools.product((-1, 0, 1), repeat=3) if (i, j, k) > (0, 0, 0)
@@ -292,6 +341,12 @@ class FeedingRoute:
             tolerance, so that the grid cannot tell which hot spot is larger; ``None``
             otherwise.
         undecided_inversion_m: That excess of radius (0 without such a pair).
+        gaps: The gaps between separate bodies that the voxel grid joined on this route, from
+            ``zone`` toward the riser (module docstring, step 7); empty when there is none or
+            when no mesh tells.
+        kept_apart: For an unfed zone, the nearest body that the voxel grid kept apart from its
+            own, one with a riser zone first (module docstring, step 7); ``None`` when there is
+            none nearby or when no mesh tells.
     """
 
     zone: int
@@ -306,6 +361,8 @@ class FeedingRoute:
     max_deficit_error_m: float | None = None
     undecided_inversion: tuple[int, int] | None = None
     undecided_inversion_m: float = 0.0
+    gaps: tuple[RouteGap, ...] = ()
+    kept_apart: KeptApartBody | None = None
 
     @property
     def fed(self) -> bool:
@@ -348,6 +405,8 @@ class FeedingRoute:
                 None if self.undecided_inversion is None else list(self.undecided_inversion)
             ),
             "undecided_inversion_m": self.undecided_inversion_m,
+            "gaps": [gap.to_provenance() for gap in self.gaps],
+            "kept_apart": None if self.kept_apart is None else self.kept_apart.to_provenance(),
             "necks": [neck.to_provenance() for neck in self.necks],
             "warnings": [warning_provenance(w) for w in self.warnings],
         }
@@ -365,7 +424,12 @@ class FeedingAnalysis:
         inversion_tolerance_m: A difference of the hot spot radii not larger than this is
             undecided, not an inversion: half a voxel diagonal, or on the field of a bare grid
             ``analysis.min_prominence_m``, at most its default (module docstring).
-        warnings: All warnings of the routes (rule 11).
+        warnings: All warnings of the routes, then those of the riser zones (rule 11).
+        riser_gaps: Gaps between separate bodies at riser zones that no route names (module
+            docstring, step 7).
+        joined_bodies: The pairs of separate bodies of the mesh that the grid joined, by the labels
+            of :attr:`~mrfoundry.analysis.body_gaps.RouteGap.bodies`; ``None`` when no mesh with
+            more than one body tells them apart.
     """
 
     analysis: HotSpotAnalysis
@@ -373,6 +437,8 @@ class FeedingAnalysis:
     routes: tuple[FeedingRoute, ...]
     inversion_tolerance_m: float
     warnings: tuple[RuleWarning, ...] = ()
+    riser_gaps: tuple[RiserGap, ...] = ()
+    joined_bodies: frozenset[tuple[int, int]] | None = None
 
     @property
     def has_warnings(self) -> bool:
@@ -401,6 +467,7 @@ class FeedingAnalysis:
             "riser_zones": list(self.riser_zones),
             "riser_position": FEEDING_RISER_POSITION,
             "routes": [route.to_provenance() for route in self.routes],
+            "riser_gaps": [gap.to_provenance() for gap in self.riser_gaps],
             "warnings": [warning_provenance(w) for w in self.warnings],
         }
 
@@ -654,6 +721,120 @@ def _deficit_error_m(analysis: HotSpotAnalysis, neck: ZoneConnection) -> float |
     return math.hypot(*analysis.field.grid.spacing_m) / 2 + neck.neck_radius_uncertainty_m
 
 
+class _BodyGaps(NamedTuple):
+    """What the mesh tells about gaps between bodies (module docstring, step 7)."""
+
+    after: dict[int, tuple[RouteGap, ...]]  # between the hot spots of a fed zone and the next one
+    kept_apart: dict[int, KeptApartBody]  # by unfed zone
+    at_risers: tuple[RiserGap, ...]
+    joined: frozenset[tuple[int, int]] | None  # the pairs of bodies that the grid joined
+
+
+def _body_gaps(
+    analysis: HotSpotAnalysis,
+    parent: dict[int, int],
+    geometry: dict[int, _NeckGeometry],
+    unfed: list[int],
+    risers: tuple[int, ...],
+) -> _BodyGaps:
+    """The gaps between bodies; none when no mesh tells the bodies apart."""
+    field = analysis.field
+    body_of_face = mesh_bodies(field)
+    if body_of_face is None or field.surface_mesh is None:
+        return _BodyGaps({}, {}, (), None)
+    pairs = near_bodies(field.surface_mesh, field.grid, body_of_face)
+    if not pairs:
+        return _BodyGaps({}, {}, (), frozenset())
+    spots = [spot.index for spot in analysis.hot_spots]
+    touching = [(link.zone_a, link.zone_b) for link in analysis.connections]
+    contacts = find_contacts(field, body_of_face, pairs, analysis.zones, touching)
+    after = {}
+    if contacts is not None:
+        pairs = joined_by_contacts(pairs, contacts)
+        ways = {
+            far: (spots[far - 1], spots[parent[far] - 1], neck.radius_m)
+            for far, neck in geometry.items()
+        }
+        after = route_gaps(field, analysis.zones, pairs, contacts, parent, ways)
+    body_of_zone = body_of_cells(field, body_of_face, spots)
+    kept_apart = kept_apart_neighbors(
+        pairs, body_of_zone, unfed, risers, partial(zone_nearest, field, analysis.zones)
+    )
+    named = {gap.bodies for gaps in after.values() for gap in gaps}
+    named |= {near.bodies for near in kept_apart.values()}
+    at_risers = riser_gaps(field, analysis.zones, pairs, contacts, body_of_zone, risers, named)
+    joined = frozenset(pair.bodies for pair in pairs if pair.joined)
+    return _BodyGaps(after, kept_apart, at_risers, joined)
+
+
+def _gaps_along(
+    path: tuple[int, ...], after: dict[int, tuple[RouteGap, ...]]
+) -> tuple[RouteGap, ...]:
+    """The gaps on a route from its start on, each once: at a neck rather than in a zone."""
+    along = [gap for zone in path[:-1] for gap in after.get(zone, ())]
+    kept: dict[tuple[int, int], RouteGap] = {}
+    for gap in sorted(along, key=lambda gap: -len(gap.zones)):
+        kept.setdefault(gap.bodies, gap)
+    return tuple(gap for gap in along if kept[gap.bodies] is gap)
+
+
+def _place_text_mm(place_m: tuple[float, float, float]) -> str:
+    x, y, z = (value * 1e3 for value in place_m)
+    return f"({x:.1f}, {y:.1f}, {z:.1f}) mm"
+
+
+def _gap_text_mm(gap_m: float) -> str:
+    return f"{format_significant(m_to_mm(gap_m), _GAP_DIGITS)} mm"
+
+
+def _kept_apart_text(near: KeptApartBody) -> str:
+    """End of the message about an unfed zone with a near body."""
+    which = f"riser zone {near.zone}" if near.has_riser else f"zone {near.zone}, without a riser,"
+    return (
+        f"; {which} lies behind a gap of {_gap_text_mm(near.gap_m)} at "
+        f"{_place_text_mm(near.place_m)} between two separate bodies, which the voxel grid keeps "
+        "apart: if they form one casting, merge them in CAD and repeat the analysis; if the gap is "
+        "meant, the zone needs a riser of its own"
+    )
+
+
+def _riser_gap_text(gap: RiserGap) -> str:
+    """Message about a gap at a riser zone."""
+    where = (
+        f"riser zone {gap.zones[0]} runs across"
+        if len(gap.zones) == 1
+        else f"zones {gap.zones[0]} and {gap.zones[1]} lie on the two sides of"
+    )
+    return (
+        f"{where} a gap between two separate bodies, {_gap_text_mm(gap.gap_m)} at "
+        f"{_place_text_mm(gap.place_m)}, which the voxel grid "
+        f"{'joined' if gap.joined else 'keeps apart'}: if they form one casting, merge them in CAD "
+        "and repeat the analysis; if the gap is meant, nothing feeds across it"
+    )
+
+
+def _across_gap_text(path: tuple[int, ...], gaps: tuple[RouteGap, ...]) -> str:
+    """Message about a route across gaps between bodies."""
+    listed = [
+        f"{_gap_text_mm(gap.gap_m)} at {_place_text_mm(gap.place_m)} "
+        + (
+            f"in zone {gap.zones[0]}"
+            if len(gap.zones) == 1
+            else f"at the neck between zones {gap.zones[0]} and {gap.zones[1]}"
+        )
+        for gap in gaps[:MAX_LISTED_PAIRS]
+    ]
+    if len(gaps) > len(listed):
+        listed.append(f"and {len(gaps) - len(listed)} more")
+    return (
+        f"zone {path[0]} has no riser of its own, and its route to the riser on zone {path[-1]} "
+        f"leads across {'a gap' if len(gaps) == 1 else f'{len(gaps)} gaps'} between separate "
+        f"bodies that the voxel grid joined ({'; '.join(listed)}): if the bodies form one casting, "
+        "merge them in CAD and repeat the analysis; if a gap is meant, nothing feeds across "
+        "it: give the part behind it its own riser or put a chill on it"
+    )
+
+
 def deficit_error_mm(error_m: float) -> float:
     """``error_m`` (:attr:`FeedingRoute.max_deficit_error_m`) in millimeters, rounded up to two
     decimals: a text says "at most"."""
@@ -672,7 +853,8 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
 
     Returns:
         The routes of the zones without a riser, with their Heuvers checks and warnings:
-        one warning for every zone without a riser (module docstring).
+        one warning for every zone without a riser, and one for every gap at the riser zones that
+        no route names (module docstring).
 
     Raises:
         TypeError: If ``analysis`` is not a :class:`HotSpotAnalysis` or a riser zone is not
@@ -712,6 +894,8 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         )
     geometry = _neck_geometry(analysis, parent, tree, voxels, sorted(paths))
     connections = {(c.zone_a, c.zone_b): c for c in analysis.connections}
+    unfed = [zone for zone in range(1, zone_count + 1) if zone not in risers and zone not in paths]
+    after, kept_apart, at_risers, joined = _body_gaps(analysis, parent, geometry, unfed, risers)
     # One check per neck and far peak, shared by all the routes through that neck that see
     # the same far peak (the checks are immutable).
     checks_by_peak: dict[tuple[int, int], NeckCheck] = {}
@@ -722,6 +906,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         if zone in risers:
             continue
         if zone not in paths:
+            near = kept_apart.get(zone)
             warning = RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=FEEDING_UNFED_ZONE_QUANTITY,
@@ -729,6 +914,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                 message=(
                     f"zone {zone} (hot spot of inscribed radius {radius[zone] * 1e3:.2f} mm) "
                     "is in a body without a riser zone: it is not fed"
+                    + ("" if near is None else _kept_apart_text(near))
                 ),
             )
             all_warnings.append(warning)
@@ -743,6 +929,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                     inversion=None,
                     inversion_m=0.0,
                     warnings=(warning,),
+                    kept_apart=near,
                 )
             )
             continue
@@ -786,7 +973,17 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         ]
         max_deficit_error_m = max(bounds) - max_deficit_m if bounds else None
         warnings: list[RuleWarning] = []
-        if max_deficit_m > 0.0:
+        gaps = _gaps_along(path, after)
+        if gaps:
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=FEEDING_ACROSS_GAP_QUANTITY,
+                    value=max_deficit_m,
+                    message=_across_gap_text(path, gaps),
+                )
+            )
+        elif max_deficit_m > 0.0:
             worst = max(checks, key=lambda check: check.deficit_m)  # first of equal ones
             x, y, z = (value * 1e3 for value in worst.position_m)
             neck_text, peak_text = _neck_texts_mm(worst.neck_radius_m, worst.far_peak_radius_m)
@@ -843,12 +1040,24 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                 max_deficit_error_m=max_deficit_error_m,
                 undecided_inversion=undecided,
                 undecided_inversion_m=0.0 if undecided is None else excess_m,
+                gaps=gaps,
             )
         )
+    all_warnings.extend(
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=FEEDING_RISER_GAP_QUANTITY,
+            value=gap.gap_m,
+            message=_riser_gap_text(gap),
+        )
+        for gap in at_risers
+    )
     return FeedingAnalysis(
         analysis=analysis,
         riser_zones=risers,
         routes=tuple(routes),
         inversion_tolerance_m=inversion_tolerance_m,
         warnings=tuple(all_warnings),
+        riser_gaps=at_risers,
+        joined_bodies=joined,
     )

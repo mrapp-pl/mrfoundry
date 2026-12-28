@@ -12,6 +12,7 @@ from typing import Final, Literal, cast
 
 from pydantic import Field
 
+from mrfoundry.analysis import closed_gaps as analysis_closed_gaps
 from mrfoundry.analysis import convergence as analysis_convergence
 from mrfoundry.analysis import distance_analysis as analysis_distance_analysis
 from mrfoundry.analysis import feeding as analysis_feeding
@@ -41,7 +42,18 @@ from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     zone_moduli,
 )
-from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION, RegionModulus, casting_modulus
+from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD_VERSION,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
+    RegionModulus,
+    VolumeFallback,
+    casting_modulus,
+)
+from mrfoundry.analysis.stored_analysis import (
+    predates_triangle_repair,
+    turned_since_stored,
+    without_unturned_triangles,
+)
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
 from mrfoundry.assistant.comparison import EVEN_FLOW_CODE, UNKNOWN_ERROR_CODE, comparison_tool
 from mrfoundry.assistant.tool_data import (
@@ -118,6 +130,8 @@ __all__ = [
     "INCONSISTENT_MODULUS_CODE",
     "MODEL_SUMMARY",
     "MODULUS_AND_HOT_SPOTS",
+    "NEWER_DISTANCE_ANALYSIS_CODE",
+    "NEWER_MODULUS_METHOD_CODE",
     "OLDER_ANALYSIS_CODE",
     "OLD_DISTANCE_ANALYSIS_CODE",
     "OLD_MODULUS_METHOD_CODE",
@@ -125,6 +139,7 @@ __all__ = [
     "PROGRAM_QUANTITIES",
     "PROGRAM_WARNING_CODES",
     "ROUTES_NOT_CHECKED_CODE",
+    "UNTURNED_TRIANGLES_CODE",
     "read_only_registry",
 ]
 
@@ -133,6 +148,16 @@ OLD_MODULUS_METHOD_CODE: Final = "old_modulus_method"
 
 OLD_DISTANCE_ANALYSIS_CODE: Final = "old_distance_analysis"
 """Code of the warning that a stored distance field comes from an older version of the analysis."""
+
+UNTURNED_TRIANGLES_CODE: Final = "stored_before_triangle_repair"
+"""Code of the warning that an analysis was stored before the import turned triangles that face the
+wrong way, and the model has such triangles."""
+
+NEWER_DISTANCE_ANALYSIS_CODE: Final = "newer_distance_analysis"
+"""Code of the warning that a stored distance field comes from a newer version of the analysis."""
+
+NEWER_MODULUS_METHOD_CODE: Final = "newer_modulus_method"
+"""Code of the warning that a stored modulus comes from a newer version of its method."""
 
 INCONSISTENT_MODULUS_CODE: Final = "inconsistent_modulus"
 """Code of the warning that a stored modulus is not its stored volume over its cooling area."""
@@ -149,7 +174,8 @@ ROUTES_NOT_CHECKED_CODE: Final = "feeding_routes_not_checked"
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
     | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
-    | {OLD_DISTANCE_ANALYSIS_CODE}
+    | {OLD_DISTANCE_ANALYSIS_CODE, UNTURNED_TRIANGLES_CODE}
+    | {NEWER_DISTANCE_ANALYSIS_CODE, NEWER_MODULUS_METHOD_CODE}
     | {OTHER_VALUES_CODE, ROUTES_NOT_CHECKED_CODE}
     | {UNKNOWN_ERROR_CODE, EVEN_FLOW_CODE}
 )
@@ -169,6 +195,7 @@ def _quantities(module: ModuleType) -> Iterable[str]:
 PROGRAM_QUANTITIES: Final = frozenset(
     quantity
     for module in (
+        analysis_closed_gaps,
         analysis_convergence,
         analysis_distance_analysis,
         analysis_feeding,
@@ -465,6 +492,58 @@ def _new_analysis_advice(number: int, context: ToolContext) -> str:
     return f"use the current analysis {current}"
 
 
+def _is_of_newer_program(record: AnalysisRecord) -> bool:
+    modulus = record.modulus
+    return record.is_newer_than(ANALYSIS_VERSION) or (
+        modulus is not None and modulus.is_newer_than(MODULUS_METHOD_VERSION)
+    )
+
+
+def _stored_values_advice(number: int, record: AnalysisRecord, context: ToolContext) -> str:
+    """What to do when the stored values of ``record`` are not those of this program.
+
+    A new analysis would replace the values of a newer program by those of an older method.
+    """
+    if _is_of_newer_program(record):
+        return "update mrFOUNDRY"
+    return _new_analysis_advice(number, context)
+
+
+_OTHER_MODEL_ADVICE: Final = "; run the analysis again on this model"
+"""The end of the warning of the hot spot step that the surface does not fit the grid."""
+_TURNED_SURFACE_MESSAGE: Final = (
+    "the volume V of the modulus V/A is counted in whole voxels, so the modulus of a feeding zone "
+    "can be several percent too large or too small: the triangles were turned after the analysis "
+    "was stored"
+)
+
+
+def _without_other_advice(
+    warnings: Iterable[AnalysisWarning], record: AnalysisRecord, current: Iterable[ImportWarning]
+) -> tuple[AnalysisWarning, ...]:
+    """``warnings`` of the hot spot step for a ``record`` that has a warning about its version.
+
+    When the surface does not fit the grid, the step gives another model as the reason and asks for
+    a new analysis. The warning about the version says what to do, and that can be something else.
+    The reason is not another model either when the import turns the triangles only now
+    (``current`` are its warnings).
+    """
+    quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
+    turned = turned_since_stored(record, current)
+
+    def message(text: str) -> str:
+        if turned:
+            return _TURNED_SURFACE_MESSAGE
+        return text.removesuffix(_OTHER_MODEL_ADVICE)
+
+    return tuple(
+        warning.model_copy(update={"message": message(warning.message)})
+        if warning.quantity == quantity
+        else warning
+        for warning in warnings
+    )
+
+
 def _hot_spots(
     inputs: AnalysisInput,
     context: ToolContext,
@@ -487,12 +566,17 @@ def _hot_spots(
     context.raise_if_cancelled()
     result = analyze_hot_spots(field, imported.mesh)
     context.raise_if_cancelled()
+    about_version = _analysis_version_warnings(
+        record, _stored_values_advice(number, record, context)
+    )
+    steps = [result.warnings, *(zone.warnings for zone in result.zones)]
+    if about_version or _is_of_newer_program(record):
+        steps = [_without_other_advice(step, record, imported.warnings) for step in steps]
     # The stored ones last: a project can hold any number of them, also copies of the others.
     warnings = _warnings(
         imported.warnings,
-        result.warnings,
-        *(zone.warnings for zone in result.zones),
-        record.warnings,
+        *steps,
+        without_unturned_triangles(record.warnings, record, imported.warnings),
     )
     last = len(context.loaded.project.analyses)
     return (
@@ -502,7 +586,7 @@ def _hot_spots(
         _max_radius_shortfall_m(field),
         (
             *_older_analysis_warnings(number, last),
-            *_old_distance_analysis_warnings(record, _new_analysis_advice(number, context)),
+            *about_version,
             *warnings,
         ),
     )
@@ -529,21 +613,47 @@ def _older_analysis_warnings(number: int, last: int) -> tuple[LoggedWarning, ...
     )
 
 
-def _old_distance_analysis_warnings(
-    record: AnalysisRecord, advice: str
-) -> tuple[LoggedWarning, ...]:
-    if not record.is_older_than(ANALYSIS_VERSION):
-        return ()
-    return (
-        LoggedWarning(
-            code=OLD_DISTANCE_ANALYSIS_CODE,
-            message=(
-                "the distance field was stored by an older version of the distance analysis: the "
-                "hot spot radii, the shape factors, the feeding zones, the necks, the feeding "
-                f"routes and the padding taken from it can be wrong; {advice}"
+def _analysis_version_warnings(record: AnalysisRecord, advice: str) -> tuple[LoggedWarning, ...]:
+    """Say that another version of the program made the distance field, and what to do.
+
+    One new analysis is enough for both reasons why it can be too old, so they never give two
+    warnings. ``advice`` is that of :func:`_stored_values_advice`.
+    """
+    if record.is_newer_than(ANALYSIS_VERSION):
+        return (
+            LoggedWarning(
+                code=NEWER_DISTANCE_ANALYSIS_CODE,
+                message=(
+                    "the distance field was stored by a newer version of mrFOUNDRY: the hot spot "
+                    "radii, the shape factors, the feeding zones, the necks, the feeding routes "
+                    f"and the padding that this version takes from it can be wrong; {advice}"
+                ),
             ),
-        ),
-    )
+        )
+    if predates_triangle_repair(record):
+        return (
+            LoggedWarning(
+                code=UNTURNED_TRIANGLES_CODE,
+                message=(
+                    "the analysis was stored before mrFOUNDRY turned triangles that face the wrong "
+                    "way at import, and the model has such triangles: the modulus, the hot spots, "
+                    "the shape factors, the feeding zones, the necks, the feeding routes and the "
+                    f"padding taken from it can be wrong; {advice}"
+                ),
+            ),
+        )
+    if record.is_older_than(ANALYSIS_VERSION):
+        return (
+            LoggedWarning(
+                code=OLD_DISTANCE_ANALYSIS_CODE,
+                message=(
+                    "the distance field was stored by an older version of the distance analysis: "
+                    "the hot spot radii, the shape factors, the feeding zones, the necks, the "
+                    f"feeding routes and the padding taken from it can be wrong; {advice}"
+                ),
+            ),
+        )
+    return ()
 
 
 def _argument_origins(inputs: AnalysisInput) -> dict[str, NumberOrigin]:
@@ -571,7 +681,7 @@ def _modulus_and_hot_spots(
     inputs: AnalysisInput, context: ToolContext
 ) -> ToolResult[ModulusAndHotSpots]:
     number, record, result, shortfall_m, warnings = _hot_spots(inputs, context)
-    advice = _new_analysis_advice(number, context)
+    advice = _stored_values_advice(number, record, context)
     origins = _argument_origins(inputs)
     if record.thinnest_wall_source == "given" and record.thinnest_wall_m is not None:
         origins["/thinnest_wall_m"] = "entered"
@@ -601,7 +711,7 @@ def _modulus_and_hot_spots(
             ),
         ),
         warnings=(
-            *_old_modulus_warnings(record, advice),
+            *_modulus_version_warnings(record, advice),
             *_inconsistent_modulus_warnings(record, advice),
             *warnings,  # the stored ones last
         ),
@@ -609,19 +719,31 @@ def _modulus_and_hot_spots(
     )
 
 
-def _old_modulus_warnings(record: AnalysisRecord, advice: str) -> tuple[LoggedWarning, ...]:
+def _modulus_version_warnings(record: AnalysisRecord, advice: str) -> tuple[LoggedWarning, ...]:
     modulus = record.modulus
-    if modulus is None or not modulus.is_older_than(MODULUS_METHOD_VERSION):
+    if modulus is None:
         return ()
-    return (
-        LoggedWarning(
-            code=OLD_MODULUS_METHOD_CODE,
-            message=(
-                "the modulus of the casting was stored by an older version of the method; "
-                f"{advice} to get the present one"
+    if modulus.is_newer_than(MODULUS_METHOD_VERSION):
+        return (
+            LoggedWarning(
+                code=NEWER_MODULUS_METHOD_CODE,
+                message=(
+                    "the modulus of the casting was stored by a newer version of mrFOUNDRY, whose "
+                    f"method this version does not know; {advice}"
+                ),
             ),
-        ),
-    )
+        )
+    if modulus.is_older_than(MODULUS_METHOD_VERSION):
+        return (
+            LoggedWarning(
+                code=OLD_MODULUS_METHOD_CODE,
+                message=(
+                    "the modulus of the casting was stored by an older version of the method; "
+                    f"{advice} to get the present one"
+                ),
+            ),
+        )
+    return ()
 
 
 def _inconsistent_modulus_warnings(
@@ -1279,7 +1401,11 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
 
     of_fine = [*check.study.fine.warnings, *check.fine.warnings]
     own_warnings += _other_values_warnings(
-        record, result.hot_spots, check.coarse, coarse, _new_analysis_advice(number, context)
+        record,
+        result.hot_spots,
+        check.coarse,
+        coarse,
+        _stored_values_advice(number, record, context),
     )
     new = [
         *own_warnings,
