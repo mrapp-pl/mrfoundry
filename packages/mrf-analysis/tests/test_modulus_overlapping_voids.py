@@ -1,0 +1,96 @@
+"""The cooling area of a casting with voids that overlap or touch (issue #2685)."""
+
+import math
+
+import numpy as np
+import pytest
+import trimesh
+from numpy.typing import ArrayLike
+from scipy.spatial.transform import Rotation
+
+from mrfoundry.analysis.modulus import RegionModulus, casting_modulus
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.mesh import generate_voxel_grid
+
+Part = tuple[np.ndarray, np.ndarray]
+SIDE_MM = 100.0
+SPACING_M = 5e-3
+
+
+def _box(low_mm: ArrayLike, high_mm: ArrayLike) -> Part:
+    box = trimesh.creation.box(bounds=np.array([low_mm, high_mm], dtype=np.float64))
+    return np.asarray(box.vertices), np.asarray(box.faces)
+
+
+def _sphere(center_mm: ArrayLike, turned_deg: float = 0.0) -> Part:
+    sphere = trimesh.creation.uv_sphere(radius=30.0, count=[48, 48])
+    turn = Rotation.from_rotvec([math.radians(turned_deg), 0.0, 0.0]).as_matrix()
+    return np.asarray(sphere.vertices) @ turn.T + np.asarray(center_mm), np.asarray(sphere.faces)
+
+
+def _modulus(*voids: Part, order: int = 1) -> RegionModulus:
+    """A cube with the voids, as triangles that face into them."""
+    vertices, faces = _box([0.0] * 3, [SIDE_MM] * 3)
+    all_vertices, all_faces, count = [vertices], [faces], len(vertices)
+    for void_vertices, void_faces in voids[::order]:
+        all_vertices.append(void_vertices)
+        all_faces.append(void_faces[:, ::-1] + count)
+        count += len(void_vertices)
+    mesh = SurfaceMesh.from_arrays(np.vstack(all_vertices) / 1000.0, np.vstack(all_faces))
+    return casting_modulus(generate_voxel_grid(mesh, SPACING_M).grid, mesh)
+
+
+# Cooling area in cm2: 600 of the cube and the surface of the union of the voids.
+BOXES = {
+    "overlap at a corner": (
+        (_box([20] * 3, [60] * 3), _box([40] * 3, [80] * 3)),
+        600.0 + 2 * 96.0 - 24.0,
+    ),
+    "overlap with flush sides": (
+        (_box([20] * 3, [60] * 3), _box([40, 20, 20], [80, 60, 60])),
+        600.0 + 2 * (16.0 + 24.0 + 24.0),
+    ),
+    "touch at a part of a face": (
+        (_box([20] * 3, [50, 60, 60]), _box([50, 25, 25], [80, 55, 55])),
+        600.0 + 2 * (16.0 + 12.0 + 12.0) + 4 * 9.0,
+    ),
+    "one inside the other": (
+        (_box([20] * 3, [80] * 3), _box([40] * 3, [60] * 3)),
+        600.0 + 216.0,
+    ),
+}
+
+
+@pytest.mark.parametrize("order", [1, -1])
+@pytest.mark.parametrize("name", BOXES)
+def test_the_faces_between_voids_do_not_cool(name: str, order: int) -> None:
+    voids, area_cm2 = BOXES[name]
+
+    result = _modulus(*voids, order=order)
+
+    assert result.cooling_area_m2 == pytest.approx(area_cm2 * 1e-4, rel=1e-3)
+    assert result.unattributed_area_m2 == pytest.approx(0.0, abs=1e-6)
+
+
+def test_a_round_void_drawn_twice_counts_once() -> None:
+    center = [50.0] * 3
+    once = _modulus(_sphere(center))
+
+    twice = _modulus(_sphere(center), _sphere(center, turned_deg=90.0))
+
+    # 825.6 cm2 instead of 713 before.
+    assert twice.cooling_area_m2 == pytest.approx(once.cooling_area_m2, rel=1e-3)
+
+
+def test_two_round_voids_that_overlap_count_as_their_union() -> None:
+    result = _modulus(_sphere([40.0, 50.0, 50.0]), _sphere([60.0, 50.0, 50.0]))
+
+    # Each sphere of 3 cm radius keeps a cap that is 4 cm high.
+    exact_cm2 = 600.0 + 2.0 * (2.0 * math.pi * 3.0 * 4.0)
+    assert result.cooling_area_m2 == pytest.approx(exact_cm2 * 1e-4, rel=2e-3)
+
+
+def test_voids_with_a_wall_between_them_keep_their_whole_surface() -> None:
+    result = _modulus(_box([20] * 3, [45, 80, 80]), _box([55, 20, 20], [80, 80, 80]))
+
+    assert result.cooling_area_m2 == pytest.approx((600.0 + 4 * (36.0 + 30.0)) * 1e-4, rel=1e-3)

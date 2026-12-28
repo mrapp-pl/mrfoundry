@@ -790,13 +790,13 @@ class _Bodies:
 
     @property
     def has_borders(self) -> bool:
-        """Whether a border between cooling and internal surface is possible: two bodies are near
-        each other (their boxes meet), so that surface of one can lie inside the other, or a shell
-        runs through itself. The surface of any other void alone has none."""
+        """Whether a border between cooling and internal surface is possible: two bodies, or two
+        voids, are near each other (their boxes meet), so that surface of one can lie inside the
+        other, or a shell runs through itself. A void near a body only has none."""
         if self.crossed.any():
             return True
         body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
-        return bool(self.meeting[np.ix_(body, body)].any())
+        return bool((self.meeting & (body[:, None] == body[None, :])).any())
 
     def second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
