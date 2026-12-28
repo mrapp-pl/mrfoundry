@@ -1,6 +1,11 @@
 """Tests of the closed shells of a surface mesh: roles, material volume and overlaps."""
 
+import copy
+import gc
 import itertools
+import pickle
+import weakref
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -1484,3 +1489,33 @@ def test_the_parity_does_not_change_where_two_faces_lie_on_each_other(
         # The first triangle in the plane of the point: only its normal is used.
         k = int(np.flatnonzero(np.abs(heights) < 1e-12)[0])
         assert ParitySurface(mesh)(at, np.array([k])).tolist() == [expected]
+
+
+def test_the_shells_are_kept_as_long_as_the_mesh_lives() -> None:
+    mesh = _mesh(_box_100mm(), _box_100mm(dx_m=0.2))
+    structure = find_shells(mesh)
+    assert find_shells(mesh) is structure
+    assert shells_module.count_shells(mesh) == 2
+    # Nobody can change them for the next caller.
+    assert not structure.face_shell.flags.writeable
+    assert not any(shell.face_indices.flags.writeable for shell in structure.shells)
+    # Another mesh with the same arrays is another surface.
+    assert find_shells(SurfaceMesh(mesh.vertices_m, mesh.faces)) is not structure
+    kept = weakref.ref(structure)
+    del structure, mesh
+    gc.collect()
+    assert kept() is None
+
+
+@pytest.mark.parametrize(
+    "duplicate", [copy.deepcopy, lambda mesh: pickle.loads(pickle.dumps(mesh))]
+)
+def test_the_shells_of_a_mesh_that_can_change_are_not_kept(
+    duplicate: Callable[[SurfaceMesh], SurfaceMesh],
+) -> None:
+    # NumPy does not copy the read-only flag, so the coordinates of a copy can be written to.
+    mesh = duplicate(_mesh(_box_100mm()))
+    before = find_shells(mesh).shells[0].volume_m3
+    mesh.vertices_m.setflags(write=True)
+    mesh.vertices_m[:] *= 2.0
+    assert find_shells(mesh).shells[0].volume_m3 == pytest.approx(8.0 * before)
