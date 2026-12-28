@@ -17,7 +17,10 @@ reading the model now, and those of the hot spot step and of the two checks belo
 order. A warning with the same text as an earlier one is left out, and so is the stored one on
 too few voxels across the thinnest wall when the hot spot step reports the same wall. A stored
 import warning is also left out when reading the model now gives one with the same code in other
-words: an older version can have stored advice that has been corrected since. The
+words: an older version can have stored advice that has been corrected since. For an analysis from
+before the import turned triangles, the stored warnings caused by such triangles are left out when
+reading the model now turns them: the first warning asks for a new analysis, and no repair in CAD is
+needed (:func:`~mrfoundry.app.analysis_version_text.without_unturned_triangles`). The
 ``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
 zone.
 
@@ -205,6 +208,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         measured_to_voxel_centers,
         newer_distance_analysis_warnings,
         old_distance_analysis_warnings,
+        without_unturned_triangles,
     )
     from mrfoundry.app.feeding_zone_rows import (
         MISSING_ASCII,
@@ -273,12 +277,13 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
         route_comparison = compare_feeding_routes(routes, convergence.comparison)
 
+    stored = without_unturned_triangles(record.warnings, record, imported.warnings)
     messages = _distinct_messages(
         old_distance_analysis_warnings(record),
         newer_distance_analysis_warnings(record),
         _without_reworded_import(
             without_repeated_wall(
-                without_old_volume_check(record.warnings, record.modulus), result.warnings
+                without_old_volume_check(stored, record.modulus), result.warnings
             ),
             imported.warnings,
         ),
@@ -359,24 +364,32 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
     if not cost.warn:
         return
     factor = REFINEMENT_VOXEL_FACTOR
-    estimate = f"{round(cost.inside_voxels * factor):,}".replace(",", " ")
-    coarse = f"{cost.inside_voxels:,}".replace(",", " ")
-    parts = [
-        f"note: the convergence check at h/2 runs on about {estimate} inside voxels "
-        f"({coarse} at h times {factor:g})"
-    ]
+
+    def grouped(count: float) -> str:
+        return f"{round(count):,}".replace(",", " ")
+
+    inside, fine_inside = grouped(cost.inside_voxels), grouped(cost.inside_voxels * factor)
+    cells, fine_cells = grouped(cost.cells), grouped(cost.cells * factor)
+    if cost.many_inside_voxels and cost.many_cells:
+        size = (
+            f"{fine_inside} inside voxels and {fine_cells} cells in the box around the solid "
+            f"({inside} and {cells} at h, times {factor:g})"
+        )
+    elif cost.many_cells:
+        size = f"{fine_cells} cells in the box around the solid ({cells} at h times {factor:g})"
+    else:
+        size = f"{fine_inside} inside voxels ({inside} at h times {factor:g})"
+    parts = [f"note: the convergence check at h/2 runs on about {size}"]
     if cost.time_range_s is not None:
         low_s, high_s = cost.time_range_s
         parts.append(
             f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
-            f"computer for 1 million voxels at h and more; fewer voxels took less"
+            f"computer for shapes with few triangles and 1 million inside voxels or more at h"
         )
-        parts.append(
-            "the measured shapes have few triangles; a model with many triangles takes longer"
-        )
+        parts.append("a model with many triangles can take longer, even with fewer voxels")
     parts.append(
-        f"memory estimate about {cost.memory_estimate_bytes / BYTES_PER_GIB:.1f} GiB "
-        f"(the highest measured use per voxel at h, for 1 million voxels and more)"
+        f"memory estimate about {cost.memory_estimate_bytes / BYTES_PER_GIB:.1f} GiB, from the "
+        f"cells of the box and the inside voxels at h"
     )
     if cost.only_block_measured:
         parts.append(

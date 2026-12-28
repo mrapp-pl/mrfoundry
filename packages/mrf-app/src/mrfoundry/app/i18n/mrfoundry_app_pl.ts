@@ -500,44 +500,64 @@
         <translation>Znajdź gorące węzły</translation>
     </message>
     <message>
-        <source>The solid has {count} voxels.</source>
-        <translation>Liczba wokseli bryły: {count}.</translation>
+        <source>The grid is large: it has {inside} voxels in the metal and {cells} cells in the box around the solid.</source>
+        <translation>Siatka jest duża: liczba wokseli w metalu wynosi {inside}, a liczba komórek prostopadłościanu wokół bryły {cells}.</translation>
     </message>
     <message>
-        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
-        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s.</translation>
+        <source>The grid is large: the box around the solid has {cells} cells, {inside} of them in the metal.</source>
+        <translation>Siatka jest duża: liczba komórek prostopadłościanu wokół bryły wynosi {cells}, z czego {inside} w metalu.</translation>
+    </message>
+    <message>
+        <source>The grid is large: it has {inside} voxels in the metal.</source>
+        <translation>Siatka jest duża: liczba wokseli w metalu wynosi {inside}.</translation>
+    </message>
+    <message>
+        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids large enough for this question.</source>
+        <translation>Szukanie gorących węzłów trwało na komputerze pomiarowym około {low} do {high} s dla siatek na tyle dużych, że pojawia się to pytanie.</translation>
+    </message>
+    <message>
+        <source>The longest time comes from a shape with very many triangles: a model with many triangles takes longer.</source>
+        <translation>Najdłuższy czas dotyczy kształtu z bardzo dużą liczbą trójkątów: model z wieloma trójkątami wymaga więcej czasu.</translation>
+    </message>
+    <message>
+        <source>The memory estimate is about {memory} GiB, from the cells of the box and the voxels in the metal.</source>
+        <translation>Szacunek pamięci to około {memory} GiB, na podstawie liczby komórek prostopadłościanu i wokseli w metalu.</translation>
     </message>
     <message>
         <source>Check convergence (h/2)</source>
         <translation>Sprawdź zbieżność (h/2)</translation>
     </message>
     <message>
+        <source>At h/2 the solid has about {inside} voxels and the box around it about {cells} cells: {factor} times as many as at h, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 liczba wokseli bryły wynosi około {inside}, a liczba komórek prostopadłościanu wokół niej około {cells}: {factor} razy więcej niż przy h, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
+        <source>At h/2 the box around the solid has about {count} cells: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 liczba komórek prostopadłościanu wokół bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
         <source>At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
         <translation>Przy h/2 liczba wokseli bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
-        <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
-        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla 1 miliona wokseli przy h i więcej; dla mniejszej liczby wokseli krócej.</translation>
+        <source>The whole check took about {low} to {high} s on the measurement computer for shapes with few triangles and 1 million voxels or more in the metal at h.</source>
+        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla kształtów z małą liczbą trójkątów i co najmniej 1 milionem wokseli w metalu przy h.</translation>
     </message>
     <message>
-        <source>The measured shapes have few triangles; a model with many triangles takes longer.</source>
-        <translation>Kształty użyte w pomiarze mają mało trójkątów; model z wieloma trójkątami wymaga więcej czasu.</translation>
+        <source>A model with many triangles can take longer, even with fewer voxels.</source>
+        <translation>Model z wieloma trójkątami może wymagać więcej czasu, nawet przy mniejszej liczbie wokseli.</translation>
     </message>
     <message>
-        <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
-        <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
-    </message>
-    <message>
-        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h, for 1 million voxels and more).</source>
-        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h, dla 1 miliona wokseli i więcej).</translation>
+        <source>The memory estimate for the whole check is about {memory} GiB, from the cells of the box and the voxels in the metal at h.</source>
+        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB, na podstawie liczby komórek prostopadłościanu i wokseli w metalu przy h.</translation>
     </message>
     <message>
         <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>
         <translation>Rozmiary takie jak ten zmierzono tylko na zwykłym bloku; kształty z wieloma maksimami potrzebują więcej czasu i pamięci.</translation>
     </message>
     <message>
-        <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
-        <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
+        <source>The grid is outside the measured sizes, so these figures are an extrapolation.</source>
+        <translation>Siatka wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
     </message>
     <message>
         <source>The figures come from one computer only and are a rough guide. Continue?</source>
@@ -905,6 +925,10 @@
     <message>
         <source>Part of the solid is not resolved by the voxel grid: the voxel volume differs from the volume of the model by {deviation} %, so walls thinner than a voxel may be missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: objętość wokseli różni się od objętości modelu o {deviation} %, więc może brakować ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. The triangles that faced the wrong way can be the cause, so run the analysis again first. If the new analysis gives this warning too, give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Przyczyną mogą być trójkąty o złej orientacji, więc najpierw uruchom analizę ponownie. Jeśli nowa analiza też poda to ostrzeżenie, podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. If another warning says that the triangles are not consistently oriented, repair that first: a finer voxel spacing does not fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: give a finer voxel spacing or the thinnest wall thickness.</source>
@@ -2794,6 +2818,34 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Analiza nie powiodła się.</translation>
     </message>
     <message>
+        <source>The analysis finished, but it was not stored.</source>
+        <translation>Analiza zakończyła się, ale nie została zapisana.</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but it is not known whether it was stored.</source>
+        <translation>Analiza zakończyła się, ale nie wiadomo, czy została zapisana.</translation>
+    </message>
+    <message>
+        <source>The new analysis is stored in the project, but it is not shown.</source>
+        <translation>Nowa analiza jest zapisana w projekcie, ale nie jest wyświetlana.</translation>
+    </message>
+    <message>
+        <source>No new analysis: the project file now holds another casting model.</source>
+        <translation>Brak nowej analizy: plik projektu zawiera teraz inny model odlewu.</translation>
+    </message>
+    <message>
+        <source>The window shows the earlier stored analysis of {date}: voxel spacing {spacing} mm, warnings: {count}.</source>
+        <translation>Okno pokazuje wcześniejszą zapisaną analizę z {date}: rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
+    </message>
+    <message>
+        <source>The window shows the earlier analysis: voxel spacing {spacing} mm, warnings: {count}.</source>
+        <translation>Okno pokazuje wcześniejszą analizę: rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
+    </message>
+    <message>
+        <source>The earlier analysis is not stored in the project: another program replaced the file.</source>
+        <translation>Wcześniejsza analiza nie jest zapisana w projekcie: inny program podmienił plik.</translation>
+    </message>
+    <message>
         <source>Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}.</source>
         <translation>Zapisana analiza z {date}. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
@@ -4022,6 +4074,113 @@ wall [mm]</source>
     <message>
         <source>Only while the 3D view has the focus</source>
         <translation>Tylko gdy widok 3D ma fokus</translation>
+    </message>
+</context>
+<context>
+    <name>SolidificationResultsWindow</name>
+    <message>
+        <source>Open results file</source>
+        <translation>Otwórz plik wyników</translation>
+    </message>
+    <message>
+        <source>Results files (*.h5);;All files (*)</source>
+        <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Temperature</source>
+        <translation>Temperatura</translation>
+    </message>
+    <message>
+        <source>Solid fraction</source>
+        <translation>Udział fazy stałej</translation>
+    </message>
+    <message>
+        <source>{file} is still being read. Close the window when it has been read.</source>
+        <translation>Trwa wczytywanie pliku {file}. Zamknij okno, gdy się zakończy.</translation>
+    </message>
+    <message>
+        <source>Reading {file}...</source>
+        <translation>Wczytywanie pliku {file}...</translation>
+    </message>
+    <message>
+        <source>{file} was not opened. {reason}</source>
+        <translation>Nie otwarto pliku {file}. {reason}</translation>
+    </message>
+    <message>
+        <source>This installation cannot read results files, because it has no h5py component.</source>
+        <translation>Ta instalacja nie może czytać plików wyników, ponieważ brakuje w niej składnika h5py.</translation>
+    </message>
+    <message>
+        <source>It was made by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
+        <translation>Plik utworzono w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
+    </message>
+    <message>
+        <source>This version of mrFOUNDRY does not read its format. Run the simulation again.</source>
+        <translation>Ta wersja mrFOUNDRY nie czyta formatu tego pliku. Wykonaj symulację ponownie.</translation>
+    </message>
+    <message>
+        <source>It holds {size} MB of data, more than the {limit} MB that can be read.</source>
+        <translation>Plik zawiera {size} MB danych, więcej niż {limit} MB, które można wczytać.</translation>
+    </message>
+    <message>
+        <source>It is damaged or is not a results file of a solidification run.</source>
+        <translation>Plik jest uszkodzony lub nie jest plikiem wyników symulacji krzepnięcia.</translation>
+    </message>
+    <message>
+        <source>There is not enough memory to read it. Close other programs.</source>
+        <translation>Za mało pamięci, aby wczytać plik. Zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>Simulation of the heat flow, not compared with measured castings.</source>
+        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach.</translation>
+    </message>
+    <message>
+        <source>Only the metal is shown, without the mold.</source>
+        <translation>Pokazany jest tylko metal, bez formy.</translation>
+    </message>
+    <message>
+        <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>
+        <translation>Symulację zatrzymano przed końcem, w chwili {time}. Ostatnia klatka pokazuje tę chwilę, a nie zadany czas końcowy.</translation>
+    </message>
+    <message>
+        <source>The file does not say how the run was prepared, so warnings of the run can be missing.</source>
+        <translation>Plik nie zawiera informacji o przygotowaniu symulacji, więc może w nim brakować jej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>&amp;Open results file...</source>
+        <translation>O&amp;twórz plik wyników...</translation>
+    </message>
+    <message>
+        <source>&amp;Quantity:</source>
+        <translation>Wi&amp;elkość:</translation>
+    </message>
+    <message>
+        <source>The 3D view is not available: this computer does not support OpenGL {version}. Install or update the graphics card driver.</source>
+        <translation>Widok 3D jest niedostępny: ten komputer nie obsługuje OpenGL {version}. Zainstaluj lub zaktualizuj sterownik karty graficznej.</translation>
+    </message>
+    <message>
+        <source>Solidification results</source>
+        <translation>Wyniki krzepnięcia</translation>
+    </message>
+    <message>
+        <source>No results file is open.</source>
+        <translation>Nie otwarto żadnego pliku wyników.</translation>
+    </message>
+    <message>
+        <source>{file} - Solidification results</source>
+        <translation>{file} - Wyniki krzepnięcia</translation>
+    </message>
+    <message>
+        <source>File: {file}</source>
+        <translation>Plik: {file}</translation>
+    </message>
+    <message>
+        <source>Warnings in the file, in English ({count}):</source>
+        <translation>Ostrzeżenia w pliku, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>The file holds no warnings.</source>
+        <translation>Plik nie zawiera ostrzeżeń.</translation>
     </message>
 </context>
 <context>

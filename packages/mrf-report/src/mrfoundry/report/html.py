@@ -352,7 +352,8 @@ def _triangle_repair_note(record: AnalysisRecord) -> list[tuple[str, str]]:
         (
             "Analysis note",
             "stored before the program turned triangles that face the wrong way at import; the "
-            "modulus, the hot spots and the necks can be wrong; run the analysis again",
+            "modulus, the hot spots and the necks can be wrong; run the analysis again first, and "
+            "repair the orientation in CAD only if the new analysis still asks for it",
         )
     ]
 
