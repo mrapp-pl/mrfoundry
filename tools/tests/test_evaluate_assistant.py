@@ -225,3 +225,30 @@ def test_the_page_never_replaces_a_file(
 
 def test_the_page_knows_every_kind_of_scenario() -> None:
     assert set(tool._PAGE_ORDER) == set(get_args(Scenario.model_fields["kind"].annotation))
+
+
+def test_the_reasons_against_the_first_answers_are_counted(
+    sphere: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    claim = turn("The riser freezes last.")
+    number = turn("It is 12 mm.")
+    data = recorded(sphere, [[claim, claim], [number, turn("I cannot tell.")]])
+
+    assert replay(sphere, data) == 1
+
+    out = capsys.readouterr().out
+    assert (
+        "Of 6 runs in which the model answered, the first answer was rejected in 6, and 3 of" in out
+    )
+    assert "a claim about freezing or trust: 3; only for other reasons: 3." in out
+    assert "| freezing | 3 |" in out
+    assert "| character | 3 |" in out  # the digits
+
+
+def test_the_questions_about_freezing_and_trust_can_be_answered(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder = tool.SCENARIOS.parent / "freezing_and_trust"
+
+    assert tool.main(["--scenarios", str(folder)]) == 0
+    assert "| **all** | 40 | 40 | 0 | 0 | - |" in capsys.readouterr().out

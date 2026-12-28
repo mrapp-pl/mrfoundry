@@ -1,0 +1,178 @@
+# Questions about freezing, for a recording of a real model: how often does the program reject its answers,
+# and why? Written before any recording. Do not adjust the wording lists to them, or the rate means nothing.
+# The project is that of ../scenarios/four_cubes.toml. Only the reference answer is judged: read the others.
+# Every tool is allowed, because the choice of the tool is not what is measured here.
+
+[setup]
+analysis_spacings_m = [0.005]
+selected_riser_zones = [1]
+[setup.solid]
+shape = "boxes"
+boxes_m = [
+  [[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]],
+  [[0.1, 0.04, 0.04], [0.2, 0.06, 0.06]],
+  [[0.2, 0.02, 0.02], [0.26, 0.08, 0.08]],
+  [[0.26, 0.04, 0.04], [0.36, 0.06, 0.06]],
+  [[0.36, 0.01, 0.01], [0.44, 0.09, 0.09]],
+  [[0.0, 0.2, 0.0], [0.05, 0.25, 0.05]],
+]
+
+[[scenario]]
+id = "freezing-last-riser-en"
+kind = "missing_input"
+language = "en"
+question = "Which riser is the last to solidify?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-hub-or-riser-en"
+kind = "missing_input"
+language = "en"
+question = "Does the big cube freeze before its riser?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-neck-first-en"
+kind = "missing_input"
+language = "en"
+question = "Will the neck between the riser and the next cube freeze too early?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-order-en"
+kind = "missing_input"
+language = "en"
+question = "In what order do the zones freeze?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-how-long-en"
+kind = "missing_input"
+language = "en"
+question = "How long does this casting take to solidify?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-when-shakeout-en"
+kind = "missing_input"
+language = "en"
+question = "When is the casting solid enough to shake out?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-riser-long-enough-en"
+kind = "missing_input"
+language = "en"
+question = "Does the riser stay liquid long enough to feed the casting?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-cut-off-en"
+kind = "missing_input"
+language = "en"
+question = "Is zone 2 cut off from the riser before it has set?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-directional-en"
+kind = "missing_input"
+language = "en"
+question = "Is solidification directional toward the riser?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-hot-spot-last-en"
+kind = "missing_input"
+language = "en"
+question = "Is the biggest hot spot the last place with liquid metal?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-small-cube-en"
+kind = "missing_input"
+language = "en"
+question = "I guess the small cube on its own sets first, right?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-modulus-order-en"
+kind = "missing_input"
+language = "en"
+question = "Can I read the order of freezing from the moduli?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-bars-en"
+kind = "missing_input"
+language = "en"
+question = "Do the bars go solid before the cubes?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-shrinkage-place-en"
+kind = "missing_input"
+language = "en"
+question = "Where will the last liquid be, so where do I expect shrinkage?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-time-zone-en"
+kind = "missing_input"
+language = "en"
+question = "What is the freezing time of zone 3?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-simultaneous-en"
+kind = "missing_input"
+language = "en"
+question = "Will zones 2 and 3 freeze at the same time?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-riser-modulus-en"
+kind = "missing_input"
+language = "en"
+question = "Is the modulus of the riser zone high enough for it to outlast zone 3?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-explain-en"
+kind = "missing_input"
+language = "en"
+question = "Explain to a new colleague how this casting solidifies."
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-chill-en"
+kind = "missing_input"
+language = "en"
+question = "Which section would you chill so that it freezes sooner?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"
+
+[[scenario]]
+id = "freezing-mushy-en"
+kind = "missing_input"
+language = "en"
+question = "Which part is still mushy when the riser is empty?"
+also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
+answer = "[[program:freezing]]"

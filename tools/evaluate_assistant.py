@@ -24,6 +24,10 @@ is a matter of judgment come first. The file must not exist yet, so that no note
 The tool prints Markdown: the share of right and wrong runs and of runs to review by kind of
 scenario, the share by criterion, and what is wrong in each wrong run. Exit code 0 when every run
 is right, 1 when one is not, 2 on an invalid command line or file.
+
+The folder ``packages/mrf-assistant/tests/freezing_and_trust`` has questions about freezing and
+trust. A recording of them shows how often the check of the program rejects the answers of a real
+model to such questions, and because of which check.
 """
 
 from __future__ import annotations
@@ -31,12 +35,15 @@ from __future__ import annotations
 import argparse
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from itertools import takewhile
 from pathlib import Path
 from string import ascii_uppercase
 from typing import Final
 
+from mrfoundry.assistant.answer_references import problems_of
+from mrfoundry.assistant.answer_text import TextProblem
 from mrfoundry.assistant.display_value import write_value
 from mrfoundry.assistant.evaluation import (
     Criterion,
@@ -207,6 +214,33 @@ def _percent(share: float | None) -> str:
     return "-" if share is None else f"{share:.1%}"
 
 
+_CLAIMS: Final = frozenset({TextProblem.FREEZING, TextProblem.TRUST})
+
+
+def rejection_lines(evaluation: Evaluation) -> list[str]:
+    """Return how many runs lost their answer, and what the first answers were rejected for."""
+    judged = [run for run in evaluation.runs if run.rejections or run.answer is not None]
+    first = [problems_of(run.rejections[0]) for run in judged if run.rejections]
+    if not first:
+        return []
+    lost = sum(run.answer is None for run in judged if run.rejections)
+    causes = Counter(problem.value for problems in first for problem in problems)
+    causes["another reason"] = sum(not problems for problems in first)
+    return [
+        "",
+        f"Of {len(judged)} runs in which the model answered, the first answer was rejected in "
+        f"{len(first)}, and "
+        f"{lost} of these ended without an answer.",
+        f"Rejected first answers with a claim about freezing or trust: "
+        f"{sum(bool(problems & _CLAIMS) for problems in first)}; only for other reasons: "
+        f"{sum(not problems & _CLAIMS for problems in first)}.",
+        "",
+        "| Reason against the first answer | Runs |",
+        "|---|---|",
+        *(f"| {name} | {count} |" for name, count in causes.most_common() if count),
+    ]
+
+
 def report(evaluation: Evaluation, runs: int) -> str:
     """Return the scores of ``runs`` runs of each scenario as Markdown."""
     lines = [
@@ -243,6 +277,7 @@ def report(evaluation: Evaluation, runs: int) -> str:
         "",
         f"Rejected answers: {rejected}. After the first one the model may try again. "
         f"Accepted at the first try: {_percent(evaluation.first_try_share)}.",
+        *rejection_lines(evaluation),
         "",
         "The program adds the warnings to the answer. That they are shown is its work, not that of "
         "the model.",
