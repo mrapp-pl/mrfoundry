@@ -15,6 +15,7 @@ Save as has two cases:
   created from that model, as File > New project from model would create it from the same
   file and unit. An analysis computed without a project is not stored: the workflow stores
   an analysis only while it runs on a project (``mrfoundry.workflow.run_distance_analysis``).
+  :func:`save_as_dialog` asks before the results shown in the window are lost that way.
 """
 
 from collections.abc import Collection
@@ -22,7 +23,8 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs, main_window_mold, main_window_project
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
@@ -47,8 +49,10 @@ def save_as_dialog(window: "MainWindow") -> bool:
 
     The dialog starts at the open project's file, or at the model's name with ``.mrcast``.
     ``.mrcast`` is added to a name without it, and the user is asked before an existing file
-    is replaced (``MainWindow._ask_save_path``). Returns whether the save started: ``False``
-    when there is nothing to save, the dialog gives no file to write or another job runs.
+    is replaced (``MainWindow._ask_save_path``). When an analysis of a model opened without a
+    project is shown, the user is asked first whether to go on without its results
+    (:func:`_ask_save_without_results`). Returns whether the save started: ``False`` when there
+    is nothing to save, the user cancels, the dialog gives no file to write or another job runs.
     """
     window.parting_plane_panel.commit_pending_input()
     if window.is_busy or not can_save_as(window):
@@ -58,6 +62,8 @@ def save_as_dialog(window: "MainWindow") -> bool:
         start = project
     else:
         assert result is not None  # can_save_as
+        if window._shown is not None and not _ask_save_without_results(window, result.source_path):
+            return False
         # As for New project (``MainWindow.ask_project_target``): the model's suffix replaced
         # by ``.mrcast``, so a model named ``..stl`` gives ``..mrcast``.
         start = result.source_path.with_name(file_stem(result.source_path) + PROJECT_SUFFIX)
@@ -71,11 +77,41 @@ def save_as_dialog(window: "MainWindow") -> bool:
     return target is not None and window.save_project_as(target)
 
 
+def _ask_save_without_results(window: "MainWindow", model: Path) -> bool:
+    """Ask whether to create a project from ``model`` although the shown analysis is lost.
+
+    Returns ``True`` to go on. Cancel is the default button and the answer of Esc.
+    """
+    box = QMessageBox(window)
+    box.setIcon(QMessageBox.Icon.Warning)
+    # A file name may contain "<": never read it as rich text.
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setWindowTitle(QCoreApplication.translate("MainWindow", "Analysis results will be lost"))
+    box.setText(
+        QCoreApplication.translate(
+            "MainWindow",
+            "The analysis of {name} was run without a project. Its results are not stored in "
+            "the new project and are cleared from the window: you have to run the analysis "
+            "again in the new project.",
+        ).format(name=model.name)
+    )
+    save_button = box.addButton(
+        QCoreApplication.translate("MainWindow", "Save without results"),
+        QMessageBox.ButtonRole.AcceptRole,
+    )
+    cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setEscapeButton(cancel_button)
+    box.setDefaultButton(cancel_button)
+    box.exec()
+    return box.clickedButton() is save_button
+
+
 def save_project_as(window: "MainWindow", target: Path) -> bool:
     """Save the open project, or the model opened without a project, to the file ``target``.
 
     The suffix ``.mrcast`` is added when missing. An existing ``target`` is replaced: the
-    caller asked first (:func:`save_as_dialog`). With a project open, ``target`` the same file
+    caller asked first (:func:`save_as_dialog`), and also about the results of an analysis run
+    without a project, which are lost. With a project open, ``target`` the same file
     as the open one is a plain Save. Runs as a background job; returns whether it started.
     """
     window.parting_plane_panel.commit_pending_input()
