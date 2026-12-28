@@ -1,6 +1,7 @@
 """The steps of a command find the shells of one surface once, not each for itself (issue #2894)."""
 
 import importlib
+import pickle
 
 import numpy as np
 import pytest
@@ -48,6 +49,13 @@ def test_the_check_the_analysis_and_the_zones_find_the_shells_once(
     zones = analyze_hot_spots(analyze_casting_model(mesh, 0.005), mesh)
     assert zones.moduli
     assert searched == [12 * bodies]
+
+
+def test_a_mesh_sent_to_another_process_is_searched_once(searched: list[int]) -> None:
+    # As the jobs of the app get theirs.
+    mesh = pickle.loads(pickle.dumps(_boxes(((0.0, 0.0, 0.0), (0.2, 0.05, 0.05)))))
+    analyze_hot_spots(analyze_casting_model(mesh, 0.005), mesh)
+    assert searched == [12]
 
 
 def test_only_the_parts_of_separate_bodies_are_searched_again(searched: list[int]) -> None:
