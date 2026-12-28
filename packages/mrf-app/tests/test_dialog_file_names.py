@@ -99,6 +99,17 @@ def test_the_unsaved_changes_question_keeps_the_name(
     assert shown == [f"The project {_NAME} has unsaved changes. Save them?"]
 
 
+def test_the_lost_results_question_keeps_the_name(window: "MainWindow", shown: list[str]) -> None:
+    from mrfoundry.app import main_window_save_as
+
+    assert not main_window_save_as._ask_save_without_results(window, Path(_NAME))
+    assert shown == [
+        f"The analysis of {_NAME} was run without a project. Its results are not stored in "
+        "the new project and are cleared from the window: you have to run the analysis "
+        "again in the new project."
+    ]
+
+
 def test_the_report_export_question_keeps_the_name(window: "MainWindow", shown: list[str]) -> None:
     from mrfoundry.app import main_window_report
 
