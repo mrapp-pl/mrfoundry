@@ -240,8 +240,14 @@ def rejection_lines(evaluation: Evaluation) -> list[str]:
     """Return how the runs ended and what the first answers were rejected for."""
     first = [run.rejections[0] for run in evaluation.runs if run.rejections]
     endings = Counter(run.ending for run in evaluation.runs)
-    lines = ["", "| End of the run | Runs |", "|---|---|"]
-    lines += [f"| {ending} | {count} |" for ending, count in endings.most_common()]
+    rejected = Counter(run.ending for run in evaluation.runs if run.rejections)
+    lines = ["", "| End of the run | Runs | With a rejected first answer |", "|---|---|---|"]
+    lines += [f"| {end} | {count} | {rejected[end]} |" for end, count in endings.most_common()]
+    lines += [
+        "",
+        "Only `answered` gives the engineer an answer. After any other end the application has "
+        "only the results and the warnings to show.",
+    ]
     if not first:
         return lines
     groups = Counter(map(_group, first))
@@ -249,11 +255,15 @@ def rejection_lines(evaluation: Evaluation) -> list[str]:
     return [
         *lines,
         "",
-        "An answer that ends as rejected is lost: the engineer sees only results and warnings.",
-        "",
         f"| What rejected the first answer | Runs, {len(first)} in all |",
         "|---|---|",
         *(f"| {name} | {count} |" for name, count in groups.most_common()),
+        *(_reason_lines(reasons) if reasons else ()),
+    ]
+
+
+def _reason_lines(reasons: Counter[str]) -> list[str]:
+    return [
         "",
         "One answer can have several reasons. They have the names of the program "
         "(`TextProblem`, `ReferenceProblem`):",

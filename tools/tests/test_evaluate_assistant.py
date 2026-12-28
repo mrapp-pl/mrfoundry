@@ -243,6 +243,7 @@ OTHER = "only other checks, such as those for numbers, comparisons and warnings"
         ("Read this: [[program:trust]]", STATEMENT),
         (f"The riser freezes last.\n\n{ENGLISH.note}", UNKNOWN),
         ("The riser freezes last. " + "word " * 5000, UNKNOWN),
+        ("The riser freezes last. " + "[[call-1:/a]] " * 300, UNKNOWN),
         (" ".join(f"{n} mm" for n in range(100, 200)) + " The riser freezes last.", UNKNOWN),
     ],
 )
@@ -254,7 +255,7 @@ def test_the_first_rejection_is_counted_in_its_group(
     assert replay(sphere, recorded(sphere, [[turn(answer), turn(second)]])) == 1
 
     out = capsys.readouterr().out
-    assert "| rejected | 3 |" in out
+    assert "| rejected | 3 | 3 |" in out
     assert "| What rejected the first answer | Runs, 3 in all |" in out
     assert f"| {group} | 3 |" in out
     assert sum(f"| {name} |" in out for name in (CLAIMS, UNKNOWN, STATEMENT, OTHER)) == 1
@@ -263,17 +264,18 @@ def test_the_first_rejection_is_counted_in_its_group(
 def test_every_end_of_a_run_is_counted(sphere: Path, capsys: pytest.CaptureFixture[str]) -> None:
     claim = turn("The riser freezes last.")
     honest = turn("I cannot tell.")
-    runs = [[claim, honest], [claim, claim], [claim], [turn("", "truncated")], [honest]]
+    runs = [[claim, honest], [claim, claim], [claim], [honest]]
+    runs += [[claim, turn("", "truncated")], [turn("", "truncated")]]
 
     assert replay(sphere, recorded(sphere, runs)) == 1
 
     out = capsys.readouterr().out
-    assert "| answered | 6 |" in out
-    assert "| rejected | 3 |" in out
-    assert "| the recording ends here, record it again | 3 |" in out
-    assert "| truncated | 3 |" in out
-    assert "Runs, 9 in all |" in out
-    assert "| freezing | 9 |" in out
+    assert "| answered | 6 | 3 |" in out
+    assert "| rejected | 3 | 3 |" in out
+    assert "| the recording ends here, record it again | 3 | 3 |" in out
+    assert "| truncated | 6 | 3 |" in out
+    assert "Runs, 12 in all |" in out
+    assert "| freezing | 12 |" in out
 
 
 def test_the_questions_about_freezing_and_trust_can_be_answered(
