@@ -13,6 +13,9 @@ Both are a :class:`~mrfoundry.app.child_jobs.ChildJob`, so
 itself. The run prepares everything again, which takes seconds where a run takes minutes or hours,
 so that no process has to keep the grid while the user decides.
 
+**The stages** are those of the workflow. Before them comes :data:`STAGE_BODY_IMPORT` when the input
+file names bodies: a detailed model can take longer to read than the rest of the preparation.
+
 **Canceled and ended early are two things.** :meth:`~mrfoundry.app.child_jobs.ChildJob.cancel` ends
 the child at any time before the save: there is no result, no results file and no temporary file,
 and a file that was there is unchanged. :meth:`SolidificationRunJob.end_early` ends the simulation
@@ -99,6 +102,7 @@ from mrfoundry.workflow import (
 )
 
 __all__ = [
+    "STAGE_BODY_IMPORT",
     "InputsChangedError",
     "ResultsNotSavedError",
     "SolidificationEstimate",
@@ -108,6 +112,9 @@ __all__ = [
     "solidification_estimate_job",
     "solidification_run_job",
 ]
+
+STAGE_BODY_IMPORT = "body_import"
+"""Stage key: read the models of the bodies besides the casting, such as risers and cores."""
 
 
 class InputsChangedError(RuntimeError):
@@ -318,7 +325,7 @@ def _estimate_job(
     tempfile.tempdir = temporary_folder
     _name_temporary_paths(report, request.project)
 
-    read = _read(request)
+    read = _read(request, report)
     estimate, warnings = None, read.bodies.warnings
     missing = missing_inputs(
         read.project,
@@ -358,7 +365,7 @@ def _run_job(
 
     request = estimate.request
     _require_results_place(report, request, results, overwrite=overwrite)
-    read = _read(request)
+    read = _read(request, report)
     _require_same_inputs(estimate.hashes, read.hashes)
     for body in read.given.bodies:
         if _same_file(results, body.path):
@@ -393,7 +400,7 @@ class _Read:
     hashes: tuple[tuple[Path, str | None], ...]
 
 
-def _read(request: SolidificationRequest) -> _Read:
+def _read(request: SolidificationRequest, report_stage: StageReporter) -> _Read:
     """Read all files of ``request``; the hashes are those of the content that was read."""
     registry = build_reader_registry()
     if path_exists(request.project) and not (
@@ -405,6 +412,8 @@ def _read(request: SolidificationRequest) -> _Read:
     # The readers take a path, so the content is hashed before and after they read it.
     before = [(request.inputs, _file_hash(request.inputs))]
     given = read_solidification_input_file(request.inputs)
+    if given.bodies:
+        report_stage(STAGE_BODY_IMPORT)
     before += [(path, _file_hash(path)) for path in dict.fromkeys(b.path for b in given.bodies)]
     bodies = given.load_bodies(registry)
     _require_same_inputs(tuple(before), tuple((path, _file_hash(path)) for path, _ in before))
