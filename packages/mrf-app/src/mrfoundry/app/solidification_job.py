@@ -68,7 +68,7 @@ from mrfoundry.app.cli_solidify import (
     _numbered,
     _put,
 )
-from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_readers
 from mrfoundry.app.number_text import C_DECIMAL_POINT
 from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import writes_to_project_name
@@ -88,6 +88,7 @@ from mrfoundry.project import AnalysisWarning, LoadedProject
 from mrfoundry.solid import DEFAULT_MAX_RESULTS_BYTES, NativeUpdateStep, results_file
 from mrfoundry.solid.results_file import ResultsFileTooLargeError
 from mrfoundry.workflow import (
+    STAGE_MODEL_IMPORT,
     STAGE_RESULTS_FILE,
     MissingInputsError,
     PreparedSolidification,
@@ -478,13 +479,20 @@ def _resolver(request: SolidificationRequest) -> ProfileResolver | None:
 def _prepare(
     request: SolidificationRequest, read: _Read, report: JobReport
 ) -> PreparedSolidification:
+    def report_stage(stage: str) -> None:
+        if stage != STAGE_MODEL_IMPORT:
+            # The bodies and the casting are read, and this process reads no other model: free the
+            # memory of the reader, which would stay until the end of the simulation.
+            close_idle_step_readers()
+        report(stage)
+
     return prepare_solidification(
         read.project,
         read.given.to_inputs(read.bodies.bodies),
         registry=read.registry,
         resolver=read.resolver,
         update_step=partial(NativeUpdateStep, threads=request.threads),
-        report_stage=report,
+        report_stage=report_stage,
     )
 
 
