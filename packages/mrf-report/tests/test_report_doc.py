@@ -127,6 +127,15 @@ def test_the_analysis_note_needs_the_current_version(tmp_path: Path) -> None:
     assert "Analysis note" not in render_project_file(path)  # nothing is left of the last call
 
 
+def test_the_note_about_turned_triangles_needs_the_check_of_the_caller(tmp_path: Path) -> None:
+    _sample_report(tmp_path)
+    path = tmp_path / "sample.mrcast"
+    note = "stored before the program turned triangles that face the wrong way at import"
+    assert note in render_project_file(path, predates_triangle_repair=lambda record: True)
+    assert note not in render_project_file(path, predates_triangle_repair=lambda record: False)
+    assert note not in render_project_file(path)
+
+
 def _titles(report: str) -> set[str]:
     report = _GRID_TABLE.sub(r"\1", report)
     raw = [h or s for h, s in _HEADING.findall(report)]
