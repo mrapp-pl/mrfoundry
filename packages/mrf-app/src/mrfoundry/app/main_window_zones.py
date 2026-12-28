@@ -115,7 +115,7 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
         return
     # The hot spots come from the analysis shown, not from a later one that failed: the
     # status bar, updated when the job finishes, must not start with that failure any more.
-    window._analysis_failed = False
+    window._analysis_failure = None
     old_version = old_distance_analysis_warnings(shown.record)
     imported = window._import_result
     stored = without_unturned_triangles(
@@ -197,7 +197,7 @@ def _on_convergence_succeeded(
     if not _extras_are_current(window, shown, analysis):
         return
     if isinstance(result, HotSpotConvergence):
-        window._analysis_failed = False  # as in _on_hot_spots_succeeded
+        window._analysis_failure = None  # as in _on_hot_spots_succeeded
         window.feeding_zone_panel.set_convergence(result)
 
 
@@ -257,7 +257,7 @@ def _on_routes_succeeded(
     if not _extras_are_current(window, shown, analysis):
         return
     if isinstance(result, FeedingAnalysis):
-        window._analysis_failed = False  # as in _on_hot_spots_succeeded
+        window._analysis_failure = None  # as in _on_hot_spots_succeeded
         window.feeding_zone_panel.set_routes(result)
 
 

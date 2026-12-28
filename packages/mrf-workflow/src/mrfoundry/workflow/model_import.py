@@ -47,6 +47,7 @@ from mrfoundry.project.paths import (
 __all__ = [
     "IMPORT_STEP_NAME",
     "ImportResult",
+    "StoredModelScaleError",
     "TemporaryFolderError",
     "create_project_from_import",
     "import_casting_model",
@@ -82,6 +83,14 @@ _SCALE_RTOL = 1e-9
 # Errors of reading or writing a file that blame its disk. Python names no file in an error of
 # ``read`` or ``write``. Any other error without a file is not blamed on the disk.
 _DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO, errno.EROFS})
+
+
+class StoredModelScaleError(ModelImportError):
+    """The model of a project declares its unit, and its scale differs from the stored one.
+
+    Either an earlier version read the unit wrong, and then the results stored in the project can
+    be of a casting of the wrong size, or the project file was changed. The two look the same.
+    """
 
 
 class TemporaryFolderError(OSError):
@@ -368,6 +377,8 @@ def import_casting_model_from_project(
             the import gives differs from the ``original_units`` and ``scale_to_m`` stored
             in the project. The message names the archive member, e.g. ``input/part.step``,
             not the temporary file the model is read from.
+        StoredModelScaleError: The scale differs and the format of the model declares its unit
+            (STEP). It is a ``ModelImportError``.
         TemporaryFolderError: The model cannot be written to or read from the folder for
             temporary files, for example because its disk is full. The message names the
             archive member and that folder, and no file in the folder.
@@ -398,7 +409,7 @@ def import_casting_model_from_project(
         if model_path is not None and not _blames_directory(error, str(model_path.parent)):
             raise  # for example a library file that a reader loads and cannot open
         raise _temporary_folder_error(error, reference.path, folder, model_path) from error
-    _check_stored_scale(reference, result)
+    _check_stored_scale(reference, result, declares_units=reader.declares_units)
     return result
 
 
@@ -442,13 +453,18 @@ def _name_member(message: str, model_path: Path, member: str) -> str:
     return message
 
 
-def _check_stored_scale(reference: CastingModelRef, result: ImportResult) -> None:
-    """Refuse a re-import whose unit or scale differs from what the project stored."""
-    if result.source_unit == reference.original_units and math.isclose(
-        result.scale_to_m, reference.scale_to_m, rel_tol=_SCALE_RTOL
-    ):
+def _check_stored_scale(
+    reference: CastingModelRef, result: ImportResult, *, declares_units: bool
+) -> None:
+    """Refuse a re-import whose unit or scale differs from what the project stored.
+
+    ``declares_units`` tells whether files of the model's format declare their unit.
+    """
+    same_scale = math.isclose(result.scale_to_m, reference.scale_to_m, rel_tol=_SCALE_RTOL)
+    if same_scale and result.source_unit == reference.original_units:
         return
-    raise ModelImportError(
+    other_scale = declares_units and not same_scale
+    raise (StoredModelScaleError if other_scale else ModelImportError)(
         f"the project stores the casting model as {reference.original_units!r} "
         f"(scale to meters {reference.scale_to_m!r}), but importing it again gives "
         f"{result.source_unit!r} (scale to meters {result.scale_to_m!r}); the project file "

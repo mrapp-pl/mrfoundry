@@ -314,6 +314,26 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   result. If the file was replaced during the calculation, the result is lost and the file is left
   as it is. Reopen the project, then analyze again.
 
+After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
+status bar then says what happened to the new analysis:
+
+- "The analysis failed." after "Analysis failed",
+- "The analysis finished, but it was not stored." after "Analysis could not be stored",
+- "The new analysis is stored in the project, but it is not shown." after "Cannot show analysis",
+- "The analysis finished, but it is not known whether it was stored." after "Analysis may not be
+  stored",
+- "No new analysis: the project file now holds another casting model." after "Analysis not run".
+
+If an earlier result is still on the screen, the status bar goes on with "The window shows the
+earlier analysis: voxel spacing \<spacing> mm, warnings: \<count>.", or "The window shows the earlier
+stored analysis of \<date>: ..." if it was opened from the list of stored analyses. If another
+program had overwritten that result, "The earlier analysis is not stored in the project: another
+program replaced the file." follows.
+
+Showing an analysis, or finding hot spots, a convergence check or feeding routes that succeed, ends
+the message about the new analysis. So does File > Save or File > Save as, except after "Analysis
+failed" and "Analysis could not be stored".
+
 ### Computation settings
 
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
@@ -334,8 +354,9 @@ menu item is disabled while the app works.
 
 **Analysis > Find hot spots** finds the hot spots (prominent local maxima of the distance field)
 and splits the casting into feeding zones. It needs an analysis to be shown and is disabled while
-the app works. From 5 x 10^6 inside voxels the app first asks "Find hot spots" with Yes and No
-(No is the default), quoting the measured time and memory. The step
+the app works. From 5 x 10^6 voxels in the metal, or from 2 x 10^7 cells in the box around the
+solid, the app first asks "Find hot spots" with Yes and No (No is the default). The question names
+the size that caused it, a measured time range and a memory estimate. The step
 [can be canceled](#canceling-a-job) while it runs. The result opens in the **Feeding
 zones** panel; see [Feeding zones](#feeding-zones). The results are held in memory only: they
 are not stored in the project and disappear when the analysis changes or the project is closed.
@@ -628,8 +649,9 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   a result line. The result is that every hot spot has a counterpart on the other grid
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
-  that the hot spots depend on the grid, or that only the necks do. When the estimated voxel
-  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first. The
+  that the hot spots depend on the grid, or that only the necks do. From 625 000 voxels in
+  the metal or 2.5 x 10^6 cells in the box around the solid, both at h, a question "Check
+  convergence (h/2)" asks first. The
   check [can be canceled](#canceling-a-job) while it runs.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
