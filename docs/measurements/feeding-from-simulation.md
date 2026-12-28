@@ -31,6 +31,8 @@ uv run pytest tools/tests/test_feeding_prototype.py
   the casting, next to no void is left in it (at most 0.0001 % in 126 runs of the sweep, 0.009 % in a block on
   a thick plate). The mass balance adds how much void,
   where, and how deep the riser sinks.
+  All these risers stand on top and are 1.5 times as high as wide. A check on 2026-12-28 found the exceptions: a
+  riser too flat to hold enough metal, and one that is lower than the casting ([summary](feeding-summary.md)).
 - **Behind a neck no riser size helps**, and the modulus and volume rules do not see it. The model gives the
   volume and the place of the cavity, within 3 % of the calculation by hand.
 - **The size of a sufficient riser depends on the void that is accepted:** about 1.06 times the modulus of the casting
@@ -673,7 +675,7 @@ A proposal in steps. Each is useful alone, and none changes a result that exists
    Both times are in every run already.
    **Done since the study:** `compare_risers_with_casting` (#2815) gives the order and the difference, and
    #2970 prints a line for a riser that is solid before the casting. Both compare with the whole casting,
-   not with a zone.
+   not with a zone. They do not show a riser that runs empty: see the [summary](feeding-summary.md).
    **Between steps 1 and 2:** `run_solidification` can follow the regions of liquid metal (#2816), but
    `mrf solidify` does not show them. A list of those that were cut off from every riser needs no new input.
 2. **Volume and place** as an observer in `mrf-solid`, next to `LiquidRegions`: the ledger with both
