@@ -1082,7 +1082,9 @@ def test_a_confirmed_mold_top_is_offered_for_saving(session: _Session, dialogs: 
     assert dialogs.questions[-1] == "The gating inputs have unsaved changes. Save them?"
 
 
-def test_a_mold_top_changed_in_the_file_asks_for_the_levels(session: _Session) -> None:
+def test_a_mold_top_changed_in_the_file_asks_for_the_levels(
+    session: _Session, dialogs: _Dialogs
+) -> None:
     window = session.start()
     session.new_project()
     assert window.save_current_project()
@@ -1094,6 +1096,8 @@ def test_a_mold_top_changed_in_the_file_asks_for_the_levels(session: _Session) -
     assert window.save_current_project()
     session.finish_job()
     _assert_waits(window)
+    [message] = dialogs.errors
+    assert "- now: mold top \N{MINUS SIGN}Z, no parting plane" in message
 
 
 def test_a_mold_top_changed_after_a_failed_calculation_is_said_in_the_result_panel(
@@ -1197,7 +1201,9 @@ def test_a_result_of_inputs_edited_meanwhile_is_not_shown(session: _Session) -> 
     assert window.gating_result_panel.note_label.text().startswith("The result was removed")
 
 
-def test_a_mold_top_changed_in_the_file_removes_the_result(session: _Session) -> None:
+def test_a_mold_top_changed_in_the_file_removes_the_result(
+    session: _Session, dialogs: _Dialogs
+) -> None:
     window = session.start()
     session.new_project()
     assert window.save_current_project()
@@ -1214,6 +1220,8 @@ def test_a_mold_top_changed_in_the_file_removes_the_result(session: _Session) ->
     assert orientation is not None
     assert orientation.axis == "-z"
     assert window.gating_result_panel.result is None
+    [message] = dialogs.errors
+    assert "- now: mold top \N{MINUS SIGN}Z, no parting plane" in message
 
 
 # -- errors ----------------------------------------------------------------------------

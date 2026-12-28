@@ -3286,6 +3286,30 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Te ustawienia zmieniono zarówno w tym oknie, jak i w pliku:</translation>
     </message>
     <message>
+        <source>Project settings changed</source>
+        <translation>Ustawienia projektu się zmieniły</translation>
+    </message>
+    <message>
+        <source>Another program changed the project file {name} while it was open here. The window now uses the settings of the file:</source>
+        <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Okno używa teraz ustawień z pliku:</translation>
+    </message>
+    <message>
+        <source>{setting}
+- before: {before}
+- now: {now}</source>
+        <translation>{setting}
+- przedtem: {before}
+- teraz: {now}</translation>
+    </message>
+    <message>
+        <source>To go back to the earlier mold top, parting plane or alloy, set it again in this window and save the project.</source>
+        <translation>Aby wrócić do wcześniejszej góry formy, płaszczyzny podziału lub stopu, ustaw je ponownie w tym oknie i zapisz projekt.</translation>
+    </message>
+    <message>
+        <source>Running the analysis again does not restore the earlier settings.</source>
+        <translation>Ponowne uruchomienie analizy nie przywraca wcześniejszych ustawień.</translation>
+    </message>
+    <message>
         <source>Project file changed</source>
         <translation>Plik projektu się zmienił</translation>
     </message>
