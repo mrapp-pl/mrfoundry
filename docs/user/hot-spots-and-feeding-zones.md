@@ -47,8 +47,8 @@ carries it already (see below).
 
 **Junctions of bars can be missed.** A place where several bars meet can freeze last although it is
 no thicker than the bars. The analysis may then find no hot spot there, and it gives no warning.
-Look for such junctions yourself, or check them with a solidification simulation (neither the app
-nor the `mrf` command offers one yet). A junction of walls is thicker than the walls, but a coarse
+Look for such junctions yourself, or check them with a
+[solidification simulation](solidification.md) (`mrf solidify`; the window does not offer one yet). A junction of walls is thicker than the walls, but a coarse
 grid can miss it; a finer voxel spacing finds it more reliably.
 
 **The modulus of a zone includes its thinner parts.** Thin walls and bars pull it down, so a riser
