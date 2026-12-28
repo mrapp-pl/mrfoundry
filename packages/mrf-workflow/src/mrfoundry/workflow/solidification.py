@@ -880,7 +880,8 @@ class PreparedSolidification:
     @property
     def warnings(self) -> tuple[AnalysisWarning, ...]:
         """What is known before the run: about the import, the inputs, the materials, the grid,
-        the bodies in it and the places of the thermocouples. The result has these warnings and those of the run."""
+        the bodies in it and the places of the thermocouples. The result has these
+        warnings and those of the run."""
         return self._warnings
 
     def run(
