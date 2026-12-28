@@ -438,6 +438,39 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   there. For a refused placement, export it as one part instead of an assembly, or without a scaled
   or mirrored placement. For the other reasons, follow the table. Do not use the old project or its reports any more.
 
+### The STEP model of the project has another length unit today
+
+- **The dialog shows:** "The STEP model in the project gives another length unit or scale today than
+  the one stored in the project. An earlier version of mrFOUNDRY may have read the model in the
+  wrong size, or another program may have changed the project file. Any results stored in the
+  project may have been calculated in the wrong size: do not use them. Create a new project from the
+  STEP file, check the size of the model there and run the analysis again. See the details."
+- **Details:** `the project stores the casting model as 'mm' (scale to meters 0.001), but importing
+  it again gives 'in' (scale to meters 0.0254); the project file is inconsistent or the model was
+  changed, so it is not used in a different scale` (`StoredModelScaleError`, from
+  `mrf-workflow/src/mrfoundry/workflow/model_import.py`). The units and scales are those of your
+  project.
+- **Cause:** the program compares only the unit and its scale, so it cannot tell which of these it
+  is:
+  - An early version misread the length unit of a STEP file and stored millimeters. When the file
+    gives no uncertainty with its units, the casting was also read 1000 times too small, and so were
+    the lengths in the stored results.
+  - Another program changed the project file: the unit or scale stored in it, or the model.
+- **`mrf report` and `mrf export-step` do not notice it:** `mrf info`, `mrf analyze`, `mrf mesh` and
+  `mrf hot-spots` end with an error that gives the message above. `mrf report` prints the stored
+  numbers without reading the model again; at most it lists the warnings stored with the import.
+  `mrf export-step` writes the solid stored in the project and does not compare the scale of the
+  model. Do not use a report or a STEP file made from such a project.
+- **Projects in millimeters are not refused:** the early version also read a STEP file in
+  millimeters without an uncertainty 1000 times too small, but the stored unit is then right and the
+  project opens. The **Casting model** panel and `mrf info` show the size read today, not the one
+  the stored results were calculated in. If the import warnings in `mrf report` say that the file
+  declares no length unit, create a new project from the STEP file as below: the solid stored in the
+  old project has the wrong size too.
+- **What to do:** create a new project from the original STEP file (the project file is a ZIP
+  archive with a copy in its `input/` folder), compare the size in the **Casting model** panel with
+  the drawing, and run the analysis again. Do not use the old project or its reports any more.
+
 ### The project file is damaged
 
 - **The dialog shows:** "The file is damaged or is not a valid mrFOUNDRY project."
@@ -814,6 +847,8 @@ top, the parting plane, the alloy), save first.
 `mrf report` does not read the casting model again. For a project made by an earlier version from a
 STEP file that is refused today, it prints wrong numbers without a warning; see [The project holds a
 STEP model that is refused today](#the-project-holds-a-step-model-that-is-refused-today).
+It also prints the stored numbers when [the STEP model of the project has another length unit
+today](#the-step-model-of-the-project-has-another-length-unit-today).
 
 ## Hot spots (`mrf hot-spots`)
 

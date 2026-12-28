@@ -354,6 +354,21 @@ def test_the_color_range_is_the_range_over_all_frames(qapp: QApplication) -> Non
     assert len(plotter.meshes) == 1
 
 
+def test_only_a_series_with_missing_values_is_drawn_translucent(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    grid = _grid()
+    # NaN outside the solid is not drawn, so it does not count.
+    whole = np.where(grid.mask, 1.0, np.nan)
+    _, plotter = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], [whole, whole]))
+    assert plotter.meshes[0][1]["nan_opacity"] == 1.0
+
+    missing = whole.copy()
+    missing[0, 0, 0] = np.nan
+    _, plotter = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], [whole, missing]))
+    assert plotter.meshes[0][1]["nan_opacity"] == 0.0
+
+
 def test_one_frame_does_not_crash(qapp: QApplication) -> None:
     view, plotter = _view(_series(1))
     assert view.slider.maximum() == 0
