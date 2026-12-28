@@ -1,8 +1,8 @@
 # Solidification simulation
 
 This page explains how to simulate the freezing of a casting for the first time, from an STL file to
-the result. It is done with the command `mrf solidify` in a terminal; the window does not offer it
-yet. [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
+the result, with the command `mrf solidify` in a terminal. The app does the same steps with the same
+input file: see [In the app](#in-the-app). [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
 
 Read this first:
 
@@ -22,7 +22,7 @@ Terms follow the [glossary](../GLOSSARY.md).
    separate files in the same coordinates.
 2. A [foundry profile](../foundry-profile.md) with the thermal data of the alloy, of the sand and of
    every chill, sleeve or core, and with the heat transfer coefficient between the metal and each of
-   them.
+   them. [Material files](../foundry-profile.md#material-files) lists what to write, with an example.
 3. The temperature of the metal when the mold is full, and the temperature of the mold.
 
 ## Step 1: make the project
@@ -32,6 +32,10 @@ mrf import casting.stl -o casting.mrcast --unit mm
 mrf set-alloy casting.mrcast --alloy ALLOY_ID --profile PROFILE_DIR
 mrf set-mold casting.mrcast --top +z
 ```
+
+**In the installed program** add `--public-materials DIR` wherever this page uses `--profile`, for
+`mrf set-alloy` and for `mrf solidify`: the installation contains no materials of its own. When your
+profile has every material of the run, an empty folder is enough.
 
 The mold top is needed only when a riser, the gating system or the casting has an open top.
 
@@ -67,6 +71,26 @@ open_top = false            # true when its top is open to the air
   gating system have the alloy of the casting.
 - With `open_top = true` the program also needs the condition of the open surface in a block
   `[outer.open_metal]`, and the height of the mold above it; see [All keys](#all-keys).
+- **When the mold ends level with the open top**, or only a little above it, also give the condition of
+  the upper side of the mold: `[outer.sides.z_max]` when up is +z. Without it that side gives off no
+  heat. The calculated times are then too long, so the riser looks better than it is. Write
+  `mold_above_open_top_m` above the first `[[bodies]]`, 0 when they are level or else the height in
+  meters, and these blocks at the end of the file:
+
+  ```toml
+  [outer.open_metal]            # the open top of the riser
+  kind = "convection"
+  heat_transfer_coefficient_w_per_m2_k = ...
+  environment_temperature_k = ...
+  source = "..."
+
+  [outer.sides.z_max]           # the upper side of the mold
+  kind = "convection"
+  heat_transfer_coefficient_w_per_m2_k = ...
+  environment_temperature_k = ...
+  source = "..."
+  ```
+
 - `end_time_s` only has to be long enough: the run stops as soon as all metal is solid. Do not make it
   a hundred times too long, because the estimated duration grows with it.
 - Leave out `source_keys` when you have no source. The run then warns that the value has none.
@@ -80,8 +104,17 @@ mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR --estim
 It prints your inputs again, with °C and mm beside the SI values, the size of every body, the voxel size,
 and how much memory and time the run needs at most. A temperature that comes from the profile is shown
 only after the run. Check the temperatures, the sand and the sizes first: a body of the wrong size has the
-wrong `unit`. Read the warnings, too. If the run is too long, give an `end_time_s` that is
-nearer to the time you expect, or a larger voxel size with `spacing_m`, in meters.
+wrong `unit`. Read the warnings, too.
+
+The lines `material ...:` and `contact ...:` show the values of the profile that the run calculates with:
+density, latent heat, the temperatures at which the metal freezes, specific heat, thermal conductivity
+and heat transfer coefficients. **Compare them with your data sheets.** A number in another unit, such
+as a latent heat in kJ/kg instead of J/kg, changes the time as much as a wrong temperature, and often no
+warning names it. Correct it in the profile. Of a table only the lowest and highest value and the range of
+temperatures are shown, so check its points in the profile.
+
+If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
+size with `spacing_m`, in meters.
 
 ## Step 4: run it
 
@@ -90,8 +123,8 @@ mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR -o cast
 ```
 
 The program asks whether to start and then shows the progress. Ctrl-C stops the run after the
-current time step and keeps the result up to that time. The installed program cannot write the
-results file yet: use `--no-file` instead of `-o casting.h5` there.
+current time step and keeps the result up to that time. To print only the summary, use `--no-file`
+instead of `-o casting.h5`.
 
 ## Read the result
 
@@ -113,6 +146,39 @@ results file yet: use `--no-file` instead of `-o casting.h5` there.
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
   first run, so that the estimate of the finer run is realistic.
 - Run the final variant with two voxel sizes. If the times differ much, both are still inexact.
+
+## In the app
+
+**Analysis > Solidification simulation** opens a window for the run. It has no fields for temperatures
+or materials: they stay in the input file of [step 2](#step-2-write-the-input-file). Make the project
+([step 1](#step-1-make-the-project)) and the input file first, then:
+
+1. Open the project. Set the alloy with **Material > Alloy** and, for an open top, the mold top with
+   **Orientation > Mold top**, if the project does not have them yet. Save the project.
+2. Choose the input file. The foundry profile is the one of the app; you can choose another one for this
+   window.
+3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
+   your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
+   [step 3](#step-3-look-at-the-estimate).
+4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
+   begins, which can take some seconds.
+5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
+   Ctrl-C in the terminal. **Cancel without a result** writes nothing.
+6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
+   them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
+   of the run only, unless the input file asks for more times with `output_times_s`.
+
+To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
+solidification results**. It needs no project, and each file gets a window of its own, so you can compare
+two runs. It is not available while the app works.
+
+The curves of thermocouples are only in the results file.
+
+**In the installed program** the window also asks for the folder of the public materials that a foundry
+profile builds on, because the installation does not contain them. Press **Choose public materials...** and
+take the folder that you give to the commands with `--public-materials`; an empty one is enough when your
+profile has every material of the run. **Material > Alloy** has no alloys to offer there, so set the alloy with
+`mrf set-alloy` as in [step 1](#step-1-make-the-project). [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
 
 ## Half of a symmetric casting
 
@@ -184,5 +250,5 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 | `... would have ... cells` | The voxels are too small, the sand thickness was written in mm, or a body or the casting has the wrong unit. |
 | `the domain cuts off ... cells` | A chill, a sleeve or a core is thicker than the sand. `sand_thickness_m` is measured from the metal: make it larger than the thickest of them. |
 | `body '...' has no cell in the domain` | The body lies outside the mold: its `unit` is wrong, or it has other coordinates than the casting. |
-| `the outer mold cells warmed by up to ... K` | The sand around the metal is too thin: give a larger `sand_thickness_m`. |
+| `the outer mold cells warmed by up to ... K` | There are two reasons. With an open top, check first that the upper side of the mold has its condition ([step 2](#step-2-write-the-input-file)): a larger `sand_thickness_m` does not help there, because `mold_above_open_top_m` replaces it on that side. Otherwise the sand around the metal is too thin: give a larger `sand_thickness_m`. |
 | `all metal solid after: not reached` | The run ended first: give a larger `end_time_s`. |

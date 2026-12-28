@@ -1,0 +1,377 @@
+"""Analyze keeps earlier analyses that the project file has lost (issue #2940).
+
+Another program can replace the project file by an older state while the window has it open. The
+window still holds the analyses stored since then, so it stores them in the file again after the
+new one, or names them when that fails.
+"""
+
+import dataclasses
+import errno
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+import trimesh
+
+from mrfoundry.app import analysis_worker, cli
+from mrfoundry.app.analysis_resolution import AnalysisResolution
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.project import LoadedProject, load_project, save_project
+from mrfoundry.workflow import load_distance_field
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
+
+pytestmark = pytest.mark.gui
+
+_COARSE = AnalysisResolution(spacing_mm=5.0)
+_FINE = AnalysisResolution(spacing_mm=4.0)
+
+_PUT_BACK = "Earlier analyses stored in the project file again: {count}."
+_TITLE = "Earlier analyses not stored"
+_TEXT = (
+    "Another program replaced the project file {name}, and these earlier analyses are no longer in "
+    "it:\n{analyses}\nThey could not be stored again:\n{reason}\n"
+    "Only this window still holds them. To store them, save the project. To go on without them, "
+    "open the project again without saving."
+)
+_LINE = "- {date}, voxel spacing {spacing} mm"
+_SETTINGS_TITLE = "Project settings changed"
+_SETTINGS_INTRO = "Another program changed the project file box.mrcast while it was open here."
+_LOST_TITLE = "Analysis not stored"
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    stl = tmp_path / "box.stl"
+    trimesh.creation.box(extents=(60.0, 40.0, 30.0)).export(stl, file_type="stl")
+    path = tmp_path / "box.mrcast"
+    assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(path)]) == cli.EXIT_OK
+    return path
+
+
+@pytest.fixture
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    project: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = create_main_window(qapp, settings, language="en", view_3d=False)
+    assert window.open_project(project)
+    _finish_job(window)
+    yield window
+    window.language_actions["en"].trigger()  # the translator belongs to the application
+    window._set_modified(False)  # closing must not ask about analyses left unsaved
+    dispose_window(qapp, window)
+
+
+@pytest.fixture
+def dialogs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The title and text of every message box, which closes at once."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[tuple[str, str]] = []
+
+    def close_at_once(box: QMessageBox) -> int:
+        assert box.textFormat() == Qt.TextFormat.PlainText  # a file name may look like markup
+        shown.append((box.windowTitle(), box.text()))
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", close_at_once)
+    return shown
+
+
+@pytest.fixture(params=["en", "pl"])
+def tr(
+    request: pytest.FixtureRequest, qapp: "QApplication", window: "MainWindow"
+) -> Callable[[str], str]:
+    """Switch the window to a language and return its texts (rule 0: no Polish in the tests)."""
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    if request.param == "en":
+        return lambda source: source
+    window.language_actions["pl"].trigger()
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+
+    def translate(source: str) -> str:
+        text = translator.translate("MainWindow", source)
+        assert text, f"no Polish translation for {source!r}"
+        assert text != source
+        return text
+
+    return translate
+
+
+def _finish_job(window: "MainWindow") -> None:
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + 120.0
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QApplication.processEvents()
+        time.sleep(0.001)
+
+
+def _analyze(window: "MainWindow", resolution: AnalysisResolution) -> None:
+    results: list[bool] = []
+    window.analysis_finished.connect(results.append)
+    assert window.start_analysis(resolution)
+    _finish_job(window)
+    window.analysis_finished.disconnect(results.append)
+    assert results == [True]
+
+
+def _save(window: "MainWindow") -> None:
+    assert window.save_current_project()
+    _finish_job(window)
+
+
+def _write(other: LoadedProject, path: Path) -> None:
+    """A program that read the project earlier as ``other`` writes it now."""
+    save_project(other.project, path, other.files, provenance=other.provenance)
+
+
+def _spacings_mm(loaded: LoadedProject) -> list[float]:
+    return [round(max(a.spacing_m) * 1000.0, 3) for a in loaded.project.analyses]
+
+
+def _rows(window: "MainWindow") -> int:
+    return window.project_panel.analyses_list.topLevelItemCount()
+
+
+def _fail_to_write(monkeypatch: pytest.MonkeyPatch, project: Path) -> None:
+    """Let the second write fail; the child process has stored the new analysis before it."""
+
+    def disk_full(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device", str(project))
+
+    monkeypatch.setattr(analysis_worker, "save_project", disk_full)
+
+
+def test_analyze_puts_back_an_analysis_the_replaced_file_has_lost(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    tr: Callable[[str], str],
+) -> None:
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    [lost] = load_project(project).project.analyses
+    _write(old, project)
+
+    _analyze(window, _FINE)
+
+    stored = load_project(project)
+    assert _spacings_mm(stored) == [5.0, 4.0]
+    # Both were stored as the first results file; each keeps its own field.
+    assert len({record.results_file for record in stored.project.analyses}) == 2
+    for record in stored.project.analyses:
+        assert load_distance_field(stored, record).grid.spacing_m == record.spacing_m
+    back = stored.project.analyses[0]
+    assert back.model_copy(update={"results_file": lost.results_file}) == lost
+    assert len([step for step in stored.provenance.steps if step.name == "analysis"]) == 2
+    assert _rows(window) == 2
+    assert window.project_panel.selected_index == 1  # the new one is shown
+    assert dialogs == []
+    assert not window.is_modified
+    status = window.statusBar().currentMessage()
+    assert status == f"{window.status_text()} {tr(_PUT_BACK).format(count=1)}"
+
+    # Nothing more to do: neither a save nor another analysis adds it a second time.
+    _save(window)
+    _analyze(window, AnalysisResolution(spacing_mm=3.0))
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0, 3.0]
+    assert window.statusBar().currentMessage() == window.status_text()
+    assert dialogs == []
+
+
+def test_an_analysis_put_back_and_changed_settings_give_one_dialog(
+    window: "MainWindow", project: Path, dialogs: list[tuple[str, str]]
+) -> None:
+    old = load_project(project)
+    assert window.set_mold_top("+z")
+    _analyze(window, _COARSE)  # saves the mold top first
+    _write(old, project)
+
+    _analyze(window, _FINE)
+
+    stored = load_project(project)
+    assert _spacings_mm(stored) == [5.0, 4.0]
+    # The settings stay those of the file, as before.
+    assert stored.project.casting_model is not None
+    assert stored.project.casting_model.mold_orientation is None
+    assert window.mold_orientation is None
+    [(title, text)] = dialogs
+    assert title == _SETTINGS_TITLE
+    assert text.startswith(_SETTINGS_INTRO)
+    assert _PUT_BACK.format(count=1) in window.statusBar().currentMessage()
+
+
+def test_an_analysis_stored_under_another_results_file_is_not_lost(
+    window: "MainWindow", project: Path, dialogs: list[tuple[str, str]]
+) -> None:
+    _analyze(window, _COARSE)
+    held = load_project(project)
+    [record] = held.project.analyses
+    assert record.results_file is not None
+    name = "results/distance_field_007.npz"
+    files = {**held.files, name: held.files[record.results_file]}
+    del files[record.results_file]
+    renamed = held.project.model_copy(
+        update={"analyses": [record.model_copy(update={"results_file": name})]}
+    )
+    _write(dataclasses.replace(held, project=renamed, files=files), project)
+
+    _analyze(window, _FINE)
+
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+    assert _rows(window) == 2
+    assert window.statusBar().currentMessage() == window.status_text()
+    assert dialogs == []
+
+
+def test_analyses_that_cannot_be_put_back_are_named_and_kept_for_the_next_save(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+) -> None:
+    from mrfoundry.app.error_texts import describe_error
+    from mrfoundry.app.project_panel import DATE_FORMAT, format_analysis_time
+
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    [lost] = load_project(project).project.analyses
+    _write(old, project)
+
+    with monkeypatch.context() as patch:
+        _fail_to_write(patch, project)
+        _analyze(window, _FINE)
+
+    date = format_analysis_time(lost.created_at, DATE_FORMAT)
+    reason = describe_error(OSError(errno.ENOSPC, "No space left on device", str(project)))
+    text = tr(_TEXT).format(
+        name=project.name, analyses=tr(_LINE).format(date=date, spacing="5"), reason=reason
+    )
+    assert dialogs == [(tr(_TITLE), text)]
+    # The new analysis is stored; the earlier one is an unsaved change of the window.
+    assert _spacings_mm(load_project(project)) == [4.0]
+    assert _rows(window) == 2
+    assert window.is_modified
+    assert tr(_PUT_BACK).format(count=1) not in window.statusBar().currentMessage()
+
+    _save(window)  # the advice of the message works
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+    assert not window.is_modified
+    assert len(dialogs) == 1
+
+
+def test_the_window_can_go_on_without_analyses_that_never_fit(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A project too large with them cannot be saved either, so the message says what else to do."""
+    from PySide6.QtWidgets import QMessageBox
+
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    with monkeypatch.context() as patch:
+        _fail_to_write(patch, project)
+        _analyze(window, _FINE)
+    assert len(dialogs) == 1
+
+    asked: list[str] = []
+
+    def discard(_parent: object, title: str, *_args: object) -> QMessageBox.StandardButton:
+        asked.append(title)
+        return QMessageBox.StandardButton.Discard
+
+    monkeypatch.setattr(QMessageBox, "question", discard)
+    window.maybe_save_changes(lambda: window.open_project(project))
+    _finish_job(window)
+    assert asked == ["Unsaved changes"]
+    assert not window.is_modified
+    assert _rows(window) == 1
+    _analyze(window, AnalysisResolution(spacing_mm=3.0))
+    assert _spacings_mm(load_project(project)) == [4.0, 3.0]
+
+
+def test_one_dialog_names_everything_that_is_lost(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The new analysis, an earlier one and a setting; the second write fails too."""
+    old = load_project(project)
+    assert window.set_mold_top("+z")
+    _analyze(window, _COARSE)
+
+    def read_back(path: Path) -> LoadedProject:
+        _write(old, path)
+        return load_project(path)
+
+    monkeypatch.setattr(analysis_worker, "load_project", read_back)
+    _fail_to_write(monkeypatch, project)
+    _analyze(window, _FINE)
+
+    [(title, text)] = dialogs
+    assert title == _LOST_TITLE
+    new, earlier, settings, not_restored = (
+        text.index("The analysis shown is not stored in the project."),
+        text.index("these earlier analyses are no longer in it:"),
+        text.index(_SETTINGS_INTRO),
+        text.index("Running the analysis again does not restore the earlier settings."),
+    )
+    assert new < earlier < settings < not_restored
+
+
+def test_the_new_analysis_is_in_the_file_before_the_second_write(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The versions the new analysis recorded also win over the older ones of the window."""
+    assert cli.main(["analyze", str(project), "--spacing-mm", "5"]) == cli.EXIT_OK
+    held = load_project(project)
+    versions = dict.fromkeys(held.provenance.tool_versions, "0.0.1")
+    held = dataclasses.replace(
+        held, provenance=held.provenance.model_copy(update={"tool_versions": versions})
+    )
+    empty = held.project.model_copy(update={"analyses": []})
+    _write(dataclasses.replace(held, project=empty), project)
+    before: list[LoadedProject] = []
+
+    def write(*args: Any, **kwargs: Any) -> None:
+        before.append(load_project(project))
+        save_project(*args, **kwargs)
+
+    monkeypatch.setattr(analysis_worker, "save_project", write)
+    result = analysis_worker.analyze_project(
+        project, held, build_reader_registry, _FINE, lambda _stage: None
+    )
+
+    [with_the_new_one] = before
+    assert _spacings_mm(with_the_new_one) == [4.0]
+    assert len(result.put_back) == 1
+    assert result.put_back_error is None
+    stored = load_project(project)
+    assert _spacings_mm(stored) == [5.0, 4.0]
+    assert stored.provenance.tool_versions == with_the_new_one.provenance.tool_versions
+    assert stored.provenance.tool_versions != versions

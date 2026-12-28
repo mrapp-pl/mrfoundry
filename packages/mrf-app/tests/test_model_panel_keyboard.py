@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,6 +17,8 @@ from mrfoundry.app import model_panel as model_panel_module
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.touching_faces import TouchingFaces
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
+from mrfoundry.project import ProvenanceStep
+from mrfoundry.workflow import IMPORT_STEP_NAME
 
 pytestmark = pytest.mark.gui
 
@@ -74,6 +77,7 @@ def _import_result(name: str, warnings: list[Any]) -> Any:
         reader="stl",
         source_unit="mm",
         warnings=warnings,
+        provenance=ProvenanceStep(name=IMPORT_STEP_NAME, timestamp=datetime.now(UTC)),
     )
 
 

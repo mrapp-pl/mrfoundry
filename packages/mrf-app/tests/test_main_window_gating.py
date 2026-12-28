@@ -126,11 +126,13 @@ class _Session:
         box = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [200.0, 100.0, 100.0]])
         box.export(self.model, file_type="stl")
         self.window: MainWindow
+        self.windows: list[MainWindow] = []
 
     def start(self, *, language: str = "en", view_3d: bool = False) -> MainWindow:
         self.window = create_main_window(
             self.app, self.settings, language=language, view_3d=view_3d
         )
+        self.windows.append(self.window)
         self.window.show()
         self.settle()
         view = self.window.plotter
@@ -188,11 +190,15 @@ def session(
 ) -> Iterator[_Session]:
     started = _Session(qapp, tmp_path)
     yield started
-    # Translators are installed application-wide: leave the next test in English.
-    started.window.set_language("en")
-    started.window.gating_input_panel.clear()
-    dialogs.answers = [QMessageBox.StandardButton.Discard]
-    dispose_window(qapp, started.window)
+    try:
+        started.window.gating_input_panel.clear()
+        dialogs.answers = [QMessageBox.StandardButton.Discard]
+        for window in reversed(started.windows):  # only the last one can have unsaved changes
+            dispose_window(qapp, window)
+    finally:
+        # Translators are installed application-wide: leave the next test in English.
+        for window in started.windows:
+            window._switcher.set_language("en")
 
 
 def _expected(session: _Session, inputs: GatingInputs, up: tuple[float, ...] = _Z_UP) -> object:
@@ -1082,7 +1088,9 @@ def test_a_confirmed_mold_top_is_offered_for_saving(session: _Session, dialogs: 
     assert dialogs.questions[-1] == "The gating inputs have unsaved changes. Save them?"
 
 
-def test_a_mold_top_changed_in_the_file_asks_for_the_levels(session: _Session) -> None:
+def test_a_mold_top_changed_in_the_file_asks_for_the_levels(
+    session: _Session, dialogs: _Dialogs
+) -> None:
     window = session.start()
     session.new_project()
     assert window.save_current_project()
@@ -1094,6 +1102,8 @@ def test_a_mold_top_changed_in_the_file_asks_for_the_levels(session: _Session) -
     assert window.save_current_project()
     session.finish_job()
     _assert_waits(window)
+    [message] = dialogs.errors
+    assert "- now: mold top \N{MINUS SIGN}Z, no parting plane" in message
 
 
 def test_a_mold_top_changed_after_a_failed_calculation_is_said_in_the_result_panel(
@@ -1197,7 +1207,9 @@ def test_a_result_of_inputs_edited_meanwhile_is_not_shown(session: _Session) -> 
     assert window.gating_result_panel.note_label.text().startswith("The result was removed")
 
 
-def test_a_mold_top_changed_in_the_file_removes_the_result(session: _Session) -> None:
+def test_a_mold_top_changed_in_the_file_removes_the_result(
+    session: _Session, dialogs: _Dialogs
+) -> None:
     window = session.start()
     session.new_project()
     assert window.save_current_project()
@@ -1214,6 +1226,8 @@ def test_a_mold_top_changed_in_the_file_removes_the_result(session: _Session) ->
     assert orientation is not None
     assert orientation.axis == "-z"
     assert window.gating_result_panel.result is None
+    [message] = dialogs.errors
+    assert "- now: mold top \N{MINUS SIGN}Z, no parting plane" in message
 
 
 # -- errors ----------------------------------------------------------------------------

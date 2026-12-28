@@ -277,7 +277,8 @@ column):
   the size and the position of up to three such parts and say what they, and the parts inside them,
   were taken for: check them in CAD. The import does not turn a whole body or the
   wall of a cavity whose normals all point the wrong way. An older version left the overlap of two
-  bodies empty in such a model, so analyze such a project again.
+  bodies empty in such a model, so analyze such a project again; the program
+  [asks for it](#old-analyses).
 - "Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap,
   the voxel grid is empty; ..." The import could not repair the orientation: too much of the area
   of a closed part of the surface faces each way, it has no inside and outside, or more than two
@@ -303,12 +304,14 @@ column):
   merged, a void stays filled where two bodies overlap in it. Then import the model again.
 - "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
   swept bar whose last arm passes through the first. The volume and the mass are withheld, because
-  the place where the parts cross counts twice. The analysis counts the metal there once and leaves
-  the faces inside it out of the cooling surface, as for the same part drawn as one solid. A cavity
-  that crosses itself is treated in the same way. A cavity that lies where the parts cross is filled
-  with metal, because the metal is there twice and the cavity only once. For such a body, the volume
-  behind the modulus is counted in voxels, so on a coarse grid the modulus can be some percent off;
-  the analysis says so in a warning, and warns again when the volume is more than 8 % off. Such a
+  the place where the parts cross counts twice. The **Casting model** panel withholds the surface
+  area as well, because it would count faces inside the metal. Where the parts cross, the analysis
+  counts the metal only once and leaves the faces inside it out of the cooling surface, as for the
+  same part drawn as one solid. A cavity that crosses itself is treated in the same way. A cavity
+  that lies where the parts cross is filled with metal, because the metal is there twice and the
+  cavity only once. For such a body, the volume behind the modulus is counted in voxels, so on a
+  coarse grid the modulus can be some percent off; the analysis says so in a warning, and warns
+  again when the volume is more than 8 % off. Such a
   model takes much longer than a sound one. Examples from one computer: 20 s instead of 3 s with 170,000 triangles and 3 minutes
   instead of 16 s with 870,000, with up to twice the memory. With many long, narrow triangles it
   takes far longer still: 25 s with 15,000 triangles. A part can also be turned inside out, for
@@ -406,14 +409,70 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   without a message but with a wrong size, orientation or position of a part, or without that part.
   The analyses stored in the project were calculated from that wrong shape. The reason is explained
   in the table of [Opening a model](#opening-a-model).
+- **For other reasons the dialog shows:** "The STEP model in the project was refused, because the
+  shape read from it could be wrong or incomplete. Earlier versions of mrFOUNDRY did not refuse
+  such a model, so any results stored in the project may come from a wrong shape: do not use
+  them. Export the model again from CAD, as STL if STEP does not work, and create a new project from
+  it. See the details." The details then start with one of these messages, each explained in the
+  table of [Opening a model](#opening-a-model):
+  - `STEP file has syntax errors`
+  - `STEP file needs entities from its REFERENCE section`
+  - `STEP file has geometry OCCT could not transfer`
+  - `STEP file has solids of a type OCCT does not translate`
+  - `STEP file has solids behind entities OCCT does not follow`
+  - `STEP file has components whose shape is in another file`
+  - `STEP file has faces that OCCT reads on the wrong side of their edges`
+  - `STEP file has entity names OCCT cannot use`
+  - `STEP file has N entities, but OCCT read M`
+  - `the length unit of STEP file ... has an invalid conversion factor`
+
+  An earlier version could leave out a part of such a model or read it with a wrong shape or size.
+  It did not do so for every such file, so the stored results may also be right, but the program
+  cannot tell.
 - **`mrf report` does not notice it:** `mrf info`, `mrf analyze`, `mrf mesh`, `mrf hot-spots`
   and `mrf export-step` end with an error that gives the message above, but `mrf report` prints the
   stored numbers (volume, modulus and the others) without reading the model again, so it gives no
   warning. Do not rely on a report of such a project, nor on one you made before. To check an older project made from a STEP file, open it in
   the app or run `mrf info <project>`.
-- **What to do:** export the model again from CAD as one part instead of an assembly, or without a
-  scaled or mirrored placement, make a new project from it and run the analysis there. Do not
-  use the old project or its reports any more.
+- **What to do:** export the model again from CAD, make a new project from it and run the analysis
+  there. For a refused placement, export it as one part instead of an assembly, or without a scaled
+  or mirrored placement. For the other reasons, follow the table. Do not use the old project or its reports any more.
+
+### The STEP model of the project has another length unit today
+
+- **The dialog shows:** "The STEP model in the project gives another length unit or scale today than
+  the one stored in the project. An earlier version of mrFOUNDRY may have read the model in the
+  wrong size, or another program may have changed the project file. Any results stored in the
+  project may have been calculated in the wrong size: do not use them. Create a new project from the
+  STEP file, check the size of the model there and run the analysis again. See the details."
+- **Details:** `the project stores the casting model as 'mm' (scale to meters 0.001), but importing
+  it again gives 'in' (scale to meters 0.0254); the project file is inconsistent or the model was
+  changed, so it is not used in a different scale` (`StoredModelScaleError`, from
+  `mrf-workflow/src/mrfoundry/workflow/model_import.py`). The units and scales are those of your
+  project.
+- **Cause:** the program compares only the unit and its scale, so it cannot tell which of these it
+  is:
+  - An early version misread the length unit of a STEP file and stored millimeters. When the file
+    gives no uncertainty with its units, the casting was also read 1000 times too small, and so were
+    the lengths in the stored results.
+  - Another program changed the project file: the unit or scale stored in it, or the model.
+- **`mrf report` does not notice it:** `mrf info`, `mrf analyze`, `mrf mesh` and
+  `mrf hot-spots` end with an error that gives the message above. `mrf report` prints the stored
+  numbers without reading the model again; at most it lists the warnings stored with the import.
+  `mrf export-step` does not compare the unit, but it writes nothing when the solid stored in the
+  project has another size than the model read today. Do not use a report made from such a project,
+  nor a STEP file that an earlier version exported from it.
+- **Projects in millimeters are not refused:** the early version also read a STEP file in
+  millimeters without an uncertainty 1000 times too small, but the stored unit is then right and the
+  project opens. The **Casting model** panel and `mrf info` show the size read today. The stored
+  analyses get a notice that they were calculated in another size ([Old analyses](#old-analyses));
+  a new analysis has the right size. If the import warnings in `mrf report` say that the file
+  declares no length unit, create a new project from the STEP file as below: the solid stored in the
+  old project may have the wrong size too, and a new analysis does not correct it. **File > Export
+  STEP...** and `mrf export-step` refuse a solid of the wrong size.
+- **What to do:** create a new project from the original STEP file (the project file is a ZIP
+  archive with a copy in its `input/` folder), compare the size in the **Casting model** panel with
+  the drawing, and run the analysis again. Do not use the old project or its reports any more.
 
 ### The project file is damaged
 
@@ -522,6 +581,23 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   Cancel and use **File > Save as...** with a new file name; the open file then keeps its values.
   See [Saving](../desktop-app.md#saving-and-the-mrcast-file).
 
+### The app says that project settings changed
+
+- **The dialog shows:** "Project settings changed" after **Analyze**, **File > Save**, **File >
+  Save as...** or another action that saves first: "Another program changed the project file
+  \<name> while it was open here. The window now uses the settings of the file:", then each setting
+  with its value before and now.
+  If analyses were lost as well, "Analysis not stored" or "Earlier analyses not stored" gives the
+  same text.
+- **Cause:** another program (for example `mrf set-mold`, `mrf set-alloy` or a second window) wrote
+  the project file after this window last read or saved it. The values of the file win, also over
+  values you had saved here before (`mrf-app/src/mrfoundry/app/main_window_settings.py`,
+  `changed_settings`).
+- **What to do:** if the new values are right, nothing. Otherwise close the other program or let it
+  finish, set the mold top, the parting plane or the alloy again and save. Running the analysis
+  again does not restore them. The window cannot clear a mold top or an alloy that was not set
+  before. Check the gating inputs, whose heights belong to a mold top.
+
 ### Save as says the casting model could not be imported
 
 - **The dialog shows:** "Cannot save project" after **File > Save as...** of a model opened with
@@ -550,16 +626,49 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v3,
-current v4); run the analysis again": the analysis was computed with an earlier version of the
-modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
+A warning sign (⚠) after a modulus in the Project panel means that the modulus should not be used.
+The tooltip of the modulus gives the reason, which is a model in another size, an older modulus method,
+triangles that face the wrong way, or more than one of them; the notes below explain them. It also says what to do: run the analysis
+again, or show the current analysis that the project already holds.
+
+The notes below ask for a new analysis only when the project holds no current one with a distance
+field. Otherwise they end differently and name it: "The analysis in row 1 of the Project panel
+(2026-12-28 10:00) is current: show that one instead." Click that row. The notes of `mrf info` and the report
+then say `analysis 1 is current`, and the warning of `mrf hot-spots` ends with
+`analysis 1 is current; use --analysis 1`. No new analysis is needed then.
+
+The note "Calculated with the model in another size: the voxel grid measures 0.1016 × 0.2032 × 0.3048
+mm, the model as it is read today 101.6 × 203.2 × 304.8 mm. Do not use the results. Run the analysis
+again." (the same first warning in the Feeding zones panel, `mrf info` and `mrf hot-spots`): an early
+version of the program read some STEP files 1000 times too small, and the analysis was calculated in
+that size. When the hot spots cannot be found in it, the error gives the same text. All its lengths, areas, volumes and moduli are wrong. Compare the size read today with the
+drawing and run **Analysis > Analyze** again (or `mrf analyze`). A finer voxel spacing does not help,
+and **Check convergence (h/2)** does not run for such an analysis. A new analysis does not correct the
+STEP solid stored in the project: to export it, create a new project from the STEP file. The report
+does not read the model, so it only says that the model may have been read in the wrong size, when the
+stored warnings say that the unit of the STEP file was assumed and the size is implausible.
+
+The note "Computed with an older modulus method (v3, current v4); run the analysis again": the
+analysis was computed with an earlier version of the modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
 The note "Computed with an older distance analysis (v5, current v6); run the analysis again", or a
 warning about it with the hot spots: the stored distance field was made by an earlier version of the
-program, and what is found in it (the hot spot radii, the shape factors, the feeding zones, the
-necks, the feeding routes and the padding advice) can be wrong. Run **Analysis > Analyze** again (or
-`mrf analyze`) and find the hot spots in the new analysis.
+program, and what is found in it (the hot spot radii, the shape factors, the feeding zones and their
+moduli, the necks, the feeding routes and the padding advice) can be wrong. Where a body runs
+through itself, the modulus of a zone can be far off, not only by a few percent. Run **Analysis >
+Analyze** again (or `mrf analyze`) and find the hot spots in the new analysis.
+
+The note "Computed with an older distance analysis (v5, current v6), before the program turned
+triangles that face the wrong way at import; ...", or a warning about both with the hot spots (`mrf
+info` and the report show two notes instead; the tooltip of a modulus with a warning sign (⚠) too):
+some triangles of the model face the other way than their neighbors, and an earlier version of the program left the overlap of two bodies of such a
+model empty in the voxel grid. The modulus, the hot spots and the necks can then be wrong, for
+example a modulus that is too small. Run **Analysis > Analyze** again (or `mrf analyze`): the import
+now turns such triangles where it can. When it can, the desktop app and `mrf hot-spots` leave out
+the stored advice to repair the orientation in CAD; the report still shows it. Follow the advice of
+the stored warnings to repair the orientation in CAD only when the new analysis gives it too: then
+the import could not turn them, and the results stay unreliable.
 
 `mrf info`, `mrf hot-spots` or the report says that a result comes from a newer version of
 mrFOUNDRY: a later version of the program saved the project. Update mrFOUNDRY. To run the analysis
@@ -586,7 +695,7 @@ be stored" instead; see
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
-| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. Close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
+| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. If the dialog is "Analysis may not be stored", the process ended while the result was being stored: open the project again first, see [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project). Otherwise close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
@@ -718,6 +827,36 @@ finished, then close." See
 - **Cause:** the model was shown with **File > Open model...**, or it is the demo solid.
 - **What to do:** use **File > New project from model...** first.
 
+### Another program replaced the project file while the result was being stored
+
+- **The dialog shows:** "Analysis not stored": "The analysis finished, but another program replaced
+  the project file \<name> while the result was being stored. The analysis shown is not stored in the
+  project.\nRun the analysis again to store it." The Distance field panel says "Not stored in the
+  project: run the analysis again to store it."
+- **Cause:** another program (a second window or `mrf`) read the project file before the new result
+  was stored and wrote it afterwards, so the file does not hold the result
+  (`on_analysis_succeeded` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** the result is only on the screen, and neither **File > Save** nor **File > Save
+  as...** stores it. **File > Save as...** and **File > Export report...** ask before they go on
+  without it. Close the other program or let it finish, then run **Analysis > Analyze** again.
+
+### Another program replaced the project file, and earlier analyses are gone from it
+
+- **The dialog shows:** "Earlier analyses not stored" after **Analyze**: "Another program replaced
+  the project file \<name>, and these earlier analyses are no longer in it:\n\<analyses>\nThey could
+  not be stored again:\n\<reason>\nOnly this window still holds them. To store them, save the
+  project. To go on without them, open the project again without saving." Each analysis is named with
+  its date and voxel spacing. If settings changed as well, the dialog also names them. If the new
+  analysis was lost as well, "Analysis not stored" gives the same text.
+- **Cause:** another program wrote an older state of the project over the file, or somebody put a
+  backup copy in its place. The app normally stores the missing analyses again without a dialog and
+  says so in the status bar; here that write failed, for example because the disk is full
+  (`_read_back` in `mrf-app/src/mrfoundry/app/analysis_worker.py`).
+- **What to do:** remove the reason, then use **File > Save**. If the folder cannot be written,
+  **File > Save as...** can write the project to another one. If the project would be too large with
+  these analyses, no save can store them, and **Analyze** cannot start, because it saves first: open
+  the project again without saving. The analyses in the file, the new one among them, stay there.
+
 ### "No distance field" or "Cannot show analysis"
 
 "This analysis was stored without its distance field." means the analysis was made with `mrf
@@ -776,6 +915,8 @@ top, the parting plane, the alloy), save first.
 `mrf report` does not read the casting model again. For a project made by an earlier version from a
 STEP file that is refused today, it prints wrong numbers without a warning; see [The project holds a
 STEP model that is refused today](#the-project-holds-a-step-model-that-is-refused-today).
+It also prints the stored numbers when [the STEP model of the project has another length unit
+today](#the-step-model-of-the-project-has-another-length-unit-today).
 
 ## Hot spots (`mrf hot-spots`)
 
@@ -829,10 +970,13 @@ number but not a zone label gives one `error:` line without the usage text, also
 
 ### It takes long, or runs out of memory
 
-- **Cause:** the time grows with the number of inside voxels, and faster than that when the field
-  has many small spurious maxima (a tilted plate, for example). On the measured models the step
-  alone took 1.09 s at 1.0 x 10^6 inside voxels up to 10.37 s at 5.0 x 10^6 (tilted plate), on a
-  loaded development PC. Memory is about 37 to 88 bytes per inside voxel. Sources and more rows:
+- **Cause:** the time and the memory grow with the voxels in the metal and with the cells of the
+  whole box around the solid, so a thin or turned casting needs more than its metal suggests. Many
+  triangles add time. On the measured shapes the step alone took 0.65 s (block, 1.0 x 10^6 voxels in
+  the metal) to 30 s (thin turned housing, 8.1 x 10^7 cells in the box), and 82 s for a plate with
+  1 290 432 triangles, on one Linux computer (39 s and 100 s in the window, on another one). The memory
+  estimate for the step in one process, as in this command, is 18 bytes per cell of the box plus 42 bytes per voxel in the metal; the app needs
+  more, because it runs the step in a child process. Sources and more rows:
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones). The command
   prints no progress, and `total time:` in its output covers the step only.
 - **What to do:** wait; or analyze again with a coarser `--spacing-mm` (fewer voxels) and run
@@ -840,8 +984,8 @@ number but not a zone label gives one `error:` line without the usage text, also
   analysis warns when fewer voxels cross the thinnest wall than it needs. If the computer runs
   out of memory, the command ends with `error:` and exit code 1, because the command catches
   `MemoryError` (`cli.py`, `_main`); the text after `error:` is Python's and is not quoted here.
-- **Not measured:** models above 1.0 x 10^7 inside voxels (plain block) or 5.0 x 10^6 (tilted
-  shapes), and the time of the whole command including loading the project.
+- **Not measured:** models above 3.0 x 10^7 voxels in the metal (plain block) or 1.0 x 10^7 (other
+  shapes), boxes above 8.1 x 10^7 cells, and the time of the whole command including loading the project.
 - **Not changed by the command:** it stores nothing, so the project file is the same after an
   error.
 
@@ -872,7 +1016,11 @@ written:\n\<reason>". The reason is a short translated sentence (`error_texts.py
 `describe_error`), for example "The solid fails the geometry validity check." for an invalid
 solid, "The exported STEP file failed the read-back check, so it was discarded and an existing
 file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
-surface)." or "The STEP solid could not be read or written." The English message of an `error:` row
+surface)." or "The STEP solid could not be read or written." For a stored solid of the wrong size it
+is "The solid stored in the project does not have the size of its STEP model. An earlier version of
+mrFOUNDRY may have stored it in the wrong size, or another program may have changed the project
+file. Create a new project from the STEP file, check the size of the model there and export the solid
+again. See the details." The English message of an `error:` row
 (without `error:`) is under **Show Details...** in the dialog and in the log file. **File > Export STEP...** is
 available only when the project holds a STEP solid.
 
@@ -889,6 +1037,7 @@ available only when the project holds a STEP solid.
 | `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: the project was created, but its solid could not be stored in 'cad/': the STEP model is not a closed solid` (during `mrf import`; with `: faces or shells lie outside a closed solid` at the end when a closed solid has extra faces or shells) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py` (`_store_solid`, the text up to the colon), `mrf-cad/src/mrfoundry/cad/project_solids.py` (`casting_model_to_cad`, `NotClosedSolidError`: the reason), called through `step_export.py` (`store_casting_solid`) |
 | `error: cannot read the casting model 'input/...', so the solid 'cad/...' made from it may be incomplete: <reason>; nothing was written; export the model again from CAD and make a new project from it` | `mrf export-step` reads the STEP model of the project first, and the model is refused. An older version may have read it without a part of it, so the solid stored in the project can lack that part. `<reason>` is one of the messages under [Opening a model](#opening-a-model). Do what is said there, export the model again from CAD and make a new project from it. | `step_export.py` (`_require_readable_model`) |
+| `error: the solid 'cad/...' does not have the size of the STEP model it was made from: volume ... m3 and area ... m2, but the model as read today has ... m3 and ... m2; an earlier version may have stored the solid in the wrong size; nothing was written; create a new project from the STEP file` | An earlier version could read some STEP files 1000 times too small and store a solid of that size. Running the analysis again does not replace the solid. Create a new project from the STEP file (the project file is a ZIP archive with a copy in its `input/` folder), check the size of the model and export the solid again. | `step_export.py` (`_require_model_size`) |
 | `error: the project has several solids in 'cad/': <names>; choose one with --solid` | More than one STEP file in `cad/`. Pick one with `--solid`. | `step_export.py` (`_select_solid`) |
 | `error: the solid '...' fails the OCCT validity check (BRepCheck_Analyzer); nothing was written` or `refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); repair the geometry first` | The stored solid is invalid; nothing is written. Repair the model in CAD. | `step_export.py`, `mrf-cad/src/mrfoundry/cad/step_io.py` |
 | `error: the STEP file written cannot be read back: ...`, `error: the STEP file read back has no geometry (its bounding box is void): ...` or `error: the STEP file written does not match the solid: ...` | The read-back check failed. The last message lists every difference, for example in the volume or the center of mass. No file is created, and an existing file is left unchanged. | `step_io.py` (`verify_step_file`) |
@@ -916,7 +1065,8 @@ available only when the project holds a STEP solid.
   (`mrf-app/src/mrfoundry/app/main_window_zones.py`, `_convergence_failure_reason`). Any other
   reason is one of the usual short sentences (`error_texts.py`, `describe_error`), for example
   "Not enough memory. Try a coarser resolution or close other programs."
-- **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 inside voxels. Answer
+- **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 voxels in the
+  metal or 2 x 10^7 cells in the box around the solid, and names the size that caused it. Answer
   No (the default) to analyze again with a coarser spacing, or Yes to wait. The figures are a
   rough guide from one computer; see
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones).

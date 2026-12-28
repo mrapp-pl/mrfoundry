@@ -45,10 +45,11 @@ import threading
 import time
 import traceback
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from multiprocessing import resource_tracker
 from multiprocessing.connection import Connection, wait
 from multiprocessing.reduction import ForkingPickler
-from types import MappingProxyType
+from types import FrameType, MappingProxyType
 from typing import Any, Final, Literal
 
 __all__ = [
@@ -256,11 +257,11 @@ class JobReport:
         self._go_ahead.recv()
 
 
-def _send_result(messages: Connection, result: Any) -> None:
-    """Send the answer ``result``: the sizes of its parts, then the parts in chunks.
+def _result_parts(result: Any) -> deque[memoryview]:
+    """The answer ``result`` as the parts to send.
 
     The first part is the pickled result without the data of its arrays, the others are that
-    data (pickle protocol 5, "out-of-band"), which is never copied as a whole here.
+    data (pickle protocol 5, "out-of-band"), which is not copied: each part keeps its array alive.
     """
     stream = io.BytesIO()
     buffers: list[pickle.PickleBuffer] = []
@@ -270,9 +271,18 @@ def _send_result(messages: Connection, result: Any) -> None:
         MappingProxyType: _reduce_mapping_proxy,
     }
     pickler.dump(result)
-    parts = [stream.getbuffer(), *(buffer.raw() for buffer in buffers)]
+    return deque([stream.getbuffer(), *(buffer.raw() for buffer in buffers)])
+
+
+def _send_result(messages: Connection, parts: deque[memoryview]) -> None:
+    """Send the answer of :func:`_result_parts`: the sizes of the parts, then the parts in chunks.
+
+    ``parts`` is emptied, so an array that nothing else refers to is freed as soon as it is sent.
+    The two processes together then hold the result once and one array more, not twice (#2891).
+    """
     messages.send((_KIND_RESULT, [part.nbytes for part in parts]))
-    for part in parts:
+    while parts:
+        part = parts.popleft()
         for start in range(0, part.nbytes, _CHUNK_BYTES):
             messages.send_bytes(part[start : start + _CHUNK_BYTES])
 
@@ -349,12 +359,13 @@ def _run_job(
     """Main function of the child process: run ``job`` and send its answer to the parent.
 
     Every message is ``(kind, payload)``: any number of messages of the :class:`JobReport`, then
-    one answer, the result (see :func:`_send_result`) or the job's exception (picklable form, and
+    one answer, the result (see :func:`_result_parts`) or the job's exception (picklable form, and
     its traceback text), where a :class:`MemoryError` has a kind of its own.
     ``go_ahead`` is the end of the pipe on which the parent allows the final step. A failed
     priority change comes first as a warning text, which the parent logs: this process has none
     of the app's logging set up. Ctrl+C is left to the parent, which ends this process if it is
-    interrupted. The priority is lowered only here, after ``spawn`` has imported the job's
+    interrupted; before this function runs, :func:`_sigint_held_back_for_start` keeps it away (not
+    on Windows). The priority is lowered only here, after ``spawn`` has imported the job's
     modules.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
@@ -382,7 +393,9 @@ def _run_job(
         answer = (_KIND_ERROR, (failure, traceback.format_exc()))
     try:
         if answer is None:
-            _send_result(connection, result)
+            parts = _result_parts(result)
+            del result  # the parts alone keep its arrays, until each is sent
+            _send_result(connection, parts)
         else:
             connection.send(answer)
     except MemoryError as error:
@@ -497,6 +510,53 @@ def _end_live_processes() -> None:
             _log.exception("a child process could not be ended at exit")
 
 
+@contextlib.contextmanager
+def _sigint_held_back_for_start() -> Iterator[None]:
+    """Hold SIGINT back while the block starts a child process.
+
+    A Ctrl-C in a terminal goes to that process too, and while it still imports its modules, it
+    would end with a traceback (#2944). It inherits the signal mask of this thread, so SIGINT is
+    blocked here.
+
+    The system can then give the signal to another thread of this program, and Python runs the
+    handler in the main thread. A ``KeyboardInterrupt`` in the middle of the start would leave a
+    child nobody knows. So in the main thread the handler only notes the signal, and the signal is
+    sent again at the end of the block.
+
+    Nothing to do on Windows, which has no signal mask. The STEP reader has the same problem
+    (#2929), but this module must not import :mod:`mrfoundry.cad`, which loads OCP.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    came = False
+
+    def note(signum: int, frame: FrameType | None) -> None:
+        nonlocal came
+        came = True
+
+    handler = signal.getsignal(signal.SIGINT)
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    # ``None``: not set from Python, so it could not be restored.
+    replaced = in_main_thread and handler not in (None, signal.SIG_IGN)
+    if replaced:
+        signal.signal(signal.SIGINT, note)
+    try:
+        # ``spawn`` starts this helper process when it is missing, and in Python 3.13.0
+        # and 3.13.1 that start unblocks SIGINT. So it must run before.
+        resource_tracker.ensure_running()
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    finally:
+        if replaced:
+            signal.signal(signal.SIGINT, handler)
+            if came:
+                signal.raise_signal(signal.SIGINT)
+
+
 class SolverProcess[R]:
     """One job running in a child process.
 
@@ -545,17 +605,24 @@ class SolverProcess[R]:
             name=PROCESS_NAME,
         )
         try:
-            self._process.start()
+            with _sigint_held_back_for_start():
+                self._process.start()
+                self._pid = self._process.pid
+                with _LIVE_PROCESSES_LOCK:
+                    _live_processes.add(self)
         except BaseException:
-            here.close()
-            go_ahead_here.close()
+            # The child's ends first: with them open here, a read would not see the child's end.
+            there.close()
+            go_ahead_there.close()
+            if self._process.pid is None:
+                here.close()
+                go_ahead_here.close()
+            else:  # a Ctrl-C, held back until the child ran: the caller cannot stop it
+                self.close()
             raise
         finally:
             there.close()
             go_ahead_there.close()
-        self._pid = self._process.pid
-        with _LIVE_PROCESSES_LOCK:
-            _live_processes.add(self)
 
     def __enter__(self) -> SolverProcess[R]:
         return self

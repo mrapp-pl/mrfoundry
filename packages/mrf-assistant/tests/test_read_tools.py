@@ -476,6 +476,46 @@ def test_field_of_an_older_analysis_has_a_warning(dumbbell: ToolContext, tool: s
 
 
 @pytest.mark.parametrize(
+    ("current", "advice"),
+    [
+        (None, "run the analysis again"),
+        (1, "run the analysis again"),
+        (2, "use the current analysis 2"),
+    ],
+)
+def test_advice_names_the_current_analysis(
+    dumbbell: ToolContext, current: int | None, advice: str
+) -> None:
+    """The application gives its number; an analysis is never named as the way out of itself."""
+    (analysis,) = dumbbell.loaded.project.analyses
+    assert analysis.modulus is not None
+    assert analysis.modulus.modulus_m is not None
+    changed = {"version": "0", "modulus_m": 2.0 * analysis.modulus.modulus_m}
+    modulus = analysis.modulus.model_copy(update=changed)
+    old = analysis.model_copy(update={"version": "4", "modulus": modulus})
+    other = analysis.input_model.model_copy(update={"sha256": "0" * 64})
+    stale = old.model_copy(update={"input_model": other})
+
+    def run(first: AnalysisRecord, name: str) -> ToolCallRecord:
+        context = dataclasses.replace(
+            _with_analyses(dumbbell, first, analysis),
+            current_analysis_number=current,
+            max_grid_check_voxels=10**9,
+        )
+        return _run(context, name, analysis_number=1)
+
+    messages = {w.code: w.message for w in run(old, "modulus_and_hot_spots").warnings}
+    assert messages[OLD_MODULUS_METHOD_CODE].endswith(f"; {advice} to get the present one")
+    for code in (OLD_DISTANCE_ANALYSIS_CODE, INCONSISTENT_MODULUS_CODE):
+        assert messages[code].endswith(f"; {advice}")
+    messages = {w.code: w.message for w in run(old, "grid_check").warnings}
+    assert messages[OTHER_VALUES_CODE].endswith(f"; {advice}")
+    error = run(stale, "feeding_zones").error
+    assert error is not None
+    assert error.message.endswith(f"than the one in the project; {advice}")
+
+
+@pytest.mark.parametrize(
     ("factor", "has_warning"), [(1.0, False), (1.0 + 2.0**-52, False), (1.01, True), (3.0, True)]
 )
 def test_changed_modulus_has_a_warning(
@@ -2336,7 +2376,7 @@ def test_a_stored_analysis_with_other_hot_spots_is_noticed(dumbbell: ToolContext
         ((first, *others, larger), [OTHER_VALUES_CODE]),
     ):
         stored = dataclasses.replace(result, hot_spots=spots)
-        warnings = read_tools._other_values_warnings(record, stored, result, modulus)
+        warnings = read_tools._other_values_warnings(record, stored, result, modulus, "advice")
         assert [warning.code for warning in warnings] == codes
 
 

@@ -1,0 +1,34 @@
+"""Memory of the window and its child process together, from the .json files of this folder.
+
+Usage: uv run python fit_window.py.txt
+
+Fixed part, bytes per cell of the box and bytes per voxel in the metal with the smallest sum of
+relative excess for which no run of any row is above the sum, and the same with 10 % added and
+rounded up, as the app has it (the fixed part to whole MiB). The method is that of ``fit.py.txt``
+of 2026-12-25; the fixed part is new: the child process has a Python and libraries of its own.
+"""
+
+import json
+import math
+from pathlib import Path
+
+from scipy.optimize import linprog
+
+MIB = 2**20
+for job in ("hot", "conv"):
+    rows = []
+    for path in sorted(Path(__file__).parent.glob(f"{job}_*.json")):
+        record = json.loads(path.read_text())
+        added = [run["added_mib"] * MIB for run in record["runs"]]
+        rows.append((record["model"], record["inside_voxels"], record["cells"], max(added)))
+    parts = [(MIB / peak, cells / peak, voxels / peak) for _, voxels, cells, peak in rows]
+    cost = [sum(part[k] for part in parts) for k in range(3)]
+    fit = linprog(cost, A_ub=[[-x for x in part] for part in parts], b_ub=[-1.0] * len(parts))
+    print(f"{job}: {len(rows)} rows, {fit.x[0]:.1f} MiB, {fit.x[1]:.2f} B per cell,", end=" ")
+    print(f"{fit.x[2]:.2f} B per voxel in the metal", end="; ")
+    fixed, per_cell, per_voxel = (math.ceil(1.1 * x) for x in fit.x)
+    print(f"app: {fixed} MiB, {per_cell} and {per_voxel} B")
+    for name, voxels, cells, peak in rows:
+        estimate = fixed * MIB + cells * per_cell + voxels * per_voxel
+        print(f"  {name:16} {voxels:>10} {cells:>10} largest {peak / MIB:7.1f}", end=" ")
+        print(f"estimate {estimate / MIB:7.1f} MiB, {estimate / peak:.2f} times")
