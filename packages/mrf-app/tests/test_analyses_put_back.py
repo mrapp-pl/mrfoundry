@@ -31,14 +31,13 @@ pytestmark = pytest.mark.gui
 _COARSE = AnalysisResolution(spacing_mm=5.0)
 _FINE = AnalysisResolution(spacing_mm=4.0)
 
-_PUT_BACK = (
-    "Earlier analyses that were missing from the project file and are stored in it again: {count}."
-)
+_PUT_BACK = "Earlier analyses stored in the project file again: {count}."
 _TITLE = "Earlier analyses not stored"
 _TEXT = (
     "Another program replaced the project file {name}, and these earlier analyses are no longer in "
     "it:\n{analyses}\nThey could not be stored again:\n{reason}\n"
-    "Only this window still holds them. To store them, save the project."
+    "Only this window still holds them. To store them, save the project. To go on without them, "
+    "open the project again without saving."
 )
 _LINE = "- {date}, voxel spacing {spacing} mm"
 _SETTINGS_TITLE = "Project settings changed"
@@ -280,6 +279,39 @@ def test_analyses_that_cannot_be_put_back_are_named_and_kept_for_the_next_save(
     assert _spacings_mm(load_project(project)) == [5.0, 4.0]
     assert not window.is_modified
     assert len(dialogs) == 1
+
+
+def test_the_window_can_go_on_without_analyses_that_never_fit(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A project too large with them cannot be saved either, so the message says what else to do."""
+    from PySide6.QtWidgets import QMessageBox
+
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    with monkeypatch.context() as patch:
+        _fail_to_write(patch, project)
+        _analyze(window, _FINE)
+    assert len(dialogs) == 1
+
+    asked: list[str] = []
+
+    def discard(_parent: object, title: str, *_args: object) -> QMessageBox.StandardButton:
+        asked.append(title)
+        return QMessageBox.StandardButton.Discard
+
+    monkeypatch.setattr(QMessageBox, "question", discard)
+    window.maybe_save_changes(lambda: window.open_project(project))
+    _finish_job(window)
+    assert asked == ["Unsaved changes"]
+    assert not window.is_modified
+    assert _rows(window) == 1
+    _analyze(window, AnalysisResolution(spacing_mm=3.0))
+    assert _spacings_mm(load_project(project)) == [4.0, 3.0]
 
 
 def test_one_dialog_names_everything_that_is_lost(

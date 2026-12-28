@@ -586,7 +586,8 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   Save as...** or another action that saves first: "Another program changed the project file
   \<name> while it was open here. The window now uses the settings of the file:", then each setting
   with its value before and now.
-  If the new analysis was lost as well, "Analysis not stored" gives the same text.
+  If analyses were lost as well, "Analysis not stored" or "Earlier analyses not stored" gives the
+  same text.
 - **Cause:** another program (for example `mrf set-mold`, `mrf set-alloy` or a second window) wrote
   the project file after this window last read or saved it. The values of the file win, also over
   values you had saved here before (`mrf-app/src/mrfoundry/app/main_window_settings.py`,
@@ -825,15 +826,17 @@ finished, then close." See
 - **The dialog shows:** "Earlier analyses not stored" after **Analyze**: "Another program replaced
   the project file \<name>, and these earlier analyses are no longer in it:\n\<analyses>\nThey could
   not be stored again:\n\<reason>\nOnly this window still holds them. To store them, save the
-  project." Each analysis is named with its date and voxel spacing. If the new analysis was lost as
-  well, "Analysis not stored" gives the same text.
+  project. To go on without them, open the project again without saving." Each analysis is named with
+  its date and voxel spacing. If settings changed as well, the dialog also names them. If the new
+  analysis was lost as well, "Analysis not stored" gives the same text.
 - **Cause:** another program wrote an older state of the project over the file, or somebody put a
   backup copy in its place. The app normally stores the missing analyses again without a dialog and
   says so in the status bar; here that write failed, for example because the disk is full
   (`_read_back` in `mrf-app/src/mrfoundry/app/analysis_worker.py`).
-- **What to do:** remove the reason, then use **File > Save**. **File > Save as...** writes them to
-  another file. If you do not need them, close the project without saving; an analysis the file holds
-  stays there.
+- **What to do:** remove the reason, then use **File > Save**. If the folder cannot be written,
+  **File > Save as...** can write the project to another one. If the project would be too large with
+  these analyses, no save can store them, and **Analyze** cannot start, because it saves first: open
+  the project again without saving. The analyses in the file, the new one among them, stay there.
 
 ### "No distance field" or "Cannot show analysis"
 

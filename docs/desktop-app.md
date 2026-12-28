@@ -292,11 +292,11 @@ names each such setting with its value before and now. See
 
 If the file has lost earlier analyses that the window still holds, because another program replaced
 it by an older state, the app stores them in it again, after the new one, as **File > Save** does.
-The status bar then adds "Earlier analyses that were missing from the project file and are stored
-in it again: \<count>." If they cannot be stored, "Earlier analyses not stored" names each of them
+The status bar then adds "Earlier analyses stored in the project file again: \<count>." If they cannot be stored, "Earlier analyses not stored" names each of them
 with its date and voxel spacing and gives the reason. The new analysis is in the file, and the
-window keeps the earlier ones as unsaved changes: **File > Save** tries again. If settings changed
-as well, the same dialog names them.
+window keeps the earlier ones as unsaved changes: **File > Save** tries again. To go on without them,
+open the project again without saving; until then every Analyze saves first and fails if that save
+does. If settings changed as well, the same dialog names them.
 
 If the analysis itself goes wrong, the title of the dialog says what happened to the result:
 

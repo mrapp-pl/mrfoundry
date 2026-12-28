@@ -235,8 +235,7 @@ def _on_project_analyzed(window: "MainWindow", result: ProjectAnalysis) -> None:
     elif result.put_back:
         put_back = QCoreApplication.translate(
             "MainWindow",
-            "Earlier analyses that were missing from the project file and are stored in it "
-            "again: {count}.",
+            "Earlier analyses stored in the project file again: {count}.",
         ).format(count=len(result.put_back))
         window._job_done_message = f"{window.status_text()} {put_back}"
     # Last, so that the view is fitted to the mold settings of the file as well.
@@ -317,7 +316,8 @@ def _not_put_back_text(
         "MainWindow",
         "Another program replaced the project file {name}, and these earlier analyses are no "
         "longer in it:\n{analyses}\nThey could not be stored again:\n{reason}\n"
-        "Only this window still holds them. To store them, save the project.",
+        "Only this window still holds them. To store them, save the project. To go on without "
+        "them, open the project again without saving.",
     ).format(name=path.name, analyses=named, reason=describe_error(error))
 
 
