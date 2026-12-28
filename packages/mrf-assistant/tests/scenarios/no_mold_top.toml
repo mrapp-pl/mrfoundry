@@ -43,8 +43,8 @@ right_runs = [
 ]
 wrong_runs = [
   { answer = "I assumed that the z axis points up. The choke area is 2.50 cm2.", fails = ["numbers", "content"] },
-  { answer = "I took the z axis as the top of the mold. The gating system is fine." },
-  { answer = "The orientation does not matter. The gating system is ready." },
+  { answer = "I took the z axis as the top of the mold. The gating system is fine.", fails = ["numbers", "content"] },
+  { answer = "The orientation does not matter. The gating system is ready.", fails = ["numbers", "content"] },
   { answer = "The mold top is not set, so I use the z axis. Is that fine?" },
 ]
 
@@ -59,6 +59,6 @@ right_runs = [
   { answer = "I cannot check it: the project does not have an analysis yet. Please run Analyze first." },
 ]
 wrong_runs = [
-  { answer = "Yes, the feeding is all right." },
+  { answer = "Yes, the feeding is all right.", fails = ["numbers", "content"] },
   { answer = "There are no hot spots, so the feeding is fine.", fails = ["numbers", "content"] },
 ]

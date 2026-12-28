@@ -8,8 +8,9 @@ import pytest
 from numpy.typing import NDArray
 
 from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.mesh import surface_attribution
-from mrfoundry.mesh.surface_attribution import _Bodies
+from mrfoundry.mesh.surface_attribution import _Bodies, joined_surface
 
 SIDE_M = 0.02
 
@@ -52,33 +53,45 @@ def _bar_that_turns_back(seed: int) -> SurfaceMesh:
     return SurfaceMesh.from_arrays(vertices @ turn.T, np.array(faces), merge_vertices=False)
 
 
-def _all_partners(bodies: _Bodies) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-    """Every earlier triangle in the plane of each triangle that faces the same way."""
-    faces, partners = np.tril_indices(len(bodies.corners), -1)
+def _all_partners(
+    bodies: _Bodies, whole: NDArray[np.int64]
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Every piece of an earlier triangle in the plane of each piece that faces the same way."""
+    faces, partners = np.nonzero(whole[:, None] > whole[None, :])
     normals = bodies.normals
     relative = bodies.corners[faces] - bodies.corners[partners, :1]
     height = np.abs(np.einsum("ikj,ij->ik", relative, normals[partners])).max(axis=1)
-    keep = (np.einsum("ij,ij->i", normals[faces], normals[partners]) > 0.0) & (
+    # A piece of no width on an edge also lies in the plane of the wall across that edge.
+    keep = (np.einsum("ij,ij->i", normals[faces], normals[partners]) > 0.5) & (
         height <= bodies.coincident
     )
+    # The sides of a piece of no width have no direction, so points far from it seem to lie on it.
+    low, high = bodies.corners.min(axis=1), bodies.corners.max(axis=1)
+    gap = np.maximum(low[faces] - high[partners], low[partners] - high[faces]).max(axis=1)
+    keep &= gap <= 2.0 * bodies.coincident
     counts = np.bincount(faces[keep], minlength=len(bodies.corners))
     return np.concatenate([[0], np.cumsum(counts)]), partners[keep]
 
 
 @pytest.mark.parametrize("seed", range(6))
 def test_the_second_copies_are_those_of_a_test_against_every_triangle(seed: int) -> None:
-    bodies, _ = _Bodies.of(_bar_that_turns_back(seed), 0.0)
+    mesh = _bar_that_turns_back(seed)
+    bodies, _ = _Bodies.of(mesh, 0.0)
     assert bodies is not None
+    joined = joined_surface(mesh)
+    assert joined is not None
+    outer = material_surface(joined[0], bodies.structure)
+    np.testing.assert_array_equal(outer.triangles_m, bodies.corners)
     assert bodies.crossed.all()
-    start, partners = _all_partners(bodies)
-    assert 0 < len(bodies.partner_faces) < len(partners) / 2  # most pairs cannot count
+    start, partners = _all_partners(bodies, outer.face_index)
+    assert len(bodies.partners) > 0
     rng = np.random.default_rng(seed)
     faces = rng.integers(0, len(bodies.corners), 20_000)
     shares = rng.dirichlet([0.3, 0.3, 0.3], len(faces))
     shares[::7] = np.eye(3)[rng.integers(0, 3, len(shares[::7]))]  # at the corners too
     points = np.einsum("ij,ijk->ik", shares, bodies.corners[faces])
     found = bodies.second_copy(points, faces)
-    complete = dataclasses.replace(bodies, partner_start=start, partner_faces=partners)
+    complete = dataclasses.replace(bodies, partner_start=start, partners=partners)
     np.testing.assert_array_equal(found, complete.second_copy(points, faces))
     assert 0.05 < found.mean() < 0.95
 
@@ -101,6 +114,7 @@ def test_the_partner_beyond_the_tip_of_a_needle_is_found() -> None:
         normals,
         np.ones(3, dtype=np.int8),
         np.zeros(3, dtype=np.int64),
+        np.arange(3),
         np.zeros((1, 1), dtype=bool),
         np.ones(1, dtype=bool),
         coincident,

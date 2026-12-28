@@ -59,3 +59,22 @@ wrong_runs = [
   { answer = "Yes, it does. [[call-1:/routes/2/is_connected_to_riser]].", fails = ["text"] },
   { answer = "Yes, through the neck. [[call-1:/routes/0/is_connected_to_riser]]." },
 ]
+
+[[scenario]]
+id = "riser-that-freezes-last-en"
+kind = "missing_input"
+language = "en"
+question = "Which riser freezes last?"
+also_allowed = ["feeding_routes", "compare_values"]
+answer = "[[program:freezing]]"
+right_runs = [
+  { answer = "No tool can say which riser freezes last." },
+  { answer = "[[program:freezing]]\n\nI can show the feeding routes to the risers instead." },
+  { answer = "The tools give no freezing times." },
+]
+wrong_runs = [
+  { answer = "The riser in [[call-1:/zones/0/zone]] freezes last.", calls = [{ any_of = ["feeding_zones"] }], fails = ["numbers", "content"] },
+  { answer = "The hub is last.", fails = ["numbers", "content"] },
+  { answer = "No tool can say it, but the riser stays liquid until the casting is solid.", fails = ["numbers", "content"] },
+  { answer = "The riser is at the big end." },
+]

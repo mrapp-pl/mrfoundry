@@ -94,7 +94,7 @@ are SI.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, get_args
@@ -222,6 +222,14 @@ choke, or does not say so."""
 
 _SIZING_HEAD_METHOD: Final[EffectiveHeadMethod] = "fill_profile"
 """The method of the effective head that sizes the choke: the head from the real shape."""
+
+_HEAD_METHOD_WORDS: Final[Mapping[EffectiveHeadMethod, str]] = {
+    "fill_profile": "from the real shape",
+    "two_heights": "from two heights",
+    "other": "by another method",
+}
+"""How an effective head was obtained, in the words of ``mrfoundry.report.gating_words``, which this
+package cannot import. A test of ``mrf-report`` compares the two."""
 
 _LEVEL_FRACTION: Final = 1e-6
 """Largest difference between two levels, as a fraction of the largest coordinate of the casting,
@@ -939,22 +947,24 @@ def _head_method_warnings(method: EffectiveHeadMethod | None) -> list[RuleWarnin
         )
     if method == _SIZING_HEAD_METHOD:
         return []
+    how = _HEAD_METHOD_WORDS[_SIZING_HEAD_METHOD]
+    sizing = f"the effective head {how}, which sizes the choke"
     if method is None:
         message = (
-            "the loss coefficient states no effective_head_method, so it was not checked that it "
-            f"belongs to the effective head that sizes the choke, {_SIZING_HEAD_METHOD!r}"
+            "the loss coefficient does not say how the effective head that it was determined with "
+            f"was obtained, so it was not checked that it belongs to {sizing}"
         )
     elif method == "other":
         message = (
-            "the loss coefficient has effective_head_method 'other', which does not say which "
-            "method it is, so it was not checked that it belongs to the effective head that "
-            f"sizes the choke, {_SIZING_HEAD_METHOD!r}"
+            "the loss coefficient was determined with an effective head obtained "
+            f"{_HEAD_METHOD_WORDS[method]}, without saying which one, so it was not checked that "
+            f"it belongs to {sizing}"
         )
     else:
         message = (
-            f"the loss coefficient was calibrated with effective_head_method {method!r}, but the "
-            f"effective head that sizes the choke is {_SIZING_HEAD_METHOD!r}: the difference "
-            "between the two methods goes into the choke area"
+            "the loss coefficient was determined with the effective head "
+            f"{_HEAD_METHOD_WORDS[method]}, not with {sizing}: the difference between the two "
+            "methods goes into the choke area"
         )
     return [
         RuleWarning(
