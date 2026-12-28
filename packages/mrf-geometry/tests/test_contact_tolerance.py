@@ -22,7 +22,7 @@ AWAY = np.array([1.0, -0.7, 0.3])
 AXIS = np.array([1.0, 2.0, 3.0]) / math.sqrt(14.0)
 SIDE_M = 0.06
 # 5 m, 3 deg and 10 m, 23 deg came apart; 5 m and 7 m, 23 deg were not watertight.
-PLACES = [(0.0, 3.0), (1.0, 23.0), (5.0, 3.0), (5.0, 23.0), (7.0, 23.0), (10.0, 23.0), (50.0, 9.0)]
+PLACES = [(0.0, 3.0), (1.0, 23.0), (5.0, 3.0), (5.0, 23.0), (7.0, 23.0), (10.0, 23.0), (10.0, 45.0)]
 
 
 def _boxes(
@@ -81,6 +81,18 @@ def test_bodies_with_a_gap_stay_apart_far_from_the_origin(angle_deg: float) -> N
 
     assert set(separate_bodies(mesh)) == {0, 1}
     assert _area_m2(mesh) == pytest.approx(12.0 * SIDE_M**2, rel=1e-3)
+
+
+def test_an_exact_model_kilometers_away_keeps_its_gap() -> None:
+    # Coordinates of a plant or a map; the limit of the tolerance is a thousandth of the diagonal.
+    boxes = [
+        trimesh.creation.box(bounds=[[x, 0.0, 0.0], [x + SIDE_M, SIDE_M, SIDE_M]])
+        for x in (0.0, SIDE_M + 2e-3)
+    ]
+    vertices = np.vstack([box.vertices for box in boxes]) + 5000.0 * AWAY
+    faces = np.vstack([boxes[0].faces, boxes[1].faces + len(boxes[0].vertices)])
+
+    assert set(separate_bodies(SurfaceMesh.from_arrays(vertices, faces))) == {0, 1}
 
 
 def test_near_the_origin_the_tolerance_follows_the_size_of_the_model() -> None:

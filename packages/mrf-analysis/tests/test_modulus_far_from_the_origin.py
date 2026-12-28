@@ -9,8 +9,24 @@ import trimesh
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.modulus import casting_modulus
+from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import StlReader
 from mrfoundry.mesh import generate_voxel_grid
+
+
+def _read_stl(
+    tmp_path: Path, parts: list[trimesh.Trimesh], distance_mm: float, angle_deg: float
+) -> SurfaceMesh:
+    """The parts, turned and moved away from the origin, read from an STL file in millimeters."""
+    offsets = np.cumsum([0, *(len(part.vertices) for part in parts)])
+    vertices = np.vstack([part.vertices for part in parts])
+    faces = np.vstack([part.faces + first for part, first in zip(parts, offsets, strict=False)])
+    axis = np.array([1.0, 2.0, 3.0]) / math.sqrt(14.0)
+    turn = Rotation.from_rotvec(math.radians(angle_deg) * axis).as_matrix()
+    moved = vertices @ turn.T + distance_mm * np.array([1.0, -0.7, 0.3])
+    path = tmp_path / "model.stl"
+    trimesh.Trimesh(moved, faces, process=False).export(path)
+    return StlReader().read(path, "mm").mesh
 
 
 @pytest.mark.parametrize(
@@ -23,15 +39,7 @@ def test_two_touching_cubes_have_the_modulus_of_one_casting(
     cubes = [
         trimesh.creation.box(bounds=[[x, 0.0, 0.0], [x + 60.0, 60.0, 60.0]]) for x in (0.0, 60.0)
     ]
-    vertices = np.vstack([cube.vertices for cube in cubes])
-    faces = np.vstack([cubes[0].faces, cubes[1].faces + len(cubes[0].vertices)])
-    axis = np.array([1.0, 2.0, 3.0]) / math.sqrt(14.0)
-    turn = Rotation.from_rotvec(math.radians(angle_deg) * axis).as_matrix()
-    moved = vertices @ turn.T + distance_mm * np.array([1.0, -0.7, 0.3])
-    path = tmp_path / "cubes.stl"
-    trimesh.Trimesh(moved, faces, process=False).export(path)
-
-    mesh = StlReader().read(path, "mm").mesh
+    mesh = _read_stl(tmp_path, cubes, distance_mm, angle_deg)
     # The limit only keeps the test short when the contact is taken for a thin wall.
     result = generate_voxel_grid(mesh, max_cells=1_000_000)
     modulus = casting_modulus(result.grid, mesh)
@@ -42,3 +50,28 @@ def test_two_touching_cubes_have_the_modulus_of_one_casting(
     assert modulus.volume_m3 == pytest.approx(432e-6, rel=1e-3)
     assert modulus.cooling_area_m2 == pytest.approx(360e-4, rel=1e-3)
     assert modulus.modulus_m == pytest.approx(12e-3, rel=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("distance_mm", "angle_deg"), [(0.0, 3.0), (10000.0, 3.0), (30000.0, 39.0)]
+)
+def test_a_shared_curved_surface_counts_once(
+    tmp_path: Path, distance_mm: float, angle_deg: float
+) -> None:
+    # Two cylinders of the same radius, one reaching into the other. Rounding tilts the narrow
+    # facets of the two far more than those of a model near the origin.
+    sections, radius_mm, height_mm = 96, 5.0, 20.0
+    cylinders = [
+        trimesh.creation.cylinder(radius=radius_mm, height=height_mm, sections=sections)
+        for _ in range(2)
+    ]
+    cylinders[1].apply_translation([0.0, 0.0, 10.0])
+    mesh = _read_stl(tmp_path, cylinders, distance_mm, angle_deg)
+
+    modulus = casting_modulus(generate_voxel_grid(mesh, 1.5e-3).grid, mesh)
+
+    half_angle = math.pi / sections
+    side_mm2 = 2.0 * sections * radius_mm * math.sin(half_angle) * 30.0
+    end_mm2 = sections * radius_mm**2 * math.sin(half_angle) * math.cos(half_angle)
+    exact_m2 = (side_mm2 + 2.0 * end_mm2) * 1e-6
+    assert modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=2e-3)

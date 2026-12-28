@@ -171,7 +171,8 @@ def find_self_crossings(
     # Around the center of the model: turning large coordinates would lose digits.
     corners = (mesh.vertices_m - mesh.bounds_m.mean(axis=0)) @ _DIRECTIONS.T
     diagonal = _shell_diagonals(mesh, structure)
-    # Shorter lengths are the rounding noise between faces that only touch.
+    # Shorter lengths are the rounding noise between faces that only touch, for the size and the
+    # place of each shell.
     noise_m = np.array(
         [
             contact_tolerance_m(mesh.vertices_m[mesh.faces[shell.face_indices]])
