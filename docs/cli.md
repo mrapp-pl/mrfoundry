@@ -507,6 +507,10 @@ Do not run the analysis again for it: that would use the older method.
 An analysis from before mrFOUNDRY turned triangles that face the wrong way at import, of a model
 that has such triangles, gets this line in the same place:
 `analysis note: stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again (mrf analyze)`.
+When the project also holds a current analysis with a distance field, these lines and the `modulus
+note:` below name it instead of asking for a new one, for example
+`analysis note: computed with an older distance analysis (v5, current v6); analysis 1 is current`.
+Current means the same as for [`mrf hot-spots`](#mrf-hot-spots).
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
@@ -723,7 +727,9 @@ of the program stored it and an earlier analysis is current: the number of the a
 changes without a word. The first warning then names the current one instead of asking for a new
 analysis, for example `...; analysis 1 is current; use --analysis 1`. Current means the same as in
 step 6 of `mrf info` ([workflow-steps.md](user/workflow-steps.md#the-workflow-steps-panel)); the
-analysis named also has a distance field of the present version. When the last analysis of the
+analysis named also has a distance field of the present version. When the analysis used is one of
+another model, the warning that the volumes are counted in whole voxels then gives only the reason
+and does not ask for a new analysis either. When the last analysis of the
 project stored no field, a line on stderr before the warnings says which one is used, and how to get
 the hot spots of a new one, unless a current one is named or a newer version of mrFOUNDRY stored the
 one used:

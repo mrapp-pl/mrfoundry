@@ -20,6 +20,12 @@ is :attr:`~mrfoundry.analysis.hot_spot_convergence.HotSpotComparison.agrees`, an
 deficits of the routes are shown as values, as :mod:`mrfoundry.analysis.feeding` defines them
 (not a pass/fail check); the panel adds no threshold of its own.
 
+With both results the panel also shows how the feeding routes at h and h/2 compare
+(:class:`~mrfoundry.analysis.feeding_convergence.FeedingRouteComparison`), which the job of the
+second one makes. The verdict, the limits and the numbers are those that ``mrf hot-spots`` prints.
+Choosing other riser zones removes the routes and this comparison; the convergence check does not
+depend on the risers and stays.
+
 The translated sentence of a warning does not say which zone it is about, so the panel puts
 the zone or the hot spot in front of it. The link comes from the results, never from the
 English message: :attr:`FeedingZone.warnings <mrfoundry.workflow.FeedingZone.warnings>`,
@@ -58,6 +64,7 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, deficit_error_mm
+from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, RouteComparison
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
@@ -121,6 +128,8 @@ _ZONE_COLUMNS = 10
 _NECK_COLUMNS = 6
 _ROUTE_COLUMNS = 6
 _ROUTE_TABLE_ROWS_SHOWN = 4
+_ROUTE_COMPARISON_COLUMNS = 8
+_ROUTE_COMPARISON_NUMBER_COLUMNS = range(4, 7)
 _ROUTE_ARROW = " → "
 _ZONE_LIST_SEPARATOR = ", "
 _GRID_H = "h"
@@ -251,6 +260,7 @@ class FeedingZonePanel(QDockWidget):
         self._old_field = False
         self._convergence: HotSpotConvergence | None = None
         self._routes: FeedingAnalysis | None = None
+        self._route_comparison: FeedingRouteComparison | None = None
         self._busy = False
         self._unseen_result: tuple[QWidget, ...] = ()
         self.warning_text: Callable[[AnalysisWarning], str] | None = None
@@ -302,6 +312,15 @@ class FeedingZonePanel(QDockWidget):
         layout.addWidget(self.route_table)
         self.routes_warnings_label = self._label(body)
         layout.addWidget(self.routes_warnings_label)
+        self.route_comparison_label = self._label(body)
+        layout.addWidget(self.route_comparison_label)
+        self.route_comparison_table = QTableWidget(0, _ROUTE_COMPARISON_COLUMNS, body)
+        self._set_up_table(self.route_comparison_table, _ROUTE_TABLE_ROWS_SHOWN)
+        # As in the neck table, the last column is a text that must not be cut off.
+        self.route_comparison_table.horizontalHeader().setStretchLastSection(False)
+        layout.addWidget(self.route_comparison_table)
+        self.route_comparison_warnings_label = self._label(body)
+        layout.addWidget(self.route_comparison_warnings_label)
         layout.addStretch(1)
         # As side_panel.set_scrollable_body does, with the scroll area that limits its height.
         self.scroll_area = _ZoneScrollArea(self)
@@ -380,6 +399,11 @@ class FeedingZonePanel(QDockWidget):
         """The feeding routes shown, or ``None``."""
         return self._routes
 
+    @property
+    def route_comparison(self) -> FeedingRouteComparison | None:
+        """The comparison of the feeding routes at h and h/2 shown, or ``None``."""
+        return self._route_comparison
+
     def set_analysis(
         self,
         analysis: FeedingZoneAnalysis | None,
@@ -403,22 +427,55 @@ class FeedingZonePanel(QDockWidget):
         self._old_field = measured_to_voxel_centers(record)
         self._convergence = None
         self._routes = None
+        self._route_comparison = None
         self.zone_table.clearSelection()
         self.retranslate_ui()
         # A result of the previous zones may have scrolled the panel down.
         self.scroll_area.verticalScrollBar().setValue(0)
 
-    def set_convergence(self, convergence: HotSpotConvergence | None) -> None:
-        """Show the convergence check of the zones shown (or clear it), scrolled into view."""
-        self._convergence = convergence
-        self.retranslate_ui()
-        self._scroll_to_result((self.convergence_label,))
+    def set_convergence(
+        self,
+        convergence: HotSpotConvergence | None,
+        route_comparison: FeedingRouteComparison | None = None,
+    ) -> None:
+        """Show the convergence check of the zones shown (or clear it), scrolled into view.
 
-    def set_routes(self, routes: FeedingAnalysis | None) -> None:
-        """Show the feeding routes of the zones shown (or clear them), scrolled into view."""
-        self._routes = routes
+        ``route_comparison`` compares the routes shown with those at h/2 of this check; without
+        it a comparison made from an earlier check is removed.
+        """
+        self._convergence = convergence
+        self._route_comparison = route_comparison
         self.retranslate_ui()
-        self._scroll_to_result((self.routes_label, self.route_table, self.routes_warnings_label))
+        self._scroll_to_result((self.convergence_label, *self._route_comparison_widgets()))
+
+    def set_routes(
+        self,
+        routes: FeedingAnalysis | None,
+        route_comparison: FeedingRouteComparison | None = None,
+    ) -> None:
+        """Show the feeding routes of the zones shown (or clear them), scrolled into view.
+
+        ``route_comparison`` compares them with those at h/2 of the convergence check shown;
+        without it a comparison of earlier routes is removed.
+        """
+        self._routes = routes
+        self._route_comparison = route_comparison
+        self.retranslate_ui()
+        self._scroll_to_result(
+            (
+                self.routes_label,
+                self.route_table,
+                self.routes_warnings_label,
+                *self._route_comparison_widgets(),
+            )
+        )
+
+    def _route_comparison_widgets(self) -> tuple[QWidget, ...]:
+        return (
+            self.route_comparison_label,
+            self.route_comparison_table,
+            self.route_comparison_warnings_label,
+        )
 
     def _scroll_to_result(self, result: tuple[QWidget, ...]) -> None:
         """Scroll to the widgets of a new result; those of a cleared one are hidden.
@@ -460,6 +517,11 @@ class FeedingZonePanel(QDockWidget):
             self.zone_table.clearSelection()
 
     def _on_selection_changed(self) -> None:
+        if self._routes is not None and self._routes.riser_zones != self.selected_zones:
+            self._routes = None
+            self._route_comparison = None
+            self._show_routes()
+            fit_width_to_body(self.scroll_area)
         self._update_buttons()
         self.zone_selected.emit(self._highlighted_zone())
 
@@ -526,6 +588,7 @@ class FeedingZonePanel(QDockWidget):
         )
         self.routes_button.setText(self.tr("Feeding &routes"))
         self.route_table.setAccessibleName(without_mnemonic(self.routes_button.text()))
+        self.route_comparison_table.setAccessibleName(self.tr("Feeding routes at h and h/2"))
         self.routes_button.setToolTip(
             self.tr("Feeding routes and the Heuvers check for the selected riser zones")
         )
@@ -541,13 +604,23 @@ class FeedingZonePanel(QDockWidget):
         self.routes_button.setVisible(shown)
         self.convergence_label.setText(self.convergence_text())
         self.convergence_label.setVisible(self._convergence is not None)
+        self._show_routes()
+        self._update_buttons()
+        fit_width_to_body(self.scroll_area)
+
+    def _show_routes(self) -> None:
+        """Fill or hide the feeding routes and their comparison with those at h/2."""
         self._fill_route_table()
         self.routes_label.setText(self.routes_text())
         self.routes_label.setVisible(self._routes is not None)
         self.routes_warnings_label.setText(self.routes_warnings_text())
         self.routes_warnings_label.setVisible(self._routes is not None)
-        self._update_buttons()
-        fit_width_to_body(self.scroll_area)
+        compared = self._route_comparison is not None
+        self._fill_route_comparison_table()
+        self.route_comparison_label.setText(self.route_comparison_text())
+        self.route_comparison_label.setVisible(compared)
+        self.route_comparison_warnings_label.setText(self.route_comparison_warnings_text())
+        self.route_comparison_warnings_label.setVisible(compared)
 
     def method_text(self) -> str:
         """Return the note on the method: geometric, with what it does not model."""
@@ -829,18 +902,20 @@ class FeedingZonePanel(QDockWidget):
         else:
             lines.append(self.tr("Result: the hot spots depend on the grid."))
         if self._old_field:
-            lines.append(
-                self.tr(
-                    "The check calculates new distance fields with the current version, so its "
-                    "numbers cannot be compared with those of the stored field."
-                )
-            )
+            lines.append(self._new_fields_text())
         lines.append(self.stored_text())
         subjects = self._convergence_subjects(result)
         lines.append(
             self._warning_lines((analysis_warning(w), subjects.get(id(w))) for w in result.warnings)
         )
         return "\n".join(lines)
+
+    def _new_fields_text(self) -> str:
+        """The note on the numbers of the check when the zones come from an old field."""
+        return self.tr(
+            "The check calculates new distance fields with the current version, so its "
+            "numbers cannot be compared with those of the stored field."
+        )
 
     def routes_text(self) -> str:
         """Return the note on the feeding routes: risers, method, counts."""
@@ -898,6 +973,128 @@ class FeedingZonePanel(QDockWidget):
             )
             return f"{text}\n{note}"
         return text
+
+    def route_comparison_text(self) -> str:
+        """Return what the routes at h and h/2 are, the zones on one grid only and the verdict."""
+        result = self._route_comparison
+        if result is None:
+            return ""
+        lines = [
+            self.tr(
+                "Feeding routes at h and h/2 for the riser zones {zones}: the routes are found "
+                "again on the grid with half the voxel spacing and compared zone by zone."
+            ).format(zones=self._zone_list(result.riser_zones))
+        ]
+        if result.unmatched_zones:
+            lines.append(
+                self.tr("Zones at h without a counterpart at h/2: {zones}.").format(
+                    zones=self._zone_list(result.unmatched_zones)
+                )
+            )
+        if result.unmatched_fine_zones:
+            lines.append(
+                self.tr("Zones at h/2 without a counterpart at h: {zones}.").format(
+                    zones=self._zone_list(result.unmatched_fine_zones)
+                )
+            )
+        lines.append(self._route_verdict(result))
+        if self._old_field:
+            lines.append(self._new_fields_text())
+        lines.append(self.stored_text())
+        return "\n".join(lines)
+
+    @staticmethod
+    def _zone_list(zones: Iterable[int]) -> str:
+        return _ZONE_LIST_SEPARATOR.join(str(zone) for zone in zones)
+
+    def _route_verdict(self, result: FeedingRouteComparison) -> str:
+        """The verdict in the cases and the order of the ``route result:`` line of the command."""
+        changed = [route.coarse.zone for route in result.routes if route.agrees is False]
+        if changed:
+            return self.tr("Result: the feeding depends on the grid (zones: {zones}).").format(
+                zones=self._zone_list(changed)
+            )
+        if result.not_compared is not None:
+            lost = self._lost_riser_zones(result)
+            if lost:
+                return self.tr(
+                    "Result: the routes were not compared, because the hot spots of these riser "
+                    "zones have no counterpart at h/2: {zones}."
+                ).format(zones=self._zone_list(lost))
+            return self.tr(
+                "Result: the routes were not compared, because the check finds other hot spots "
+                "at h than those shown."
+            )
+        if result.agrees is None:
+            return self.tr(
+                "Result: not fully checked. A zone has no counterpart on the other grid, or the "
+                "limit for the change of its deficit is not known."
+            )
+        if not result.routes:
+            return self.tr("Result: every zone carries a riser, so there is no route to compare.")
+        return self.tr(
+            "Result: every zone is fed on both grids or on none, and no largest deficit changes "
+            "by more than its limit."
+        )
+
+    def _lost_riser_zones(self, result: FeedingRouteComparison) -> list[int]:
+        """The riser zones without a counterpart at h/2, when that is why nothing was compared.
+
+        :attr:`FeedingRouteComparison.unmatched_zones` leaves the riser zones out, except when the
+        check found other hot spots than those shown, which is the other reason.
+        """
+        if self._convergence is None:
+            return []
+        unmatched = {spot.zone for spot in self._convergence.comparison.unmatched_coarse}
+        return [
+            zone
+            for zone in result.riser_zones
+            if zone in unmatched and zone not in result.unmatched_zones
+        ]
+
+    def route_comparison_warnings_text(self) -> str:
+        """Return the warnings of the comparison, or a note that there are none."""
+        result = self._route_comparison
+        if result is None:
+            return ""
+        routes = {id(route.warning): route for route in result.routes if route.warning is not None}
+        lines = []
+        for warning in result.warnings:
+            route = routes.get(id(warning))
+            if route is None:  # the number of zones that were not checked
+                lines.append(self._warning_line(analysis_warning(warning), None))
+                continue
+            subject = self.tr("Zone {zone}").format(zone=route.coarse.zone)
+            note = self._passed_hot_spot_text(route)
+            lines.append(self._warning_line(analysis_warning(warning), subject, note))
+        return self._warning_list(lines)
+
+    def _passed_hot_spot_text(self, route: RouteComparison) -> str:
+        """The hot spot on the way that the larger deficit comes from; empty when it is that of the
+        zone itself. The same cases as ``past hot spot`` in the message of the comparison."""
+        if route.deficit_change_m is None or route.same_route:
+            return ""
+        larger, zones = route.coarse, self._coarse_zone_texts(route)
+        if route.deficit_change_m > 0.0:
+            larger, zones = route.fine, self._fine_zone_texts(route)
+        worst = max(larger.necks, key=lambda neck: neck.deficit_m)
+        if worst.far_peak_zone == larger.zone:
+            return ""
+        return self.tr(
+            "The larger deficit comes from hot spot {zone} on the way, so a riser there can be an "
+            "alternative."
+        ).format(zone=zones[larger.zones.index(worst.far_peak_zone)])
+
+    @staticmethod
+    def _coarse_zone_texts(route: RouteComparison) -> list[str]:
+        return [str(zone) for zone in route.coarse.zones]
+
+    def _fine_zone_texts(self, route: RouteComparison) -> list[str]:
+        """The zones of the route at h/2 by their number at h, or else by that at h/2."""
+        return [
+            self.tr("[{zone} at h/2]").format(zone=fine) if zone is None else str(zone)
+            for zone, fine in zip(route.fine_zones, route.fine.zones, strict=True)
+        ]
 
     def _inversion_text(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
         """That padding the necks alone is not enough when ``route`` has an inversion, or may not
@@ -1194,6 +1391,79 @@ class FeedingZonePanel(QDockWidget):
             length_mm_text(route.inversion_m, decimal_point)
             if route.inversion is not None
             else MISSING,
+        )
+
+    def _fill_route_comparison_table(self) -> None:
+        headers = [
+            (self.tr("Zone"), self.tr("Zone without a riser")),
+            (
+                self.tr("Zone at h/2"),
+                self.tr("The number of the same zone on the grid with half the voxel spacing"),
+            ),
+            (self.tr("Route at h"), self.tr("The zones from this zone to the riser zone")),
+            (
+                self.tr("Route at h/2"),
+                self.tr("The route on the finer grid, with the zone numbers at h"),
+            ),
+            (
+                self.tr("Deficit at h (mm)"),
+                self.tr("The largest deficit of the route at h; empty for an unfed zone"),
+            ),
+            (
+                self.tr("Deficit at h/2 (mm)"),
+                self.tr("The largest deficit of the route at h/2; empty for an unfed zone"),
+            ),
+            (
+                self.tr("Limit (mm)"),
+                self.tr(
+                    "The largest change of the deficit that the grids explain; empty when it is "
+                    "not known or the zone is unfed on a grid"
+                ),
+            ),
+            (
+                self.tr("Result"),
+                self.tr("Whether the two grids agree on the feeding of the zone"),
+            ),
+        ]
+        table = self.route_comparison_table
+        self._set_headers(table, headers)
+        routes = () if self._route_comparison is None else self._route_comparison.routes
+        table.setRowCount(len(routes))
+        for row, route in enumerate(routes):
+            for column, text in enumerate(self._route_comparison_cells(route)):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignVCenter
+                    | (
+                        Qt.AlignmentFlag.AlignRight
+                        if column in _ROUTE_COMPARISON_NUMBER_COLUMNS
+                        else Qt.AlignmentFlag.AlignLeft
+                    )
+                )
+                table.setItem(row, column, item)
+        table.setVisible(bool(routes))
+
+    def _route_comparison_cells(self, route: RouteComparison) -> tuple[str, ...]:
+        decimal_point = self.decimal_point()
+        grids = (
+            (route.coarse, self._coarse_zone_texts(route)),
+            (route.fine, self._fine_zone_texts(route)),
+        )
+        verdicts = {
+            True: self.tr("agrees"),
+            False: self.tr("differs"),
+            None: self.tr("not checked"),
+        }
+        return (
+            str(route.coarse.zone),
+            str(route.fine.zone),
+            *(_ROUTE_ARROW.join(zones) if one.fed else self.tr("unfed") for one, zones in grids),
+            *(
+                length_mm_text(one.max_deficit_m, decimal_point) if one.fed else MISSING
+                for one, _zones in grids
+            ),
+            length_mm_text(route.limit_m, decimal_point),
+            verdicts[route.agrees],
         )
 
     def _neck_cells(self, necks: Sequence[ZoneConnection]) -> list[tuple[str, ...]]:

@@ -59,6 +59,7 @@ __all__ = [
     "surface_turned_since_stored",
     "turned_since_stored",
     "with_turned_surface_reason",
+    "without_new_analysis_advice",
     "without_unturned_triangles",
 ]
 
@@ -98,6 +99,10 @@ _TURNED_SURFACE_MESSAGE: Final = (
     "the volume V of the modulus V/A is counted in whole voxels, so the modulus of a feeding zone "
     f"can be several percent too large or too small: {TURNED_SURFACE_REASON}"
 )
+
+_OTHER_MODEL_ADVICE: Final = "; run the analysis again on this model"
+"""The end of the warning of :mod:`mrfoundry.analysis.modulus` that the volume is counted in whole
+voxels because the grid was made from another surface."""
 
 _IMPORT_QUANTITY: Final = "import"
 """Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
@@ -245,6 +250,31 @@ def with_turned_surface_reason(warnings: Iterable[AnalysisWarning]) -> tuple[Ana
     )
 
 
+def without_new_analysis_advice(
+    warnings: Iterable[AnalysisWarning], current_number: int | None = None
+) -> tuple[AnalysisWarning, ...]:
+    """``warnings`` of the hot spot step for an old analysis of a project with a current one.
+
+    When the old analysis is of another model, the step also asks for a new analysis on this model,
+    but the current one is of this model. The reason stays. ``current_number`` is given when no
+    other notice names the current analysis; the warning then does.
+    """
+    advice = "" if current_number is None else f"; {_use_analysis(current_number)}"
+    quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
+    return tuple(
+        warning.model_copy(
+            update={"message": warning.message.removesuffix(_OTHER_MODEL_ADVICE) + advice}
+        )
+        if warning.quantity == quantity and warning.message.endswith(_OTHER_MODEL_ADVICE)
+        else warning
+        for warning in warnings
+    )
+
+
+def _use_analysis(number: int) -> str:
+    return f"analysis {number} is current; use --analysis {number}"
+
+
 def old_distance_analysis_warnings(
     record: AnalysisRecord | None, current_number: int | None = None
 ) -> tuple[AnalysisWarning, ...]:
@@ -288,7 +318,7 @@ def old_distance_analysis_warnings(
     advice = (
         "run the analysis again (mrf analyze)"
         if current_number is None
-        else f"analysis {current_number} is current; use --analysis {current_number}"
+        else _use_analysis(current_number)
     )
     return (
         AnalysisWarning(

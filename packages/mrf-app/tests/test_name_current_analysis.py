@@ -1,10 +1,11 @@
-"""The notice about an old analysis names the current one of the same project (issue #2775).
+"""The notice about an old analysis names the current one of the same project (#2775, #2903).
 
 One small project with two analyses is made once; the tests give its entries the versions that an
 older or a newer program stored. The model is invented.
 """
 
 import json
+import re
 import time
 import zipfile
 from collections.abc import Callable, Iterator
@@ -17,6 +18,7 @@ import trimesh
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION
 from mrfoundry.app import cli
+from mrfoundry.app.report_export import render_loaded_report_html
 from mrfoundry.app.workflow_status import (
     StepState,
     WorkflowStep,
@@ -235,6 +237,117 @@ def test_one_analysis_is_shown_as_before(make: Make, capsys: pytest.CaptureFixtu
     assert not any(text in line for line in err for text in (AGAIN, SKIPPED, "is current"))
 
 
+def _info_notes(project: Path, capsys: pytest.CaptureFixture[str]) -> list[str]:
+    """The notes of ``mrf info``, each with the number of its analysis."""
+    capsys.readouterr()
+    assert cli.main(["info", str(project)]) == cli.EXIT_OK
+    notes, number = [], ""
+    for line in capsys.readouterr().out.splitlines():
+        if line.startswith("analysis "):
+            number = line
+        if " note: " in line:
+            notes.append(f"{number}{line}")
+    return notes
+
+
+ANALYSIS_NOTE = f"analysis note: computed with an older distance analysis {VERSIONS}"
+MODULUS_NOTE = f"modulus note: computed with an older modulus method {MODULUS_VERSIONS}"
+TRIANGLES = (
+    "stored before the program turned triangles that face the wrong way at import; the modulus, "
+    "the hot spots and the necks can be wrong"
+)
+
+
+def test_info_names_the_current_analysis(make: Make, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _info_notes(make(_old_and_unturned, _current), capsys) == [
+        f"analysis 1:  {note}; analysis 2 is current"
+        for note in (ANALYSIS_NOTE, f"analysis note: {TRIANGLES}", MODULUS_NOTE)
+    ]
+
+
+@pytest.mark.parametrize("edits", [(_old,), (_old, _no_field), (_old, _other_model)])
+def test_info_asks_for_a_new_analysis_without_a_current_one(
+    make: Make, edits: tuple[Edit, ...], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _info_notes(make(*edits), capsys) == [
+        f"analysis 1:  {note}; run the analysis again (mrf analyze)"
+        for note in (ANALYSIS_NOTE, MODULUS_NOTE)
+    ]
+
+
+def test_info_does_not_name_an_analysis_next_to_a_newer_one(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    notes = _info_notes(make(_newer, _current), capsys)
+    assert len(notes) == 2
+    assert all(note.endswith("; update mrFOUNDRY") for note in notes)
+
+
+def _report_notes(project: Path, fmt: str) -> list[str]:
+    report = render_loaded_report_html(load_project(project), "0" * 64, fmt)
+    return re.findall(r">(?:Analysis|Modulus) note</th><td[^>]*>(.*?)</td>", report)
+
+
+@pytest.mark.parametrize("fmt", ["html", "pdf"])
+def test_the_report_names_the_current_analysis(make: Make, fmt: str) -> None:
+    distance, modulus = (note.partition(": ")[2] for note in (ANALYSIS_NOTE, MODULUS_NOTE))
+    assert _report_notes(make(_old_and_unturned, _current), fmt) == [
+        f"{distance}; analysis 2 is current",
+        f"{TRIANGLES}; analysis 2 is current; repair the orientation in CAD only if that one still "
+        "asks for it",
+        f"{modulus}; analysis 2 is current",
+    ]
+    for edits in ((_old_and_unturned,), (_old_and_unturned, _no_field)):
+        assert _report_notes(make(*edits), fmt) == [
+            f"{distance}; run the analysis again",
+            f"{TRIANGLES}; run the analysis again first, and repair the orientation in CAD only if "
+            "the new analysis still asks for it",
+            f"{modulus}; run the analysis again",
+        ]
+
+
+@pytest.fixture
+def other_model(make: Make, tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    """A project with an old analysis whose model file was replaced by a larger box."""
+    stl = tmp_path / "larger.stl"
+    trimesh.creation.box((90.0, 60.0, 50.0)).export(stl)
+    project = make(request.param)
+    with zipfile.ZipFile(project) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    model = load_project(project).project.casting_model
+    assert model is not None
+    members[model.path] = stl.read_bytes()
+    with zipfile.ZipFile(project, "w") as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return project
+
+
+@pytest.mark.parametrize(
+    ("other_model", "end"),
+    [
+        (_old, ""),
+        (_unturned, ""),
+        # No other warning of the command names the current analysis then.
+        (_old_modulus, "; analysis 2 is current; use --analysis 2"),
+    ],
+    indirect=["other_model"],
+)
+def test_an_old_analysis_of_another_model_asks_for_no_new_one(
+    other_model: Path, end: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def counted_line() -> str:
+        err = _hot_spots(other_model, capsys, "--analysis", "1")[1]
+        (line,) = (line for line in err if "whole voxels" in line)
+        assert any(AGAIN in line for line in err) == (AGAIN in line)
+        return line
+
+    reason = "is not the one the voxel grid was made from"
+    assert counted_line().endswith(f"{reason}; run the analysis again on this model")
+    assert cli.main(["analyze", str(other_model), "--spacing-mm", "5"]) == cli.EXIT_OK
+    assert counted_line().endswith(f"{reason}{end}")
+
+
 OpenWindow = Callable[[Path, int], "MainWindow"]
 
 
@@ -399,3 +512,110 @@ def test_the_panels_follow_an_analysis_that_another_program_added(
     assert pointer in window.field_panel.info_label.text()
     assert AGAIN not in window.field_panel.info_label.text()
     assert pointer in window.feeding_zone_panel.warnings_label.text()
+
+
+def _modulus_tool_tip(window: "MainWindow", row: int) -> list[str]:
+    from PySide6.QtCore import Qt
+
+    item = window.project_panel.analyses_list.topLevelItem(row)
+    assert item is not None
+    lines = item.toolTip(3).splitlines()
+    assert lines[0].startswith(("Solidification modulus", "Moduł krzepnięcia"))
+    assert item.data(3, Qt.ItemDataRole.AccessibleDescriptionRole) == "\n".join(lines[1:])
+    return lines[1:]
+
+
+TRIANGLES_TIP = (
+    "Stored before the program turned triangles that face the wrong way at import; the modulus can "
+    "be wrong."
+)
+
+
+@pytest.mark.gui
+def test_the_tool_tip_of_the_modulus_names_the_current_analysis(
+    open_window: OpenWindow, make: Make
+) -> None:
+    window = open_window(make(_old_and_unturned, _current), 1)
+    assert _modulus_tool_tip(window, 0) == [
+        f"Computed with an older modulus method {MODULUS_VERSIONS}.",
+        TRIANGLES_TIP,
+        _pointer(window, 1),
+    ]
+    assert "⚠" in window.project_panel.row_texts(0)[3]
+    assert _modulus_tool_tip(window, 1) == []
+
+    window.set_language("pl")
+    lines = _modulus_tool_tip(window, 0)
+    assert lines[-1].startswith("Analiza w wierszu 2 panelu Projekt (")
+    assert len(lines) == 3
+    assert not any("ruchom analizę ponownie" in line for line in lines)
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("edits", [(_old_and_unturned,), (_old_and_unturned, _no_field)])
+def test_the_tool_tip_asks_for_a_new_analysis_without_a_current_one(
+    open_window: OpenWindow, make: Make, edits: tuple[Edit, ...]
+) -> None:
+    assert _modulus_tool_tip(open_window(make(*edits), 0), 0) == [
+        f"Computed with an older modulus method {MODULUS_VERSIONS}; run the analysis again.",
+        f"{TRIANGLES_TIP} Run the analysis again.",
+    ]
+
+
+@pytest.mark.gui
+def test_the_tool_tip_follows_the_project(
+    qapp: "QApplication", open_window: OpenWindow, make: Make
+) -> None:
+    """Before any analysis is shown, after a change of the project and after a new analysis."""
+    from mrfoundry.app.main_window_mold import _store_casting_model
+
+    window = open_window(make(_old), 0)  # another project, so nothing is known of the next one
+    assert window.open_project(make(_old, _current))
+    _finish(qapp, window)
+    assert window._shown is None
+    pointer = _pointer(window, 1)
+    assert _modulus_tool_tip(window, 0)[-1] == pointer
+    _store_casting_model(window)  # lists the project again
+    assert _modulus_tool_tip(window, 0)[-1] == pointer
+    window._set_modified(False)  # nothing to save when the window closes
+    window._refresh_project(load_project(make(_old)))
+    assert AGAIN in _modulus_tool_tip(window, 0)[-1]
+    window._refresh_project(load_project(make(_old, _current)))
+    assert _modulus_tool_tip(window, 0)[-1] == pointer
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("other_model", [_old, _unturned, _old_modulus], indirect=True)
+def test_the_panel_asks_for_no_new_analysis_of_another_model(
+    open_window: OpenWindow, other_model: Path
+) -> None:
+    reason = "The surface mesh is not the one the voxel grid was made from."
+    zones = open_window(other_model, 0).feeding_zone_panel.warnings_text()
+    assert f"{reason} Run the analysis again on this model." in zones
+    assert cli.main(["analyze", str(other_model), "--spacing-mm", "5"]) == cli.EXIT_OK
+    window = open_window(other_model, 0)
+    zones = window.feeding_zone_panel.warnings_text()
+    assert reason in zones
+    assert AGAIN not in zones
+    assert zones.count(_pointer(window, 1)) == 1
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("other_model", [_current], indirect=True)
+def test_an_analysis_without_a_notice_keeps_the_advice_about_another_model(
+    open_window: OpenWindow, other_model: Path
+) -> None:
+    assert cli.main(["analyze", str(other_model), "--spacing-mm", "5"]) == cli.EXIT_OK
+    zones = open_window(other_model, 0).feeding_zone_panel.warnings_text()
+    assert "Run the analysis again on this model." in zones
+
+
+@pytest.mark.parametrize("page", ["troubleshooting.md", "hot-spots-and-feeding-zones.md"])
+def test_the_guide_quotes_the_new_texts(page: str) -> None:
+    """``test_docs_ui_quotes.py`` compares the first quote with the text of the window."""
+    guide = Path(__file__).resolve().parents[3] / "docs/user"
+    text = " ".join((guide / page).read_text(encoding="utf-8").split())
+    assert (
+        '"The analysis in row 1 of the Project panel (2026-12-28 10:00) is current: show ' in text
+    )
+    assert "`analysis 1 is current; use --analysis 1`" in text

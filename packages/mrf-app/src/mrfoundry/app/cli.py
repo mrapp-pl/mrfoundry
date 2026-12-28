@@ -152,7 +152,7 @@ if TYPE_CHECKING:
     # model (``mrf profile``, ``mrf hardware``) do not need.
     from mrfoundry.geometry import ImportWarning
     from mrfoundry.geometry.model_readers import ReaderRegistry
-    from mrfoundry.project import LoadedProject
+    from mrfoundry.project import AnalysisRecord, LoadedProject
     from mrfoundry.workflow import ImportResult
 
 __all__ = [
@@ -178,6 +178,11 @@ _REPORT_FORMATS: Final = ("html", "pdf")
 Not imported from there: ``report_export`` loads the analysis modules, which ``mrf --help``
 does not need.
 """
+
+_INFO_INDENT: Final = "  "
+_NOTE_STARTS: Final = (f"{_INFO_INDENT}analysis note: ", f"{_INFO_INDENT}modulus note: ")
+_NEW_ANALYSIS_ADVICE: Final = "; run the analysis again (mrf analyze)\n"
+"""The end of the notes of ``_print_analysis`` about an older version."""
 
 _log = logging.getLogger(__name__)
 
@@ -676,11 +681,41 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for step in loaded.provenance.steps:
         print(f"provenance: {step.name} at {step.timestamp.isoformat()}", file=out)
     print(f"analyses: {len(project.analyses)}", file=out)
+    current_number = _current_analysis_number(loaded)
     for number, record in enumerate(project.analyses, start=1):
         print(f"analysis {number}:", file=out)
-        _print_analysis(record, out, "  ")
+        _print_stored_analysis(record, out, current_number)
     _print_workflow_steps(loaded, out)
     return EXIT_OK
+
+
+def _current_analysis_number(loaded: LoadedProject) -> int | None:
+    """The number of the analysis to name instead of asking for a new one, or ``None``."""
+    if len(loaded.project.analyses) < 2:
+        return None  # there is no other analysis to name, so the model need not be hashed
+    from mrfoundry.app.workflow_status import current_field_analysis
+
+    index = current_field_analysis(loaded)
+    return None if index is None else index + 1
+
+
+def _print_stored_analysis(record: AnalysisRecord, out: TextIO, current_number: int | None) -> None:
+    """Print ``record`` for ``mrf info``; its notes name analysis ``current_number`` if given.
+
+    ``_print_analysis`` knows one analysis only, so its notes about an older version ask for a new
+    one. The current analysis itself has no such note. TODO: let ``_print_analysis`` take the number
+    once issue #2914, which changes its module, is done.
+    """
+    if current_number is None:
+        _print_analysis(record, out, _INFO_INDENT)
+        return
+    printed = io.StringIO()
+    _print_analysis(record, printed, _INFO_INDENT)
+    for line in printed.getvalue().splitlines(keepends=True):
+        if line.startswith(_NOTE_STARTS) and line.endswith(_NEW_ANALYSIS_ADVICE):
+            note = line.removesuffix(_NEW_ANALYSIS_ADVICE)
+            line = f"{note}; analysis {current_number} is current\n"
+        out.write(line)
 
 
 def _print_workflow_steps(loaded: LoadedProject, out: TextIO) -> None:
