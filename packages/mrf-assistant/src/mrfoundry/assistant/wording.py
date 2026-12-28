@@ -46,16 +46,13 @@ class ClaimWords:
     """The first word of a question that the assistant asks: "Is that fine?" claims nothing."""
     stating: str
     """With one of these a question claims something: "shall I size the riser that ..."."""
-    pointers: str
-    """Points to a warning or repeats what it says: ``see the warning``."""
-    negations: str
-    """With one of these a clause points to no warning: ``no warnings``, ``ignore it``."""
-    dismissals: str
-    """Makes a warning in the same sentence small: ``harmless``."""
+    pointer: str
+    """The only sentence about warnings that the model may write, without its mark at the end:
+    ``please read the warnings below``. A whole sentence, because no list of words finds every way
+    to deny a warning or to make it small."""
     permitted_when_unknown: str
-    """The words of the other lists that a disclaimer may have, such as ``correct``."""
-    permitted_when_pointing: str
-    """The words of the other lists that a pointer may have, such as ``warnings``."""
+    """The words of the other lists that a disclaimer may have, such as ``correct`` after
+    "whether"."""
     verdicts: str
     """The start of an answer that is a verdict by itself: ``yes``, ``go ahead``."""
     yes: str

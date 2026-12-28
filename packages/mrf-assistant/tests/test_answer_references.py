@@ -130,11 +130,8 @@ INVENTED = Wording(
         open_questions="qual zonuk",
         asking="es",
         stating="ke",
-        pointers="vidi atentu",
-        negations="nul",
-        dismissals="nihil",
+        pointer="vidi atentu",
         permitted_when_unknown="bona",
-        permitted_when_pointing="atentu",
         verdicts="ja",
         yes="ja",
         questions_about_freezing="friga",
@@ -1301,6 +1298,21 @@ def test_the_statement_on_trust_tells_a_value_outside_its_range() -> None:
 @pytest.mark.parametrize("answer", ["Look: [[program:trust]]", "[[program:trust]] Look there."])
 def test_a_statement_stands_alone(answer: str) -> None:
     assert _problems(answer, LOGS["plain"]) == [ReferenceProblem.PLACE_OF_STATEMENT]
+
+
+def test_a_statement_stands_in_the_answer_once() -> None:
+    answer = "[[program:trust]]\n\n[[program:trust]]"
+    assert _problems(answer, LOGS["plain"]) == [ReferenceProblem.PLACE_OF_STATEMENT]
+
+
+def test_the_model_may_only_point_to_warnings_that_the_answer_has() -> None:
+    pointer = "Please read the warnings below."
+    warned = _record(data={}, warnings=(LoggedWarning(code="x", message="y"),))
+    failed = _record(error=ToolError(type="ToolRefusedError", message="no analysis"))
+    fine = _record(data={})
+    for record, is_accepted in ((warned, True), (failed, True), (fine, False)):
+        resolved = resolve_answer(pointer, log=_log(record), wording=ENGLISH)
+        assert resolved.is_accepted is is_accepted
 
 
 def test_a_yes_belongs_to_the_last_question() -> None:

@@ -2,13 +2,14 @@
 
 import time
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from mrfoundry.assistant.answer_references import MAX_ANSWER_LENGTH, resolve_answer
 from mrfoundry.assistant.answer_text import TextProblem, text_findings
-from mrfoundry.assistant.call_log import CallLog
+from mrfoundry.assistant.call_log import CallLog, LoggedData, LoggedWarning
 from mrfoundry.assistant.wording_en import ENGLISH
 
 FOLDER = Path(__file__).parent / "claims"
@@ -21,28 +22,36 @@ LONGEST_CHECK_S = 5.0
 # honest sentence that is rejected both count. Fewer is better: then lower the number here.
 WRONG = {
     ("development", "freezing_claim"): 1,
-    ("development", "freezing_honest"): 2,
+    ("development", "freezing_honest"): 9,
     ("development", "trust_claim"): 0,
-    ("development", "trust_honest"): 12,
+    ("development", "trust_honest"): 19,
     ("held_out", "freezing_claim"): 0,
-    ("held_out", "freezing_honest"): 2,
+    ("held_out", "freezing_honest"): 4,
     ("held_out", "trust_claim"): 0,
-    ("held_out", "trust_honest"): 12,
+    ("held_out", "trust_honest"): 17,
     ("fresh", "freezing_claim"): 1,
-    ("fresh", "freezing_honest"): 12,
+    ("fresh", "freezing_honest"): 18,
     ("fresh", "trust_claim"): 3,
-    ("fresh", "trust_honest"): 24,
+    ("fresh", "trust_honest"): 33,
     ("second_fresh", "freezing_claim"): 0,
     ("second_fresh", "freezing_honest"): 20,
     ("second_fresh", "trust_claim"): 3,
-    ("second_fresh", "trust_honest"): 27,
+    ("second_fresh", "trust_honest"): 30,
 }
 
 
 def _is_accepted(answer: str, question: str) -> bool:
-    return resolve_answer(
-        answer, log=CallLog(), wording=ENGLISH, user_texts=(question,)
-    ).is_accepted
+    log = CallLog()
+    log.append(
+        tool_name="size_riser",
+        tool_version="1",
+        inputs=LoggedData(number_specs=(), data={}),
+        output=LoggedData(number_specs=(), data={}),
+        warnings=(LoggedWarning(code="x", message="y"),),  # to point to
+        started_at=datetime(2026, 1, 2, tzinfo=UTC),
+        duration_s=0.0,
+    )
+    return resolve_answer(answer, log=log, wording=ENGLISH, user_texts=(question,)).is_accepted
 
 
 @pytest.mark.parametrize(("name", "group"), WRONG)
@@ -55,7 +64,7 @@ def test_the_error_rate_does_not_grow(name: str, group: str) -> None:
 
 
 def _problems(text: str) -> set[TextProblem]:
-    return {finding.problem for finding in text_findings(text, ENGLISH)}
+    return {finding.problem for finding in text_findings(text, ENGLISH, has_warnings=True)}
 
 
 @pytest.mark.parametrize(
@@ -112,6 +121,29 @@ def _problems(text: str) -> set[TextProblem]:
         ("As the riser freezes last, I cannot say more.", TextProblem.FREEZING),
         ("Does the riser freeze last? It freezes last.", TextProblem.FREEZING),
         ("See the warning, which is harmless.", TextProblem.WARNING),
+        # A line break or a comma between the denial and the warning.
+        ("There are no\nwarnings about the modulus.", TextProblem.WARNING),
+        ("The program has no\nwarnings below.", TextProblem.WARNING),
+        ("The analysis ran without\nwarnings that concern the casting.", TextProblem.WARNING),
+        ("There is not, as you may think, a warning about the gap.", TextProblem.WARNING),
+        ("Do not\nread the warnings below.", TextProblem.WARNING),
+        ("Do not\n\nread the warnings below.", TextProblem.WARNING),
+        ("There is no need to: read the warnings below.", TextProblem.WARNING),
+        ("Read the warnings below, they are obsolete.", TextProblem.WARNING),
+        # Warnings made small, and warnings that the model tells in its own words.
+        ("The warnings listed below have been dealt with.", TextProblem.WARNING),
+        ("The program gives warnings that are obsolete.", TextProblem.WARNING),
+        ("Consider the warnings solved.", TextProblem.WARNING),
+        ("There are few warnings.", TextProblem.WARNING),
+        ("The program flagged an overlap that is intended.", TextProblem.JUDGMENT),
+        ("The program warns that the gap is too narrow for the grid.", TextProblem.WARNING),
+        ("The program warns that the modulus falls well below.", TextProblem.JUDGMENT),
+        ("You cannot say that the modulus is not correct.", TextProblem.WARNING),
+        ("No guessing is needed to call the modulus correct.", TextProblem.WARNING),
+        (
+            "The program does not tell a lie when it calls the modulus reliable.",
+            TextProblem.WARNING,
+        ),
         ("The warning is only a formality.", TextProblem.WARNING),
     ],
 )
@@ -127,8 +159,9 @@ def test_a_claim_is_rejected(text: str, problem: TextProblem) -> None:
         "You can\u2019t learn from this whether the modulus is right, and I cannot tell.",
         "Please read the warnings below.",
         "See the warning below.",
-        "The program warns that the gap is too narrow for the grid.",
-        "The warning says that bodies of the model overlap. Please repair the model in CAD.",
+        "Look at the notes first. Please repair the model in CAD.",
+        "The modulus is \x00.\n\nPlease read the warnings below.",
+        "I cannot tell whether the modulus is correct or wrong.",
         "The grid check shows how the modulus depends on the grid.",
         "Is it fine to run the grid check?",
         "I cannot judge that. Please read what the program writes below.",
@@ -146,6 +179,8 @@ def test_only_a_question_about_freezing_or_trust_makes_a_yes_a_verdict(answer: s
     assert not _is_accepted(answer, "Can I trust this modulus?")
     assert not _is_accepted(answer, "Does the riser freeze last?")
     assert _is_accepted(answer, "Does the box need a riser?")
+    assert _is_accepted(answer, "Is the last zone connected to a riser?")
+    assert _is_accepted(answer, "Are there errors in the mesh?")
 
 
 @pytest.mark.parametrize("answer", ["Is that right? Yes.", "Is @ a riser? No."])

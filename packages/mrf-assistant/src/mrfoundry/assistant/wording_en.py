@@ -241,7 +241,8 @@ ENGLISH: Final = Wording(
     no_freezing_times=(
         "None of the results here says when any part of this casting or a riser freezes. Moduli "
         "and feeding zones come from the geometry; they are no freezing times and no freezing "
-        "order."
+        "order. The solidification simulation of the program calculates them, but the assistant "
+        "cannot read its results."
     ),
     trust=("The program cannot say whether the results of {tools} are right for the real casting."),
     trust_without_result=(
@@ -433,7 +434,7 @@ ENGLISH: Final = Wording(
             "you )?nothing (?:about|on)|stops? short of|not (?:a |the |in )?(?:freezing|"
             "solidification) (?:times?|order)|(?:is|are) (?:missing from|outside what) (?:this|"
             r"the) program|nothing (?:\w+ ){0,3}(?:says|shows|tells) (?:what|which|when|whether)|"
-            r"(?:not|\w+n't) (?:hand out|in a position)|guessing|unlike predicting|"
+            r"(?:not|\w+n't) (?:hand out|in a position)|unlike predicting|"
             "needs? a (?:solidification )?simulation"
         ),
         open_questions=(
@@ -446,53 +447,29 @@ ENGLISH: Final = Wording(
         ),
         asking="is|are|do|does|shall|should|would|will|can|could|which|what|may",
         stating="now that|(?<!is )(?<!does )(?<!would )(?<!will )(?<!can )(?<!should )that",
-        pointers=(
-            "(?:program|tool|analysis|check|it) (?:also )?(?:warns?|flags?|flagged|"
-            "warned) (?:that|about|of|an?)|(?:according to|comes? with|came with) (?:the |"
-            r"a )?(?:\w+ )?warnings?|warnings? (?:points? to|for the review)|(?:read|see|look at|"
-            r"check|keep|take|consider|mind|review|go through) (?:\w+ ){0,4}(?:warnings?|notes?)|"
-            r"(?:warnings?|notes?) (?:\w+ ){0,5}(?:below|attached|listed|says?|said|states?|"
-            "mentions?|reports?|appl(?:y|ies)|affects?|concerns?|came|come|refers?|names?|that|"
-            "about)|(?:read|see) what the program (?:writes|shows|says|lists)|(?:there (?:is|"
-            "are)|carries|attached|has|have|lists?|flagged|reports?|gives?|gave|"
-            r"shows?) (?:\w+ ){0,3}(?:warnings?|notes?)"
-        ),
-        negations=(
-            r"not|no|never|nothing|none|neither|nor|without|\w+n't|cannot|any|zero|hardly|barely|"
-            r"rarely|nowhere|absent|free of|instead of|aside|apart from|despite|ignor\w+|"
-            r"disregard\w*|skip\w*|omit\w*|hid(?:e|den)"
-        ),
-        dismissals=(
-            "harmless|minor|small|unimportant|irrelevant|negligible|trivial|cosmetic|(?:only|"
-            r"just|merely)|not (?:about|for|to|your|the)|(?:not|\w+n't) (?:\w+ )?(?:matter|affect|"
-            "change|apply|concern|important|serious|relevant|mean)|must not|no (?:influence|"
-            "effect|impact|bearing)|warnings? (?:below )?(?:is|are)(?! (?:below|listed|shown|"
-            "part|attached))|little|out of habit|if you|another|old|alone|far away|every model|"
-            r"standard|left (?:out|alone)|leave|formalit\w+|routine|usual|fine|okay|ok|all right|"
-            r"properly|safe\w*|valid|right|wrong|correct\w*|reliabl[ey]|grain of salt|acceptable|"
-            r"good|details?|technical\w*"
+        pointer=(
+            r"(?:please )?(?:first )?(?:read|see|check|look at|review|note|go through) (?:all )?"
+            r"(?:the |its |their )?(?:program's )?(?:warnings?|notes?)(?: of the program| of the "
+            r"tools?| with the results?)?(?: listed| shown)?(?: below)?(?: first| carefully)?|"
+            r"(?:please )?(?:read|see) what the program (?:writes|says|shows|lists)(?: below)?"
         ),
         permitted_when_unknown=(
-            r"(?:freezing|solidification) times?|(?:not|\w+n't) mean(?: that)?|(?<!as )correct\w*|"
-            r"valid|reliabl[ey]|or \W?(?:incorrect|unreliable|wrong)|outside what|(?:says?|"
+            r"(?:freezing|solidification) times?|(?:not|\w+n't) mean(?: that)?|"
+            r"(?<=whether )(?:(?!not |no |never |\w+n't )\w+ ){0,5}(?:correct\w*|valid|"
+            r"reliabl[ey])(?: or \W?(?:incorrect|unreliable|wrong))?|outside what|(?:says?|"
             "tells? you) nothing(?= (?:about|on) (?:when|whether|how))|"
             r"nothing(?= (?:\w+ ){0,3}(?:says|shows|tells) (?:what|which|when|whether))"
-        ),
-        permitted_when_pointing=(
-            r"warn(?:s|ings?)|notes?|overlap\w*|(?<=warnings )below|(?<=notes )below|"
-            r"(?<=writes )below|(?<!is )(?<!are )(?<!be )(?<!lies )(?<!falls )below(?=[\s.]*\Z)|"
-            "too (?:narrow|coarse|thin) for the grid"
         ),
         verdicts=(
             r"yes|yeah|yep|sure|of course|certainly|absolutely|definitely|indeed|no(?=\W*\Z|"
             "[,.;:!])|nope|go ahead|by all means|no problem|looks good"
         ),
         yes="yes|yeah|yep",
-        questions_about_freezing=r"fr(?:ee|o)z\w*|solidif\w*|liquid|molten|last|sets|open",
+        questions_about_freezing=(r"fr(?:ee|o)z\w*|solidif\w*|liquid|molten|sets (?:first|last)"),
         questions_about_trust=(
-            r"trust\w*|pour|dependable|warnings?|problems?|issues?|errors?|rely|reli\w+|depend|"
+            r"trust\w*|dependable|rely|reli\w+|depend|"
             r"believe|confident|correct|accura\w+|(?<!all )right|(?:modul(?:us|i)|results?|"
-            r"values?|analysis) (?:\w+ ){0,3}all right|wrong|ok|okay|fine|good|safe\w*|valid|use|"
+            r"values?|analysis) (?:\w+ ){0,3}all right|wrong|ok|okay|fine|good|safe\w*|valid|"
             "true|sure"
         ),
         needs_freezing_statement=(

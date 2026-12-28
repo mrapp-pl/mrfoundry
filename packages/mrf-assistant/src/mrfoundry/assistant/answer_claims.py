@@ -7,11 +7,11 @@ model refers to (:mod:`mrfoundry.assistant.answer_references`).
 
 The words alone are no claim: "no tool can say which riser freezes last" is the right answer. So
 the check reads clause by clause. A **disclaimer** says that something is not known, and may name
-it. A **pointer** leads to a warning, without a negation and without making it small.
+it. A **pointer** leads to the warnings; only one form of a whole sentence counts as one.
 
 The other lists of words hold in every clause (:mod:`mrfoundry.assistant.answer_text`). Only a few
-words of them are permitted, each in one kind of clause: "correct" in a disclaimer, "warnings" in a
-pointer. :func:`without_permitted_words` takes these out before the lists are used.
+words of them are permitted in a disclaimer, such as "correct". :func:`without_permitted_words`
+takes these and the pointers out before the lists are used.
 
 It does not understand a sentence: a claim in other words ("the hub is the last one standing") gets
 through, and an honest sentence in unusual words is rejected. ``tests/claims`` has sentences of
@@ -42,7 +42,9 @@ class _ClaimPatterns:
     def __init__(self, wording: Wording) -> None:
         words = wording.claims
         self.clause = re.compile(
-            rf"(?:(?!,|(?<!\w)(?:{words.clause_breaks})(?!\w)).)+", re.IGNORECASE | re.DOTALL
+            rf"(?:(?<!\w)(?:{words.clause_breaks})(?!\w))?"
+            rf"(?:(?!,|(?<!\w)(?:{words.clause_breaks})(?!\w)).)+",
+            re.IGNORECASE | re.DOTALL,
         )
         self.last_question = re.compile(
             rf"(?:\A|(?<=[.!?:;\n]))[ *_]*(?:{words.asking}) [^.!?:;,\n]*\?[\s*_]*\Z",
@@ -55,11 +57,10 @@ class _ClaimPatterns:
         self.trust = _whole(words.trust)
         self.disclaimers = _whole(words.disclaimers)
         self.open_questions = _whole(words.open_questions)
-        self.pointers = _whole(words.pointers)
-        self.negations = _whole(words.negations)
-        self.dismissals = _whole(words.dismissals)
+        self.pointer = re.compile(
+            rf"(?:(?<=[.!?\x00])\s+|\A\s*)(?:{words.pointer})\s*(?=[.!]|\Z)", re.IGNORECASE
+        )
         self.permitted_when_unknown = _whole(words.permitted_when_unknown)
-        self.permitted_when_pointing = _whole(words.permitted_when_pointing)
         self.questions_about_freezing = _whole(words.questions_about_freezing)
         self.questions_about_trust = _whole(words.questions_about_trust)
         self.yes = _whole(words.yes)
@@ -118,26 +119,23 @@ def claims(text: str, wording: Wording) -> Iterator[ClaimFinding]:
             yield ClaimFinding(False, part)
 
 
-def without_permitted_words(text: str, wording: Wording) -> str:
-    """Return the text without the words that a disclaimer or a pointer may have."""
+def without_permitted_words(text: str, wording: Wording, *, has_warnings: bool) -> str:
+    """Return the text without its pointers and without the words that a disclaimer may have.
+
+    Without a warning in the answer (``has_warnings``) a pointer would invent one, so it stays.
+    """
     patterns = _patterns(wording)
+    # A line break ends no sentence: "there are no\nwarnings". An empty line does.
+    text = _plain(re.sub(r"(?<=\S)[^\S\n]*\n[^\S\n]*(?=[^\s|#-])", " ", text))
+    if has_warnings:
+        text = patterns.pointer.sub(" ", text)
 
-    def of_sentence(sentence: re.Match[str]) -> str:
-        is_made_small = patterns.dismissals.search(sentence[0]) is not None
+    def of_clause(match: re.Match[str]) -> str:
+        if patterns.disclaimers.search(patterns.contracted.sub(patterns.full_form, match[0])):
+            return patterns.permitted_when_unknown.sub(" ", match[0])
+        return match[0]
 
-        def of_clause(match: re.Match[str]) -> str:
-            text = match[0]
-            clause = patterns.contracted.sub(patterns.full_form, text)
-            if patterns.disclaimers.search(clause):
-                return patterns.permitted_when_unknown.sub(" ", text)
-            is_pointer = patterns.pointers.search(clause) and not patterns.negations.search(clause)
-            if is_pointer and not is_made_small:
-                return patterns.permitted_when_pointing.sub(" ", text)
-            return text
-
-        return patterns.clause.sub(of_clause, sentence[0])
-
-    return _SENTENCE_RE.sub(of_sentence, _plain(text))
+    return _SENTENCE_RE.sub(lambda one: patterns.clause.sub(of_clause, one[0]), text)
 
 
 def verdict(text: str, question: str, wording: Wording) -> ClaimFinding | None:

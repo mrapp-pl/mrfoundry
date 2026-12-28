@@ -223,9 +223,9 @@ _EXPLANATIONS: Final = {
         "its own, with an empty line after it, without another reference and not in a table"
     ),
     ReferenceProblem.PLACE_OF_STATEMENT: (
-        "is a statement of the program; put it in a paragraph of its own, with nothing before or "
-        "after it, do not announce it with a colon, and do not write about other parts of the "
-        "answer"
+        "is a statement of the program; put it once, in a paragraph of its own, with nothing "
+        "before or after it, do not announce it with a colon, and do not write about "
+        "other parts of the answer"
     ),
     ReferenceProblem.OTHER_TEXT: (
         "speaks about another part of the answer, which has a statement of the program; leave it "
@@ -245,8 +245,8 @@ _EXPLANATIONS: Final = {
         "words of the user"
     ),
     TextProblem.WARNING: (
-        "is about warnings; you may point to them, such as 'Please read the warnings below.', but "
-        "not judge them or say that there are none"
+        "is about warnings; the program shows them itself. When a result has one, you may write "
+        "'Please read the warnings below.' as a sentence of its own, and nothing else about them"
     ),
     TextProblem.FREEZING: (
         "says when something freezes, or answers yes or no to that; no tool gives it. Put "
@@ -380,7 +380,7 @@ def resolve_answer(
         place = match[0].replace("\x00", "\u2026").strip()
         findings.append(ReferenceFinding(ReferenceProblem.BROKEN, place))
     typed = re.sub(r"[\[\]]", " ", typed)
-    findings += text_findings(typed, wording)
+    findings += text_findings(typed, wording, has_warnings=resolver.has_warnings())
     findings += [
         ReferenceFinding(ReferenceProblem.BROKEN, name)
         for name in sorted(PROGRAM_STATEMENTS)
@@ -482,6 +482,7 @@ class _Resolver:
     ) -> None:
         self._records = {record.call_id: record for record in log}
         self._current = log.records[first_call:]
+        self._stated: set[str] = set()
         self._views: dict[str, CallView] = {}
         self._runs: dict[str, str] = {}
         self._wording = wording
@@ -510,7 +511,9 @@ class _Resolver:
             self._named_part = None
             start, end = _PARAGRAPH_END_RE.split(before)[-1], _PARAGRAPH_END_RE.split(after)[0]
             announced = before.rstrip(" *_\n").endswith(":")
-            if announced or start.strip(" *_\n") or end.strip(" *_.\n"):
+            is_repeated = reference in self._stated
+            self._stated.add(reference)
+            if is_repeated or announced or start.strip(" *_\n") or end.strip(" *_.\n"):
                 raise _RejectedError(ReferenceProblem.PLACE_OF_STATEMENT)
             return [self._statement(reference)]
         match = _LOG_RE.fullmatch(reference)
@@ -530,6 +533,15 @@ class _Resolver:
                 except UnclearPartError:
                     raise _RejectedError(ReferenceProblem.UNCLEAR_PART) from None
         return [self._segment(reference, before, after)]
+
+    def has_warnings(self) -> bool:
+        """Whether the answer shows a warning: of a value in it, or of a call for the question."""
+        return bool(self.warnings) or any(
+            record.output is None
+            or self._call_warnings(view := self._view(record.call_id))
+            or self._all_range_warnings(view)
+            for record in self._current
+        )
 
     def _statement(self, reference: str) -> Segment:
         """Return a sentence of the program; the one on trust brings all warnings with it."""

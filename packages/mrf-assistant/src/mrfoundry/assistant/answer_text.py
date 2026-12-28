@@ -18,7 +18,7 @@ of its words, all from a :class:`~mrfoundry.assistant.wording.Wording`:
   "reduce"). A comparison comes from a tool, as a reference to a yes/no result or
   to a result of :mod:`.comparison`.
 * **Warning words:** the program adds the warnings itself, so the model cannot deny them or
-  call a value valid. It may point to them ("see the warnings below").
+  call a value valid. It may only point to them ("see the warnings below").
 * **Claims:** when something freezes, and whether a result can be trusted
   (:mod:`.answer_claims`).
 
@@ -180,10 +180,13 @@ def _foreign(text: str, patterns: _Patterns) -> list[TextFinding]:
     ]
 
 
-def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
+def text_findings(
+    text: str, wording: Wording, *, has_warnings: bool = False
+) -> tuple[TextFinding, ...]:
     """Return what the model may not write itself.
 
     ``text`` is the answer with ``\\x00`` for every reference and every stand-in of a text.
+    ``has_warnings`` says whether the program shows a warning with the answer.
     """
     patterns = _patterns(wording)
     text = _without_list_numbers(text, patterns.list_number)
@@ -207,7 +210,7 @@ def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
             )
             for claim in claims(reading, wording)
         ]
-    text = without_permitted_words(text, wording)
+    text = without_permitted_words(text, wording, has_warnings=has_warnings)
     # A word can be split by markup, a line break or a hyphen: "tw**el**ve", "twenty-one".
     readings = {
         re.sub(r"\s+", " ", reading)
