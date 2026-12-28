@@ -48,7 +48,7 @@ carries it already (see below).
 **Junctions of bars can be missed.** A place where several bars meet can freeze last although it is
 no thicker than the bars. The analysis may then find no hot spot there, and it gives no warning.
 Look for such junctions yourself, or check them with a
-[solidification simulation](solidification.md) (`mrf solidify`; the window does not offer one yet). A junction of walls is thicker than the walls, but a coarse
+[solidification simulation](solidification.md). A junction of walls is thicker than the walls, but a coarse
 grid can miss it; a finer voxel spacing finds it more reliably.
 
 **The modulus of a zone includes its thinner parts.** Thin walls and bars pull it down, so a riser
@@ -182,9 +182,14 @@ notes next to the numbers they are about (a field of version 5 has the warning o
 - With the convergence check: "The check calculates new distance fields with the current version, so
   its numbers cannot be compared with those of the stored field."
 
-The panel and the command also warn about an analysis from before the program turned triangles that
-face the wrong way at import, of a model that has such triangles: the overlap of two bodies was then
-empty in the voxel grid, so the necks, the radii and the modulus can be much too small.
+The warning names what can be wrong, also the moduli of the zones, from which a riser is sized. For a
+body that runs through itself, a field from before version 6 can give zones that do not exist, with
+moduli that are far too large.
+
+For an analysis from before the program turned triangles that face the wrong way at import, of a
+model that has such triangles, the same warning gives this as a second cause: the overlap of two
+bodies was then empty in the voxel grid, so the necks, the radii and the modulus can be much too
+small.
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies face each other
@@ -321,8 +326,11 @@ the model is not known and the voxel volume has no reference volume. Repair the 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
 warning goes on with the reason and what to do; a model drawn as several bodies has to be joined
-into one body in the CAD program. A finer voxel spacing makes the error smaller but does not remove it.
-See [How the volume is taken](#how-the-volume-is-taken).
+into one body in the CAD program. For an analysis from before the program turned triangles that face
+the wrong way, the reason can be "The triangles of the model were turned after the analysis was
+stored."; the new analysis that the first warning asks for is then enough. A finer voxel spacing
+makes the error smaller but does not remove it. See [How the volume is
+taken](#how-the-volume-is-taken).
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.

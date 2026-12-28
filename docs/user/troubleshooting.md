@@ -578,6 +578,21 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   Cancel and use **File > Save as...** with a new file name; the open file then keeps its values.
   See [Saving](../desktop-app.md#saving-and-the-mrcast-file).
 
+### The app says that project settings changed
+
+- **The dialog shows:** "Project settings changed" after **Analyze**, **File > Save** or another
+  action that saves first: "Another program changed the project file \<name> while it was open here.
+  The window now uses the settings of the file:", then each setting with its value before and now.
+  If the new analysis was lost as well, "Analysis not stored" gives the same text.
+- **Cause:** another program (for example `mrf set-mold`, `mrf set-alloy` or a second window) wrote
+  the project file after this window last read or saved it. The values of the file win, also over
+  values you had saved here before (`mrf-app/src/mrfoundry/app/main_window_settings.py`,
+  `changed_settings`).
+- **What to do:** if the new values are right, nothing. Otherwise close the other program or let it
+  finish, set the mold top, the parting plane or the alloy again and save. Running the analysis
+  again does not restore them. The window cannot clear a mold top or an alloy that was not set
+  before. Check the gating inputs, whose heights belong to a mold top.
+
 ### Save as says the casting model could not be imported
 
 - **The dialog shows:** "Cannot save project" after **File > Save as...** of a model opened with
@@ -616,18 +631,21 @@ method. The stored result is not changed until you do.
 
 The note "Computed with an older distance analysis (v5, current v6); run the analysis again", or a
 warning about it with the hot spots: the stored distance field was made by an earlier version of the
-program, and what is found in it (the hot spot radii, the shape factors, the feeding zones, the
-necks, the feeding routes and the padding advice) can be wrong. Run **Analysis > Analyze** again (or
-`mrf analyze`) and find the hot spots in the new analysis.
+program, and what is found in it (the hot spot radii, the shape factors, the feeding zones and their
+moduli, the necks, the feeding routes and the padding advice) can be wrong. Where a body runs
+through itself, the modulus of a zone can be far off, not only by a few percent. Run **Analysis >
+Analyze** again (or `mrf analyze`) and find the hot spots in the new analysis.
 
-The note "Stored before the program turned triangles that face the wrong way at import; ...", also
-in the tooltip of a modulus with a warning sign (⚠), or a warning about it with the hot spots: some
-triangles of the model face the other way than their neighbors, and an earlier version of the program left the overlap of two bodies of such a model
-empty in the voxel grid. The modulus, the hot spots and the necks can then be wrong, for example a
-modulus that is too small. Run **Analysis > Analyze** again (or `mrf analyze`): the import now turns
-such triangles where it can. Follow the advice of the stored warnings to repair the orientation in
-CAD only when the new analysis gives it too: then the import could not turn them, and the results
-stay unreliable.
+The note "Computed with an older distance analysis (v5, current v6), before the program turned
+triangles that face the wrong way at import; ...", or a warning about both with the hot spots (`mrf
+info` and the report show two notes instead; the tooltip of a modulus with a warning sign (⚠) too):
+some triangles of the model face the other way than their neighbors, and an earlier version of the program left the overlap of two bodies of such a
+model empty in the voxel grid. The modulus, the hot spots and the necks can then be wrong, for
+example a modulus that is too small. Run **Analysis > Analyze** again (or `mrf analyze`): the import
+now turns such triangles where it can. When it can, the desktop app and `mrf hot-spots` leave out
+the stored advice to repair the orientation in CAD; the report still shows it. Follow the advice of
+the stored warnings to repair the orientation in CAD only when the new analysis gives it too: then
+the import could not turn them, and the results stay unreliable.
 
 `mrf info`, `mrf hot-spots` or the report says that a result comes from a newer version of
 mrFOUNDRY: a later version of the program saved the project. Update mrFOUNDRY. To run the analysis

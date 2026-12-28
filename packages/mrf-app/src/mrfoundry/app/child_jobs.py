@@ -33,7 +33,7 @@ from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, compare_feeding_routes
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, hot_spot_convergence
-from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_readers
 from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
 from mrfoundry.app.solver_process import (
     JobCancelledError,
@@ -44,6 +44,7 @@ from mrfoundry.app.solver_process import (
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (
+    STAGE_MODEL_IMPORT,
     STAGE_RESULTS_FILE,
     CastingModelAnalysis,
     DistanceAnalysisRun,
@@ -239,6 +240,9 @@ def _analyze_and_store_job(
     _name_temporary_paths(report, project)
 
     def report_stage(stage: str) -> None:
+        if stage != STAGE_MODEL_IMPORT:
+            # The model is read, and this process reads no other: free the memory of the reader.
+            close_idle_step_readers()
         if stage == STAGE_RESULTS_FILE:
             report.wait_for_go_ahead()
         report(stage)

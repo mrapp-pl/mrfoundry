@@ -17,7 +17,12 @@ reading the model now, and those of the hot spot step and of the two checks belo
 order. A warning with the same text as an earlier one is left out, and so is the stored one on
 too few voxels across the thinnest wall when the hot spot step reports the same wall. A stored
 import warning is also left out when reading the model now gives one with the same code in other
-words: an older version can have stored advice that has been corrected since. The
+words: an older version can have stored advice that has been corrected since. For an analysis from
+before the import turned triangles, the stored warnings caused by such triangles are left out when
+reading the model now turns them: the first warning asks for a new analysis, and no repair in CAD is
+needed (:func:`~mrfoundry.app.analysis_version_text.without_unturned_triangles`). The volumes of
+such an analysis are counted in whole voxels because of the triangles, and not because the model is
+another one (:func:`~mrfoundry.app.analysis_version_text.with_turned_surface_reason`). The
 ``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
 zone.
 
@@ -201,10 +206,14 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
         PADDING_NOTE,
+        TURNED_SURFACE_REASON,
         advises_padding,
         measured_to_voxel_centers,
         newer_distance_analysis_warnings,
         old_distance_analysis_warnings,
+        surface_turned_since_stored,
+        with_turned_surface_reason,
+        without_unturned_triangles,
     )
     from mrfoundry.app.feeding_zone_rows import (
         MISSING_ASCII,
@@ -215,6 +224,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     from mrfoundry.app.hot_spot_cost import convergence_check_cost
     from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.mesh import VolumeFallback
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.workflow import (
         analyze_hot_spots,
@@ -273,17 +283,19 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
         route_comparison = compare_feeding_routes(routes, convergence.comparison)
 
+    stored = without_unturned_triangles(record.warnings, record, imported.warnings)
+    turned = surface_turned_since_stored(record, imported)
     messages = _distinct_messages(
         old_distance_analysis_warnings(record),
         newer_distance_analysis_warnings(record),
         _without_reworded_import(
             without_repeated_wall(
-                without_old_volume_check(record.warnings, record.modulus), result.warnings
+                without_old_volume_check(stored, record.modulus), result.warnings
             ),
             imported.warnings,
         ),
         imported.warnings,
-        result.warnings,
+        with_turned_surface_reason(result.warnings) if turned else result.warnings,
         convergence.warnings if convergence is not None else (),
         routes.warnings if routes is not None else (),
         route_comparison.warnings if route_comparison is not None else (),
@@ -304,7 +316,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=out,
         )
     counted = result.volumes.fallback is not None
-    print(f"volumes: {volume_method_text(counted, result.volumes.fallback)}", file=out)
+    volumes = volume_method_text(counted, result.volumes.fallback)
+    if turned and result.volumes.fallback is VolumeFallback.OTHER_SOLID:
+        volumes = f"{volume_method_text(counted, None)} ({TURNED_SURFACE_REASON})"
+    print(f"volumes: {volumes}", file=out)
     print("k = r / M is a number for comparison only, not a classification", file=out)
     print(f"warnings: {len(messages)}", file=out)
     print(f"total time: {result.total_time_s:.3f} s", file=out)
