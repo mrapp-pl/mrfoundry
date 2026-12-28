@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mrfoundry.app import cli, solidification_series
+from mrfoundry.app.solidification_preview import solidification_preview_job
+from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -130,10 +132,15 @@ def test_the_entry_plays_a_file_without_a_project(
     assert player.player is not None
     assert folders == [""]
 
-    # A second file gets a window of its own, and the dialog starts where the first one was.
+    # Each file gets a window of its own, and the dialog starts where the newest one was.
+    other = bench.folder / "other"
+    other.mkdir()
+    folders = _answer(monkeypatch, Path(shutil.copy(bench.results, other)))
     window.open_solidification_results_action.trigger()
-    assert len(window._solidification.results) == 2
-    assert folders[1] == str(bench.folder)
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+    window.open_solidification_results_action.trigger()
+    assert len(window._solidification.results) == 3
+    assert folders == [str(bench.folder), str(other)]
 
 
 def test_the_file_dialog_starts_at_the_project(
@@ -224,6 +231,8 @@ def test_a_file_chosen_in_a_results_window_counts_as_a_job_too(
     release: threading.Event,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from mrfoundry.app.main_window_solidification import open_results
+
     first = _open(qapp, window, monkeypatch, bench.results)
     second = _open(qapp, window, monkeypatch, bench.results)
     _hold_reading(monkeypatch, release)
@@ -234,6 +243,11 @@ def test_a_file_chosen_in_a_results_window_counts_as_a_job_too(
     assert not window.open_solidification_results_action.isEnabled()
     assert not second.open_button.isEnabled()
     assert second.open_button.toolTip() == _WAIT
+    assert open_results(window, bench.results) is None  # no second file is read beside it
+    assert window._solidification.results == [first, second]
+    window.set_language("pl")
+    assert second.open_button.toolTip() == "Poczekaj, aż zakończy się bieżąca operacja."
+    window.set_language("en")
 
     release.set()
     helpers.wait_until(qapp, lambda: not first.is_busy)
@@ -263,6 +277,65 @@ def test_no_results_file_is_opened_during_a_job_of_the_main_window(
     assert player.open_button.isEnabled()
 
 
+def test_no_results_file_is_opened_during_a_simulation(
+    qapp: QApplication, window: MainWindow, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import solidification_dialog
+
+    player = _open(qapp, window, monkeypatch, bench.results)
+    assert window.open_project(bench.project)
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+    window.show_solidification_dialog()
+    dialog = window._solidification.dialog
+    assert dialog is not None
+    dialog._profile, dialog._profile_chosen = bench.profile, True
+    dialog.set_inputs(bench.inputs)
+    make = bench.held(solidification_preview_job, STAGE_MATERIAL_DOMAIN)
+    monkeypatch.setattr(solidification_dialog, "solidification_preview_job", make)
+    assert dialog.estimate()
+    try:
+        assert not window.open_solidification_results_action.isEnabled()
+        assert not player.open_button.isEnabled()
+    finally:
+        bench.let_go()
+        helpers.wait_until(qapp, lambda: not dialog.is_busy)
+    assert window.open_solidification_results_action.isEnabled()
+    assert player.open_button.isEnabled()
+
+
+def test_view_results_waits_for_a_job_of_the_main_window(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    assert window.open_project(bench.project)
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+    window.show_solidification_dialog()
+    dialog = window._solidification.dialog
+    assert dialog is not None
+    dialog._written = bench.results  # as after a run
+    dialog._update()
+    assert dialog.show_results_button.isEnabled()
+
+    assert window.set_mold_top("+z")
+    assert window.save_current_project()
+    assert not dialog.show_results_button.isEnabled()
+    assert _WAIT in dialog.message_label.text()
+
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+    assert dialog.show_results_button.isEnabled()
+
+
+def test_canceling_in_a_results_window_keeps_the_status_message(
+    qapp: QApplication, window: MainWindow, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    player = _open(qapp, window, monkeypatch, bench.results)
+    window.statusBar().showMessage("Project saved")
+    _answer(monkeypatch, None)
+
+    player.open_button.click()
+
+    assert window.statusBar().currentMessage() == "Project saved"
+
+
 def test_the_entry_has_a_free_letter_in_both_languages(window: MainWindow) -> None:
     letters = {}
     for language in ("en", "pl"):
@@ -272,5 +345,6 @@ def test_the_entry_has_a_free_letter_in_both_languages(window: MainWindow) -> No
         assert len(set(keys)) == len(texts)
         text = window.open_solidification_results_action.text()
         letters[language] = text[text.index("&") + 1]
+        assert window.open_solidification_results_action.statusTip()
     window.set_language("en")
     assert letters == {"en": "O", "pl": "w"}

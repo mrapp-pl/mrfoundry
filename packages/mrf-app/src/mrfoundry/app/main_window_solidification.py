@@ -1,4 +1,4 @@
-"""Analysis > Solidification simulation of the main window.
+"""Solidification simulation and Open solidification results of the Analysis menu.
 
 A block of :mod:`mrfoundry.app.main_window` in its own module, following the pattern set by
 :mod:`mrfoundry.app.main_window_save_as`: module-level functions that take the window as their
@@ -146,6 +146,8 @@ def update_state(window: MainWindow) -> None:
             blocked=window._worker is not None or is_reading(window),
             profile=load_profile_dir(window._settings),
         )
+        if window.is_busy:  # when that ends, set_state enables the button again
+            dialog.show_results_button.setEnabled(False)
 
 
 def _update_open_buttons(window: MainWindow) -> None:
@@ -192,7 +194,7 @@ def _on_busy_changed(window: MainWindow) -> None:
 
 def open_results_dialog(window: MainWindow) -> SolidificationResultsWindow | None:
     """Ask for a results file and play it (:func:`open_results`); ``None`` when canceled."""
-    # The folder of the file opened last, else that of the project.
+    # The folder of the file in the newest window that shows one, else that of the project.
     shown = [player.path for player in window._solidification.results if player.path is not None]
     near = shown[-1] if shown else window._project_path
     name, _filter = QFileDialog.getOpenFileName(
@@ -208,12 +210,11 @@ def open_results(window: MainWindow, path: Path) -> SolidificationResultsWindow 
     """Play the results file ``path`` in a new window, so that two runs can be compared.
 
     While any job runs, nothing is opened and the status bar says to wait; returns ``None`` then.
-    "View results" of the dialog can be pressed during a job of the main window, and the dialog
-    says to wait, too.
     """
     if window.is_busy:
         window.statusBar().showMessage(_wait_text())
         return None
+    window.parting_plane_panel.commit_pending_input()  # its fields are disabled during the job
     from mrfoundry.app.main_window import bring_to_front  # it imports this module
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
 
@@ -228,7 +229,9 @@ def open_results(window: MainWindow, path: Path) -> SolidificationResultsWindow 
     windows.results.append(player)
     player.reading_finished.connect(lambda _shown: _on_busy_changed(window))
     # After the slot of the window itself, which has begun to read the chosen file by then.
-    player.open_button.clicked.connect(lambda: _on_busy_changed(window))
+    player.open_button.clicked.connect(
+        lambda: _on_busy_changed(window) if player.is_busy else None  # not when canceled
+    )
     player.open_file(path)
     _on_busy_changed(window)
     bring_to_front(player)

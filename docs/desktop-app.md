@@ -935,8 +935,8 @@ Opening, creating, saving and exporting, importing a model, the analysis, Find h
 convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
 project, Open recent, Open model, Foundry profile, Analyze, Find hot spots, Calculate gating
-system, Export gating calculation, Open solidification results, Computation settings, Save, Save as, Export report, Export
-STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
+system, Export gating calculation, Open solidification results, Computation settings, Save, Save
+as, Export report, Export STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
 panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
 Feeding zones panel) are disabled, and files dropped on the window are refused.
 
