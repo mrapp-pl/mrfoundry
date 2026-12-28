@@ -805,7 +805,6 @@ def _ridges(
     is_section: SectionTest | None = None,
 ) -> _Ridges:
 
-def _ridges(field: _Field, grid: VoxelGrid, is_edge: EdgeTest | None = None) -> _Ridges:
     """Smallest ridge value and thinnest-wall estimate (see the module docstring).
 
     Candidates are the local maxima in the 3 x 3 x 3 neighborhood. A candidate with value
