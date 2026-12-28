@@ -9,9 +9,10 @@ Readers are not discovered through package entry points.
 "Only mrfoundry.cad imports OCP" names this module as an allowed exception (``ignore_imports``
 in ``pyproject.toml``); no other module of ``mrf-app`` may import ``mrfoundry.cad``, except the
 bundle smoke test and :mod:`mrfoundry.app.step_export`. The import sits inside
-the ``read`` method of the registered STEP reader, so neither importing this module nor
-building the registry loads OCP: only reading a STEP file does, and an STL file is read
-without it (issue #2689). The module does not import Qt, so the CLI can use it without a
+the ``read`` method of the registered STEP reader, and inside :func:`close_idle_step_readers` for
+a program that has loaded the package already. So neither importing this module nor building the
+registry loads OCP: only reading a STEP file does, and an STL file is read without it (issue
+#2689). The module does not import Qt, so the CLI can use it without a
 display.
 
 Reading a model takes time, and the first STEP file also loads OCP (about a second), so the
