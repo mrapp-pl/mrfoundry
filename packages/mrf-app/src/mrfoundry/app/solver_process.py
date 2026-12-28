@@ -45,10 +45,11 @@ import threading
 import time
 import traceback
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from multiprocessing import resource_tracker
 from multiprocessing.connection import Connection, wait
 from multiprocessing.reduction import ForkingPickler
-from types import MappingProxyType
+from types import FrameType, MappingProxyType
 from typing import Any, Final, Literal
 
 __all__ = [
@@ -363,7 +364,8 @@ def _run_job(
     ``go_ahead`` is the end of the pipe on which the parent allows the final step. A failed
     priority change comes first as a warning text, which the parent logs: this process has none
     of the app's logging set up. Ctrl+C is left to the parent, which ends this process if it is
-    interrupted. The priority is lowered only here, after ``spawn`` has imported the job's
+    interrupted; before this function runs, :func:`_sigint_held_back_for_start` keeps it away (not
+    on Windows). The priority is lowered only here, after ``spawn`` has imported the job's
     modules.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
@@ -508,6 +510,53 @@ def _end_live_processes() -> None:
             _log.exception("a child process could not be ended at exit")
 
 
+@contextlib.contextmanager
+def _sigint_held_back_for_start() -> Iterator[None]:
+    """Hold SIGINT back while the block starts a child process.
+
+    A Ctrl-C in a terminal goes to that process too, and while it still imports its modules, it
+    would end with a traceback (#2944). It inherits the signal mask of this thread, so SIGINT is
+    blocked here.
+
+    The system can then give the signal to another thread of this program, and Python runs the
+    handler in the main thread. A ``KeyboardInterrupt`` in the middle of the start would leave a
+    child nobody knows. So in the main thread the handler only notes the signal, and the signal is
+    sent again at the end of the block.
+
+    Nothing to do on Windows, which has no signal mask. The STEP reader has the same helper
+    (:mod:`mrfoundry.cad.step_read_process`), which is not imported here because it loads OCP.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    came = False
+
+    def note(signum: int, frame: FrameType | None) -> None:
+        nonlocal came
+        came = True
+
+    handler = signal.getsignal(signal.SIGINT)
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    # Not callable: the signal is ignored, or it ends the program at once.
+    replaced = in_main_thread and callable(handler)
+    if replaced:
+        signal.signal(signal.SIGINT, note)
+    try:
+        # ``spawn`` starts this helper process when it is missing, and in Python 3.13.0 that
+        # start unblocks SIGINT (#2943). So it must run before.
+        resource_tracker.ensure_running()
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    finally:
+        if replaced:
+            signal.signal(signal.SIGINT, handler)
+            if came:
+                signal.raise_signal(signal.SIGINT)
+
+
 class SolverProcess[R]:
     """One job running in a child process.
 
@@ -556,17 +605,24 @@ class SolverProcess[R]:
             name=PROCESS_NAME,
         )
         try:
-            self._process.start()
+            with _sigint_held_back_for_start():
+                self._process.start()
+                self._pid = self._process.pid
+                with _LIVE_PROCESSES_LOCK:
+                    _live_processes.add(self)
         except BaseException:
-            here.close()
-            go_ahead_here.close()
+            # The child's ends first: with them open here, a read would not see the child's end.
+            there.close()
+            go_ahead_there.close()
+            if self._process.pid is None:
+                here.close()
+                go_ahead_here.close()
+            else:  # a Ctrl-C, held back until the child ran: the caller cannot stop it
+                self.close()
             raise
         finally:
             there.close()
             go_ahead_there.close()
-        self._pid = self._process.pid
-        with _LIVE_PROCESSES_LOCK:
-            _live_processes.add(self)
 
     def __enter__(self) -> SolverProcess[R]:
         return self

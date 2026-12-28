@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from multiprocessing import util
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -390,6 +391,130 @@ def test_the_interpreter_exits_with_a_dropped_unclosed_runner(tmp_path: Path) ->
     )
 
     assert completed.returncode == 0, completed.stderr
+
+
+# The child imports this script as ``__mp_main__`` before it runs any code of mrFOUNDRY. It then
+# sends itself the SIGINT that a Ctrl-C in a terminal sends to all processes of a program. The
+# handler is set because a process started with SIGINT ignored (``pytest &``) hands that on.
+INTERRUPT_THE_CHILD_DURING_ITS_START = """
+import os
+import signal
+import sys
+import threading
+
+sys.path.append(sys.argv[1])
+import solver_process_jobs
+from mrfoundry.app.solver_process import run_in_child_process
+
+if __name__ == "__mp_main__":
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    os.kill(os.getpid(), signal.SIGINT)
+    print("the child goes on", flush=True)
+
+
+def run():
+    print(run_in_child_process(solver_process_jobs.count_to, (3,)), flush=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[2] == "main-thread":
+        run()
+    else:
+        # Joined: Python forgets the path of a script that has ended, and the child needs it.
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join()
+"""
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signal mask")
+
+
+@posix_only
+@pytest.mark.parametrize("started_in", ["main-thread", "worker-thread"])
+def test_a_ctrl_c_during_its_start_does_not_reach_the_child(
+    tmp_path: Path, started_in: str
+) -> None:
+    script = tmp_path / "interrupt_the_child.py"
+    script.write_text(INTERRUPT_THE_CHILD_DURING_ITS_START, encoding="utf-8")
+
+    completed = subprocess.run(
+        [sys.executable, str(script), _TESTS_DIRECTORY, started_in],
+        timeout=60.0,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.stderr == ""
+    assert completed.stdout == "the child goes on\ncounted to 3\n"
+    assert completed.returncode == 0
+
+
+@pytest.fixture
+def default_sigint() -> Iterator[None]:
+    """SIGINT raises ``KeyboardInterrupt``, also when the tests were started with it ignored."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, previous)
+
+
+@pytest.fixture
+def other_thread() -> Iterator[int]:
+    """The id of a waiting thread, which does not block SIGINT."""
+    end = threading.Event()
+    thread = threading.Thread(target=end.wait)
+    thread.start()
+    assert thread.ident is not None
+    yield thread.ident
+    end.set()
+    thread.join()
+
+
+@posix_only
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize("taken_by_another_thread", [False, True])
+def test_a_ctrl_c_while_a_child_starts_interrupts_the_caller_and_leaves_no_child(
+    monkeypatch: pytest.MonkeyPatch, other_thread: int, taken_by_another_thread: bool
+) -> None:
+    """The system gives the signal to any thread that does not block it."""
+    if sys.platform == "win32":  # for mypy
+        return
+    pids: list[int] = []
+    spawn = util.spawnv_passfds
+
+    def interrupt_from_another_thread() -> None:
+        noted, note = os.pipe()
+        os.set_blocking(note, False)
+        previous = signal.set_wakeup_fd(note)
+        try:
+            signal.pthread_kill(other_thread, signal.SIGINT)
+            os.read(noted, 1)  # Python has the signal and runs its handler next, in this thread
+        finally:
+            signal.set_wakeup_fd(previous)
+            os.close(noted)
+            os.close(note)
+
+    def spawn_then_interrupt(path: bytes, args: list[str], descriptors: list[int]) -> int:
+        pid = spawn(path, args, descriptors)
+        if any("spawn_main" in str(arg) for arg in args):  # not the resource tracker
+            pids.append(pid)
+            if taken_by_another_thread:
+                interrupt_from_another_thread()
+            else:
+                signal.raise_signal(signal.SIGINT)
+        return pid
+
+    monkeypatch.setattr(util, "spawnv_passfds", spawn_then_interrupt)
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    with pytest.raises(KeyboardInterrupt):
+        SolverProcess(jobs.sleep_quietly)
+
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, ()) == mask
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    assert list(solver_process._live_processes) == []
+    (pid,) = pids
+    with pytest.raises(ProcessLookupError):  # ended, and its exit code was fetched
+        os.kill(pid, 0)
 
 
 def test_close_ends_a_running_child() -> None:
