@@ -39,7 +39,10 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
-OLD_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
+OLD_GRID = "16"
+"""The last version of the grid before the import turned any triangle."""
+LAST_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
+"""The last version before the import turned triangles of bodies that share an edge."""
 OLD_MODULUS = "9"
 """The newest modulus method that a version of the program had together with ``OLD_GRID``."""
 SPACING = ["--spacing-mm", "4"]
@@ -70,11 +73,15 @@ def _boxes(target: Path, *, turned: int) -> Path:
 
 
 def _boxes_sharing_an_edge(target: Path) -> Path:
-    """The boxes with one turned triangle, and a third box that shares an edge with the first."""
-    both = trimesh.load_mesh(_boxes(target, turned=1))
-    third = trimesh.creation.box((100.0, 60.0, 40.0)).subdivide()
-    third.apply_translation((0.0, 60.0, -40.0))
-    three = trimesh.util.concatenate([both, third])
+    """Three equal boxes: one with a turned triangle, one that overlaps nearly all of it, and
+    one that shares an edge with it."""
+    boxes = [trimesh.creation.box((100.0, 60.0, 40.0)).subdivide() for _ in range(3)]
+    faces = np.array(boxes[0].faces)
+    faces[0] = faces[0, ::-1]
+    boxes[0] = trimesh.Trimesh(boxes[0].vertices, faces, process=False)
+    boxes[1].apply_translation((2.0, 2.0, 2.0))
+    boxes[2].apply_translation((0.0, 60.0, -40.0))
+    three = trimesh.util.concatenate(boxes)
     assert isinstance(three, trimesh.Trimesh)
     three.export(target)
     return target
@@ -88,18 +95,18 @@ def _with_old_versions(project: Path) -> None:
             w for w in record["warnings"] if w["quantity"] != "surface_orientation"
         ]
 
-    _with_old_grid(project, change)
+    _with_grid(project, OLD_GRID, change)
 
 
-def _with_old_grid(
-    project: Path, change: Callable[[dict[str, Any]], None] = lambda record: None
+def _with_grid(
+    project: Path, version: str, change: Callable[[dict[str, Any]], None] = lambda record: None
 ) -> None:
-    """Give the stored analysis the grid version ``OLD_GRID``, and ``change`` its record."""
+    """Give the stored analysis this version of the grid, and ``change`` its record."""
     with zipfile.ZipFile(project) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
     data = json.loads(members["project.json"])
     record = data["analyses"][0]
-    record["grid"]["generator"]["version"] = OLD_GRID
+    record["grid"]["generator"]["version"] = version
     change(record)
     members["project.json"] = json.dumps(data).encode()
     with zipfile.ZipFile(project, "w") as archive:
@@ -149,7 +156,7 @@ def shared_edge(tmp_path_factory: pytest.TempPathFactory) -> Path:
         patch.setattr(model_readers, "orient_triangles", OrientedSurface)
         assert cli.main(["import", str(stl), "-o", str(project), "--unit", "mm"]) == cli.EXIT_OK
         assert cli.main(["analyze", str(project), *SPACING]) == cli.EXIT_OK
-    _with_old_grid(project)
+    _with_grid(project, LAST_GRID)
     return project
 
 
@@ -391,11 +398,16 @@ def test_bodies_that_share_an_edge_get_the_notice_and_no_advice_to_repair(
 ) -> None:
     record = _record(shared_edge)
     assert predates_triangle_repair(record)
-    assert "surface_orientation" in {w.quantity for w in record.warnings}
+    stored = {w.quantity: w.message for w in record.warnings}
+    assert "surface_orientation" in stored
+    assert _asks_for_a_repair(stored["unresolved_surface_fraction"])
     err = _run("hot-spots", shared_edge, capsys)[1]
     assert err.startswith(HOT_SPOTS_NOTE)
     assert "was turned to match" in err
     assert not _asks_for_a_repair(err)
+    # Thin walls can cause this one too, so it stays.
+    assert "has no voxel inside the solid" in err
+    assert "the triangles that faced the wrong way can be the cause" in err
 
 
 def test_hot_spots_keep_the_advice_when_the_import_cannot_turn_the_triangles(

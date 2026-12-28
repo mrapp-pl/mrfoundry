@@ -22,7 +22,11 @@ from mrfoundry.analysis.modulus import (
     VolumeFallback,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
-from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY
+from mrfoundry.mesh.fill_check import (
+    FINER_INPUT_ADVICE,
+    SURFACE_ORIENTATION_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+)
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
@@ -56,6 +60,17 @@ _ORIENTATION_QUANTITIES: Final = frozenset(
 all edges around a face, also give
 :data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import turns no
 triangle of such a surface."""
+
+_REPAIR_FIRST_ADVICE: Final = (
+    "; repair the orientation of the triangles in CAD first, because a finer voxel spacing does "
+    "not fill an overlap"
+)
+"""The end of the stored warning about surface without a voxel nearby (grid version 17 to 19)."""
+_TURNED_NOW_ADVICE: Final = (
+    "; the triangles that faced the wrong way can be the cause, and the import turns them now: if "
+    f"an analysis by this version gives this warning too, {FINER_INPUT_ADVICE}"
+)
+"""What stands instead of it when the import turns the triangles today."""
 
 
 def _grid_version(record: AnalysisRecord) -> int | None:
@@ -110,12 +125,27 @@ def without_unturned_triangles(
     the import turns the triangles only now (:func:`turned_since_stored`), the warnings caused by
     their orientation are left out: they advise to repair the model in CAD, but running the analysis
     again is enough. A warning that can have another cause stays, such as the one about bodies less
-    than a voxel diagonal apart or about surface without a voxel nearby.
+    than a voxel diagonal apart or about surface without a voxel nearby; the latter without its
+    advice to repair the triangles first.
     """
     warnings = tuple(stored)
     if not turned_since_stored(record, current):
         return warnings
-    return tuple(warning for warning in warnings if not _is_about_orientation(warning))
+    return tuple(
+        _without_repair_advice(warning)
+        for warning in warnings
+        if not _is_about_orientation(warning)
+    )
+
+
+def _without_repair_advice(warning: AnalysisWarning) -> AnalysisWarning:
+    message = warning.message
+    if warning.quantity != UNRESOLVED_SURFACE_QUANTITY or not message.endswith(
+        _REPAIR_FIRST_ADVICE
+    ):
+        return warning
+    message = message.removesuffix(_REPAIR_FIRST_ADVICE) + _TURNED_NOW_ADVICE
+    return warning.model_copy(update={"message": message})
 
 
 def _is_about_orientation(warning: AnalysisWarning) -> bool:

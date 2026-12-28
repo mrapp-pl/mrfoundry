@@ -897,8 +897,9 @@ when the model has such triangles; the modulus of the casting can then be wrong 
 volumes of the zones are counted in whole voxels because of that, the `volumes:` line and the
 warning about it give the reason: `the triangles were turned after the analysis was stored`. The
 stored warnings that come from such triangles, with their advice to repair the model, are left out
-when reading the model again turns the triangles: the new analysis is enough. When it cannot turn
-them, they stay. For a field from before version 5 of the distance analysis, which measured to the
+when reading the model again turns the triangles: the new analysis is enough. The warning that part
+of the surface has no voxel nearby stays, because thin walls can cause it too, but no longer advises
+to repair the model. When reading cannot turn the triangles, all of them stay unchanged. For a field from before version 5 of the distance analysis, which measured to the
 voxel centers, two notes come after the results, and again on stderr after the warnings. The
 `convergence note:` says that the convergence check calculates its own fields at h and h/2 with the
 current version, so its numbers cannot be compared with those of the stored field. The `padding
