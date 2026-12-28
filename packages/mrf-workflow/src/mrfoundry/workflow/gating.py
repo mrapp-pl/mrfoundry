@@ -948,7 +948,7 @@ def _head_method_warnings(method: EffectiveHeadMethod | None) -> list[RuleWarnin
     if method == _SIZING_HEAD_METHOD:
         return []
     how = _HEAD_METHOD_WORDS[_SIZING_HEAD_METHOD]
-    sizing = f"the effective head that sizes the choke, which is {how}"
+    sizing = f"the effective head {how}, which sizes the choke"
     if method is None:
         message = (
             "the loss coefficient does not say how the effective head that it was determined with "

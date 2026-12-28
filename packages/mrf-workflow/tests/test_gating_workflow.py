@@ -569,9 +569,7 @@ def test_a_loss_coefficient_of_another_head_method_gives_a_warning(
     warning = _warning(result, LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY)
     assert warning.code is WarningCode.OUT_OF_RANGE
     assert message in warning.message
-    assert (
-        "the effective head that sizes the choke, which is from the real shape" in warning.message
-    )
+    assert "the effective head from the real shape, which sizes the choke" in warning.message
     # In words, like the inputs beside it (#2778).
     for identifier in ("effective_head_method", "two_heights", "fill_profile"):
         assert identifier not in warning.message
