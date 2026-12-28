@@ -132,9 +132,11 @@ instead of `-o casting.h5`.
   of the whole casting.
 - `all metal solid after:` is the time from the full mold until the last metal is solid.
 - `casting:` and a line `body ...:` for each riser and the gating system have the time of that body. A
-  riser that is solid before the casting can no longer feed it. **Give each riser a model file of its
-  own:** two risers in one file have one time, that of the last one of them. A warning before the run
-  says so.
+  riser that is solid before the casting can no longer feed it, and a line `note on body ...:` says so. It
+  is no error by itself: with several risers, one may rightly be solid before a part that another one feeds.
+  Times that are nearly equal can change places with the voxel size. **Give each riser a model file of its
+  own:** two risers in one file have one time, that of the last one of them. A warning before the
+  run says so.
 - `last place to freeze:` gives a point in the coordinates of the model. In the casting it is a place
   that the riser may not feed; in a riser it is where you want it.
 - A chill changes the time of the casting only if it cools the place that freezes last. To see what it
