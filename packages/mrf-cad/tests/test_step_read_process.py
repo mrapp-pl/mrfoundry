@@ -175,11 +175,115 @@ def test_an_absolute_path_is_read_when_the_working_directory_was_deleted(
 ) -> None:
     path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
     assert not read_step(path).IsNull()  # leaves an idle reader
+    _go_to_a_deleted_folder(tmp_path, monkeypatch)
+    assert not read_step(path).IsNull()
+
+
+def _go_to_a_deleted_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     gone = tmp_path / "gone"
     gone.mkdir()
     monkeypatch.chdir(gone)
     gone.rmdir()
-    assert not read_step(path).IsNull()
+
+
+@pytest.fixture
+def no_idle_reader(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The next read starts a reader process, as the first one of a program does."""
+    idle: list[_StepReader] = []
+    monkeypatch.setattr(step_read_process, "_idle_step_readers", idle)
+    yield
+    for reader in idle:
+        reader.close()
+
+
+@pytest.fixture
+def deleted_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The current folder is one that was deleted (#2813)."""
+    if sys.platform == "win32":
+        pytest.skip("Windows does not delete the current folder of a program")
+    _go_to_a_deleted_folder(tmp_path, monkeypatch)
+
+
+def _assert_in_the_deleted_folder() -> None:
+    """The program is still there, where a relative path names no file by accident."""
+    with pytest.raises(FileNotFoundError):
+        os.getcwd()
+    assert not step_read_process._CURRENT_FOLDER_LOCK.locked()
+
+
+@pytest.mark.usefixtures("no_idle_reader", "deleted_folder")
+def test_the_first_read_of_an_absolute_path_works_in_a_deleted_folder(tmp_path: Path) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    shape = read_step(path)
+    assert shape_signature(shape).volume_m3 == pytest.approx(0.1 * 0.2 * 0.3)
+    _assert_in_the_deleted_folder()
+
+
+@pytest.mark.usefixtures("no_idle_reader", "deleted_folder")
+@pytest.mark.parametrize("first_read", [True, False], ids=["first-read", "running-reader"])
+def test_a_relative_path_in_a_deleted_folder_does_not_name_another_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_read: bool
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    if not first_read:
+        assert not read_step(path).IsNull()  # leaves an idle reader
+    # On Linux ".." of a deleted folder still names its parent, so the caller finds the file. The
+    # reader is in another folder and would open another file.
+    relative = Path("..") / path.name
+    monkeypatch.setattr("mrfoundry.cad.step_io._existing_step_file", Path)
+    message = f"STEP file not found: {relative} (the path is relative"
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(message)}"):
+        read_step(relative)
+    # The reader was not asked, so it is kept.
+    assert len(step_read_process._idle_step_readers) == 1
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_failed_start_leaves_the_program_in_the_deleted_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(name: str) -> None:
+        assert os.getcwd() == os.sep
+        raise OSError("no process")
+
+    monkeypatch.setattr("multiprocessing.spawn.get_preparation_data", fail)
+    with pytest.raises(OSError, match="no process"):
+        _StepReader()
+    _assert_in_the_deleted_folder()
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_start_closes_its_descriptor_of_the_deleted_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if sys.platform == "win32":  # the fixture has skipped the test; this is for mypy
+        return
+    used: list[int] = []
+    go_to = os.fchdir
+
+    def recording_fchdir(descriptor: int) -> None:
+        used.append(descriptor)
+        go_to(descriptor)
+
+    monkeypatch.setattr(os, "fchdir", recording_fchdir)
+    with step_read_process._current_folder_for_start():
+        pass
+    assert len(used) == 1
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(used[0])
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_read_does_not_take_the_folder_of_a_start_for_the_current_one() -> None:
+    folders: list[str | None] = []
+    thread = threading.Thread(target=lambda: folders.append(step_read_process._current_folder()))
+    with step_read_process._current_folder_for_start():
+        assert os.getcwd() == os.sep
+        thread.start()
+        thread.join(0.2)
+        assert folders == []  # it waits
+    thread.join()
+    assert folders == [None]
 
 
 @pytest.mark.parametrize(

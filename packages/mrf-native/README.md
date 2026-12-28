@@ -146,7 +146,7 @@ project's own repository at that version; the links point to the files that were
 
 | Tool | Version | License | License file | Code in the compiled module? |
 |---|---|---|---|---|
-| scikit-build-core | 1.1.2 | Apache-2.0 | [`LICENSE`](https://github.com/scikit-build/scikit-build-core/blob/v1.1.2/LICENSE) | No, build time only. See the note on the editable install below. |
+| scikit-build-core | 1.2.0 | Apache-2.0 | [`LICENSE`](https://github.com/scikit-build/scikit-build-core/blob/v1.2.0/LICENSE) | No, build time only. See the note on the editable install below. |
 | nanobind | 3.1.0 | BSD-3-Clause | [`LICENSE`](https://github.com/wjakob/nanobind/blob/v3.1.0/LICENSE) | **Yes.** Its headers and C++ sources are compiled and linked statically (`NB_STATIC`). |
 | CMake | 4.4.5 | BSD-3-Clause | [`LICENSE.rst`](https://github.com/Kitware/CMake/blob/v4.4.5/LICENSE.rst) | No, build time only. |
 | Ninja (not used by the Visual Studio generator on Windows) | 1.13.2 | Apache-2.0 | [`COPYING`](https://github.com/ninja-build/ninja/blob/v1.13.2/COPYING) | No, build time only. |

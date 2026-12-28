@@ -123,7 +123,11 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bool]]:
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -131,7 +135,10 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     main_window = create_main_window(qapp, settings, language="en", view_3d=False)
     yield main_window
-    main_window.close()
+    try:
+        dispose_window(qapp, main_window)
+    finally:
+        main_window._switcher.set_language("en")
 
 
 def _wait_for_the_job(window: "MainWindow") -> None:

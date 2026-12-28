@@ -20,13 +20,15 @@ dependencies = [
     "mrf-analysis",
     "mrf-rules",
     "mrf-cad",
+    # With h5py, for the results file of ``mrf solidify``.
+    "mrf-solid[results]",
     "mrf-workflow",
     "mrf-report",
 ]
 
 [project.scripts]
 mrf = "mrfoundry.app.cli_entry:main"
-mrf-app = "mrfoundry.app.main:main"
+mrf-app = "mrfoundry.app.app_entry:main"
 
 [build-system]
 # PySide6-Essentials provides pyside6-lrelease for the build hook (hatch_build.py).
