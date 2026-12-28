@@ -308,6 +308,7 @@ def test_the_warning_starts_above_the_limit() -> None:
     assert "the modulus of zone 3, 4.00 mm" in warning.message
     assert "10.1 % more (the program warns above 10 %)" in warning.message
     assert "the volume to feed stays that of the whole zone" in warning.message
+    assert "only that of all these zones together is certain" in warning.message
     assert warning.valid_range is not None
     assert warning.valid_range.max == pytest.approx(MAX_BLOCK_MODULUS_RATIO * zone)
     assert block_modulus_warning(1, None, zone) is None

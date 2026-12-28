@@ -356,6 +356,14 @@ def block_moduli(
     )
 
 
+_SHARED_VOLUME: Final = (
+    "the volume to feed stays that of the whole zone; where thinner parts join it to other zones, "
+    "the voxel grid shares them out, so this volume can be too small or too large, and only that "
+    "of all these zones together is certain"
+)
+"""End of both warnings (issue #2518)."""
+
+
 def block_modulus_warning(
     zone: int, zone_modulus_m: float | None, block_modulus_m: float | None
 ) -> RuleWarning | None:
@@ -385,7 +393,7 @@ def block_modulus_warning(
             f"{limit_text} %); a riser sized from the modulus of the zone can freeze before the "
             "thick part, so use the modulus of the thick part for the riser; that is usually on "
             "the safe side and can make the riser larger than needed, much larger where walls join "
-            "the thick part on several sides; the volume to feed stays that of the whole zone"
+            f"the thick part on several sides; {_SHARED_VOLUME}"
         ),
     )
 
@@ -417,6 +425,6 @@ def blocks_modulus_warning(moduli_m: Mapping[int, tuple[float, float]]) -> RuleW
             "modulus of the zone can freeze before the thick part, so use the modulus of the thick "
             "part for the riser; that is usually on the safe side and can make the riser larger "
             "than needed, much larger where walls join the thick part on several sides; "
-            "the volume to feed stays that of the whole zone"
+            f"{_SHARED_VOLUME}"
         ),
     )

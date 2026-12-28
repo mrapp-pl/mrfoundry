@@ -1318,7 +1318,9 @@ class FieldPanel(QDockWidget):
                 "from the modulus of the zone can freeze before the thick part, so use the modulus "
                 "of the thick part for the riser. That is usually on the safe side and can make "
                 "the riser larger than needed, much larger where walls join the thick part on "
-                "several sides. The volume to feed stays that of the whole zone."
+                "several sides. The volume to feed stays that of the whole zone. Where thinner "
+                "parts join it to other zones, the voxel grid shares them out, so this volume can "
+                "be too small or too large: only that of all these zones together is certain."
             ).format(modulus=self.mm(warning.value))
         if warning.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY and warning.value is not None:
             return self.tr(
@@ -1334,8 +1336,10 @@ class FieldPanel(QDockWidget):
                 "sized from the modulus of the zone can freeze before the thick part, so use the "
                 "modulus of the thick part for the riser. That is usually on the safe side and can "
                 "make the riser larger than needed, much larger where walls join the thick part "
-                "on several sides. The volume to feed stays that of the whole zone. The last "
-                "column of the zone table shows the text for each zone when you point at it."
+                "on several sides. The volume to feed stays that of the whole zone. Where thinner "
+                "parts join zones, the voxel grid shares them out, so the volume of one zone can "
+                "be too small or too large: only that of all these zones together is certain. The "
+                "last column of the zone table shows the text for each zone when you point at it."
             ).format(percent=self.number(f"{warning.value * 100.0:.0f}"))
         if warning.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY and warning.value is not None:
             return self.tr(
