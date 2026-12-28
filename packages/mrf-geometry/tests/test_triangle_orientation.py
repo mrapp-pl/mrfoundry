@@ -409,12 +409,10 @@ def test_a_surface_without_an_inside_is_left_alone() -> None:
     assert orient_triangles(mesh).mesh is mesh
 
 
-@pytest.mark.parametrize("fault", ["open", "same-vertices", "shared-edge", "shared-footprint"])
+@pytest.mark.parametrize("fault", ["open", "same-vertices", "shared-footprint"])
 def test_an_edge_without_exactly_two_triangles_prevents_the_repair(fault: str) -> None:
     clean = CLEAN["single-body"]
-    if fault == "shared-edge":
-        clean = _joined(BLOCK, SHARED_EDGE)
-    elif fault == "shared-footprint":
+    if fault == "shared-footprint":
         clean = _joined(BLOCK, SAME_FOOTPRINT)
     faces = _flipped(clean, [0]).faces
     if fault == "open":
@@ -422,6 +420,63 @@ def test_an_edge_without_exactly_two_triangles_prevents_the_repair(fault: str) -
     elif fault == "same-vertices":
         faces = np.concatenate([faces, clean.faces])
     mesh = SurfaceMesh.from_arrays(clean.vertices_m, faces, merge_vertices=False)
+    assert orient_triangles(mesh).mesh is mesh
+
+
+# Issue #2560: the rest of the surface tells these bodies apart, whichever way the triangles face.
+SHARING_AN_EDGE = {
+    "touching": _joined(BLOCK, SHARED_EDGE),
+    "overlapping": _joined(BLOCK, _box([0.09, 0.0, 0.0], [0.12, 0.2, 0.04])),
+    "a-ring": _joined(
+        _box([0.0, 0.0, 0.0], [0.15, 0.03, 0.03]),
+        _box([0.12, 0.0, 0.0], [0.15, 0.15, 0.03]),
+        _box([0.0, 0.12, 0.0], [0.15, 0.15, 0.03]),
+        _box([0.0, 0.0, 0.0], [0.03, 0.15, 0.03]),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", SHARING_AN_EDGE)
+def test_a_flipped_triangle_of_bodies_that_share_an_edge_is_turned_back(name: str) -> None:
+    clean = SHARING_AN_EDGE[name]
+    assert not clean.is_watertight
+    assert orient_triangles(clean).mesh is clean
+    for triangle in range(len(clean.faces)):
+        result = orient_triangles(_flipped(clean, [triangle]))
+        assert result.triangles_turned == 1
+        np.testing.assert_array_equal(_cyclic(result.mesh.faces), _cyclic(clean.faces))
+        np.testing.assert_array_equal(result.mesh.vertices_m, clean.vertices_m)
+
+
+def test_a_body_that_touches_itself_at_an_edge_is_left_alone() -> None:
+    # Two blocks that share an edge, joined by a bridge into one body: its four triangles at the
+    # edge belong together, and the surface does not tell which two are partners.
+    step = 0.01
+    solid = np.zeros((5, 5, 4), dtype=bool)
+    solid[1, 1, 1:3] = solid[2, 2, 1:3] = True
+    solid[1:3, 1:3, 1] = True
+    corners: list[NDArray[np.float64]] = []
+    faces: list[list[int]] = []
+    quads = {
+        (0, 1): [(1, 0, 0), (1, 1, 0), (1, 1, 1), (1, 0, 1)],
+        (0, -1): [(0, 0, 0), (0, 0, 1), (0, 1, 1), (0, 1, 0)],
+        (1, 1): [(0, 1, 0), (0, 1, 1), (1, 1, 1), (1, 1, 0)],
+        (1, -1): [(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)],
+        (2, 1): [(0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)],
+        (2, -1): [(0, 0, 0), (0, 1, 0), (1, 1, 0), (1, 0, 0)],
+    }
+    for cell in np.argwhere(solid):
+        for (axis, way), quad in quads.items():
+            beside = cell.copy()
+            beside[axis] += way
+            if solid[tuple(beside)]:
+                continue
+            first = len(corners)
+            corners += [(cell + np.array(corner)) * step for corner in quad]
+            faces += [[first, first + 1, first + 2], [first, first + 2, first + 3]]
+    clean = SurfaceMesh.from_arrays(np.array(corners), np.array(faces))
+    assert not clean.is_watertight
+    mesh = _flipped(clean, [0])
     assert orient_triangles(mesh).mesh is mesh
 
 
