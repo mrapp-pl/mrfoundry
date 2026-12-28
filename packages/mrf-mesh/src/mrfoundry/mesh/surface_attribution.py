@@ -102,8 +102,8 @@ on the same side, within :data:`_COINCIDENT_CONTACTS` contact tolerances across 
 :data:`_BESIDE_CONTACTS` along it). The first is some way above the offset of the
 material test of :func:`material_surface`, which leaves out the copies that lie deeper, so of two
 bodies one copy counts at any distance (issue #2684). Only the cut surface is looked at, so of many
-copies next to each other the first that is not inside another one always counts. Voids that
-overlap are not covered: farther apart than this, the surface of each counts (issue #2685). The
+copies next to each other the first that is not inside another one always counts. The surface of a
+void inside another void has no metal on either side and is no cut surface (issue #2685). The
 triangles of earlier shells in the same plane as a triangle are found once, from the triangles,
 allowing for the tilt that rounding gives the normal of a long, narrow triangle
 (:data:`_COPLANAR_SEARCH_RADIUS`). Example: the riser of the example above reaching 50 mm into the

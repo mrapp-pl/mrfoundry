@@ -420,7 +420,8 @@ class MaterialBoundary:
     The same holds for the faces of a shell that runs through itself, inside its own metal; a
     single shell is only tested when ``self_crossing`` flags it. In a void that runs through
     itself, the faces of one part inside the other have no material on either side: they are not on
-    the boundary either (issue #2519). Otherwise every point of a single shell is on the boundary.
+    the boundary either (issue #2519). The same holds for the faces of a void inside another void, or
+    where two voids touch (issue #2685). Otherwise every point of a single shell is on the boundary.
     So it is for a mesh that is not consistently oriented, whose shells do not tell the material
     side: the parity rule then decides, and :class:`ParitySurface` tells where the surface
     separates.
@@ -451,16 +452,28 @@ class MaterialBoundary:
         self._mesh = mesh
         self._structure = structure
         self._single_use = single_use
-        # The voids that run through themselves.
-        self._crossed_voids = np.array(
-            [
-                self_crossing is not None
-                and bool(self_crossing[k])
-                and shell.role is ShellRole.VOID
-                for k, shell in enumerate(structure.shells)
-            ],
-            dtype=bool,
-        )
+        self._self_crossing = self_crossing
+
+    @cached_property
+    def _doubtful_voids(self) -> NDArray[np.bool_]:
+        """The voids that run through themselves, or that another void overlaps or touches,
+        judged by the bounding boxes: behind their faces can be a void too."""
+        shells = self._structure.shells
+        voids = np.array([shell.role is ShellRole.VOID for shell in shells], dtype=bool)
+        doubtful = np.zeros(len(shells), dtype=bool)
+        if self._self_crossing is not None:
+            doubtful |= voids & self._self_crossing
+        index = np.flatnonzero(voids)
+        if len(index) < 2:
+            return doubtful
+        corners = [self._mesh.vertices_m[self._mesh.faces[shells[k].face_indices]] for k in index]
+        low = np.array([part.min(axis=(0, 1)) for part in corners])
+        high = np.array([part.max(axis=(0, 1)) for part in corners])
+        reach_m = self._mesh.contact_tolerance_m
+        for row, k in enumerate(index):
+            near = np.all((low <= high[row] + reach_m) & (low[row] <= high + reach_m), axis=1)
+            doubtful[k] |= np.count_nonzero(near) > 1  # it is near itself
+        return doubtful
 
     @cached_property
     def _weights(self) -> NDArray[np.int8] | None:
@@ -514,10 +527,10 @@ class MaterialBoundary:
         off = points + self._mesh.contact_tolerance_m * away
         count = self._material_count(off)
         boundary: NDArray[np.bool_] = count <= 0
-        # The other side of the triangle can lie in the void too: in a part that crosses this one,
-        # or in one that ends on it.
-        crossed = self._crossed_voids[self._structure.face_shell[face_index]]
-        doubtful = np.flatnonzero(crossed & (count <= 0))
+        # The other side of the triangle can lie in a void too: in a part that crosses this one, or
+        # in one that ends on it, of the same void or of another one.
+        near_void = self._doubtful_voids[self._structure.face_shell[face_index]]
+        doubtful = np.flatnonzero(near_void & (count <= 0))
         if len(doubtful):
             behind = 2.0 * points[doubtful] - off[doubtful]
             boundary[doubtful] = self._material_count(behind) > 0
