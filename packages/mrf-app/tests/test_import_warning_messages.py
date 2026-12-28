@@ -5,11 +5,11 @@ only the English text of the import in every language (project rule 11: every wa
 is visible in Polish). Mirrors ``test_warning_quantities.py`` for the analysis quantities.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QTranslator
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from mrfoundry.app.field_panel import FieldPanel
 from mrfoundry.app.languages import translation_binary
@@ -26,10 +26,12 @@ _NOT_CHECKED = {
 
 
 @pytest.fixture
-def model_panel(qapp: QApplication) -> Iterator[ModelPanel]:
+def model_panel(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> Iterator[ModelPanel]:
     panel = ModelPanel()
     yield panel
-    panel.deleteLater()
+    dispose_window(qapp, panel)
 
 
 @pytest.fixture(params=["en", "pl"])
@@ -86,7 +88,11 @@ def test_only_the_codes_without_an_overlap_check_say_so_in_the_model_panel(
 
 @pytest.mark.parametrize("code", _OVERLAPS_SKIPPED, ids=lambda c: c.value)
 def test_the_distance_field_panel_says_that_overlaps_were_not_checked(
-    model_panel: ModelPanel, language: str, code: ImportWarningCode
+    model_panel: ModelPanel,
+    language: str,
+    code: ImportWarningCode,
+    qapp: QApplication,
+    dispose_window: Callable[[QApplication, QWidget], None],
 ) -> None:
     field_panel = FieldPanel()
     field_panel.import_warning_text = model_panel.message_for_code  # as MainWindow connects it
@@ -94,4 +100,4 @@ def test_the_distance_field_panel_says_that_overlaps_were_not_checked(
     try:
         assert field_panel.warning_message(warning).endswith(_NOT_CHECKED[language])
     finally:
-        field_panel.deleteLater()
+        dispose_window(qapp, field_panel)
