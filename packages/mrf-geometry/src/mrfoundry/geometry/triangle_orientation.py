@@ -44,9 +44,15 @@ opposite side times ``d``, so rounding all three changes it by at most ``sqrt(3)
 its perimeter (to first order in ``u``). The difference between the two areas of a shell is
 uncertain by the sum of that over its triangles.
 
-**Not repaired.** The surface is returned as it is, with no triangle turned, when any edge does
-not have exactly two triangles (an open surface, bodies that share an edge or a face outline), and
-when any shell cannot be oriented or has no sufficient majority.
+**Bodies that share an edge** have an edge with four triangles. They are repaired when the rest of
+the surface tells the bodies apart whichever way the triangles face
+(:func:`~mrfoundry.geometry.mesh_cleanup.separate_by_surface`, issue #2560): then there is one
+solution, and each body is oriented by itself.
+
+**Not repaired.** The surface is returned as it is, with no triangle turned, when it is open, when
+bodies share an edge in another way (such as the whole outline of a contact face: the two faces in
+it could belong to either body), and when any shell cannot be oriented or has no sufficient
+majority.
 :func:`~mrfoundry.geometry.surface_mesh.check_surface_mesh` then reports it.
 """
 
@@ -59,6 +65,7 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.geometry.mesh_cleanup import separate_by_surface
 from mrfoundry.geometry.shells import (
     _INSIDE_OFFSET_FRACTION,
     _PIERCE_TOLERANCE_FRACTION,
@@ -231,7 +238,7 @@ def orient_triangles(mesh: SurfaceMesh) -> OrientedSurface:
     if len(ordered) % 2 or np.any(ordered[::2] != ordered[1::2]):
         return unchanged  # an edge with an odd number of triangles
     if np.any(ordered[2::2] == ordered[:-2:2]):
-        return unchanged  # an edge with four or more
+        return _oriented_apart(mesh)  # an edge with four or more
     shells = _consistent_shells(len(faces), uses.reshape(-1, 2), forward)
     if shells is None:
         return unchanged
@@ -268,6 +275,21 @@ def orient_triangles(mesh: SurfaceMesh) -> OrientedSurface:
         int(np.count_nonzero(turned)),
         _described(repaired, relations, related, turned, agreeing),
     )
+
+
+def _oriented_apart(mesh: SurfaceMesh) -> OrientedSurface:
+    """:func:`orient_triangles` for bodies that share edges: each body by itself, when the
+    surface tells them apart whichever way the triangles face, else nothing is turned."""
+    separated = separate_by_surface(mesh)
+    if separated is None:
+        return OrientedSurface(mesh)
+    result = orient_triangles(separated)
+    if result.triangles_turned == 0:
+        return OrientedSurface(mesh)
+    # The vertices stay shared: separating the bodies is left to the next step of the import.
+    turned = np.any(result.mesh.faces != separated.faces, axis=1)
+    faces = np.where(turned[:, None], mesh.faces[:, ::-1], mesh.faces)
+    return replace(result, mesh=replace(mesh, faces=faces))
 
 
 def _consistent_shells(
