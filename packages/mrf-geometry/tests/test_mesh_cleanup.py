@@ -185,8 +185,36 @@ def test_an_open_body_that_shares_an_edge_with_another_one_stays_open() -> None:
         assert not mesh.is_watertight
 
 
-def test_random_overlapping_boxes_become_whole_boxes_or_stay_as_they_are() -> None:
-    # On a coarse lattice most pairs share corners, edges or parts of faces.
+def test_the_partners_at_a_shared_edge_run_in_opposite_directions() -> None:
+    first, (vertices, faces) = L_SHAPE
+    sides = [{tuple(corner) for corner in vertices[face]} for face in faces]
+    edge = {(0.1, 0.0, 0.0), (0.1, 0.0, 0.03)}
+    at_the_edge = [k for k, corners in enumerate(sides) if edge <= corners]
+    assert len(at_the_edge) == 2
+    for turned in at_the_edge:
+        wrong = faces.copy()
+        wrong[turned] = wrong[turned, ::-1]
+        mesh, separated = separate_touching_bodies(_mesh(first, (vertices, wrong)))
+        assert separated == 0
+        assert not mesh.is_watertight
+
+
+def test_an_edge_is_paired_as_a_whole_or_not_at_all() -> None:
+    # Three bars at one edge; the third is cut open there, so it has no pair of its own.
+    first, second = L_SHAPE
+    vertices, faces = _bars_mm(([100, -40, 0], [130, 0, 30]))[0]
+    edge = {(0.1, 0.0, 0.0), (0.1, 0.0, 0.03)}
+    at_the_edge = [edge <= {tuple(corner) for corner in vertices[face]} for face in faces]
+    assert sum(at_the_edge) == 2
+    kept = np.delete(faces, np.flatnonzero(at_the_edge)[0], axis=0)
+    mesh, separated = separate_touching_bodies(_mesh(first, second, (vertices, kept)))
+    assert separated == 0
+    assert not mesh.is_watertight
+
+
+def test_random_overlapping_boxes_are_never_put_together_wrongly() -> None:
+    # On a coarse lattice most pairs share corners, edges or parts of faces. This holds for both
+    # rules of the pairing, so it does not show which one paired an edge.
     rng = np.random.default_rng(2826)
     step_m = 0.01
     whole = 0
