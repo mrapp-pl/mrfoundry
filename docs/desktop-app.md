@@ -290,6 +290,14 @@ last read or saved it, the window takes over the values of the file, and "Projec
 names each such setting with its value before and now. See
 [Saving and the .mrcast file](#saving-and-the-mrcast-file).
 
+If the file has lost earlier analyses that the window still holds, because another program replaced
+it by an older state, the app stores them in it again, after the new one, as **File > Save** does.
+The status bar then adds "Earlier analyses stored in the project file again: \<count>." If they cannot be stored, "Earlier analyses not stored" names each of them
+with its date and voxel spacing and gives the reason. The new analysis is in the file, and the
+window keeps the earlier ones as unsaved changes: **File > Save** tries again. To go on without them,
+open the project again without saving; until then every Analyze saves first and fails if that save
+does. If settings changed as well, the same dialog names them.
+
 If the analysis itself goes wrong, the title of the dialog says what happened to the result:
 
 - **"Analysis failed":** the calculation did not finish, so there is no result. The dialog gives
@@ -316,9 +324,10 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   [Save as](#save-as) and [Export report](#report) say that the new project or the report will not
   contain it, and ask whether to go on. Closing the window or opening another project does not ask.
   The app reads the file back once, right after storing the result, so it does not notice a program
-  that replaces the file later; in that case the window still holds the analysis, and File > Save
-  adds it back. If the file also has other settings than the window had, the same dialog names them
-  with their values before and now; a new analysis does not restore the earlier ones.
+  that replaces the file later; in that case the window still holds the analysis, and the next
+  File > Save or Analyze adds it back. If the file also has other settings than the window had, the
+  same dialog names them with their values before and now; a new analysis does not restore the
+  earlier ones.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left

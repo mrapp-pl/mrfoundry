@@ -3356,10 +3356,34 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Analiza nie jest zapisana</translation>
     </message>
     <message>
+        <source>Earlier analyses stored in the project file again: {count}.</source>
+        <translation>Wcześniejsze analizy zapisane ponownie w pliku projektu: {count}.</translation>
+    </message>
+    <message>
         <source>The analysis finished, but another program replaced the project file {name} while the result was being stored. The analysis shown is not stored in the project.
 Run the analysis again to store it.</source>
         <translation>Analiza zakończyła się, ale inny program podmienił plik projektu {name} podczas zapisywania wyniku. Pokazana analiza nie jest zapisana w projekcie.
 Uruchom analizę ponownie, aby ją zapisać.</translation>
+    </message>
+    <message>
+        <source>Earlier analyses not stored</source>
+        <translation>Wcześniejsze analizy nie są zapisane</translation>
+    </message>
+    <message>
+        <source>- {date}, voxel spacing {spacing} mm</source>
+        <translation>- {date}, rozmiar woksela {spacing} mm</translation>
+    </message>
+    <message>
+        <source>Another program replaced the project file {name}, and these earlier analyses are no longer in it:
+{analyses}
+They could not be stored again:
+{reason}
+Only this window still holds them. To store them, save the project. To go on without them, open the project again without saving.</source>
+        <translation>Inny program podmienił plik projektu {name} i nie ma w nim już tych wcześniejszych analiz:
+{analyses}
+Nie udało się ich zapisać ponownie:
+{reason}
+Są już tylko w tym oknie. Aby je zapisać, zapisz projekt. Aby pracować dalej bez nich, otwórz projekt ponownie bez zapisywania.</translation>
     </message>
     <message>
         <source>Analysis not run</source>
