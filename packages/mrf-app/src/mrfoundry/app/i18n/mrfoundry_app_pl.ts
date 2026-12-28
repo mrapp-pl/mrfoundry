@@ -1203,8 +1203,20 @@
         <translation>Nie można sprawdzić modułu krzepnięcia: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana i nie ma objętości odniesienia dla objętości wokselowej. Napraw model.</translation>
     </message>
     <message>
-        <source>The solidification modulus cannot be checked: parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
-        <translation>Nie można sprawdzić modułu krzepnięcia: części modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną, niż wynosi objętość tych części, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+        <source>The solidification modulus cannot be checked: parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so the voxel volume has no reference volume.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: części modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną, niż wynosi objętość tych części, więc nie ma objętości odniesienia dla objętości wokselowej.</translation>
+    </message>
+    <message>
+        <source>Repair the model.</source>
+        <translation>Napraw model.</translation>
+    </message>
+    <message>
+        <source>Repair the model or give a finer voxel spacing.</source>
+        <translation>Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The cell limit does not allow a finer voxel spacing.</source>
+        <translation>Limit liczby komórek nie pozwala na mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>

@@ -278,6 +278,7 @@ from mrfoundry.mesh.voxel_grid import VoxelGrid
 from mrfoundry.mesh.voxelization import MaterialFill, fill_material, require_watertight
 
 __all__ = [
+    "CELL_LIMIT_QUANTITY",
     "CONFIRMED_REFINEMENT_RATIO",
     "DEFAULT_ALIGNMENT",
     "ESTIMATE_STABILITY_VOXELS",
@@ -347,6 +348,10 @@ MAX_ESTIMATE_PASSES = 8
 
 WALL_ESTIMATE_QUANTITY = "thinnest_wall_estimate_change_voxels"
 """Quantity of the warning that the automatic thinnest-wall estimate did not settle."""
+
+CELL_LIMIT_QUANTITY = "spacing_m"
+"""Quantity of the warning that the cell limit forces a coarser voxel spacing; its value is the
+spacing used. A finer one is then not possible, so no other warning may advise it."""
 
 
 # Cells across the smallest bounding-box extent in the first automatic-spacing pass.
@@ -1106,12 +1111,12 @@ def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleW
     used_text, target_text = outside_limit_texts(used_m, target_m, side="above")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
-        quantity="spacing_m",
+        quantity=CELL_LIMIT_QUANTITY,
         value=used_m,
         valid_range=ValidityRange(min=0.0, max=target_m, unit="m"),
         message=(
             f"the cell limit of {max_cells} cells forces a voxel spacing of "
-            f"{used_text} m instead of {target_text} m"
+            f"{used_text} m instead of {target_text} m; a finer one is not possible for this model"
         ),
     )
 
@@ -1316,6 +1321,8 @@ def generate_voxel_grid(
                             share.section_m, estimate, share_text=share.limit_text
                         )
                     )
+    # A grid at the cell limit cannot be refined, so no warning may advise that.
+    finer_possible = not any(w.quantity == CELL_LIMIT_QUANTITY for w in warnings)
     count: float | None = None
     band_voxels = wall_count_band_voxels(grid)
     wall_too_coarse = False
@@ -1349,6 +1356,7 @@ def generate_voxel_grid(
                 given_wall_m=thinnest_wall_m,
                 min_voxels=min_voxels_across_wall,
                 band_voxels=band_voxels,
+                finer_possible=finer_possible,
             )
         )
     denser: float | None = None
@@ -1366,7 +1374,7 @@ def generate_voxel_grid(
                 surface_mesh, grid, body_of_face, fill_source.on_boundary, parallel=parallel
             )
             warned = dataclasses.replace(fill, unresolved_gap_fraction=within)
-        warnings.extend(fill_check_warnings(warned))
+        warnings.extend(fill_check_warnings(warned, finer_possible=finer_possible))
         # A section thinner than the required voxels that the estimate did not see; when
         # the estimate itself has too few voxels, its own warning already says so.
         if (
@@ -1374,11 +1382,17 @@ def generate_voxel_grid(
             and not fill.sections_resolved
             and not any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in warnings)
         ):
-            denser, confirmed = _denser_spacing(
-                fill_source, bounds, alignment, fill, min_voxels_across_wall
-            )
+            if finer_possible:
+                denser, confirmed = _denser_spacing(
+                    fill_source, bounds, alignment, fill, min_voxels_across_wall
+                )
             warnings.extend(
-                thin_section_warnings(fill, denser_spacing_m=denser, confirmed=confirmed)
+                thin_section_warnings(
+                    fill,
+                    denser_spacing_m=denser,
+                    confirmed=bool(confirmed),
+                    finer_possible=finer_possible,
+                )
             )
     else:
         warnings.append(
@@ -1391,7 +1405,7 @@ def generate_voxel_grid(
             )
         )
 
-    near_warning = near_bodies_warning(near, grid.spacing_m)
+    near_warning = near_bodies_warning(near, grid.spacing_m, finer_possible=finer_possible)
     if near_warning is not None:
         warnings.append(near_warning)
 

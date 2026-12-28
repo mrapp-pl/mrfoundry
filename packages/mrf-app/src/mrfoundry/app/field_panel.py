@@ -114,7 +114,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
-from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
     BODY_GAP_CLOSED_QUANTITY,
@@ -196,11 +196,26 @@ _PANEL_MIN_WIDTH_PX = 260
 _FIRST_LAYER_NUMBER = 1
 """Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
 
+_FINER_SPACING_QUANTITIES = frozenset(
+    {
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        VOLUME_DEVIATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+        HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+        INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
+    }
+)
+"""Quantities of the warnings whose text ends, in every language, in one sentence with the advice to
+give a finer voxel spacing (:meth:`FieldPanel.warning_message` replaces it at the cell limit)."""
+
 _OLD_BODY_GAP_START = "separate bodies of the model lie less than one voxel diagonal"
 """Start of the message of :data:`BODY_GAP_QUANTITY` in analyses of earlier versions."""
 
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
-_SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
 _COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
@@ -829,6 +844,8 @@ class FieldPanel(QDockWidget):
 
     def _thin_section_advice(self) -> str:
         """Return the advice of the thin-section warning, with the voxel spacing it proposes."""
+        if self._at_cell_limit():
+            return self._no_finer_spacing_text()
         if self._result is None or self._result.denser_spacing_m is None:
             return self.tr("Give a finer voxel spacing or the thinnest wall thickness.")
         spacing_mm = m_to_mm(self._result.denser_spacing_m)
@@ -928,7 +945,9 @@ class FieldPanel(QDockWidget):
         )
         if read is None or read.joined or read.diagonal_mm is not None:
             parts.append(
-                self.tr(
+                self._no_finer_spacing_text()
+                if self._at_cell_limit()
+                else self.tr(
                     "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
                     "the grid then keeps the bodies apart."
                 )
@@ -1017,7 +1036,27 @@ class FieldPanel(QDockWidget):
         return text.format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
 
     def warning_message(self, warning: AnalysisWarning) -> str:
-        """Return a translated message for a known warning, or its English message."""
+        """Return a translated message for a known warning, or its English message.
+
+        When the cell limit set the grid, no text advises a finer voxel spacing: it is not possible.
+        """
+        text = self._warning_text(warning)
+        if warning.quantity in _FINER_SPACING_QUANTITIES and self._at_cell_limit():
+            kept, _, _ = text.rpartition(". ")
+            return f"{kept}. {self._no_finer_spacing_text()}"
+        return text
+
+    def _at_cell_limit(self) -> bool:
+        """Whether the cell limit set the voxel spacing of the shown analysis."""
+        return self._result is not None and any(
+            warning.quantity == CELL_LIMIT_QUANTITY for warning in self._result.warnings
+        )
+
+    def _no_finer_spacing_text(self) -> str:
+        return self.tr("The cell limit does not allow a finer voxel spacing.")
+
+    def _warning_text(self, warning: AnalysisWarning) -> str:
+        """The message of :meth:`warning_message`, whatever set the voxel spacing."""
         if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
             return self.import_warning_text(warning.code) or warning.message
         if warning.quantity == OTHER_SIZE_QUANTITY and self._other_size is not None:
@@ -1088,7 +1127,7 @@ class FieldPanel(QDockWidget):
                 "at its smallest dimension), so it cannot be its thinnest wall. Give the "
                 "thinnest wall of the model itself."
             ).format(wall=wall_text, extent=extent_text)
-        if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
+        if warning.quantity == CELL_LIMIT_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
                 spacing=self.mm(warning.value)
             )
@@ -1214,11 +1253,17 @@ class FieldPanel(QDockWidget):
                     "mesh are not consistently oriented, so the volume of the model is not known "
                     "and the voxel volume has no reference volume. Repair the model."
                 )
-            return self.tr(
+            text = self.tr(
                 "The solidification modulus cannot be checked: parts of the model overlap, "
                 "and the voxel grid counts more overlap than the parts have volume, so the voxel "
-                "volume has no reference volume. Repair the model or give a finer voxel spacing."
+                "volume has no reference volume."
             )
+            advice = (
+                self.tr("Repair the model.")
+                if self._at_cell_limit()
+                else self.tr("Repair the model or give a finer voxel spacing.")
+            )
+            return f"{text} {advice}"
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "The solidification modulus may be too large: up to {share} % of its cooling "

@@ -532,3 +532,56 @@ def test_an_unknown_orientation_asks_for_a_repair_and_not_for_a_finer_spacing() 
     )
     message = _panel().warning_message(unresolved)
     assert "a finer voxel spacing does not fill the overlap of bodies" in message
+
+
+# What a text says when it advises a finer voxel spacing.
+_FINER_ADVICE = {
+    "en": ("ive a finer voxel spacing", "with a finer voxel spacing", "or a finer", "give a voxel"),
+    "pl": ("mniejszy rozmiar woksela", "mniejszym rozmiar", "rozmiar woksela mniejszy"),
+}
+_NO_FINER = {
+    "en": "The cell limit does not allow a finer voxel spacing.",
+    "pl": "Limit liczby komórek nie pozwala na mniejszy rozmiar woksela.",
+}
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
+    language: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #2681: the cell limit set the spacing, so a finer one cannot be given."""
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app import field_panel
+    from mrfoundry.app.languages import translation_binary
+
+    panel = _panel()
+    names, _unresolved = _emitted_quantities()
+    # The comparison of two grids does not run at the limit: h/2 would exceed it.
+    names -= {name for name in names if "convergence" in name or "offset" in name}
+    translator = QTranslator()
+    if language == "pl":
+        assert translator.load(str(translation_binary("pl")))
+        assert QCoreApplication.installTranslator(translator)
+    try:
+        usual = {name: panel.warning_message(_warning(name)) for name in names}
+        monkeypatch.setattr(field_panel.FieldPanel, "_at_cell_limit", lambda _self: True)
+        limited = {name: panel.warning_message(_warning(name)) for name in names}
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    changed = {name for name in names if limited[name] != usual[name]}
+    assert changed >= field_panel._FINER_SPACING_QUANTITIES
+    for name in field_panel._FINER_SPACING_QUANTITIES:
+        first, _, last = usual[name].rpartition(". ")
+        assert limited[name] == f"{first}. {_NO_FINER[language]}"
+        assert any(advice in last for advice in _FINER_ADVICE[language]), (name, last)
+    # The advice is in the last sentence; an earlier one may say what a finer spacing does not do.
+    last_sentences = {name: text.rpartition(". ")[2] for name, text in limited.items()}
+    advising = {
+        name
+        for name, last in last_sentences.items()
+        if last != _NO_FINER[language] and any(advice in last for advice in _FINER_ADVICE[language])
+    }
+    assert not advising

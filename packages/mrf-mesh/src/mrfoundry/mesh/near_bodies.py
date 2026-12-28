@@ -72,7 +72,12 @@ from numpy.typing import NDArray
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.separate_bodies import gap_between_m
-from mrfoundry.mesh.fill_check import _Boundary, _neighborhood_flags, _Samples
+from mrfoundry.mesh.fill_check import (
+    FINER_NOT_POSSIBLE,
+    _Boundary,
+    _neighborhood_flags,
+    _Samples,
+)
 from mrfoundry.mesh.surface_distance import _MAX_THREADS
 from mrfoundry.mesh.voxelization import sample_shift_m
 from mrfoundry.native import TriangleBvh
@@ -583,9 +588,16 @@ def _state(pair: NearBodies) -> str:
 
 
 def near_bodies_warning(
-    pairs: tuple[NearBodies, ...], spacing_m: tuple[float, float, float]
+    pairs: tuple[NearBodies, ...],
+    spacing_m: tuple[float, float, float],
+    *,
+    finer_possible: bool = True,
 ) -> RuleWarning | None:
-    """The one warning about all pairs, the narrowest gap first; ``None`` without a pair."""
+    """The one warning about all pairs, the narrowest gap first; ``None`` without a pair.
+
+    With ``finer_possible=False`` the cell limit set the grid: the warning then says so instead of
+    the advice to give a finer spacing.
+    """
     if not pairs:
         return None
 
@@ -624,6 +636,8 @@ def near_bodies_warning(
         advice.append(
             "if the gaps are meant, voxel edges smaller than the narrowest one keep the bodies "
             f"apart (now up to {format_significant(m_to_mm(max(spacing_m)))} mm)"
+            if finer_possible
+            else FINER_NOT_POSSIBLE
         )
     pairs_text = "1 pair" if len(pairs) == 1 else f"{len(pairs)} pairs"
     return RuleWarning(

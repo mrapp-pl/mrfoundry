@@ -274,11 +274,12 @@ def _print_analysis_notes(
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
     from mrfoundry.mesh.fill_check import (
+        FINER_NOT_POSSIBLE,
         SURFACE_ORIENTATION_QUANTITY,
         THIN_SECTION_QUANTITY,
         UNRESOLVED_GAP_QUANTITY,
     )
-    from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
     from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
@@ -307,6 +308,7 @@ def _print_analysis_notes(
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
+    at_cell_limit = CELL_LIMIT_QUANTITY in quantities
     if SURFACE_ORIENTATION_QUANTITY in quantities:
         print(
             "hint: repair the orientation of the triangles in CAD first; no voxel spacing fills "
@@ -314,15 +316,19 @@ def _print_analysis_notes(
             file=err,
         )
     elif UNRESOLVED_GAP_QUANTITY in quantities:
-        print(
-            "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
-            "spacing with --spacing-mm (the thinnest wall does not change this)",
-            file=err,
+        remedy = (
+            f"{FINER_NOT_POSSIBLE} for this model"
+            if at_cell_limit
+            else "give a finer voxel spacing with --spacing-mm (the thinnest wall does not change "
+            "this)"
         )
+        print(f"hint: a gap narrower than a voxel is closed on the voxel grid; {remedy}", file=err)
     elif quantities & UNRESOLVED_SOLID_QUANTITIES:
         spacing_given = _spacing_given(args)
         wall_given = record.thinnest_wall_source == "given"
-        if spacing_given and wall_given:
+        if at_cell_limit:
+            remedy = f"{FINER_NOT_POSSIBLE} for this model"
+        elif spacing_given and wall_given:
             remedy = "give a finer voxel spacing with --spacing-mm"
         elif spacing_given:
             remedy = finer_spacing_or_wall_instead
@@ -342,10 +348,15 @@ def _print_analysis_notes(
         and record.thinnest_wall_source == "estimated"
         and record.thinnest_wall_m is None
     ):
+        otherwise = (
+            f"{FINER_NOT_POSSIBLE} for this model"
+            if at_cell_limit
+            else "otherwise give a voxel spacing smaller than the narrowest gap with --spacing-mm "
+            "(the thinnest wall does not change this)"
+        )
         print(
             "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
-            "them in CAD; otherwise give a voxel spacing smaller than the narrowest gap with "
-            "--spacing-mm (the thinnest wall does not change this)",
+            f"them in CAD; {otherwise}",
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:

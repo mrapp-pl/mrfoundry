@@ -566,6 +566,47 @@ def test_without_the_grid_options_the_hint_names_both(project_of: ProjectOf) -> 
     ]
 
 
+def test_no_hint_advises_a_finer_spacing_when_the_cell_limit_set_the_grid(
+    project_of: ProjectOf,
+) -> None:
+    import argparse
+    import io
+
+    from mrfoundry.app.cli_analysis import _print_analysis_notes
+    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY, UNRESOLVED_SURFACE_QUANTITY
+    from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
+    from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    project = project_of("dumbbell.stl", _write_dumbbell_mm, "--unit", "mm")
+    done = _mrf("analyze", project, "--spacing-mm", "4", "--no-field")
+    assert done.returncode == 0, done.stderr
+    record = load_project(project).project.analyses[0]
+
+    def hint(*quantities: str) -> str:
+        warnings = [
+            AnalysisWarning(code="out_of_range", message="-", quantity=quantity, value=1.0)
+            for quantity in quantities
+        ]
+        err = io.StringIO()
+        shown = record.model_copy(
+            update={
+                "warnings": warnings,
+                "thinnest_wall_source": "estimated",
+                "thinnest_wall_m": None,
+            }
+        )
+        _print_analysis_notes(shown, err, argparse.Namespace(spacing_mm=None))
+        return _hint(err.getvalue())
+
+    limit = "the cell limit does not allow a finer voxel spacing for this model"
+    for quantity in (UNRESOLVED_GAP_QUANTITY, UNRESOLVED_SURFACE_QUANTITY, NEAR_BODIES_QUANTITY):
+        assert "--spacing-mm" in hint(quantity)
+        at_limit = hint(CELL_LIMIT_QUANTITY, quantity)
+        assert at_limit.endswith(limit)
+        assert "--spacing-mm" not in at_limit
+
+
 def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(
     project_of: ProjectOf,
 ) -> None:
