@@ -458,6 +458,7 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import checked_total_volume_m3
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE
 from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
     VOXELS_ACROSS_WALL_QUANTITY,
@@ -1425,7 +1426,8 @@ def _thin_wall_warnings(
                 f"(estimated {estimate.thickness_m:.6g} m, voxel {grid.max_spacing_m:.6g} m; "
                 f"at least {min_text} are needed): the distance field in "
                 "that wall is unreliable, so the hot spots, feeding zones and necks in it "
-                "and next to it depend on the grid; give a finer voxel spacing"
+                "and next to it depend on the grid; "
+                f"{'give a finer voxel spacing' if field.finer_possible else FINER_NOT_POSSIBLE}"
             ),
         )
     ]
@@ -1726,6 +1728,7 @@ def find_hot_spots(
     summit_zone = summit_zone[kept]
     del around, most_around, kept
 
+    repeat = "repeat with a finer grid" if field.finer_possible else FINER_NOT_POSSIBLE
     origin = np.asarray(grid.origin_m, dtype=np.float64)
 
     def index_of(ids: NDArray[np.integer[Any]]) -> NDArray[np.int64]:
@@ -1809,8 +1812,7 @@ def find_hot_spots(
                         f"prominence between {above_text} mm and the "
                         f"threshold {threshold_text} mm (the largest, "
                         f"{worst_text} mm, at voxel {where}); they may be "
-                        "separate hot spots that the grid does not resolve: repeat with a "
-                        "finer grid"
+                        f"separate hot spots that the grid does not resolve: {repeat}"
                     ),
                 )
             )
@@ -1945,6 +1947,7 @@ def zone_moduli(
                 "voxel-volume error of its zone (or the mesh is not the one the distance "
                 "field was computed from)"
             ),
+            finer_possible=analysis.field.finer_possible,
         )
     moduli = _region_moduli(
         grid,
@@ -1953,6 +1956,7 @@ def zone_moduli(
         surface,
         attribution,
         volumes,
+        finer_possible=analysis.field.finer_possible,
     )
     if deviation_warning is None:
         return moduli

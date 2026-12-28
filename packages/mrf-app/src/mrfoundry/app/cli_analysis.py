@@ -360,7 +360,12 @@ def _print_analysis_notes(
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
-        if not _spacing_given(args):
+        if at_cell_limit:
+            remedy = (
+                f"{FINER_NOT_POSSIBLE} for this model; if you know its thinnest wall, give it "
+                "with --thinnest-wall-mm"
+            )
+        elif not _spacing_given(args):
             remedy = (
                 "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
                 "--spacing-mm"

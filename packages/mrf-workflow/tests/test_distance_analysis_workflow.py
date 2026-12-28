@@ -4,9 +4,11 @@ import zipfile
 from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_NAME,
@@ -26,7 +28,7 @@ from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VolumeFallback, generate_voxel_grid
 from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE
-from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
+from mrfoundry.mesh.generate import _NO_FINER_ONE, CELL_LIMIT_QUANTITY
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.project import (
@@ -47,6 +49,7 @@ from mrfoundry.workflow import (
     STAGE_RESULTS_FILE,
     AnalysisTooLargeToStoreError,
     analyze_casting_model,
+    analyze_hot_spots,
     create_project_from_import,
     distance_analysis,
     format_megabytes,
@@ -407,3 +410,52 @@ def test_the_modulus_does_not_advise_a_finer_spacing_at_the_cell_limit(
         message = warnings[MODULUS_UNATTRIBUTED_SURFACE_QUANTITY].message
         assert message.endswith("; give a finer voxel spacing") == possible
         assert message.endswith(f"; {FINER_NOT_POSSIBLE}") != possible
+
+
+FIN = [((0.0, 0.0, 0.0), (0.06, 0.04, 0.03)), ((0.06, 0.0, 0.01), (0.1, 0.04, 0.0102))]
+OVERLAP = [((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)), ((0.0291, -0.03, 0.0), (0.0303, 0.07, 0.06))]
+
+
+@pytest.mark.parametrize("name", ["fin", "overlap"])
+def test_the_zones_of_a_grid_at_the_cell_limit_repeat_no_warning_with_other_advice(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #2681: the zone moduli have the warning of the whole casting, in the same words, also
+    from a stored analysis. No warning at all advises a finer grid."""
+    if name == "fin":
+        solid: Any = t0.boxes_union_mesh(FIN)
+    else:  # two bodies that overlap
+        solid = trimesh.util.concatenate([trimesh.creation.box(bounds=box) for box in OVERLAP])
+    solid.vertices = solid.vertices * MM_PER_M
+    stl = tmp_path / "limit.stl"
+    solid.export(stl)
+    monkeypatch.setattr(
+        distance_analysis, "generate_voxel_grid", partial(generate_voxel_grid, max_cells=30_000)
+    )
+    project = tmp_path / "limit.mrcast"
+    create_project_from_import(
+        import_casting_model(stl, "mm", registry=STL_ONLY, now=NOW), project, now=NOW
+    )
+    run_distance_analysis(project, registry=STL_ONLY)
+    loaded = load_project(project)
+    record = loaded.project.analyses[-1]
+    field = load_distance_field(loaded, record)
+    assert not field.finer_possible
+    mesh = import_casting_model_from_project(loaded, STL_ONLY).mesh
+    zones = analyze_hot_spots(field, mesh)
+    of_zones = [w.message for zone in zones.zones for w in zone.warnings]
+    messages = [w.message for w in (*record.warnings, *zones.warnings)] + of_zones
+    advising = [m for m in messages if "finer" in m.replace(FINER_NOT_POSSIBLE, "")]
+    assert [m for m in advising if "a finer one is not possible for this model" not in m] == []
+    quantity = {
+        "fin": MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        "overlap": MODULUS_VOLUME_DEVIATION_QUANTITY,
+    }[name]
+    (stored,) = [w.message for w in record.warnings if w.quantity == quantity]
+    assert stored.endswith(FINER_NOT_POSSIBLE)
+    # A stored analysis of an earlier version keeps its advice, and the zones repeat it.
+    old = [
+        w.model_copy(update={"message": w.message.removesuffix("; " + _NO_FINER_ONE)})
+        for w in record.warnings
+    ]
+    assert load_distance_field(loaded, record.model_copy(update={"warnings": old})).finer_possible

@@ -561,6 +561,8 @@ def _region_moduli(
     surface: SurfaceMesh | ArrayLike,
     attribution: SurfaceAttribution | None = None,
     volumes: VolumeAttribution | None = None,
+    *,
+    finer_possible: bool = True,
 ) -> tuple[RegionModulus, ...]:
     """:func:`region_modulus` of each of ``regions`` (no reference volume), in their order.
 
@@ -595,7 +597,15 @@ def _region_moduli(
         for axis, face in enumerate(face_areas):
             contact += int(faces[axis, region]) * face
         results.append(
-            _region_result(region, int(counts[region]), contact, attribution, volumes, None)
+            _region_result(
+                region,
+                int(counts[region]),
+                contact,
+                attribution,
+                volumes,
+                None,
+                finer_possible,
+            )
         )
     return tuple(results)
 
@@ -693,6 +703,7 @@ def _region_result(
             reference_volume_m3,
             subject=f"the modulus is unreliable: the voxel volume of region {region}",
             consequence="the modulus V/A carries this error",
+            finer_possible=finer_possible,
         )
         if deviation_warning is not None:
             warnings.append(deviation_warning)
@@ -721,6 +732,10 @@ def _region_result(
         volume_fallback=volumes.fallback,
         warnings=tuple(warnings),
     )
+
+
+def _finer_advice(finer_possible: bool) -> str:
+    return "give a finer voxel spacing" if finer_possible else FINER_NOT_POSSIBLE
 
 
 def _counted_volume_warning(reason: VolumeFallback) -> RuleWarning:
@@ -794,7 +809,7 @@ def _unattributed_surface_warning(
         quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         value=share,
         valid_range=valid_range,
-        message=f"{text}; {'give a finer voxel spacing' if finer_possible else FINER_NOT_POSSIBLE}",
+        message=f"{text}; {_finer_advice(finer_possible)}",
     )
 
 
@@ -885,6 +900,7 @@ def volume_deviation_warning(
     *,
     subject: str,
     consequence: str,
+    finer_possible: bool = True,
 ) -> RuleWarning | None:
     """The warning that a volume deviates from its reference volume (rule 11).
 
@@ -896,6 +912,7 @@ def volume_deviation_warning(
             the voxel volume of region 2"``.
         consequence: What the deviation does to the result, e.g. ``"the modulus V/A carries
             this error"``.
+        finer_possible: As for :func:`region_modulus`.
 
     Returns:
         A warning with the quantity :data:`MODULUS_VOLUME_DEVIATION_QUANTITY` and the value
@@ -919,8 +936,8 @@ def volume_deviation_warning(
         ),
         message=(
             f"{subject} differs from the volume of the model by {deviation_text} (at most "
-            f"{MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and {consequence}; give a finer "
-            f"voxel spacing"
+            f"{MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and {consequence}; "
+            f"{_finer_advice(finer_possible)}"
         ),
     )
 

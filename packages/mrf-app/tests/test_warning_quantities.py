@@ -539,6 +539,11 @@ _FINER_ADVICE = {
     "en": ("ive a finer voxel spacing", "with a finer voxel spacing", "or a finer", "give a voxel"),
     "pl": ("mniejszy rozmiar woksela", "mniejszym rozmiar", "rozmiar woksela mniejszy"),
 }
+_DENIALS = {"en": ("does not", "whatever"), "pl": (" nie ",)}
+_THIN_WALLS = {
+    "en": "Walls thinner than a voxel can be missing",
+    "pl": "Może brakować ścianek cieńszych niż woksel",
+}
 _NO_FINER = {
     "en": "The cell limit does not allow a finer voxel spacing.",
     "pl": "Limit liczby komórek nie pozwala na mniejszy rozmiar woksela.",
@@ -577,15 +582,17 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
     assert changed >= field_panel._FINER_SPACING_QUANTITIES
     for name in field_panel._FINER_SPACING_QUANTITIES:
         first, _, last = usual[name].rpartition(". ")
-        if name in field_panel._MORE_THAN_FINER_SPACING_QUANTITIES:
-            first = usual[name].removesuffix(".")
+        if name == "unresolved_surface_fraction":
+            first += f". {_THIN_WALLS[language]}"
         assert limited[name] == f"{first}. {_NO_FINER[language]}"
         assert any(advice in last for advice in _FINER_ADVICE[language]), (name, last)
-    # The advice is in the last sentence; an earlier one may say what a finer spacing does not do.
-    last_sentences = {name: text.rpartition(". ")[2] for name, text in limited.items()}
+    # An earlier sentence may say what a finer spacing does not do, and is not advice.
     advising = {
         name
-        for name, last in last_sentences.items()
-        if last != _NO_FINER[language] and any(advice in last for advice in _FINER_ADVICE[language])
+        for name, text in limited.items()
+        for sentence in text.split(". ")
+        if sentence != _NO_FINER[language]
+        and any(advice in sentence for advice in _FINER_ADVICE[language])
+        and not any(denial in sentence for denial in _DENIALS[language])
     }
     assert not advising

@@ -51,6 +51,7 @@ from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid
+from mrfoundry.mesh.generate import finer_spacing_possible
 from mrfoundry.mesh.resolution import (
     EDT_MAX_SQUARED_EXTENT_M2,
     EDT_MIN_SQUARED_SPACING_M2,
@@ -140,6 +141,8 @@ class DistanceField:
         surface_mesh: The surface mesh the grid was generated from, for the analyses that need
             it (:mod:`.hot_spots`, "Bodies"). ``None`` when it is not known: a bare grid, or a
             field read from a file whose reader did not add it.
+        finer_possible: Whether a warning may advise a finer voxel spacing: not when the cell
+            limit set that of the grid (:func:`mrfoundry.mesh.generate.finer_spacing_possible`).
     """
 
     grid: VoxelGrid
@@ -148,6 +151,7 @@ class DistanceField:
     reference: DistanceReference = DistanceReference.OUTSIDE_VOXEL_CENTER
     triangle: NDArray[np.int32] | None = None
     surface_mesh: SurfaceMesh | None = field(default=None, repr=False)
+    finer_possible: bool = True
 
     def __post_init__(self) -> None:
         if self.values_m.shape != self.grid.shape:
@@ -279,7 +283,9 @@ def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1)
             mesh of a generated grid does not fit in the grid.
     """
     surface_mesh = None
+    finer_possible = True
     if isinstance(grid, GeneratedVoxelGrid):
+        finer_possible = finer_spacing_possible(grid.warnings)
         surface_mesh = grid.surface_mesh
         grid = grid.grid
     if not isinstance(grid, VoxelGrid):
@@ -302,6 +308,7 @@ def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1)
                 reference=DistanceReference.SURFACE,
                 triangle=exact.triangle,
                 surface_mesh=surface_mesh,
+                finer_possible=finer_possible,
             )
     # The edt package needs a writable buffer; the grid mask is read-only.
     data = np.array(grid.mask, order="C", copy=True)
@@ -318,4 +325,5 @@ def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1)
         values_m=values,
         computed_dtype=np.dtype(distance.dtype),
         surface_mesh=surface_mesh,
+        finer_possible=finer_possible,
     )

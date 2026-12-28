@@ -83,7 +83,7 @@ from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
-from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
+from mrfoundry.mesh.generate import finer_spacing_possible
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
@@ -237,7 +237,7 @@ def analyze_casting_model(
         mesh,
         reference_volume_m3=reference_volume_m3,
         volumes=volumes,
-        finer_possible=all(w.quantity != CELL_LIMIT_QUANTITY for w in generated.warnings),
+        finer_possible=finer_spacing_possible(generated.warnings),
     )
     if reference_warnings:
         modulus = replace(modulus, warnings=(*modulus.warnings, *reference_warnings))
@@ -630,6 +630,7 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
             if from_voxel_centers
             else DistanceReference(arrays[DISTANCE_REFERENCE_ARRAY].item())
         ),
+        finer_possible=finer_spacing_possible(record.warnings),
     )
 
 

@@ -1215,6 +1215,10 @@
         <translation>Napraw model albo podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
+        <source>Walls thinner than a voxel can be missing</source>
+        <translation>Może brakować ścianek cieńszych niż woksel</translation>
+    </message>
+    <message>
         <source>The cell limit does not allow a finer voxel spacing.</source>
         <translation>Limit liczby komórek nie pozwala na mniejszy rozmiar woksela.</translation>
     </message>

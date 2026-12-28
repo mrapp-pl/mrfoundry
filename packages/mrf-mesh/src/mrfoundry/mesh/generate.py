@@ -202,10 +202,11 @@ from __future__ import annotations
 import dataclasses
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import cached_property
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -293,6 +294,7 @@ __all__ = [
     "WALL_ESTIMATE_QUANTITY",
     "EstimatePass",
     "GeneratedVoxelGrid",
+    "finer_spacing_possible",
     "generate_voxel_grid",
     "locate_grid_quality",
 ]
@@ -1107,6 +1109,33 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
     )
 
 
+_NO_FINER_ONE = "a finer one is not possible for this model"
+"""End of the cell limit warning."""
+
+
+class _Warning(Protocol):
+    """A warning of a grid, or one stored with an analysis."""
+
+    @property
+    def quantity(self) -> str | None: ...
+
+    @property
+    def message(self) -> str: ...
+
+
+def finer_spacing_possible(warnings: Iterable[_Warning]) -> bool:
+    """Whether a grid with these warnings could have a finer voxel spacing: not when the cell limit
+    set it.
+
+    Also ``True`` for an analysis stored by an earlier version, whose cell limit warning does not
+    say so. The other warnings stored with it advise a finer spacing, and the same warning of an
+    analysis made now must have the same text to be listed once.
+    """
+    return not any(
+        w.quantity == CELL_LIMIT_QUANTITY and w.message.endswith(_NO_FINER_ONE) for w in warnings
+    )
+
+
 def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleWarning:
     used_text, target_text = outside_limit_texts(used_m, target_m, side="above")
     return RuleWarning(
@@ -1116,7 +1145,7 @@ def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleW
         valid_range=ValidityRange(min=0.0, max=target_m, unit="m"),
         message=(
             f"the cell limit of {max_cells} cells forces a voxel spacing of "
-            f"{used_text} m instead of {target_text} m; a finer one is not possible for this model"
+            f"{used_text} m instead of {target_text} m; {_NO_FINER_ONE}"
         ),
     )
 
@@ -1322,7 +1351,7 @@ def generate_voxel_grid(
                         )
                     )
     # A grid at the cell limit cannot be refined, so no warning may advise that.
-    finer_possible = not any(w.quantity == CELL_LIMIT_QUANTITY for w in warnings)
+    finer_possible = finer_spacing_possible(warnings)
     count: float | None = None
     band_voxels = wall_count_band_voxels(grid)
     wall_too_coarse = False
