@@ -107,14 +107,14 @@ jobs:
           --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON
 
       # `pytest -m "not slow"` in three processes at once, because one process uses one of the
-      # runner's cores and no single test is slow enough to be worth tuning (#2065). The parts
-      # were chosen on 2026-12-25 to bring their times closer together (#2593): app-1 is the mrf-app
-      # tests that match one pattern, app-2-solid is all of mrf-solid and the rest of mrf-app, and
-      # others is everything else, so a new test file directly in a tests folder needs no change
-      # here. The step fails if a part fails or does not reach its summary line, or if the parts
-      # together do not select as many tests as an undivided run. Every output line starts with the
-      # name of its part. Each part lists its 20 slowest tests, to choose the parts again when
-      # their times drift apart.
+      # runner's cores and no single test is slow enough to be worth tuning (#2065). The parts were
+      # chosen on 2026-12-27 from the times of the test files in the logs of the runs since
+      # 2026-12-26 (#2804): app-1-solid is the mrf-app tests that match one pattern and all of
+      # mrf-solid, app-2-cad is the rest of mrf-app and all of mrf-cad, and others is everything
+      # else, so a new test file directly in a tests folder needs no change here. The step fails if
+      # a part fails or does not reach its summary line, or if the parts together do not select as
+      # many tests as an undivided run. Every output line starts with the name of its part. Each
+      # part lists its 20 slowest tests, to choose the parts again when their times drift apart.
       # The parts write to the log at the same time, so the failed tests of one part are followed
       # by the output of the others. What failed is therefore repeated at the end of the step and
       # in the job summary (#2129).
@@ -122,7 +122,7 @@ jobs:
         if: steps.merge-queue.outputs.green != 'true'
         shell: bash
         run: |
-          app_1='packages/mrf-app/tests/test_[a-ceg]*.py'
+          app_1='packages/mrf-app/tests/test_[a-f]*.py'
           logs="$RUNNER_TEMP/pytest-parts"
           mkdir "$logs"
 
@@ -165,13 +165,14 @@ jobs:
             } >> "$logs/report.md"
           }
 
-          names=(app-1 app-2-solid others all)
+          names=(app-1-solid app-2-cad others all)
           # shellcheck disable=SC2086  # the shell expands the pattern to the files
-          run_part app-1 $app_1 &
+          run_part app-1-solid $app_1 packages/mrf-solid &
           pids=($!)
-          run_part app-2-solid packages/mrf-app packages/mrf-solid --ignore-glob="$app_1" &
+          run_part app-2-cad packages/mrf-app packages/mrf-cad --ignore-glob="$app_1" &
           pids+=($!)
-          run_part others packages tools --ignore=packages/mrf-app --ignore=packages/mrf-solid &
+          run_part others packages tools --ignore=packages/mrf-app --ignore=packages/mrf-cad \
+            --ignore=packages/mrf-solid &
           pids+=($!)
           uv run pytest -m "not slow" --collect-only > "$logs/all.log" 2>&1 &
           pids+=($!)
@@ -201,7 +202,7 @@ jobs:
 
           all=$(selected "$logs/all.log")
           parts=0
-          for name in app-1 app-2-solid others; do
+          for name in app-1-solid app-2-cad others; do
             parts=$((parts + $(selected "$logs/$name.log")))
           done
           echo "Tests selected: $parts in the three parts, $all in an undivided run."

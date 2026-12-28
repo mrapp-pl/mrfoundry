@@ -5,6 +5,7 @@ import pytest
 import trimesh
 from scipy.spatial.transform import Rotation
 
+from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.fill_check import (
@@ -15,6 +16,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_TOLERANCE,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
 from mrfoundry.mesh.voxel_grid import GENERATOR_VERSION
 
 type _Box = tuple[tuple[float, float, float], tuple[float, float, float]]
@@ -35,6 +37,15 @@ def _boxes(bounds: list[_Box], turned: int) -> SurfaceMesh:
     faces = np.vstack([part.faces + offset for part, offset in zip(parts, offsets, strict=True)])
     faces[:turned] = faces[:turned, ::-1]
     return SurfaceMesh.from_arrays(vertices, faces)
+
+
+def _joined_gaps_mm(warnings: tuple[RuleWarning, ...]) -> list[str]:
+    """The gaps between separate bodies that the grid joins, as the warning gives them."""
+    (warning,) = (w for w in warnings if w.quantity == NEAR_BODIES_QUANTITY)
+    text = read_near_bodies_message(warning.message)
+    assert text is not None
+    assert text.joined == len(text.listed)
+    return [pair.gap_mm for pair in text.listed]
 
 
 def test_the_volume_of_an_unknown_orientation_is_no_reference() -> None:
@@ -158,7 +169,7 @@ def test_faces_that_nearly_touch_are_still_searched_for() -> None:
     found = generate_voxel_grid(_boxes(apart, 6), max_cells=200_000)
     assert found.grid.spacing_m == clean.grid.spacing_m
     assert "spacing_m" in {w.quantity for w in found.warnings}
-    assert UNRESOLVED_GAP_QUANTITY in {w.quantity for w in found.warnings}
+    assert _joined_gaps_mm(found.warnings) == ["0.01"]
 
 
 _BLOCK: _Box = ((0.0, 0.0, 0.0), (0.2, 0.2, 0.2))
@@ -209,8 +220,14 @@ def test_the_share_of_lost_surface_rises_before_a_pass_brings_the_wall_back() ->
 
 
 def test_a_closed_gap_is_reported_whatever_the_orientation() -> None:
+    base: _Box = ((-0.01, -0.01, -0.05), (0.11, 0.06, 0.0))
     for turned in (0, 6):
         warnings = generate_voxel_grid(_boxes(_SAME_GRID["gap"], turned), 6.25e-3).warnings
+        assert _joined_gaps_mm(warnings) == ["1"]
+        # On a common base the two blocks are one body, and the gap is a slot in it.
+        slot = _boxes([*_SAME_GRID["gap"], base], turned)
+        warnings = generate_voxel_grid(slot, 6.25e-3).warnings
+        assert NEAR_BODIES_QUANTITY not in {w.quantity for w in warnings}
         (warning,) = (w for w in warnings if w.quantity == UNRESOLVED_GAP_QUANTITY)
         assert "give a finer voxel spacing" in warning.message
 
