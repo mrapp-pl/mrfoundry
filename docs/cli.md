@@ -819,7 +819,8 @@ Each `route match:` line gives both routes in the zone numbers at h (a zone with
 the deficit that is no difference, and the true deficits that each grid allows for its own route. For
 the same route on both grids, the limit is the change with which both allow the same true deficit.
 For another route it is how much more than the smaller deficit the grid with that deficit allows at
-most.
+most. For two deficits that are equal apart from rounding it is the smaller of the limits for a rise
+and for a fall.
 
 The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It is
 `not converged` when a zone is fed on one grid only, or when a largest deficit changes by more than

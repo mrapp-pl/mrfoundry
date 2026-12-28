@@ -30,9 +30,10 @@ What counts as a difference
     limit is ``max_deficit_error_m`` of the smaller deficit: how much more the grid with that
     deficit says can be needed at most. Beyond it, the other grid contradicts that statement.
 
-  The rounding error of the radii is added to both. A change within that error has no direction, so
-  the smaller of the limits for the two directions is given: it holds whichever way the deficit
-  goes, and does not depend on the last digits of the coordinates (issue #2954).
+  The rounding error of the radii is added to both. A change within that error and the
+  rounding of the coordinates has no direction, so the smaller of the limits for the two directions
+  is given: it holds whichever way the deficit goes, and is the same for a file in another length
+  unit (issue #2954).
 * **The route itself**, that is its zones and the riser zone it ends at, is reported, but a change
   is no difference by itself. Where zones meet around a point, the position of the grid decides
   which of them touch, and a route can gain or lose a zone without a change of the padding that is
@@ -80,7 +81,7 @@ from typing import Any, Final
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, feeding_routes
-from mrfoundry.analysis.hot_spot_convergence import HotSpotComparison
+from mrfoundry.analysis.hot_spot_convergence import HotSpotComparison, coordinate_rounding_m
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, ZoneConnection
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 
@@ -433,7 +434,10 @@ def _compare_route(
     falls = _change_limit_m(coarse_route, fine_route, route.same_route)
     rises = _change_limit_m(fine_route, coarse_route, route.same_route)
     if falls is not None and rises is not None:
-        if abs(route.deficit_change_m) <= rounding_m:
+        # A deficit is the difference of two radii, each with the rounding of the coordinates.
+        fields = coarse.analysis.field, fine.analysis.field
+        undirected_m = rounding_m + 2.0 * sum(map(coordinate_rounding_m, fields))
+        if abs(route.deficit_change_m) <= undirected_m:
             limit_m = min(falls, rises)
         else:
             limit_m = rises if route.deficit_change_m > 0.0 else falls

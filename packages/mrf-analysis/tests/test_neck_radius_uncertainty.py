@@ -23,6 +23,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
     HotSpotComparison,
     _way_limit_m,
     compare_hot_spots,
+    coordinate_rounding_m,
 )
 from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
@@ -227,11 +228,12 @@ def test_the_change_of_a_radius_is_within_the_limit_of_the_two_bounds(kind: str)
 
 
 def test_equal_radii_get_the_smaller_limit_whatever_the_rounding() -> None:
-    """Issue #2954: a change within the rounding error has no direction."""
+    """Issue #2954: a change that the rounding of the field or of the coordinates can make has no
+    direction."""
     comparison = _compare(_necked("bar", 0.01))
     coarse, fine = comparison.coarse.field, comparison.fine.field
     way_m = 0.01
-    beyond_m = 3.0 * coarse.rounding_rtol(way_m) * way_m
+    beyond_m = 3.0 * (coarse.rounding_rtol(way_m) * way_m + coordinate_rounding_m(coarse))
     falls_m = _way_limit_m(coarse, fine, way_m, way_m - beyond_m)
     rises_m = _way_limit_m(coarse, fine, way_m, way_m + beyond_m)
     assert falls_m is not None
