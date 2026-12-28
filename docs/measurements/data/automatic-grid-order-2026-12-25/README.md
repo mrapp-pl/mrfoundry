@@ -2,6 +2,13 @@
 
 State of 2026-12-25, on main 5adc2307. **Not finished, not reviewed, not for merging.** All castings here are fictitious.
 
+## State of 2026-12-28
+
+- The guard was tested on 17 new shapes (`guard_new.py`, `results/guard_new.txt`; run it on this branch and on main). It meets the rule fixed below.
+- The five failing tests expect the old estimate. Their models get the right wall now, mostly on coarser grids.
+- The fixed order of the triangles is a change of its own (branch `fix/automatic-grid-order-of-triangles`).
+- Whether the rule goes in is a decision for partner A, see the comments of the issue.
+
 ## What is done
 
 - **Cause:** a wall beside a round hole is found but not counted, because the metal gets thicker beside it. Finer grids reject it
