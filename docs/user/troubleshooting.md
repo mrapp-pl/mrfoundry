@@ -654,7 +654,7 @@ be stored" instead; see
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
-| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. Close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
+| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. If the dialog is "Analysis may not be stored", the process ended while the result was being stored: open the project again first, see [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project). Otherwise close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
@@ -785,6 +785,18 @@ finished, then close." See
   analysis results are not saved."
 - **Cause:** the model was shown with **File > Open model...**, or it is the demo solid.
 - **What to do:** use **File > New project from model...** first.
+
+### Another program replaced the project file while the result was being stored
+
+- **The dialog shows:** "Analysis not stored": "The analysis finished, but another program replaced
+  the project file \<name> while the result was being stored. The analysis shown is not stored in the
+  project.\nRun the analysis again to store it." The Distance field panel says "Not stored: another
+  program replaced the project file."
+- **Cause:** another program (a second window or `mrf`) read the project file before the new result
+  was stored and wrote it afterwards, so the file does not hold the result
+  (`on_analysis_succeeded` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** the result is only on the screen, and neither **File > Save** nor **File > Save
+  as...** stores it. Close the other program or let it finish, then run **Analysis > Analyze** again.
 
 ### "No distance field" or "Cannot show analysis"
 
