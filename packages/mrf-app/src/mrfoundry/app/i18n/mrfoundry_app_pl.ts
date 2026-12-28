@@ -924,11 +924,15 @@
     </message>
     <message>
         <source>Where two bodies face each other across less than one voxel diagonal ({diagonal} mm), the distances in the whole casting can be too large by up to about that, and by more next to the gap.</source>
-        <translation>Gdy dwie bryły leżą naprzeciw siebie w odległości mniejszej niż jedna przekątna woksela ({diagonal} mm), odległości w całym odlewie mogą być za duże nawet mniej więcej o tę wartość, a obok szczeliny jeszcze bardziej.</translation>
+        <translation>Gdy dwie bryły leżą naprzeciw siebie w odległości mniejszej niż jedna przekątna woksela ({diagonal} mm), odległości w całym odlewie mogą być za duże nawet o mniej więcej tę wartość, a obok szczeliny jeszcze bardziej.</translation>
     </message>
     <message>
-        <source>If the bodies belong together, such as a riser and its casting, merge them in CAD. If the gaps are meant, give a voxel spacing smaller than the narrowest one: the grid then keeps the bodies apart.</source>
-        <translation>Jeśli bryły stanowią całość, na przykład nadlew i odlew, połącz je w CAD. Jeśli szczeliny są zamierzone, podaj rozmiar woksela mniejszy niż najwęższa z nich: siatka rozdzieli wtedy bryły.</translation>
+        <source>If bodies belong together, such as a riser and its casting, close the gap and merge them in CAD.</source>
+        <translation>Jeśli bryły stanowią całość, na przykład nadlew i odlew, zlikwiduj szczelinę i połącz je w CAD.</translation>
+    </message>
+    <message>
+        <source>If the gaps are meant, give a voxel spacing smaller than the narrowest one: the grid then keeps the bodies apart.</source>
+        <translation>Jeśli szczeliny są zamierzone, podaj rozmiar woksela mniejszy niż najwęższa z nich: siatka rozdzieli wtedy bryły.</translation>
     </message>
     <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns that the distances can be too large.</source>

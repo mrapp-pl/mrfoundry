@@ -126,6 +126,7 @@ from mrfoundry.mesh.material_domain import (
     WHOLE_BODY_QUANTITY,
 )
 from mrfoundry.mesh.near_bodies import (
+    JOINED_BODIES_QUANTITY,
     NEAR_BODIES_QUANTITY,
     NearBodiesText,
     read_near_bodies_message,
@@ -722,11 +723,17 @@ class FieldPanel(QDockWidget):
             parts.extend(self._near_bodies_details(read, count))
         parts.append(
             self.tr(
-                "If the bodies belong together, such as a riser and its casting, merge them in "
-                "CAD. If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
-                "the grid then keeps the bodies apart."
+                "If bodies belong together, such as a riser and its casting, close the gap and "
+                "merge them in CAD."
             )
         )
+        if read is None or read.joined or read.diagonal_mm is not None:
+            parts.append(
+                self.tr(
+                    "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
+                    "the grid then keeps the bodies apart."
+                )
+            )
         return " ".join(parts)
 
     def _near_bodies_details(self, read: NearBodiesText, count: int) -> list[str]:
@@ -884,7 +891,10 @@ class FieldPanel(QDockWidget):
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
             return self._body_gap_text(warning.message, self.mm(warning.valid_min))
-        if warning.quantity == NEAR_BODIES_QUANTITY and warning.value is not None:
+        if (
+            warning.quantity in (NEAR_BODIES_QUANTITY, JOINED_BODIES_QUANTITY)
+            and warning.value is not None
+        ):
             return self._near_bodies_text(warning.message, round(warning.value))
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
             return self.tr(

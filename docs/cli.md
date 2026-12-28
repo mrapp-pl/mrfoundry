@@ -266,8 +266,8 @@ line that names the options to use follows them, for the first of these cases th
   helps),
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
   `--thinnest-wall-mm`; a smaller one if it was given),
-- separate bodies nearly touch and the estimated thinnest wall could not be determined (merge them
-  in CAD, or a `--spacing-mm` smaller than the narrowest gap),
+- separate bodies nearly touch and the estimated thinnest wall could not be determined (close the
+  gap and merge them in CAD, or a `--spacing-mm` smaller than the narrowest gap),
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
   given `--thinnest-wall-mm` or `--spacing-mm`).
 

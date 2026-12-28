@@ -209,6 +209,29 @@ def test_the_message_says_what_follows_from_each_state() -> None:
     assert (joined in message(0), apart in message(0)) == (False, True)
     assert (joined in message(4, 0), apart in message(4, 0)) == (True, True)
     assert "too large" not in message(4)
+    # A finer grid changes nothing for bodies that this grid already keeps apart.
+    assert "if the gaps are meant" in message(4)
+    assert "if the gaps are meant" not in message(0)
+    assert "close the gap and merge them in CAD" in message(0)
+
+
+def test_the_message_of_earlier_versions_is_still_read() -> None:
+    old = (
+        "the voxel grid joins separate bodies of the casting model (9 pairs): 0.5 mm apart, joined "
+        "at (-12.5, 0, 40.125) mm; 2 mm apart, joined at (1, 2, 3) mm; and 7 more; the analyses "
+        "take such bodies for one casting, so a neck or a feeding route between them can run "
+        "through the mold; voxel edges smaller than the gap keep two bodies apart (now up to 4 mm)"
+        "; bodies that form one casting should be merged in CAD"
+    )
+    assert read_near_bodies_message(old) == NearBodiesText(
+        joined=9,
+        kept_apart=0,
+        listed=(
+            ListedPair("0.5", ("-12.5", "0", "40.125"), joined=True),
+            ListedPair("2", ("1", "2", "3"), joined=True),
+        ),
+        diagonal_mm=None,
+    )
 
 
 def test_a_gap_measured_just_above_the_diagonal_still_says_that_distances_can_be_too_large() -> (

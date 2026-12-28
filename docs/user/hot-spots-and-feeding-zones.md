@@ -117,9 +117,9 @@ Separate bodies of a model, with mold between them, keep their own metal and the
 where the gap is so narrow that one voxel holds metal of both. Before modulus method version 9 the
 metal in such a voxel went to one zone: two equal 60 mm cubes with a gap of 0.5 mm had zone moduli
 of 10.73 mm and 9.27 mm instead of 10 mm each. A gap that the grid loses can still join two bodies
-into one zone, or put the border of two zones inside a body. The warning that the bodies lie less
-than one voxel diagonal apart points to it. A separate body so thin that no voxel center lies in it
-has no zone of its own. When the model has two or more zones, its metal and its surface are in none
+into one zone, or put the border of two zones inside a body. The warning "Separate bodies of the
+casting model nearly touch ..." points to it. A separate body so thin that no voxel center lies in
+it has no zone of its own. When the model has two or more zones, its metal and its surface are in none
 of them.
 
 Bodies that overlap and share a curved surface, each with its own triangles, cool through it once.

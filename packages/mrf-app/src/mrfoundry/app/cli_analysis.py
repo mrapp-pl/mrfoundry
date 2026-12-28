@@ -336,9 +336,9 @@ def _print_analysis_notes(
         and record.thinnest_wall_m is None
     ):
         print(
-            "hint: separate bodies nearly touch; merge them in CAD if they belong together, or "
-            "give a voxel spacing smaller than the narrowest gap with --spacing-mm (the thinnest "
-            "wall does not change this)",
+            "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
+            "them in CAD; otherwise give a voxel spacing smaller than the narrowest gap with "
+            "--spacing-mm (the thinnest wall does not change this)",
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:

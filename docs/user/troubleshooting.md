@@ -638,14 +638,15 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
     determined".
   - *Joined through another body:* the grid joins both to another body, or to a chain of them,
     and so makes one casting of them. Their own gap can be open on the grid.
-  - *Kept apart:* there is mold between them on the grid too. A riser does not feed the casting
-    across the gap.
+  - *Kept apart:* the grid does not join them. A riser does not feed the casting across the gap.
+    A body so thin that no voxel center lies in it is missing from the grid and also reads "kept
+    apart".
 
   Which of these it is depends on where the voxel centers lie, so it can change with the voxel
   spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
   not when they only come close at an edge or a corner. If the bodies belong together, close the gap
-  or merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
+  and merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
   keeps the bodies apart. Bodies that touch or overlap are one casting already and do not give this
   warning.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
