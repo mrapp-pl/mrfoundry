@@ -229,6 +229,7 @@ __all__ = [
     "NeckComparison",
     "UnmatchedHotSpot",
     "compare_hot_spots",
+    "coordinate_rounding_m",
     "hot_spot_convergence",
     "position_reach_m",
     "position_regions_m",
