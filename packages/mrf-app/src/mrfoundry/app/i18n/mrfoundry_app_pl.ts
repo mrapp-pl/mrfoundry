@@ -225,6 +225,10 @@
         <translation>Model STEP w projekcie umieszcza kształt za pomocą przekształcenia, które wcześniejsze wersje mrFOUNDRY odczytywały błędnie. Jeśli w projekcie są zapisane wyniki, obliczono je z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD jako jedną część albo bez elementów wstawionych ze skalą lub odbiciem lustrzanym i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
     </message>
     <message>
+        <source>The STEP model in the project was refused, because the shape read from it could be wrong or incomplete. Earlier versions of mrFOUNDRY did not refuse such a model, so any results stored in the project may come from a wrong shape: do not use them. Export the model again from CAD, as STL if STEP does not work, and create a new project from it. See the details.</source>
+        <translation>Model STEP w projekcie został odrzucony, bo odczytany z niego kształt mógłby być błędny lub niepełny. Wcześniejsze wersje mrFOUNDRY nie odrzucały takiego modelu, więc jeśli w projekcie są zapisane wyniki, mogą pochodzić z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD, a jeśli STEP nie zadziała, jako STL, i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
+    </message>
+    <message>
         <source>The casting model could not be imported. See the details.</source>
         <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>
@@ -765,6 +769,10 @@
     <message>
         <source>Not saved: no project is open.</source>
         <translation>Nie zapisano: żaden projekt nie jest otwarty.</translation>
+    </message>
+    <message>
+        <source>Not stored: another program replaced the project file.</source>
+        <translation>Nie zapisano: inny program podmienił plik projektu.</translation>
     </message>
     <message>
         <source>Stored in the project.</source>
@@ -2508,6 +2516,10 @@ prędkości</translation>
         <translation>Pole odległości gotowe. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
     <message>
+        <source>Not stored in the project: another program replaced the file.</source>
+        <translation>Nie zapisano w projekcie: inny program podmienił plik.</translation>
+    </message>
+    <message>
         <source>Ready. Showing a demo solid.</source>
         <translation>Gotowe. Wyświetlana jest przykładowa bryła.</translation>
     </message>
@@ -3130,6 +3142,16 @@ Pozostaje na liście ostatnich projektów.</translation>
 {reason}</source>
         <translation>Nie udało się odczytać zapisanego pola odległości:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Analysis not stored</source>
+        <translation>Analiza nie jest zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but another program replaced the project file {name} while the result was being stored. The analysis shown is not stored in the project.
+Run the analysis again to store it.</source>
+        <translation>Analiza zakończyła się, ale inny program podmienił plik projektu {name} podczas zapisywania wyniku. Pokazana analiza nie jest zapisana w projekcie.
+Uruchom analizę ponownie, aby ją zapisać.</translation>
     </message>
     <message>
         <source>Analysis not run</source>

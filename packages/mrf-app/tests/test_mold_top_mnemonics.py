@@ -10,7 +10,7 @@ translated text of each entry is unchanged apart from the prefix.
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -52,7 +52,11 @@ def _translate(language: str, context: str, source: str) -> str:
 
 
 @pytest.fixture
-def window(qapp: QApplication, tmp_path: Path) -> Iterator[MainWindow]:
+def window(
+    qapp: QApplication,
+    tmp_path: Path,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> Iterator[MainWindow]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -63,9 +67,12 @@ def window(qapp: QApplication, tmp_path: Path) -> Iterator[MainWindow]:
         main_window.show()
     qapp.processEvents()
     yield main_window
-    main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    # The window is really deleted, and before the language changes: every window that is left
+    # alive is translated and laid out again at each change of the language in a later test.
+    try:
+        dispose_window(qapp, main_window)
+    finally:
+        main_window._switcher.set_language("en")
 
 
 def _expected_texts(language: str) -> list[str]:
