@@ -20,10 +20,11 @@ jobs:
   checks:
     name: checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The Windows run needed up to 28 minutes (successful runs measured on 2026-12-23) before the
-    # fast tests ran in parallel (#2065); a limit of 30 minutes cancelled a run whose tests had
-    # passed.
-    timeout-minutes: 45
+    # On a slow Windows runner the fast tests alone take more than 41 minutes: on 2026-12-27 the
+    # former limit of 45 minutes canceled three of five merge queue runs while no test had failed
+    # and pytest was at 95 % or more (for example job 161326101149, #2804). The merge queue waits
+    # longer than this limit for its checks (setting "Status check timeout" of the branch rule).
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: read  # look up the merge queue run of a commit that was pushed to main
