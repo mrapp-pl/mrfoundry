@@ -273,6 +273,7 @@ def _print_analysis_notes(
         UNRESOLVED_GAP_QUANTITY,
     )
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
         VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
@@ -330,6 +331,17 @@ def _print_analysis_notes(
                 "--thinnest-wall-mm"
             )
         print(f"hint: part of the solid is missing from the voxel grid; {remedy}", file=err)
+    elif (
+        NEAR_BODIES_QUANTITY in quantities
+        and record.thinnest_wall_source == "estimated"
+        and record.thinnest_wall_m is None
+    ):
+        print(
+            "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
+            "them in CAD; otherwise give a voxel spacing smaller than the narrowest gap with "
+            "--spacing-mm (the thinnest wall does not change this)",
+            file=err,
+        )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
         if not _spacing_given(args):
             remedy = (
