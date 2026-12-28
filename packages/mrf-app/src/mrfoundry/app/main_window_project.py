@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Final
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox
 
-from mrfoundry.app import background_jobs, main_window_mold
+from mrfoundry.app import background_jobs, main_window_analysis, main_window_mold
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.parting_range import parting_height_text
@@ -359,6 +359,7 @@ def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
     window._saved_project = loaded
     window.project_panel.set_project(loaded.project, window._project_path)
     window.workflow_steps_panel.set_project(loaded)
+    main_window_analysis.update_current_analysis(window)
     record = window._shown.record if window._shown is not None else None
     analyses = loaded.project.analyses
     index = analyses.index(record) if record is not None and record in analyses else None

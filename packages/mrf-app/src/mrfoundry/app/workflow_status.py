@@ -19,7 +19,11 @@ from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from pathlib import PurePosixPath
 
-from mrfoundry.app.analysis_version_text import predates_triangle_repair
+from mrfoundry.app.analysis_version_text import (
+    newer_analysis_version,
+    old_distance_analysis_warnings,
+    predates_triangle_repair,
+)
 from mrfoundry.app.model_readers import STEP_SUFFIXES
 from mrfoundry.app.modulus_text import current_modulus_version, newer_modulus_version
 from mrfoundry.project import CastingModelRef, LoadedProject, ModulusRecord
@@ -128,25 +132,45 @@ def _is_current_modulus(record: ModulusRecord | None) -> bool:
     )
 
 
-def _has_current_analysis(loaded: LoadedProject) -> bool:
-    """Whether a stored analysis ran on the current casting model with the current modulus.
+def current_analyses(loaded: LoadedProject) -> tuple[int, ...]:
+    """The indices in ``Project.analyses`` of the analyses that make step 6 done.
 
+    They ran on the current casting model with the current modulus (:func:`workflow_status`).
     The model file is hashed only when an analysis passes the cheaper checks, and once.
     """
     model = loaded.project.casting_model
     if model is None:
-        return False
+        return ()
     hashes = {
-        record.input_model.sha256
-        for record in loaded.project.analyses
+        index: record.input_model.sha256
+        for index, record in enumerate(loaded.project.analyses)
         if record.input_model.path == model.path
         and _is_current_modulus(record.modulus)
         and not predates_triangle_repair(record)
     }
     content = loaded.files.get(model.path)
     if not hashes or content is None:
-        return bool(hashes)
-    return hashlib.sha256(content).hexdigest() in hashes
+        return tuple(hashes)
+    digest = hashlib.sha256(content).hexdigest()
+    return tuple(index for index, sha256 in hashes.items() if sha256 == digest)
+
+
+def current_field_analysis(loaded: LoadedProject) -> int | None:
+    """The index of the analysis to use instead of an older one, or ``None``.
+
+    The last of the :func:`current_analyses` that stored its distance field. One whose field would
+    get a notice of its own, because another version of the distance analysis stored it, is no way
+    out and does not count.
+    """
+    for index in reversed(current_analyses(loaded)):
+        record = loaded.project.analyses[index]
+        if (
+            record.results_file is not None
+            and not old_distance_analysis_warnings(record)
+            and newer_analysis_version(record) is None
+        ):
+            return index
+    return None
 
 
 def _modulus_analysis_status(loaded: LoadedProject | None) -> StepStatus:
@@ -154,7 +178,7 @@ def _modulus_analysis_status(loaded: LoadedProject | None) -> StepStatus:
     step = WorkflowStep.MODULUS_ANALYSIS
     if loaded is None or not loaded.project.analyses:
         return StepStatus(step, StepState.NOT_SET)
-    if _has_current_analysis(loaded):
+    if current_analyses(loaded):
         return StepStatus(step, StepState.DONE)
     return StepStatus(step, StepState.NOT_SET, StepReason.ANALYSIS_NEEDS_RERUN)
 
