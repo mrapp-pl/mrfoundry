@@ -97,6 +97,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
 from typing import Final
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from numpy.typing import NDArray
@@ -231,6 +232,19 @@ class ShellStructure:
         return weights
 
 
+# The shells per mesh, for as long as the mesh lives (:func:`find_shells`).
+_KNOWN: WeakKeyDictionary[SurfaceMesh, ShellStructure] = WeakKeyDictionary()
+
+
+def _known_shells(mesh: SurfaceMesh) -> ShellStructure | None:
+    """The kept shells of a mesh, unless its arrays can be written to: they may have changed."""
+    return _KNOWN.get(mesh) if _is_read_only(mesh) else None
+
+
+def _is_read_only(mesh: SurfaceMesh) -> bool:
+    return not (mesh.vertices_m.flags.writeable or mesh.faces.flags.writeable)
+
+
 def count_shells(mesh: SurfaceMesh) -> int:
     """Number of shells: sets of triangles connected across shared edges.
 
@@ -238,6 +252,9 @@ def count_shells(mesh: SurfaceMesh) -> int:
     suits a surface that is not watertight, with any number of open shells. A triangle
     collapsed to a point has no edge to share and counts as a shell of its own.
     """
+    known = _known_shells(mesh)
+    if known is not None:
+        return len(known.shells)
     return int(_edge_connected_components(mesh.faces).max()) + 1
 
 
@@ -248,13 +265,27 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
         mesh: The surface mesh. The roles are only meaningful for a watertight mesh.
 
     Returns:
-        The shells, their roles and the shell of every triangle.
+        The shells, their roles and the shell of every triangle, with read-only arrays. They are
+        kept with the mesh, because nearly every step of an analysis needs them: about 16 bytes per
+        triangle for as long as the mesh lives.
 
     Raises:
         ValueError: The coordinates are so large that the test points overflow.
     """
+    known = _known_shells(mesh)
+    if known is None:
+        known = _find_shells(mesh)
+        # The arrays of an unpickled or copied mesh can be written to, and its shells then change.
+        if _is_read_only(mesh):
+            _KNOWN[mesh] = known
+    return known
+
+
+def _find_shells(mesh: SurfaceMesh) -> ShellStructure:
+    """The shells of :func:`find_shells`, calculated."""
     faces = mesh.faces
     labels = _edge_connected_components(faces)
+    labels.setflags(write=False)
     count = int(labels.max()) + 1
     oriented = _is_consistently_oriented(faces)
     triangles = mesh.triangles_m
@@ -267,6 +298,7 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
     # Three copies of the coordinates: free them before the void test.
     del a, b, c, tetra
     order = np.argsort(labels, kind="stable")
+    order.setflags(write=False)  # and with it the parts below
     starts = np.searchsorted(labels[order], np.arange(count + 1))
     members = [order[starts[k] : starts[k + 1]] for k in range(count)]
 
