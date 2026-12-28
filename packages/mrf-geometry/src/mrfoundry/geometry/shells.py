@@ -1195,11 +1195,15 @@ def _grid_pairs(
             first_of_equal[1:] = pairs[1:] != pairs[:-1]
             pairs = pairs[first_of_equal]
             pa, pb = pairs // len(b), pairs % len(b)
-        meet = np.all(
-            (a[pa, 0] <= b[pb, 1] + tolerance_m) & (b[pb, 0] <= a[pa, 1] + tolerance_m), axis=1
-        )
-        if meet.any():
-            yield pa[meet], pb[meet]
+        # One axis at a time: the later axes compare only the pairs left.
+        for axis in range(3):
+            meet = np.flatnonzero(
+                (a[:, 0, axis][pa] <= b[:, 1, axis][pb] + tolerance_m)
+                & (b[:, 0, axis][pb] <= a[:, 1, axis][pa] + tolerance_m)
+            )
+            pa, pb = pa[meet], pb[meet]
+        if len(pa):
+            yield pa, pb
         start = stop
 
 
