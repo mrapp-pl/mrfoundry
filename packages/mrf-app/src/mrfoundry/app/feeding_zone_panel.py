@@ -393,8 +393,8 @@ class FeedingZonePanel(QDockWidget):
         analysis, or ``None`` when it is not in a project. When its field was
         measured to the voxel centers
         (:func:`~mrfoundry.app.analysis_version_text.measured_to_voxel_centers`), the convergence
-        check and the padding advice say what that means for them. A volume check
-        of an older modulus method is not listed.
+        check and the padding advice say what that means for them. A volume check of an older
+        modulus method is not listed.
         The convergence check and the routes of the previous zones are dropped.
         """
         self._analysis = analysis
