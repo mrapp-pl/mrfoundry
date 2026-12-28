@@ -1,0 +1,7 @@
+6.18.44-fc-v5796
+Ubuntu 24.04.5 LTS
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) Processor @ 2.10GHz
+MemTotal:       16473216 kB
+Python 3.13.18 NumPy 2.5.5 SciPy 1.18.1
+branch of #2913 at 210ae320; models and spacings are those of ../window-and-child-2026-12-28/machine.txt

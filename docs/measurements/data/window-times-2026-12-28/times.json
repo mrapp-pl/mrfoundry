@@ -1,0 +1,14 @@
+[
+ {"model": "block_5e6", "job": "hot", "threads": 4, "inside_voxels": 5069638, "cells": 5256240, "triangles": 12, "seconds": [4.03, 4.21, 3.99], "one_process_seconds": [2.92, 3.0, 2.83]},
+ {"model": "large_stl", "job": "hot", "threads": 4, "inside_voxels": 4985214, "cells": 46957680, "triangles": 1290432, "seconds": [98.3, 105.55, 100.38], "one_process_seconds": [95.12, 96.04, 96.27]},
+ {"model": "block_1e6", "job": "conv", "threads": 4, "inside_voxels": 1029000, "cells": 1093968, "triangles": 12, "seconds": [6.31, 6.01, 6.66], "one_process_seconds": [5.62, 5.08, 5.44]},
+ {"model": "large_step_1e6", "job": "conv", "threads": 4, "inside_voxels": 1017165, "cells": 9726600, "triangles": 8332, "seconds": [49.08, 48.36, 48.59], "one_process_seconds": [38.95, 40.06, 39.87]},
+ {"model": "block_1e6", "job": "conv", "threads": 1, "inside_voxels": 1029000, "cells": 1093968, "triangles": 12, "seconds": [7.12, 7.14, 7.64], "one_process_seconds": [5.92, 6.1, 6.09]},
+ {"model": "large_step_1e6", "job": "conv", "threads": 1, "inside_voxels": 1017165, "cells": 9726600, "triangles": 8332, "seconds": [52.32, 51.85, 52.92], "one_process_seconds": [43.49, 44.57, 44.33]},
+ {"model": "block_3e6_h", "job": "conv", "threads": 4, "inside_voxels": 3000000, "cells": 3131808, "triangles": 12, "seconds": [17.02, 17.12, 16.91]},
+ {"model": "plate_1e6", "job": "conv", "threads": 4, "inside_voxels": 1022183, "cells": 4524760, "triangles": 12, "seconds": [19.44, 19.37, 19.55]},
+ {"model": "usual_bodies", "job": "conv", "threads": 4, "inside_voxels": 1010964, "cells": 8273265, "triangles": 6156, "seconds": [39.86, 39.46, 43.27]},
+ {"model": "block_3e6_h", "job": "conv", "threads": 1, "inside_voxels": 3000000, "cells": 3131808, "triangles": 12, "seconds": [19.62, 19.16, 20.05]},
+ {"model": "plate_1e6", "job": "conv", "threads": 1, "inside_voxels": 1022183, "cells": 4524760, "triangles": 12, "seconds": [19.92, 19.5, 20.1]},
+ {"model": "usual_bodies", "job": "conv", "threads": 1, "inside_voxels": 1010964, "cells": 8273265, "triangles": 6156, "seconds": [46.48, 45.51, 48.5]}
+]

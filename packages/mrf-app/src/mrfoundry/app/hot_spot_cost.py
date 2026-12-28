@@ -152,8 +152,9 @@ CONVERGENCE_WINDOW_MEMORY_BYTES_PER_INSIDE_VOXEL: int = 461
 # (min, max) of the medians at or above a limit: block 5 069 638 voxels, plate with 1 290 432
 # triangles.
 WINDOW_TIME_RANGE_AT_WARNING_S: tuple[float, float] = (3.57, 91.82)
-# Still the range of one process: the measurement of the check in the window is running.
-CONVERGENCE_WINDOW_TIME_RANGE_S: tuple[float, float] = CONVERGENCE_TIME_RANGE_S
+# (min, max) of the medians from 1.0e6 voxels at h: block 1 029 000 on four threads, plate with
+# 80 bosses 1 017 165 on one.
+CONVERGENCE_WINDOW_TIME_RANGE_S: tuple[float, float] = (6.31, 52.32)
 
 
 @dataclass(frozen=True)

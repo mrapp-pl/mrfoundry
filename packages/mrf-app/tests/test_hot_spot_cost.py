@@ -1,10 +1,13 @@
 """Indicative cost of the hot spot step and of the convergence check
-(docs/measurements/hot-spots.md, sections "Box and metal (2026-12-25)" and "The window and its
-child process (2026-12-28)")."""
+(docs/measurements/hot-spots.md, sections "Box and metal (2026-12-25)", "The window and its
+child process (2026-12-28)" and "Times of the window (2026-12-28)")."""
 
 import inspect
+import json
 import math
+import statistics
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,17 +25,21 @@ from mrfoundry.app.hot_spot_cost import (
     CONVERGENCE_TIME_RANGE_S,
     CONVERGENCE_WARNING_CELLS,
     CONVERGENCE_WARNING_VOXELS,
+    CONVERGENCE_WINDOW_TIME_RANGE_S,
     MEASURED_MAX_CELLS,
     MEASURED_VOXELS_RANGE,
     REFINEMENT_VOXEL_FACTOR,
     TIME_RANGE_AT_WARNING_S,
     WARNING_CELLS,
     WARNING_VOXELS,
+    WINDOW_TIME_RANGE_AT_WARNING_S,
+    HotSpotCost,
     convergence_check_cost,
     hot_spot_step_cost,
 )
 
 MIB = 1024 * 1024
+DATA = Path(__file__).parents[3] / "docs" / "measurements" / "data"
 
 # Rows of the tables of the page: shape, voxels in the metal, cells of the box, median time in
 # s, largest added memory of the 3 runs in MiB (rounded up to 0.1).
@@ -132,6 +139,14 @@ ISSUE_CONVERGENCE_ROWS: list[WindowRow] = [
 SHAPES_OF_EVERY_SIZE = ("block", "tilted_plate", "tilted_cylinder")
 
 
+def _with_cost_of(cost: HotSpotCost, other: HotSpotCost) -> HotSpotCost:
+    return replace(
+        cost,
+        memory_estimate_bytes=other.memory_estimate_bytes,
+        time_range_s=other.time_range_s,
+    )
+
+
 def _largest(rows: list[Row], shape: str) -> int:
     return max(voxels for name, voxels, *_ in rows if name == shape)
 
@@ -187,14 +202,18 @@ def test_one_process_and_the_window_with_its_child_have_different_estimates() ->
         window = hot_spot_step_cost(voxels, cells=cells, in_child_process=True)
         assert one.memory_estimate_bytes == cells * 18 + voxels * 42
         assert one.memory_estimate_bytes < peak_mib * MIB <= window.memory_estimate_bytes
-        # Only the memory depends on the process.
-        assert replace(window, memory_estimate_bytes=one.memory_estimate_bytes) == one
+        # Only the memory and the time depend on the process.
+        assert window.time_range_s == WINDOW_TIME_RANGE_AT_WARNING_S
+        assert one.time_range_s == TIME_RANGE_AT_WARNING_S
+        assert _with_cost_of(window, one) == one
     for _model, voxels, cells, peak_mib in ISSUE_CONVERGENCE_ROWS:
         one = convergence_check_cost(voxels, cells_at_h=cells)
         window = convergence_check_cost(voxels, cells_at_h=cells, in_child_process=True)
         assert one.memory_estimate_bytes == cells * 250 + voxels * 543
         assert one.memory_estimate_bytes < peak_mib * MIB <= window.memory_estimate_bytes
-        assert replace(window, memory_estimate_bytes=one.memory_estimate_bytes) == one
+        assert window.time_range_s == CONVERGENCE_WINDOW_TIME_RANGE_S
+        assert one.time_range_s == CONVERGENCE_TIME_RANGE_S
+        assert _with_cost_of(window, one) == one
 
 
 def test_the_thin_housing_is_asked_about_and_gets_the_memory_of_its_box() -> None:
@@ -252,6 +271,30 @@ def test_convergence_time_range_is_that_of_the_rows_from_1e6_at_h() -> None:
         if voxels < 1e6 and seconds > CONVERGENCE_TIME_RANGE_S[1]
     }
     assert longer == {"plate_80_bosses_fine"}
+
+
+def test_window_time_range_of_the_step_is_that_of_the_raw_data() -> None:
+    # Issue #2920: the range of one process ends at 81.59 s, the window took 91.82 s.
+    rows = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in sorted((DATA / "window-and-child-2026-12-28").glob("hot_*.json"))
+    ]
+    times = [
+        statistics.median(run["seconds"] for run in row["runs"])
+        for row in rows
+        if row["inside_voxels"] >= WARNING_VOXELS or row["cells"] >= WARNING_CELLS
+    ]
+    assert len(times) == 9
+    assert (min(times), max(times)) == WINDOW_TIME_RANGE_AT_WARNING_S
+
+
+def test_window_time_range_of_the_check_is_that_of_the_raw_data() -> None:
+    text = (DATA / "window-times-2026-12-28" / "times.json").read_text(encoding="utf-8")
+    rows = [row for row in json.loads(text) if row["job"] == "conv"]
+    assert all(row["inside_voxels"] > 1e6 and row["triangles"] <= 8332 for row in rows)
+    assert sorted(row["threads"] for row in rows) == [1] * 5 + [4] * 5
+    times = [statistics.median(row["seconds"]) for row in rows]
+    assert (min(times), max(times)) == CONVERGENCE_WINDOW_TIME_RANGE_S
 
 
 def test_measured_sizes_are_those_of_the_rows() -> None:

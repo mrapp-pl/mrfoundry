@@ -915,7 +915,7 @@ number but not a zone label gives one `error:` line without the usage text, also
   whole box around the solid, so a thin or turned casting needs more than its metal suggests. Many
   triangles add time. On the measured shapes the step alone took 0.65 s (block, 1.0 x 10^6 voxels in
   the metal) to 30 s (thin turned housing, 8.1 x 10^7 cells in the box), and 82 s for a plate with
-  1 290 432 triangles, on one Linux computer. The memory estimate for the step in one process, as
+  1 290 432 triangles, on one Linux computer; in the window the longest were 37 s and 92 s. The memory estimate for the step in one process, as
   in this command, is 18 bytes per cell of the box plus 42 bytes per voxel in the metal; the app needs
   more, because it runs the step in a child process. Sources and more rows:
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones). The command
