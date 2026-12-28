@@ -597,10 +597,16 @@ class FieldPanel(QDockWidget):
         ).format(row=row, date=date)
 
     def _names_current_analysis(self) -> bool:
-        """Whether the notice about the older field shown names the current analysis."""
+        """Whether a notice about the older analysis shown names the current one."""
         if self._result is None or self._current_analysis is None:
             return False
         record = self._result.record
+        return self._has_old_field(record) or (
+            outdated_modulus_version(self._result.modulus) is not None
+        )
+
+    @staticmethod
+    def _has_old_field(record: AnalysisRecord | None) -> bool:
         return outdated_analysis_version(record) is not None or predates_triangle_repair(record)
 
     def _old_analysis_text(self, record: AnalysisRecord | None, *, named: bool) -> str:
@@ -791,9 +797,12 @@ class FieldPanel(QDockWidget):
             )
             return f"{first} {second}"
         if reason is VolumeFallback.OTHER_SOLID and self._names_current_analysis():
-            # The notice about the old analysis names the current one, which is of this model.
+            # The current analysis is of this model. The first warning about the hot spots names it,
+            # except when only the modulus method is old, which does not concern them.
             second = self.tr("The surface mesh is not the one the voxel grid was made from.")
-            return f"{first} {second}"
+            if self._result is not None and self._has_old_field(self._result.record):
+                return f"{first} {second}"
+            return f"{first} {second} {self.current_analysis_text()}"
         advice = {
             VolumeFallback.UNDETERMINED_CELLS: self.tr(
                 "The surfaces of two bodies of the model pass through the same voxel, and how "

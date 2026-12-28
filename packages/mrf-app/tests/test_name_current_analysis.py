@@ -307,11 +307,11 @@ def test_the_report_names_the_current_analysis(make: Make, fmt: str) -> None:
 
 
 @pytest.fixture
-def other_model(make: Make, tmp_path: Path) -> Path:
+def other_model(make: Make, tmp_path: Path, request: pytest.FixtureRequest) -> Path:
     """A project with an old analysis whose model file was replaced by a larger box."""
     stl = tmp_path / "larger.stl"
     trimesh.creation.box((90.0, 60.0, 50.0)).export(stl)
-    project = make(_old)
+    project = make(request.param)
     with zipfile.ZipFile(project) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
     model = load_project(project).project.casting_model
@@ -323,8 +323,18 @@ def other_model(make: Make, tmp_path: Path) -> Path:
     return project
 
 
+@pytest.mark.parametrize(
+    ("other_model", "end"),
+    [
+        (_old, ""),
+        (_unturned, ""),
+        # No other warning of the command names the current analysis then.
+        (_old_modulus, "; analysis 2 is current; use --analysis 2"),
+    ],
+    indirect=["other_model"],
+)
 def test_an_old_analysis_of_another_model_asks_for_no_new_one(
-    other_model: Path, capsys: pytest.CaptureFixture[str]
+    other_model: Path, end: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def counted_line() -> str:
         err = _hot_spots(other_model, capsys, "--analysis", "1")[1]
@@ -335,7 +345,7 @@ def test_an_old_analysis_of_another_model_asks_for_no_new_one(
     reason = "is not the one the voxel grid was made from"
     assert counted_line().endswith(f"{reason}; run the analysis again on this model")
     assert cli.main(["analyze", str(other_model), "--spacing-mm", "5"]) == cli.EXIT_OK
-    assert counted_line().endswith(reason)
+    assert counted_line().endswith(f"{reason}{end}")
 
 
 OpenWindow = Callable[[Path, int], "MainWindow"]
@@ -559,7 +569,7 @@ def test_the_tool_tip_follows_the_project(
     """Before any analysis is shown, after a change of the project and after a new analysis."""
     from mrfoundry.app.main_window_mold import _store_casting_model
 
-    window = open_window(make(_old, _current), 1)
+    window = open_window(make(_old), 0)  # another project, so nothing is known of the next one
     assert window.open_project(make(_old, _current))
     _finish(qapp, window)
     assert window._shown is None
@@ -575,6 +585,7 @@ def test_the_tool_tip_follows_the_project(
 
 
 @pytest.mark.gui
+@pytest.mark.parametrize("other_model", [_old, _unturned, _old_modulus], indirect=True)
 def test_the_panel_asks_for_no_new_analysis_of_another_model(
     open_window: OpenWindow, other_model: Path
 ) -> None:
@@ -582,9 +593,21 @@ def test_the_panel_asks_for_no_new_analysis_of_another_model(
     zones = open_window(other_model, 0).feeding_zone_panel.warnings_text()
     assert f"{reason} Run the analysis again on this model." in zones
     assert cli.main(["analyze", str(other_model), "--spacing-mm", "5"]) == cli.EXIT_OK
-    zones = open_window(other_model, 0).feeding_zone_panel.warnings_text()
+    window = open_window(other_model, 0)
+    zones = window.feeding_zone_panel.warnings_text()
     assert reason in zones
     assert AGAIN not in zones
+    assert zones.count(_pointer(window, 1)) == 1
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("other_model", [_current], indirect=True)
+def test_an_analysis_without_a_notice_keeps_the_advice_about_another_model(
+    open_window: OpenWindow, other_model: Path
+) -> None:
+    assert cli.main(["analyze", str(other_model), "--spacing-mm", "5"]) == cli.EXIT_OK
+    zones = open_window(other_model, 0).feeding_zone_panel.warnings_text()
+    assert "Run the analysis again on this model." in zones
 
 
 @pytest.mark.parametrize("page", ["troubleshooting.md", "hot-spots-and-feeding-zones.md"])

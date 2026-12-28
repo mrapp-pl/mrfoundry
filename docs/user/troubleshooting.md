@@ -613,8 +613,8 @@ again, or show the current analysis that the project already holds.
 
 The notes below ask for a new analysis only when the project holds no current one with a distance
 field. Otherwise they end differently and name it: "The analysis in row 1 of the Project panel
-(2026-12-28 10:00) is current: show that one instead." Click that row. `mrf info` and the report
-then end the note with `analysis 1 is current`, and the warning of `mrf hot-spots` ends with
+(2026-12-28 10:00) is current: show that one instead." Click that row. The notes of `mrf info` and the report
+then say `analysis 1 is current`, and the warning of `mrf hot-spots` ends with
 `analysis 1 is current; use --analysis 1`. No new analysis is needed then.
 
 The note "Computed with an older modulus method (v3, current v4); run the analysis again": the

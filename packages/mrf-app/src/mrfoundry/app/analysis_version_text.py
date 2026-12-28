@@ -250,19 +250,29 @@ def with_turned_surface_reason(warnings: Iterable[AnalysisWarning]) -> tuple[Ana
     )
 
 
-def without_new_analysis_advice(warnings: Iterable[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
-    """``warnings`` of the hot spot step, next to a notice that names the current analysis.
+def without_new_analysis_advice(
+    warnings: Iterable[AnalysisWarning], current_number: int | None = None
+) -> tuple[AnalysisWarning, ...]:
+    """``warnings`` of the hot spot step for an old analysis of a project with a current one.
 
-    For an old analysis of another model the step also asks for a new analysis on this model, but
-    the current one is of this model. The reason stays.
+    When the old analysis is of another model, the step also asks for a new analysis on this model,
+    but the current one is of this model. The reason stays. ``current_number`` is given when no
+    other notice names the current analysis; the warning then does.
     """
+    advice = "" if current_number is None else f"; {_use_analysis(current_number)}"
     quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
     return tuple(
-        warning.model_copy(update={"message": warning.message.removesuffix(_OTHER_MODEL_ADVICE)})
-        if warning.quantity == quantity
+        warning.model_copy(
+            update={"message": warning.message.removesuffix(_OTHER_MODEL_ADVICE) + advice}
+        )
+        if warning.quantity == quantity and warning.message.endswith(_OTHER_MODEL_ADVICE)
         else warning
         for warning in warnings
     )
+
+
+def _use_analysis(number: int) -> str:
+    return f"analysis {number} is current; use --analysis {number}"
 
 
 def old_distance_analysis_warnings(
@@ -308,7 +318,7 @@ def old_distance_analysis_warnings(
     advice = (
         "run the analysis again (mrf analyze)"
         if current_number is None
-        else f"analysis {current_number} is current; use --analysis {current_number}"
+        else _use_analysis(current_number)
     )
     return (
         AnalysisWarning(

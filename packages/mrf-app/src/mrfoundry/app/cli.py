@@ -703,7 +703,8 @@ def _print_stored_analysis(record: AnalysisRecord, out: TextIO, current_number: 
     """Print ``record`` for ``mrf info``; its notes name analysis ``current_number`` if given.
 
     ``_print_analysis`` knows one analysis only, so its notes about an older version ask for a new
-    one. The current analysis itself has no such note.
+    one. The current analysis itself has no such note. TODO: let ``_print_analysis`` take the number
+    once issue #2914, which changes its module, is done.
     """
     if current_number is None:
         _print_analysis(record, out, _INFO_INDENT)
