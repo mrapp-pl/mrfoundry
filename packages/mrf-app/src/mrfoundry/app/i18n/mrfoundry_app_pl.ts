@@ -3174,6 +3174,18 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Zapisz projekt jako</translation>
     </message>
     <message>
+        <source>Analysis results will be lost</source>
+        <translation>Wyniki analizy zostaną utracone</translation>
+    </message>
+    <message>
+        <source>The analysis of {name} was run without a project. Its results are not stored in the new project and are cleared from the window: you have to run the analysis again in the new project.</source>
+        <translation>Analizę modelu {name} wykonano bez projektu. Jej wyniki nie zostaną zapisane w nowym projekcie i znikną z okna: w nowym projekcie trzeba uruchomić analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Save without results</source>
+        <translation>Zapisz bez wyników</translation>
+    </message>
+    <message>
         <source>Analyses not merged</source>
         <translation>Analizy nie zostały scalone</translation>
     </message>
@@ -3998,6 +4010,101 @@ wall [mm]</source>
     <message>
         <source>Only while the 3D view has the focus</source>
         <translation>Tylko gdy widok 3D ma fokus</translation>
+    </message>
+</context>
+<context>
+    <name>SolidificationTexts</name>
+    <message>
+        <source>Reading the casting model...</source>
+        <translation>Wczytywanie modelu odlewu...</translation>
+    </message>
+    <message>
+        <source>Generating the voxel grid...</source>
+        <translation>Tworzenie siatki wokselowej...</translation>
+    </message>
+    <message>
+        <source>Placing the bodies and the sand on the grid...</source>
+        <translation>Umieszczanie brył i masy formierskiej na siatce...</translation>
+    </message>
+    <message>
+        <source>Estimating the run...</source>
+        <translation>Szacowanie obliczeń...</translation>
+    </message>
+    <message>
+        <source>Simulating the solidification...</source>
+        <translation>Symulacja krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Casting</source>
+        <translation>Odlew</translation>
+    </message>
+    <message>
+        <source>Riser</source>
+        <translation>Nadlew</translation>
+    </message>
+    <message>
+        <source>{kind}: no voxel, so no time</source>
+        <translation>{kind}: brak wokseli, więc brak czasu krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Gating system</source>
+        <translation>Układ wlewowy</translation>
+    </message>
+    <message>
+        <source>{seconds} s</source>
+        <translation>{seconds} s</translation>
+    </message>
+    <message>
+        <source>{seconds} s ({minutes} min)</source>
+        <translation>{seconds} s ({minutes} min)</translation>
+    </message>
+    <message>
+        <source>Voxels: {cells}, {metal_cells} of them metal</source>
+        <translation>Woksele: {cells}, w tym metal: {metal_cells}</translation>
+    </message>
+    <message>
+        <source>Memory: about {memory} MB</source>
+        <translation>Pamięć: około {memory} MB</translation>
+    </message>
+    <message>
+        <source>Duration on this computer: at most about {duration}</source>
+        <translation>Czas obliczeń na tym komputerze: najwyżej około {duration}</translation>
+    </message>
+    <message>
+        <source>Duration on this computer: about {duration}</source>
+        <translation>Czas obliczeń na tym komputerze: około {duration}</translation>
+    </message>
+    <message>
+        <source>Simulated: {time}. Solid metal: {percent} %. Time left: at most {remaining}.</source>
+        <translation>Czas symulowany: {time}. Zakrzepły metal: {percent} %. Pozostały czas: najwyżej {remaining}.</translation>
+    </message>
+    <message>
+        <source>Stopped by the user at {time}.</source>
+        <translation>Zatrzymane przez użytkownika w chwili {time}.</translation>
+    </message>
+    <message>
+        <source>All metal is solid after {time}.</source>
+        <translation>Cały metal zakrzepł po {time}.</translation>
+    </message>
+    <message>
+        <source>Not all metal is solid: {percent} % of it was not solid at {time}.</source>
+        <translation>Nie cały metal zakrzepł: {percent} % nie zakrzepło do chwili {time}.</translation>
+    </message>
+    <message>
+        <source>{kind}: solid after {time}, volume {volume} cm³</source>
+        <translation>{kind}: czas krzepnięcia {time}, objętość {volume} cm³</translation>
+    </message>
+    <message>
+        <source>{kind}: {percent} % not solid at the end, volume {volume} cm³</source>
+        <translation>{kind}: {percent} % niezakrzepłe na koniec symulacji, objętość {volume} cm³</translation>
+    </message>
+    <message>
+        <source>Last place to freeze (x; y; z): {position} mm ({kind})</source>
+        <translation>Miejsce, które krzepnie ostatnie (x; y; z): {position} mm ({kind})</translation>
+    </message>
+    <message>
+        <source>Warnings: {count}</source>
+        <translation>Ostrzeżenia: {count}</translation>
     </message>
 </context>
 <context>
