@@ -1,0 +1,33 @@
+| Casting, riser in mm | Riser time / casting time | Void (%) | Largest region (%) | Cause |
+|---|---|---|---|---|
+| cube, 70 x 80 | 1.23 | 0.000 | 0 | - |
+| cube, 60 x 60 | 1.04 | 0.000 | 0 | - |
+| cube, 40 x 50 | 0.88 | 0.105 | 8.33 | riser_froze |
+| cube, 30 x 30 | 0.72 | 0.482 | 25.69 | riser_froze |
+| block 40 on plate 120 x 120 x 10, 25 wide | 0.78 | 0.141 | 9.05 | riser_froze |
+| block 40 on plate 120 x 120 x 10, 40 wide | 1.02 | 0.000 | 0 | - |
+| block 40 on plate 120 x 120 x 10, 50 wide | 1.35 | 0.000 | 0 | - |
+| block 40 on plate 120 x 120 x 20, 25 wide | 0.55 | 0.650 | 34.04 | riser_froze |
+| block 40 on plate 120 x 120 x 20, 40 wide | 0.88 | 0.056 | 5.25 | riser_froze |
+| block 40 on plate 120 x 120 x 20, 50 wide | 1.03 | 0.000 | 0.10 | riser_froze |
+| block 40 at the crossing of walls of 10, 40 long, 25 wide | 0.89 | 0.065 | 4.74 | riser_froze |
+| block 40 at the crossing of walls of 10, 40 long, 40 wide | 1.13 | 0.000 | 0 | - |
+| block 40 at the crossing of walls of 10, 40 long, 50 wide | 1.49 | 0.000 | 0 | - |
+| two blocks 40 on a bar of 20 x 20 x 40, one riser, 30 wide | 0.97 | 0.588 | 28.82 | cut_off |
+| two blocks 40 on a bar of 20 x 20 x 40, one riser, 50 wide | 1.42 | 0.586 | 28.82 | cut_off |
+| two blocks 40 on a bar of 20 x 20 x 40, one riser, 70 wide | 2.17 | 0.563 | 27.08 | cut_off |
+| two blocks 40 on a bar of 20 x 20 x 40, a riser on each, 30 wide | 0.97 | 0.005 | 0.87 | riser_froze |
+| two blocks 40 on a bar of 20 x 20 x 40, a riser on each, 50 wide | 1.43 | 0.000 | 0 | - |
+| two blocks 40 on a bar of 20 x 20 x 40, a riser on each, 70 wide | 3.03 | 0.000 | 0 | - |
+| two blocks 40 on a bar of 20 x 20 x 100, one riser, 30 wide | 0.98 | 0.588 | 27.98 | cut_off |
+| two blocks 40 on a bar of 20 x 20 x 100, one riser, 50 wide | 1.43 | 0.586 | 27.98 | cut_off |
+| two blocks 40 on a bar of 20 x 20 x 100, one riser, 70 wide | 2.22 | 0.586 | 27.98 | cut_off |
+| two blocks 40 on a bar of 20 x 20 x 100, a riser on each, 30 wide | 0.98 | 0.003 | 0.74 | riser_froze |
+| two blocks 40 on a bar of 20 x 20 x 100, a riser on each, 50 wide | 1.43 | 0.000 | 0 | - |
+| two blocks 40 on a bar of 20 x 20 x 100, a riser on each, 70 wide | 2.22 | 0.000 | 0 | - |
+| two blocks 40 on a bar of 20 x 20 x 200, one riser, 30 wide | 0.98 | 0.475 | 22.60 | cut_off |
+| two blocks 40 on a bar of 20 x 20 x 200, one riser, 50 wide | 1.43 | 0.474 | 22.60 | cut_off |
+| two blocks 40 on a bar of 20 x 20 x 200, one riser, 70 wide | 2.22 | 0.474 | 22.60 | cut_off |
+| two blocks 40 on a bar of 20 x 20 x 200, a riser on each, 30 wide | 0.98 | 0.002 | 0.60 | riser_froze |
+| two blocks 40 on a bar of 20 x 20 x 200, a riser on each, 50 wide | 1.43 | 0.000 | 0 | - |
+| two blocks 40 on a bar of 20 x 20 x 200, a riser on each, 70 wide | 2.22 | 0.000 | 0 | - |

@@ -3,7 +3,8 @@
 **Status: a study on a branch. No result of mrFOUNDRY uses it.** The solver of `packages/mrf-solid`
 (ADR 0014) gives temperatures, solidification times and isolated liquid regions. It knows no
 shrinkage. This page derives the simplest model that adds it, says what the model leaves out, and
-measures a prototype. Which model the program gets, if any, is a decision of partner A.
+measures a prototype. Which model the program gets, if any, is a decision of partner A: see the
+[summary of one page](feeding-summary.md).
 
 **All materials, shrinkages and limits on this page are fictitious.** They have the size of steel
 and sand so that the effects have a realistic size, and none may be used for a casting. The metal
@@ -670,6 +671,11 @@ A proposal in steps. Each is useful alone, and none changes a result that exists
 1. **Only the times** (no new input). For each riser: how long before or after the last casting cell of
    its zone it is solid. Above a ratio of 1 the model found at most 0.009 % of void in a casting without a neck.
    Both times are in every run already.
+   **Done since the study:** `compare_risers_with_casting` (#2815) gives the order and the difference, and
+   #2970 prints a line for a riser that is solid before the casting. Both compare with the whole casting,
+   not with a zone.
+   **Between steps 1 and 2:** `run_solidification` can follow the regions of liquid metal (#2816), but
+   `mrf solidify` does not show them. A list of those that were cut off from every riser needs no new input.
 2. **Volume and place** as an observer in `mrf-solid`, next to `LiquidRegions`: the ledger with both
    bounds (slurry, liquid only), per riser and per region. It needs `solidification_shrinkage` of the
    alloy and returns nothing, with a warning, when the file has none or the riser is higher or lower
