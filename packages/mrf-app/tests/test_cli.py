@@ -64,7 +64,11 @@ def test_cli_builds_the_registry_of_the_composition_root() -> None:
     registry = build_registry()
     assert registry.suffixes == frozenset({".stl", ".step", ".stp"})
     assert isinstance(registry.reader_for("a.stl"), StlReader)
-    assert isinstance(registry.reader_for("a.STP"), StepReader)
+    # The STEP reader is a stand-in that loads mrfoundry.cad (OCP) only when it reads a file.
+    step_reader = registry.reader_for("a.STP")
+    assert step_reader.name == StepReader.name
+    assert step_reader.suffixes == StepReader.suffixes
+    assert step_reader.declares_units == StepReader.declares_units
     # ADR 0008: no reader is discovered through package entry points.
     assert not metadata.entry_points(group="mrfoundry.geometry.readers")
 
@@ -231,7 +235,7 @@ def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v5"
+    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v6"
     assert _line(summary, "grid: ").endswith(" voxels")
     assert _line(summary, "spacing: ").endswith(" mm")
     assert _line(summary, "thinnest wall: ").startswith("thinnest wall: ")
@@ -328,7 +332,7 @@ def test_import_analyze_info_on_step(tmp_path: Path) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert "analysis: mrfoundry.analysis.distance_field v5" in summary
+    assert "analysis: mrfoundry.analysis.distance_field v6" in summary
     assert "analyses: 1" in info
     loaded = load_project(project)
     record = loaded.project.analyses[0]
@@ -372,6 +376,10 @@ MISSING_PART = "hint: part of the solid is missing from the voxel grid; "
 FINER_SPACING_OR_WALL_INSTEAD = (
     "give a finer voxel spacing with --spacing-mm, or replace --spacing-mm with the thinnest "
     "wall in --thinnest-wall-mm"
+)
+ADD_SECTION_THICKNESS = (
+    "if the section next to a thicker one matters, keep --spacing-mm and add the thickness of "
+    "that section with --thinnest-wall-mm"
 )
 
 
@@ -424,6 +432,72 @@ def test_the_hint_does_not_advise_an_option_that_cannot_help(tmp_path: Path, com
     )
 
 
+def _stepped_cube_project(tmp_path: Path, step_height_mm: float) -> Path:
+    """Project with a 40 mm cube and a 10 x 40 mm step of the given height (issue #2635)."""
+    from mrfoundry.geometry import t0
+
+    stepped = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+            ((0.04, 0.0, 0.0), (0.05, 0.04, step_height_mm / 1000.0)),
+        ]
+    )
+    model = tmp_path / "stepped.stl"
+    trimesh.Trimesh(np.asarray(stepped.vertices) * 1000.0, stepped.faces, process=False).export(
+        model, file_type="stl"
+    )
+    project = tmp_path / "stepped.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    return project
+
+
+@pytest.mark.parametrize("command", ["analyze", "run"])
+def test_the_hint_asks_for_the_thickness_of_a_section_next_to_a_thicker_one(
+    tmp_path: Path, command: str
+) -> None:
+    project = _stepped_cube_project(tmp_path, 30.0)
+
+    # Here a finer spacing does not remove the warning, so the hint does not ask for one.
+    for spacing_mm in ("2", "0.8"):
+        done = _mrf(command, project, "--spacing-mm", spacing_mm, "--no-field")
+        assert done.returncode == 0, done.stderr
+        assert done.stderr.count("warning:") == 1
+        assert "next to a thicker one is not counted as a wall" in done.stderr
+        assert _hint(done.stderr) == f"hint: {ADD_SECTION_THICKNESS}"
+
+    # What the hint advises removes the warning.
+    done = _mrf(command, project, "--spacing-mm", "2", "--thinnest-wall-mm", "30", "--no-field")
+    assert done.returncode == 0, done.stderr
+    assert "warning:" not in done.stderr
+    assert "hint:" not in done.stderr
+
+
+def test_too_few_voxels_across_the_section_keep_the_hint_at_a_finer_spacing(
+    tmp_path: Path,
+) -> None:
+    import argparse
+    import io
+
+    from mrfoundry.app.cli_analysis import _print_analysis_notes
+
+    # A step 10 mm high has fewer than 4 voxels of 3 mm across it: its thickness would not help.
+    project = _stepped_cube_project(tmp_path, 10.0)
+    done = _mrf("analyze", project, "--spacing-mm", "3", "--no-field")
+    assert done.returncode == 0, done.stderr
+    assert "next to a thicker one is not counted as a wall" in done.stderr
+    assert "which get fewer voxels across them than required" in done.stderr
+    assert _hint(done.stderr) == f"hint: {FINER_SPACING_OR_WALL_INSTEAD}"
+
+    # Without --spacing-mm there is no spacing to keep.
+    err = io.StringIO()
+    record = load_project(project).project.analyses[0]
+    _print_analysis_notes(record, err, argparse.Namespace(spacing_mm=None))
+    assert _hint(err.getvalue()) == (
+        "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+        "--spacing-mm"
+    )
+
+
 def test_without_the_grid_options_the_hint_names_both(tmp_path: Path) -> None:
     import argparse
     import io
@@ -459,6 +533,27 @@ def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(tmp_pat
     assert "thinnest-wall estimate are unreliable" in analyzed.stderr
     # The spacing was given, so the grid follows a thinnest wall only without --spacing-mm.
     assert _hint(analyzed.stderr) == f"hint: {FINER_SPACING_OR_WALL_INSTEAD}"
+
+
+def test_analyze_hints_at_the_repair_of_an_unknown_orientation(tmp_path: Path) -> None:
+    # Issue #2520: half of the casting block faces the wrong way, so the overlap is empty.
+    block = trimesh.creation.box(bounds=[[0, 0, 0], [120, 80, 40]])
+    riser = trimesh.creation.box(bounds=[[30, 10, 0], [90, 70, 120]])
+    vertices = np.vstack([block.vertices, riser.vertices])
+    faces = np.vstack([block.faces, riser.faces + len(block.vertices)])
+    faces[:6] = faces[:6, ::-1]
+    model = tmp_path / "block.stl"
+    trimesh.Trimesh(vertices, faces, process=False).export(model, file_type="stl")
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "4", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "warning: the voxel volume was not checked against the model" in analyzed.stderr
+    (hint,) = [line for line in analyzed.stderr.splitlines() if line.startswith("hint:")]
+    assert "repair the orientation of the triangles in CAD first" in hint
+    assert "--spacing-mm" not in hint
 
 
 def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Path) -> None:

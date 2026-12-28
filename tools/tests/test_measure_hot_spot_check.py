@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import sys
 from pathlib import Path
@@ -15,14 +16,16 @@ from mrfoundry.workflow import Circumstance, Verdict
 TOOL = Path(__file__).resolve().parents[1] / "measure_hot_spot_check.py"
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def tool() -> ModuleType:
+    """The tool, which runs each simulation once for all tests of this module."""
     spec = importlib.util.spec_from_file_location("measure_hot_spot_check", TOOL)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    vars(module)["simulate"] = functools.cache(module.simulate)
     return module
 
 

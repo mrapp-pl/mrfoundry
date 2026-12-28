@@ -41,10 +41,17 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Final
 
-from mrfoundry.analysis.hot_spots import ZoneConnection
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    UNDECIDED_VOLUME_FRACTION,
+    ZoneConnection,
+    zone_list_text,
+)
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.app.wall_text import voxel_count_below
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
@@ -108,6 +115,11 @@ class ZoneRow:
         shape_factor: ``k = r / M`` without a unit, :data:`MISSING` without a modulus. A
             number for comparison, not a classification.
         warning_count: Number of warnings of the zone.
+        thick_part_modulus_mm: Modulus of the thick part of the zone when the zone warns about
+            it, else ``None``. Not a cell of the table.
+        undecided_percent: Share of the volume that could as well belong to other zones when the
+            zone warns about it, else ``None``. Not a cell of the table.
+        undecided_with: Those other zones, else empty. Not a cell of the table.
     """
 
     zone: str
@@ -120,6 +132,9 @@ class ZoneRow:
     contact_area_cm2: str
     shape_factor: str
     warning_count: str
+    thick_part_modulus_mm: str | None = None
+    undecided_percent: str | None = None
+    undecided_with: str = ""
 
     def cells(self) -> tuple[str, ...]:
         """The cells in column order: zone, position (one cell), r, prominence, V, M,
@@ -215,6 +230,14 @@ def position_mm_texts(
     return text(0), text(1), text(2)
 
 
+def undecided_percent_text(share: float, decimal_point: str = C_DECIMAL_POINT) -> str:
+    """The undecided ``share`` of a zone that warns about it, in percent: never the limit itself."""
+    text, _limit = outside_limit_texts(
+        share * 100.0, UNDECIDED_VOLUME_FRACTION * 100.0, side="above", value_spec=".0f"
+    )
+    return localize_number(text, decimal_point)
+
+
 def zone_row(
     zone: FeedingZone,
     spacing_m: tuple[float, float, float],
@@ -226,6 +249,9 @@ def zone_row(
 
     ``spacing_m`` is the voxel spacing of the grid of the analysis (:func:`position_mm_texts`).
     """
+    warned = {warning.quantity: warning.value for warning in zone.warnings}
+    thick_part_m = warned.get(ZONE_BLOCK_MODULUS_QUANTITY)
+    undecided = warned.get(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY)
     return ZoneRow(
         zone=str(zone.zone),
         position_mm=position_mm_texts(zone.position_m, spacing_m, decimal_point, missing),
@@ -237,6 +263,13 @@ def zone_row(
         contact_area_cm2=_number(zone.contact_area_m2, m2_to_cm2, decimal_point, missing),
         shape_factor=_number(zone.shape_factor, _plain, decimal_point, missing),
         warning_count=str(len(zone.warnings)),
+        thick_part_modulus_mm=None
+        if thick_part_m is None
+        else length_mm_text(thick_part_m, decimal_point, missing),
+        undecided_percent=None
+        if undecided is None
+        else undecided_percent_text(undecided, decimal_point),
+        undecided_with=zone_list_text(zone.undecided_with),
     )
 
 

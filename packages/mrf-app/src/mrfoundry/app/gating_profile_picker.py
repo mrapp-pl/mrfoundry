@@ -35,6 +35,7 @@ its number.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, cast
@@ -52,11 +53,16 @@ from mrfoundry.app.gating_profile_offers import (
     known_masses_kg,
     mold_types,
 )
-from mrfoundry.app.gating_profile_values import FilterCriteria, ProfileCandidate
+from mrfoundry.app.gating_profile_values import (
+    FilterCriteria,
+    LeftOut,
+    LeftOutReason,
+    ProfileCandidate,
+)
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.side_panel import WrapAnywhereLabel
 from mrfoundry.core.constants import Confidence
-from mrfoundry.core.profile import MoldClass, MoldRecord, Profile, SystemType
+from mrfoundry.core.profile import MassRange, MoldClass, MoldRecord, Profile, SystemType
 from mrfoundry.core.units import format_significant
 from mrfoundry.workflow import (
     ChartPourTime,
@@ -335,8 +341,9 @@ class OfferBox(QWidget):
             )
         if self.offer.left_out:
             lines = [self.tr("Not offered:")]
-            lines += [f"• {item.message}" for item in self.offer.left_out]
+            lines += [f"• {self._left_out_text(item)}" for item in self.offer.left_out]
             paragraphs.append("\n".join(lines))
+            paragraphs += self._mass_hints()
         if self.offer.for_mold_type:
             paragraphs.append(
                 self.tr(
@@ -345,6 +352,63 @@ class OfferBox(QWidget):
                 ).format(entries=", ".join(self.offer.for_mold_type))
             )
         return "\n\n".join(paragraphs)
+
+    def _left_out_text(self, item: LeftOut) -> str:
+        """Why one entry is not offered."""
+        if item.mass_range_kg is not None:
+            text = {
+                "casting": self.tr(
+                    "{entry}: holds for a casting mass {range}, and the casting mass is not known "
+                    "yet."
+                ),
+                "gross_poured": self.tr(
+                    "{entry}: holds for a gross poured mass {range}, and the gross poured mass is "
+                    "not known yet."
+                ),
+                None: self.tr(
+                    "{entry}: holds for a mass {range}. The profile does not say whether this is "
+                    "the casting mass or the gross poured mass, and not both are known yet."
+                ),
+            }[item.mass_basis]
+            return text.format(entry=item.entry_id, range=self._range_text(item.mass_range_kg))
+        if item.entry_id is None:
+            return self.tr(
+                "The profile cannot be asked with the present inputs. Technical details, in "
+                "English: {details}"
+            ).format(details=item.message)
+        if item.reason is LeftOutReason.NOT_AN_INPUT:
+            text = self.tr(
+                "{entry}: the calculation cannot take it. Technical details, in English: {details}"
+            )
+        else:
+            text = self.tr(
+                "{entry}: the profile does not give it in a way that can be used here. Technical "
+                "details, in English: {details}"
+            )
+        return text.format(entry=item.entry_id, details=item.message)
+
+    def _range_text(self, masses: MassRange) -> str:
+        if math.isinf(masses.max):
+            return self.tr("of {min} kg or more").format(min=self._number(masses.min))
+        return self.tr("from {min} kg to less than {max} kg").format(
+            min=self._number(masses.min), max=self._number(masses.max)
+        )
+
+    def _mass_hints(self) -> Iterable[str]:
+        """What to enter for the masses that the entries left out need."""
+        missing = {
+            item.mass_basis for item in self.offer.left_out if item.mass_range_kg is not None
+        }
+        if missing:
+            yield self.tr(
+                "The casting mass needs a casting model with a reliable volume and the density of "
+                "the solid metal."
+            )
+        if missing - {"casting"}:
+            yield self.tr(
+                "The gross poured mass needs the casting mass, the mass of the gating system and "
+                "the volume of every riser."
+            )
 
     def _details(self, candidate: ProfileCandidate[OfferedValue]) -> str:
         confidence = {
@@ -711,8 +775,10 @@ class ProfilePicker:
         ).format(name=profile.manifest.name, revision=profile.revision)
         if problem:
             reason = QCoreApplication.translate(
-                "ProfilePicker", "It offers no value: {problem}"
-            ).format(problem=problem)
+                "ProfilePicker",
+                "It offers no value, because it cannot be asked with the alloy of the project and "
+                "the present inputs. Technical details, in English: {details}",
+            ).format(details=problem)
             return f"{name}\n{reason}"
         return "\n".join((name, *self._known_lines()))
 

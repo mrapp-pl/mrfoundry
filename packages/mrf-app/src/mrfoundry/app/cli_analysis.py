@@ -261,19 +261,36 @@ def _print_analysis_notes(
     """Print the warnings of an analysis and the hint that names the options to use.
 
     ``args`` is the command line, ``None`` for one without grid options. With ``--spacing-mm``
-    the grid comes from that value alone, so a thinnest wall helps only instead of it.
+    the grid comes from that value alone, so a thinnest wall helps only instead of it. The
+    exception is a section next to a thicker one that has enough voxels: a finer spacing often
+    does not remove that warning, and the thickness of the section does next to ``--spacing-mm``.
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
-    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.mesh.fill_check import (
+        SURFACE_ORIENTATION_QUANTITY,
+        THIN_SECTION_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+    )
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
     from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
-    from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+    from mrfoundry.mesh.resolution import (
+        HIDDEN_SECTION_QUANTITY,
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+    )
 
     # Warnings about an unreliable thinnest-wall estimate, answered by the hint.
     estimate_quantities = {
         WALL_ESTIMATE_QUANTITY,
         HIDDEN_SECTION_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
+    }
+    # Warnings that a finer spacing answers; some of them come without a hint of their own.
+    coarse_grid_quantities = {
+        WALL_ESTIMATE_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        THIN_SECTION_QUANTITY,
     }
     finer_spacing_or_wall_instead = (
         "give a finer voxel spacing with --spacing-mm, or replace --spacing-mm with the "
@@ -283,7 +300,13 @@ def _print_analysis_notes(
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
-    if UNRESOLVED_GAP_QUANTITY in quantities:
+    if SURFACE_ORIENTATION_QUANTITY in quantities:
+        print(
+            "hint: repair the orientation of the triangles in CAD first; no voxel spacing fills "
+            "the overlap of bodies without it",
+            file=err,
+        )
+    elif UNRESOLVED_GAP_QUANTITY in quantities:
         print(
             "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
             "spacing with --spacing-mm (the thinnest wall does not change this)",
@@ -319,12 +342,19 @@ def _print_analysis_notes(
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
-        remedy = (
-            finer_spacing_or_wall_instead
-            if _spacing_given(args)
-            else "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
-            "--spacing-mm"
-        )
+        if not _spacing_given(args):
+            remedy = (
+                "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+                "--spacing-mm"
+            )
+        elif not quantities & coarse_grid_quantities:
+            # Only HIDDEN_SECTION_QUANTITY is left.
+            remedy = (
+                "if the section next to a thicker one matters, keep --spacing-mm and add the "
+                "thickness of that section with --thinnest-wall-mm"
+            )
+        else:
+            remedy = finer_spacing_or_wall_instead
         print(f"hint: {remedy}", file=err)
 
 

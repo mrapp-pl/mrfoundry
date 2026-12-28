@@ -171,11 +171,11 @@ def test_every_input_is_shown_with_its_source_and_range() -> None:
     assert _row(out, "Liquid density") == ["7000.0 kg/m3", "FakeLiquid2000", "none stated"]
     assert _row(out, "Loss coefficient mu") == ["0.5", "FakeMu2000, FakeMu2001", "[0.4, 0.6]"]
     assert _row(out, "Effective-head method of mu")[:2] == [
-        "fill_profile",
+        "from the real shape",
         "FakeMu2000, FakeMu2001",
     ]
     assert _row(out, "Gravity g") == ["10.0 m/s2", "FakeGravity2000", "none stated"]
-    assert _row(out, "Mold class") == ["sand", *given]
+    assert _row(out, "Mold class") == ["sand mold", *given]
     ratio = "Gating ratio (sprue bottom : runner : ingates)"
     assert _row(out, ratio) == ["1.0 : 2.0 : 2.0", "FakeRatio2000", "none stated"]
     assert _row(out, "System type")[:2] == ["unpressurized", "FakeRatio2000"]
@@ -186,6 +186,25 @@ def test_every_input_is_shown_with_its_source_and_range() -> None:
     assert _row(out, "Filter face area over choke area")[:2] == ["4.0", "FakeFilter2001"]
     assert "TODO(source)" not in out
     assert "not used" not in out
+
+
+@pytest.mark.parametrize(
+    ("head_method", "head_words"),
+    [("two_heights", "from two heights"), ("other", "by another method")],
+)
+def test_the_chosen_inputs_are_shown_in_words(head_method: Any, head_words: str) -> None:
+    mu = LossCoefficientInput(
+        value=0.5, source_keys=("FakeMu2000",), effective_head_method=head_method
+    )
+    ratio = GatingRatioInput(
+        ratio=(1.0, 1.0, 1.0),
+        system_type="naturally_pressurized",
+        source_keys=("FakeRatio2000",),
+    )
+    out = _render(_inputs(loss_coefficient=mu, mold_class="permanent", gating_ratio=ratio))
+    assert _row(out, "Effective-head method of mu")[0] == head_words
+    assert _row(out, "Mold class")[0] == "permanent mold"
+    assert _row(out, "System type")[0] == "naturally pressurized"
 
 
 def test_every_parameter_without_a_source_is_shown_as_such() -> None:
@@ -260,6 +279,14 @@ def test_entered_areas_flow_split_and_missing_filters() -> None:
     assert _row(out, "Filters")[0] == "no filter data"
     assert "No filter data were given." in out
     assert "(G7)" not in out
+
+
+def test_with_filters_the_method_says_how_their_area_is_chosen() -> None:
+    """Two other tests check that "(G7)" is absent, which says something only with this one."""
+    assert (
+        "<li>The filter area (G7) is the larger one of the given criteria: the capacity of the "
+        "filter and the ratio to the choke area.</li>"
+    ) in _render(_inputs())
 
 
 def test_one_filter_criterion() -> None:
@@ -1191,10 +1218,14 @@ def test_hostile_source_keys_are_escaped() -> None:
 def test_hostile_names_are_escaped() -> None:
     # Without a pour time the names and the key of the gating ratio are not checked, so any
     # text reaches the section.
+    hostile_method: Any = HOSTILE_NAME
     chart = dataclasses.replace(_chart(30.0, 40.0), source_keys=(HOSTILE_KEY,))
     inputs = _inputs(
         pour_time=chart,
         mold_class=HOSTILE_NAME,
+        loss_coefficient=dataclasses.replace(
+            _inputs().loss_coefficient, effective_head_method=hostile_method
+        ),
         gating_ratio=GatingRatioInput(
             ratio=(1.0, 2.0, 2.0),
             system_type=HOSTILE_NAME,
@@ -1203,7 +1234,7 @@ def test_hostile_names_are_escaped() -> None:
     )
     out = _render(inputs)
     _assert_harmless(out, _render(_inputs()))
-    assert out.count(f"<td>{html.escape(HOSTILE_NAME)}{PDF}</td>") == 2
+    assert out.count(f"<td>{html.escape(HOSTILE_NAME)}{PDF}</td>") == 3
 
 
 def test_the_reason_without_a_pour_time_is_escaped() -> None:
@@ -1284,10 +1315,107 @@ def test_a_result_of_other_inputs_is_refused(changes: dict[str, Any]) -> None:
         render_gating_section(_inputs(**changes), _calculate(_inputs()))
 
 
-def test_a_result_without_a_key_of_the_inputs_is_refused() -> None:
-    other = _inputs(density_liquid_kg_per_m3=SourcedValue(7000.0, ("FakeOther2000",)))
-    with pytest.raises(ValueError, match="a source key of density_liquid_kg_per_m3"):
-        render_gating_section(other, _calculate(_inputs()))
+_OTHER_KEY = ("FakeOther2000",)
+
+
+@pytest.mark.parametrize(
+    ("name", "calculated", "changes"),
+    [
+        pytest.param(
+            "density_solid_kg_per_m3",
+            {},
+            {"density_solid_kg_per_m3": SourcedValue(8000.0, _OTHER_KEY)},
+            id="solid density",
+        ),
+        pytest.param(
+            "density_liquid_kg_per_m3",
+            {},
+            {"density_liquid_kg_per_m3": SourcedValue(7000.0, _OTHER_KEY)},
+            id="liquid density",
+        ),
+        pytest.param(
+            # One of the two keys is in the result: every key must be.
+            "loss_coefficient",
+            {},
+            {
+                "loss_coefficient": dataclasses.replace(
+                    _inputs().loss_coefficient, source_keys=("FakeMu2000", *_OTHER_KEY)
+                )
+            },
+            id="loss coefficient",
+        ),
+        pytest.param(
+            "gravity_m_per_s2",
+            {},
+            {"gravity_m_per_s2": SourcedValue(10.0, _OTHER_KEY)},
+            id="gravity",
+        ),
+        pytest.param(
+            "gating_ratio",
+            {},
+            {"gating_ratio": dataclasses.replace(_inputs().gating_ratio, source_keys=_OTHER_KEY)},
+            id="gating ratio",
+        ),
+        pytest.param(
+            "velocity_limit",
+            {},
+            {
+                "velocity_limit": VelocityLimitInput(
+                    velocity_limit_m_per_s=SourcedValue(0.5, _OTHER_KEY), verified=True
+                )
+            },
+            id="velocity limit",
+        ),
+        pytest.param(
+            "filters",
+            {},
+            {
+                "filters": FilterInput(
+                    count=3,
+                    capacity_kg_per_m2=SourcedValue(10_000.0, _OTHER_KEY),
+                    filter_to_choke_ratio=SourcedValue(4.0, ("FakeFilter2001",)),
+                )
+            },
+            id="filter capacity",
+        ),
+        pytest.param(
+            "filters",
+            {},
+            {
+                "filters": FilterInput(
+                    count=3,
+                    capacity_kg_per_m2=SourcedValue(10_000.0, ("FakeFilter2000",)),
+                    filter_to_choke_ratio=SourcedValue(4.0, _OTHER_KEY),
+                )
+            },
+            id="filter ratio",
+        ),
+        pytest.param(
+            "pour_time",
+            {},
+            {
+                "pour_time": SqrtMassPourTime(
+                    coefficient_s_per_sqrt_kg=SourcedValue(1.6, _OTHER_KEY),
+                    mass_basis="gross_poured",
+                )
+            },
+            id="pour time coefficient",
+        ),
+        pytest.param(
+            "pour_time",
+            {"pour_time": _chart(10.0, 40.0)},
+            {"pour_time": dataclasses.replace(_chart(10.0, 40.0), source_keys=_OTHER_KEY)},
+            id="pour time chart",
+        ),
+    ],
+)
+def test_a_result_without_a_key_of_the_inputs_is_refused(
+    name: str, calculated: dict[str, Any], changes: dict[str, Any]
+) -> None:
+    """The inputs differ from those of the result in one source key only."""
+    result = _calculate(_inputs(**calculated))
+    with pytest.raises(ValueError, match=f"a source key of {name} is not in it"):
+        render_gating_section(_inputs(**changes), result)
 
 
 def test_one_shot_iterators_are_refused() -> None:

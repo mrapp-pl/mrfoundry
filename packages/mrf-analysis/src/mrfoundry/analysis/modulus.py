@@ -24,8 +24,8 @@ ADR 0005 proposes two ways to get a modulus from the voxel analysis:
    * Only surface on the **boundary of the material** enters ``A``. Where separate bodies
      of the model touch (a riser standing on a face of the casting, a plate split into two
      bodies) or overlap, the faces that lie against or inside another body are surface of
-     the mesh but not of the casting: the metal does not cool through them. See "Internal
-     surface" below.
+     the mesh but not of the casting: the metal does not cool through them. The same holds for
+     a body that runs through itself. See "Internal surface" below.
    * The **contact sections** with neighboring regions are not part of the casting
      surface, so they never enter ``A``: a zone does not cool through the section it shares
      with a neighboring zone. Their area is reported (``contact_area_m2``) for information,
@@ -86,7 +86,8 @@ Internal surface
 
 The faces where separate bodies of the model touch or overlap are surface of the mesh but
 not of the casting; their area is *internal* (``internal_area_m2``) and enters neither ``A``
-nor the unattributed area. Example: a 100 mm cube with a riser of the same footprint, 50 mm
+nor the unattributed area. So is the area of the inner faces of a body or a void that runs through
+itself. Example: a 100 mm cube with a riser of the same footprint, 50 mm
 high, as a second body: ``A`` is 800 cm2, as for the fused 100 x 100 x 150 mm block, not the
 1000 cm2 of both surfaces. How such surface is recognized, coinciding faces of overlapping
 bodies included, is described in :mod:`mrfoundry.mesh.surface_attribution`, "Internal
@@ -110,6 +111,10 @@ Warnings (rule 11)
   end is more than :data:`mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE` below the
   upper one, that is when ``U/(A + U)`` exceeds it. For the whole casting that is the share of
   the casting surface; for a small zone it is much larger than that share.
+  When the triangles of the model are not consistently oriented, the voxel grid is empty where
+  bodies overlap, whatever its spacing. ``V`` then misses metal as well, so the modulus can be
+  too large or too small; the warning says so and asks to repair the orientation, not for a
+  finer spacing (:data:`MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY`, issue #2571).
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
@@ -175,20 +180,20 @@ Memory
 ------
 
 The attribution keeps no array of the surface samples, only a running sum of the area per
-region. The sample points, their areas, their voxels, the labels around them and the
-internal-surface test are computed for at most ``_CHUNK`` samples at a time (a parameter of
+region. The sample points, their areas, their voxels, the labels around them and the test for
+second copies of a face are computed for at most ``_CHUNK`` samples at a time (a parameter of
 :mod:`mrfoundry.mesh.surface_attribution`), and the 27 voxels around a point are visited one
 after the other. The label array is used as given, without a copy (a boolean mask as a
 ``uint8`` view, so :func:`casting_modulus` copies nothing); checking it and counting the
 contact area take a few one-byte arrays of the grid.
 So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` samples and the
-strips of long, thin triangles (some 20 MB), plus the surface mesh rebuilt for the
-internal-surface test, which grows with the triangles, not with the samples (and the answers
-handed on for the tested voxels of the triangles split over several blocks, 9 bytes
-each, and the pairs of triangles of different shells in one plane, 8 bytes each, found and
-tested at most ``_CHUNK`` pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x
-300 x 4 voxels (1.4e6 samples, 0.55e6 cells): 13 MB; the same plate as two touching bodies of
-150 x 300 x 4 voxels, so that the internal-surface test runs: 14 MB.
+strips of long, thin triangles (some 20 MB), plus, for several bodies, the surface mesh rebuilt
+and cut where they meet, which grows with the triangles, not with the samples (and the pairs of
+triangles of different shells in one plane, 8 bytes each, found and tested at most ``_CHUNK``
+pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
+0.55e6 cells): 14 MB; the same plate as two touching bodies of 150 x 300 x 4 voxels, so that the
+surface is cut: 32 MB. Two balls of 8,096 triangles each in one place, whose facets
+all cross: 240 MB.
 
 The volume takes the memory of some arrays of about a million cells, whatever the size of the
 grid (:mod:`mrfoundry.mesh.volume_attribution`, "Memory").
@@ -245,6 +250,7 @@ __all__ = [
     "MODULUS_REFERENCE_VOLUME_QUANTITY",
     "MODULUS_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_SURFACE_QUANTITY",
+    "MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY",
     "MODULUS_VOLUME_COUNTED_QUANTITIES",
     "MODULUS_VOLUME_DEVIATION_QUANTITY",
     "MODULUS_VOLUME_DEVIATION_RTOL",
@@ -271,7 +277,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "9"
+MODULUS_METHOD_VERSION: Final = "11"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -281,7 +287,9 @@ of the surface by their area; version 6 keeps bodies that share a complete edge 
 gives the right area for more bodies that were joined and separated the wrong way round;
 version 8 takes the volume from the exact volume fractions of the voxels instead of their number
 (module docstring, "Volume"); version 9 keeps the metal and the surface of separate bodies with
-their own voxels (:mod:`mrfoundry.mesh.body_parts`)."""
+their own voxels (:mod:`mrfoundry.mesh.body_parts`); version 10 cuts the surface
+of bodies that overlap or touch exactly where they meet, instead of testing it at sample points;
+version 11 leaves out the inner faces of a body or a void that runs through itself."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
@@ -317,6 +325,13 @@ MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: Final = "modulus_unattributed_surface_fra
 from the cooling area of the region. Its value is the largest share of that area that can be
 missing, ``U/(A + U)`` (module docstring, "Warnings"); where the modulus is undefined, the share
 of the casting surface."""
+
+MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY: Final = (
+    "modulus_unattributed_surface_unknown_orientation"
+)
+"""Quantity of the same warning, with the same value, for a model whose triangles are not
+consistently oriented. It has its own name because the advice differs, so that a stored warning
+tells which one holds without its text."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
@@ -730,6 +745,25 @@ def _unattributed_surface_warning(
         return None
     share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
     allowed = f"(at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed)"
+    valid_range = ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1")
+    if volumes.fallback is VolumeFallback.UNKNOWN_ORIENTATION:
+        surface = (
+            f"{share_text} of the casting surface"
+            if modulus_m is None
+            else f"up to {share_text} of the cooling surface of region {region}"
+        )
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+            value=share,
+            valid_range=valid_range,
+            message=(
+                f"the modulus is unreliable: {surface} has no voxel of a region within one voxel "
+                f"{allowed} and is not counted; the triangles of the model are not consistently "
+                "oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, "
+                "and the modulus can be too large or too small; repair the orientation in CAD"
+            ),
+        )
     if modulus_m is None:
         text = (
             f"the modulus may be too large: {share_text} of the casting surface has no voxel of "
@@ -750,7 +784,7 @@ def _unattributed_surface_warning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         value=share,
-        valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
+        valid_range=valid_range,
         message=f"{text}; give a finer voxel spacing",
     )
 

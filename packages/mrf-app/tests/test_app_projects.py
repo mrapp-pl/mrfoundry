@@ -232,6 +232,7 @@ def test_project_from_step_is_analyzed_and_stored(
         assert window.slice_actor is not None
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_reopened_project_lists_and_shows_the_stored_analysis(
     make_window: Callable[[], "MainWindow"],
     step_file: Path,
@@ -239,7 +240,7 @@ def test_reopened_project_lists_and_shows_the_stored_analysis(
     wait_until: WaitUntil,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
     from mrfoundry.project import load_project
     from mrfoundry.workflow import read_distance_field
 
@@ -251,8 +252,8 @@ def test_reopened_project_lists_and_shows_the_stored_analysis(
     def no_recomputing(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("a stored analysis must not be recomputed")
 
-    monkeypatch.setattr(analysis_worker, "run_distance_analysis", no_recomputing)
-    monkeypatch.setattr(analysis_worker, "analyze_casting_model", no_recomputing)
+    monkeypatch.setattr(child_jobs, "run_distance_analysis", no_recomputing)
+    monkeypatch.setattr(child_jobs, "analyze_casting_model", no_recomputing)
     window = make_window()
     assert window.open_project(project)
     _finish_job(window)
@@ -748,6 +749,7 @@ def test_click_on_an_analysis_without_a_field_returns_to_the_shown_one(
     assert window.shown_analysis is shown_before
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_failed_analysis_replaces_the_status_of_the_shown_one(
     window: "MainWindow",
     step_file: Path,
@@ -757,7 +759,7 @@ def test_failed_analysis_replaces_the_status_of_the_shown_one(
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
 
     _new_project(window, step_file, tmp_path)
     _analyze(window, wait_until)
@@ -768,7 +770,7 @@ def test_failed_analysis_replaces_the_status_of_the_shown_one(
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
         raise ValueError("the voxel grid would need too many cells")
 
-    monkeypatch.setattr(analysis_worker, "run_distance_analysis", failing_analysis)
+    monkeypatch.setattr(child_jobs, "run_distance_analysis", failing_analysis)
     monkeypatch.setattr(QMessageBox, "exec", lambda *_args: None)
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
@@ -835,6 +837,7 @@ def _analysis_over_the_size_limit(
     return shown, project
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_analysis_over_the_size_limit_says_it_could_not_be_stored(
     window: "MainWindow",
     step_file: Path,
@@ -860,6 +863,7 @@ def test_analysis_over_the_size_limit_says_it_could_not_be_stored(
     assert load_project(project).project.analyses == []  # the project file is unchanged
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_analysis_too_large_to_store_uses_the_polish_decimal_comma(
     window: "MainWindow",
     step_file: Path,
@@ -900,6 +904,7 @@ def _failed_analysis(
     return dialog
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 @pytest.mark.parametrize("language", ["en", "pl"])
 @pytest.mark.parametrize(
     ("error_number", "reason"),
@@ -951,6 +956,7 @@ def test_analysis_whose_project_cannot_be_written_says_the_result_is_lost(
     assert sorted(project.parent.iterdir()) == files_before
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_failed_read_back_of_a_stored_analysis_does_not_say_the_result_is_lost(
     window: "MainWindow",
@@ -989,6 +995,7 @@ def test_failed_read_back_of_a_stored_analysis_does_not_say_the_result_is_lost(
     assert len(load_project(project).project.analyses) == 1
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_file_error_before_the_result_is_stored_keeps_the_analysis_failed_text(
     window: "MainWindow",
     step_file: Path,

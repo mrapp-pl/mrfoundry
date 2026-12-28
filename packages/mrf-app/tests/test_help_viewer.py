@@ -591,6 +591,7 @@ def test_the_notice_can_be_selected_with_the_keyboard(viewer: "HelpViewer") -> N
     assert viewer.focusNextChild()
     assert viewer.focusWidget() is notice
     QTest.keyClick(notice, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(notice, Qt.Key.Key_Shift)  # no modifier stays held
     assert notice.selectedText() == notice.text()
 
     _click(viewer, "workflow-steps.md")
@@ -617,6 +618,7 @@ def _press(viewer: "HelpViewer", focus: "QWidget", key: "Qt.Key", alt: bool = Fa
     assert QApplication.focusWidget() is focus
     modifier = Qt.KeyboardModifier.AltModifier if alt else Qt.KeyboardModifier.NoModifier
     QTest.keyClick(focus, key, modifier)
+    QTest.keyRelease(focus, Qt.Key.Key_Shift)  # no modifier stays held
     QApplication.processEvents()
 
 

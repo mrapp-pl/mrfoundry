@@ -85,9 +85,13 @@ button replaces what is in these fields, also a value that you typed.
   and the panel says so. Another casting model clears it together with the inputs. The list is hidden
   when the profile has no mold type that fits.
 - **Not offered.** The panel names values that need a mass that is not known yet, that belong to a mold
-  type of the profile that is not chosen, or that the calculation cannot take. The casting mass
-  needs the density of the solid metal; the gross poured mass also needs the mass of the gating system
-  and the volume of every riser.
+  type of the profile that is not chosen, that the calculation cannot take, or that the profile does
+  not give in a usable way. For a missing mass it says which mass is missing and for which range the
+  value holds. The casting mass needs a casting model with a reliable volume and the density of the
+  solid metal; the gross poured mass also needs the mass of the gating system and the volume of every
+  riser. For the other reasons, and when the profile cannot be asked at all, for example because it
+  does not know the alloy, technical details for the author of the profile follow, in English and with
+  the names used in the files of the profile.
 - **Velocity limit.** A profile does not say which of its velocities is the limit for the ingates, so
   every parameter in m/s is listed. A value taken from the profile is marked "not verified".
 - **Filters.** The profile gives the filter data. Enter the number of filters yourself.
@@ -317,13 +321,22 @@ result, the warnings and the [limits of the model](#limits-of-the-model). It is 
 when the program is in Polish. The HTML page shows the exact SI value of a number when you point at
 it; the PDF, which is a draft, prints it in parentheses after the number.
 
-The file also says what the result belongs to: the project name, the model file with its SHA-256, and
-the build commit and the app version of the program. The SHA-256 is a number made from the content of
-the model file. Two versions of a model have different ones, also when both files have the same name.
+The file also says what the result belongs to: the project name, the model file with its SHA-256 and
+its length unit, and the build commit and the app version of the program. The SHA-256 is a number made
+from the content of the model file. Two versions of a model have different ones, also when both files
+have the same name.
 Compare it with the SHA-256 of the model file in the [project report](../report.md) to see whether a
 page belongs to the model that is in the project now. The SHA-256 does not depend on the length unit
 chosen at the import: the same file imported once in millimeters and once in centimeters has the same
-one, so compare the casting height or the mass too. The page shows no date.
+one, but the casting is ten times as large. So compare the row *Input length unit* too: it gives the
+unit and its scale to meters, here `mm` with 0.001 m and `cm` with 0.01 m. The project report has
+the same unit in the row *Original length unit*. The page shows no date.
+
+An STL file has no length unit. When the project was made with `mrf import` without `--unit`, the
+row reads `mm, assumed`: nobody confirmed the millimeters, so check the size of the casting before
+you use the result. If it is wrong, import the file again with `--unit`. The same holds for a STEP
+file that declares no length unit, also when the project was made in the app. A project of
+an STL file from an older program does not record this, and its row reads `mm` also when the unit was assumed.
 
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot
@@ -358,7 +371,9 @@ shows the name of the file and whether there are unsaved changes.
   not in the units of the panel.
 - An empty gate level is not written, so the file takes that of the parting plane of the project it is
   used with. Any other value that is missing or wrong has to be corrected before the file can be
-  saved.
+  saved. Until then the question about unsaved inputs, for example when you close the window, says how
+  many values are missing or wrong and offers only Discard and Cancel. Cancel, the preselected button,
+  keeps the inputs in the panel.
 - The parting plane and the casting model are in the project, not in this file. The calculation uses
   the mold top of the project; `mold_top` in the file only says for which one the levels were entered.
 - You can also write or change the file by hand. The easiest way is to save a file from the panel and
@@ -367,6 +382,9 @@ shows the name of the file and whether there are unsaved changes.
   listed at the top of the source file `gating_input_file.py`. The guide inside the app cannot open it;
   read it in a web browser at
   `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
+- A file with an error is not loaded, and the inputs in the panel stay as they are. The dialog gives
+  the reason. Most reasons are in English, also when the program is in Polish, and the dialog says so.
+  They name the key of a wrong value and usually the line of an error in the TOML text.
 - Saving from the panel does not keep comments. See the next section.
 
 ### When saving asks before it replaces a file
@@ -379,7 +397,8 @@ if the save would lose something, even if you already agreed to replace the file
   loaded or saved last.
 - "\<name> has comments. Saving removes them, because the panel writes only the inputs." The comment
   line that the panel itself writes at the top does not count.
-- "\<name> cannot be read, so changes by another program or comments in it may be lost: \<reason>"
+- "\<name> cannot be read, so changes by another program or comments in it may be lost. The reason, in
+  English: \<reason>"
 
 If several of these apply, they are in one question. If the program added `.toml` to the name you
 typed, the question also says that the file already exists. Its buttons are:
