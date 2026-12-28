@@ -647,6 +647,8 @@ _UNRESOLVED_SOLID_QUANTITIES = frozenset(
 # mrf-analysis); a test in mrf-app keeps them equal.
 _FIRST_EXACT_VOLUME_VERSION = "8"
 _VOLUME_COUNTED_QUANTITY_PREFIX = "modulus_volume_counted_"
+# Mirrors mrfoundry.mesh.near_bodies.NEAR_BODIES_QUANTITY; a test in mrf-app keeps it equal.
+_NEAR_BODIES_QUANTITY = "near_body_pairs"
 # The first modulus method version whose every analysis counts the overlap of bodies on the grid
 # once in the reference volume (issue #1941). Version 4 was in use before and after that change.
 _FIRST_UNION_REFERENCE_VERSION = "5"
@@ -1247,9 +1249,12 @@ def _wall_not_determined(record: AnalysisRecord) -> bool:
     an older record still stores a value and an uncertainty. The analysis table, the
     Assumptions section and the Sources table all use this one check.
     """
-    return record.thinnest_wall_source == "estimated" and any(
-        w.quantity in _UNRESOLVED_SOLID_QUANTITIES for w in record.warnings
-    )
+    if record.thinnest_wall_source != "estimated":
+        return False
+    quantities = {w.quantity for w in record.warnings}
+    if record.thinnest_wall_m is None and _NEAR_BODIES_QUANTITY in quantities:
+        return True
+    return bool(quantities & _UNRESOLVED_SOLID_QUANTITIES)
 
 
 # Mirrors mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY (the report does not depend on
