@@ -606,7 +606,16 @@ def test_the_comparison_names_the_end_of_a_run_that_ended_early() -> None:
             "was solid after 500 s, before the casting (part of it not solid at the end of the "
             "run, 2000 s): from then on it feeds nothing",
         ),
+        # Close to the end of the run, the two times are told apart too.
+        (
+            1999.96,
+            None,
+            "was solid after 1999.96 s, before the casting (part of it not solid at the end of the "
+            "run, 2000 s): from then on it feeds nothing",
+        ),
         (9.0, 9.0, None),
+        # Equal bodies in a symmetric mold: the calculation rounds them differently.
+        (7.432411323148103, 7.432411323148104, None),
         (7.0, 6.0, None),
         (None, 6.0, None),
         (None, None, None),
