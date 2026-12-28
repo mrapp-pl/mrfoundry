@@ -1187,7 +1187,7 @@ def pocket_lines(found: CutOffPockets, domain: MaterialDomain) -> list[str]:
     else:
         head = (
             "pockets: none was found that was cut off from every riser while not solid; this does "
-            "not show that the casting is sound"
+            "not mean that the casting is fed: a riser can run empty while it is still connected"
         )
     lines = [head]
     for number, row in enumerate(rows[:_MAX_POCKET_LINES], start=1):

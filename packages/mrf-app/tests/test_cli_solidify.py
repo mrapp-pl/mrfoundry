@@ -980,8 +980,37 @@ def test_the_lines_of_the_pockets(bench: Bench) -> None:
     [none] = cli_solidify.pocket_lines(CutOffPockets(True, (), 0, 9.0), domain)
     assert none == (
         "pockets: none was found that was cut off from every riser while not solid; this does not "
-        "show that the casting is sound"
+        "mean that the casting is fed: a riser can run empty while it is still connected"
     )
+
+
+def test_an_empty_list_says_that_a_riser_can_run_empty(bench: Bench) -> None:
+    # A riser of 25 cm3 on a plate of 450 cm3. With a fictitious shrinkage of 5.5 % the two need
+    # 0.055 * 475 = 26.1 cm3, more than it holds. Neither the times nor the pockets show it.
+    for name, bounds in {
+        "plate": ((0, 0, 0), (150, 150, 20)),
+        "flat": ((50, 50, 20), (100, 100, 30)),
+    }.items():
+        trimesh.creation.box(bounds=bounds).export(bench.folder / f"{name}.stl")
+    bench.project.unlink()
+    for command in (
+        ("import", bench.folder / "plate.stl", "-o", bench.project, "--unit", "mm"),
+        ("set-mold", bench.project, "--top", "+z"),
+        ("set-alloy", bench.project, "--alloy", fake.ALLOY, "--profile", bench.profile),
+    ):
+        assert bench.main(*command)[0] == cli.EXIT_OK
+    bench.write(
+        "mold_above_open_top_m = 0.0\n"
+        + INPUTS
+        + _riser("flat")
+        + 'open_top = true\n[outer.open_metal]\nkind = "adiabatic"\n'
+    )
+    code, out, err = bench.solidify("--no-file", "--yes", "--pockets")
+    assert code == cli.EXIT_OK, err
+    lines = _lines(out)
+    assert lines["last place to freeze"].endswith("in the riser")
+    assert lines["pockets"].startswith("none was found")
+    assert lines["pockets"].endswith("a riser can run empty while it is still connected")
 
 
 def test_of_many_pockets_the_largest_are_printed_and_the_others_counted(bench: Bench) -> None:

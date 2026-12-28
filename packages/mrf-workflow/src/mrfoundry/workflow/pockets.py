@@ -22,9 +22,12 @@ connected with a riser again, because metal melted, keeps its place in the list 
 can be cut off once more and is then in the list again, so the volumes must not be added up.
 
 A pocket is a place to look at. It is no verdict on porosity: how much metal it lacks depends on the
-shrinkage of the alloy, which is not used here. An empty list is no sign of a sound casting. One
-riser cell that is not fully solid is enough for a region not to be a pocket, and the feeding
-distance and centerline porosity are not covered.
+shrinkage of the alloy, which is not used here.
+
+An empty list does not mean that the casting is fed. A riser that is too small, or not higher than
+the casting, can run empty while it is still connected, because the run does not know how much metal
+it holds. One riser cell that is not fully solid is enough for a region not to be a pocket. The
+feeding distance and centerline porosity are not covered.
 
 Pockets that the grid does not resolve
 --------------------------------------
