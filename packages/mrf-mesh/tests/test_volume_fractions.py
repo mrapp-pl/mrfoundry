@@ -1025,7 +1025,7 @@ that does not grow with the grid stays below ``MEMORY_SLACK_BYTES``."""
 
 MEMORY_SLACK_BYTES = 4_000_000
 """Allowance for the memory that does not grow with the grid in the memory test: a chunk
-of ``MEMORY_CHUNK`` pairs (about 1.7 kB each, module docstring) and Python objects."""
+of ``MEMORY_CHUNK`` pairs (about 0.5 kB each, module docstring) and Python objects."""
 
 
 def test_peak_memory_of_one_shell_is_bounded_per_cell(monkeypatch: pytest.MonkeyPatch) -> None:

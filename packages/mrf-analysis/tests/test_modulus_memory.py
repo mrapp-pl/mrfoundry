@@ -38,7 +38,7 @@ SMALL_CHUNK = 1024
 ``SLACK_BYTES``."""
 
 SMALL_PAIR_CHUNK = 512
-"""(Triangle, column) pairs of the volume fractions at once (about 1.7 kB each), as
+"""(Triangle, column) pairs of the volume fractions at once (about 0.5 kB each), as
 ``SMALL_CHUNK``."""
 
 SMALL_TILE_CELLS = 1 << 13

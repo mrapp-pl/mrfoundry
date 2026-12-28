@@ -152,3 +152,59 @@ class ConductionStep:
                 left the curve of its material during the step; the new arrays are of no use
                 then.
         """
+
+class ColumnPieces:
+    """The pieces of triangles in the columns of a voxel grid.
+
+    Every triangle is clipped to one column of the grid, ``[i, i + 1] x [j, j + 1]`` in voxel units
+    along x and y. A piece that is empty or lies in one side plane of its column is left out; the
+    others keep the order of the triangles. ``mrfoundry.mesh.volume_fractions`` has the method.
+
+    Args:
+        triangles: Corners in voxel units, float64, shape ``(n, 3, 3)``, C-contiguous. They must be
+            finite, which is not checked.
+        column_x: Index ``i`` of the column of every triangle, int64, shape ``(n,)``.
+        column_y: Index ``j``, the same.
+        band_x: Distance along x within which a piece counts as lying at a side plane.
+        band_y: The same along y.
+
+    Raises:
+        TypeError: An argument is not an array, or has another dtype.
+        ValueError: Wrong shape or layout.
+    """
+
+    def __init__(
+        self,
+        triangles: NDArray[np.float64],
+        column_x: NDArray[np.int64],
+        column_y: NDArray[np.int64],
+        band_x: float,
+        band_y: float,
+    ) -> None: ...
+    @property
+    def triangle(self) -> NDArray[np.int64]:
+        """The row of the triangle that each piece is a part of."""
+
+    @property
+    def lowest(self) -> NDArray[np.float64]:
+        """The smallest z of each piece."""
+
+    @property
+    def highest(self) -> NDArray[np.float64]:
+        """The largest z of each piece."""
+
+    @property
+    def at_side(self) -> NDArray[np.bool_]:
+        """Whether each piece lies within the band of one side plane of its column."""
+
+    def area_and_moment(
+        self, reference: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Return the signed area of the projection of every piece along z (counterclockwise
+        positive), and the integral of ``z - reference`` over it, one ``reference`` per piece."""
+
+    def moment_below(
+        self, piece: NDArray[np.int64], plane: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
+        """Return the integral of ``z - plane`` over the part of a piece below a plane, for every
+        pair of a row in the pieces and a height. ValueError when there is no such piece."""
