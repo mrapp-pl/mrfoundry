@@ -22,7 +22,6 @@ from pathlib import PurePosixPath
 from mrfoundry.app.analysis_version_text import (
     newer_analysis_version,
     old_distance_analysis_warnings,
-    predates_triangle_repair,
 )
 from mrfoundry.app.model_readers import STEP_SUFFIXES
 from mrfoundry.app.modulus_text import current_modulus_version, newer_modulus_version
@@ -72,8 +71,7 @@ class StepReason(StrEnum):
     whether one was made."""
     ANALYSIS_NEEDS_RERUN = "analysis_needs_rerun"
     """Step 6: analyses are stored, but each of them ran on another model
-    than the project's casting model, has no modulus of the current or a newer method version, or
-    was stored before the import turned the triangles of its surface that face the wrong way."""
+    than the project's casting model or has no modulus of the current or a newer method version."""
     NEEDS_RISER_RULES = "needs_riser_rules"
     """Step 7: the riser rules (modulus method, feeding distance, neck)."""
     GATING_NOT_STORED = "gating_not_stored"
@@ -144,9 +142,7 @@ def current_analyses(loaded: LoadedProject) -> tuple[int, ...]:
     hashes = {
         index: record.input_model.sha256
         for index, record in enumerate(loaded.project.analyses)
-        if record.input_model.path == model.path
-        and _is_current_modulus(record.modulus)
-        and not predates_triangle_repair(record)
+        if record.input_model.path == model.path and _is_current_modulus(record.modulus)
     }
     content = loaded.files.get(model.path)
     if not hashes or content is None:
@@ -213,11 +209,8 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
        version (:func:`~mrfoundry.app.modulus_text.current_modulus_version`) or of a newer one,
        which a later version of the program stored; an analysis
        stored without a modulus, or with an undefined one (``ModulusRecord.modulus_m`` is
-       ``None``), does not count, and neither does one of a surface whose wrongly facing
-       triangles the import did not turn yet
-       (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`).
-       When analyses are stored but none is current, the step is ``NOT_SET``
-       with the reason ``ANALYSIS_NEEDS_RERUN``.
+       ``None``), does not count. When analyses are stored but none is current, the step is
+       ``NOT_SET`` with the reason ``ANALYSIS_NEEDS_RERUN``.
     10. STEP: a STEP solid is stored under ``cad/``: ``LoadedProject.cad_files`` holds a
        name whose suffix is in ``STEP_SUFFIXES``, in any letter case. A file of another
        format there does not count: STEP export cannot use it. Otherwise, with a casting
