@@ -13,6 +13,7 @@ import pytest
 
 from mrfoundry.assistant import tool_loop, tools
 from mrfoundry.assistant.answer_references import resolve_answer
+from mrfoundry.assistant.answer_text import text_findings
 from mrfoundry.assistant.call_log import (
     CallLog,
     LoggedData,
@@ -716,7 +717,9 @@ def test_answer_notice_shows_the_form_of_a_real_reference() -> None:
     )
     assert "Is it 12 mm?" in quote.text
     # The examples are what the check accepts and rejects.
-    good, bad, no_comparison = re.findall(r"'([A-Z][^']*)'", ANSWER_NOTICE)
+    good, bad, no_comparison, pointer = re.findall(r"'([A-Z][^']*)'", ANSWER_NOTICE)
+    assert text_findings(pointer, ENGLISH, has_warnings=True) == ()
+    assert text_findings(pointer, ENGLISH)
     assert resolve_answer(no_comparison, log=log, wording=ENGLISH).is_accepted
     assert resolve_answer(good, log=log, wording=ENGLISH).is_accepted
     assert not resolve_answer(bad, log=log, wording=ENGLISH).is_accepted

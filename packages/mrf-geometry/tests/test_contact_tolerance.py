@@ -108,3 +108,13 @@ def test_far_from_the_origin_the_tolerance_is_above_the_rounding_of_an_stl_file(
     rounding_m = math.sqrt(3.0) * float(np.spacing(np.float32(10.1)))
     assert rounding_m < contact_tolerance_m(corners) < 10e-6
     assert contact_tolerance_m(-corners) == contact_tolerance_m(corners)
+
+
+def test_the_tolerance_grows_with_the_distance_up_to_a_thousandth_of_the_diagonal() -> None:
+    corners = np.array([[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]])
+    tolerances_m = [contact_tolerance_m(corners + d) for d in (0.0, 1.0, 10.0, 100.0, 1e3, 1e4)]
+
+    assert tolerances_m == sorted(tolerances_m)
+    diagonal_m = float(np.linalg.norm(corners[1]))
+    assert tolerances_m[3] < 0.5e-3 * diagonal_m
+    assert tolerances_m[-1] == pytest.approx(1e-3 * diagonal_m, rel=1e-6)
