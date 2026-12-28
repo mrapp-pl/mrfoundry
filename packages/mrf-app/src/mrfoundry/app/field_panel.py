@@ -914,16 +914,19 @@ class FieldPanel(QDockWidget):
         """The text that the field is not measured to the surface, with the voxel diagonal."""
         if message.startswith(_OLD_BODY_GAP_START):
             # Before the warning about near bodies this one was given for a gap between them too.
+            finer = (
+                self._no_finer_spacing_text()
+                if self._at_cell_limit()
+                else self.tr("A finer voxel spacing may help with a gap, but not with a notch.")
+            )
             return self.tr(
                 "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
                 "apart, or touch or overlap and meet in a sharp notch, so the distance field of "
                 "the whole casting is measured to voxel centers "
                 "outside it and not to its surface: distances can be too large by up to about "
                 "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
-                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
-                "notch. Merge the bodies in CAD "
-                "if they form one casting."
-            ).format(diagonal=diagonal)
+                "grid does not resolve. {finer} Merge the bodies in CAD if they form one casting."
+            ).format(diagonal=diagonal, finer=finer)
         return self.tr(
             "Bodies of the model that touch or overlap meet in a sharp notch or leave slits "
             "between them, narrower than one voxel diagonal ({diagonal} mm), so the distance field "
@@ -1054,7 +1057,9 @@ class FieldPanel(QDockWidget):
                 return f"{text} {self._no_finer_spacing_text()}"
             if warning.quantity == UNRESOLVED_SURFACE_QUANTITY:
                 kept += ". " + self.tr("Walls thinner than a voxel can be missing")
-            if warning.quantity == VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY:
+            if warning.quantity == VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY and (
+                self._result is None or self._result.thinnest_wall_source == "given"
+            ):
                 kept += ". " + self.tr("A given thinnest wall must not be thicker than the model")
             return f"{kept}. {self._no_finer_spacing_text()}"
         return text

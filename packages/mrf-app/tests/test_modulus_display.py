@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
+from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
@@ -39,6 +40,7 @@ from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VolumeFallback, VoxelGrid
 from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning, ModulusRecord
 
 if TYPE_CHECKING:
@@ -420,6 +422,51 @@ def test_the_shown_analysis_tells_whether_the_cell_limit_set_the_grid(
     # The English message of a warning without its value can be one sentence.
     panel.set_result(_shown(_record(warnings=[limit])))
     assert panel.warning_message(deviation.model_copy(update={"value": None})) == f"x {no_finer}"
+
+
+@pytest.mark.gui
+def test_a_stored_warning_about_a_gap_or_a_notch_advises_no_finer_spacing_at_the_cell_limit(
+    qapp: "QApplication", polish: None
+) -> None:
+    from mrfoundry.app.field_panel import _OLD_BODY_GAP_START, FieldPanel
+
+    advice = _translated("A finer voxel spacing may help with a gap, but not with a notch.")
+    no_finer = _translated("The cell limit does not allow a finer voxel spacing.")
+    old = AnalysisWarning(
+        code="low_confidence",
+        message=f"{_OLD_BODY_GAP_START} apart",
+        quantity=BODY_GAP_QUANTITY,
+        value=0.001,
+        valid_min=0.002,
+    )
+    limit = AnalysisWarning(
+        code="low_confidence", message="x", quantity=CELL_LIMIT_QUANTITY, value=0.01
+    )
+    panel = FieldPanel()
+    for warnings in ([old, limit], [old]):
+        panel.set_result(_shown(_record(warnings=warnings)))
+        text = panel.warning_message(old)
+        assert (no_finer in text) == (limit in warnings)
+        assert (advice in text) == (limit not in warnings)
+        assert "{" not in text
+
+
+@pytest.mark.gui
+def test_only_a_given_wall_is_named_at_the_cell_limit(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    few = AnalysisWarning(
+        code="low_confidence", message="x", quantity=VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY, value=1
+    )
+    limit = AnalysisWarning(
+        code="low_confidence", message="x", quantity=CELL_LIMIT_QUANTITY, value=0.01
+    )
+    panel = FieldPanel()
+    for source in ("given", "estimated"):
+        panel.set_result(_shown(_record(warnings=[few, limit], thinnest_wall_source=source)))
+        text = panel.warning_message(few)
+        assert ("A given thinnest wall must not be thicker" in text) == (source == "given")
+        assert text.endswith("The cell limit does not allow a finer voxel spacing.")
 
 
 @pytest.mark.gui
