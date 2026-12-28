@@ -406,6 +406,16 @@ An estimate fits only the saved project: with unsaved changes the window says "T
 changes. The simulation reads the file, so save the project first." The warnings, the missing inputs and
 the reasons of errors are in English, as the command prints them.
 
+The installed program has no public materials, on which a foundry profile builds. There the window has
+one more row, "Public materials:", and calculates only after you have chosen their folder with "Choose
+public materials...", as with the option `--public-materials` of `mrf solidify`. The app suggests no
+folder, and the choice holds for this window only. An empty folder is enough when the profile has every
+material of the run. A folder that cannot be used gives "The folder \<name> cannot be used as the public
+materials. Choose another one. The reason is below." When a material of the profile needs a public one
+that the folder does not have, or contradicts it, the window says that the two do not fit together. A
+change in the folder after the estimate is not noticed: press **Estimate** again. The alloy of the project has to be set with
+[`mrf set-alloy`](user/solidification.md#step-1-make-the-project) there, because **Material > Alloy** has no alloys to offer.
+
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
 several of these windows can be open to compare runs. It needs no project. A file that cannot be read gives
@@ -414,9 +424,6 @@ a message in that window.
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no
 simulation can start, and the main window does not close.
-
-The installed program has no public materials, on which a foundry profile builds. The window says so
-there and does not calculate; `mrf solidify` does, with `--public-materials`.
 
 ## Mold top and parting plane
 
@@ -619,23 +626,24 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
-  \<A> cm²)": V is the volume of the casting in cm³
-  (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A
-  is the cooling area, the surface area of the casting in cm²: the surface of the model without the
-  faces where its separate bodies touch or overlap. It is "undefined" when the region touches no casting
-  surface or no voxel lies inside the solid, and "not computed" for analyses stored before the
-  modulus was added. A modulus computed with an older modulus method version is marked with a
-  warning sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say
-  "Computed with an older modulus method (v3, current v4); run the analysis again." When the whole
-  analysis was stored by an older version, the panel also says "Computed with an older distance
-  analysis (v5, current v6); run the analysis again." An analysis from before mrFOUNDRY turned
-  triangles that face the wrong way at import, of a model that has such triangles, gets "Stored
-  before the program turned triangles that face the wrong way at import; the modulus, the hot spots
-  and the necks can be wrong. Run the analysis again." Its modulus has the same warning sign (⚠) in
-  the column, and the tooltip says that the modulus can be wrong. Use the model of the whole
-  casting:
-  [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
-  and no warning says so.
+  \<A> cm²)": V is the volume of the casting in cm³ (see [How the volume is
+  taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A is the cooling area,
+  the surface area of the casting in cm²: the surface of the model without the faces where its
+  separate bodies touch or overlap. It is "undefined" when the region touches no casting surface or
+  no voxel lies inside the solid, and "not computed" for analyses stored before the modulus was
+  added. A modulus computed with an older modulus method version is marked with a warning sign (⚠)
+  in the **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an
+  older modulus method (v3, current v4); run the analysis again." When the whole analysis was stored
+  by an older version, the panel also says "Computed with an older distance analysis (v5, current
+  v6); run the analysis again." An analysis from before mrFOUNDRY turned triangles that face the
+  wrong way at import, of a model that has such triangles, gets one line for both instead: "Computed
+  with an older distance analysis (v5, current v6), before the program turned triangles that face
+  the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis
+  again." The line about the modulus method then does not ask for it once more. The modulus of such an
+  analysis has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
+  wrong. Use the model of the whole casting: [the modulus of a half model is too
+  small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
+  says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the
@@ -784,7 +792,8 @@ status bar and in the project list.
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
 - The import warnings stored with an analysis appear in the Distance field panel too. For an analysis
   from before mrFOUNDRY turned triangles that face the wrong way, the warnings caused by such triangles
-  are left out when the import turns them now: running the analysis again is enough.
+  are left out when the import turns them now: running the analysis again is enough. The counts in
+  the status bar and in the project list leave them out too; `mrf info` counts all stored warnings.
 
 ## Saving and the .mrcast file
 
@@ -909,7 +918,10 @@ and writes the stored solid to it in the background; the status bar says "STEP f
 selected one sets the STEP schema. AP242 is written as AP242DIS, the Draft International
 Standard version of AP242 that the OCCT library offers. The STEP model
 in the project is read first: when it is refused, because an older version may have stored an
-incomplete solid from it, nothing is written. Then the solid is checked for validity. The file is
+incomplete solid from it, nothing is written. Then the volume and area of the stored solid are
+compared with those of the model: an earlier version may have stored it in the wrong size. If they
+differ, nothing is written, and the message says to create a new project from the STEP file. Then the
+solid is checked for validity. The file is
 written to a temporary file and checked by reading it back (valid solid, the
 same number of solids, shells and faces, volume and area within a tolerance, the same center
 of mass and inertia) before it is moved into place. If that check fails, the message is "The

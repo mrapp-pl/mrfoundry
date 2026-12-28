@@ -172,9 +172,13 @@ To see a results file again later, or one that `mrf solidify` wrote, choose **An
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare
 two runs. It is not available while the app works.
 
-The curves of thermocouples are only in the results file. The installed program does not contain the
-public materials that a foundry profile builds on, so the window cannot calculate there: use the command with
-`--public-materials`. [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
+The curves of thermocouples are only in the results file.
+
+**In the installed program** the window also asks for the folder of the public materials that a foundry
+profile builds on, because the installation does not contain them. Press **Choose public materials...** and
+take the folder that you give to the commands with `--public-materials`; an empty one is enough when your
+profile has every material of the run. **Material > Alloy** has no alloys to offer there, so set the alloy with
+`mrf set-alloy` as in [step 1](#step-1-make-the-project). [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
 
 ## Half of a symmetric casting
 

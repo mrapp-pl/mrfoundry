@@ -1,0 +1,41 @@
+{
+ "model": "tiny",
+ "job": "conv",
+ "in_thread": false,
+ "inside_voxels": 6175,
+ "cells": 8505,
+ "triangles": 12,
+ "asked": [],
+ "runs": [
+  {
+   "seconds": 0.85,
+   "before_mib": 452.6,
+   "added_mib": 140.0,
+   "peak_at_seconds": 0.82,
+   "window_at_peak_mib": 437.9,
+   "child_at_peak_mib": 154.7,
+   "child_peak_mib": 154.7,
+   "samples": 80
+  },
+  {
+   "seconds": 0.88,
+   "before_mib": 452.3,
+   "added_mib": 140.4,
+   "peak_at_seconds": 0.85,
+   "window_at_peak_mib": 437.6,
+   "child_at_peak_mib": 155.1,
+   "child_peak_mib": 155.1,
+   "samples": 83
+  },
+  {
+   "seconds": 0.9,
+   "before_mib": 452.3,
+   "added_mib": 139.0,
+   "peak_at_seconds": 0.87,
+   "window_at_peak_mib": 437.6,
+   "child_at_peak_mib": 153.7,
+   "child_peak_mib": 153.7,
+   "samples": 85
+  }
+ ]
+}
