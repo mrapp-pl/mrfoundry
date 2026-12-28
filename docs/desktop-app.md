@@ -578,7 +578,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   wrong way at import, of a model that has such triangles, gets one line for both instead: "Computed
   with an older distance analysis (v5, current v6), before the program turned triangles that face
   the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis
-  again." The line about the modulus method then does not ask for it once more. The modulus of such an
+  again." The line about the modulus method then does not ask for it once more. When the project also holds a
+  current analysis with a distance field, the panel and the tooltip name its row in the Project
+  panel instead of asking for a new one. The modulus of such an
   analysis has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
   wrong. Use the model of the whole casting: [the modulus of a half model is too
   small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning

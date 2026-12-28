@@ -606,9 +606,16 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-A warning sign (⚠) after a modulus in the Project panel means that the analysis should be run
-again. The tooltip of the modulus gives the reason, which is an older modulus method, triangles
-that face the wrong way, or both; the notes below explain them.
+A warning sign (⚠) after a modulus in the Project panel means that the modulus should not be used.
+The tooltip of the modulus gives the reason, which is an older modulus method, triangles that face
+the wrong way, or both; the notes below explain them. It also says what to do: run the analysis
+again, or show the current analysis that the project already holds.
+
+The notes below ask for a new analysis only when the project holds no current one with a distance
+field. Otherwise they end differently and name it: "The analysis in row 1 of the Project panel
+(2026-12-28 10:00) is current: show that one instead." Click that row. `mrf info` and the report
+then end the note with `analysis 1 is current`, and the warning of `mrf hot-spots` ends with
+`analysis 1 is current; use --analysis 1`. No new analysis is needed then.
 
 The note "Computed with an older modulus method (v3, current v4); run the analysis again": the
 analysis was computed with an earlier version of the modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current

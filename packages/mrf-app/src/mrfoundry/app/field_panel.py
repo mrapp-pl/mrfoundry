@@ -596,6 +596,13 @@ class FieldPanel(QDockWidget):
             "instead."
         ).format(row=row, date=date)
 
+    def _names_current_analysis(self) -> bool:
+        """Whether the notice about the older field shown names the current analysis."""
+        if self._result is None or self._current_analysis is None:
+            return False
+        record = self._result.record
+        return outdated_analysis_version(record) is not None or predates_triangle_repair(record)
+
     def _old_analysis_text(self, record: AnalysisRecord | None, *, named: bool) -> str:
         """Return the notice about an older distance analysis or grid, or ``""``.
 
@@ -782,6 +789,10 @@ class FieldPanel(QDockWidget):
             second = self.tr(
                 "The triangles of the model were turned after the analysis was stored."
             )
+            return f"{first} {second}"
+        if reason is VolumeFallback.OTHER_SOLID and self._names_current_analysis():
+            # The notice about the old analysis names the current one, which is of this model.
+            second = self.tr("The surface mesh is not the one the voxel grid was made from.")
             return f"{first} {second}"
         advice = {
             VolumeFallback.UNDETERMINED_CELLS: self.tr(

@@ -59,6 +59,7 @@ __all__ = [
     "surface_turned_since_stored",
     "turned_since_stored",
     "with_turned_surface_reason",
+    "without_new_analysis_advice",
     "without_unturned_triangles",
 ]
 
@@ -98,6 +99,10 @@ _TURNED_SURFACE_MESSAGE: Final = (
     "the volume V of the modulus V/A is counted in whole voxels, so the modulus of a feeding zone "
     f"can be several percent too large or too small: {TURNED_SURFACE_REASON}"
 )
+
+_OTHER_MODEL_ADVICE: Final = "; run the analysis again on this model"
+"""The end of the warning of :mod:`mrfoundry.analysis.modulus` that the volume is counted in whole
+voxels because the grid was made from another surface."""
 
 _IMPORT_QUANTITY: Final = "import"
 """Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
@@ -239,6 +244,21 @@ def with_turned_surface_reason(warnings: Iterable[AnalysisWarning]) -> tuple[Ana
     quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
     return tuple(
         warning.model_copy(update={"message": _TURNED_SURFACE_MESSAGE})
+        if warning.quantity == quantity
+        else warning
+        for warning in warnings
+    )
+
+
+def without_new_analysis_advice(warnings: Iterable[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
+    """``warnings`` of the hot spot step, next to a notice that names the current analysis.
+
+    For an old analysis of another model the step also asks for a new analysis on this model, but
+    the current one is of this model. The reason stays.
+    """
+    quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
+    return tuple(
+        warning.model_copy(update={"message": warning.message.removesuffix(_OTHER_MODEL_ADVICE)})
         if warning.quantity == quantity
         else warning
         for warning in warnings

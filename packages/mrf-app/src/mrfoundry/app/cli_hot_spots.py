@@ -219,6 +219,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         old_distance_analysis_warnings,
         surface_turned_since_stored,
         with_turned_surface_reason,
+        without_new_analysis_advice,
         without_unturned_triangles,
     )
     from mrfoundry.app.feeding_zone_rows import (
@@ -297,6 +298,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if old_analysis and (index := current_field_analysis(loaded)) is not None:
         current_number = index + 1
         old_analysis = old_distance_analysis_warnings(record, current_number)
+    found = with_turned_surface_reason(result.warnings) if turned else result.warnings
+    if current_number is not None:
+        found = without_new_analysis_advice(found)
     messages = _distinct_messages(
         old_analysis,
         newer_distance_analysis_warnings(record),
@@ -307,7 +311,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             imported.warnings,
         ),
         imported.warnings,
-        with_turned_surface_reason(result.warnings) if turned else result.warnings,
+        found,
         convergence.warnings if convergence is not None else (),
         routes.warnings if routes is not None else (),
         route_comparison.warnings if route_comparison is not None else (),

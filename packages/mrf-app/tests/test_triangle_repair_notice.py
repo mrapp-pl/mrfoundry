@@ -206,8 +206,10 @@ def test_info_asks_for_a_new_analysis(
     assert f"{STEP_6}not_set (analysis_needs_rerun)" in lines  # its modulus method is older too
 
     lines = _run("info", repeated, capsys)[0].splitlines()
-    assert lines.count(CLI_NOTE) == 1
-    assert lines.index(CLI_NOTE) < lines.index("analysis 2:")  # the old one is still in the file
+    assert CLI_NOTE not in lines
+    named = f"{CLI_NOTE.partition('; run the')[0]}; analysis 2 is current"
+    assert lines.count(named) == 1
+    assert lines.index(named) < lines.index("analysis 2:")  # the old one is still in the file
     assert f"{STEP_6}done" in lines
 
 
@@ -226,8 +228,16 @@ def test_hot_spots_warn_first_about_the_old_analysis(
 def test_the_report_has_a_note_at_the_old_analysis_only(
     old: Path, sound: Path, repeated: Path
 ) -> None:
-    row = f"<th>Analysis note</th><td>{REPORT_NOTE}</td>"
-    for project, count in ((old, 1), (sound, 0), (repeated, 1)):
+    named = (
+        f"{NOTE.partition('; run the')[0]}; analysis 2 is current; repair the orientation in CAD "
+        "only if that one still asks for it"
+    )
+    for project, count, note in (
+        (old, 1, REPORT_NOTE),
+        (sound, 0, REPORT_NOTE),
+        (repeated, 1, named),
+    ):
+        row = f"<th>Analysis note</th><td>{note}</td>"
         for fmt in ("html", "pdf"):
             report = render_loaded_report_html(load_project(project), "0" * 64, fmt)
             assert report.count(CAUSE) == count
