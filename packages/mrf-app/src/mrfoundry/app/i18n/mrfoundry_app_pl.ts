@@ -3207,7 +3207,7 @@ Aby ją zapisać, uruchom analizę ponownie.</translation>
         <source>The analysis shown in the window is not stored in the project {name}, so the report will not contain it. The report shows only the analyses stored in the project.
 To get this analysis into the report, cancel and run it again first.</source>
         <translation>Analiza pokazana w oknie nie jest zapisana w projekcie {name}, więc nie będzie jej w raporcie. Raport zawiera tylko analizy zapisane w projekcie.
-Aby ta analiza znalazła się w raporcie, anuluj i najpierw uruchom ją ponownie.</translation>
+Aby ta analiza znalazła się w raporcie, anuluj eksport i uruchom ją ponownie.</translation>
     </message>
     <message>
         <source>Export without this analysis</source>

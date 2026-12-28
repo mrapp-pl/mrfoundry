@@ -817,11 +817,13 @@ thread right after it. It writes the report of the project **as saved in its fil
 bar says
 "Report written: \<file>".
 
-An analysis is stored when it finishes, so the report contains the one the window shows. The
-exception is an analysis that another program overwrote in the file ("Analysis not stored"). While
-it is shown, the app first says in "Analysis not in the report" that the report will not contain it
+An analysis is stored when it finishes, so the report normally contains the one the window shows.
+While an analysis is shown that another program overwrote right after it was stored ("Analysis not
+stored"), the app first says in "Analysis not in the report" that the report will not contain it
 and shows only the analyses stored in the project. **Export without this analysis** goes on;
 **Cancel** (the default button, also Esc) writes nothing, so that you can run the analysis again.
+The app does not notice a program that replaces the file later, and then does not ask: the report
+lacks the analyses that program dropped. **File > Save** before the export adds them back.
 
 Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report.
 With unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project

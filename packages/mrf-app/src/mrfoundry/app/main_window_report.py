@@ -92,11 +92,11 @@ def export_report_dialog(window: "MainWindow") -> bool:
     """Ask for an HTML or PDF file and write the report of the open project to it.
 
     The report is rendered from the project file as saved. Analyses are stored when they
-    finish, so the file holds the one shown, unless another program overwrote it
-    (``ShownAnalysis.overwritten``): then the user is asked first whether to go on without it
-    (:func:`_ask_export_without_shown_analysis`). Edits that are not saved yet (mold top,
-    parting plane, alloy) would be missing too, so with unsaved changes the user is asked
-    next: save and export, export the saved version, or cancel (see
+    finish. When the window knows that another program overwrote the one shown
+    (``ShownAnalysis.overwritten``; a file replaced later is not noticed), the user is asked
+    first whether to go on without it (:func:`_ask_export_without_shown_analysis`). Edits
+    that are not saved yet (mold top, parting plane, alloy) would be missing too, so with
+    unsaved changes the user is asked next: save and export, export the saved version, or cancel (see
     :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
     export starts once it has succeeded (``then`` of ``MainWindow.save_current_project``);
     when the save fails, its error dialog shows and nothing is exported. The file is
