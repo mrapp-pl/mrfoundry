@@ -236,6 +236,31 @@ def test_a_wrong_value_names_the_key(tmp_path: Path, text: str, message: str) ->
         assert found.startswith(message), found
 
 
+@pytest.mark.parametrize(
+    ("heading", "table"),
+    [
+        (BODY, "bodies[1]"),
+        ('[[thermocouples]]\nname = "a"\nposition_m = [0, 0, 0]\n', "thermocouples[1]"),
+        ("[pour_temperature_k]\nvalue = 1000\n", "pour_temperature_k"),
+        ("[mold_temperature_k]\nvalue = 300\n", "mold_temperature_k"),
+        ("[outer]\n", "outer"),
+        ('[outer.open_metal]\nkind = "adiabatic"\n', "outer.open_metal"),
+        ("[outer.sides]\n", "outer.sides"),
+        *((f'[outer.sides.{side}]\nkind = "adiabatic"\n', f"outer.sides.{side}") for side in Side),
+    ],
+    ids=lambda text: text.splitlines()[0],
+)
+def test_only_a_key_of_the_root_below_a_table_heading_is_called_misplaced(
+    tmp_path: Path, heading: str, table: str
+) -> None:
+    assert _error(tmp_path, heading + "spacing_m = 0.01") == (
+        f"{table}.spacing_m: stands below a table heading, so it belongs to that table; "
+        "move it above the first line in brackets"
+    )
+    unknown = _error(tmp_path, heading + "spacing = 0.01")
+    assert unknown.startswith(f"{table}.spacing: unknown key; the keys here are "), unknown
+
+
 def test_a_missing_file_and_a_folder_are_errors(tmp_path: Path) -> None:
     for path in (tmp_path / "none.toml", tmp_path):
         with pytest.raises(SolidificationInputFileError):
