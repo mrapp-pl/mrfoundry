@@ -12,9 +12,9 @@ the texts share are defined here once: :data:`BYTES_PER_GIB` for that conversion
 
 Every figure comes from ``docs/measurements/hot-spots.md``, section "Box and metal
 (2026-12-25)", except the memory of the window (below): software
-measurements of one Linux computer on fictitious shapes, 3 runs each, no castings. They are **indicative**: another PC, or a busy one, can need more. The memory
-figures are peaks polled every 5 ms, so they are lower bounds of the true peak; nothing here is
-a prediction or a limit.
+measurements of one Linux computer on fictitious shapes, 3 runs each, no castings. They are
+**indicative**: another PC, or a busy one, can need more. The memory figures are peaks polled every
+5 ms, so they are lower bounds of the true peak; nothing here is a prediction or a limit.
 
 * **Memory:** cells of the box times one figure plus voxels in the metal times another
   (:data:`MEMORY_BYTES_PER_CELL`, :data:`MEMORY_BYTES_PER_INSIDE_VOXEL`; for the check
