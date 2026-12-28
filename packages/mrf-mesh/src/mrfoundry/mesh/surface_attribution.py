@@ -292,8 +292,8 @@ class SurfaceAttribution:
         border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
             :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
             regions, and around faces drawn twice in one plane, are resolved to this width.
-            1 also when one region is the whole casting, no two bodies are near each other and
-            none runs through itself, because then there is no such border.
+            1 also when one region is the whole casting, no two bodies and no two voids are near
+            each other and none runs through itself, because then there is no such border.
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
             "Internal surface"). If not, the internal surface is part of the areas above. Also
             true for bodies that are apart from each other, which have no internal surface.

@@ -63,12 +63,16 @@ the two-dimensional R2 low-discrepancy sequence, about :data:`SAMPLES_PER_VOXEL_
 points per voxel face of surface. Where bodies overlap, the gap and thin-section measures
 count only the points on the boundary of the material
 (:func:`~mrfoundry.geometry.shells.on_material_boundary`): a face of one body inside
-another has material on both sides and is neither a gap nor a section. Where the triangles
+another has material on both sides and is neither a gap nor a section. The surface measure
+leaves out the other points too: a face of one void inside another has no material on either
+side, and no grid puts any there (issue #2685: two overlapping voids drove the automatic grid
+to its cell limit). Where the triangles
 are not consistently oriented, the points where the parity differs on the two sides of the
 surface count (:class:`~mrfoundry.geometry.shells.ParitySurface`), so the contact of two
 bodies is no gap either. The test casts rays
 against every shell, so it is taken only on the points where it can change a measure: the
-points without an outside voxel nearby, and the points of the thin-section measure only
+points without an outside or without an inside voxel nearby, and the points of the thin-section
+measure only
 when some point lies on a thin section with every point taken into account (leaving points
 out can only remove thin sections). On a body with a void it used to be taken on every
 point and made the fill check 2.5 to 4 times slower than the rest of the pass (review of
@@ -452,9 +456,17 @@ class _NeighborhoodFlags:
 
 
 def _neighborhood_flags(
-    grid: VoxelGrid, points: NDArray[np.float64], boundary: _Boundary
+    grid: VoxelGrid,
+    points: NDArray[np.float64],
+    boundary: _Boundary,
+    *,
+    material_known: bool = False,
 ) -> _NeighborhoodFlags:
-    """The samples counted by the surface and the gap measure of the module docstring."""
+    """The samples counted by the surface and the gap measure of the module docstring.
+
+    With ``material_known`` (consistently oriented triangles) the surface measure leaves out the
+    points off the boundary of the material. Without it they stay: the parity rule leaves the
+    overlap of two bodies empty, which is worth a warning."""
     spacing = np.asarray(grid.spacing_m)
     shape = np.asarray(grid.shape)
     voxel = np.floor((points - np.asarray(grid.origin_m)) / spacing).astype(np.int64)
@@ -474,7 +486,11 @@ def _neighborhood_flags(
     candidates = np.flatnonzero(~outside[inverse])
     closed = np.zeros(len(points), dtype=bool)
     closed[candidates[boundary.of(candidates)]] = True
-    return _NeighborhoodFlags(without_inside=~inside[inverse], without_outside=closed)
+    without_inside: NDArray[np.bool_] = ~inside[inverse]
+    if material_known:
+        lost = np.flatnonzero(without_inside)
+        without_inside[lost] = boundary.of(lost)
+    return _NeighborhoodFlags(without_inside=without_inside, without_outside=closed)
 
 
 @dataclass(frozen=True)
@@ -749,7 +765,9 @@ def check_fill(
         raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
     samples = _Samples.of(triangles_m, grid.spacing_m)
     boundary = _Boundary(samples.points, samples.index, on_boundary)
-    shares = _neighborhood_flags(grid, samples.points, boundary).shares()
+    shares = _neighborhood_flags(
+        grid, samples.points, boundary, material_known=inward_normals is not None
+    ).shares()
     thin: _ThinSections | None = None
     if thin_section_m is not None and inward_normals is not None:
         thin = _thin_sections(
@@ -933,7 +951,9 @@ def locate_fill_check(
     triangles = len(triangles_m)
     samples = _Samples.of(triangles_m, grid.spacing_m)
     boundary = _Boundary(samples.points, samples.index, on_boundary)
-    flags = _neighborhood_flags(grid, samples.points, boundary)
+    flags = _neighborhood_flags(
+        grid, samples.points, boundary, material_known=inward_normals is not None
+    )
     index = samples.index
     queried: NDArray[np.int64] | None = None
     hits: NDArray[np.int64] | None = None

@@ -28,7 +28,7 @@ def _sphere(center_mm: ArrayLike, turned_deg: float = 0.0) -> Part:
     return np.asarray(sphere.vertices) @ turn.T + np.asarray(center_mm), np.asarray(sphere.faces)
 
 
-def _modulus(*voids: Part, order: int = 1) -> RegionModulus:
+def _mesh(*voids: Part, order: int = 1) -> SurfaceMesh:
     """A cube with the voids, as triangles that face into them."""
     vertices, faces = _box([0.0] * 3, [SIDE_MM] * 3)
     all_vertices, all_faces, count = [vertices], [faces], len(vertices)
@@ -36,7 +36,11 @@ def _modulus(*voids: Part, order: int = 1) -> RegionModulus:
         all_vertices.append(void_vertices)
         all_faces.append(void_faces[:, ::-1] + count)
         count += len(void_vertices)
-    mesh = SurfaceMesh.from_arrays(np.vstack(all_vertices) / 1000.0, np.vstack(all_faces))
+    return SurfaceMesh.from_arrays(np.vstack(all_vertices) / 1000.0, np.vstack(all_faces))
+
+
+def _modulus(*voids: Part, order: int = 1) -> RegionModulus:
+    mesh = _mesh(*voids, order=order)
     return casting_modulus(generate_voxel_grid(mesh, SPACING_M).grid, mesh)
 
 
@@ -94,3 +98,23 @@ def test_voids_with_a_wall_between_them_keep_their_whole_surface() -> None:
     result = _modulus(_box([20] * 3, [45, 80, 80]), _box([55, 20, 20], [80, 80, 80]))
 
     assert result.cooling_area_m2 == pytest.approx((600.0 + 4 * (36.0 + 30.0)) * 1e-4, rel=1e-3)
+
+
+@pytest.mark.parametrize("spacing_m", [None, SPACING_M])
+@pytest.mark.parametrize("name", BOXES)
+def test_the_faces_between_voids_are_no_lost_wall(name: str, spacing_m: float | None) -> None:
+    # The automatic grid went to its cell limit, 99 million cells, to find the wall.
+    mesh = _mesh(*BOXES[name][0])
+
+    generated = generate_voxel_grid(mesh, spacing_m, max_cells=2_000_000)
+
+    assert np.prod(generated.grid.shape) < 500_000
+    assert "unresolved_surface_fraction" not in {w.quantity for w in generated.warnings}
+
+
+def test_a_thin_wall_between_voids_is_still_reported_as_lost() -> None:
+    mesh = _mesh(_box([20] * 3, [49.8, 80, 80]), _box([50.2, 20, 20], [80, 80, 80]))
+
+    generated = generate_voxel_grid(mesh, SPACING_M)
+
+    assert "unresolved_surface_fraction" in {w.quantity for w in generated.warnings}

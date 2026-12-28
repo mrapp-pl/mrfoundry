@@ -421,8 +421,8 @@ class MaterialBoundary:
     single shell is only tested when ``self_crossing`` flags it. In a void that runs through
     itself, the faces of one part inside the other have no material on either side: they are not on
     the boundary either (issue #2519). The same holds for the faces of a void inside another void,
-    or where two voids touch (issue #2685). Otherwise every point of a single shell is on the
-    boundary.
+    or where two voids touch (issue #2685). Every point of a single shell that does not run through
+    itself is on the boundary.
     So it is for a mesh that is not consistently oriented, whose shells do not tell the material
     side: the parity rule then decides, and :class:`ParitySurface` tells where the surface
     separates.

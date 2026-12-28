@@ -145,6 +145,8 @@ counted, and the modulus was too small. The import warns about such a body, beca
 wrong.
 
 Voids that overlap or touch, such as a cavity drawn from two shells, cool the metal around them only.
+Two voids that touch on a curved face whose facets do not match are an exception, as for bodies: the
+narrow slits between the facets count in part.
 Before modulus method version 14 the surface of one void inside the other counted too: a void of 30 mm
 radius drawn twice in a cube of 100 mm, one copy turned by 90°, gave a cooling area that was 16 % too
 large and a modulus that was too small.
