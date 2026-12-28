@@ -45,8 +45,9 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
   - Step 6 has the reason "No stored analysis fits the current model and modulus method; run the
     analysis again." when the project holds analyses but none of them is current. Without any
     stored analysis step 6 is "Not set" with no reason. The Project panel marks each stored modulus
-    from an older modulus method or from such triangles with a warning sign (⚠), also when a newer
-    analysis has made step 6 "Done".
+    from an older modulus method with a warning sign (⚠), and the tooltip says so when the analysis
+    is also from before mrFOUNDRY turned triangles that face the wrong way at import. The sign stays
+    when a newer analysis has made step 6 "Done".
   - Step 10 stays "Not set" for good when the project has no STEP solid, and the reason says why
     (row 10 above): "The model is not a STEP file, so the project has no solid to export." in a
     project made from an STL file, and "The solid of the STEP model was not stored when the
