@@ -464,6 +464,34 @@
         <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
     </message>
     <message>
+        <source>Riser zone {zone}, position {position} mm</source>
+        <translation>Strefa z nadlewem {zone}, położenie {position} mm</translation>
+    </message>
+    <message>
+        <source>Zones {first} and {second}, position {position} mm</source>
+        <translation>Strefy {first} i {second}, położenie {position} mm</translation>
+    </message>
+    <message>
+        <source>Zone {far} runs across a gap of {gap} mm at {position} mm.</source>
+        <translation>Przez strefę {far} przebiega szczelina o szerokości {gap} mm, w położeniu {position} mm.</translation>
+    </message>
+    <message>
+        <source>The neck between zones {far} and {near} lies in the gap between two bodies. The gap is {gap} mm wide, at {position} mm.</source>
+        <translation>Przewężenie między strefami {far} i {near} leży w szczelinie między dwiema bryłami. Szczelina ma szerokość {gap} mm, w położeniu {position} mm.</translation>
+    </message>
+    <message>
+        <source>More gaps on this route: {count}.</source>
+        <translation>Dalsze szczeliny na tej drodze: {count}.</translation>
+    </message>
+    <message>
+        <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
+        <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
+    </message>
+    <message>
+        <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone} lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
+        <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone} leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
+    </message>
+    <message>
         <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
         <translation>Drogi zasilania: zaznacz w tabeli stref strefy, na których stoi nadlew (Ctrl+klik, aby zaznaczyć więcej niż jedną); nie ma wartości domyślnej.</translation>
     </message>
@@ -1315,6 +1343,14 @@
         <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
     </message>
     <message>
+        <source>There is a gap of {gap} mm between two separate bodies here. If they form one casting, such as a riser and the part it feeds, merge them in CAD and repeat the analysis. If the gap is meant, no metal flows across it.</source>
+        <translation>Między dwiema osobnymi bryłami jest tu szczelina o szerokości {gap} mm. Jeśli bryły tworzą jeden odlew, na przykład nadlew i zasilana przez niego część, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, metal przez nią nie dopłynie.</translation>
+    </message>
+    <message>
+        <source>The route from this feeding zone to the riser leads across a gap between two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its own riser or put a chill on it.</source>
+        <translation>Droga zasilania z tej strefy do nadlewu prowadzi przez szczelinę między dwiema osobnymi bryłami, które siatka wokseli połączyła. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, metal przez nią nie dopłynie: daj części za nią własny nadlew albo zastosuj ochładzalnik.</translation>
+    </message>
+    <message>
         <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
         <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
     </message>
@@ -1325,6 +1361,14 @@
     <message>
         <source>A feeding zone is fed at one voxel spacing and unfed at the other. Give the zone a riser of its own.</source>
         <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie. Daj strefie własny nadlew.</translation>
+    </message>
+    <message>
+        <source>The largest deficit on the feeding route of a zone changes by {change} mm between the two voxel spacings, more than the voxel grid explains. A route leads across a gap between two separate bodies that the grid joined, and padding does not close a gap. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, give the zone a riser of its own.</source>
+        <translation>Największy niedobór na drodze zasilania strefy zmienia się między dwoma rozmiarami woksela o {change} mm, bardziej niż wyjaśnia to siatka wokseli. Droga prowadzi przez szczelinę między dwiema osobnymi bryłami, które siatka połączyła, a pogrubienie przewężeń nie zamknie szczeliny. Jeśli bryły tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
+    </message>
+    <message>
+        <source>A feeding zone is fed at one voxel spacing and unfed at the other, because its route leads across a gap between two separate bodies that only one of the grids joins. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, give the zone a riser of its own.</source>
+        <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie, bo jej droga zasilania prowadzi przez szczelinę między dwiema osobnymi bryłami, które łączy tylko jedna z siatek. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
     </message>
     <message>
         <source>The change of the feeding between the two voxel spacings was not checked (zones: {count}).</source>

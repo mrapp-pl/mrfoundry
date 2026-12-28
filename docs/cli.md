@@ -826,7 +826,9 @@ The `route result:` line is a verdict of its own; `result:` does not depend on t
 `not converged` when a zone is fed on one grid only, or when a largest deficit changes by more than
 its limit. A warning then names the zone, the routes and the deficits, and says what to do: a riser
 of its own for a zone fed on one grid only; otherwise plan for at least the larger deficit, or check
-on a finer grid. When the route changed and the larger deficit comes from the hot spot of another
+on a finer grid. When a route leads across a gap between two separate bodies that the grid joined,
+the warning says that instead: merge the bodies in CAD if they form one casting, or give the zone a
+riser of its own if the gap is meant. When the route changed and the larger deficit comes from the hot spot of another
 zone on the way, the warning names that hot spot (`past hot spot N`). It names the cause when the
 grids show it: two ways that are nearly equally wide, a zone that exists on one grid only, or zones
 that touch on one grid only. Another route with a deficit within the limit is printed but is no
