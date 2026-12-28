@@ -886,7 +886,9 @@ class PreparedSolidification:
 
     @property
     def warnings(self) -> tuple[AnalysisWarning, ...]:
-        """What is known before the run; the result has these warnings and those of the run."""
+        """What is known before the run: about the import, the inputs, the materials, the grid,
+        the bodies in it and the places of the thermocouples. The result has these
+        warnings and those of the run."""
         return self._warnings
 
     def run(
@@ -1103,7 +1105,9 @@ def prepare_solidification(
     separate_risers = _separate_risers_warnings(inputs.bodies, check_cancelled)
 
     stages.start(STAGE_RUN_ESTIMATE)
-    estimate = _estimate(domain, inputs, given, limits, update_step, observers, check_cancelled)
+    estimate, input_warnings = _estimate(
+        domain, inputs, given, limits, update_step, observers, check_cancelled
+    )
     stages.stop()
 
     warnings = [
@@ -1112,6 +1116,8 @@ def prepare_solidification(
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
         *(_rule_warning(w) for w in separate_risers),
+        # Those of the solver, in its order: the result has them again, and each only once.
+        *(_rule_warning(w) for w in (*domain.warnings, *input_warnings)),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -1753,6 +1759,7 @@ class _Trial:
         self.starts: list[float] = []
         self.time_step_s = 0.0
         self.problem: ConductionProblem | None = None
+        self.input_warnings: tuple[RuleWarning, ...] = ()
 
     def __call__(self, problem: ConductionProblem) -> UpdateStep:
         self.problem = problem
@@ -1760,6 +1767,24 @@ class _Trial:
 
     def seconds_per_step(self) -> float:
         return statistics.median(np.diff(self.starts).tolist())
+
+
+class _InputWarnings:
+    """Observer of the trial that keeps what the solver says about the inputs."""
+
+    name: Final = "mrfoundry.workflow.input_warnings"
+
+    def __init__(self, trial: _Trial) -> None:
+        self._trial = trial
+
+    def start(self, run: ObservedRun) -> None:
+        self._trial.input_warnings = run.input_warnings
+
+    def observe(self, step: ObservedStep) -> None:
+        pass
+
+    def finish(self) -> ObserverReport:
+        return ObserverReport()
 
 
 class _TimedStep:
@@ -1789,8 +1814,9 @@ def _estimate(
     update_step: UpdateStepFactory,
     observers: Sequence[EstimatedObserver],
     check_cancelled: CancelCheck | None,
-) -> RunEstimate:
-    """Estimate the run and refuse it above a limit."""
+) -> tuple[RunEstimate, tuple[RuleWarning, ...]]:
+    """Estimate the run and refuse it above a limit; with the warnings of the solver about the
+    inputs, which its trial finds."""
     cells = domain.domain.cell_count
     metal_cells = sum(domain.domain.cells_of(n) for n in domain.domain.table.metal_ids)
     # The state at the end is stored after the last step, when the memory of the step is free.
@@ -1808,7 +1834,15 @@ def _estimate(
 
     trial = _Trial(update_step, check_cancelled)
     try:
-        _simulate(domain, inputs, given.materials, given.pour, given.mold, trial)
+        _simulate(
+            domain,
+            inputs,
+            given.materials,
+            given.pour,
+            given.mold,
+            trial,
+            observers=[_InputWarnings(trial)],
+        )
         trial.starts.append(time.perf_counter())  # a run of fewer steps than the trial
     except _TrialOver:
         pass
@@ -1826,7 +1860,7 @@ def _estimate(
         duration_s=steps * trial.seconds_per_step(),
     )
     _refuse_above(estimate, limits, inputs.settings)
-    return estimate
+    return estimate, trial.input_warnings
 
 
 def _bytes_per_cell(update_step: UpdateStepFactory) -> int:
