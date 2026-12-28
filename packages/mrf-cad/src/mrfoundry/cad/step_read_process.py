@@ -603,7 +603,7 @@ def close_idle_step_readers() -> None:
     An idle reader holds a few hundred MiB. For a program that has read its last STEP file but
     goes on for a while; without this the reader ends with the program. Call it from any thread:
     a reader that another thread reads with is not idle and goes on. A later read starts a new
-    reader, which takes about a second.
+    reader.
     """
     with _IDLE_STEP_READERS_LOCK:
         readers = _idle_step_readers.copy()

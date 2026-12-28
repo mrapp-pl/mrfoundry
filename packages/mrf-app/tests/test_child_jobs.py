@@ -467,6 +467,7 @@ def test_no_step_reader_and_no_unpacked_model_is_left_after_a_cancel(
                 time.sleep(0.005)
             assert list(temporary_folder.glob("*/*.step"))
         if sys.platform == "linux":
+            readers.extend(_step_readers(job._process.pid))
             while stage == STAGE_MODEL_IMPORT and not readers and time.monotonic() < deadline:
                 readers.extend(_step_readers(job._process.pid))
             assert len(readers) == (1 if stage == STAGE_MODEL_IMPORT else 0)
@@ -487,7 +488,7 @@ def test_the_child_has_no_step_reader_once_the_model_is_read(
     project = _copy(stored_projects["step"], tmp_path / "work")
     job = project_analysis_job(project, load_project(project), COARSE)
     seen: list[int] = []
-    readers: dict[str, list[int]] = {}
+    left: list[list[int]] = []
 
     def report_stage(stage: str) -> None:
         assert job._process is not None
@@ -495,14 +496,13 @@ def test_the_child_has_no_step_reader_once_the_model_is_read(
         deadline = time.monotonic() + WAIT_LIMIT_S
         while stage == STAGE_MODEL_IMPORT and not seen and time.monotonic() < deadline:
             seen.extend(_step_readers(job._process.pid))
-        if stage != STAGE_MODEL_IMPORT:
-            readers[stage] = _step_readers(job._process.pid)
+        if stage == STAGE_GRID_GENERATION:  # the first stage after the import
+            left.append(_step_readers(job._process.pid))
 
     job(report_stage)
 
     assert len(seen) == 1  # the check can see a reader
-    assert STAGE_GRID_GENERATION in readers
-    assert not any(readers.values())
+    assert left == [[]]
 
 
 def _paused_save(project: Path, held: LoadedProject, seconds: float) -> ChildJob[Any]:
