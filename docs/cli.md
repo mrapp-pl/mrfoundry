@@ -534,9 +534,8 @@ reason. The words are fixed identifiers, not translated:
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
-  stored, but each ran on another model than the project's, has no modulus of the current
-  or a newer method version, or has the `analysis note:` about triangles that face the wrong
-  way), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
+  stored, but each ran on another model than the project's or has no modulus of the current
+  or a newer method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
   calculation is not stored in the project), `yield_not_stored` (step 9: the yield belongs to
   the gating calculation, for the gating mass and the riser volumes entered there, and is not
   stored either), `model_not_step` (step 10: the casting model
@@ -860,14 +859,20 @@ field was stored by an older version of the distance analysis, the first warning
 the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
 should be run again. A warning in the same place says so for an analysis from before mrFOUNDRY
 turned triangles that face the wrong way at import, when the model has such triangles; the modulus
-can then be wrong too. The convergence check calculates its own fields at h and h/2 with the current
-version, so its numbers can differ from those of the stored field above them. When a later version
+can then be wrong too. For a field from before version 5 of the distance analysis,
+which measured to the voxel centers, two notes come after the results, and again on stderr after
+the warnings. The `convergence note:` says that the convergence check
+calculates its own fields at h and h/2 with the current version, so its numbers cannot be compared
+with those of the stored field. The `padding note:`, where a warning advises to pad the necks, says
+that the padding can be too small. When a later version
 of the program stored the field, the first warning says that instead and advises to update
 mrFOUNDRY. Then come the warnings stored with the chosen analysis, which `mrf analyze` printed too
 (for example a gap closed on the grid or an unlikely length unit), then those of reading the model
 again, then those of the hot spots and of the two checks. A warning with the same text is printed once. A stored import
 warning whose text is outdated is left out when reading the model again gives the same warning in
-today's words. When more than four
+today's words. A stored warning about the voxel volume is
+left out when an older modulus method gave it: the command checks the volumes of its own moduli with
+the current method. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
 undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot

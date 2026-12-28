@@ -303,6 +303,12 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   result is there; the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
+- **"Analysis not stored"** (with a project only): another program (a second window or `mrf`)
+  replaced the project file while the app stored the result, so the new analysis is not in it. The
+  result stays on the screen, and the status bar and the Distance field panel say that it is not
+  stored. File > Save does not store it either: run the analysis again. The app reads the file back
+  once, right after storing the result, so it does not notice a program that replaces the file
+  later; in that case the window still holds the analysis, and File > Save adds it back.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
@@ -494,6 +500,10 @@ Describes the imported file, one item per line:
   "Surface area: not available (separate bodies touch or overlap)" when the import warnings say
   that separate bodies overlap, or when flat faces of separate bodies are found to touch: the
   area would then count surface that lies inside the metal.
+  It reads "Surface area: not available (the surface runs through itself)" when the import
+  warnings say that one closed body runs through itself, for the same reason. When separate bodies
+  overlap as well, the text about the separate bodies is shown. Separate bodies that only touch are
+  not looked for in such a model, so the text about the surface that runs through itself stays.
   It reads "Surface area: not available (could not check whether separate bodies touch)" when
   the search for touching faces would take too much work for this model and stops before it has
   checked everything. No contact was found then, and the bodies may well be apart, but the area
@@ -546,7 +556,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   analysis (v5, current v6); run the analysis again." An analysis from before mrFOUNDRY turned
   triangles that face the wrong way at import, of a model that has such triangles, gets "Stored
   before the program turned triangles that face the wrong way at import; the modulus, the hot spots
-  and the necks can be wrong. Run the analysis again." Use the model of the whole casting:
+  and the necks can be wrong. Run the analysis again." Its modulus has the same warning sign (⚠) in
+  the column, and the tooltip says that the modulus can be wrong. Use the model of the whole
+  casting:
   [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
   and no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
@@ -560,7 +572,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
   (sphere), in mm. It is a comparison with ideal shapes, not the modulus.
 - **Computed in**: the computing time in seconds.
-- "Stored in the project." or "Not saved: no project is open."
+- "Stored in the project.", "Not saved: no project is open." or "Not stored: another program
+  replaced the project file."
 
 Numbers of the modulus, V and A are shown with four significant digits.
 

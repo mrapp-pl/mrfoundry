@@ -7,7 +7,8 @@ or its range with the three edges in the tool tip), the thinnest wall in millime
 estimate with its uncertainty, "not determined" when part of the solid is not resolved; see
 :mod:`mrfoundry.app.wall_text`), the solidification modulus of the whole casting in
 millimeters (ADR 0005; an en dash for analyses stored before it was computed, see
-:mod:`mrfoundry.app.modulus_text`), and the number of warnings. The columns are as wide as
+:mod:`mrfoundry.app.modulus_text`), and the number of warnings. A modulus that a new analysis would
+correct has a warning sign (:meth:`ProjectPanel.modulus_notices`). The columns are as wide as
 their headers and contents, and the panel as wide as the columns. The values come in meters
 from the stored :class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only
 (rule 1). A click on a row, or Enter on the selected row, asks the window to show that analysis's
@@ -33,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.analysis_version_text import predates_triangle_repair
 from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
 from mrfoundry.app.modulus_text import (
     current_modulus_version,
@@ -376,6 +378,11 @@ class ProjectPanel(QDockWidget):
                 ),
             )
             item.setToolTip(_MODULUS_COLUMN, self.modulus_tool_tip(record))
+            # A screen reader gets the meaning of the warning sign at the modulus and also at the
+            # date, the only cell of the row that the arrow keys reach.
+            notices = "\n".join(self.modulus_notices(record))
+            for column in (0, _MODULUS_COLUMN):
+                item.setData(column, Qt.ItemDataRole.AccessibleDescriptionRole, notices)
         self._fit_columns()
 
     def _fit_columns(self) -> None:
@@ -463,7 +470,8 @@ class ProjectPanel(QDockWidget):
     def modulus_cell_text(self, record: AnalysisRecord) -> str:
         """Solidification modulus of a stored analysis for the table, in millimeters.
 
-        An en dash for an analysis stored before the modulus was computed.
+        An en dash for an analysis stored before the modulus was computed. A warning sign
+        follows a modulus with a notice (:meth:`modulus_notices`).
         """
         if record.modulus is None:
             return _EN_DASH
@@ -471,22 +479,40 @@ class ProjectPanel(QDockWidget):
         if texts.modulus_mm is None:
             return self.tr("undefined")
         number = self.number(texts.modulus_mm)
-        if outdated_modulus_version(record.modulus) is not None:
+        if self.modulus_notices(record):
             return f"{number} {_WARNING_SIGN}"
         return number
 
     def modulus_tool_tip(self, record: AnalysisRecord) -> str:
-        """Tool tip of the modulus cell: what the modulus is and its V and A."""
+        """Tool tip of the modulus cell: what the modulus is, its V and A and its notices."""
         if record.modulus is None:
             return self.tr("Not computed: this analysis was stored before the modulus was added")
         texts = modulus_texts(record.modulus)
         tip = self.tr(
             "Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²"
         ).format(volume=self.number(texts.volume_cm3), area=self.number(texts.area_cm2))
+        return "\n".join((tip, *self.modulus_notices(record)))
+
+    def modulus_notices(self, record: AnalysisRecord) -> list[str]:
+        """Why the stored modulus needs a new analysis; empty when it does not.
+
+        It was computed with an older method, or from triangles that the import turns today
+        (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`).
+        """
+        if record.modulus is None:
+            return []
+        notices = []
         stored = outdated_modulus_version(record.modulus)
         if stored is not None:
-            tip += "\n" + self.outdated_modulus_text(stored)
-        return tip
+            notices.append(self.outdated_modulus_text(stored))
+        if predates_triangle_repair(record):
+            notices.append(
+                self.tr(
+                    "Stored before the program turned triangles that face the wrong way at import; "
+                    "the modulus can be wrong. Run the analysis again."
+                )
+            )
+        return notices
 
     def outdated_modulus_text(self, stored_version: str) -> str:
         """The notice for a modulus computed with an older method version."""

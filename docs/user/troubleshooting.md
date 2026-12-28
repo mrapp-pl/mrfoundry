@@ -304,12 +304,14 @@ column):
   merged, a void stays filled where two bodies overlap in it. Then import the model again.
 - "The surface of the model runs through itself; ..." One closed body crosses itself, for example a
   swept bar whose last arm passes through the first. The volume and the mass are withheld, because
-  the place where the parts cross counts twice. The analysis counts the metal there once and leaves
-  the faces inside it out of the cooling surface, as for the same part drawn as one solid. A cavity
-  that crosses itself is treated in the same way. A cavity that lies where the parts cross is filled
-  with metal, because the metal is there twice and the cavity only once. For such a body, the volume
-  behind the modulus is counted in voxels, so on a coarse grid the modulus can be some percent off;
-  the analysis says so in a warning, and warns again when the volume is more than 8 % off. Such a
+  the place where the parts cross counts twice. The **Casting model** panel withholds the surface
+  area as well, because it would count faces inside the metal. Where the parts cross, the analysis
+  counts the metal only once and leaves the faces inside it out of the cooling surface, as for the
+  same part drawn as one solid. A cavity that crosses itself is treated in the same way. A cavity
+  that lies where the parts cross is filled with metal, because the metal is there twice and the
+  cavity only once. For such a body, the volume behind the modulus is counted in voxels, so on a
+  coarse grid the modulus can be some percent off; the analysis says so in a warning, and warns
+  again when the volume is more than 8 % off. Such a
   model takes much longer than a sound one. Examples from one computer: 20 s instead of 3 s with 170,000 triangles and 3 minutes
   instead of 16 s with 870,000, with up to twice the memory. With many long, narrow triangles it
   takes far longer still: 25 s with 15,000 triangles. A part can also be turned inside out, for
@@ -435,6 +437,39 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **What to do:** export the model again from CAD, make a new project from it and run the analysis
   there. For a refused placement, export it as one part instead of an assembly, or without a scaled
   or mirrored placement. For the other reasons, follow the table. Do not use the old project or its reports any more.
+
+### The STEP model of the project has another length unit today
+
+- **The dialog shows:** "The STEP model in the project gives another length unit or scale today than
+  the one stored in the project. An earlier version of mrFOUNDRY may have read the model in the
+  wrong size, or another program may have changed the project file. Any results stored in the
+  project may have been calculated in the wrong size: do not use them. Create a new project from the
+  STEP file, check the size of the model there and run the analysis again. See the details."
+- **Details:** `the project stores the casting model as 'mm' (scale to meters 0.001), but importing
+  it again gives 'in' (scale to meters 0.0254); the project file is inconsistent or the model was
+  changed, so it is not used in a different scale` (`StoredModelScaleError`, from
+  `mrf-workflow/src/mrfoundry/workflow/model_import.py`). The units and scales are those of your
+  project.
+- **Cause:** the program compares only the unit and its scale, so it cannot tell which of these it
+  is:
+  - An early version misread the length unit of a STEP file and stored millimeters. When the file
+    gives no uncertainty with its units, the casting was also read 1000 times too small, and so were
+    the lengths in the stored results.
+  - Another program changed the project file: the unit or scale stored in it, or the model.
+- **`mrf report` and `mrf export-step` do not notice it:** `mrf info`, `mrf analyze`, `mrf mesh` and
+  `mrf hot-spots` end with an error that gives the message above. `mrf report` prints the stored
+  numbers without reading the model again; at most it lists the warnings stored with the import.
+  `mrf export-step` writes the solid stored in the project and does not compare the scale of the
+  model. Do not use a report or a STEP file made from such a project.
+- **Projects in millimeters are not refused:** the early version also read a STEP file in
+  millimeters without an uncertainty 1000 times too small, but the stored unit is then right and the
+  project opens. The **Casting model** panel and `mrf info` show the size read today, not the one
+  the stored results were calculated in. If the import warnings in `mrf report` say that the file
+  declares no length unit, create a new project from the STEP file as below: the solid stored in the
+  old project has the wrong size too.
+- **What to do:** create a new project from the original STEP file (the project file is a ZIP
+  archive with a copy in its `input/` folder), compare the size in the **Casting model** panel with
+  the drawing, and run the analysis again. Do not use the old project or its reports any more.
 
 ### The project file is damaged
 
@@ -571,9 +606,12 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v3,
-current v4); run the analysis again": the analysis was computed with an earlier version of the
-modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
+A warning sign (⚠) after a modulus in the Project panel means that the analysis should be run
+again. The tooltip of the modulus gives the reason, which is an older modulus method, triangles
+that face the wrong way, or both; the notes below explain them.
+
+The note "Computed with an older modulus method (v3, current v4); run the analysis again": the
+analysis was computed with an earlier version of the modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
 The note "Computed with an older distance analysis (v5, current v6); run the analysis again", or a
@@ -582,9 +620,9 @@ program, and what is found in it (the hot spot radii, the shape factors, the fee
 necks, the feeding routes and the padding advice) can be wrong. Run **Analysis > Analyze** again (or
 `mrf analyze`) and find the hot spots in the new analysis.
 
-The note "Stored before the program turned triangles that face the wrong way at import; ...", or a
-warning about it with the hot spots: some triangles of the model face the other way than their
-neighbors, and an earlier version of the program left the overlap of two bodies of such a model
+The note "Stored before the program turned triangles that face the wrong way at import; ...", also
+in the tooltip of a modulus with a warning sign (⚠), or a warning about it with the hot spots: some
+triangles of the model face the other way than their neighbors, and an earlier version of the program left the overlap of two bodies of such a model
 empty in the voxel grid. The modulus, the hot spots and the necks can then be wrong, for example a
 modulus that is too small. Run **Analysis > Analyze** again (or `mrf analyze`): the import now turns
 such triangles where it can. Follow the advice of the stored warnings to repair the orientation in
@@ -806,6 +844,8 @@ top, the parting plane, the alloy), save first.
 `mrf report` does not read the casting model again. For a project made by an earlier version from a
 STEP file that is refused today, it prints wrong numbers without a warning; see [The project holds a
 STEP model that is refused today](#the-project-holds-a-step-model-that-is-refused-today).
+It also prints the stored numbers when [the STEP model of the project has another length unit
+today](#the-step-model-of-the-project-has-another-length-unit-today).
 
 ## Hot spots (`mrf hot-spots`)
 

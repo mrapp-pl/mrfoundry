@@ -229,6 +229,10 @@
         <translation>Model STEP w projekcie został odrzucony, bo odczytany z niego kształt mógłby być błędny lub niepełny. Wcześniejsze wersje mrFOUNDRY nie odrzucały takiego modelu, więc jeśli w projekcie są zapisane wyniki, mogą pochodzić z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD, a jeśli STEP nie zadziała, jako STL, i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
     </message>
     <message>
+        <source>The STEP model in the project gives another length unit or scale today than the one stored in the project. An earlier version of mrFOUNDRY may have read the model in the wrong size, or another program may have changed the project file. Any results stored in the project may have been calculated in the wrong size: do not use them. Create a new project from the STEP file, check the size of the model there and run the analysis again. See the details.</source>
+        <translation>Model STEP w projekcie daje dziś inną jednostkę długości lub skalę niż zapisana w projekcie. Możliwe, że wcześniejsza wersja mrFOUNDRY odczytała model w błędnym rozmiarze albo że inny program zmienił plik projektu. Jeśli w projekcie są zapisane wyniki, mogły zostać obliczone w błędnym rozmiarze: nie używaj ich. Utwórz nowy projekt z pliku STEP, sprawdź w nim rozmiar modelu i uruchom analizę ponownie. Zobacz szczegóły.</translation>
+    </message>
+    <message>
         <source>The casting model could not be imported. See the details.</source>
         <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>
@@ -444,6 +448,10 @@
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
     <message>
+        <source>The deficits come from the old distance field, so the padding of the necks can be too small.</source>
+        <translation>Niedobory pochodzą ze starego pola odległości, więc pogrubienie przewężeń (naddatek technologiczny) może być za małe.</translation>
+    </message>
+    <message>
         <source>Zone {zone}, worst neck between zones {far} and {near}, position {position} mm</source>
         <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
     </message>
@@ -470,6 +478,10 @@
     <message>
         <source>Result: the hot spots depend on the grid.</source>
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
+    </message>
+    <message>
+        <source>The check calculates new distance fields with the current version, so its numbers cannot be compared with those of the stored field.</source>
+        <translation>Sprawdzenie oblicza nowe pola odległości obecną wersją, więc jego liczb nie można porównywać z liczbami z zapisanego pola.</translation>
     </message>
     <message>
         <source>Feeding routes for the riser zones {zones} (widest path on the zone graph, Heuvers check). A riser is assumed at the hot spot of its zone. The deficit is how much thinner a neck is than the thickest hot spot it has to feed: a value, not a pass/fail check.</source>
@@ -763,6 +775,10 @@
         <translation>Nie zapisano: żaden projekt nie jest otwarty.</translation>
     </message>
     <message>
+        <source>Not stored: another program replaced the project file.</source>
+        <translation>Nie zapisano: inny program podmienił plik projektu.</translation>
+    </message>
+    <message>
         <source>Stored in the project.</source>
         <translation>Zapisano w projekcie.</translation>
     </message>
@@ -991,8 +1007,8 @@
         <translation>Nie można sprawdzić modułu krzepnięcia: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana i nie ma objętości odniesienia dla objętości wokselowej. Napraw model.</translation>
     </message>
     <message>
-        <source>The solidification modulus cannot be checked: the bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
-        <translation>Nie można sprawdzić modułu krzepnięcia: bryły modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+        <source>The solidification modulus cannot be checked: parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: części modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną, niż wynosi objętość tych części, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
@@ -1175,8 +1191,8 @@
         <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
     </message>
     <message>
-        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. If a body inside another one is meant as a void, its normals must point into the void; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
-        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Parts or voids of the model overlap or are turned inside out, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. If a part inside the metal is meant as a void, its normals must point into the void; do not merge it. Join the other parts that overlap into one solid in CAD if they form one casting, or repair a part that is turned inside out.</source>
+        <translation>Części lub pustki modelu nachodzą na siebie albo są wywrócone na drugą stronę, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Jeśli część wewnątrz metalu ma być pustką, jej normalne muszą być skierowane do wnętrza pustki; nie łącz jej z inną. Pozostałe części, które nachodzą na siebie, połącz w programie CAD w jedną bryłę, jeśli tworzą jeden odlew, albo popraw część wywróconą na drugą stronę.</translation>
     </message>
     <message>
         <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high or too low by up to {percent} %, and the choke too small or too large.</source>
@@ -2484,6 +2500,10 @@ prędkości</translation>
         <translation>Pole odległości gotowe. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
     <message>
+        <source>Not stored in the project: another program replaced the file.</source>
+        <translation>Nie zapisano w projekcie: inny program podmienił plik.</translation>
+    </message>
+    <message>
         <source>Ready. Showing a demo solid.</source>
         <translation>Gotowe. Wyświetlana jest przykładowa bryła.</translation>
     </message>
@@ -3108,6 +3128,16 @@ Pozostaje na liście ostatnich projektów.</translation>
 {reason}</translation>
     </message>
     <message>
+        <source>Analysis not stored</source>
+        <translation>Analiza nie jest zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but another program replaced the project file {name} while the result was being stored. The analysis shown is not stored in the project.
+Run the analysis again to store it.</source>
+        <translation>Analiza zakończyła się, ale inny program podmienił plik projektu {name} podczas zapisywania wyniku. Pokazana analiza nie jest zapisana w projekcie.
+Uruchom analizę ponownie, aby ją zapisać.</translation>
+    </message>
+    <message>
         <source>Analysis not run</source>
         <translation>Analiza nie została uruchomiona</translation>
     </message>
@@ -3539,6 +3569,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Pole powierzchni: {area} cm²</translation>
     </message>
     <message>
+        <source>Surface area: not available (the surface runs through itself)</source>
+        <translation>Pole powierzchni: niedostępne (powierzchnia przecina samą siebie)</translation>
+    </message>
+    <message>
         <source>Surface area: not available (separate bodies touch or overlap)</source>
         <translation>Pole powierzchni: niedostępne (oddzielne bryły stykają się lub nachodzą na siebie)</translation>
     </message>
@@ -3944,6 +3978,10 @@ wall [mm]</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong. Run the analysis again.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>
         <translation>Nie obliczono: analiza została zapisana przed dodaniem modułu</translation>
     </message>
@@ -3988,6 +4026,10 @@ wall [mm]</source>
 </context>
 <context>
     <name>SolidificationTexts</name>
+    <message>
+        <source>Reading the models of the other bodies...</source>
+        <translation>Wczytywanie modeli pozostałych brył...</translation>
+    </message>
     <message>
         <source>Reading the casting model...</source>
         <translation>Wczytywanie modelu odlewu...</translation>
