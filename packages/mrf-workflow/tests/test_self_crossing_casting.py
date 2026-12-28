@@ -317,6 +317,24 @@ def test_a_lost_wall_beside_an_inside_out_part_still_asks_for_a_finer_spacing() 
     assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY in quantities
 
 
+def test_a_large_inside_out_part_does_not_hide_a_wall_missing_from_a_small_zone() -> None:
+    bar = _twisted_bar()
+    long_bar = SurfaceMesh.from_arrays(bar.vertices_m * np.array([8.0, 1.0, 1.0]), bar.faces)
+    block, fin = (
+        SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+        for solid in (
+            t0.boxes_union_mesh([((-0.06, -0.012, -0.012), (-0.036, 0.012, 0.012))]),
+            t0.boxes_union_mesh([((-0.055, 0.011, 0.0002), (-0.041, 0.026, 0.0007))]),
+        )
+    )
+    mesh = _joined(long_bar, block, fin)
+    casting = analyze_casting_model(mesh, 0.004)
+    zones = analyze_hot_spots(casting, mesh).zones
+    smallest = min(zones, key=lambda zone: zone.volume_m3)
+    quantities = {warning.quantity for warning in smallest.warnings}
+    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY in quantities
+
+
 def test_only_the_inside_out_part_has_no_metal_on_either_side() -> None:
     mesh = _twisted_bar()
     structure = find_shells(mesh)

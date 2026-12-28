@@ -522,8 +522,9 @@ class MaterialBoundary:
     ) -> NDArray[np.bool_]:
         """Whether there is material just off the triangle of each point, on either side.
 
-        There is none at a part that is turned inside out, and none where a face of one void lies
-        in another void: no voxel grid, however fine, has metal next to such a face (issue #2751).
+        There is none at a part that is turned inside out, and none where a face of a void lies in
+        another void or outside its body: no voxel grid, however fine, has metal next to such a face
+        (issue #2751). A wall thinner than the offset of the test points is not seen.
         The arguments and errors are those of a call of the object. Always true where that test
         takes every point for a point of the boundary without looking.
         """

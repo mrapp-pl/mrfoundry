@@ -1232,9 +1232,10 @@ class FieldPanel(QDockWidget):
         ):
             return self.tr(
                 "Up to {share} % of the cooling surface of the solidification modulus has no "
-                "metal on either side and is not counted, whatever the voxel spacing: a part of "
-                "the model is turned inside out, or voids overlap. The modulus is wrong where a "
-                "part is turned inside out. Repair that part in CAD."
+                "voxel of the casting nearby and is not counted. Nearly all of it has no metal on "
+                "either side, whatever the voxel spacing: a part of the model is turned inside "
+                "out, voids overlap, or a void reaches out of its body. The modulus is wrong where "
+                "a part is turned inside out. Repair such a part in CAD."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if (
             warning.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY

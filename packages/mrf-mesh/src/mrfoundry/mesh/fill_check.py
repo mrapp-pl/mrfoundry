@@ -22,7 +22,8 @@ was filled from:
   inside it whatever the orientation, so a resolved wall never counts; a section thinner
   than a voxel counts unless it is within about one voxel of a resolved one. A face with no
   metal on either side does not count, because no grid has an inside voxel next to it: that of
-  a part that is turned inside out, or of one void inside another (issue #2751).
+  a part that is turned inside out, of one void inside another or of a void outside its body
+  (issue #2751).
 * **Gap.** The mirror of the surface measure: the share of the surface area with no voxel
   *outside* the solid in the same neighborhood (issue #239). A gap that closed on the grid
   leaves its faces with material on every side. In front of a flat face there is a

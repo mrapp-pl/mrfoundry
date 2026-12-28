@@ -115,9 +115,10 @@ Warnings (rule 11)
   bodies overlap, whatever its spacing. ``V`` then misses metal as well, so the modulus can be
   too large or too small; the warning says so and asks to repair the orientation, not for a
   finer spacing (:data:`MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY`, issue #2571).
-  Where a part is turned inside out, or one void lies in another, there is no metal on either side
-  of the surface. When the rest of ``U`` is within the tolerance, the warning says that instead of
-  asking for a finer spacing (:data:`MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY`, issue #2751).
+  Where a part is turned inside out, one void lies in another or a void reaches out of its body,
+  there is no metal on either side of the surface. When the rest of ``U`` alone is within the
+  tolerance for the region, the warning says that instead of asking for a finer spacing
+  (:data:`MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY`, issue #2751).
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
@@ -339,8 +340,8 @@ tells which one holds without its text."""
 
 MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: Final = "modulus_unattributed_surface_without_metal"
 """Quantity of the same warning, with the same value, when the missing surface has no metal on
-either side (a part that is turned inside out, or voids that overlap), apart from a share within
-the tolerance. A finer grid does not change it."""
+either side (a part that is turned inside out, voids that overlap or a void that reaches out of its
+body), apart from a share within the tolerance. A finer grid does not change it."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
@@ -773,8 +774,15 @@ def _unattributed_surface_warning(
                 "and the modulus can be too large or too small; repair the orientation in CAD"
             ),
         )
-    recoverable = unattributed - attribution.unattributed_without_metal_m2
-    cooling = attribution.casting_area_m2 if modulus_m is None else cooling_area_m2 + unattributed
+    # The share again, without the surface that has no metal on either side: a large part that is
+    # turned inside out must not hide a wall that is missing from a small zone.
+    without_metal = attribution.unattributed_without_metal_m2
+    recoverable = unattributed - without_metal
+    cooling = (
+        attribution.casting_area_m2 - without_metal
+        if modulus_m is None
+        else cooling_area_m2 + recoverable
+    )
     if recoverable <= UNRESOLVED_SURFACE_TOLERANCE * cooling:
         surface = (
             f"{share_text} of the casting surface"
@@ -788,9 +796,10 @@ def _unattributed_surface_warning(
             valid_range=valid_range,
             message=(
                 f"{surface} has no voxel of a region within one voxel {allowed} and is not "
-                "counted, because there is no metal on either side of it, whatever the voxel "
-                "spacing: a part of the model is turned inside out, or voids overlap; the modulus "
-                "is wrong where a part is turned inside out: repair that part in CAD"
+                f"counted; apart from at most {UNRESOLVED_SURFACE_TOLERANCE:.0%}, it has no metal "
+                "on either side, whatever the voxel spacing: a part of the model is turned inside "
+                "out, voids overlap, or a void reaches out of its body; the modulus is wrong where "
+                "a part is turned inside out: repair such a part in CAD"
             ),
         )
     if modulus_m is None:
