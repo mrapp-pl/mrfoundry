@@ -14,7 +14,8 @@ necks, because it depends on where the risers are.
 What counts as a difference
 ---------------------------
 
-* **The zone is fed on one grid only.** This is always a difference.
+* **The zone is fed on one grid only.** This is always a difference. When the route leads across a
+  gap between two bodies and the other grid keeps a body near the zone apart, the warning says so.
 * **The largest deficit** of the route. Each grid allows a range for the true value. With ``r`` the
   radius of the hot spot behind a neck, ``k`` the neck radius and ``g`` the voxel diagonal, the true
   hot spot radius is not below ``r`` and at most ``g / 2`` above it, and the true neck radius is at
@@ -48,6 +49,9 @@ the grids show it:
 * *A zone on one of the routes that exists on one grid only.*
 * *Zones that touch on one grid only.* Neither grid has both ways, so their widths cannot be
   compared.
+
+When a route leads across a gap between two bodies (:mod:`.feeding`, step 7), the warning says so
+and does not advise padding: that does not close a gap.
 
 It also names the hot spot behind the larger deficit when that is not the hot spot of the fed zone:
 a riser there is an alternative to the padding.
@@ -85,8 +89,10 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 __all__ = [
     "FEEDING_CONVERGENCE_METHOD",
     "FEEDING_CONVERGENCE_VERSION",
+    "FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY",
     "FEEDING_DEFICIT_CHANGE_QUANTITY",
     "FEEDING_FED_ON_ONE_GRID_QUANTITY",
+    "FEEDING_GAP_ON_ONE_GRID_QUANTITY",
     "FEEDING_ROUTES_UNCHECKED_QUANTITY",
     "FeedingRouteComparison",
     "RouteComparison",
@@ -96,7 +102,7 @@ __all__ = [
 FEEDING_CONVERGENCE_METHOD: Final = "mrfoundry.analysis.feeding_convergence.compare_feeding_routes"
 """Name of the comparison recorded in the provenance."""
 
-FEEDING_CONVERGENCE_VERSION: Final = "1"
+FEEDING_CONVERGENCE_VERSION: Final = "2"
 """Version of the comparison. Bump it whenever the same two analyses and risers would give a
 different verdict or other warnings."""
 
@@ -104,9 +110,18 @@ FEEDING_DEFICIT_CHANGE_QUANTITY: Final = "feeding_deficit_change"
 """Quantity name of the warning about a zone whose largest deficit changes by more than its limit
 (the size of the change in meters, valid up to the limit)."""
 
+FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY: Final = "feeding_deficit_change_across_gap"
+"""Quantity name of the same warning when a route leads across a gap between two separate bodies
+that the grid joined; value and limit are the same."""
+
 FEEDING_FED_ON_ONE_GRID_QUANTITY: Final = "feeding_fed_on_one_grid"
 """Quantity name of the warning about a zone that is fed on one grid only; its value is the largest
 deficit of the zone on that grid, in meters."""
+
+FEEDING_GAP_ON_ONE_GRID_QUANTITY: Final = "feeding_gap_on_one_grid"
+"""Quantity name of the same warning when a gap between two separate bodies, which only one of the
+grids joins, makes the difference; its value is the gap in meters, the widest one when there are
+several such gaps on the route."""
 
 FEEDING_ROUTES_UNCHECKED_QUANTITY: Final = "feeding_routes_unchecked"
 """Quantity name of the one warning about zones whose deficit was not checked; its value is their
@@ -354,7 +369,11 @@ def _past_hot_spot(route: FeedingRoute, zone_texts: list[str]) -> str:
     return f", past hot spot {zone_texts[route.zones.index(worst.far_peak_zone)]}"
 
 
-def _route_warning(route: RouteComparison) -> RuleWarning | None:
+def _route_warning(
+    route: RouteComparison, joined_on_other: frozenset[tuple[int, int]] | None = None
+) -> RuleWarning | None:
+    """The warning of a route that does not agree. ``joined_on_other`` are the pairs of bodies that
+    the grid on which the zone is unfed joins, if the mesh tells them."""
     if route.agrees is not False:
         return None
     zone = route.coarse.zone
@@ -364,6 +383,25 @@ def _route_warning(route: RouteComparison) -> RuleWarning | None:
             (route.coarse, "h", "h/2") if route.coarse.fed else (route.fine, "h/2", "h")
         )
         path = coarse_path if route.coarse.fed else route.fine_route_text
+        # A gap on the route that both grids join is not what makes the difference.
+        opened = (
+            []
+            if joined_on_other is None
+            else [gap.gap_m for gap in fed.gaps if gap.bodies not in joined_on_other]
+        )
+        if opened:
+            return RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=FEEDING_GAP_ON_ONE_GRID_QUANTITY,
+                value=max(opened),
+                message=(
+                    f"zone {zone} is fed at {grid} (route {path}) but unfed at {other}: the route "
+                    "leads across a gap between two separate bodies that the voxel grid joins at "
+                    f"{grid} and keeps apart at {other}; if they form one casting, merge them in "
+                    "CAD and repeat the analysis; if the gap is meant, give the zone a riser of "
+                    "its own"
+                ),
+            )
         return RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
             quantity=FEEDING_FED_ON_ONE_GRID_QUANTITY,
@@ -386,17 +424,35 @@ def _route_warning(route: RouteComparison) -> RuleWarning | None:
         beyond = "the grid at h/2 allows for its route"
         coarse_past = _past_hot_spot(route.coarse, [str(zone) for zone in route.coarse.zones])
     cause = "" if route.cause is None else f"; {route.cause}"
+    across = [on for on, of in (("h", route.coarse), ("h/2", route.fine)) if of.gaps]
+    advice = (
+        f"the route at {' and at '.join(across)} leads across a gap between two separate bodies "
+        "that the voxel grid joined, and padding does not close a gap: if they form one casting, "
+        "merge them in CAD and repeat the analysis; if the gap is meant, give the zone a riser of "
+        "its own"
+        if across
+        else "plan for at least the larger deficit, or check on a finer grid"
+    )
     message = (
         f"zone {zone}: largest deficit {route.coarse.max_deficit_m * 1e3:.2f} mm at h (route "
         f"{coarse_path}{coarse_past}) but {route.fine.max_deficit_m * 1e3:.2f} mm at h/2 (route "
-        f"{route.fine_route_text}{fine_past}), more than {beyond}{cause}: plan for at least the "
-        "larger deficit, or check on a finer grid"
+        f"{route.fine_route_text}{fine_past}), more than {beyond}{cause}: {advice}"
     )
+    change_m = abs(route.deficit_change_m)
+    allowed = ValidityRange(min=0.0, max=route.limit_m, unit="m")
+    if across:
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY,
+            value=change_m,
+            valid_range=allowed,
+            message=message,
+        )
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=FEEDING_DEFICIT_CHANGE_QUANTITY,
-        value=abs(route.deficit_change_m),
-        valid_range=ValidityRange(min=0.0, max=route.limit_m, unit="m"),
+        value=change_m,
+        valid_range=allowed,
         message=message,
     )
 
@@ -416,7 +472,8 @@ def _compare_route(
         limit_m=None,
     )
     if route.deficit_change_m is None:  # unfed on a grid
-        return replace(route, warning=_route_warning(route))
+        unfed_on = fine if coarse_route.fed else coarse
+        return replace(route, warning=_route_warning(route, unfed_on.joined_bodies))
     larger, smaller = coarse_route, fine_route
     if route.deficit_change_m > 0.0:
         larger, smaller = smaller, larger
