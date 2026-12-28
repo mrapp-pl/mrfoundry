@@ -168,6 +168,7 @@ from mrfoundry.analysis.body_gaps import (
     RouteGap,
     body_of_cells,
     find_contacts,
+    joined_by_contacts,
     kept_apart_neighbors,
     mesh_bodies,
     riser_gaps,
@@ -745,9 +746,11 @@ def _body_gaps(
     if not pairs:
         return _BodyGaps({}, {}, (), frozenset())
     spots = [spot.index for spot in analysis.hot_spots]
-    contacts = find_contacts(field, body_of_face, pairs)
+    touching = [(link.zone_a, link.zone_b) for link in analysis.connections]
+    contacts = find_contacts(field, body_of_face, pairs, analysis.zones, touching)
     after = {}
     if contacts is not None:
+        pairs = joined_by_contacts(pairs, contacts)
         ways = {
             far: (spots[far - 1], spots[parent[far] - 1], neck.radius_m)
             for far, neck in geometry.items()
