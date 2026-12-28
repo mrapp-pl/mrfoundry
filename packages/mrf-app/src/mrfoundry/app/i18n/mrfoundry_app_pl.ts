@@ -189,6 +189,10 @@
         <translation>Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.</translation>
     </message>
     <message>
+        <source>The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help.</source>
+        <translation>Proces obliczeń zakończył się nieoczekiwanie. Możliwą przyczyną jest brak pamięci. W takim przypadku może pomóc mniejsza rozdzielczość lub zamknięcie innych programów.</translation>
+    </message>
+    <message>
         <source>The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
         <translation>Projekt został utworzony w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
     </message>
@@ -3122,6 +3126,18 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Save project as</source>
         <translation>Zapisz projekt jako</translation>
+    </message>
+    <message>
+        <source>Analysis results will be lost</source>
+        <translation>Wyniki analizy zostaną utracone</translation>
+    </message>
+    <message>
+        <source>The analysis of {name} was run without a project. Its results are not stored in the new project and are cleared from the window: you have to run the analysis again in the new project.</source>
+        <translation>Analizę modelu {name} wykonano bez projektu. Jej wyniki nie zostaną zapisane w nowym projekcie i znikną z okna: w nowym projekcie trzeba uruchomić analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Save without results</source>
+        <translation>Zapisz bez wyników</translation>
     </message>
     <message>
         <source>Analyses not merged</source>
