@@ -53,6 +53,9 @@ meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts i
 - :mod:`mrfoundry.app.main_window_report`: the report export;
 - :mod:`mrfoundry.app.main_window_step`: the STEP export.
 
+The solidification simulation has a window and jobs of its own
+(:mod:`mrfoundry.app.main_window_solidification`); while one runs, this window counts as busy.
+
 Starting a job and handling its progress, its result and its end is in
 :mod:`mrfoundry.app.main_window_jobs`.
 """
@@ -111,6 +114,7 @@ from mrfoundry.app import (
     main_window_recent,
     main_window_report,
     main_window_save_as,
+    main_window_solidification,
     main_window_step,
     main_window_texts,
     main_window_zones,
@@ -334,6 +338,8 @@ class MainWindow(QMainWindow):
     gating_inputs_action: QAction
     calculate_gating_action: QAction
     export_gating_action: QAction
+    # Created by main_window_solidification.add_action.
+    solidification_action: QAction
     # Created by main_window_menus.build_menus, in the order of the menus.
     file_menu: QMenu
     new_project_action: QAction
@@ -473,6 +479,8 @@ class MainWindow(QMainWindow):
         self._zone_markers: ZoneMarkerView | None = None
         self._gating = main_window_gating.GatingState()
         main_window_gating.add_gating_panels(self)
+        self._solidification = main_window_solidification.SolidificationWindows()
+        main_window_solidification.add_action(self)
         self.find_hot_spots_action = QAction(self)
         self.field_panel.slice_changed.connect(self._on_slice_changed)
         self.field_panel.import_warning_text = self.model_panel.message_for_code
@@ -679,6 +687,7 @@ class MainWindow(QMainWindow):
         self.cancel_job_action.setStatusTip(cancel_tip)
         self.cancel_job_action.setToolTip(cancel_tip)
         main_window_gating.retranslate_gating_actions(self)
+        main_window_solidification.retranslate_action(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
             self.tr("Choose how many processor threads the distance field of the analysis uses")
@@ -1139,6 +1148,7 @@ class MainWindow(QMainWindow):
         # Every change of the open project ends here (mold top, parting plane, alloy).
         self.workflow_steps_panel.set_project(self._loaded_project)
         self._update_gating()
+        main_window_solidification.update_state(self)
 
     @property
     def mold_orientation(self) -> MoldOrientation | None:
@@ -1401,8 +1411,11 @@ class MainWindow(QMainWindow):
 
     @property
     def is_busy(self) -> bool:
-        """Whether a background job (analysis, import, open, save or export) is running."""
-        return self._worker is not None
+        """Whether a background job (analysis, import, open, save or export) is running.
+
+        Also while a solidification simulation is estimated or run in its own window.
+        """
+        return self._worker is not None or main_window_solidification.is_calculating(self)
 
     @property
     def is_analysis_running(self) -> bool:
@@ -1446,6 +1459,10 @@ class MainWindow(QMainWindow):
     def choose_compute_settings_dialog(self) -> bool:
         """Show the computation settings and store the choice for the next analyses."""
         return compute_settings_dialog.choose_compute_settings_dialog(self)
+
+    def show_solidification_dialog(self) -> None:
+        """Show the window that estimates and starts a solidification simulation."""
+        main_window_solidification.show_dialog(self)
 
     # -- hot spots and feeding zones ---------------------------------------------------
 
@@ -1655,6 +1672,7 @@ class MainWindow(QMainWindow):
         self._update_view_actions()
         self._update_parting_plane_panel()
         self._update_gating()
+        main_window_solidification.update_state(self)
 
     def _has_project_model(self) -> bool:
         """Return whether a project with a casting model is open."""
@@ -1774,10 +1792,18 @@ class MainWindow(QMainWindow):
         the user saves, the window closes once the save has succeeded; when it fails, the
         window stays open. Unsaved gating inputs are asked about last, so that closing again
         after the save does not ask twice.
+
+        The windows of the solidification simulation are children of this one. Qt does not ask
+        them when their parent closes, so a job of theirs is asked about here.
         """
         if self._worker is not None:
             event.ignore()
             self.statusBar().showMessage(self.close_refused_text())
+            return
+        refused = main_window_solidification.close_refused_text(self)
+        if refused:
+            event.ignore()
+            self.statusBar().showMessage(refused)
             return
         self.parting_plane_panel.commit_pending_input()
         if self._modified and self._project_path is not None:
@@ -1793,6 +1819,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         main_window_gating.close_gating(self)
+        main_window_solidification.close_windows(self)
         save_window_layout(self._settings, self)
         self._closed = True
         self._job_success_handler = None

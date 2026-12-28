@@ -1,8 +1,8 @@
 # Solidification simulation
 
 This page explains how to simulate the freezing of a casting for the first time, from an STL file to
-the result. It is done with the command `mrf solidify` in a terminal; the window does not offer it
-yet. [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
+the result, with the command `mrf solidify` in a terminal. The app does the same steps with the same
+input file: see [In the app](#in-the-app). [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
 
 Read this first:
 
@@ -146,6 +146,31 @@ instead of `-o casting.h5`.
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
   first run, so that the estimate of the finer run is realistic.
 - Run the final variant with two voxel sizes. If the times differ much, both are still inexact.
+
+## In the app
+
+**Analysis > Solidification simulation** opens a window for the run. It has no fields for temperatures
+or materials: they stay in the input file of [step 2](#step-2-write-the-input-file). Make the project
+([step 1](#step-1-make-the-project)) and the input file first, then:
+
+1. Open the project. Set the alloy with **Material > Alloy** and, for an open top, the mold top with
+   **Orientation > Mold top**, if the project does not have them yet. Save the project.
+2. Choose the input file. The foundry profile is the one of the app; you can choose another one for this
+   window.
+3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
+   your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
+   [step 3](#step-3-look-at-the-estimate).
+4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
+   begins, which can take some seconds.
+5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
+   Ctrl-C in the terminal. **Cancel without a result** writes nothing.
+6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
+   them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
+   of the run only, unless the input file asks for more times with `output_times_s`.
+
+The curves of thermocouples are only in the results file. The installed program does not contain the
+public materials that a foundry profile builds on, so the window cannot calculate there: use the command with
+`--public-materials`. [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
 
 ## Half of a symmetric casting
 
