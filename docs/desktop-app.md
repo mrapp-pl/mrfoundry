@@ -805,8 +805,8 @@ status bar and in the project list.
   watertightness one by one and give no warning; the faces where they touch are not cooling
   surface in the modulus. Overlapping bodies that share an edge are checked one by one, too, and
   give the warning about bodies that overlap. The same body stored twice, an inverted body that
-  shares a whole face with another one, and overlapping bodies that share so many edges that their
-  faces cannot be told apart, are still reported only as not watertight.
+  shares a whole face with another one, and overlapping bodies that share all edges around a
+  face, are still reported only as not watertight.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
   limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
