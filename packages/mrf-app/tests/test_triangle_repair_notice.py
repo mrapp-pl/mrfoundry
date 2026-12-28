@@ -312,7 +312,7 @@ def test_the_texts_are_translated(qapp: "QApplication", polish: None, old: Path)
 # -- the advice of the stored warnings (issue #2774) -------------------------------------
 
 REPAIR_ADVICE = ("repair the orientation", "repair the model", "not consistently oriented")
-GAP = "eparate bodies of the model lie less than one voxel diagonal"
+GAP = "odies of the model that touch or overlap meet in a sharp notch"
 TURNED = ImportWarning(ImportWarningCode.TRIANGLES_TURNED, "turned")
 
 
