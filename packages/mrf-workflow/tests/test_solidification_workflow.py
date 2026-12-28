@@ -1704,6 +1704,78 @@ def test_the_warnings_known_before_the_run_are_the_first_ones_of_the_result() ->
     assert prepared.run().warnings[: len(prepared.warnings)] == prepared.warnings
 
 
+@pytest.mark.parametrize(
+    ("body", "quantities"),
+    [
+        (box((0.3, 0.0, 0.0), (0.32, 0.02, 0.02)), {"domain_body_cells"}),
+        (box((-0.02, -0.02, 0.05), (0.02, 0.02, 0.07)), {"domain_body_without_metal_contact"}),
+        (box((-0.02, -0.02, 0.02), (0.02, 0.02, 0.07)), {"domain_body_cells_outside"}),
+        (box((-0.02, -0.02, 0.02), (0.02, 0.02, 0.04)), set()),
+    ],
+)
+def test_a_body_in_a_wrong_place_is_known_before_the_run(
+    body: SurfaceMesh, quantities: set[str]
+) -> None:
+    """Outside the mold, without contact, thicker than the sand, and right (#2841)."""
+    chill = MoldAssemblyBody("chill 1", BodyRole.CHILL, body, "fictitious_chill")
+    materials = by_id(
+        *MATERIALS.values(), mold("fictitious_chill"), contact(100.0, "fictitious_chill")
+    )
+    # The sand is measured from the metal, so it is thick enough only for the free chill.
+    sand_m = 0.06 if quantities == {"domain_body_without_metal_contact"} else 0.03
+    prepared = prepare_solidification(
+        CUBE.mesh, inputs(bodies=(chill,), materials=materials, sand_thickness_m=sand_m)
+    )
+    known = [w for w in prepared.warnings if str(w.quantity).startswith("domain_body")]
+    assert {w.quantity for w in known} == quantities
+    assert all("'chill 1'" in w.message for w in known)
+
+    run = prepared.run()
+    assert run.warnings[: len(prepared.warnings)] == prepared.warnings
+    assert len(set(map(repr, run.warnings))) == len(run.warnings)
+
+
+def test_the_warnings_about_the_inputs_are_known_before_the_run() -> None:
+    sleeve = on_cube("sleeve", BodyRole.SLEEVE, "fictitious_sleeve")
+    materials = by_id(
+        alloy(family="gray_iron"),
+        mold(),
+        contact(1000.0),
+        mold("fictitious_sleeve"),
+        contact(100.0, "fictitious_sleeve"),
+    )
+    prepared = prepare_solidification(CUBE.mesh, inputs(bodies=(sleeve,), materials=materials))
+    assert {
+        "sand_moisture_evaporation_heat",
+        "sleeve_reaction_heat",
+        "solidification_alloy_family",
+        f"contact_{SAND}.heat_transfer_coefficient_w_per_m2_k",
+    } <= {w.quantity for w in prepared.warnings}
+
+
+def test_a_thermocouple_in_a_doubtful_place_is_known_before_the_run() -> None:
+    given = inputs(thermocouples=[Thermocouple("a", (0.02, 0.001, 0.001))])
+    prepared = prepare_solidification(CUBE.mesh, given)
+    [warning] = [w for w in prepared.warnings if w.quantity == "thermocouple_on_contact"]
+    run = prepared.run()
+    assert run.warnings.count(warning) == 1
+    assert run.warnings[: len(prepared.warnings)] == prepared.warnings
+
+
+def test_a_mold_too_hot_to_freeze_the_metal_is_known_before_the_run() -> None:
+    hot = SourcedValue(900.0, ("FakeMold2000",))
+    prepared = prepare_solidification(CUBE.mesh, inputs(mold_temperature_k=hot))
+    [warning] = [w for w in prepared.warnings if w.quantity == "coldest_temperature_k"]
+    assert "the mold starts at 900 K" in warning.message
+    assert f"the liquidus of {ALLOY} (800 K)" in warning.message
+    assert prepared.run().warnings.count(warning) == 1
+
+    air = Convection(1000.0, 300.0, "FakeAir2000")
+    cooled = inputs(mold_temperature_k=hot, outer=OuterConditions({Side.Z_MAX: air}))
+    prepared = prepare_solidification(CUBE.mesh, cooled)
+    assert "coldest_temperature_k" not in {w.quantity for w in prepared.warnings}
+
+
 def test_the_curves_count_in_the_memory() -> None:
     points = tuple(Thermocouple(f"point {i}", (0.02, 0.02, 0.02)) for i in range(400))
     given = inputs(settings=RunSettings(end_time_s=200.0), thermocouples=points)

@@ -149,6 +149,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 
 | Warning | Raised in | Quantity | Test |
 | --- | --- | --- | --- |
+| Nothing in the run is colder than the solidus, so the metal cannot become solid: the mold starts too hot and no outer side is colder | `mrfoundry.solid.run_setup` | `coldest_temperature_k` | `test_a_mold_too_hot_to_freeze_the_metal_is_known_before_the_run` |
 | Material table does not cover the temperatures of the run | `mrfoundry.solid`: an error, not a warning, so there is no result | – | `test_a_table_that_does_not_cover_the_run_is_an_error` |
 | Grid too coarse for the heated layer of the mold when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_mold_layer_voxels` | `test_a_thin_heated_layer_reaches_the_result` |
 | Grid too coarse for the metal next to a chill when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_metal_layer_voxels` | in the solver: `test_the_layer_of_the_metal_counts_next_to_a_chill` in `packages/mrf-solid/tests/test_solidification_solver.py` |
@@ -180,6 +181,8 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Metal above the level of an open top it is connected to | `mrfoundry.mesh.material_domain` | `domain_metal_layers_above_open_top` | `test_a_second_top_and_metal_above_an_open_top_give_warnings` |
 
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, a run that the caller stopped, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
+
+`PreparedSolidification.warnings` has the warnings that are known before the run, and the result has them again, first and in the same order, followed by those of the run. Known before the run is what the import, the inputs, the materials, the grid, the domain and the places of the thermocouples show: in the table, every warning raised in `mrfoundry.mesh.resolution`, `mrfoundry.mesh.material_domain`, `mrfoundry.solid.run_setup`, `mrfoundry.solid.probes` and `mrfoundry.workflow.solidification`, except that of a failed observer. Only the run gives the others: those about the heated layers, the freezing zone, the sides of the mold box, the observers and metal that is not solid at the end.
 
 `save_solidification_run(run, "results.h5")` saves the result with all these warnings and the sources of the two temperatures. `save_solidification_result(run.result, ...)` would leave them out; see [solidification-results-format.md](solidification-results-format.md).
 
