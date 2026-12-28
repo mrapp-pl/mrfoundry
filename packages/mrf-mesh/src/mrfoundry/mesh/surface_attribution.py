@@ -216,9 +216,10 @@ _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
 # on a triangle of another shell (module docstring, "Internal surface"). Of two copies farther apart
 # than the offset of the material test of material_surface, that test leaves out the deeper one. It
 # tests a piece of a triangle at its center, so where one copy is tilted, a piece that stays can be
-# a few offsets deep at a corner: up to as many as it has corners. The limit is above that. A real
-# plate or gap is not that thin (3 micrometers for a casting of 0.3 m). A numerical tolerance, not a
-# physical constant.
+# a few offsets deep at a corner: up to as many as it has corners. The limit is above that
+# for the usual pieces. The price: a real sheet is taken for a copy of the face under it when the
+# sheet and the gap below it are together thinner than this (3 micrometers for a model with a
+# diagonal of 0.3 m, 60 for one of 6 m). A numerical tolerance, not a physical constant.
 _COINCIDENT_CONTACTS: Final = 10.0
 # How far beyond an edge of that triangle, along its plane, the point may lie, in contact
 # tolerances. It only bridges the rounding between neighboring pieces, and must stay small: the
