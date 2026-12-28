@@ -7,7 +7,6 @@ the overlap of the two invented boxes is empty in the grid.
 import json
 import zipfile
 from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,12 +28,14 @@ from mrfoundry.app.workflow_status import StepReason, StepState, WorkflowStep, w
 from mrfoundry.geometry import model_readers
 from mrfoundry.geometry.triangle_orientation import OrientedSurface
 from mrfoundry.mesh import GENERATOR_VERSION
-from mrfoundry.project import AnalysisRecord, LoadedProject, load_project
+from mrfoundry.project import AnalysisRecord, load_project
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
 
 OLD_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
+OLD_MODULUS = "9"
+"""The newest modulus method that a version of the program had together with ``OLD_GRID``."""
 SPACING = ["--spacing-mm", "4"]
 CAUSE = "before the program turned triangles that face the wrong way at import; "
 NOTE = (
@@ -60,11 +61,12 @@ def _boxes(target: Path, *, turned: bool) -> Path:
     return target
 
 
-def _with_grid_version(project: Path, version: Any) -> None:
+def _with_old_versions(project: Path) -> None:
     with zipfile.ZipFile(project) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
     data = json.loads(members["project.json"])
-    data["analyses"][0]["grid"]["generator"]["version"] = version
+    data["analyses"][0]["grid"]["generator"]["version"] = OLD_GRID
+    data["analyses"][0]["modulus"]["version"] = OLD_MODULUS
     members["project.json"] = json.dumps(data).encode()
     with zipfile.ZipFile(project, "w") as archive:
         for name, content in members.items():
@@ -72,13 +74,14 @@ def _with_grid_version(project: Path, version: Any) -> None:
 
 
 def _stored(folder: Path, *, turned: bool) -> Path:
-    """The boxes, imported and analyzed without turning triangles, on a grid of version 16."""
+    """The boxes, imported and analyzed without turning triangles, on a grid of version 16
+    and with the modulus method of that time."""
     stl, project = _boxes(folder / "two.stl", turned=turned), folder / "two.mrcast"
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(model_readers, "orient_triangles", OrientedSurface)
         assert cli.main(["import", str(stl), "-o", str(project), "--unit", "mm"]) == cli.EXIT_OK
         assert cli.main(["analyze", str(project), *SPACING]) == cli.EXIT_OK
-    _with_grid_version(project, OLD_GRID)
+    _with_old_versions(project)
     return project
 
 
@@ -182,7 +185,7 @@ def test_info_asks_for_a_new_analysis(
 
     lines = _run("info", sound, capsys)[0].splitlines()
     assert not any(CAUSE in line for line in lines)
-    assert f"{STEP_6}done" in lines
+    assert f"{STEP_6}not_set (analysis_needs_rerun)" in lines  # its modulus method is older too
 
     lines = _run("info", repeated, capsys)[0].splitlines()
     assert lines.count(CLI_NOTE) == 1
@@ -226,7 +229,7 @@ def test_step_6_is_not_done_with_the_old_analysis_alone(
         return status.state, status.reason
 
     assert step_6(old) == (StepState.NOT_SET, StepReason.ANALYSIS_NEEDS_RERUN)
-    assert step_6(sound) == (StepState.DONE, None)
+    assert step_6(sound) == (StepState.NOT_SET, StepReason.ANALYSIS_NEEDS_RERUN)
     assert step_6(repeated) == (StepState.DONE, None)
 
 
@@ -293,15 +296,8 @@ def test_the_texts_are_translated(qapp: "QApplication", polish: None, old: Path)
 
 # -- the reason of step 6 and the mark in the project panel (issue #2769) ---------------
 
-STEP_6_TRIANGLES = (
-    "Analysis stored before the import turned triangles facing the wrong way; run it again."
-)
-STEP_6_OTHER = (
+STEP_6_REASON = (
     "No stored analysis fits the current model and modulus method; run the analysis again."
-)
-STEP_6_TRIANGLES_PL = (
-    "Analizę zapisano, zanim import zaczął odwracać trójkąty o złej orientacji; "
-    "uruchom ją ponownie."
 )
 MODULUS_NOTE = f"Stored {CAUSE}the modulus can be wrong. Run the analysis again."
 MODULUS_NOTE_PL = (
@@ -310,67 +306,25 @@ MODULUS_NOTE_PL = (
 )
 
 
-def _step_6_reason(loaded: LoadedProject) -> str:
-    from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
-
-    panel = WorkflowStepsPanel()
-    panel.set_project(loaded)
-    return panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[2]
-
-
-def _with_analyses(loaded: LoadedProject, *records: AnalysisRecord) -> LoadedProject:
-    project = loaded.project.model_copy(update={"analyses": list(records)})
-    return replace(loaded, project=project)
+OLDER_METHOD = f"Computed with an older modulus method (v{OLD_MODULUS}, "
 
 
 def _older_method(record: AnalysisRecord) -> AnalysisRecord:
     assert record.modulus is not None
-    modulus = record.modulus.model_copy(update={"version": "1"})
+    modulus = record.modulus.model_copy(update={"version": OLD_MODULUS})
     return record.model_copy(update={"modulus": modulus})
 
 
-def _other_model(record: AnalysisRecord) -> AnalysisRecord:
-    model = record.input_model.model_copy(update={"sha256": "0" * 64})
-    return record.model_copy(update={"input_model": model})
-
-
 @pytest.mark.gui
-def test_the_reason_of_step_6_names_the_triangles_only_when_they_are_the_cause(
+def test_step_6_gives_its_only_reason_for_the_old_analysis(
     qapp: "QApplication", old: Path, sound: Path, repeated: Path
 ) -> None:
-    loaded = load_project(old)
-    record = _record(old)
-    assert _step_6_reason(loaded) == STEP_6_TRIANGLES
-    # Another outdated analysis next to it changes nothing, also one of today's grid.
-    today = _older_method(_record(repeated))
-    assert not predates_triangle_repair(today)
-    both = _with_analyses(loaded, record, _older_method(record), _other_model(record), today)
-    assert _step_6_reason(both) == STEP_6_TRIANGLES
-
-    # The analysis would not count with turned triangles either: the reason stays as it was.
-    for change in (_older_method, _other_model):
-        assert _step_6_reason(_with_analyses(loaded, change(record))) == STEP_6_OTHER
-    fine = load_project(sound)
-    assert _step_6_reason(_with_analyses(fine, _older_method(_record(sound)))) == STEP_6_OTHER
-
-    assert _step_6_reason(fine) == ""
-    assert _step_6_reason(load_project(repeated)) == ""
-    assert _step_6_reason(_with_analyses(loaded)) == ""
-
-
-@pytest.mark.gui
-def test_the_reason_of_step_6_follows_the_shown_project(qapp: "QApplication", old: Path) -> None:
+    """The modulus method is older too, so the triangles are never the only cause (issue #2855)."""
     from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 
-    loaded = load_project(old)
     panel = WorkflowStepsPanel()
-    for shown, reason in (
-        (loaded, STEP_6_TRIANGLES),
-        (_with_analyses(loaded, _older_method(_record(old))), STEP_6_OTHER),
-        (loaded, STEP_6_TRIANGLES),
-        (None, ""),
-    ):
-        panel.set_project(shown)
+    for project, reason in ((old, STEP_6_REASON), (sound, STEP_6_REASON), (repeated, "")):
+        panel.set_project(load_project(project))
         assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[2] == reason
 
 
@@ -385,15 +339,12 @@ def test_the_project_panel_marks_the_modulus_of_the_old_analysis_only(
     assert panel.row_texts(0)[MODULUS_COLUMN].endswith(" ⚠")
     assert "⚠" not in panel.row_texts(1)[MODULUS_COLUMN]
     record = _record(old)
-    assert panel.modulus_tool_tip(record).splitlines()[1:] == [MODULUS_NOTE]
-    assert len(panel.modulus_tool_tip(_record(sound)).splitlines()) == 1
-
-    # Both causes: one sign, two notices.
-    both = _older_method(record)
-    assert panel.modulus_cell_text(both).count("⚠") == 1
-    notices = panel.modulus_tool_tip(both).splitlines()[1:]
-    assert notices[0].startswith("Computed with an older modulus method (v1, ")
-    assert notices[1:] == [MODULUS_NOTE]
+    # Its modulus method is older too: one sign, two notices.
+    assert panel.modulus_cell_text(record).count("⚠") == 1
+    method, triangles = panel.modulus_tool_tip(record).splitlines()[1:]
+    assert method.startswith(OLDER_METHOD)
+    assert triangles == MODULUS_NOTE
+    assert panel.modulus_tool_tip(_record(sound)).splitlines()[1:] == [method]
 
     # Without a modulus there is nothing to mark.
     assert panel.modulus_notices(record.model_copy(update={"modulus": None})) == []
@@ -411,8 +362,7 @@ def test_a_screen_reader_gets_the_mark_at_the_cell_that_the_arrow_keys_reach(
 
     panel = ProjectPanel()
     project = load_project(repeated).project
-    outdated = _older_method(project.analyses[1])
-    analyses = [*project.analyses, outdated, _older_method(project.analyses[0])]
+    analyses = [*project.analyses, _older_method(project.analyses[1])]
     panel.set_project(project.model_copy(update={"analyses": analyses}), repeated)
     tree = panel.analyses_list
     assert tree.focusPolicy() & Qt.FocusPolicy.TabFocus == Qt.FocusPolicy.TabFocus
@@ -429,42 +379,37 @@ def test_a_screen_reader_gets_the_mark_at_the_cell_that_the_arrow_keys_reach(
     QTest.keyClick(tree, Qt.Key.Key_Up)
     assert (tree.currentIndex().row(), tree.currentIndex().column()) == (0, 0)
     for column in (0, MODULUS_COLUMN):
-        assert spoken(0, column) == MODULUS_NOTE
         assert spoken(1, column) == ""
-        assert spoken(2, column).startswith("Computed with an older modulus method (v1, ")
-        assert spoken(3, column) == f"{spoken(2, column)}\n{MODULUS_NOTE}"
+        assert spoken(2, column).startswith(OLDER_METHOD)
+        assert spoken(0, column) == f"{spoken(2, column)}\n{MODULUS_NOTE}"
 
 
 @pytest.mark.gui
-def test_the_reason_and_the_mark_follow_a_language_switch(qapp: "QApplication", old: Path) -> None:
+def test_the_mark_follows_a_language_switch(qapp: "QApplication", old: Path) -> None:
     from PySide6.QtCore import Qt, QTranslator
 
     from mrfoundry.app.languages import ensure_translation_binary
     from mrfoundry.app.project_panel import ProjectPanel
-    from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 
-    loaded = load_project(old)
-    steps, panel = WorkflowStepsPanel(), ProjectPanel()
-    steps.set_project(loaded)
-    panel.set_project(loaded.project, old)
+    panel = ProjectPanel()
+    panel.set_project(load_project(old).project, old)
 
-    def shown() -> tuple[str, str, str]:
+    def shown() -> tuple[str, str]:
         qapp.processEvents()
         item = panel.analyses_list.topLevelItem(0)
         assert item is not None
         return (
-            steps.row_texts(WorkflowStep.MODULUS_ANALYSIS)[2],
             item.toolTip(MODULUS_COLUMN).splitlines()[-1],
-            item.data(0, Qt.ItemDataRole.AccessibleDescriptionRole),
+            item.data(0, Qt.ItemDataRole.AccessibleDescriptionRole).splitlines()[-1],
         )
 
-    english = (STEP_6_TRIANGLES, MODULUS_NOTE, MODULUS_NOTE)
+    english = (MODULUS_NOTE, MODULUS_NOTE)
     assert shown() == english
     translator = QTranslator()
     assert translator.load(str(ensure_translation_binary("pl")))
     qapp.installTranslator(translator)
     try:
-        assert shown() == (STEP_6_TRIANGLES_PL, MODULUS_NOTE_PL, MODULUS_NOTE_PL)
+        assert shown() == (MODULUS_NOTE_PL, MODULUS_NOTE_PL)
         assert panel.row_texts(0)[MODULUS_COLUMN].endswith(" ⚠")
     finally:
         qapp.removeTranslator(translator)

@@ -4111,10 +4111,6 @@ wall [mm]</source>
         <translation>Żadna zapisana analiza nie pasuje do obecnego modelu i metody modułu; uruchom analizę ponownie.</translation>
     </message>
     <message>
-        <source>Analysis stored before the import turned triangles facing the wrong way; run it again.</source>
-        <translation>Analizę zapisano, zanim import zaczął odwracać trójkąty o złej orientacji; uruchom ją ponownie.</translation>
-    </message>
-    <message>
         <source>The program does not size risers yet.</source>
         <translation>Program nie wyznacza jeszcze wymiarów nadlewów.</translation>
     </message>
