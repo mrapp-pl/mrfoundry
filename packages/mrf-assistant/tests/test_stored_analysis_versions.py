@@ -369,5 +369,42 @@ def test_fewer_grid_checks_leave_the_advice_about_another_surface(unturned: Tool
         assert message.endswith("; run the analysis again on this model")
 
 
+@pytest.mark.parametrize("tool", STORED_ANALYSIS_TOOLS)
+@pytest.mark.parametrize(
+    ("factor", "refused"), [(0.001, True), (1.0, False), (0.0254, True), (1000.0, True)]
+)
+def test_an_analysis_in_another_size_gives_no_values(
+    current: ToolContext, tool: str, factor: float, refused: bool
+) -> None:
+    """An early version read some STEP files 1000 times too small (issue #2907)."""
+    record = _record(current)
+    x, y, z = (edge * factor for edge in record.spacing_m)
+    context = _with_analyses(current, record.model_copy(update={"spacing_m": (x, y, z)}))
+    if tool == "feeding_routes":
+        risers = SelectedRisers((1,), _record(context), math.hypot(x, y, z))
+        context = dataclasses.replace(context, risers=risers)
+    called = execute(read_only_registry(), CallLog(), context, tool, {})
+    if not refused:
+        assert called.error is None, called.error
+        return
+    assert called.output is None
+    assert called.error is not None
+    assert called.error.type == "ToolRefusedError"
+    assert "in another size" in called.error.message
+    assert called.error.message.endswith("; run the analysis again")
+
+
+def test_an_analysis_in_another_size_names_the_current_one(current: ToolContext) -> None:
+    record = _record(current)
+    x, y, z = (edge * 0.001 for edge in record.spacing_m)
+    old = record.model_copy(update={"spacing_m": (x, y, z)})
+    context = dataclasses.replace(_with_analyses(current, old, record), current_analysis_number=2)
+    called = execute(
+        read_only_registry(), CallLog(), context, "feeding_zones", {"analysis_number": 1}
+    )
+    assert called.error is not None
+    assert called.error.message.endswith("; use the current analysis 2")
+
+
 def test_the_model_sees_the_codes() -> None:
     assert VERSION_CODES <= PROGRAM_WARNING_CODES

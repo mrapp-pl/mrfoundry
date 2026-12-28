@@ -50,6 +50,7 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.analysis.stored_analysis import (
     IMPORT_QUANTITY,
+    grid_of_another_size,
     predates_grid_checks,
     predates_triangle_repair,
     turned_since_stored,
@@ -576,6 +577,12 @@ def _hot_spots(
         raise ToolRefusedError(
             f"analysis {number} was made with another casting model or length unit than the one "
             f"in the project; {_new_analysis_advice(number, context)}"
+        )
+    x, y, z = (float(side) for side in imported.mesh.extent_m)
+    if grid_of_another_size(record, (x, y, z)) is not None:
+        raise ToolRefusedError(
+            f"analysis {number} was calculated with the casting model in another size than the one "
+            f"it is read in today; {_stored_values_advice(number, record, context)}"
         )
     field = load_distance_field(context.loaded, record)
     if check_grid is not None:  # before the slow part
