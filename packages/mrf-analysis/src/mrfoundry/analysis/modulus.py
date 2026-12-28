@@ -290,7 +290,8 @@ version 8 takes the volume from the exact volume fractions of the voxels instead
 their own voxels (:mod:`mrfoundry.mesh.body_parts`); version 10 cuts the surface
 of bodies that overlap or touch exactly where they meet, instead of testing it at sample points;
 version 11 leaves out the inner faces of a body or a void that runs through itself; version 12
-counts copies of a face that are less than the contact tolerance apart once."""
+counts nearly equal copies of a face once, also where they are about the contact tolerance apart or
+tilted by a hair."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
