@@ -172,8 +172,8 @@ against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels 
 the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
 high, by up to one voxel diagonal. The Feeding zones panel and `mrf hot-spots` then list a warning
 that the distance field was stored by an older distance analysis; run **Analyze** again and use the
-new analysis (the old entry stays in the list). Until then, two notes stand next to the numbers
-they are about. A field of version 5 or later gets neither note, also when the warning is there:
+new analysis (the old entry stays in the list). Until then, a field from before version 5 has two
+notes next to the numbers they are about (a field of version 5 has the warning only):
 
 - With the advice to pad the necks: "The deficits come from the old distance field, so the padding of
   the necks can be too small." On a dumbbell of a 40 mm cube, a 14 mm square bar and a 50 mm cube, a
