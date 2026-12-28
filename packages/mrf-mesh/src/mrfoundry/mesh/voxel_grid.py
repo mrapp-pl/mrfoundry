@@ -37,7 +37,11 @@ GRID_CHECKS_VERSION = "1"
 finds more while the grid stays the same; a new :data:`GENERATOR_VERSION` does not replace it. The
 warnings are stored with an analysis and not found again, so this number tells that one can be
 missing there (issue #2678). Another wording needs no new version. Grids from before this number
-existed have none."""
+existed have none.
+
+The assistant checks the grids of a grid check again and leaves the notice out there. That check
+does not know a given thinnest wall or that the spacing was automatic: a new check of these needs
+the notice there, too."""
 
 
 _NO_ALIGNMENT = Alignment()

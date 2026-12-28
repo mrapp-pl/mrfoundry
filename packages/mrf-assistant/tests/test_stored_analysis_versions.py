@@ -16,7 +16,11 @@ import pytest
 import trimesh
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
-from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION
+from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD_VERSION,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
+    VolumeFallback,
+)
 from mrfoundry.analysis.stored_analysis import FIRST_TRIANGLE_REPAIR_GRID_VERSION
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning
 from mrfoundry.assistant.read_tools import (
@@ -36,7 +40,7 @@ from mrfoundry.geometry import model_readers
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 from mrfoundry.geometry.triangle_orientation import OrientedSurface
-from mrfoundry.mesh import GRID_CHECKS_VERSION
+from mrfoundry.mesh import GENERATOR_VERSION, GRID_CHECKS_VERSION
 from mrfoundry.project import AnalysisRecord, load_project
 from mrfoundry.workflow import (
     create_project_from_import,
@@ -47,6 +51,7 @@ from mrfoundry.workflow import (
 STL_ONLY = ReaderRegistry([StlReader()])
 SPACING_M = 0.005
 OLD_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
+NEWER_GRID = str(int(GENERATOR_VERSION) + 1)
 NEWER_ANALYSIS = str(int(ANALYSIS_VERSION) + 1)
 NEWER_MODULUS = str(int(MODULUS_METHOD_VERSION) + 1)
 VERSION_CODES = {
@@ -238,7 +243,9 @@ def test_an_analysis_from_before_a_grid_check_says_that_a_warning_can_be_missing
     warnings = _warnings(_with_analyses(overlapping, older), tool)
     assert _about_versions(warnings) == [FEWER_GRID_CHECKS_CODE]
     (warning,) = (one for one in warnings if one.code == FEWER_GRID_CHECKS_CODE)
-    assert warning.message.endswith("this does not change the values; run the analysis again")
+    assert warning.message.endswith(
+        "the missing check does not change the values; run the analysis again"
+    )
 
 
 def test_a_grid_check_misses_no_check(overlapping: ToolContext) -> None:
@@ -280,6 +287,49 @@ def test_a_newer_analysis_asks_for_an_update(current: ToolContext, tool: str) ->
     assert not any("run the analysis again" in one.message for one in warnings)
 
 
+def _about_the_surface(warnings: tuple[LoggedWarning, ...]) -> str:
+    """The message that the surface does not fit the voxel grid."""
+    quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
+    (message,) = (one.message for one in warnings if one.quantity == quantity)
+    return message
+
+
+def test_a_turned_surface_is_no_other_model(unturned: ToolContext) -> None:
+    record = _record(unturned)
+    two = dataclasses.replace(_with_analyses(unturned, record, record), current_analysis_number=2)
+    for context, arguments in ((unturned, {}), (two, {"analysis_number": 1})):
+        message = _about_the_surface(_warnings(context, "feeding_zones", **arguments))
+        assert message.endswith("the triangles were turned after the analysis was stored")
+
+
+@pytest.mark.parametrize("tool", STORED_ANALYSIS_TOOLS)
+def test_a_newer_analysis_of_another_surface_asks_for_an_update_only(
+    unturned: ToolContext, tool: str
+) -> None:
+    # A later version can turn triangles that this one leaves, so the surface does not fit.
+    record = _record(unturned)
+    generator = record.grid["generator"]
+    assert isinstance(generator, dict)
+    grid = {**record.grid, "generator": {**generator, "version": NEWER_GRID}}
+    newer = record.model_copy(update={"version": NEWER_ANALYSIS, "grid": grid})
+    warnings = _warnings(_with_analyses(unturned, newer), tool)
+    message = _about_the_surface(warnings)
+    assert message.endswith("is not the one the voxel grid was made from")
+    assert not any("run the analysis again" in one.message for one in warnings)
+
+
+def test_a_present_analysis_of_another_surface_keeps_the_advice(unturned: ToolContext) -> None:
+    record = _record(unturned)
+    generator = record.grid["generator"]
+    assert isinstance(generator, dict)
+    grid = {**record.grid, "generator": {**generator, "version": GENERATOR_VERSION}}
+    present = record.model_copy(update={"grid": grid})
+    message = _about_the_surface(
+        _warnings(_with_analyses(unturned, present), "modulus_and_hot_spots")
+    )
+    assert message.endswith("; run the analysis again on this model")
+
+
 def test_a_newer_modulus_asks_for_an_update(current: ToolContext) -> None:
     record = _record(current)
     assert record.modulus is not None
@@ -294,6 +344,29 @@ def test_a_newer_modulus_asks_for_an_update(current: ToolContext) -> None:
         assert messages[code].endswith("; update mrFOUNDRY")
     messages = {one.code: one.message for one in _warnings(context, "grid_check")}
     assert messages[OTHER_VALUES_CODE].endswith("; update mrFOUNDRY")
+
+
+def test_fewer_grid_checks_name_no_other_analysis(current: ToolContext) -> None:
+    """Analysis 2 counts as current, but it can lack the same check."""
+    record = _with_checks_version(_record(current), None)
+    context = dataclasses.replace(
+        _with_analyses(current, record, record), current_analysis_number=2
+    )
+    for number in (1, 2):
+        warnings = _warnings(context, "feeding_zones", analysis_number=number)
+        (warning,) = (one for one in warnings if one.code == FEWER_GRID_CHECKS_CODE)
+        assert warning.message.endswith("; run the analysis again")
+
+
+def test_fewer_grid_checks_leave_the_advice_about_another_surface(unturned: ToolContext) -> None:
+    record = _record(unturned)
+    generator = record.grid["generator"]
+    assert isinstance(generator, dict)
+    grid = {**record.grid, "generator": {**generator, "version": GENERATOR_VERSION}}
+    older = _with_checks_version(record.model_copy(update={"grid": grid}), None)
+    for tool in ("feeding_zones", "grid_check"):
+        message = _about_the_surface(_warnings(_with_analyses(unturned, older), tool))
+        assert message.endswith("; run the analysis again on this model")
 
 
 def test_the_model_sees_the_codes() -> None:

@@ -6,10 +6,16 @@ constant asks for a new number then, too.
 """
 
 import ast
+import importlib
 from collections.abc import Iterator
 from pathlib import Path
 
-from mrfoundry.mesh import GRID_CHECKS_VERSION, fill_check, generate, near_bodies, resolution
+import mrfoundry.mesh
+from mrfoundry.mesh import GRID_CHECKS_VERSION
+
+OTHER_MODULES = {"material_domain.py", "surface_attribution.py"}
+"""Their warnings are not those of a generated grid: they come with the domain of the simulation and
+with the modulus. Every other module is read, so a check in a new one is found."""
 
 QUANTITIES_OF_VERSION = {
     "1": {
@@ -33,11 +39,13 @@ QUANTITIES_OF_VERSION = {
 entry and raise ``GRID_CHECKS_VERSION``, and leave the entries of the older versions alone."""
 
 
-def _warned_quantities() -> Iterator[str]:
+def _warned_quantities(folder: Path) -> Iterator[str]:
     """Return the ``quantity`` of every warning in the source of the modules of the grid checks."""
-    for module in (fill_check, generate, near_bodies, resolution):
-        assert module.__file__ is not None
-        for node in ast.walk(ast.parse(Path(module.__file__).read_text(encoding="utf-8"))):
+    for path in sorted(folder.glob("**/*.py")):
+        if path.name in OTHER_MODULES:
+            continue
+        module = importlib.import_module(f"mrfoundry.mesh.{path.stem}")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not (isinstance(node, ast.keyword) and node.arg == "quantity"):
                 continue
             if isinstance(node.value, ast.Constant):
@@ -48,5 +56,6 @@ def _warned_quantities() -> Iterator[str]:
 
 
 def test_a_new_check_comes_with_a_new_version() -> None:
-    assert set(_warned_quantities()) == QUANTITIES_OF_VERSION[GRID_CHECKS_VERSION]
+    folder = Path(mrfoundry.mesh.__path__[0])
+    assert set(_warned_quantities(folder)) == QUANTITIES_OF_VERSION[GRID_CHECKS_VERSION]
     assert max(QUANTITIES_OF_VERSION, key=int) == GRID_CHECKS_VERSION
