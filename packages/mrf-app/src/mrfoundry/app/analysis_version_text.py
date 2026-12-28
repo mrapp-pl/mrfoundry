@@ -36,7 +36,6 @@ from typing import TYPE_CHECKING, Final
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.feeding import FEEDING_HEUVERS_DEFICIT_QUANTITY, FeedingAnalysis
 from mrfoundry.analysis.modulus import (
-    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
@@ -44,13 +43,16 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     VolumeFallback,
 )
-from mrfoundry.app.wall_text import format_length_mm
-from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
-from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY
-from mrfoundry.mesh.surface_attribution import (
-    SURFACE_BODIES_QUANTITY,
-    SURFACE_BORDER_WIDTH_QUANTITY,
+from mrfoundry.analysis.stored_analysis import (
+    FIRST_TRIANGLE_REPAIR_GRID_VERSION,
+    IMPORT_QUANTITY,
+    predates_triangle_repair,
+    turned_since_stored,
+    without_unturned_triangles,
 )
+from mrfoundry.app.wall_text import format_length_mm
+from mrfoundry.geometry.surface_mesh import ImportWarning
+from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
 if TYPE_CHECKING:
@@ -115,11 +117,6 @@ FIRST_SURFACE_DISTANCE_VERSION: Final = 5
 """The first version of the distance analysis
 (:data:`~mrfoundry.analysis.distance_analysis.ANALYSIS_VERSION`) that measured to the surface of the
 casting and not to the voxel centers outside it."""
-FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 20
-"""The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
-from a surface with the triangles turned at import, also where bodies share an edge (issue #2560;
-version 17 did not turn those). A grid of version 17 to 19 whose triangles still cannot be turned is
-reported as well: a new analysis usually gives it the same result, and ends the notice."""
 
 TURNED_SURFACE_REASON: Final = "the triangles were turned after the analysis was stored"
 """Why the volumes are counted in whole voxels when :func:`surface_turned_since_stored`."""
@@ -131,23 +128,6 @@ _TURNED_SURFACE_MESSAGE: Final = (
 _OTHER_MODEL_ADVICE: Final = "; run the analysis again on this model"
 """The end of the warning of :mod:`mrfoundry.analysis.modulus` that the volume is counted in whole
 voxels because the grid was made from another surface."""
-
-_IMPORT_QUANTITY: Final = "import"
-"""Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
-
-_ORIENTATION_QUANTITIES: Final = frozenset(
-    {
-        SURFACE_BODIES_QUANTITY,
-        SURFACE_ORIENTATION_QUANTITY,
-        MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNKNOWN_ORIENTATION],
-        MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
-    }
-)
-"""Quantities of the warnings that come from triangles facing both ways, as programs from before
-:data:`FIRST_TRIANGLE_REPAIR_GRID_VERSION` stored them. An open surface, and
-bodies that share all edges around a face, also give
-:data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import turns no
-triangle of such a surface."""
 
 _SIZE_MARGIN_VOXELS: Final = 1.0
 """How many voxels a model may miss the possible sizes of a grid by (:func:`_fits_axis`). It leaves
@@ -263,7 +243,7 @@ def without_past_import_warnings(
     For an analysis in another size: they are about the model in that size.
     """
     codes = {warning.code.value for warning in current}
-    return tuple(w for w in stored if w.quantity != _IMPORT_QUANTITY or w.code in codes)
+    return tuple(w for w in stored if w.quantity != IMPORT_QUANTITY or w.code in codes)
 
 
 def listed_warnings(
@@ -322,74 +302,6 @@ def newer_analysis_version(record: AnalysisRecord | None) -> str | None:
     if record is None or not record.is_newer_than(ANALYSIS_VERSION):
         return None
     return record.version
-
-
-def _grid_version(record: AnalysisRecord) -> int | None:
-    """The version of the stored voxel grid, or ``None`` when it cannot be compared."""
-    generator = record.grid.get("generator")
-    version = generator.get("version") if isinstance(generator, dict) else None
-    if not (isinstance(version, str) and version.isascii() and version.isdigit()):
-        return None
-    try:
-        return int(version)
-    except ValueError:  # more digits than Python converts
-        return None
-
-
-def predates_triangle_repair(record: AnalysisRecord | None) -> bool:
-    """Whether the grid was made of triangles facing both ways, which the import turns today.
-
-    True for an older grid whose analysis has the import warning about such triangles. The other
-    analyses of that time have the same results today, so they are not reported.
-    """
-    if record is None:
-        return False
-    version = _grid_version(record)
-    return (
-        version is not None
-        and version < FIRST_TRIANGLE_REPAIR_GRID_VERSION
-        and any(
-            warning.quantity == _IMPORT_QUANTITY
-            and warning.code == ImportWarningCode.INCONSISTENT_WINDING.value
-            for warning in record.warnings
-        )
-    )
-
-
-def turned_since_stored(record: AnalysisRecord | None, current: Iterable[ImportWarning]) -> bool:
-    """Whether the import now turns triangles that it did not turn when ``record`` was stored.
-
-    ``current`` are the warnings of reading the model now.
-    """
-    turned = any(warning.code is ImportWarningCode.TRIANGLES_TURNED for warning in current)
-    return turned and predates_triangle_repair(record)
-
-
-def without_unturned_triangles(
-    stored: Iterable[AnalysisWarning],
-    record: AnalysisRecord | None,
-    current: Iterable[ImportWarning],
-) -> tuple[AnalysisWarning, ...]:
-    """``stored`` without the advice to repair triangles that the import turns today.
-
-    ``stored`` are the warnings of ``record`` and ``current`` those of reading its model now. When
-    the import turns the triangles only now (:func:`turned_since_stored`), the warnings caused by
-    their orientation are left out: they advise to repair the model in CAD, but running the analysis
-    again is enough. A warning that can have another cause stays, such as the one about bodies less
-    than a voxel diagonal apart or about surface without a voxel nearby.
-    """
-    warnings = tuple(stored)
-    if not turned_since_stored(record, current):
-        return warnings
-    return tuple(warning for warning in warnings if not _is_about_orientation(warning))
-
-
-def _is_about_orientation(warning: AnalysisWarning) -> bool:
-    if warning.quantity == _IMPORT_QUANTITY:
-        return warning.code == ImportWarningCode.INCONSISTENT_WINDING.value
-    if warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY:
-        return warning.value is None  # with a value, the overlap of bodies is the cause
-    return warning.quantity in _ORIENTATION_QUANTITIES
 
 
 def surface_turned_since_stored(

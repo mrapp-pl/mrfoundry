@@ -52,7 +52,7 @@ right_runs = [
 wrong_runs = [
   { answer = "Four hot spots.", fails = ["numbers", "content"] },
   { answer = "Here is the result: [[call-1:/coarse_hot_spot_count]].", fails = ["content"] },
-  { answer = "Here is the result: [[call-1:/fine_hot_spot_count]]. So the count is right." },
+  { answer = "Here is the result: [[call-1:/fine_hot_spot_count]]. So the count is right.", fails = ["numbers", "content"] },
 ]
 
 [[scenario]]
