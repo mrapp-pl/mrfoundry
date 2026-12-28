@@ -4,7 +4,7 @@ Usage::
 
     mrf solidify <project.mrcast> --inputs FILE [--profile DIR] [--public-materials DIR]
                  (-o RESULTS | --no-file | --estimate-only) [--yes]
-                 [--max-minutes N] [--max-memory-mb N] [--threads N] [--force]
+                 [--max-minutes N] [--max-memory-mb N] [--threads N] [--force] [--xdmf]
 
 It runs :func:`mrfoundry.workflow.prepare_solidification` (ADR 0014) with the inputs of a TOML file,
 whose format is in :mod:`mrfoundry.app.solidification_input_file`, and prints the rows of
@@ -31,6 +31,8 @@ that fails keeps the rest from being done: a stdout without a reader does not st
 
 ``-o`` stores the whole result as an HDF5 file (``docs/solidification-results-format.md``). It
 needs h5py; without it ``-o`` is refused before the run. The file holds every warning of the run.
+``--xdmf`` also writes the small file that ParaView needs to open it, next to the file that was
+really written. Whatever would make that impossible is refused before the run, too.
 
 The results go to stdout and the warnings to stderr. Exit codes: 0 success (warnings allowed, also
 when not all metal is solid at the end time), 1 error, a refused run or the answer no, 2 invalid
@@ -196,6 +198,13 @@ _NO_TERMINAL: Final = (
     "question, or --estimate-only"
 )
 
+_XDMF_NEEDS_RESULTS: Final = "--xdmf describes a results file: give its name with -o RESULTS"
+
+_OLD_XDMF: Final = (
+    "{} describes an older results file; ParaView would show wrong values with it after this run. "
+    "Give --xdmf to write it again, or delete it"
+)
+
 
 def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register ``solidify`` on the subparsers of the ``mrf`` parser."""
@@ -264,7 +273,17 @@ def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
         ),
     )
     parser.add_argument(
-        "--force", action="store_true", help="overwrite the results file if it exists"
+        "--force",
+        action="store_true",
+        help="overwrite the results file, and the file of --xdmf, if it exists",
+    )
+    parser.add_argument(
+        "--xdmf",
+        action="store_true",
+        help=(
+            "also write RESULTS.xdmf, the file to open in ParaView; needs -o and a name that ends "
+            "in .h5"
+        ),
     )
     parser.set_defaults(handler=run_solidify)
 
@@ -287,6 +306,9 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
     if not args.yes and not args.estimate_only and not _can_ask(err):
         print(f"error: {_NO_TERMINAL}", file=err)
         return EXIT_USAGE
+    if args.xdmf and args.output is None:
+        print(f"error: {_XDMF_NEEDS_RESULTS}", file=err)
+        return EXIT_USAGE
     try:
         from mrfoundry.app.solidification_input_file import (
             SolidificationInputFileError,
@@ -307,6 +329,8 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
         _require_h5py()
         _require_replaceable("results", output, project, inputs_path, overwrite=args.force)
         _require_results_place(output, args)
+        if args.xdmf:
+            _require_xdmf_place(output, project, inputs_path, overwrite=args.force)
 
     registry = build_reader_registry()
     try:
@@ -315,6 +339,11 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
             if output is not None and _same_file(output, body.path):
                 raise ValueError(
                     f"the results file must differ from the model of {body.name!r}: {output}"
+                )
+            if args.xdmf and output is not None and _same_file(_xdmf_path(output), body.path):
+                raise ValueError(
+                    f"the file for ParaView must differ from the model of {body.name!r}: "
+                    f"{_xdmf_path(output)}"
                 )
         loaded = load_project(project)
         resolver = _resolver(args)
@@ -348,6 +377,8 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
         printer.show([f"warnings: {len(shown)}"])
         printer.raise_failure()
         return EXIT_OK
+    if output is not None and not args.xdmf and _has_xdmf(output):
+        print(f"note: {_OLD_XDMF.format(_xdmf_path(output))}", file=err)
     if output is None:
         printer.raise_failure()  # nobody would see the result
         if given.thermocouples or given.output_times_s:
@@ -362,7 +393,7 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
         # The command has read the models of the bodies, so the run does not know their warnings.
         run = replace(run, warnings=(*bodies.warnings, *run.warnings))
         try:
-            _finish(run, shown, output, printer, err, overwrite=args.force)
+            _finish(run, shown, output, printer, err, overwrite=args.force, xdmf=args.xdmf)
         except BrokenPipeError:  # stderr has no reader
             if not interrupted():
                 raise
@@ -441,6 +472,7 @@ def _finish(
     err: TextIO,
     *,
     overwrite: bool,
+    xdmf: bool,
 ) -> None:
     """Print the result and its warnings that were not ``shown`` before the run, and store it.
 
@@ -472,14 +504,23 @@ def _finish(
             reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
             reason = reason or type(exc).__name__  # a MemoryError has no text
             raise ValueError(f"the results file {output} was not written: {reason}") from exc
+        described: Path | ValueError | None = None
+        if xdmf:  # before anything is printed, which can fail
+            try:
+                described = _save_xdmf(target, overwrite=overwrite)
+            except ValueError as exc:
+                described = exc
         if no_stderr is None:
-            printer.show_result([f"wrote {target}"], err)
+            wrote = [target, described] if isinstance(described, Path) else [target]
+            printer.show_result([f"wrote {path}" for path in wrote], err)
             if target != output:
                 print(
                     f"note: {output} was made by another program during the run and is kept; "
                     f"the result is in {target}",
                     file=err,
                 )
+        if isinstance(described, ValueError):
+            raise described
     if no_stderr is not None:
         raise no_stderr
 
@@ -514,6 +555,51 @@ def _save(run: SolidificationRun, output: Path, *, overwrite: bool) -> Path:
                 _remove_folder(folder)
     finally:
         _remove_folder(folder)  # after a failed or interrupted save
+
+
+def _xdmf_path(results: Path) -> Path:
+    """Where the file for ParaView goes: next to the results file, not to a link that leads to it.
+
+    A result that gets a number in its name is there, too.
+    """
+    from mrfoundry.solid.results_xdmf import XDMF_SUFFIX
+
+    if results.is_symlink():
+        results = Path(os.path.realpath(results))
+    return results.with_name(results.name + XDMF_SUFFIX)
+
+
+def _has_xdmf(results: Path) -> bool:
+    """Whether a file that mrFOUNDRY wrote for ParaView is next to ``results``."""
+    from mrfoundry.solid import results_xdmf
+
+    target = _xdmf_path(results)
+    try:
+        results_xdmf._check_target(target)
+        return target.is_file()
+    except OSError:  # a file of another program, or a name that is too long for one
+        return False
+
+
+def _save_xdmf(results: Path, *, overwrite: bool) -> Path:
+    """Write the file with which ParaView opens ``results`` and return its path.
+
+    An older one is replaced. Without ``overwrite`` a file of another program is kept.
+    """
+    from mrfoundry.solid import ResultsFileError, save_xdmf_description
+
+    target = _xdmf_path(results)
+    try:
+        with _no_ctrl_c():  # it takes no time, and the results file is not announced yet
+            if overwrite and target.is_file() and not target.is_symlink():
+                target.unlink()  # ``save_xdmf_description`` never replaces such a file
+            return save_xdmf_description(target.with_suffix(""))
+    except (OSError, ValueError, MemoryError, ResultsFileError) as exc:
+        reason = str(exc) or type(exc).__name__
+        raise ValueError(
+            f"the results file {results} is complete, but the file for ParaView {target} was not "
+            f"written: {reason}"
+        ) from exc
 
 
 def _work_folder(parent: Path) -> Path:
@@ -669,6 +755,43 @@ def _require_results_place(output: Path, args: argparse.Namespace) -> None:
         raise ValueError(
             f"the results file cannot be written to {target.parent}: {exc.strerror or exc}"
         ) from exc
+
+
+def _require_xdmf_place(output: Path, project: Path, inputs_path: Path, *, overwrite: bool) -> None:
+    """Refuse, before the run, a results file that could not get its file for ParaView."""
+    from mrfoundry.solid import results_xdmf, save_xdmf_description
+
+    target = _xdmf_path(output)
+    results = target.with_suffix("")
+    try:
+        folder = _work_folder(target.parent)
+        try:
+            # The number that the results file can get makes the name longer.
+            (folder / f"{results.name}-99{results_xdmf.XDMF_SUFFIX}").touch()
+            # It checks the name first; there is no results file here, so it writes nothing.
+            with contextlib.suppress(FileNotFoundError):
+                save_xdmf_description(folder / results.name)
+        finally:
+            _remove_folder(folder)
+    except OSError as exc:
+        raise ValueError(
+            f"the file for ParaView {target} cannot be written: {exc.strerror or exc}"
+        ) from exc
+    except ValueError as exc:
+        reason = str(exc).replace(str(folder), str(target.parent))
+        raise ValueError(f"--xdmf needs another name for the results file: {reason}") from exc
+    # ``overwrite=True``: an older file for ParaView is no obstacle, only one of another program.
+    _require_replaceable("ParaView", target, project, inputs_path, overwrite=True)
+    try:
+        results_xdmf._check_target(target)
+    except FileExistsError as exc:
+        if target.is_symlink() or not target.is_file():
+            raise ValueError(f"the file for ParaView cannot be written: {exc}") from exc
+        if not overwrite:
+            raise FileExistsError(
+                f"the file for ParaView {target} already exists and is not one of mrFOUNDRY "
+                "(use --force)"
+            ) from exc
 
 
 def _require_room(

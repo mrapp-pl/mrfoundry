@@ -117,8 +117,9 @@ instead of `-o casting.h5`.
 - `last place to freeze:` gives a point in the coordinates of the model. In the casting it is a place
   that the riser may not feed; in a riser it is where you want it.
 - A chill changes the time of the casting only if it cools the place that freezes last. To see what it
-  does elsewhere, run once with and once without it, with a results file, and compare the fields
-  there. A thermocouple in the metal above the chill shows the difference as a curve.
+  does elsewhere, run once with and once without it, each with a results file of its own, and compare
+  [the fields](#see-the-fields-in-paraview). A thermocouple in the metal above the chill shows the
+  difference as [a curve](#get-the-curves-of-the-thermocouples).
 - `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
   coarse.
 - **Read every warning.** The most important one says that the grid is coarse for the heat that the
@@ -126,6 +127,67 @@ instead of `-o casting.h5`.
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
   first run, so that the estimate of the finer run is realistic.
 - Run the final variant with two voxel sizes. If the times differ much, both are still inexact.
+
+### See the fields in ParaView
+
+The results file holds the temperature and the freezing times of every voxel. ParaView, a free program
+from [paraview.org](https://www.paraview.org/), shows them. It needs a second, small file, which the
+option `--xdmf` writes:
+
+```text
+mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR -o casting.h5 --xdmf
+```
+
+The last two lines are then `wrote casting.h5` and `wrote casting.h5.xdmf`. The name after `-o` has to end
+in `.h5` and may have only the letters A to Z and a to z, digits, spaces and `_ . ( ) + -`.
+
+1. In ParaView choose **File > Open** and open `casting.h5.xdmf`, not `casting.h5`.
+2. ParaView asks for a reader. Choose **XDMF Reader**, also when another one is already marked: the
+   two called Xdmf3 leave out the temperature.
+3. Click **Apply**. You see only the outline of the mold.
+4. Choose **Filters > Common > Slice** and click **Apply** for a cut through the middle. `Origin` and
+   `Normal` move and turn the plane; click **Apply** again after a change. Turn the view with the mouse
+   when you see the plane from its edge.
+5. Choose in the list of fields in the toolbar, which shows `material_ids` at first, what the colors mean:
+   - `solidification_time_s`: when each voxel became solid, in seconds. The latest places are those that
+     freeze last. Outside the metal, and where it was not solid at the end, there is no value, and the cut
+     has one plain color.
+   - `temperature_k`: the temperature in kelvin, in the sand, too, at the time chosen in the toolbar.
+   - `solid_fraction`: 0 is liquid, 1 is solid.
+6. With `Time` in the toolbar go through the stored times. For more of them give `output_times_s` in the
+   input file.
+
+Lengths are in meters. To compare two runs, open both files and give both the same plane, the same time and the
+same range of colors.
+
+**Keep both files together and do not rename them.** After a new run with the same name use `--xdmf`
+again. Otherwise ParaView shows wrong values, often without an error.
+
+### Get the curves of the thermocouples
+
+ParaView does not show the curves: they are in the results file, but not in the fields. Its filters can
+draw the temperature of a voxel over time, but only at the stored times. The curve in the file has a value for
+every time step. This short Python script writes the curves to `curves.csv`, which a spreadsheet can open.
+It needs Python with the package `h5py` (`pip install h5py`), but not mrFOUNDRY:
+
+```python
+import csv
+
+import h5py
+
+with h5py.File("casting.h5", "r") as results:
+    times = results["thermocouple_time_s"][:]
+    curves = results["thermocouple_temperature_k"][:]
+
+with open("curves.csv", "w", newline="") as file:
+    csv.writer(file).writerows(zip(times, *curves))
+```
+
+The first column is the time in seconds. Each further column is one thermocouple, in the order of the input
+file, in kelvin. If your spreadsheet expects a decimal comma, choose the point when you import the file.
+
+[The solidification results file format](../solidification-results-format.md) describes everything else in the
+file.
 
 ## Half of a symmetric casting
 

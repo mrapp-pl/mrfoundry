@@ -1379,7 +1379,7 @@ $ mrf solidify --help
 usage: mrf solidify [-h] --inputs FILE [--profile DIR]
                     [--public-materials DIR] (-o RESULTS | --no-file |
                     --estimate-only) [--yes] [--max-minutes N]
-                    [--max-memory-mb N] [--threads N] [--force]
+                    [--max-memory-mb N] [--threads N] [--force] [--xdmf]
                     project
 
 Simulate how the casting of the project freezes in its mold, with the inputs
@@ -1410,7 +1410,10 @@ options:
   --threads N           processor threads of the run (default: 1); more do not
                         change the result and are faster only on an idle
                         computer
-  --force               overwrite the results file if it exists
+  --force               overwrite the results file, and the file of --xdmf, if
+                        it exists
+  --xdmf                also write RESULTS.xdmf, the file to open in ParaView;
+                        needs -o and a name that ends in .h5
 ```
 
 The input file is in SI units: meters, seconds and **kelvin**. The user guide has
@@ -1530,6 +1533,16 @@ wrote cube.h5
   not its place, so the command cannot protect the original of that file from `--force`. A folder that cannot
   be written and too little disk space are an `error:` before the run. When writing fails all the same,
   the summary is still printed, followed by an `error:`.
+- **`--xdmf`** also writes `RESULTS.xdmf`, for example `cube.h5.xdmf`, a small file with which ParaView
+  opens the results file; the user guide says [how](user/solidification.md#see-the-fields-in-paraview).
+  It is next to the results file that was really written: with a number in its name when that has
+  one, and in the folder of the file when `-o` is a symbolic link. It needs `-o` (otherwise exit code 2). The
+  name of the results file has to end in `.h5` and may have only the letters A to Z and a to z, digits,
+  spaces and `_ . ( ) + -`, because viewers show wrong values with some others. Another name is an
+  `error:` before the run. An older `RESULTS.xdmf` of mrFOUNDRY is replaced. A file of another program is
+  replaced only with `--force`, and an input of the run, a folder or a link never. When only this file
+  cannot be written, the results file stays and the command ends with an `error:`. A run without `--xdmf`
+  that replaces a results file prints a `note:` when an older `RESULTS.xdmf` no longer fits it.
 - **h5py** writes the results file. The installed program contains it, and in a checkout
   `uv sync --all-packages` installs it. Without h5py `-o` is refused before the run, and `--no-file`
   still prints the summary.
