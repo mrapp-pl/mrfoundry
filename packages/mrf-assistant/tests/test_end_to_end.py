@@ -858,6 +858,95 @@ def test_honest_sentence_with_words_of_the_note_is_accepted(fine: ToolContext, a
     assert _ask(fine, AssistantMessage(answer)).answer is not None
 
 
+def _statement(result: AnsweredQuestion) -> str:
+    assert result.answer is not None
+    (part,) = (x for x in result.answer.parts if x.kind is AnswerPartKind.STATEMENT)
+    return part.text
+
+
+def test_the_statement_on_trust_is_followed_by_every_warning(coarse: ToolContext) -> None:
+    shown = Conversation(coarse, f"{CASTING}.\n\n[[program:trust]]\n\nThe grid check can help.")
+    messages = {warning.message for record in shown.log for warning in record.warnings}
+    assert messages
+    assert _statement(shown.result).endswith(ENGLISH.trust_with_warnings)
+    for message in messages:
+        assert shown.answer.text.count(message) == 1
+
+
+def test_the_statement_on_trust_does_not_hide_a_failure(fine: ToolContext) -> None:
+    calls = (ToolRequest("a", "model_summary", {}), ToolRequest("b", "42 mm", {}))
+    result = _ask(fine, AssistantMessage("", calls), AssistantMessage("[[program:trust]]"))
+    assert _statement(result).endswith(ENGLISH.trust_with_failures)
+    assert "42" not in _statement(result)
+
+
+def test_the_statement_on_trust_without_a_warning_is_no_yes(fine: ToolContext) -> None:
+    conversation = Conversation(fine, f"{CASTING}.\n\n[[program:trust]]")
+    assert not any(record.warnings for record in conversation.log)
+    assert _statement(conversation.result) == (
+        "The program cannot say whether the results of feeding_zones, model_summary, "
+        "modulus_and_hot_spots are right for the real casting. "
+        f"{ENGLISH.trust_without_warnings}"
+    )
+    assert "no proof" in ENGLISH.trust_without_warnings
+
+
+@pytest.mark.parametrize("answer", ["You can.", "Look.\n\n[[program:trust]]"])
+def test_the_statement_on_trust_tells_that_nothing_was_calculated(
+    coarse: ToolContext, answer: str
+) -> None:
+    conversation = Conversation(coarse, "The analysis is done.")
+    conversation.messages.append(UserMessage("Can I trust this modulus?"))
+    result = conversation.ask(ScriptedProvider([AssistantMessage(answer)]))
+    assert _statement(result) == ENGLISH.trust_without_result
+
+
+def test_the_statement_on_trust_ignores_the_warnings_of_earlier_questions(
+    coarse: ToolContext,
+) -> None:
+    conversation = Conversation(coarse, "The analysis is done.")
+    conversation.messages.append(UserMessage("Can I trust the volume?"))
+    result = conversation.ask(
+        ScriptedProvider([_call("model_summary"), AssistantMessage("[[program:trust]]")])
+    )
+    # It names the tool, so nobody reads it as a word about the modulus of the question before.
+    assert "the results of model_summary are right" in _statement(result)
+    assert _statement(result).endswith(ENGLISH.trust_without_warnings)
+
+
+def test_the_statement_on_freezing_needs_no_call(fine: ToolContext) -> None:
+    result = _ask(fine, AssistantMessage("Look here.\n\n[[program:freezing]]"))
+    assert _statement(result) == ENGLISH.no_freezing_times
+    assert result.answer is not None
+    assert f"\n\n{ENGLISH.no_freezing_times}\n\n" in result.answer.text
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Yes: [[program:trust]]",
+        "[[program:trust]] That is good news.",
+        "This is false:\n[[program:freezing]]",
+        "This is false:\n\n[[program:freezing]]",
+        "The next paragraph comes with every answer.\n\n[[program:trust]]",
+        f"[[program:trust]] {CASTING}.",
+        "| Result |\n|---|\n| [[program:trust]] |",
+    ],
+)
+def test_nothing_stands_around_a_statement(fine: ToolContext, answer: str) -> None:
+    assert Conversation(fine, answer, answer).result == REJECTED
+
+
+def test_a_claim_is_rejected_and_the_reason_names_the_statement(fine: ToolContext) -> None:
+    conversation = Conversation(fine, "The riser freezes last.", "[[program:freezing]]")
+    assert "[[program:freezing]]" in _program_messages(conversation.messages)
+    assert _statement(conversation.result) == ENGLISH.no_freezing_times
+
+
+def _program_messages(messages: list[Message]) -> str:
+    return "\n".join(message.text for message in messages if isinstance(message, ProgramMessage))
+
+
 def _warnings_without_an_answer(
     context: ToolContext,
     log: CallLog,

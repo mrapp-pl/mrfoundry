@@ -68,7 +68,7 @@ from mrfoundry.solid.grid_check import (
     MAX_CONDUCTIVITY_OVER_LEAST,
     heated_layer_warnings,
 )
-from mrfoundry.solid.run_setup import set_up_run
+from mrfoundry.solid.run_setup import COLDEST_TEMPERATURE_QUANTITY, set_up_run
 from mrfoundry.solid.solver import _heat_per_cooling_area_j_per_m2, _SideHeat
 
 type Points = dict[float, float]
@@ -533,6 +533,93 @@ def test_a_freezing_range_that_contradicts_the_table_warns(
         assert warning.value == given[name]
         assert f"{given[name]:g} K" in warning.message
         assert {"liquidus": "begins at 850 K", "solidus": "ends at 750 K"}[name] in warning.message
+
+
+# --- metal that nothing can freeze (issue #2842) ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("mold_k", "outer", "cannot"),
+    [
+        (749.0, None, None),
+        (750.0, None, "become fully solid"),
+        (849.0, None, "become fully solid"),
+        (850.0, None, "freeze"),
+        (900.0, None, "freeze"),
+        (1200.0, None, "freeze"),
+        # One side that takes heat away is enough, at a temperature below the solidus.
+        (900.0, held(x_min=300.0), None),
+        (900.0, held(x_min=749.0), None),
+        (900.0, held(x_min=800.0), "become fully solid"),
+        (900.0, held(x_min=870.0), "freeze"),
+        # A warmer side does not make a cold mold warmer.
+        (300.0, held(x_min=900.0), None),
+        (900.0, OuterConditions({Side.Z_MAX: Convection(5.0, 300.0, "Fixture2000")}), None),
+        (900.0, OuterConditions({Side.Z_MAX: Convection(5.0, 860.0, "Fixture2000")}), "freeze"),
+        # No face of this grid is toward a hole, so the condition does nothing.
+        (900.0, held(outside=300.0), "freeze"),
+        # It holds for metal only, of which there is none on a side.
+        (900.0, OuterConditions(open_metal=PrescribedTemperature(300.0)), "freeze"),
+    ],
+)
+def test_a_run_in_which_the_metal_cannot_become_solid_warns(
+    mold_k: float, outer: OuterConditions | None, cannot: str | None
+) -> None:
+    result = simulate_solidification(
+        box((1, 1, 1), 1),
+        by_id(alloy(freezing={750.0: 1.0, 850.0: 0.0}), mold(), interface(1000.0)),
+        initial=InstantFill(pour_temperature_k=POUR_K, mold_temperature_k=mold_k),
+        settings=RunSettings(end_time_s=0.1),
+        outer=outer,
+    )
+    found = [w for w in result.warnings if w.quantity == COLDEST_TEMPERATURE_QUANTITY]
+    if cannot is None:
+        assert found == []
+        return
+    [warning] = found
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.message.startswith(f"the metal cannot {cannot}, ")
+    assert f"the mold starts at {mold_k:g} K" in warning.message
+    assert f"colder than {warning.value:g} K" in warning.message
+    assert "850 K" in warning.message
+    assert ("750 K" in warning.message) == (cannot != "freeze")
+
+
+@pytest.mark.parametrize("mold_k", [MELTING_K, MELTING_K * (1.0 - 1e-12)])
+def test_a_mold_at_the_melting_temperature_cannot_freeze_the_metal(mold_k: float) -> None:
+    result = simulate_solidification(
+        box((1, 1, 1), 1),
+        by_id(alloy(), mold(), interface(1000.0)),
+        initial=InstantFill(pour_temperature_k=POUR_K, mold_temperature_k=mold_k),
+        settings=RunSettings(end_time_s=0.1),
+    )
+    [warning] = [w for w in result.warnings if w.quantity == COLDEST_TEMPERATURE_QUANTITY]
+    assert warning.message.startswith("the metal cannot freeze, ")
+
+
+def test_a_warm_mold_with_one_cold_side_freezes_the_metal_without_the_warning() -> None:
+    result = simulate_solidification(
+        box((1, 1, 1), 1),
+        by_id(alloy(), mold(), interface(1000.0)),
+        initial=InstantFill(pour_temperature_k=POUR_K, mold_temperature_k=MELTING_K + 50.0),
+        settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+        outer=held(x_min=300.0),
+    )
+    assert np.isfinite(result.solidification_time_s[1, 1, 1])
+    assert COLDEST_TEMPERATURE_QUANTITY not in {w.quantity for w in result.warnings}
+
+
+def test_metal_without_a_mold_does_not_name_a_mold_temperature() -> None:
+    result = simulate_solidification(
+        bar([METAL, METAL]),
+        by_id(alloy()),
+        initial=FILL,
+        settings=RunSettings(end_time_s=0.1),
+        outer=held(),
+    )
+    [warning] = [w for w in result.warnings if w.quantity == COLDEST_TEMPERATURE_QUANTITY]
+    assert "mold" not in warning.message
+    assert warning.value == POUR_K
 
 
 # --- conservation, bounds, symmetry -------------------------------------------------------
