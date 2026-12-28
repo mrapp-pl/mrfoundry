@@ -9,6 +9,9 @@ only for type checking, and translated texts in the ``MainWindow`` context as li
 The first part of the module is the camera math: pure functions on a :class:`CameraPose`
 that need no window and no OpenGL. The second part applies them to the camera of the 3D view.
 
+**Another window.** :func:`add_view_keys` gives the same keys to the 3D view of a window that has no
+View menu, such as that of :mod:`mrfoundry.app.solidification_results_window`.
+
 **Standard views.** The up direction is the mold top of the open project, or the +Z axis of the
 model without one. The other two directions are those of the oblique view that choosing a mold
 top turns to (:func:`~mrfoundry.app.main_window_mold.oblique_view_vector`), so Isometric is
@@ -39,13 +42,16 @@ import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
 from PySide6.QtGui import QAction, QCursor, QKeyEvent
+from PySide6.QtWidgets import QWidget
 from vtkmodules.vtkCommonCore import vtkCommand
-from vtkmodules.vtkRenderingCore import vtkCellPicker, vtkRenderer
+from vtkmodules.vtkRenderingCore import vtkCellPicker, vtkProp, vtkRenderer
 
 from mrfoundry.app.main_window_mold import oblique_view_vector
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences, without_mnemonic
 
 if TYPE_CHECKING:
+    from pyvistaqt import QtInteractor
+
     from mrfoundry.app.main_window import MainWindow
 
 Vector = NDArray[np.float64]
@@ -301,29 +307,39 @@ def refit_untouched_view(window: "MainWindow") -> None:
     window.reset_view()
 
 
+def _turn_to_view(plotter: "QtInteractor", view: StandardView, up: Vector) -> None:
+    """Turn the camera of ``plotter`` to ``view`` and show everything that is drawn."""
+    direction, view_up = standard_view(view, up)
+    plotter.renderer.view_vector(direction, viewup=view_up, render=False)
+    plotter.render()
+
+
 def show_standard_view(window: "MainWindow", view: StandardView) -> None:
     """Turn the 3D view to ``view`` and show the whole model; nothing without a shown model."""
     if window.plotter is None or not window.has_shown_model:
         return
     orientation = window.mold_orientation
     up = np.asarray(orientation.up if orientation is not None else _DEFAULT_UP, dtype=np.float64)
-    direction, view_up = standard_view(view, up)
-    window.plotter.renderer.view_vector(direction, viewup=view_up, render=False)
-    window.plotter.render()
+    _turn_to_view(window.plotter, view, up)
 
 
-def _move_camera(window: "MainWindow", move: Callable[[CameraPose], CameraPose]) -> None:
-    """Apply ``move`` to the camera of the 3D view; nothing without a shown model."""
-    if window.plotter is None or not window.has_shown_model:
-        return
-    renderer = window.plotter.renderer
+def _apply_move(plotter: "QtInteractor", move: Callable[[CameraPose], CameraPose]) -> None:
+    """Apply ``move`` to the camera of ``plotter``."""
+    renderer = plotter.renderer
     camera = renderer.GetActiveCamera()
     pose = move(_camera_pose(renderer))
     camera.SetPosition(*pose.position_m)
     camera.SetFocalPoint(*pose.focal_point_m)
     camera.SetViewUp(*pose.up)
     renderer.ResetCameraClippingRange()
-    window.plotter.render()
+    plotter.render()
+
+
+def _move_camera(window: "MainWindow", move: Callable[[CameraPose], CameraPose]) -> None:
+    """Apply ``move`` to the camera of the 3D view; nothing without a shown model."""
+    if window.plotter is None or not window.has_shown_model:
+        return
+    _apply_move(window.plotter, move)
 
 
 def rotate_view(window: "MainWindow", direction: Direction, angle_deg: float) -> None:
@@ -347,6 +363,27 @@ def zoom_view(window: "MainWindow", *, zoom_in: bool) -> None:
     _move_camera(window, partial(zoomed_pose, zoom_in=zoom_in, diagonal_m=surface.diagonal_m))
 
 
+def _point_under_cursor(plotter: "QtInteractor", actor: vtkProp | None = None) -> Vector | None:
+    """Return the nearest drawn point under the mouse cursor, or ``None`` beside everything.
+
+    With ``actor`` only its points count, else those of everything pickable.
+    """
+    position = plotter.mapFromGlobal(QCursor.pos())
+    if not plotter.rect().contains(position):
+        return None
+    # VTK counts device pixels from the bottom left corner of the view.
+    scale = plotter.devicePixelRatioF()
+    picker = vtkCellPicker()
+    if actor is not None:
+        picker.PickFromListOn()
+        picker.AddPickList(actor)
+    x_px = position.x() * scale
+    y_px = (plotter.height() - position.y() - 1) * scale
+    if not picker.Pick(x_px, y_px, 0.0, plotter.renderer):
+        return None
+    return np.array(picker.GetPickPosition(), dtype=np.float64)
+
+
 def model_point_under_cursor(window: "MainWindow") -> Vector | None:
     """Return the nearest point of the model under the mouse cursor, or ``None`` beside it.
 
@@ -356,19 +393,7 @@ def model_point_under_cursor(window: "MainWindow") -> Vector | None:
     plotter, actor = window.plotter, window._model_actor
     if plotter is None or actor is None:
         return None
-    position = plotter.mapFromGlobal(QCursor.pos())
-    if not plotter.rect().contains(position):
-        return None
-    # VTK counts device pixels from the bottom left corner of the view.
-    scale = plotter.devicePixelRatioF()
-    picker = vtkCellPicker()
-    picker.PickFromListOn()
-    picker.AddPickList(actor)
-    x_px = position.x() * scale
-    y_px = (plotter.height() - position.y() - 1) * scale
-    if not picker.Pick(x_px, y_px, 0.0, plotter.renderer):
-        return None
-    return np.array(picker.GetPickPosition(), dtype=np.float64)
+    return _point_under_cursor(plotter, actor)
 
 
 def zoom_to_cursor(window: "MainWindow") -> None:
@@ -455,6 +480,89 @@ def limit_keys_to_view(window: "MainWindow") -> None:
         for sequence in key_sequences(shortcut):
             keys.add(sequence[0].key())  # type: ignore[index]  # missing in the PySide6 stubs
     window.menuBar().installEventFilter(_MenuBarKeys(frozenset(keys), window))
+
+
+# -- the 3D view of a window without a View menu -----------------------------------------
+
+
+def _drawn_diagonal_m(renderer: vtkRenderer) -> float | None:
+    """The diagonal of the box around everything drawn; ``None`` when nothing is drawn."""
+    bounds_m = np.array(renderer.ComputeVisiblePropBounds(), dtype=np.float64)
+    low_m, high_m = bounds_m[::2], bounds_m[1::2]
+    if np.any(low_m > high_m):  # how VTK says that there are no bounds
+        return None
+    return float(np.linalg.norm(high_m - low_m))
+
+
+def add_view_keys(window: QWidget, plotter: "QtInteractor") -> dict[str, QAction]:
+    """Give ``window`` the camera keys of the main window for its 3D view ``plotter``.
+
+    The keys are those of :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`, for Reset view and all
+    camera actions, and act where they act in the main window: the ``view_3d_only`` ones in the
+    focused view, the others anywhere in ``window``. The mold top is taken as +Z. F and the zoom
+    limits count everything that is drawn as the model; while nothing is drawn, the keys do nothing.
+
+    Returns the actions by their names in the table. They are in no menu, so they have no texts.
+    """
+    renderer = plotter.renderer
+    up = np.asarray(_DEFAULT_UP, dtype=np.float64)
+
+    def turn(_diagonal_m: float, view: StandardView) -> None:
+        _turn_to_view(plotter, view, up)
+
+    def zoom(diagonal_m: float, *, zoom_in: bool) -> None:
+        _apply_move(plotter, partial(zoomed_pose, zoom_in=zoom_in, diagonal_m=diagonal_m))
+
+    def rotate(_diagonal_m: float, direction: Direction, angle_deg: float) -> None:
+        _apply_move(plotter, partial(rotated_pose, direction=direction, angle_deg=angle_deg))
+
+    def pan(_diagonal_m: float, direction: Direction) -> None:
+        angle_deg = renderer.GetActiveCamera().GetViewAngle()
+        _apply_move(plotter, partial(panned_pose, direction=direction, view_angle_deg=angle_deg))
+
+    def zoom_to_point(diagonal_m: float) -> None:
+        point_m = _point_under_cursor(plotter)
+        if point_m is not None:
+            _apply_move(plotter, partial(pose_at_point, point_m=point_m, diagonal_m=diagonal_m))
+
+    runs: dict[str, Callable[[float], None]] = {
+        "reset_view_action": lambda _diagonal_m: renderer.reset_camera(),
+        "zoom_in_action": partial(zoom, zoom_in=True),
+        "zoom_out_action": partial(zoom, zoom_in=False),
+        "zoom_to_point_action": zoom_to_point,
+    }
+    for view in StandardView:
+        runs[f"{view.value}_view_action"] = partial(turn, view=view)
+    for direction in Direction:
+        runs[f"pan_{direction.value}_action"] = partial(pan, direction=direction)
+        for angle_deg in (ROTATE_STEP_DEG, ROTATE_LARGE_STEP_DEG):
+            runs[f"rotate_{direction.value}_{angle_deg}_action"] = partial(
+                rotate, direction=direction, angle_deg=angle_deg
+            )
+
+    def trigger(run: Callable[[float], None]) -> None:
+        diagonal_m = _drawn_diagonal_m(renderer)
+        if diagonal_m is not None:
+            run(diagonal_m)
+
+    actions: dict[str, QAction] = {}
+    for name, run in runs.items():
+        shortcut = WINDOW_SHORTCUTS[name]
+        action = QAction(window)
+        action.setShortcuts(key_sequences(shortcut))
+        action.triggered.connect(lambda _checked=False, run=run: trigger(run))
+        if shortcut.view_3d_only:
+            action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+            plotter.addAction(action)
+        else:
+            window.addAction(action)
+        actions[name] = action
+    # A held key must not repeat it: after the first step another point is under the cursor.
+    actions["zoom_to_point_action"].setAutoRepeat(False)
+    return actions
+
+
+# -- the texts of the View menu ----------------------------------------------------------
 
 
 def retranslate_camera_actions(window: "MainWindow") -> None:
