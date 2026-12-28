@@ -358,9 +358,9 @@ def block_moduli(
 
 _RISER_ADVICE: Final = (
     "and can freeze after a riser sized from the zone modulus; use its modulus for the riser: "
-    "usually safe, but it can be larger than needed, much larger where walls join on several "
-    "sides; feed the volume of the whole zone; the grid divides thinner parts between zones, so "
-    "this volume can be too small or too large"
+    "usually safe, but can be larger than needed, much larger if walls join on several sides; "
+    "feed the volume of the whole zone; the grid divides thinner parts between zones, so this "
+    "volume can be too small or too large"
 )
 """End of both warnings. Short, because the assistant cuts a stored text after 500 characters. How
 the grid divides the metal between zones: issues #2209 and #2518."""
@@ -419,7 +419,7 @@ def blocks_modulus_warning(moduli_m: Mapping[int, tuple[float, float]]) -> RuleW
         valid_range=ValidityRange(min=0.0, max=MAX_BLOCK_MODULUS_RATIO - 1.0, unit="1"),
         message=(
             f"the moduli of {len(excess)} zones ({zone_list_text(list(excess))}) include their "
-            "thinner parts (walls, bars or a taper): the thick part alone has a modulus over "
+            "thinner parts (walls, bars or a taper): the thick part alone has a modulus more than "
             f"{limit_text} % higher, up to {more_text} % in zone {worst}, {_RISER_ADVICE}"
         ),
     )
