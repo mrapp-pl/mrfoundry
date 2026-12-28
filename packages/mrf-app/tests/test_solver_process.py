@@ -83,6 +83,15 @@ def test_progress_is_delivered_in_order_and_the_result_returned() -> None:
     assert result == "counted to 50"
 
 
+def test_the_child_runs_its_exit_functions_but_does_not_free_its_modules(tmp_path: Path) -> None:
+    # Freeing them takes up to half a second, for which the parent would wait (#2793).
+    exit_file, freed_file = tmp_path / "exit", tmp_path / "freed"
+    run_in_child_process(jobs.note_how_the_process_ends, (str(exit_file), str(freed_file)))
+
+    assert exit_file.exists()
+    assert not freed_file.exists()
+
+
 def test_progress_may_be_ignored() -> None:
     assert run_in_child_process(jobs.count_to, (3,)) == "counted to 3"
 
