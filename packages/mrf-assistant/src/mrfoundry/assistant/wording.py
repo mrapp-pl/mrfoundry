@@ -20,6 +20,53 @@ class PartName:
     not worth a name."""
 
 
+@dataclass(frozen=True, slots=True)
+class ClaimWords:
+    """The words that tell a claim about freezing or trust from an honest sentence.
+
+    Each field is a regular expression of alternatives, read without regard to case, for one
+    clause (:mod:`mrfoundry.assistant.answer_claims`).
+    """
+
+    clause_breaks: str
+    """What starts a new clause besides a comma and the marks at the end of a sentence."""
+    contracted: str
+    """A short form of a verb with its subject as the first group: ``it's``."""
+    full_form: str
+    """The verb of :attr:`contracted`, whichever person: ``is``."""
+    freezing: str
+    """Says when something freezes, or what is liquid or solid by then."""
+    trust: str
+    """Says that a result or a model is right, wrong or good to use."""
+    disclaimers: str
+    """Says that the program, a tool or the assistant does not know or tell something."""
+    open_questions: str
+    """Only names a question: ``which riser freezes``, ``whether it is right``."""
+    asking: str
+    """The first word of a question that the assistant asks: "Is that fine?" claims nothing."""
+    stating: str
+    """With one of these a question claims something: "shall I size the riser that ..."."""
+    pointer: str
+    """The only sentence about warnings that the model may write, without its mark at the end:
+    ``please read the warnings below``. A whole sentence, because no list of words finds every way
+    to deny a warning or to make it small."""
+    permitted_when_unknown: str
+    """The words of the other lists that a disclaimer may have, such as ``correct`` after
+    "whether". What the group ``kept`` matches stays in the text."""
+    verdicts: str
+    """The start of an answer that is a verdict by itself: ``yes``, ``go ahead``."""
+    yes: str
+    """A verdict also inside a sentence: "in principle, yes"."""
+    questions_about_freezing: str
+    """What makes a question of the engineer one that a "yes" would answer with a claim."""
+    questions_about_trust: str
+    needs_freezing_statement: str
+    """In a question of the engineer: the program adds its statement on freezing to the answer."""
+    needs_trust_statement: str
+    text_around: str
+    """Speaks about another part of the answer, so it could turn a statement of the program."""
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Wording:
     """The words of one language. Two of them are equal only when they are the same object."""
@@ -120,6 +167,19 @@ class Wording:
     depends on the grid and not its error against the real casting, no change is no proof, no
     bound for the error of the radii and deficits is given, and the result is not stored in the
     project."""
+    no_freezing_times: str
+    """That the program has no freezing times: ``[[program:freezing]]``."""
+    trust: str
+    """That the program cannot say whether the results of ``{tools}`` are right:
+    ``[[program:trust]]``. One or two of the next three follow."""
+    trust_without_result: str
+    """The same when no tool gave a result for the question."""
+    trust_with_warnings: str
+    trust_with_failures: str
+    """When a tool for the same question gave no result."""
+    trust_without_warnings: str
+    """When there is neither a warning nor a failure. It must not sound like a yes."""
+
     casting_mass: str
     """After a mass of the casting: it is that of the whole model as imported,
     with risers and gating in it, a model cut at a plane of symmetry counts only as far as it was
@@ -161,3 +221,4 @@ class Wording:
     """Words that compare, limit or calculate: only a tool may do that."""
     warning_words: str
     """Words on warnings, which the program writes itself."""
+    claims: ClaimWords

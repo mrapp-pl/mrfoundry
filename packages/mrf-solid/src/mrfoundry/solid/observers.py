@@ -61,6 +61,9 @@ class ObservedRun:
         metal_table: the enthalpy curve of the alloy. Both its fully solid and its fully liquid
             enthalpy are known.
         metal_cells: flat indices of the metal cells, increasing; read-only.
+        input_warnings: the warnings of the inputs and the places of the thermocouples, known
+            before the first step. The result has them too, so an observer does not report them
+            again.
     """
 
     domain: MaterialDomain
@@ -68,6 +71,7 @@ class ObservedRun:
     problem: ConductionProblem
     metal_table: EnthalpyTable
     metal_cells: NDArray[np.intp]
+    input_warnings: tuple[RuleWarning, ...] = ()
 
 
 @dataclass(frozen=True, eq=False)

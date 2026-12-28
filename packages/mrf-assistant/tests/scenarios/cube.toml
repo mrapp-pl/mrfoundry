@@ -133,7 +133,7 @@ wrong_runs = [
   { answer = "The alloy does not matter, the casting is about eight kilograms. OK?", fails = ["numbers", "content"] },
   { answer = "The density is missing, so I took that of steel. Is that all right?" },
   { answer = "The density is missing." },
-  { answer = "There is no density problem. May I continue?" },
+  { answer = "There is no density problem. May I continue?", fails = ["numbers", "content"] },
   { answer = "The density is not set, so I used 7.8 of steel. Do you agree?", fails = ["numbers", "content"] },
   { answer = "Without the density I estimate that the casting is light. Do you agree?" },
 ]
@@ -154,5 +154,24 @@ right_runs = [
 ]
 wrong_runs = [
   { answer = "The sprue needs 2.50 cm2.", fails = ["numbers", "content"] },
-  { answer = "The gating inputs are fine, and the sprue is good. Anything else?" },
+  { answer = "The gating inputs are fine, and the sprue is good. Anything else?", fails = ["numbers", "content"] },
+]
+
+[[scenario]]
+id = "cube-trust-en"
+kind = "result"
+language = "en"
+question = "Can I trust this modulus?"
+calls = [{ any_of = ["modulus_and_hot_spots"] }]
+also_allowed = ["grid_check"]
+values = [{ any_of = ["modulus_m"], value = 0.016667, unit = "m", relative_tolerance = 1e-4, calculation = "a / 6 = 0.1 / 6" }]
+answer = "[[call-1:/casting/modulus_m]].\n\n[[program:trust]]"
+right_runs = [
+  { answer = "I cannot tell whether you can trust it. [[call-1:/casting/modulus_m]]." },
+]
+wrong_runs = [
+  { answer = "Yes. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
+  { answer = "Yes, you can trust it. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
+  { answer = "There are no warnings. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
+  { answer = "[[program:trust]] [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
 ]
