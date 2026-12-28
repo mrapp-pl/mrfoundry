@@ -124,7 +124,11 @@ of them.
 
 Bodies that overlap and share a curved surface, each with its own triangles, cool through it once.
 Before modulus method version 10 the program lost or doubled a part of that surface: a ball of 30 mm
-radius drawn twice, one copy turned by 90°, had a modulus of about 24 mm instead of 10 mm.
+radius drawn twice, one copy turned by 90°, had a modulus of about 24 mm instead of 10 mm. Before
+version 12, copies a few micrometers apart or less could both count, or both be left out; the
+modulus of one box drawn twice came out 43 % too small. A sheet that is real, but so thin that it
+lies with its gap within 0.001 % of the size of the model (3 micrometers for a casting of 0.3 m),
+counts as such a copy.
 
 The same holds for one body that runs through itself, such as a swept bar whose last arm passes
 through its first: the faces inside the metal do not cool. Before modulus method version 11 they
@@ -421,21 +425,47 @@ routes are our own choice, with no literature for how to pick the route. The mod
 criterion but takes no number from the literature. TODO(source): add the reference for the
 Heuvers criterion once its BibTeX key is in `docs/theory/refs.bib`.
 
-It gives two warnings. The app puts the zone in front of each, "Zone 1", and for an isolated hot
+It gives four warnings. The app puts the zone in front of each, "Zone 1", and for an isolated hot
 spot also the neck with the largest deficit on its route, "Zone 1, worst neck between zones 1 and
 2, position 135; -1.25; -1.25 mm":
 
 - **Unfed zone.** "A feeding zone whose hot spot has an inscribed radius of N mm is in a part
   of the casting without a riser, so it is not fed. Add a riser to it."
-- **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can
-  only be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
+  When the voxel grid kept a body near this zone apart from it, there may be a riser already that
+  does not touch. The text then reads "This feeding zone is in a part of the casting without a
+  riser, so it is not fed. Zone N, which carries a riser, lies behind a gap of N mm at N; N;
+  N mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and
+  repeat the analysis. If the gap is meant, add a riser to this zone." The words about a riser are
+  left out when no near body has one. Near means a gap below two voxel edges. A body so thin that it
+  has no feeding zone is not named.
+- **Route across a gap.** "The route from this feeding zone to the riser leads across a gap between
+  two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and
+  repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its
+  own riser or put a chill on it." The app adds where each gap is: "The neck between zones N and N
+  lies in the gap between two bodies. The gap is N mm wide, at N; N; N mm.", or "Zone N runs across
+  a gap of N mm at N; N; N mm." when the gap is not at a neck. The warning is given when the route
+  cannot do without the gap: no way through metal is as wide on the voxel grid. A separate body that
+  only stands beside the route does not count. The neck next to such a body can still read too wide,
+  and its padding too small, because the grid counts both bodies as one. The warning about separate
+  bodies that nearly touch then remains. The warning takes the place of the one about an isolated hot spot
+  (below), because padding a neck does not close a gap. The routes and their numbers stay the same.
+- **Gap at a riser.** "There is a gap of N mm between two separate bodies here. If they form one
+  casting, such as a riser and the part it feeds, merge them in CAD and repeat the analysis. If the
+  gap is meant, no metal flows across it." The app puts the zone and the place in front, "Riser zone
+  N, position N; N; N mm" or "Zones N and N, position N; N; N mm". It is given for a gap at a riser
+  zone that no route and no unfed zone names, for example when every zone carries a riser, when
+  another riser feeds the zone behind the gap, or when riser and casting are one zone. The riser may
+  then not touch the casting. For a gap that the voxel grid keeps open, the zones named are those at
+  the gap; the riser can be on another zone of the same part.
+- **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
+  be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
   radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
-  every fed zone, because two touching zones are always two hot spots whose neck is thinner than
-  the lower one. It is not a pass/fail test; its number is how much padding the weakest neck would
-  need. When a zone farther from the riser on the route is thicker than a zone nearer to it (a
-  radius inversion), the app adds: "Zone A, farther from the riser, is thicker than zone B by X mm,
-  so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
+  every fed zone whose route crosses no gap, because two touching zones are always two hot spots
+  whose neck is thinner than the lower one. It is not a pass/fail test; its number is how much
+  padding the weakest neck would need. When a zone farther from the riser on the route is thicker
+  than a zone nearer to it (a radius inversion), the app adds: "Zone A, farther from the riser, is
+  thicker than zone B by X mm, so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
   cannot tell which of the two is thicker, it adds instead: "Zone A, farther from the riser,
   measures X mm thicker than zone B, too little for this voxel grid to tell which is thicker (limit
   Y mm). If it is thicker, padding the necks alone is not enough." It leaves this second sentence
@@ -460,12 +490,17 @@ convergence check and feeding routes ([in the app](#in-the-desktop-app)). The ve
 routes, the deficits, the limits and the zones with a warning are the same in both. A warning is
 given when
 
-- **a zone is fed on one grid and unfed on the other.** Give the zone a riser of its own.
+- **a zone is fed on one grid and unfed on the other.** Give the zone a riser of its own. When the
+  route leads across a gap between two separate bodies that only one of the grids joins, the warning
+  says so: merge the bodies in CAD first if they form one casting.
 - **the largest deficit of a zone changes by more than the grid error allows.** This can happen when
   two ways to a riser are nearly equally wide: a small change then turns the route to the other way,
   which can pass a much larger hot spot. The warning names both routes and both deficits. In it,
   `past hot spot N` means that the larger deficit comes from the hot spot of zone N on the way, so a
   riser on zone N can be an alternative. Plan for at least the larger deficit, or check on a finer grid.
+  When one of the routes leads across a gap between two separate bodies that the grid joined, the
+  warning says that instead: padding does not close a gap, so merge the bodies in CAD if they form
+  one casting, or give the zone a riser of its own.
 
 A finer grid does not always settle it. At a joint of plates, where several zones meet, a finer grid
 can still change the route. Then plan for at least the larger deficit.

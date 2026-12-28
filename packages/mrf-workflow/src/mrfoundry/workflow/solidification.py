@@ -716,6 +716,31 @@ class RiserComparison:
             return None
         return self.riser_time_s - self.casting_time_s
 
+    def describe_early(self) -> str | None:
+        """One line for a riser that was solid before the casting, ``None`` for any other.
+
+        An observation of the calculated times for the table of results, not a warning and without a
+        threshold: a riser can rightly be solid before a part of the casting that another riser
+        feeds, and a small lead can come from the grid (:data:`RISER_COMPARISON_LIMITS`). Only
+        times that are equal but for the rounding of the calculation count as equal.
+        """
+        if self.order is not SolidificationOrder.BEFORE:
+            return None
+        assert self.riser_time_s is not None
+        if self.casting_time_s is None:
+            riser_s, end_s = _told_apart(self.riser_time_s, self.end_time_s)
+            return (
+                f"riser {self.name!r} was solid after {riser_s} s, before the casting (part of it "
+                f"not solid at the end of the run, {end_s} s): from then on it feeds nothing"
+            )
+        if math.isclose(self.riser_time_s, self.casting_time_s, rel_tol=_TIME_ROUNDING_RTOL):
+            return None
+        riser_s, casting_s = _told_apart(self.riser_time_s, self.casting_time_s)
+        return (
+            f"riser {self.name!r} was solid after {riser_s} s, before the casting "
+            f"({casting_s} s): from then on it feeds nothing"
+        )
+
     def describe(self) -> str:
         """The comparison in words. Three digits each; a least lead is rounded down."""
         riser, end = f"Riser {self.name!r}", _three_digits(self.end_time_s)
@@ -752,6 +777,24 @@ class RiserComparison:
 
 def _three_digits(value: float) -> str:
     return f"{float(f'{value:.3g}'):g}"
+
+
+_TIME_ROUNDING_RTOL: Final = 1e-9
+"""Relative difference of two calculated times that is taken as rounding. In a symmetric mold two
+equal bodies can differ by the last digit of a float."""
+
+
+def _digits(value: float, digits: int = 4) -> str:
+    return np.format_float_positional(float(f"{value:.{digits}g}"), trim="-")
+
+
+def _told_apart(first: float, second: float) -> tuple[str, str]:
+    """Two values with four digits, or as many as it takes to tell them apart."""
+    for digits in range(4, 18):  # 17 digits tell any two floats apart
+        texts = _digits(first, digits), _digits(second, digits)
+        if texts[0] != texts[1]:
+            return texts
+    return _digits(first), _digits(second)
 
 
 def _lead(difference_s: float) -> str:
@@ -879,7 +922,9 @@ class PreparedSolidification:
 
     @property
     def warnings(self) -> tuple[AnalysisWarning, ...]:
-        """What is known before the run; the result has these warnings and those of the run."""
+        """What is known before the run: about the import, the inputs, the materials, the grid,
+        the bodies in it and the places of the thermocouples. The result has these
+        warnings and those of the run."""
         return self._warnings
 
     def run(
@@ -1095,7 +1140,9 @@ def prepare_solidification(
     _require_contacts(domain.domain, given)
 
     stages.start(STAGE_RUN_ESTIMATE)
-    estimate = _estimate(domain, inputs, given, limits, update_step, observers, check_cancelled)
+    estimate, input_warnings = _estimate(
+        domain, inputs, given, limits, update_step, observers, check_cancelled
+    )
     stages.stop()
 
     warnings = [
@@ -1103,6 +1150,8 @@ def prepare_solidification(
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
+        # Those of the solver, in its order: the result has them again, and each only once.
+        *(_rule_warning(w) for w in (*domain.warnings, *input_warnings)),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -1744,6 +1793,7 @@ class _Trial:
         self.starts: list[float] = []
         self.time_step_s = 0.0
         self.problem: ConductionProblem | None = None
+        self.input_warnings: tuple[RuleWarning, ...] = ()
 
     def __call__(self, problem: ConductionProblem) -> UpdateStep:
         self.problem = problem
@@ -1751,6 +1801,24 @@ class _Trial:
 
     def seconds_per_step(self) -> float:
         return statistics.median(np.diff(self.starts).tolist())
+
+
+class _InputWarnings:
+    """Observer of the trial that keeps what the solver says about the inputs."""
+
+    name: Final = "mrfoundry.workflow.input_warnings"
+
+    def __init__(self, trial: _Trial) -> None:
+        self._trial = trial
+
+    def start(self, run: ObservedRun) -> None:
+        self._trial.input_warnings = run.input_warnings
+
+    def observe(self, step: ObservedStep) -> None:
+        pass
+
+    def finish(self) -> ObserverReport:
+        return ObserverReport()
 
 
 class _TimedStep:
@@ -1780,8 +1848,9 @@ def _estimate(
     update_step: UpdateStepFactory,
     observers: Sequence[EstimatedObserver],
     check_cancelled: CancelCheck | None,
-) -> RunEstimate:
-    """Estimate the run and refuse it above a limit."""
+) -> tuple[RunEstimate, tuple[RuleWarning, ...]]:
+    """Estimate the run and refuse it above a limit; with the warnings of the solver about the
+    inputs, which its trial finds."""
     cells = domain.domain.cell_count
     metal_cells = sum(domain.domain.cells_of(n) for n in domain.domain.table.metal_ids)
     # The state at the end is stored after the last step, when the memory of the step is free.
@@ -1799,7 +1868,15 @@ def _estimate(
 
     trial = _Trial(update_step, check_cancelled)
     try:
-        _simulate(domain, inputs, given.materials, given.pour, given.mold, trial)
+        _simulate(
+            domain,
+            inputs,
+            given.materials,
+            given.pour,
+            given.mold,
+            trial,
+            observers=[_InputWarnings(trial)],
+        )
         trial.starts.append(time.perf_counter())  # a run of fewer steps than the trial
     except _TrialOver:
         pass
@@ -1817,7 +1894,7 @@ def _estimate(
         duration_s=steps * trial.seconds_per_step(),
     )
     _refuse_above(estimate, limits, inputs.settings)
-    return estimate
+    return estimate, trial.input_warnings
 
 
 def _bytes_per_cell(update_step: UpdateStepFactory) -> int:
