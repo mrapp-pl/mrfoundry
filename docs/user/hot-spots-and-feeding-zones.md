@@ -117,9 +117,9 @@ Separate bodies of a model, with mold between them, keep their own metal and the
 where the gap is so narrow that one voxel holds metal of both. Before modulus method version 9 the
 metal in such a voxel went to one zone: two equal 60 mm cubes with a gap of 0.5 mm had zone moduli
 of 10.73 mm and 9.27 mm instead of 10 mm each. A gap that the grid loses can still join two bodies
-into one zone, or put the border of two zones inside a body. The warning that the bodies lie less
-than one voxel diagonal apart points to it. A separate body so thin that no voxel center lies in it
-has no zone of its own. When the model has two or more zones, its metal and its surface are in none
+into one zone, or put the border of two zones inside a body. The warning "Separate bodies of the
+casting model nearly touch ..." points to it. A separate body so thin that no voxel center lies in
+it has no zone of its own. When the model has two or more zones, its metal and its surface are in none
 of them.
 
 Bodies that overlap and share a curved surface, each with its own triangles, cool through it once.
@@ -172,17 +172,22 @@ against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels 
 the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
 high, by up to one voxel diagonal. The Feeding zones panel and `mrf hot-spots` then list a warning
 that the distance field was stored by an older distance analysis; run **Analyze** again and use the
-new analysis (the old entry stays in the list).
+new analysis (the old entry stays in the list). They do the same for an analysis from before the
+program turned triangles that face the wrong way at import, of a model that has such triangles: the
+overlap of two bodies was then empty in the voxel grid, so the necks, the radii and the modulus can
+be much too small.
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
-cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
-voxel diagonal apart. The surface meshes of such bodies do not fit exactly, and the narrow slits
-between them would look like cuts through the metal. With a voxel spacing close to the width of the
-slits the grid itself shows them: the neck between the bodies is then too small. Merge the bodies in
-CAD to avoid both. Bodies that touch on flat faces or overlap are not affected, unless their
-surfaces meet in a notch sharper than about 45 degrees. At such a notch a finer voxel spacing makes
-the error smaller but does not bring the distance to the surface back. The analysis warns when it measured the old way: "Separate
-bodies of the model lie less than one voxel diagonal ..."
+cylinder, is still measured the old way, and so is any model whose separate bodies face each other
+across less than one voxel diagonal. The surface meshes of such bodies do not fit exactly, and the
+narrow slits between them would look like cuts through the metal. With a voxel spacing close to the
+width of the slits the grid itself shows them: the neck between the bodies is then too small. Merge
+the bodies in CAD to avoid both. Bodies that touch on flat faces or overlap are not affected, unless
+their surfaces meet in a notch sharper than about 45 degrees. At such a notch a finer voxel spacing
+makes the error smaller but does not bring the distance to the surface back. The analysis warns when
+it measured the old way. For bodies with a gap between them, the warning "Separate bodies of the
+casting model nearly touch ..." then also says that the distances can be too large. For bodies that
+touch or overlap the text is "Bodies of the model that touch or overlap meet in a sharp notch ..."
 ([troubleshooting.md](troubleshooting.md#analysis-warnings)).
 
 ## Settings
@@ -208,12 +213,13 @@ The panel first lists the warnings of the analysis the zones come from, the same
 Distance field panel: those of the import of the model, of the voxel grid and of the casting
 modulus. They matter for the zones too. For example, a gap narrower than a voxel that the grid
 closed can join two sections into one zone, and the hot spot step cannot see that. When the text
-says that the grid joins separate bodies, do not rely on a neck or a feeding route between them: it
-runs through the mold. Those of the
-grid and of the modulus are explained in [troubleshooting.md](troubleshooting.md#analysis-warnings).
-After them come the warnings of the hot spot step, described below. The same text is listed once.
-[`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too. When the
-distance field was stored by an older analysis version, a warning about that comes before all others.
+says that separate bodies nearly touch, do not rely on a neck or a feeding route between bodies
+joined by the grid: it can run through the mold. A riser that is kept apart feeds nothing. Those of
+the grid and of the modulus are explained in
+[troubleshooting.md](troubleshooting.md#analysis-warnings). After them come the warnings of the hot
+spot step, described below. The same text is listed once. [`mrf hot-spots`](../cli.md#mrf-hot-spots)
+prints the warnings of the analysis first too. When the distance field was stored by an older
+analysis version, a warning about that comes before all others.
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
