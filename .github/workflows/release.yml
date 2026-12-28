@@ -240,7 +240,7 @@ jobs:
           count() { jq --arg p "$2" "[.$3[].name | ascii_downcase | gsub(\"_\"; \"-\") | select(. == \$p)] | length" "$1"; }
           bad=0
           # Runtime packages that must be in both files.
-          for pkg in pyside6 pyside6-essentials shiboken6 vtk cadquery-ocp-novtk numpy scipy; do
+          for pkg in pyside6 pyside6-essentials shiboken6 vtk cadquery-ocp-novtk numpy scipy h5py; do
             spdx=$(count mrfoundry-sbom.spdx.json "$pkg" packages)
             cdx=$(count mrfoundry-sbom.cdx.json "$pkg" components)
             echo "present: $pkg: SPDX $spdx, CycloneDX $cdx"
@@ -275,9 +275,11 @@ jobs:
           libs=$(jq '[.components[] | select(.type == "library")] | length' mrfoundry-sbom-native.cdx.json)
           dlls=$(jq '[.. | objects | select(.type? == "file")] | length' mrfoundry-sbom-native.cdx.json)
           echo "native libraries: $libs, files with a SHA-256: $dlls"
-          for name in CPython "Microsoft Visual C++ Runtime"; do
+          # The last four are in the h5py wheel (tools/notices_h5py.py).
+          for name in CPython "Microsoft Visual C++ Runtime" "HDF5 (in the h5py wheel)" "uthash (header-only code in HDF5, in the h5py wheel)" "zlib (in the h5py wheel)" "LibLZF (compiled into h5py)"; do
             jq -e --arg n "$name" '[.components[] | select(.name == $n)] | length == 1' mrfoundry-sbom-native.cdx.json > /dev/null \
               || { echo "::error::$name missing from the native SBOM supplement"; exit 1; }
+            echo "present: $name $(jq -r --arg n "$name" '.components[] | select(.name == $n) | .version // "(no version)"' mrfoundry-sbom-native.cdx.json)"
           done
           if [ "$libs" -lt 10 ] || [ "$dlls" -lt 100 ]; then echo "::error::native SBOM supplement looks empty"; exit 1; fi
 
