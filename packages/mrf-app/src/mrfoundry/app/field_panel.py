@@ -1046,6 +1046,8 @@ class FieldPanel(QDockWidget):
                 return f"{text} {self._no_finer_spacing_text()}"
             if warning.quantity == UNRESOLVED_SURFACE_QUANTITY:
                 kept += ". " + self.tr("Walls thinner than a voxel can be missing")
+            if warning.quantity == VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY:
+                kept += ". " + self.tr("A given thinnest wall must not be thicker than the model")
             return f"{kept}. {self._no_finer_spacing_text()}"
         return text
 

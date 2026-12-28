@@ -1219,6 +1219,10 @@
         <translation>Może brakować ścianek cieńszych niż woksel</translation>
     </message>
     <message>
+        <source>A given thinnest wall must not be thicker than the model</source>
+        <translation>Podana najcieńsza ścianka nie może być grubsza niż model</translation>
+    </message>
+    <message>
         <source>The cell limit does not allow a finer voxel spacing.</source>
         <translation>Limit liczby komórek nie pozwala na mniejszy rozmiar woksela.</translation>
     </message>

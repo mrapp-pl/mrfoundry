@@ -93,8 +93,8 @@ still need more memory than your computer has free.
   fits and warns. The app says "The cell limit forces a coarser voxel spacing of \<spacing> mm.";
   `mrf` prints a `warning:` line with the spacing in meters. The result is then less accurate than
   you asked for; read the other warnings as well. In the app, `mrf analyze` and `mrf hot-spots` none of
-  them then advises a finer spacing, because the limit does not allow one. A report on an analysis
-  that an earlier version stored can still do so.
+  them then advises a finer spacing, because the limit does not allow one. For an analysis that
+  an earlier version stored, `mrf hot-spots` and a report can still do so.
 - If the automatic spacing finds no voxel inside the model even at the finest spacing that fits (a
   very thin model), the analysis fails. The app then advises to enter a voxel spacing, `mrf` to
   give `--spacing-mm`.

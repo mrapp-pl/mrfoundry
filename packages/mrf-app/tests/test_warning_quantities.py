@@ -539,10 +539,18 @@ _FINER_ADVICE = {
     "en": ("ive a finer voxel spacing", "with a finer voxel spacing", "or a finer", "give a voxel"),
     "pl": ("mniejszy rozmiar woksela", "mniejszym rozmiar", "rozmiar woksela mniejszy"),
 }
-_DENIALS = {"en": ("does not", "whatever"), "pl": (" nie ",)}
-_THIN_WALLS = {
-    "en": "Walls thinner than a voxel can be missing",
-    "pl": "Może brakować ścianek cieńszych niż woksel",
+# The only sentence that names a finer spacing without advising it.
+_DENIALS = {"en": "does not fill the overlap of bodies", "pl": "nie wypełni części wspólnej brył"}
+# What stays of a last sentence that says more than the advice.
+_KEPT_FACTS = {
+    "en": {
+        "unresolved_surface_fraction": "Walls thinner than a voxel can be missing",
+        "voxels_across_smallest_extent": "A given thinnest wall must not be thicker than the model",
+    },
+    "pl": {
+        "unresolved_surface_fraction": "Może brakować ścianek cieńszych niż woksel",
+        "voxels_across_smallest_extent": "Podana najcieńsza ścianka nie może być grubsza niż model",
+    },
 }
 _NO_FINER = {
     "en": "The cell limit does not allow a finer voxel spacing.",
@@ -582,8 +590,8 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
     assert changed >= field_panel._FINER_SPACING_QUANTITIES
     for name in field_panel._FINER_SPACING_QUANTITIES:
         first, _, last = usual[name].rpartition(". ")
-        if name == "unresolved_surface_fraction":
-            first += f". {_THIN_WALLS[language]}"
+        if name in _KEPT_FACTS[language]:
+            first += f". {_KEPT_FACTS[language][name]}"
         assert limited[name] == f"{first}. {_NO_FINER[language]}"
         assert any(advice in last for advice in _FINER_ADVICE[language]), (name, last)
     # An earlier sentence may say what a finer spacing does not do, and is not advice.
@@ -593,6 +601,6 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
         for sentence in text.split(". ")
         if sentence != _NO_FINER[language]
         and any(advice in sentence for advice in _FINER_ADVICE[language])
-        and not any(denial in sentence for denial in _DENIALS[language])
+        and _DENIALS[language] not in sentence
     }
-    assert not advising
+    assert not advising, [limited[name] for name in sorted(advising)]
