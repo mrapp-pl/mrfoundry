@@ -112,7 +112,6 @@ from mrfoundry.mesh.fill_check import (
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.joined_bodies import JOINED_BODIES_QUANTITY, listed_pairs_mm
 from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
     BODY_GAP_CLOSED_QUANTITY,
@@ -130,6 +129,12 @@ from mrfoundry.mesh.material_domain import (
     SECOND_TOP_QUANTITY,
     THIN_CUT_END_QUANTITY,
     WHOLE_BODY_QUANTITY,
+)
+from mrfoundry.mesh.near_bodies import (
+    JOINED_BODIES_QUANTITY,
+    NEAR_BODIES_QUANTITY,
+    NearBodiesText,
+    read_near_bodies_message,
 )
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
@@ -187,6 +192,9 @@ _PANEL_MIN_WIDTH_PX = 260
 
 _FIRST_LAYER_NUMBER = 1
 """Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
+
+_OLD_BODY_GAP_START = "separate bodies of the model lie less than one voxel diagonal"
+"""Start of the message of :data:`BODY_GAP_QUANTITY` in analyses of earlier versions."""
 
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
@@ -714,26 +722,90 @@ class FieldPanel(QDockWidget):
         }
         return f"{first} {advice[reason]}"
 
-    def _joined_bodies_text(self, message: str, count: int) -> str:
-        """The text about bodies that the grid joins; ``message`` lists the pairs."""
-        text = self.tr(
-            "The voxel grid joins separate bodies of the casting model (pairs of bodies: {count}), "
-            "so the analyses take them for one casting, and a neck or a feeding route between them "
-            "can run through the mold. Give a voxel spacing smaller than the gap, or merge the "
-            "bodies in CAD if they form one casting."
-        ).format(count=count)
-        listed = [
-            self.tr("{gap} mm apart, joined at ({place}) mm").format(
-                gap=self.number(gap), place="; ".join(self.number(x) for x in place)
-            )
-            for gap, place in listed_pairs_mm(message)
+    def _body_gap_text(self, message: str, diagonal: str) -> str:
+        """The text that the field is not measured to the surface, with the voxel diagonal."""
+        if message.startswith(_OLD_BODY_GAP_START):
+            # Before the warning about near bodies this one was given for a gap between them too.
+            return self.tr(
+                "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
+                "apart, or touch or overlap and meet in a sharp notch, so the distance field of "
+                "the whole casting is measured to voxel centers "
+                "outside it and not to its surface: distances can be too large by up to about "
+                "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
+                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
+                "notch. Merge the bodies in CAD "
+                "if they form one casting."
+            ).format(diagonal=diagonal)
+        return self.tr(
+            "Bodies of the model that touch or overlap meet in a sharp notch or leave slits "
+            "between them, narrower than one voxel diagonal ({diagonal} mm), so the distance field "
+            "of the whole casting is measured to voxel centers outside it and not to its surface: "
+            "distances can be too large by up to about one voxel diagonal, and by more next to "
+            "gaps, holes, voids and notches that the grid does not resolve. Merge the bodies in "
+            "CAD if they form one casting."
+        ).format(diagonal=diagonal)
+
+    def _near_bodies_text(self, message: str, count: int) -> str:
+        """The text about bodies that nearly touch; ``message`` lists the pairs."""
+        parts = [
+            self.tr(
+                "Separate bodies of the casting model nearly touch but have a gap between them "
+                "(pairs of bodies: {count})."
+            ).format(count=count)
         ]
-        if not listed:
-            return text
-        pairs = " | ".join(listed)
-        if count > len(listed):
-            return self.tr("{text} The narrowest gaps: {pairs}.").format(text=text, pairs=pairs)
-        return self.tr("{text} The gaps: {pairs}.").format(text=text, pairs=pairs)
+        read = read_near_bodies_message(message)
+        if read is not None:
+            parts.extend(self._near_bodies_details(read, count))
+        parts.append(
+            self.tr(
+                "If bodies belong together, such as a riser and its casting, close the gap and "
+                "merge them in CAD."
+            )
+        )
+        if read is None or read.joined or read.diagonal_mm is not None:
+            parts.append(
+                self.tr(
+                    "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
+                    "the grid then keeps the bodies apart."
+                )
+            )
+        return " ".join(parts)
+
+    def _near_bodies_details(self, read: NearBodiesText, count: int) -> list[str]:
+        """The pairs, and what follows from those joined and those kept apart."""
+        joined = self.tr("{gap} mm at ({place}) mm: bodies joined by the grid")
+        through = self.tr("{gap} mm at ({place}) mm: bodies joined through another body")
+        apart = self.tr("{gap} mm at ({place}) mm: bodies kept apart")
+        pairs = " | ".join(
+            (through if pair.through_another else joined if pair.joined else apart).format(
+                gap=self.number(pair.gap_mm),
+                place="; ".join(self.number(x) for x in pair.place_mm),
+            )
+            for pair in read.listed
+        )
+        if count > len(read.listed):
+            parts = [self.tr("The narrowest gaps: {pairs}.").format(pairs=pairs)]
+        else:
+            parts = [self.tr("The gaps: {pairs}.").format(pairs=pairs)]
+        if read.joined:
+            parts.append(
+                self.tr(
+                    "Bodies joined by the grid count as one casting: a neck or a feeding route "
+                    "between them can run through the mold, and it can be impossible to determine "
+                    "the thinnest wall."
+                )
+            )
+        if read.kept_apart:
+            parts.append(self.tr("Bodies kept apart do not feed each other."))
+        if read.diagonal_mm is not None:
+            parts.append(
+                self.tr(
+                    "Where two bodies face each other across less than one voxel diagonal "
+                    "({diagonal} mm), the distances in the whole casting can be too large by up to "
+                    "about that, and by more next to the gap."
+                ).format(diagonal=self.number(read.diagonal_mm))
+            )
+        return parts
 
     def _section_share_text(self, message: str) -> str:
         """How much of the surface a thinner section concerns, with a leading space.
@@ -870,28 +942,22 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
-                "closed and the distance field next to them can be too large. Give a finer voxel "
-                "spacing."
+                "closed and the metal on both sides counts as one. Give a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
-            return self.tr(
-                "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
-                "apart, or touch or overlap and meet in a sharp notch, so the distance field of "
-                "the whole casting is measured to voxel centers "
-                "outside it and not to its surface: distances can be too large by up to about "
-                "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
-                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
-                "notch. Merge the bodies in CAD "
-                "if they form one casting."
-            ).format(diagonal=self.mm(warning.valid_min))
-        if warning.quantity == JOINED_BODIES_QUANTITY and warning.value is not None:
-            return self._joined_bodies_text(warning.message, round(warning.value))
+            return self._body_gap_text(warning.message, self.mm(warning.valid_min))
+        if (
+            warning.quantity in (NEAR_BODIES_QUANTITY, JOINED_BODIES_QUANTITY)
+            and warning.value is not None
+        ):
+            return self._near_bodies_text(warning.message, round(warning.value))
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
             return self.tr(
                 "The distance fields at h and h/2 are not measured the same way: separate bodies "
                 "lie less than one voxel diagonal apart on one of the two grids only, so part of "
                 "the difference between the grids comes from that and not from the voxel size. "
-                "Use a voxel spacing at which neither grid warns about such a gap."
+                "Use a voxel spacing at which neither grid warns that the distances can be too "
+                "large."
             )
         if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
             text = self.tr(

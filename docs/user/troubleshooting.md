@@ -553,9 +553,12 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v3,
-current v4); run the analysis again": the analysis was computed with an earlier version of the
-modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
+A warning sign (⚠) after a modulus in the Project panel means that the analysis should be run
+again. The tooltip of the modulus gives the reason, which is an older modulus method, triangles
+that face the wrong way, or both; the notes below explain them.
+
+The note "Computed with an older modulus method (v3, current v4); run the analysis again": the
+analysis was computed with an earlier version of the modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
 The note "Computed with an older distance analysis (v5, current v6); run the analysis again", or a
@@ -564,9 +567,9 @@ program, and what is found in it (the hot spot radii, the shape factors, the fee
 necks, the feeding routes and the padding advice) can be wrong. Run **Analysis > Analyze** again (or
 `mrf analyze`) and find the hot spots in the new analysis.
 
-The note "Stored before the program turned triangles that face the wrong way at import; ...", or a
-warning about it with the hot spots: some triangles of the model face the other way than their
-neighbors, and an earlier version of the program left the overlap of two bodies of such a model
+The note "Stored before the program turned triangles that face the wrong way at import; ...", also
+in the tooltip of a modulus with a warning sign (⚠), or a warning about it with the hot spots: some
+triangles of the model face the other way than their neighbors, and an earlier version of the program left the overlap of two bodies of such a model
 empty in the voxel grid. The modulus, the hot spots and the necks can then be wrong, for example a
 modulus that is too small. Run **Analysis > Analyze** again (or `mrf analyze`): the import now turns
 such triangles where it can. When it can, the desktop app and `mrf hot-spots` leave out the stored
@@ -627,27 +630,43 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
   solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
-  helps; giving the thinnest wall does not. The text says that the distance field next to the gap
-  can be too large. That holds for a gap between two separate bodies, where the distance is measured
-  on the grid. Next to a slot in one body it is measured to the faces of the slot and is right.
-  Separate bodies that touch on a curved face give this warning too, because their surface meshes
-  leave narrow slits between them: merge them in CAD.
-- "Separate bodies of the model lie less than one voxel diagonal (D mm) apart, or touch or overlap
-  and meet in a sharp notch ..." The distances of the whole casting, also far from the gap, are then
-  measured to voxel centers outside it and not to its surface. They can be too large by up to about
-  one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not
-  resolve, because the metal on both sides may count as one. If the gap is real, try a finer voxel
-  spacing. Where two bodies that touch or overlap meet in a notch sharper than about 45 degrees, a
-  finer spacing makes the error smaller but does not bring the distance to the surface back: next to
-  its edge the notch is narrower than any voxel. If the bodies form one casting, for example a riser
-  cut to the round of a cylinder, merge them in CAD.
-- "The voxel grid joins separate bodies of the casting model (pairs of bodies: N) ..." The gap
-  between two bodies is so narrow that a voxel of one touches a voxel of the other. Every analysis
-  then takes the two for one casting: a neck or a feeding route between them can run through the
-  mold, and a hot spot of one can be hidden by the other. The text gives the gap and a place in
-  the coordinates of the model for each pair, for the eight narrowest gaps at most. A voxel
-  spacing smaller than the gap surely keeps two bodies apart. If they form one casting, merge them
-  in CAD. Bodies that touch or overlap are one casting already and do not give this warning.
+  helps; giving the thinnest wall does not. Next to a slot in one body the distances are measured to
+  the faces of the slot and are right. Bodies that touch on a curved face can give this warning too,
+  because their surface meshes leave narrow slits between them: merge them in CAD. A gap between two
+  separate bodies is not counted in N. It gives the warning "Separate bodies of the casting model
+  nearly touch ..." instead.
+- "Bodies of the model that touch or overlap meet in a sharp notch or leave slits between them,
+  narrower than one voxel diagonal (D mm) ..." The distances of the whole casting, also far from the
+  notch, are then measured to voxel centers outside it and not to its surface. They can be too large
+  by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the
+  grid does not resolve, because the metal on both sides may count as one. In a notch sharper than
+  about 45 degrees, a finer spacing makes the error smaller but does not bring the distance to the
+  surface back: next to its edge the notch is narrower than any voxel. If the bodies form one
+  casting, for example a riser cut to the round of a cylinder, merge them in CAD. Analyses stored by
+  earlier versions have this warning for bodies with a gap between them too, and it then starts with
+  "Separate bodies of the model lie less than one voxel diagonal (D mm) apart, or touch or overlap
+  ...". Those bodies now get the next warning instead.
+- "Separate bodies of the casting model nearly touch but have a gap between them (pairs of bodies:
+  N) ..." Two bodies are closer than two voxels. Often a riser was drawn as a body of its own and
+  does not quite reach the casting. For each pair, for the eight narrowest gaps at most, the text
+  gives the gap, a place in the coordinates of the model and what the grid makes of it:
+  - *Joined by the grid:* a voxel of one body touches a voxel of the other. Every analysis then
+    takes the two for one casting: a neck or a feeding route between them can run through the mold,
+    a hot spot of one can be hidden by the other, and an estimated thinnest wall can read "not
+    determined".
+  - *Joined through another body:* the grid joins both to another body, or to a chain of them,
+    and so makes one casting of them. Their own gap can be open on the grid.
+  - *Kept apart:* the grid does not join them. A riser does not feed the casting across the gap.
+    A body so thin that no voxel center lies in it is missing from the grid and also counts as
+    kept apart.
+
+  Which of these it is depends on where the voxel centers lie, so it can change with the voxel
+  spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
+  the whole casting can be too large. That is so when the bodies face each other across the gap, and
+  not when they only come close at an edge or a corner. If the bodies belong together, close the gap
+  and merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
+  keeps the bodies apart. Bodies that touch or overlap are one casting already and do not give this
+  warning.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
