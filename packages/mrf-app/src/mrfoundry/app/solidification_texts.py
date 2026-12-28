@@ -15,6 +15,7 @@ from __future__ import annotations
 from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app.feeding_zone_rows import POSITION_SEPARATOR
+from mrfoundry.app.solidification_job import STAGE_BODY_IMPORT
 from mrfoundry.app.solidification_rows import (
     EstimateRows,
     ProgressRow,
@@ -43,6 +44,9 @@ __all__ = [
 def stage_text(stage: str) -> str:
     """What the run is doing, by the key of its stage; the key itself for an unknown one."""
     texts = {
+        STAGE_BODY_IMPORT: QCoreApplication.translate(
+            "SolidificationTexts", "Reading the models of the other bodies..."
+        ),
         STAGE_MODEL_IMPORT: QCoreApplication.translate(
             "SolidificationTexts", "Reading the casting model..."
         ),
