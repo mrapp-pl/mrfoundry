@@ -27,7 +27,10 @@ before the import turned triangles, the stored warnings caused by such triangles
 reading the model now turns them: the first warning says what to do instead, and no repair in CAD is
 needed (:func:`~mrfoundry.app.analysis_version_text.without_unturned_triangles`). The volumes of
 such an analysis are counted in whole voxels because of the triangles, and not because the model is
-another one (:func:`~mrfoundry.app.analysis_version_text.with_turned_surface_reason`). The
+another one (:func:`~mrfoundry.app.analysis_version_text.with_turned_surface_reason`). An analysis
+of the model in another size gets one first warning for this and for its version, and the warnings
+that only follow from the size are left out, with the advice of a finer voxel spacing
+(:func:`~mrfoundry.app.analysis_version_text.without_other_size_results`). The
 ``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
 zone.
 
@@ -42,7 +45,8 @@ after the zones and store nothing either:
   both radii of a neck, the change of the widest way between its zones and its limit. From the size
   where the window asks, a ``note:`` with the indicative cost goes to stderr before the slow run.
   When the grid at h/2 would exceed the cell limit, everything found at h is printed first and the
-  command then ends with an error (exit code 1).
+  command then ends with an error (exit code 1). So it does without the check for an analysis of
+  the model in another size: the check compares its field with a grid of the model.
 * ``--riser-zone N`` (repeatable, no default) runs
   :func:`~mrfoundry.app.feeding_zone_extras_job.run_feeding_routes`: the feeding route of every
   other zone to the riser zones and the Heuvers check at its necks. A number that is not a zone
@@ -213,13 +217,17 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         PADDING_NOTE,
         TURNED_SURFACE_REASON,
         advises_padding,
+        analyzed_in_another_size,
         measured_to_voxel_centers,
         newer_analysis_version,
         newer_distance_analysis_warnings,
         old_distance_analysis_warnings,
+        other_size_warnings,
         surface_turned_since_stored,
         with_turned_surface_reason,
         without_new_analysis_advice,
+        without_other_size_results,
+        without_past_import_warnings,
         without_unturned_triangles,
     )
     from mrfoundry.app.feeding_zone_rows import (
@@ -253,6 +261,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     result = analyze_hot_spots(
         field, mesh, min_prominence_m=None if prominence_mm is None else mm_to_m(prominence_mm)
     )
+    other_size = analyzed_in_another_size(record, imported)
+    if other_size is not None:
+        result = without_other_size_results(result)
     riser_zones: list[int] = args.riser_zone or []
     routes: FeedingAnalysis | None = None
     if riser_zones:
@@ -269,7 +280,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         routes = run_feeding_routes(result.hot_spots, riser_zones, _no_stage)
     convergence: HotSpotConvergence | None = None
     cell_limit_error: CellLimitError | None = None
-    if args.convergence:
+    if args.convergence and other_size is None:
         from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
         from mrfoundry.app.field_analysis import ShownAnalysis
 
@@ -293,18 +304,24 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         route_comparison = compare_feeding_routes(routes, convergence.comparison)
 
     stored = without_unturned_triangles(record.warnings, record, imported.warnings)
+    if other_size is not None:
+        stored = without_past_import_warnings(stored, imported.warnings)
     turned = surface_turned_since_stored(record, imported)
     old_analysis = old_distance_analysis_warnings(record)
     current_number: int | None = None
     found = with_turned_surface_reason(result.warnings) if turned else result.warnings
     old_modulus = outdated_modulus_version(record.modulus) is not None
-    if (old_analysis or old_modulus) and (index := current_field_analysis(loaded)) is not None:
-        if old_analysis:
+    if (old_analysis or old_modulus or other_size is not None) and (
+        index := current_field_analysis(loaded, imported)
+    ) is not None:
+        if old_analysis or other_size is not None:
             current_number = index + 1
             old_analysis = old_distance_analysis_warnings(record, current_number)
             found = without_new_analysis_advice(found)
         else:  # the command does not use the stored modulus, so there is no notice about it
             found = without_new_analysis_advice(found, index + 1)
+    if other_size is not None:
+        old_analysis = other_size_warnings(other_size, record, current_number)
     messages = _distinct_messages(
         old_analysis,
         newer_distance_analysis_warnings(record),
@@ -373,6 +390,14 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if cell_limit_error is not None:
         # not raised: main() flushes stdout, which now holds results, only when a code is returned
         print(f"error: {_convergence_cell_limit_text(cell_limit_error)}", file=err)
+        return EXIT_ERROR
+    if args.convergence and other_size is not None:
+        print(
+            "error: the convergence check was not run, because the analysis was calculated with "
+            "the model in another size (see the first warning); the results at h are printed on "
+            "stdout",
+            file=err,
+        )
         return EXIT_ERROR
     return EXIT_OK
 

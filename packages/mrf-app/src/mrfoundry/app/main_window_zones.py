@@ -36,6 +36,9 @@ from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app.analysis_version_text import (
     old_distance_analysis_warnings,
+    other_size_warnings,
+    without_other_size_results,
+    without_past_import_warnings,
     without_unturned_triangles,
 )
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
@@ -118,9 +121,12 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     window._analysis_failure = None
     old_version = old_distance_analysis_warnings(shown.record)
     imported = window._import_result
-    stored = without_unturned_triangles(
-        shown.warnings, shown.record, () if imported is None else imported.warnings
-    )
+    current = () if imported is None else imported.warnings
+    stored = without_unturned_triangles(shown.warnings, shown.record, current)
+    if (size := window.field_panel.other_size) is not None:
+        old_version = other_size_warnings(size, shown.record)
+        stored = without_past_import_warnings(stored, current)
+        result = without_other_size_results(result)
     window.feeding_zone_panel.set_analysis(result, (*old_version, *stored), shown.record)
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
@@ -151,12 +157,28 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
     Asks first when the indicative cost of the whole check is large
     (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`, measured for the check
     itself from the counts at h). Nothing is stored. Returns ``False`` when there are no
-    zones, a job runs or the user declines.
+    zones, a job runs or the user declines, and with a message when the analysis was calculated
+    with the model in another size.
     """
     window.parting_plane_panel.commit_pending_input()
     shown, mesh = window._shown, window._surface_mesh
     analysis = window.feeding_zone_panel.analysis
     if window.is_busy or shown is None or mesh is None or analysis is None:
+        return False
+    if window.field_panel.other_size is not None:  # the check would build a grid of the model
+        QMessageBox.warning(
+            window,
+            QCoreApplication.translate("MainWindow", "Convergence check failed"),
+            " ".join(
+                filter(
+                    None,
+                    (
+                        window.field_panel.other_size_text(),
+                        window.field_panel.current_analysis_text(),
+                    ),
+                )
+            ),
+        )
         return False
     panel = window.feeding_zone_panel
     cost = convergence_check_cost(shown.inside_count, cells_at_h=shown.field.grid.cell_count)

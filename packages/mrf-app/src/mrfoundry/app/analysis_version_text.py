@@ -18,27 +18,41 @@ wrong way; before, the overlap of two bodies of such a model was empty in the gr
 stored warnings that come from those triangles advise to repair the model, which is needless when
 the import turns them today: :func:`without_unturned_triangles` leaves them out (issue #2774).
 
+An analysis can also have been calculated in another size (issue #2907): early versions read some
+STEP files in millimeters 1000 times too small. :func:`analyzed_in_another_size` compares the voxel
+grid of the analysis with the model as it is read today. The import step of the project does not
+tell it, because it keeps the old size also after a new analysis.
+
 This module does not import Qt, so the ``mrf`` command can use it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.feeding import FEEDING_HEUVERS_DEFICIT_QUANTITY, FeedingAnalysis
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
+    MODULUS_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
     VolumeFallback,
 )
+from mrfoundry.app.wall_text import format_length_mm
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
-from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
+from mrfoundry.mesh.surface_attribution import (
+    SURFACE_BODIES_QUANTITY,
+    SURFACE_BORDER_WIDTH_QUANTITY,
+)
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
 if TYPE_CHECKING:
-    from mrfoundry.workflow import ImportResult
+    from mrfoundry.workflow import FeedingZoneAnalysis, ImportResult
 
 __all__ = [
     "CONVERGENCE_NOTE",
@@ -46,20 +60,27 @@ __all__ = [
     "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
     "NEWER_DISTANCE_ANALYSIS_QUANTITY",
     "OLD_DISTANCE_ANALYSIS_QUANTITY",
+    "OTHER_SIZE_QUANTITY",
     "PADDING_NOTE",
     "TURNED_SURFACE_REASON",
     "UNTURNED_TRIANGLES_QUANTITY",
+    "OtherSize",
     "advises_padding",
+    "analyzed_in_another_size",
     "measured_to_voxel_centers",
     "newer_analysis_version",
     "newer_distance_analysis_warnings",
     "old_distance_analysis_warnings",
+    "other_size_text",
+    "other_size_warnings",
     "outdated_analysis_version",
     "predates_triangle_repair",
     "surface_turned_since_stored",
     "turned_since_stored",
     "with_turned_surface_reason",
     "without_new_analysis_advice",
+    "without_other_size_results",
+    "without_past_import_warnings",
     "without_unturned_triangles",
 ]
 
@@ -72,6 +93,8 @@ UNTURNED_TRIANGLES_QUANTITY: Final = "stored_before_triangle_repair"
 """Quantity of the warning about a grid of a surface whose triangles were not turned yet. Its value
 and range are those of :data:`OLD_DISTANCE_ANALYSIS_QUANTITY` when the version of the analysis is
 older too, and it has none otherwise."""
+OTHER_SIZE_QUANTITY: Final = "analyzed_in_another_size"
+"""Quantity of the warning about an analysis of the model in another size. It has no value."""
 
 CONVERGENCE_NOTE: Final = (
     "the check calculates new distance fields with the current version, so its numbers cannot be "
@@ -117,6 +140,135 @@ _ORIENTATION_QUANTITIES: Final = frozenset(
 :data:`FIRST_TRIANGLE_REPAIR_GRID_VERSION` stored them. An open surface and shared
 edges also give :data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import
 turns no triangle of such a surface."""
+
+_SIZE_MARGIN_VOXELS: Final = 1.0
+"""How many voxels a model may miss the possible sizes of a grid by (:func:`_fits_axis`). It leaves
+room for another triangulation of the same model; a wrong length unit is far outside."""
+
+_OTHER_SIZE_QUANTITIES: Final = frozenset(
+    {
+        MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID],
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+        MODULUS_SURFACE_QUANTITY,
+        SURFACE_BORDER_WIDTH_QUANTITY,
+    }
+)
+"""Quantities of the warnings that compare the surface of the model with the voxel grid. With a grid
+of another size they say nothing about the casting, and a finer voxel spacing does not help."""
+
+
+@dataclass(frozen=True)
+class OtherSize:
+    """The two sizes along x, y and z, for an analysis calculated in another size."""
+
+    grid_m: tuple[float, float, float]
+    """Size of the voxel grid of the analysis, without the empty layers around the solid."""
+    model_m: tuple[float, float, float]
+    """Size of the model as it is read today."""
+
+
+def _fits_axis(cells: int, spacing_m: float, extent_m: float) -> bool:
+    """Whether a model of the size ``extent_m`` gets ``cells`` voxels on one axis.
+
+    The first and the last voxel of the solid can each reach up to one voxel beyond the model
+    (:func:`~mrfoundry.mesh.layout_voxel_grid`).
+    """
+    return (
+        (cells - 2.0 - _SIZE_MARGIN_VOXELS) * spacing_m
+        <= extent_m
+        <= (cells + _SIZE_MARGIN_VOXELS) * spacing_m
+    )
+
+
+def _inner_cells(record: AnalysisRecord) -> tuple[int, int, int] | None:
+    """The voxels of the stored grid without its empty layers, or ``None`` when not stored."""
+    shape, padding = record.grid.get("shape"), record.grid.get("padding_voxels")
+    if not isinstance(shape, list) or len(shape) != 3 or type(padding) is not int:
+        return None
+    cells = [n - 2 * padding for n in shape if type(n) is int]
+    if len(cells) != 3 or min(cells) < 1:
+        return None
+    return cells[0], cells[1], cells[2]
+
+
+def analyzed_in_another_size(
+    record: AnalysisRecord | None, imported: ImportResult | None
+) -> OtherSize | None:
+    """Both sizes when ``record`` was calculated with the model in another size, else ``None``.
+
+    ``imported`` is the model as it is read now. Only an analysis of the same file is compared:
+    another model has another size for a good reason, and other warnings are about it.
+    """
+    if record is None or imported is None or record.input_model.sha256 != imported.sha256:
+        return None
+    cells = _inner_cells(record)
+    if cells is None:
+        return None
+    x, y, z = (float(side) for side in imported.mesh.extent_m)
+    sides = tuple(zip(cells, record.spacing_m, (x, y, z), strict=True))
+    if all(_fits_axis(*side) for side in sides):
+        return None
+    grid_x, grid_y, grid_z = (count * spacing for count, spacing, _ in sides)
+    return OtherSize((grid_x, grid_y, grid_z), (x, y, z))
+
+
+def other_size_text(size: OtherSize) -> str:
+    """What is wrong with an analysis in another size, without what to do about it."""
+    grid, model = (
+        " x ".join(format_length_mm(side) for side in sides)
+        for sides in (size.grid_m, size.model_m)
+    )
+    return (
+        f"calculated with the model in another size: the voxel grid measures {grid} mm, the model "
+        f"as it is read today {model} mm; do not use the results"
+    )
+
+
+def other_size_warnings(
+    size: OtherSize | None, record: AnalysisRecord | None, current_number: int | None = None
+) -> tuple[AnalysisWarning, ...]:
+    """The warning for the hot spots found in the field of an analysis in another size, or nothing.
+
+    It stands for :func:`old_distance_analysis_warnings` too: one new analysis is enough, and with
+    a wrong size the version no longer matters. ``current_number`` is as there. An analysis of a
+    newer version gets no advice here, because :func:`newer_distance_analysis_warnings` gives it.
+    """
+    if size is None:
+        return ()
+    message = f"the analysis was {other_size_text(size)}"
+    if current_number is not None:
+        message += f"; {_use_analysis(current_number)}"
+    elif newer_analysis_version(record) is None:
+        message += "; run the analysis again (mrf analyze)"
+    return (
+        AnalysisWarning(code=OTHER_SIZE_QUANTITY, message=message, quantity=OTHER_SIZE_QUANTITY),
+    )
+
+
+def without_past_import_warnings(
+    stored: Iterable[AnalysisWarning], current: Iterable[ImportWarning]
+) -> tuple[AnalysisWarning, ...]:
+    """``stored`` without the import warnings that reading the model now does not give.
+
+    For an analysis in another size: they are about the model in that size.
+    """
+    codes = {warning.code.value for warning in current}
+    return tuple(w for w in stored if w.quantity != _IMPORT_QUANTITY or w.code in codes)
+
+
+def without_other_size_results(result: FeedingZoneAnalysis) -> FeedingZoneAnalysis:
+    """``result``, found in a field of another size, without the warnings that only say so.
+
+    :func:`other_size_warnings` says it once and what to do.
+    """
+
+    def kept(warnings: Iterable[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
+        return tuple(w for w in warnings if w.quantity not in _OTHER_SIZE_QUANTITIES)
+
+    zones = tuple(replace(zone, warnings=kept(zone.warnings)) for zone in result.zones)
+    return replace(result, zones=zones, warnings=kept(result.warnings))
 
 
 def outdated_analysis_version(record: AnalysisRecord | None) -> str | None:

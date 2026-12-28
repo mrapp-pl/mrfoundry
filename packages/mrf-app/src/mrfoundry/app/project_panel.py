@@ -34,8 +34,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.app.analysis_version_text import predates_triangle_repair
-from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
+from mrfoundry.app.analysis_version_text import (
+    analyzed_in_another_size,
+    newer_analysis_version,
+    predates_triangle_repair,
+)
+from mrfoundry.app.field_panel import (
+    format_mm,
+    format_other_size,
+    format_spacing_mm,
+    format_spacing_range_mm,
+)
 from mrfoundry.app.modulus_text import (
     current_modulus_version,
     modulus_texts,
@@ -61,6 +70,7 @@ from mrfoundry.core.units import (
     m_to_mm,
 )
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
+from mrfoundry.workflow import ImportResult
 
 __all__ = [
     "DATE_FORMAT",
@@ -238,6 +248,7 @@ class ProjectPanel(QDockWidget):
         self._path: Path | None = None
         self._shown_record: AnalysisRecord | None = None
         self._current_record: AnalysisRecord | None = None
+        self._imported: ImportResult | None = None
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
 
@@ -299,17 +310,20 @@ class ProjectPanel(QDockWidget):
                 return index
         return None
 
-    def set_current_analysis(self, index: int | None) -> None:
+    def set_current_analysis(self, index: int | None, imported: ImportResult | None = None) -> None:
         """Name analysis ``index`` in the notices about an older modulus (``None``: no analysis).
 
         It is the one of :func:`~mrfoundry.app.workflow_status.current_field_analysis`. Without one
         the notices ask for a new analysis. Like the shown analysis it is found again by its entry
-        after :meth:`set_project`.
+        after :meth:`set_project`. ``imported`` is the model as it is read now: an analysis of this
+        file in another size gets a notice
+        (:func:`~mrfoundry.app.analysis_version_text.analyzed_in_another_size`).
         """
         analyses = self._project.analyses if self._project is not None else []
         current = None if index is None else analyses[index]
-        if current != self._current_record:
+        if current != self._current_record or imported is not self._imported:
             self._current_record = current
+            self._imported = imported
             self.retranslate_ui()
 
     def set_shown(self, index: int | None) -> None:
@@ -513,7 +527,8 @@ class ProjectPanel(QDockWidget):
     def modulus_notices(self, record: AnalysisRecord) -> list[str]:
         """Why the stored modulus is not to be used, and what to do; empty when it can be used.
 
-        It was computed with an older method, or from triangles that the import turns today
+        It was computed with the model in another size, with an older method, or from triangles that
+        the import turns today
         (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`). The notices ask for
         a new analysis, or the last one names the current analysis (:meth:`set_current_analysis`).
         """
@@ -521,16 +536,24 @@ class ProjectPanel(QDockWidget):
             return []
         notices = []
         instead = self.current_analysis_text()
+        size = analyzed_in_another_size(record, self._imported)
+        if size is not None:
+            advise = not instead and newer_analysis_version(record) is None
+            notices.append(
+                format_other_size(size, advise=advise, decimal_point=self.decimal_point())
+            )
+        # One notice asks for a new analysis: the one about the size, when there is one.
+        asked = bool(instead) or size is not None
         stored = outdated_modulus_version(record.modulus)
         if stored is not None:
-            notices.append(self.outdated_modulus_text(stored, named=bool(instead)))
+            notices.append(self.outdated_modulus_text(stored, named=asked))
         if predates_triangle_repair(record):
             notices.append(
                 self.tr(
                     "Stored before the program turned triangles that face the wrong way at import; "
                     "the modulus can be wrong."
                 )
-                if instead
+                if asked
                 else self.tr(
                     "Stored before the program turned triangles that face the wrong way at import; "
                     "the modulus can be wrong. Run the analysis again."
@@ -554,7 +577,7 @@ class ProjectPanel(QDockWidget):
     def outdated_modulus_text(self, stored_version: str, *, named: bool = False) -> str:
         """The notice for a modulus computed with an older method version.
 
-        It asks for a new analysis unless a current one is ``named``.
+        It asks for a new analysis unless a current one is ``named`` or another notice asks for it.
         """
         text = (
             self.tr("Computed with an older modulus method (v{stored}, current v{current}).")

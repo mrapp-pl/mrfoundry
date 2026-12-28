@@ -507,6 +507,10 @@ Do not run the analysis again for it: that would use the older method.
 An analysis from before mrFOUNDRY turned triangles that face the wrong way at import, of a model
 that has such triangles, gets this line in the same place:
 `analysis note: stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again (mrf analyze)`.
+An analysis calculated with the model in another size, for example by an early version that read some
+STEP files 1000 times too small, gets this line before the others:
+`analysis note: calculated with the model in another size: the voxel grid measures 0.1016 x 0.2032 x 0.3048 mm, the model as it is read today 101.6 x 203.2 x 304.8 mm; do not use the results; run the analysis again (mrf analyze)`.
+The size of the voxel grid is that of the solid in it, up to one voxel larger at each end.
 When the project also holds a current analysis with a distance field, these lines and the `modulus
 note:` below name it instead of asking for a new one, for example
 `analysis note: computed with an older distance analysis (v5, current v6); analysis 1 is current`.
@@ -729,7 +733,11 @@ analysis, for example `...; analysis 1 is current; use --analysis 1`. Current me
 step 6 of `mrf info` ([workflow-steps.md](user/workflow-steps.md#the-workflow-steps-panel)); the
 analysis named also has a distance field of the present version. When the analysis used is one of
 another model, the warning that the volumes are counted in whole voxels then gives only the reason
-and does not ask for a new analysis either. When the last analysis of the
+and does not ask for a new analysis either. An analysis calculated with the model in another size
+gets one first warning with both sizes, as in `mrf info`, instead of the one about its version. The
+warnings that only follow from the size, and the stored import warnings that reading the model today
+does not give, are left out. `--convergence` then prints the results at h and ends with an error
+(exit code 1), because the check needs a grid of the model. When the last analysis of the
 project stored no field, a line on stderr before the warnings says which one is used, and how to get
 the hot spots of a new one, unless a current one is named or a newer version of mrFOUNDRY stored the
 one used:

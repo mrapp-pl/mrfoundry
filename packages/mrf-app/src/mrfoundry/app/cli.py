@@ -664,6 +664,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"modified: {project.modified_at.isoformat()}", file=out)
     print(f"alloy: {project.alloy_id if project.alloy_id is not None else 'not set'}", file=out)
     reference = project.casting_model
+    result: ImportResult | None = None
     if reference is None:
         print("casting model: none", file=out)
     else:
@@ -681,38 +682,63 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for step in loaded.provenance.steps:
         print(f"provenance: {step.name} at {step.timestamp.isoformat()}", file=out)
     print(f"analyses: {len(project.analyses)}", file=out)
-    current_number = _current_analysis_number(loaded)
+    current_number = _current_analysis_number(loaded, result)
     for number, record in enumerate(project.analyses, start=1):
         print(f"analysis {number}:", file=out)
-        _print_stored_analysis(record, out, current_number)
+        _print_stored_analysis(record, out, current_number, _size_note(record, result))
     _print_workflow_steps(loaded, out)
     return EXIT_OK
 
 
-def _current_analysis_number(loaded: LoadedProject) -> int | None:
+def _size_note(record: AnalysisRecord, imported: ImportResult | None) -> str:
+    """The line of ``mrf info`` for an analysis of the model in another size, or ``""``."""
+    from mrfoundry.app.analysis_version_text import (
+        analyzed_in_another_size,
+        newer_analysis_version,
+        other_size_text,
+    )
+
+    size = analyzed_in_another_size(record, imported)
+    if size is None:
+        return ""
+    # The note about a newer version asks to update the program instead.
+    advice = _NEW_ANALYSIS_ADVICE if newer_analysis_version(record) is None else "\n"
+    return f"{_INFO_INDENT}analysis note: {other_size_text(size)}{advice}"
+
+
+def _current_analysis_number(loaded: LoadedProject, imported: ImportResult | None) -> int | None:
     """The number of the analysis to name instead of asking for a new one, or ``None``."""
     if len(loaded.project.analyses) < 2:
         return None  # there is no other analysis to name, so the model need not be hashed
     from mrfoundry.app.workflow_status import current_field_analysis
 
-    index = current_field_analysis(loaded)
+    index = current_field_analysis(loaded, imported)
     return None if index is None else index + 1
 
 
-def _print_stored_analysis(record: AnalysisRecord, out: TextIO, current_number: int | None) -> None:
+def _print_stored_analysis(
+    record: AnalysisRecord, out: TextIO, current_number: int | None, size_note: str
+) -> None:
     """Print ``record`` for ``mrf info``; its notes name analysis ``current_number`` if given.
+
+    ``size_note`` (:func:`_size_note`) comes before the other notes, after the first line.
 
     ``_print_analysis`` knows one analysis only, so its notes about an older version ask for a new
     one. The current analysis itself has no such note. TODO: let ``_print_analysis`` take the number
     once issue #2914, which changes its module, is done.
     """
-    if current_number is None:
+    if current_number is None and not size_note:
         _print_analysis(record, out, _INFO_INDENT)
         return
     printed = io.StringIO()
     _print_analysis(record, printed, _INFO_INDENT)
-    for line in printed.getvalue().splitlines(keepends=True):
-        if line.startswith(_NOTE_STARTS) and line.endswith(_NEW_ANALYSIS_ADVICE):
+    first, *others = printed.getvalue().splitlines(keepends=True)
+    for line in (first, *([size_note] if size_note else []), *others):
+        if (
+            current_number is not None
+            and line.startswith(_NOTE_STARTS)
+            and line.endswith(_NEW_ANALYSIS_ADVICE)
+        ):
             note = line.removesuffix(_NEW_ANALYSIS_ADVICE)
             line = f"{note}; analysis {current_number} is current\n"
         out.write(line)

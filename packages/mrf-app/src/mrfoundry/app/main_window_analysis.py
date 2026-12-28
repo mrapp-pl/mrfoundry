@@ -39,7 +39,10 @@ from mrfoundry.app.analysis_resolution import (
     AnalysisResolutionDialog,
     last_resolution,
 )
-from mrfoundry.app.analysis_version_text import surface_turned_since_stored
+from mrfoundry.app.analysis_version_text import (
+    analyzed_in_another_size,
+    surface_turned_since_stored,
+)
 from mrfoundry.app.analysis_worker import (
     ProjectAnalysis,
     model_analysis_job,
@@ -335,6 +338,7 @@ def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -
         shown,
         () if imported is None else imported.warnings,
         surface_turned=surface_turned_since_stored(shown.record, imported),
+        other_size=analyzed_in_another_size(shown.record, imported),
     )
     window.field_panel.show()
     if newly_shown:
@@ -347,11 +351,14 @@ def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -
 def update_current_analysis(window: "MainWindow") -> None:
     """Tell the panels which stored analysis to name in the notices about an older one.
 
+    The Project panel also gets the model as it is read now, to compare its size.
+
     The Project panel lists the analyses in the order of the project, so the index is the row.
     """
     loaded = window._loaded_project
-    index = None if loaded is None else current_field_analysis(loaded)
-    window.project_panel.set_current_analysis(index)
+    imported = window._import_result
+    index = None if loaded is None else current_field_analysis(loaded, imported)
+    window.project_panel.set_current_analysis(index, imported)
     if loaded is None or index is None:
         changed = window.field_panel.set_current_analysis(None)
     else:
