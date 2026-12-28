@@ -791,9 +791,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "N % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid
   joins. ..." The program cannot tell a real narrow gap from two bodies that touch along a curved
   face, such as a round neck in its hole, so it gives two moduli. If the gap is real, the modulus
-  shown is right. If the bodies touch there, the other one is close to the right modulus, and the one
-  shown is too small: 18 % for a neck of 35 mm radius in a 50 mm plate. Do not size a riser by
-  it. Join the bodies into one in the CAD program, or draw the neck so that it reaches into the
+  shown is right. If the bodies touch there, the one shown is too small: 18 % for a neck of 35 mm
+  radius in a 50 mm plate. The other one is then nearer, but no limit: it is too large if some of
+  the gaps are real, and too small if parts of them are wider than a voxel, as on a coarse STL file
+  or a fine grid. Do not size a riser by either. Join the bodies into one in the CAD program, or draw the neck so that it reaches into the
   casting, without a hole for it, and run the analysis again. A finer spacing does not correct this.
   The modulus of a feeding zone next to such a gap is too small in the same way, without a warning of
   its own.

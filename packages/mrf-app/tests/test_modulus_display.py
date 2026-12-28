@@ -417,9 +417,10 @@ def test_the_panel_gives_both_moduli_of_a_casting_with_closed_gaps(
     text = _translated(
         "{share} % of the cooling area lies in gaps narrower than a voxel between bodies that "
         "the voxel grid joins. If the gaps are real, the solidification modulus of {modulus} mm "
-        "holds. If the bodies touch there, it is up to about {joined} mm: join them into one in "
-        "the CAD program, or draw one of them so that it reaches into the other, without a hole "
-        "for it. A finer voxel spacing does not correct this."
+        "holds. If the bodies touch there, it is too small: without that area it is {joined} mm, "
+        "where wider parts of the gaps still count. Join the bodies into one in the CAD program, "
+        "or draw one of them so that it reaches into the other, without a hole for it. A finer "
+        "voxel spacing does not correct this."
     )
     expected = text.format(share="20.0", modulus=panel.mm(0.01), joined=panel.mm(0.0125))
     assert expected in panel.warnings_text()

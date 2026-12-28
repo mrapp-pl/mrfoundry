@@ -10,11 +10,18 @@ mesh, and there the modulus is right. Nothing in the model tells the two apart.
 
 So the result stays as it is, and :func:`closed_gap_warning` gives both values: the modulus, which
 holds when the gaps are real, and ``V/(A - G)``, which is close to the right one when the bodies
-touch there. ``G`` is the cooling surface in the gaps between two bodies that the grid closes
-(:func:`mrfoundry.mesh.shell_gaps.closed_gap_area_m2`, which says what counts; a slot in one body
-does not). On the necks above, at 5 to 0.2 mm voxels, ``A - G`` is within 0.1 % of the exact area
-and ``V/(A - G)`` within 0.5 % of the exact modulus; what is left is the volume, counted in voxels
-for these models. The value is an upper end: some of the gaps can be real, and some contacts.
+touch there and the slits are narrower than a voxel. ``G`` is the cooling surface in the gaps
+between two bodies that the grid closes (:func:`mrfoundry.mesh.shell_gaps.closed_gap_area_m2`, which
+says what counts; a slot in one body does not). On the necks above, at 5, 2.5 and 1.25 mm voxels,
+``A - G`` is within 0.1 % of the exact area and ``V/(A - G)`` within 0.5 % of the exact modulus;
+what is left is the volume, counted in voxels for these models, and it can reach 2 % where the
+voxels do not divide the casting.
+
+The second value is no bound. It is too large when some of the gaps are real and some are contacts,
+and too small when the slits are wider than a voxel in places, because only gaps that the grid can
+close count. A neck of 35 mm radius with 16 facets has slits up to 0.67 mm deep: at 0.22 mm voxels
+the two values are 11.1 and 11.8 mm, the exact modulus 13.5 mm. So the warning says that wider parts
+still count, and advises to join the bodies. A slit wider than a voxel everywhere has no warning.
 
 Two ways to draw the neck give the right modulus without a warning, measured on the same models:
 one body, and a neck that overlaps the casting, because there is no hole for it or because it is
@@ -78,9 +85,10 @@ def closed_gap_warning(modulus: RegionModulus, gap_area_m2: float) -> RuleWarnin
             f"{format_significant(m2_to_cm2(gap_area_m2), 3)} cm2 of the cooling area "
             f"({percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)}) lies in gaps "
             f"narrower than a voxel between bodies that the voxel grid joins; if the gaps are "
-            f"real, the modulus of {given} mm holds, but if the bodies touch there, it is up to "
-            f"about {joined} mm: join them into one in the CAD program, or draw one of them so "
-            f"that it reaches into the other, without a hole for it; a finer voxel spacing does "
-            f"not correct this"
+            f"real, the modulus of {given} mm holds, but if the bodies touch there, it is too "
+            f"small: without that area it is {joined} mm, where wider parts of the gaps still "
+            f"count; join the bodies into one in the CAD program, or draw one of them so that it "
+            f"reaches into the other, without a hole for it; a finer voxel spacing does not "
+            f"correct this"
         ),
     )

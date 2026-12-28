@@ -108,6 +108,20 @@ def test_a_turned_neck_in_its_hole(radius_m: float, sides: int, spacing_m: float
     assert warning in result.warnings
 
 
+def test_the_second_modulus_is_no_upper_end_where_a_slit_is_wider_than_a_voxel() -> None:
+    radius_m, sides = 0.045, 16
+    mesh = _joined(_plate_with_hole(radius_m, sides), _neck(radius_m, sides, 0.5))
+    result = analyze_casting_model(mesh, 0.0007)  # the slits are up to 0.86 mm deep
+    warning = _warning(result)
+    assert warning is not None
+    assert warning.value is not None
+    assert result.modulus.modulus_m is not None
+    exact_m = _exact_modulus_m(radius_m, sides)
+    assert result.modulus.modulus_m < warning.value < 0.96 * exact_m
+    assert "where wider parts of the gaps still count" in warning.message
+    assert "up to" not in warning.message
+
+
 @pytest.mark.parametrize("spacing_m", [0.005, 0.0025])
 def test_a_neck_whose_facets_match_has_no_warning(spacing_m: float) -> None:
     mesh = _joined(_plate_with_hole(0.02, 24), _neck(0.02, 24, 0.0))

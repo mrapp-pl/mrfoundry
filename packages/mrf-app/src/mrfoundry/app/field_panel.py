@@ -1159,7 +1159,9 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
-                "closed and the metal on both sides counts as one. Give a finer voxel spacing."
+                "closed and the metal on both sides counts as one. Bodies that touch on a curved "
+                "face can leave such gaps between them: merge them in CAD. If the gaps are real, "
+                "give a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
             return self._body_gap_text(warning.message, self.mm(warning.valid_min))
@@ -1245,10 +1247,10 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "{share} % of the cooling area lies in gaps narrower than a voxel between bodies "
                 "that the voxel grid joins. If the gaps are real, the solidification modulus of "
-                "{modulus} mm holds. If the bodies touch there, it is up to about {joined} mm: "
-                "join them into one in the CAD program, or draw one of them so that it reaches "
-                "into the other, without a hole for it. A finer voxel spacing does not "
-                "correct this."
+                "{modulus} mm holds. If the bodies touch there, it is too small: without that area "
+                "it is {joined} mm, where wider parts of the gaps still count. Join the bodies "
+                "into one in the CAD program, or draw one of them so that it reaches into the "
+                "other, without a hole for it. A finer voxel spacing does not correct this."
             ).format(
                 share=share,
                 modulus=self.mm(given_m) if given_m is not None else "?",

@@ -35,8 +35,9 @@ the gaps that the grid closes. If the bodies touch there, as the neck of a riser
 no metal cools through that surface; if the gap is real, it does. The same test finds the points,
 with two differences:
 
-* The width is the smallest voxel edge. A gap at least that wide holds voxel centers everywhere, in
-  any direction, so the grid can close no part of it larger than about a voxel.
+* The width is the smallest voxel edge. On a grid of cubes a gap at least that wide holds voxel
+  centers everywhere, in any direction, so the grid can close no part of it larger than about a
+  voxel. Parts of a slit that are wider do not count, although the bodies touch beside them.
 * The gaps between two bodies count when the grid closes them somewhere: when a point in one of them
   has no outside voxel in its 3 x 3 x 3 neighborhood, the gap measure of
   :mod:`mrfoundry.mesh.fill_check`. They then count as a whole up to the width above, also where a
