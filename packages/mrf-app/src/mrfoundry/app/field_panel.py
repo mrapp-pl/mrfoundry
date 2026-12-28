@@ -27,12 +27,16 @@ from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
 from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
+    FEEDING_ACROSS_GAP_QUANTITY,
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
+    FEEDING_RISER_GAP_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
 from mrfoundry.analysis.feeding_convergence import (
+    FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY,
     FEEDING_DEFICIT_CHANGE_QUANTITY,
     FEEDING_FED_ON_ONE_GRID_QUANTITY,
+    FEEDING_GAP_ON_ONE_GRID_QUANTITY,
     FEEDING_ROUTES_UNCHECKED_QUANTITY,
 )
 from mrfoundry.analysis.fill_profile import FILL_HEAD_ERROR_QUANTITY, FILL_VOLUME_QUANTITY
@@ -210,6 +214,9 @@ _FINER_SPACING_QUANTITIES = frozenset(
 )
 """Quantities of the warnings whose text ends, in every language, in one sentence with the advice to
 give a finer voxel spacing (:meth:`FieldPanel.warning_message` replaces it at the cell limit)."""
+
+GAP_DIGITS = 3
+"""Significant digits of the gap between two bodies, as in the warning about near bodies."""
 
 _OLD_BODY_GAP_START = "separate bodies of the model lie less than one voxel diagonal"
 """Start of the message of :data:`BODY_GAP_QUANTITY` in analyses of earlier versions."""
@@ -1399,6 +1406,19 @@ class FieldPanel(QDockWidget):
                 "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "
                 "part of the casting without a riser, so it is not fed. Add a riser to it."
             ).format(radius=self.mm(warning.value))
+        if warning.quantity == FEEDING_RISER_GAP_QUANTITY and warning.value is not None:
+            return self.tr(
+                "There is a gap of {gap} mm between two separate bodies here. If they form one "
+                "casting, such as a riser and the part it feeds, merge them in CAD and repeat the "
+                "analysis. If the gap is meant, no metal flows across it."
+            ).format(gap=self.number(format_significant(m_to_mm(warning.value), GAP_DIGITS)))
+        if warning.quantity == FEEDING_ACROSS_GAP_QUANTITY:
+            return self.tr(
+                "The route from this feeding zone to the riser leads across a gap between two "
+                "separate bodies that the voxel grid joined. If they form one casting, merge them "
+                "in CAD and repeat the analysis. If the gap is meant, no metal flows across it: "
+                "give the part behind it its own riser or put a chill on it."
+            )
         if warning.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY and warning.value is not None:
             return self.tr(
                 "A feeding zone without its own riser is an isolated hot spot: it can only be "
@@ -1414,6 +1434,24 @@ class FieldPanel(QDockWidget):
                 "when two ways to a riser are nearly equally wide. Plan for at least the larger "
                 "deficit, or check on a finer grid."
             ).format(change=self.mm(warning.value))
+        if (
+            warning.quantity == FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "The largest deficit on the feeding route of a zone changes by {change} mm between "
+                "the two voxel spacings, more than the voxel grid explains. A route leads across a "
+                "gap between two separate bodies that the grid joined, and padding does not close "
+                "a gap. If they form one casting, merge them in CAD and repeat the analysis. If "
+                "the gap is meant, give the zone a riser of its own."
+            ).format(change=self.mm(warning.value))
+        if warning.quantity == FEEDING_GAP_ON_ONE_GRID_QUANTITY:
+            return self.tr(
+                "A feeding zone is fed at one voxel spacing and unfed at the other, because its "
+                "route leads across a gap between two separate bodies that only one of the grids "
+                "joins. If they form one casting, merge them in CAD and repeat the analysis. If "
+                "the gap is meant, give the zone a riser of its own."
+            )
         if warning.quantity == FEEDING_FED_ON_ONE_GRID_QUANTITY:
             return self.tr(
                 "A feeding zone is fed at one voxel spacing and unfed at the other. Give the zone "
