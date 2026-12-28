@@ -41,13 +41,6 @@ from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = ["drop_collapsed_triangles", "separate_touching_bodies"]
 
-# Numerical tolerance, not a physical constant: a third corner of a triangle closer than
-# this fraction of the bounding-box diagonal to the half-plane of another triangle around
-# their shared edge counts as lying in that half-plane (the face shared by two touching
-# bodies). Well above the rounding of float32 STL coordinates (about 6e-8 of the largest
-# coordinate) and far below any feature a casting model has.
-_COPLANAR_FRACTION: Final = 1e-6
-
 _FULL_TURN_RAD: Final = 2.0 * np.pi
 
 
@@ -167,7 +160,9 @@ def _pair_crowded_uses(
     """
     faces = mesh.faces
     vertices = mesh.vertices_m
-    tolerance_m = _COPLANAR_FRACTION * mesh.diagonal_m
+    # A third corner of a triangle closer than this to the half-plane of another triangle around
+    # their shared edge counts as lying in that half-plane (the face shared by two touching bodies).
+    tolerance_m = mesh.contact_tolerance_m
     # Group the uses by edge.
     order = np.argsort(edge_of_use[uses], kind="stable")
     uses = uses[order]

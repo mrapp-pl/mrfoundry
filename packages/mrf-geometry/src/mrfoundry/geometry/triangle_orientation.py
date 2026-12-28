@@ -60,7 +60,6 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.geometry.shells import (
-    _INSIDE_OFFSET_FRACTION,
     _PIERCE_TOLERANCE_FRACTION,
     ShellRole,
     ShellStructure,
@@ -317,6 +316,7 @@ class _Relations:
         self.mesh = mesh
         self.corners = mesh.triangles_m
         self.diagonal_m = mesh.diagonal_m
+        self.contact_m = mesh.contact_tolerance_m
         order = np.argsort(shell, kind="stable")
         starts = np.flatnonzero(np.diff(shell[order], prepend=-1))
         self.members = np.split(order, starts[1:])
@@ -332,7 +332,7 @@ class _Relations:
             volume = float(np.linalg.det(corners - corners[0, 0]).sum()) / 6.0
             self.known[k] = (
                 _ShellGeometry(self.mesh.vertices_m, self.mesh.faces[rows], corners, volume),
-                _test_points(corners, volume, self.diagonal_m),
+                _test_points(corners, volume, self.contact_m),
             )
         return self.known[k]
 
@@ -342,7 +342,7 @@ class _Relations:
         Shells that only touch are apart.
         """
         tolerance = _PIERCE_TOLERANCE_FRACTION * self.diagonal_m
-        offset = _INSIDE_OFFSET_FRACTION * self.diagonal_m
+        offset = self.contact_m
         near = np.all(
             (self.low <= self.high[k] + tolerance) & (self.low[k] <= self.high + tolerance), axis=1
         )

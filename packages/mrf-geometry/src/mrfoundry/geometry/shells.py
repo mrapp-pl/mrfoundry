@@ -119,10 +119,9 @@ __all__ = [
 
 # Numerical tolerances, not physical constants.
 #
-# Distance of the test points of a shell from the centroids of its triangles, as a fraction
-# of the bounding-box diagonal of the mesh: far above the rounding noise of the coordinates
-# (~1e-16 of the diagonal) and far below any wall a casting model has.
-_INSIDE_OFFSET_FRACTION: Final = 1e-6
+# The test points of a shell lie the contact tolerance (SurfaceMesh.contact_tolerance_m) off the
+# centroids of its triangles: above the rounding noise of the coordinates and far below any wall a
+# casting model has.
 
 # Where :func:`self_crossing_shells` tests a triangle: this fraction of the way from the middle
 # of the shared edge to the centroid. A numerical parameter, not a physical constant.
@@ -133,7 +132,7 @@ _RAY_SHIFT_FRACTION: Final = (1e-9 * (math.sqrt(2.0) - 1.0), 1e-9 * (math.sqrt(3
 # Smallest distance, as a fraction of the diagonal, that an edge end must lie off the plane
 # of a triangle for the edge to count as passing through it. Smaller distances are rounding
 # noise of faces that only touch. A crossing point closer than this to an edge of the triangle
-# counts as lying on that edge, where the larger _INSIDE_OFFSET_FRACTION applies instead.
+# counts as lying on that edge, where the larger contact tolerance applies instead.
 _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
 # Upper bound on the (edge, triangle) candidate pairs held at once by the overlap test, and
 # on the cell entries of its broad phase. Software limits on memory use.
@@ -317,7 +316,7 @@ def _void_shells(
     diagonal = mesh.diagonal_m
     voids: set[int] = set()
     for k in np.flatnonzero(inwards).tolist():
-        points = _test_points(triangles[members[k]], volumes[k], diagonal)
+        points = _test_points(triangles[members[k]], volumes[k], mesh.contact_tolerance_m)
         inside = np.zeros(len(points), dtype=bool)
         for body in bodies:
             inside |= _enclosures(points, body, diagonal) > 0
@@ -355,7 +354,7 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     triangles = mesh.triangles_m
     diagonal = mesh.diagonal_m
     tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
-    offset = _INSIDE_OFFSET_FRACTION * diagonal
+    offset = mesh.contact_tolerance_m
     geometry = [
         _ShellGeometry(
             mesh.vertices_m,
@@ -377,7 +376,7 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
         others = [j for j in range(len(shells)) if j != k and meeting[k, j]]
         if not others:
             continue
-        all_points = _test_points(geometry[k].triangles, shell.volume_m3, diagonal)
+        all_points = _test_points(geometry[k].triangles, shell.volume_m3, offset)
         body = shell.role is ShellRole.BODY
         for points in (all_points[:_FIRST_POINTS], all_points[_FIRST_POINTS:]):
             count = np.zeros(len(points), dtype=np.int64)
@@ -505,7 +504,6 @@ class MaterialBoundary:
         weights = self._weights
         if weights is None or len(points) == 0:
             return np.ones(len(points), dtype=bool)
-        diagonal = self._diagonal_m
         triangles = self._mesh.vertices_m[self._mesh.faces[face_index]]
         normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
         lengths = np.linalg.norm(normals, axis=1)
@@ -513,7 +511,7 @@ class MaterialBoundary:
         # A ray that crosses a triangle against its normal adds its weight to the material
         # count, so the material lies behind the normal times the weight.
         away = weights[face_index][:, None] * normals / lengths[:, None]
-        off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
+        off = points + self._mesh.contact_tolerance_m * away
         count = self._material_count(off)
         boundary: NDArray[np.bool_] = count <= 0
         # The other side of the triangle can lie in the void too: in a part that crosses this one,
@@ -569,7 +567,7 @@ class ParitySurface:
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         lengths = np.linalg.norm(normals, axis=1)
         lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
-        off = _INSIDE_OFFSET_FRACTION * diagonal * normals / lengths[:, None]
+        off = self._mesh.contact_tolerance_m * normals / lengths[:, None]
         front, back = (
             _enclosures(points + side, self._geometry, diagonal, keep_columns=True)
             for side in (off, -off)
@@ -623,7 +621,7 @@ def covered_by_own_shell(
         lengths = np.linalg.norm(normals, axis=1)
         lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
         away = math.copysign(1.0, shell.volume_m3) * normals / lengths[:, None]
-        off = points_m[own] + _INSIDE_OFFSET_FRACTION * diagonal * away
+        off = points_m[own] + mesh.contact_tolerance_m * away
         faces = mesh.faces[shell.face_indices]
         geometry = _ShellGeometry(mesh.vertices_m, faces, mesh.vertices_m[faces], shell.volume_m3)
         covered[own] = _enclosures(off, geometry, diagonal) > 0
@@ -653,7 +651,7 @@ def self_crossing_shells(mesh: SurfaceMesh, structure: ShellStructure) -> NDArra
             for shell in structure.shells
         ]
     )
-    reach = _INSIDE_OFFSET_FRACTION * mesh.diagonal_m
+    reach = mesh.contact_tolerance_m
     meeting = np.all(
         (boxes[:, None, 0] <= boxes[None, :, 1] + reach)
         & (boxes[None, :, 0] <= boxes[:, None, 1] + reach),
@@ -745,9 +743,9 @@ def _is_closed(faces: NDArray[np.int64]) -> bool:
 
 
 def _test_points(
-    triangles: NDArray[np.float64], volume_m3: float, diagonal_m: float
+    triangles: NDArray[np.float64], volume_m3: float, offset_m: float
 ) -> NDArray[np.float64]:
-    """Points just inside the region a shell encloses, one next to each triangle's centroid.
+    """Points ``offset_m`` inside the region a shell encloses, one next to each triangle's centroid.
 
     Triangles without area give no point.
     """
@@ -757,9 +755,7 @@ def _test_points(
     # The enclosed region is behind the normals of a positive shell, in front of them for
     # a negative one.
     inward = (-1.0 if volume_m3 > 0.0 else 1.0) * normals[keep] / lengths[keep, None]
-    points: NDArray[np.float64] = (
-        triangles[keep].mean(axis=1) + _INSIDE_OFFSET_FRACTION * diagonal_m * inward
-    )
+    points: NDArray[np.float64] = triangles[keep].mean(axis=1) + offset_m * inward
     return points
 
 

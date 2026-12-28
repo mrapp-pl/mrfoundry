@@ -98,8 +98,8 @@ riser flush with a side of the casting it reaches into), both copies lie on the 
 the material, but the metal cools through that surface once. Only the copy of the shell
 that comes first in the rebuilt mesh counts; the other copy is internal surface. A sample
 point is such a second copy when it lies on the cut surface of an earlier shell whose material is
-on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal across the
-surface (and :data:`_BESIDE_FRACTION` along it). The first is some way above the offset of the
+on the same side, within :data:`_COINCIDENT_CONTACTS` contact tolerances across the surface (and
+:data:`_BESIDE_CONTACTS` along it). The first is some way above the offset of the
 material test of :func:`material_surface`, which leaves out the copies that lie deeper, so of two
 bodies one copy counts at any distance (issue #2684). Only the cut surface is looked at, so of many
 copies next to each other the first that is not inside another one always counts. Voids that
@@ -140,7 +140,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.material_surface import CONTACT_FRACTION, material_surface
+from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.shells import (
@@ -209,22 +209,22 @@ _INTERNAL: Final = -1
 _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) - 1
 # Distance, as a fraction of the bounding-box diagonal, within which the bounding boxes
 # of two shells are near each other, so that they can share surface. Far above the contact
-# tolerance of material_surface (1e-6 of the diagonal), so no pair that touches is missed. The
+# tolerance of material_surface (about 1e-6 of the diagonal), so no pair that touches is missed. The
 # surface is cut only where there is such a pair. A numerical parameter, not a physical constant.
 _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
-# Largest distance, as a fraction of the bounding-box diagonal, at which a sample point lies
+# Largest distance, in contact tolerances of the mesh, at which a sample point lies
 # on a triangle of another shell (module docstring, "Internal surface"). Of two copies farther apart
 # than the offset of the material test of material_surface, that test leaves out the deeper one. It
 # tests a piece of a triangle at its center, so where one copy is tilted, a piece that stays can be
 # a few offsets deep at a corner: up to as many as it has corners. The limit is above that. A real
 # plate or gap is not that thin (3 micrometers for a casting of 0.3 m). A numerical tolerance, not a
 # physical constant.
-_COINCIDENT_FRACTION: Final = 10.0 * CONTACT_FRACTION
-# How far beyond an edge of that triangle, along its plane, the point may lie, as a fraction of the
-# bounding-box diagonal. It only bridges the rounding between neighboring pieces (about 6e-8 of a
-# coordinate in an STL file), and must stay small: the side of a body beside a contact continues the
-# side of the other body, and is no copy of it. A numerical tolerance, not a physical constant.
-_BESIDE_FRACTION: Final = 0.5 * CONTACT_FRACTION
+_COINCIDENT_CONTACTS: Final = 10.0
+# How far beyond an edge of that triangle, along its plane, the point may lie, in contact
+# tolerances. It only bridges the rounding between neighboring pieces, and must stay small: the
+# side of a body beside a contact continues the side of the other body, and is no copy of it. A
+# numerical tolerance, not a physical constant.
+_BESIDE_CONTACTS: Final = 0.5
 # Radius of the search for triangles of other shells in the same plane as a triangle, in the
 # space of the unit normal and the distance of the plane from the center of the bounding box
 # (as a fraction of its diagonal), and the tilt, in radians, by which the planes of two
@@ -760,7 +760,7 @@ class _Bodies:
         normals = normals[face]
         # Two corners of a piece can be the same point.
         normals[np.any(np.all(outer == np.roll(outer, 1, axis=1), axis=2), axis=1)] = 0.0
-        coincident = _COINCIDENT_FRACTION * mesh.diagonal_m
+        coincident = _COINCIDENT_CONTACTS * mesh.contact_tolerance_m
         partner_start, partners = _coplanar_partners(
             outer,
             normals,
@@ -781,7 +781,7 @@ class _Bodies:
             partner_start,
             partners,
             coincident,
-            _BESIDE_FRACTION * mesh.diagonal_m,
+            _BESIDE_CONTACTS * mesh.contact_tolerance_m,
         )
         return bodies, True
 

@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.material_surface import CONTACT_FRACTION, MaterialSurface
+from mrfoundry.geometry.material_surface import MaterialSurface
 from mrfoundry.mesh.fill_check import (
     OPPOSITE_FACE_ANGLE_RAD,
     SAMPLES_PER_VOXEL_FACE,
@@ -101,7 +101,7 @@ def shells_face_across_gap(
     body = None if body_of_face is None else body_of_face[[m[0] for m in members]]
     kept = _rows_by_shell(structure, surface)
     kept_low, kept_high = surface.triangles_m.min(axis=1), surface.triangles_m.max(axis=1)
-    contact_m = CONTACT_FRACTION * surface_mesh.diagonal_m
+    contact_m = surface_mesh.contact_tolerance_m
     limit = math.cos(OPPOSITE_FACE_ANGLE_RAD)
     for label, mine in enumerate(kept):
         near = _meet(shell_low, shell_high, shell_low[label], shell_high[label], width_m)

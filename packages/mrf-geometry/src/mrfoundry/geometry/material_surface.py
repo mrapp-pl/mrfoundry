@@ -33,10 +33,10 @@ Method
    A triangle whose pieces are all kept is returned uncut, with its own corners.
 
 Accuracy. The cut points carry rounding errors only, but a cut can be left out within the
-contact tolerance of another one. Surfaces closer than the contact
-tolerance (:data:`CONTACT_FRACTION` of the bounding-box diagonal, the offset of the material
-test: 0.3 um for a casting of 0.3 m) count as touching, so the position of a cut between two
-faces that meet at a very small angle is uncertain by that much across the faces.
+contact tolerance of another one. Surfaces closer than the contact tolerance
+(:func:`~mrfoundry.geometry.surface_mesh.contact_tolerance_m`, the offset of the material test:
+0.3 um for a casting of 0.3 m near the origin) count as touching, so the position of a cut between
+two faces that meet at a very small angle is uncertain by that much across the faces.
 
 Where two overlapping bodies have coinciding faces with the material on the same side (a riser
 flush with a side of the casting), both copies bound the material and both are returned: a
@@ -68,7 +68,6 @@ from numpy.typing import NDArray
 
 from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.shells import (
-    _INSIDE_OFFSET_FRACTION,
     ShellStructure,
     _box_pairs,
     find_shells,
@@ -77,12 +76,7 @@ from mrfoundry.geometry.shells import (
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
 
-__all__ = ["CONTACT_FRACTION", "MaterialSurface", "material_surface"]
-
-CONTACT_FRACTION: Final = _INSIDE_OFFSET_FRACTION
-"""Distance, as a fraction of the bounding-box diagonal, below which two surfaces count as
-touching: the offset of the material test, which cannot tell them apart either. A numerical
-tolerance, not a physical constant."""
+__all__ = ["MaterialSurface", "material_surface"]
 
 # Numerical tolerances, not physical constants. Lengths below this fraction of the diagonal, or
 # below this many units in the last place of the largest coordinate, are rounding noise: a
@@ -184,7 +178,7 @@ def _cut_surface(
     cuts = _cuts(mesh, structure, triangles, noise_m, self_crossing)
     # A cut within the contact tolerance of a border would leave a strip that lies in the
     # rounding gap between two touching bodies, where the material test finds no metal.
-    contact_m = max(CONTACT_FRACTION * mesh.diagonal_m, noise_m)
+    contact_m = max(mesh.contact_tolerance_m, noise_m)
     pieces: list[NDArray[np.float64]] = []
     piece_face: list[int] = []
     for face, segments in cuts.items():
@@ -256,7 +250,7 @@ def _cuts(
         Segments of shape ``(k, 2, 3)`` by triangle, in the order of the triangles. A segment
         can reach beyond its triangle.
     """
-    contact_m = CONTACT_FRACTION * mesh.diagonal_m
+    contact_m = mesh.contact_tolerance_m
     boxes = np.stack([triangles.min(axis=1), triangles.max(axis=1)], axis=1)
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
     lengths = np.linalg.norm(normals, axis=1)

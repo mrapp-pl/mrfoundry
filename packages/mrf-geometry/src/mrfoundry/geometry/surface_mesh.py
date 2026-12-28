@@ -41,6 +41,7 @@ __all__ = [
     "ImportWarningCode",
     "SurfaceMesh",
     "check_surface_mesh",
+    "contact_tolerance_m",
 ]
 
 PLAUSIBLE_DIAGONAL_RANGE_M: Final = ValidityRange(min=1e-3, max=10.0, unit="m")
@@ -49,6 +50,36 @@ PLAUSIBLE_DIAGONAL_RANGE_M: Final = ValidityRange(min=1e-3, max=10.0, unit="m")
 A software sanity limit, not a physical constant: a model outside this range was most
 likely imported with the wrong length unit (for example millimeters read as meters).
 """
+
+
+CONTACT_FRACTION: Final = 1e-6
+"""Smallest contact tolerance (:func:`contact_tolerance_m`), as a fraction of the bounding-box
+diagonal: far below any wall a casting model has. A numerical tolerance, not a physical constant."""
+
+# Contact tolerance in float32 steps (2^-23) of the largest coordinate. An STL file rounds every
+# coordinate by up to half a step, so a corner moves by up to 0.87 steps and two faces that touched
+# come up to 1.7 steps apart. The value is about twice that: the bodies measured for issue #2825
+# needed 2 steps, up to 100 m from the origin. A numerical tolerance, not a physical constant.
+_CONTACT_FLOAT32_STEPS: Final = 4.0
+
+
+def contact_tolerance_m(points_m: NDArray[np.float64]) -> float:
+    """Distance below which two surfaces of a model count as touching.
+
+    :data:`CONTACT_FRACTION` of the bounding-box diagonal, or :data:`_CONTACT_FLOAT32_STEPS` steps
+    of the single-precision numbers of an STL file at the largest coordinate, where that is more:
+    for a model more than about two diagonals from the origin (issue #2825). It is about 5
+    micrometers at 10 m. The precision of the source is not known here, so this holds for every
+    model.
+
+    Args:
+        points_m: The vertices of the model, shape ``(..., 3)``.
+    """
+    points = points_m.reshape(-1, 3)
+    low, high = points.min(axis=0), points.max(axis=0)
+    step_m = float(np.finfo(np.float32).eps) * float(max(np.abs(low).max(), np.abs(high).max()))
+    diagonal_m = float(np.linalg.norm(high - low))
+    return max(CONTACT_FRACTION * diagonal_m, _CONTACT_FLOAT32_STEPS * step_m)
 
 
 class ImportWarningCode(StrEnum):
@@ -219,6 +250,11 @@ class SurfaceMesh:
     def diagonal_m(self) -> float:
         """Length of the bounding-box diagonal."""
         return float(np.linalg.norm(self.extent_m))
+
+    @cached_property
+    def contact_tolerance_m(self) -> float:
+        """Distance below which two surfaces count as touching (:func:`contact_tolerance_m`)."""
+        return contact_tolerance_m(self.vertices_m)
 
     @cached_property
     def is_watertight(self) -> bool:
