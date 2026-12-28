@@ -4171,8 +4171,8 @@ wall [mm]</source>
         <translation>Zastąp plik</translation>
     </message>
     <message>
-        <source>{name} already exists. Do you want to replace it?</source>
-        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+        <source>{name} already exists in the folder {folder}. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje w folderze {folder}. Czy chcesz go zastąpić?</translation>
     </message>
     <message>
         <source>Cancel the simulation</source>

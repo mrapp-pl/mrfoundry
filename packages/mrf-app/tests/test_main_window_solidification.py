@@ -219,3 +219,33 @@ def test_a_typed_parting_plane_is_a_change_that_the_dialog_knows(
     window.solidification_action.trigger()
 
     assert "unsaved changes" in dialog.message_label.text()
+
+
+def test_another_project_is_not_calculated_with_the_files_of_the_one_before(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+    other = helpers.Bench(Path(shutil.copytree(bench.folder, bench.folder.parent / "other")))
+
+    assert window.open_project(other.project)
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+
+    assert dialog.project_edit.text() == str(other.project)
+    assert dialog.inputs_edit.text() == ""
+    assert dialog.results_edit.text() == ""
+    assert not dialog.can_estimate
+
+
+def test_save_as_begins_with_no_files(qapp: QApplication, window: MainWindow, bench: Any) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+
+    assert window.save_project_as(bench.folder / "copy.mrcast")
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+
+    assert dialog.project_edit.text() == str(bench.folder / "copy.mrcast")
+    assert dialog.inputs_edit.text() == ""
+    assert dialog.results_edit.text() == ""

@@ -479,6 +479,7 @@ def test_a_missing_alloy_is_set_with_the_command(
     args = ["import", str(bench.folder / "cube.stl"), "-o", str(bare), "--unit", "mm"]
     assert cli.main(args) == cli.EXIT_OK
     dialog.set_state(bare, modified=False, blocked=False, profile=bench.profile)
+    dialog.set_inputs(bench.inputs)
     choose(public)
 
     _estimate(qapp, dialog)

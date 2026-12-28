@@ -317,6 +317,82 @@ def test_the_results_file_gets_a_suffix(
     assert dialog.results_edit.text() == str(bench.folder / "my run.h5")
 
 
+def _choose_files(monkeypatch: pytest.MonkeyPatch, during: Callable[[], object]) -> None:
+    """Answer the questions for a file with ``x.toml`` and ``x.h5``, after ``during()``."""
+    from PySide6.QtWidgets import QFileDialog
+
+    def answer(name: str) -> Callable[..., tuple[str, str]]:
+        def choose(*_args: object, **_options: object) -> tuple[str, str]:
+            during()
+            return name, ""
+
+        return choose
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", answer("x.toml"))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", answer("x.h5"))
+
+
+def test_another_project_drops_the_files_of_the_one_before(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+    _set_state(dialog, bench)
+    assert dialog.inputs_edit.text() == str(bench.inputs)  # the same project keeps them
+    assert dialog.results_edit.text() == str(bench.results)
+
+    _set_state(dialog, bench, project=None)
+    _set_state(dialog, bench)
+    assert dialog.inputs_edit.text() == str(bench.inputs)
+    assert dialog.results_edit.text() == str(bench.results)
+
+    _set_state(dialog, bench, project=None)
+    _set_state(dialog, bench, project=bench.folder / "another.mrcast")
+
+    assert dialog.inputs_edit.text() == ""
+    assert dialog.results_edit.text() == ""
+    assert not dialog.can_estimate
+    assert dialog.message_text() == "Choose the input file, then estimate the run."
+    assert dialog.profile_edit.text() == str(bench.profile)
+
+
+def test_files_chosen_before_a_project_is_open_stay(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _set_state(dialog, bench, project=None)
+    dialog.set_inputs(bench.inputs)
+
+    _set_state(dialog, bench)
+
+    assert dialog.can_estimate
+
+
+def test_a_file_chosen_while_another_project_opens_is_not_taken(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects = iter(bench.folder / name for name in ("b.mrcast", "c.mrcast"))
+    _choose_files(monkeypatch, lambda: _set_state(dialog, bench, project=next(projects)))
+
+    dialog.choose_inputs()
+    assert dialog.choose_results() is False
+
+    assert dialog.inputs_edit.text() == ""
+    assert dialog.results_edit.text() == ""
+
+
+def test_another_input_file_drops_the_results_file(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    dialog._results = bench.results
+    dialog.set_inputs(bench.inputs)
+    dialog.set_inputs(bench.inputs)
+    assert dialog.results_edit.text() == str(bench.results)
+
+    dialog.set_inputs(bench.folder / "second.toml")
+
+    assert dialog.results_edit.text() == ""
+
+
 # -- the run -----------------------------------------------------------------------------------
 
 
@@ -473,7 +549,9 @@ def test_a_file_is_replaced_only_after_a_question(
 
     started = dialog.start()
 
-    assert asked == ["out.h5 already exists. Do you want to replace it?"]
+    assert asked == [
+        f"out.h5 already exists in the folder {bench.folder}. Do you want to replace it?"
+    ]
     assert started is (answer == "Yes")
     _end(qapp, dialog)
     assert (bench.results.read_bytes() == OLD) is (answer == "No")

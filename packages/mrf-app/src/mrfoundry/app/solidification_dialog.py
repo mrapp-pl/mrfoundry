@@ -119,6 +119,7 @@ class SolidificationDialog(QWidget):
         self._has_public_materials = has_public_materials
 
         self._project: Path | None = None
+        self._files_project: Path | None = None
         self._is_modified = False
         self._is_blocked = False
         self._inputs: Path | None = None
@@ -255,6 +256,9 @@ class SolidificationDialog(QWidget):
     ) -> None:
         """Take over the state of the main window; ignored while a job of this window runs.
 
+        Another ``project`` drops the input file and the results file: they belong to the one
+        before. The new file of File > Save as counts as another project too.
+
         Args:
             project: the file of the open project.
             modified: whether it has changes that are not in the file, which the job would miss.
@@ -264,6 +268,10 @@ class SolidificationDialog(QWidget):
         if self.is_busy:
             return
         if project != self._project:
+            if project is not None:  # without a project nothing starts, and the same can return
+                if self._files_project is not None and project != self._files_project:
+                    self._inputs = self._results = None
+                self._files_project = project
             self._project = project
             self._forget_results()
         if not self._profile_chosen and profile != self._profile:
@@ -290,18 +298,22 @@ class SolidificationDialog(QWidget):
 
     def choose_inputs(self) -> None:
         """Ask for the input file."""
-        near = self._inputs or self._project
+        project = self._project
+        near = self._inputs or project
         name, _filter = QFileDialog.getOpenFileName(
             self,
             self.tr("Choose the input file"),
             "" if near is None else str(near.parent),
             self.tr("Input files (*.toml);;All files (*)"),
         )
-        if name and not self.is_busy:
+        # Another project can open while the question is shown; the answer was about this one.
+        if name and not self.is_busy and project == self._project:
             self.set_inputs(Path(name))
 
     def set_inputs(self, path: Path) -> None:
-        """Take ``path`` as the input file; the estimate of another one is dropped."""
+        """Take ``path`` as the input file; what belongs to another one is dropped."""
+        if self._inputs is not None and path != self._inputs:
+            self._results = None  # else the run would replace the result of the file before
         self._inputs = path
         self._forget_results()
         self._update()
@@ -337,6 +349,7 @@ class SolidificationDialog(QWidget):
         The system dialog does not ask about a file that exists: :meth:`start` does, when it is
         known what is there and with the suffix that is added here.
         """
+        project = self._project
         suggested = self._results
         if suggested is None and self._inputs is not None:
             suggested = self._inputs.with_suffix(RESULTS_SUFFIX)
@@ -347,7 +360,7 @@ class SolidificationDialog(QWidget):
             self.tr("Results files (*.h5);;All files (*)"),
             options=QFileDialog.Option.DontConfirmOverwrite,
         )
-        if not name or self.is_busy:
+        if not name or self.is_busy or project != self._project:  # as in choose_inputs
             return False
         path = Path(name)
         self._results = path if file_suffix(path) else path.with_name(path.name + RESULTS_SUFFIX)
@@ -406,9 +419,9 @@ class SolidificationDialog(QWidget):
             self,
             self.tr("Replace file"),
             plain_box_text(
-                self.tr("{name} already exists. Do you want to replace it?").format(
-                    name=results.name
-                )
+                self.tr(
+                    "{name} already exists in the folder {folder}. Do you want to replace it?"
+                ).format(name=results.name, folder=results.parent)
             ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
