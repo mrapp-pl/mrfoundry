@@ -15,8 +15,8 @@ dependencies = [
     "mrf-project",
 ]
 
-# Saving and loading a run. An extra, so that the bundle of the app does not contain h5py before a
-# Windows bundle with it has been checked (issue #2435).
+# Saving and loading a run. An extra, because the simulation itself does not need h5py. The app
+# depends on it.
 [project.optional-dependencies]
 results = [
     "h5py>=3.15",
