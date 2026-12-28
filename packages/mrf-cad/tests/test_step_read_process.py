@@ -15,6 +15,7 @@ import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from multiprocessing import util
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
 from types import SimpleNamespace
@@ -424,6 +425,103 @@ def test_a_script_with_a_main_guard_reads_the_file(tmp_path: Path) -> None:
     _, done = _run_script(tmp_path, _SCRIPT_WITH_GUARD)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "6"
+
+
+# The reader process imports this script as ``__mp_main__`` before it runs any code of mrFOUNDRY. It
+# then sends itself the SIGINT that a Ctrl-C in a terminal sends to all processes of a program. The
+# handler is set because a process started with SIGINT ignored (``pytest &``) hands that on.
+_SCRIPT_INTERRUPTED_READER = f"""{_SCRIPT_START}
+import os, signal, threading
+
+if __name__ == "__mp_main__":
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    os.kill(os.getpid(), signal.SIGINT)
+    print("the reader goes on", flush=True)
+
+def read():
+    {_READ_AND_PRINT}
+if __name__ == "__main__":
+    # Joined: Python forgets the path of a script that has ended, and the reader needs it.
+    START
+"""
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signal mask")
+
+
+@posix_only
+@pytest.mark.parametrize(
+    "start",
+    ["read()", "thread = threading.Thread(target=read); thread.start(); thread.join()"],
+    ids=["main-thread", "worker-thread"],
+)
+def test_a_ctrl_c_during_its_start_does_not_reach_the_reader(tmp_path: Path, start: str) -> None:
+    _, done = _run_script(tmp_path, _SCRIPT_INTERRUPTED_READER.replace("START", start))
+    assert done.stderr == ""
+    assert done.stdout == "the reader goes on\n6\n"
+    assert done.returncode == 0
+
+
+@pytest.fixture
+def default_sigint() -> Iterator[None]:
+    """SIGINT raises ``KeyboardInterrupt``, also when the tests were started with it ignored."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, previous)
+
+
+@posix_only
+@pytest.mark.usefixtures("default_sigint")
+def test_a_ctrl_c_while_a_reader_starts_interrupts_the_caller_and_leaves_no_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if sys.platform == "win32":  # for mypy
+        return
+    pids: list[int] = []
+    spawn = util.spawnv_passfds
+
+    def spawn_then_interrupt(path: bytes, args: list[str], descriptors: list[int]) -> int:
+        pid = spawn(path, args, descriptors)
+        if any("spawn_main" in str(arg) for arg in args):  # not the resource tracker
+            pids.append(pid)
+            signal.raise_signal(signal.SIGINT)
+        return pid
+
+    monkeypatch.setattr(util, "spawnv_passfds", spawn_then_interrupt)
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    with pytest.raises(KeyboardInterrupt):
+        _StepReader()
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, ()) == before
+    (pid,) = pids
+    with pytest.raises(ProcessLookupError):  # ended, and its exit code was fetched
+        os.kill(pid, 0)
+
+
+@posix_only
+def test_a_ctrl_c_just_before_the_start_does_not_leave_the_signal_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if sys.platform == "win32":  # for mypy
+        return
+    set_mask = signal.pthread_sigmask
+
+    def interrupted(how: int, signals: set[int]) -> set[int]:
+        """As the real one when a signal came just before it: it blocks, then it raises."""
+        previous = set_mask(how, signals)
+        if how == signal.SIG_BLOCK and signals:
+            raise KeyboardInterrupt
+        return previous
+
+    before = set_mask(signal.SIG_BLOCK, ())
+    monkeypatch.setattr(signal, "pthread_sigmask", interrupted)
+    try:
+        with (
+            pytest.raises(KeyboardInterrupt),
+            step_read_process._sigint_blocked_for_start(),
+        ):
+            pytest.fail("the block must not run")
+        assert set_mask(signal.SIG_BLOCK, ()) == before
+    finally:
+        set_mask(signal.SIG_SETMASK, before)
 
 
 def test_a_dead_idle_reader_is_replaced(tmp_path: Path) -> None:
