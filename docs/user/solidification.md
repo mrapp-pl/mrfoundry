@@ -70,7 +70,8 @@ open_top = false            # true when its top is open to the air
 - **When the mold ends level with the open top**, or only a little above it, also give the condition of
   the upper side of the mold: `[outer.sides.z_max]` when up is +z. Without it that side gives off no
   heat. The calculated times are then too long, so the riser looks better than it is. Write
-  `mold_above_open_top_m = 0` above the first `[[bodies]]`, and these blocks at the end of the file:
+  `mold_above_open_top_m` above the first `[[bodies]]`, 0 when they are level or else the height in
+  meters, and these blocks at the end of the file:
 
   ```toml
   [outer.open_metal]            # the open top of the riser

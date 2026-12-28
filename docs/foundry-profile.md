@@ -112,6 +112,7 @@ One file in `materials/` describes one material (`Material`, `materials.py`). `m
 
 **Every entry** has `property`, `unit`, `description`, `confidence` and `origin`, and the metadata that its origin requires (`REQUIRED_METADATA`, `materials.py`).
 
+- The `bibtex_key` of a `source` must be in the profile's `refs.bib` or in the public one, otherwise `mrf profile check` fails. That of a `vendor_document` must be in the profile's own.
 - A value is a `[[properties]]` entry with `value` and `valid_range = { min, max, unit }`. The value must lie in that range.
 - A table is a `[[tables]]` entry with `temperature_k`, rising, and `values`, at least two points each. Between the points it is linear, and **nothing is extrapolated**: the tables of every material must cover all temperatures of the run, from the coldest (mold or surrounding air) to the pouring temperature.
 - The origins are `foundry_measurement`, `literature`, `default` and, only for a `mold`, `vendor_document`, with the metadata and highest confidence of the [table above](#entry-kinds-and-origin), and two more: `lab_measurement` needs `method`, `laboratory`, `instrument` and `date` (up to `high`), `calphad` needs `software`, `software_version`, `database`, `database_version`, `license` and `composition_reference` (up to `medium`; `low` for the irons).
@@ -293,7 +294,7 @@ source = { bibtex_key = "Fictitious2000", page = "1" }
 
 - **The liquidus and the solidus alone are not enough.** `solid_fraction` says how much of the metal is solid at each temperature: 1 up to the solidus, 0 from the liquidus on. Give it a first point at or below the coldest temperature of the run and a last point at or above the pouring temperature. If your source has only the two temperatures, the shape between them is your assumption: say so in `description`, and use `confidence = "low"`.
 - With `cp_latent`, a `liquidus_temperature_k` or `solidus_temperature_k` that does not agree with the table gives a warning; the run uses the table.
-- **An alloy that freezes at one temperature** has `melting_temperature_k` instead of the `solid_fraction` table, never both. [Run a solidification from Python](solidification-from-python.md#1-the-materials) shows the files of such an alloy, with a chill.
+- **An alloy that freezes at one temperature** has `melting_temperature_k` instead of the `solid_fraction` table, never both. Leave out its liquidus and solidus or give them the same value; another value is an error. [Run a solidification from Python](solidification-from-python.md#1-the-materials) shows the files of such an alloy, with a chill.
 - **An alloy given by its enthalpy** has `thermal_model = "enthalpy"` and, beside it, `reference_temperature_k`, the temperature at which the enthalpy is 0. The table below then replaces `latent_heat_j_per_kg`, `solid_fraction` and `specific_heat_j_per_kg_k`. It holds the latent heat, must rise from point to point, and needs the reference temperature as one of its points. This one describes the alloy of the example with `reference_temperature_k = 300.0`:
 
 ```toml

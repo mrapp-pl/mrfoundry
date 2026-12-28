@@ -14,7 +14,8 @@ from mrfoundry.app import cli
 from mrfoundry.core.materials import PROPERTY_CATALOG, PropertyForm
 
 DOCS = Path(__file__).resolve().parents[3] / "docs"
-SECTION = (DOCS / "foundry-profile.md").read_text("utf-8").split("\n## Material files\n")[1]
+# partition, not split: without the heading the tests fail, and the file can still be collected.
+SECTION = (DOCS / "foundry-profile.md").read_text("utf-8").partition("\n## Material files\n")[2]
 SECTION = SECTION.split("\n## ")[0]
 USER_PAGE = (DOCS / "user" / "solidification.md").read_text("utf-8")
 FILES = {
@@ -175,21 +176,73 @@ def test_every_needed_entry_of_the_example_is_needed(bench: Bench) -> None:
     assert bench.solidify("--estimate-only")[0] == cli.EXIT_OK
 
 
+def test_a_solid_fraction_by_volume_needs_the_liquid_density(bench: Bench) -> None:
+    by_mass, _ = bench.run()
+    old = 'basis = "mass"'
+    assert old in FILES[ALLOY]
+    text = FILES[ALLOY].replace(old, 'basis = "volume"')
+    bench.write(ALLOY, text)
+    code, _, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_ERROR
+    assert "example_alloy: density_liquid_kg_per_m3" in err
+    solid = next(e[0] for e in ENTRY.finditer(text) if e[1] == "density_solid_kg_per_m3")
+    bench.write(ALLOY, f"{text}\n{solid.replace('density_solid', 'density_liquid')}")
+    assert bench.run()[0] == by_mass  # equal densities: the two fractions are the same
+
+
+def test_an_enthalpy_table_needs_the_liquidus_and_the_solidus(bench: Bench) -> None:
+    text = ENTRY.sub(
+        lambda entry: "" if entry[1].endswith("us_temperature_k") else entry[0], _enthalpy_alloy()
+    )
+    bench.write(ALLOY, text)
+    code, _, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_ERROR
+    assert "example_alloy: liquidus_temperature_k" in err
+    assert "example_alloy: solidus_temperature_k" in err
+
+
+def test_an_alloy_that_freezes_at_one_temperature_runs_as_the_page_says(bench: Bench) -> None:
+    melting = next(
+        entry[0] for entry in ENTRY.finditer(FILES[ALLOY]) if entry[1] == "liquidus_temperature_k"
+    ).replace("liquidus", "melting")
+    text = ENTRY.sub(lambda entry: "" if entry[1] == "solid_fraction" else entry[0], FILES[ALLOY])
+    bench.write(ALLOY, f"{text}\n{melting}")
+    code, _, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_ERROR  # the solidus has another value
+    assert "differs from melting_temperature_k" in err
+    text = ENTRY.sub(lambda entry: "" if entry[1].endswith("us_temperature_k") else entry[0], text)
+    bench.write(ALLOY, f"{text}\n{melting}")
+    bench.run()
+
+
 def test_the_table_of_properties_matches_the_catalog() -> None:
     rows = SECTION.split("| Kind | `property` |")[1].split("\n\n")[0].splitlines()[2:]
-    listed = set()
+    needed: dict[str, str] = {}
     for row in rows:
-        kinds, props, unit, form, _ = (cell.strip() for cell in row.strip("|").split("|"))
+        kinds, props, unit, form, when = (cell.strip() for cell in row.strip("|").split("|"))
         for prop in re.findall(r"`(\w+)`", props):
             spec = PROPERTY_CATALOG[prop]
-            listed.add(prop)
+            needed[prop] = when
             assert f"`{spec.unit}`" == unit, prop
             assert set(re.findall(r"`(\w+)`", kinds)) <= {kind.value for kind in spec.kinds}, prop
             assert form.startswith("table" if spec.form is PropertyForm.TABLE else "value"), prop
             for qualifier in spec.qualifiers:
                 assert qualifier in form, prop
-    for name, prop in _needed():
-        assert prop in listed, name
+    # The conditions are those that the tests above run.
+    assert {prop: when.split(",")[0].split(";")[0] for prop, when in needed.items()} == {
+        "density_solid_kg_per_m3": "always",
+        "thermal_conductivity_w_per_m_k": "always",
+        "specific_heat_j_per_kg_k": "always",
+        "latent_heat_j_per_kg": "with `cp_latent`",
+        "melting_temperature_k": "with `cp_latent`",
+        "solid_fraction": "with `cp_latent`",
+        "density_liquid_kg_per_m3": 'with a `solid_fraction` whose `basis` is `"volume"`',
+        "enthalpy_j_per_kg": "with `enthalpy`",
+        "liquidus_temperature_k": "with `enthalpy`",
+        "solidus_temperature_k": "with `enthalpy`",
+        "moisture_mass_fraction": "optional",
+        "heat_transfer_coefficient_w_per_m2_k": ("for every mold material that touches the metal"),
+    }
 
 
 def test_the_blocks_for_a_level_open_top_remove_the_warning(bench: Bench) -> None:
