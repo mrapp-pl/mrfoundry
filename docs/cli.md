@@ -857,8 +857,9 @@ field was stored by an older version of the distance analysis, the first warning
 the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
 should be run again. A warning in the same place says so for an analysis from before mrFOUNDRY
 turned triangles that face the wrong way at import, when the model has such triangles; the modulus
-can then be wrong too. For a field of an older version two notes come after the results,
-and again on stderr after the warnings. The `convergence note:` says that the convergence check
+can then be wrong too. For a field from before version 5 of the distance analysis,
+which measured to the voxel centers, two notes come after the results, and again on stderr after
+the warnings. The `convergence note:` says that the convergence check
 calculates its own fields at h and h/2 with the current version, so its numbers cannot be compared
 with those of the stored field. The `padding note:`, where a warning advises to pad the necks, says
 that the padding can be too small. When a later version
