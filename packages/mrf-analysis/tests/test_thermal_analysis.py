@@ -32,7 +32,8 @@ def quadratic_curve(time_s: np.ndarray) -> CoolingCurve:
 
 
 def exact_rate(time_s: np.ndarray) -> np.ndarray:
-    return -2.0 + 0.02 * time_s
+    rate: np.ndarray = -2.0 + 0.02 * time_s
+    return rate
 
 
 def test_rate_is_exact_inside_a_uniform_grid() -> None:
