@@ -686,9 +686,9 @@ status bar and in the project list.
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
   model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
   solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
-  grid (the volume or surface check); a gap narrower than a voxel is closed (the gap check; use a
-  finer voxel spacing, or merge the bodies in CAD if they form one casting); separate bodies lie
-  less than one voxel diagonal apart, or touch or overlap and meet in a sharp notch, so the distance
+  grid (the volume or surface check); a gap narrower than a voxel within one body is closed (the
+  gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
+  by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
   them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
@@ -762,8 +762,10 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
   deleted, moved or cannot be read). Open the model again with **File > Open model...** (from
   where it is now; restore it first if it was deleted), then use **Save as...** again (see [troubleshooting](user/troubleshooting.md#save-as-says-the-casting-model-could-not-be-imported)).
   An analysis run before the project existed is not stored in it: the
-  shown distance field is cleared, and **Analysis > Analyze** stores the next analysis in the
-  new project.
+  shown distance field and the hot spots found on it are cleared, and **Analysis > Analyze**
+  stores the next analysis in the new project. When such an analysis is shown, "Analysis
+  results will be lost" says so before the file dialog opens: **Save without results** goes on, and
+  **Cancel** (the default button, also Esc) writes nothing and keeps the results in the window.
 
 With the demo solid shown there is nothing to save, so Save as is disabled.
 
