@@ -355,9 +355,9 @@ project: the result is only in the results file." [Solidification simulation](us
   "Choose profile..."; that choice holds for this window only. "Choose results file..." takes the file
   to write; the app adds `.h5` to a name without a suffix.
 - **Estimate** reads the files and calculates nothing yet. The window then shows the voxels, the memory and
-  the duration, every warning, the inputs of the file and the values of the materials. The memory is that
-  of the simulation only: the program needs several hundred MB more. The heat transfer coefficients are
-  those of the alloy with every material of the input file, also with one that does not touch the metal.
+  the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
+  values of the materials. More warnings can come with the result. The memory is that of the simulation
+  only: the program needs several hundred MB more.
   When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"
   and the run cannot start.
 - **Start simulation** starts the run of this estimate. It asks for the results file if none is chosen,
@@ -369,7 +369,8 @@ project: the result is only in the results file." [Solidification simulation](us
   without a result" writes nothing, and asks first once the simulation has begun.
 - **After the run** the window shows the summary and all warnings, and "View results" plays the file in a
   window of its own. If another program made a file with the chosen name during the run, that file is
-  kept and the result gets a number in its name; the window says so. If the results file cannot be written,
+  kept and the result gets a number in its name, unless you had agreed to replace a file of that name; the
+  window says so. If the results file cannot be written,
   the summary and the warnings are still shown.
 
 An estimate fits only the saved project: with unsaved changes the window says "The project has unsaved
@@ -911,10 +912,9 @@ solidification simulation is calculating in its own window."
 ### Canceling a job
 
 The analysis (with and without a project), Find hot spots and Check convergence (h/2) can be
-canceled while they run, and a solidification simulation in its own window; the other jobs cannot. The
-button **Cancel** next to the progress bar and
-the menu entry **Analysis > Cancel the running operation** do this. Both are there only while such a
-job runs. With the keyboard, open the Analysis menu and choose the entry, or move to the button with
+canceled while they run; the other jobs cannot. (A solidification simulation is canceled in its own
+window.) The button **Cancel** next to the progress bar and the menu entry **Analysis > Cancel the
+running operation** do this. Both are there only while such a job runs. With the keyboard, open the Analysis menu and choose the entry, or move to the button with
 the Tab key and press the space bar.
 
 The status bar then says "Canceling..." and, a moment later, which job was canceled, for example

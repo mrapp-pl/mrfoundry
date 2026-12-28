@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from mrfoundry.app import solidification_job
+from mrfoundry.app import cli, solidification_job
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.solid import load_solidification_result
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE
@@ -87,14 +87,17 @@ def _estimate(qapp: QApplication, dialog: SolidificationDialog, bench: Any) -> N
     _end(qapp, dialog)
 
 
-def _answer(monkeypatch: pytest.MonkeyPatch, answer: str) -> list[str]:
-    """Answer every question; return the list that gets their texts."""
+def _answer(
+    monkeypatch: pytest.MonkeyPatch, answer: str, during: Callable[[], object] = lambda: None
+) -> list[str]:
+    """Answer every question after ``during()``; return the list that gets their texts."""
     from PySide6.QtWidgets import QMessageBox
 
     asked: list[str] = []
 
     def question(_parent: object, _title: str, text: str, *_args: object) -> object:
         asked.append(text)
+        during()
         return getattr(QMessageBox.StandardButton, answer)
 
     monkeypatch.setattr(QMessageBox, "question", question)
@@ -109,7 +112,7 @@ def _hold_run(monkeypatch: pytest.MonkeyPatch, bench: Any, point: str) -> None:
 
 
 def _is_held(dialog: SolidificationDialog) -> bool:
-    return dialog._stage == job_helpers.HELD
+    return bool(dialog._stage == job_helpers.HELD)
 
 
 # -- before the start --------------------------------------------------------------------------
@@ -194,9 +197,11 @@ def test_the_estimate_shows_the_memory_the_warnings_the_inputs_and_the_materials
         "Mold temperature: 300 K (26.85 °C), sources: FakeMold2000",
         "Sand thickness: 20 mm on every side",
         "End of the run: 1000 s, or when all metal is solid",
-        "Voxel size: 5 mm",
-        "Body riser 1: riser, riser.stl, unit mm",
-        "Body plate: chill, chill.stl, unit mm",
+        "Voxel size: 5 x 5 x 5 mm",
+        "Casting in voxels: 40 x 40 x 40 mm",
+        "More warnings can come with the result.",
+        "Body riser 1: riser, 20 x 20 x 20 mm, riser.stl, unit mm",
+        "Body plate: chill, fictitious_chill, 10 x 20 x 20 mm, chill.stl, unit mm",
         "latent heat 50000 J/kg",
         "melting temperature 800 K (526.85 °C)",
         "fictitious_sand (sand): ",
@@ -537,7 +542,7 @@ def test_a_failed_save_still_shows_the_summary(
     message = dialog.message_label.text()
     assert "its results file was not written" in message
     assert reason in message
-    assert "may be there" not in message
+    assert "can be missing" not in message
     assert "All metal is solid after" in dialog.details_text.toPlainText()
     assert not dialog.show_results_button.isEnabled()
 
@@ -557,7 +562,91 @@ def test_a_child_killed_during_the_save_leaves_it_open_whether_the_file_is_there
     _end(qapp, dialog)
 
     assert "The computation process stopped unexpectedly." in dialog.message_label.text()
-    assert "so out.h5 may be there" in dialog.message_label.text()
+    assert "out.h5 can be missing" in dialog.message_label.text()
+
+
+def test_a_run_does_not_start_when_the_project_goes_during_the_question(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bench.results.write_bytes(OLD)
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    _answer(monkeypatch, "Yes", lambda: _set_state(dialog, bench, project=None))
+
+    assert dialog.start() is False
+    assert not dialog.is_busy
+    assert bench.results.read_bytes() == OLD
+
+
+def test_a_job_that_ends_during_the_question_keeps_its_result(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hold_run(monkeypatch, bench, job_helpers.PROGRESS)
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    dialog.start()
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
+
+    def finish_and_start_another() -> None:
+        bench.let_go()
+        _end(qapp, dialog)
+        assert dialog.estimate()
+
+    _answer(monkeypatch, "Yes", finish_and_start_another)
+    dialog.cancel()
+
+    assert not dialog._is_canceling  # the answer was about the job that has ended
+    assert bench.results.exists()
+    _end(qapp, dialog)
+    assert dialog.can_start
+
+
+def test_a_second_run_begins_without_the_state_of_the_first(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    dialog.start()
+    _end(qapp, dialog)
+    assert dialog.show_results_button.isEnabled()
+    _hold_run(monkeypatch, bench, STAGE_MATERIAL_DOMAIN)
+    dialog._results = bench.folder / "second.h5"
+
+    dialog.start()
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
+    assert not dialog.end_button.isEnabled()
+    assert dialog.progress_bar.maximum() == 0
+    dialog.cancel()  # a question would fail the test
+    _end(qapp, dialog)
+
+    assert not dialog.show_results_button.isEnabled()
+
+
+def test_a_file_of_the_inputs_is_no_place_for_the_result(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    before = bench.project.read_bytes()
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.project
+
+    dialog.start()  # a question would fail the test
+    _end(qapp, dialog)
+
+    assert "The results file cannot be written there." in dialog.message_label.text()
+    assert "must differ from the project file" in dialog.details_text.toPlainText()
+    assert bench.project.read_bytes() == before
+
+
+def test_a_canceled_estimate_says_nothing_about_a_results_file(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    dialog.estimate()
+    dialog.cancel()
+    _end(qapp, dialog)
+
+    assert "The estimate was canceled." in dialog.message_label.text()
+    assert "results file" not in dialog.message_label.text()
 
 
 # -- texts -------------------------------------------------------------------------------------
@@ -577,6 +666,73 @@ def test_the_texts_of_errors_that_no_run_gives_here(qapp: QApplication) -> None:
     hot = ValueError("the run goes from 20 K; SymmetryPlane")
     assert "are in K, not in °C" in error_message(hot, ".")
     assert 'condition of kind "symmetry_plane"' in error_detail(hot)[1]
+
+
+def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    text = helpers.INPUTS.replace(
+        "sand_thickness_m = 0.02",
+        "sand_thickness_m = [[0.02, 0.03], [0.02, 0.02], [0.02, 0.02]]\nup = [0.0, 0.0, 1.0]\n"
+        "mold_above_open_top_m = 0.0",
+    ).replace('unit = "mm"\n', 'unit = "mm"\nopen_top = true\n', 1)
+    condition = (
+        'kind = "convection"\nheat_transfer_coefficient_w_per_m2_k = 20.0\n'
+        "environment_temperature_k = 300.0\n"
+    )
+    bench.write(
+        text
+        + f'\n[outer.open_metal]\n{condition}source = "Fake2000"\n'
+        + f"\n[outer.sides.z_max]\n{condition}"
+        + '\n[[thermocouples]]\nname = "center"\nposition_m = [0.02, 0.0215, 0.02]\n'
+    )
+
+    _estimate(qapp, dialog, bench)
+
+    shown = dialog.details_text.toPlainText()
+    environment = "20 W/(m2*K), environment 300 K (26.85 °C)"
+    for line in (
+        "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side)",
+        "Mold above the open top: 0 mm",
+        f"Open metal surface: {environment}, sources: Fake2000",
+        f"Side z_max: {environment}, no source",
+        "Thermocouple center: x 20, y 21.5, z 20 mm",
+        "riser.stl, unit mm, open top",
+    ):
+        assert line in shown
+
+
+def test_temperatures_of_the_profile_are_shown_with_their_origin(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    shutil.rmtree(bench.profile)
+    helpers.fake.write_profile(bench.profile, temperatures=True)
+    lines = [line for line in helpers.INPUTS.splitlines() if "_temperature_k" not in line]
+    bench.write("\n".join(lines))
+
+    _estimate(qapp, dialog, bench)
+
+    shown = dialog.details_text.toPlainText()
+    for line in ("Pouring temperature: 1000 K (726.85 °C)", "Mold temperature: 300 K (26.85 °C)"):
+        (found,) = [text for text in shown.splitlines() if line in text]
+        assert found.endswith("from the foundry profile")
+
+
+def test_without_a_profile_or_an_alloy_the_window_says_what_to_do(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    cube = bench.folder / "bare.mrcast"
+    assert (
+        cli.main(["import", str(bench.folder / "cube.stl"), "-o", str(cube), "--unit", "mm"]) == 0
+    )
+    _set_state(dialog, bench, project=cube, profile=None)
+
+    _estimate(qapp, dialog, bench)
+
+    shown = dialog.details_text.toPlainText()
+    assert "No foundry profile is chosen." in shown
+    assert "Material > Alloy sets it in the project." in shown
+    assert "Pouring temperature" not in shown
 
 
 def test_the_window_follows_the_language(
@@ -599,6 +755,8 @@ def test_the_window_follows_the_language(
     assert "Strona x_min: brak przepływu ciepła" in text
     assert "ciepło utajone 50000 J/kg" in text
     assert "Program potrzebuje kilkuset MB więcej." in text
+    assert "zachowaj" in dialog.end_button.text()
+    assert "bez wyniku" in dialog.cancel_button.text()
 
 
 @pytest.mark.parametrize("language", ["en", "pl"])

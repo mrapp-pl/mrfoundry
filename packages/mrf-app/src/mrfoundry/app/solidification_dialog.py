@@ -126,6 +126,7 @@ class SolidificationDialog(QWidget):
         self._error: BaseException | None = None
         self._unsure_file: Path | None = None
         self._was_canceled = False
+        self._run_was_canceled = False
 
         self._worker: JobWorker | None = None
         self._job: ChildJob[SolidificationPreview] | SolidificationRunJob | None = None
@@ -348,7 +349,8 @@ class SolidificationDialog(QWidget):
         results = self._results
         assert results is not None  # chosen just now
         overwrite = False
-        if _is_file(results):
+        # The job refuses to replace a file that it reads, so there is nothing to ask.
+        if _is_file(results) and results not in self._files_read():
             overwrite = self._may_replace(results)
             if not overwrite:
                 return False
@@ -366,6 +368,11 @@ class SolidificationDialog(QWidget):
             )
         )
         return True
+
+    def _files_read(self) -> tuple[Path | None, ...]:
+        assert self._preview is not None  # called before a run, which needs one
+        bodies = self._preview.given.bodies
+        return (self._project, self._inputs, *(body.path for body in bodies))
 
     def _may_replace(self, results: Path) -> bool:
         answer = QMessageBox.question(
@@ -465,6 +472,7 @@ class SolidificationDialog(QWidget):
             self._keep_error(received, job)
         else:
             self._was_canceled = True
+            self._run_was_canceled = isinstance(job, SolidificationRunJob)
         if not self.isActiveWindow():
             QApplication.alert(self, 0)
         self._update()
@@ -478,6 +486,8 @@ class SolidificationDialog(QWidget):
             self._outcome = error.outcome
         elif job.save_allowed:  # the child ended during the save; the file can be there
             self._unsure_file = self._results
+            if self._results is not None and _is_file(self._results):
+                self._written = self._results  # so that the user can look at it
         if isinstance(error, InputsChangedError):
             self._preview = None
 
@@ -527,7 +537,11 @@ class SolidificationDialog(QWidget):
                 error_message(self._error, self._decimal_point(), unsure_file=self._unsure_file)
             )
         elif self._was_canceled:
-            texts.append(self.tr("Canceled. No results file was written."))
+            texts.append(
+                self.tr("Canceled. No results file was written.")
+                if self._run_was_canceled
+                else self.tr("The estimate was canceled.")
+            )
         elif self._outcome is not None:
             texts.append(self._saved_text())
         obstacle = self._obstacle_text()

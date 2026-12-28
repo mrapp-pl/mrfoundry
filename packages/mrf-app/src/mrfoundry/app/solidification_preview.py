@@ -1,49 +1,45 @@
 """What a window shows before a solidification run: the estimate, the inputs and the materials.
 
-:func:`solidification_preview_job` does the work of
-:func:`~mrfoundry.app.solidification_job.solidification_estimate_job` in a child process and adds
-the content of the input file and the values of the materials, so that a wrong unit or a wrong
-material shows before the start. The values are the ones that ``mrf solidify`` prints there. They
-come from the files of the estimate: when one of them was changed meanwhile, the job raises
-:class:`~mrfoundry.app.solidification_job.InputsChangedError`.
+:func:`solidification_preview_job` gives the estimate of
+:func:`~mrfoundry.app.solidification_job.solidification_estimate_job` and, from the same files and
+the same grid, what ``mrf solidify`` prints before a run: the inputs with the size of every body,
+the size of the casting and of the voxels, and the values of the materials. A wrong unit or a wrong
+material shows there. The estimate alone does not have them.
 
-**Contacts.** The heat transfer coefficients shown are those of the alloy with every material that
-the input file names. Which of the bodies touch the metal is known only on the grid, which the
-estimate does not return, so a coefficient can be shown that the run does not need.
-
-This module loads neither Qt nor PyVista, has no formula and no default for a physical value.
-Everything is in SI; :mod:`mrfoundry.app.solidification_dialog_texts` makes the texts.
+It uses the steps of :mod:`mrfoundry.app.solidification_job`, so that nothing is read or prepared a
+second time. This module loads neither Qt nor PyVista, has no formula and no default for a physical
+value. Everything is in SI; :mod:`mrfoundry.app.solidification_dialog_texts` makes the texts.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import tempfile
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from mrfoundry.app.child_jobs import ChildJob, _temporary_folder
+from mrfoundry.app.child_jobs import ChildJob, _name_temporary_paths, _temporary_folder
 from mrfoundry.app.cli_solidify import _ONLY_CHECKED, _PROPERTIES
-from mrfoundry.app.report_export import read_project_once
-from mrfoundry.app.solidification_input_file import (
-    SolidificationInputFile,
-    read_solidification_input_file,
-)
+from mrfoundry.app.solidification_input_file import SolidificationInputFile, missing_inputs
 from mrfoundry.app.solidification_job import (
-    InputsChangedError,
     SolidificationEstimate,
     SolidificationRequest,
-    _estimate_job,
-    _file_hash,
-    _resolver,
+    _prepare,
+    _read,
 )
+from mrfoundry.app.solidification_rows import casting_size_m
 from mrfoundry.app.solver_process import JobReport
 from mrfoundry.core.materials import ResolvedMaterial, ScalarProperty, TableProperty
+from mrfoundry.mesh import MaterialDomain
+from mrfoundry.workflow import MissingInputsError, PreparedSolidification
 
 __all__ = [
     "ALLOY",
     "SAND",
     "MaterialValues",
+    "PreparedValues",
     "PropertyValues",
     "SolidificationPreview",
+    "StartTemperature",
     "solidification_preview_job",
 ]
 
@@ -94,20 +90,54 @@ class MaterialValues:
 
 
 @dataclass(frozen=True)
+class StartTemperature:
+    """A temperature at the start of the run.
+
+    Attributes:
+        value_k: the value.
+        source_keys: its sources; empty when it has none.
+        from_profile: it comes from the foundry profile and not from the input file.
+    """
+
+    value_k: float
+    source_keys: tuple[str, ...]
+    from_profile: bool
+
+
+@dataclass(frozen=True)
+class PreparedValues:
+    """What is known only when no input is missing.
+
+    Attributes:
+        pour: the pouring temperature.
+        mold: the temperature of the mold.
+        casting_size_m: size of the casting in voxels along x, y and z.
+        spacing_m: size of a voxel along x, y and z.
+        materials: the values of the materials on the grid and of the contacts there.
+    """
+
+    pour: StartTemperature
+    mold: StartTemperature
+    casting_size_m: tuple[float, float, float]
+    spacing_m: tuple[float, float, float]
+    materials: tuple[MaterialValues, ...]
+
+
+@dataclass(frozen=True)
 class SolidificationPreview:
     """What is known before a run.
 
     Attributes:
         estimate: the estimate, with its warnings and the missing inputs.
         given: the content of the input file.
-        alloy_id: the alloy of the input file or of the project; ``None`` when neither has one.
-        materials: the values of the materials; empty when inputs are missing.
+        body_sizes_m: the size along x, y and z of each body in ``given.bodies``.
+        prepared: the rest; ``None`` when inputs are missing.
     """
 
     estimate: SolidificationEstimate
     given: SolidificationInputFile
-    alloy_id: str | None
-    materials: tuple[MaterialValues, ...]
+    body_sizes_m: tuple[tuple[float, float, float], ...]
+    prepared: PreparedValues | None
 
 
 def solidification_preview_job(request: SolidificationRequest) -> ChildJob[SolidificationPreview]:
@@ -125,48 +155,99 @@ def _unchanged(received: SolidificationPreview) -> SolidificationPreview:
 def _preview_job(
     report: JobReport, request: SolidificationRequest, temporary_folder: str | None
 ) -> SolidificationPreview:
-    estimate = _estimate_job(report, request, temporary_folder)
-    hashes = dict(estimate.hashes)
+    # As in the estimate job: a cancel must not leave the unpacked casting model behind.
+    tempfile.tempdir = temporary_folder
+    _name_temporary_paths(report, request.project)
 
-    given = read_solidification_input_file(request.inputs)
-    if _file_hash(request.inputs) != hashes[request.inputs]:
-        raise InputsChangedError(request.inputs)
-    alloy_id = given.alloy_id
-    if alloy_id is None:
-        project, project_hash = read_project_once(request.project)
-        if project_hash != hashes[request.project]:
-            raise InputsChangedError(request.project)
-        alloy_id = project.project.alloy_id
+    read = _read(request)
+    warnings = read.bodies.warnings
+    prepared: PreparedSolidification | None = None
+    missing = missing_inputs(
+        read.project,
+        read.given,
+        read.bodies.bodies,
+        registry=read.registry,
+        resolver=read.resolver,
+    )
+    if not missing:
+        try:
+            prepared = _prepare(request, read, report)
+        except MissingInputsError as error:  # a contact, which only the grid shows
+            missing = error.missing
+        else:
+            warnings = (*warnings, *prepared.warnings)
+    values = None
+    if prepared is not None:
+        assert read.resolver is not None  # without one, the materials are missing
+        assert read.resolver.materials is not None  # the same
+        domain = prepared.domain.domain
+        pour, mold = (
+            StartTemperature(used.value_k, tuple(used.source_keys), used.origin == "profile")
+            for used in (prepared._pour, prepared._mold)
+        )
+        values = PreparedValues(
+            pour=pour,
+            mold=mold,
+            casting_size_m=casting_size_m(domain),
+            spacing_m=domain.spacing_m,
+            materials=_materials(read.given, domain, read.resolver.materials),
+        )
+    return SolidificationPreview(
+        estimate=SolidificationEstimate(
+            request=request,
+            estimate=None if prepared is None else prepared.estimate,
+            warnings=warnings,
+            missing=missing,
+            stop_when_solid=read.given.stop_when_solid,
+            hashes=read.hashes,
+        ),
+        given=read.given,
+        body_sizes_m=tuple(_size_m(body.surface_mesh.extent_m) for body in read.bodies.bodies),
+        prepared=values,
+    )
 
-    materials: tuple[MaterialValues, ...] = ()
-    if estimate.estimate is not None:
-        resolver = _resolver(request)
-        assert resolver is not None  # without one, the materials are missing
-        assert resolver.materials is not None  # the same
-        profile = resolver.profile
-        if profile is not None and profile.content_hash != hashes[profile.directory]:
-            raise InputsChangedError(profile.directory)
-        assert alloy_id is not None  # the estimate has named it otherwise
-        materials = _materials(alloy_id, given, resolver.materials)
-    return SolidificationPreview(estimate, given, alloy_id, materials)
+
+def _size_m(extent_m: Iterable[float]) -> tuple[float, float, float]:
+    x, y, z = (float(length) for length in extent_m)
+    return x, y, z
 
 
 def _materials(
-    alloy_id: str, given: SolidificationInputFile, materials: Mapping[str, ResolvedMaterial]
+    given: SolidificationInputFile,
+    domain: MaterialDomain,
+    materials: Mapping[str, ResolvedMaterial],
 ) -> tuple[MaterialValues, ...]:
-    """The alloy, the sand and the materials of the bodies, then the contacts of the alloy."""
+    """The alloy, the sand and the materials of the bodies, then the contacts of the alloy.
+
+    The same choice as :func:`mrfoundry.app.cli_solidify.material_lines`, which makes texts.
+    """
+    present = [entry for entry in domain.table.entries if domain.cells_of(entry.material_id)]
+    metals = [entry for entry in present if entry.category.is_metal]
+    molds = [entry for entry in present if not entry.category.is_metal]
+    alloy_id = metals[0].material  # all metal is one alloy
     uses: dict[str, list[str]] = {alloy_id: [ALLOY]}
+    # The roles are those of the inputs: in the domain a core is sand.
     for name, use in (
         (given.sand_material, SAND),
         *((body.material, body.role.value) for body in given.bodies),
     ):
-        if name is not None and use not in uses.setdefault(name, []):
+        if (
+            name is not None
+            and any(mold.material == name for mold in molds)
+            and use not in uses.setdefault(name, [])
+        ):
             uses[name].append(use)
+    touching = {
+        mold.material
+        for mold in molds
+        if any(domain.face_area_m2(metal.material_id, mold.material_id) > 0.0 for metal in metals)
+    }
     return (
         *(MaterialValues(name, tuple(use), _values(materials[name])) for name, use in uses.items()),
         *(
             MaterialValues(name, (), _values(contact))
             for name in uses
+            if name in touching
             for contact in materials.values()
             if (contact.material.alloy_id, contact.material.mold_id) == (alloy_id, name)
         ),

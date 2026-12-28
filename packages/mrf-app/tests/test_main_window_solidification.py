@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN
 
 if TYPE_CHECKING:
@@ -81,7 +82,7 @@ def _hold(
     """Start an estimate that stops in the middle."""
     from mrfoundry.app import solidification_dialog
 
-    make = bench.held(solidification_dialog.solidification_preview_job, STAGE_MATERIAL_DOMAIN)
+    make = bench.held(solidification_preview_job, STAGE_MATERIAL_DOMAIN)
     monkeypatch.setattr(solidification_dialog, "solidification_preview_job", make)
     dialog.set_inputs(bench.inputs)
     assert dialog.estimate()
@@ -182,6 +183,7 @@ def test_a_result_opens_in_a_window_that_the_main_window_waits_for(
     assert "Please wait" in window.statusBar().currentMessage()
     helpers.wait_until(qapp, lambda: not player.is_busy)
     assert player.path == bench.results
+    assert player._decimal_point == window.decimal_point
     assert player.isVisible()
 
     assert player.close()
@@ -202,3 +204,18 @@ def test_a_profile_chosen_in_the_menu_reaches_the_dialog(
     window.set_profile_dir(other)
 
     assert dialog.profile_edit.text() == str(other)
+
+
+def test_a_typed_parting_plane_is_a_change_that_the_dialog_knows(
+    qapp: QApplication, window: MainWindow, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    dialog.close()
+    monkeypatch.setattr(
+        window.parting_plane_panel, "commit_pending_input", lambda: window.set_mold_top("+z")
+    )
+
+    window.solidification_action.trigger()
+
+    assert "unsaved changes" in dialog.message_label.text()

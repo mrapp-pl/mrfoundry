@@ -3535,7 +3535,7 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
     <message>
         <source>A solidification simulation is running. Stop or cancel it in its window, then close.</source>
-        <translation>Trwa symulacja krzepnięcia. Zakończ ją lub anuluj w jej oknie, a potem zamknij program.</translation>
+        <translation>Trwa symulacja krzepnięcia. Zatrzymaj ją lub anuluj w jej oknie, a potem zamknij program.</translation>
     </message>
 </context>
 <context>
@@ -4091,6 +4091,10 @@ wall [mm]</source>
         <translation>Anulowano. Nie zapisano pliku wyników.</translation>
     </message>
     <message>
+        <source>The estimate was canceled.</source>
+        <translation>Anulowano szacowanie.</translation>
+    </message>
+    <message>
         <source>Choose the input file, then estimate the run.</source>
         <translation>Wybierz plik danych, a potem oszacuj obliczenia.</translation>
     </message>
@@ -4272,7 +4276,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>Mold above the open top</source>
-        <translation>Forma nad otwartym wierzchem</translation>
+        <translation>Forma nad otwartą górną powierzchnią</translation>
     </message>
     <message>
         <source>{time}, or when all metal is solid</source>
@@ -4288,7 +4292,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>The top of the casting is open.</source>
-        <translation>Wierzch odlewu jest otwarty.</translation>
+        <translation>Górna powierzchnia odlewu jest otwarta.</translation>
     </message>
     <message>
         <source>Open metal surface</source>
@@ -4300,7 +4304,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>open top</source>
-        <translation>otwarty wierzch</translation>
+        <translation>otwarta górna powierzchnia</translation>
     </message>
     <message>
         <source>Body {name}</source>
@@ -4311,20 +4315,36 @@ wall [mm]</source>
         <translation>Termopara {name}</translation>
     </message>
     <message>
-        <source>Inputs from the file:</source>
-        <translation>Dane z pliku:</translation>
-    </message>
-    <message>
-        <source>not in the input file, so that of the foundry profile</source>
-        <translation>nie ma jej w pliku danych, więc użyta będzie wartość z profilu odlewni</translation>
-    </message>
-    <message>
         <source>sources: {keys}</source>
         <translation>źródła: {keys}</translation>
     </message>
     <message>
         <source>no source</source>
         <translation>brak źródła</translation>
+    </message>
+    <message>
+        <source>No foundry profile is chosen.</source>
+        <translation>Nie wybrano profilu odlewni.</translation>
+    </message>
+    <message>
+        <source>Time steps up to the end of the run: {count} of {step} s</source>
+        <translation>Kroki czasowe do końca symulacji: {count} po {step} s</translation>
+    </message>
+    <message>
+        <source>More warnings can come with the result.</source>
+        <translation>Razem z wynikiem mogą pojawić się kolejne ostrzeżenia.</translation>
+    </message>
+    <message>
+        <source>Casting in voxels</source>
+        <translation>Odlew w wokselach</translation>
+    </message>
+    <message>
+        <source>Inputs:</source>
+        <translation>Dane:</translation>
+    </message>
+    <message>
+        <source>{value}, from the foundry profile</source>
+        <translation>{value}, z profilu odlewni</translation>
     </message>
     <message>
         <source>{coefficient} W/(m2*K), environment {temperature}, {source}</source>
@@ -4447,8 +4467,8 @@ wall [mm]</source>
         <translation>Symulacja się zakończyła, ale pliku wyników nie zapisano, więc zostało tylko podsumowanie poniżej. {reason}</translation>
     </message>
     <message>
-        <source>This came while the results file was being written, so {file} may be there. Open it to find out.</source>
-        <translation>Stało się to podczas zapisywania pliku wyników, więc plik {file} może istnieć. Otwórz go, aby to sprawdzić.</translation>
+        <source>This came while the results file was being written. {file} can be missing, or it can still be the earlier file that was to be replaced: check its time before you use it.</source>
+        <translation>Stało się to podczas zapisywania pliku wyników. Pliku {file} może nie być albo może to być nadal wcześniejszy plik, który miał zostać zastąpiony: przed użyciem sprawdź jego czas zapisu.</translation>
     </message>
     <message>
         <source>{file} was changed after the estimate. Estimate again before you start.</source>
@@ -4477,6 +4497,10 @@ wall [mm]</source>
     <message>
         <source>The grid would have too many voxels. Check the unit of every body and of the casting, and spacing_m and sand_thickness_m, both in meters, in the input file.</source>
         <translation>Siatka miałaby za dużo wokseli. Sprawdź jednostkę każdej bryły i odlewu oraz spacing_m i sand_thickness_m w pliku danych, oba w metrach.</translation>
+    </message>
+    <message>
+        <source>The results file cannot be written there. Choose another one. The reason is below.</source>
+        <translation>Pliku wyników nie można tam zapisać. Wybierz inny. Powód jest poniżej.</translation>
     </message>
     <message>
         <source>The simulation cannot use these inputs. The reason is below.</source>
