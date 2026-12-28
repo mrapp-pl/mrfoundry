@@ -4,7 +4,8 @@
 the solid fraction, and plays the metal in a 3D view with
 :class:`~mrfoundry.app.time_series_view.TimeSeriesView`. It also shows the name of the file, all
 warnings in it, that the simulation has not been compared with measured castings, and whether the
-user stopped the run. It calculates nothing and changes no file.
+run ended before all metal was solid or the user stopped it. It calculates nothing and changes no
+file.
 
 **Units.** The series are in SI (:mod:`mrfoundry.app.solidification_series`). The window shows
 degrees Celsius and percent; :class:`_DisplayedSeries` converts each frame when the player asks for
@@ -14,6 +15,10 @@ it, for display only.
 A child process would have to send the arrays back, which needs memory for a second copy, and all
 it could add is a cancel. While a file is read, the window refuses to close, as the main window does
 during a job. An open result stays until the new one has been read, so both are in memory then.
+
+**Size.** A file name without spaces breaks between any two characters, so it does not make the
+window wider; a long one gets a row of its own. The 3D view and all texts keep the height they need
+at the width the window has. In a low window the list of warnings, which scrolls, gives way first.
 
 **Warnings** are shown in English, as they are in the file. Everything else is translated.
 """
@@ -29,7 +34,7 @@ from typing import TYPE_CHECKING, Final
 import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -46,6 +51,7 @@ from mrfoundry.app.background_jobs import JobWorker
 from mrfoundry.app.error_texts import describe_error, log_error
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
+from mrfoundry.app.side_panel import WrapAnywhereLabel
 from mrfoundry.app.solidification_rows import time_cell
 from mrfoundry.app.solidification_series import (
     SOLID_FRACTION,
@@ -76,6 +82,15 @@ _log = logging.getLogger(__name__)
 _DEFAULT_SIZE_PX: Final = (900, 760)
 _WARNINGS_HEIGHT_PX: Final = 110
 """Greatest height of the list of warnings; a longer list scrolls."""
+_WARNINGS_MIN_HEIGHT_PX: Final = 40
+"""Least height of the list of warnings: about two lines."""
+_MIN_WIDTH_PX: Final = 440
+"""Least width inside the margins. In a narrower window long names and notes take so many lines that
+it would be too high for a screen of 1280 x 720."""
+_VIEW_MIN_HEIGHT_PX: Final = 140
+"""Least height of the 3D view."""
+_WRAP_WIDTH_PX: Final = 160
+"""A word of the texts with a file name breaks anywhere when it is wider than this."""
 _PERCENT: Final = 100.0
 
 _UNITS: Final = {TEMPERATURE: "°C", SOLID_FRACTION: "%"}
@@ -174,12 +189,16 @@ class SolidificationResultsWindow(QWidget):
         self.plotter: QtInteractor | None = None
 
         layout = QVBoxLayout(self)
+        layout.addStrut(_MIN_WIDTH_PX)
         top = QHBoxLayout()
         self.open_button = QPushButton(self)
         self.open_button.setAutoDefault(False)
         top.addWidget(self.open_button)
-        self.file_label = self._text_label()
+        self.file_label = self._file_text_label()
         top.addWidget(self.file_label, 1)
+        # Takes the free width only while the file has a row of its own.
+        top.addStretch(0)
+        self._top_row = top
         self.quantity_label = QLabel(self)
         top.addWidget(self.quantity_label)
         self.quantity_combo = QComboBox(self)
@@ -187,7 +206,7 @@ class SolidificationResultsWindow(QWidget):
         self.quantity_label.setBuddy(self.quantity_combo)
         top.addWidget(self.quantity_combo)
         layout.addLayout(top)
-        self.message_label = self._text_label()
+        self.message_label = self._file_text_label()
         layout.addWidget(self.message_label)
 
         self.view_unavailable_label: QLabel | None = None
@@ -198,6 +217,7 @@ class SolidificationResultsWindow(QWidget):
             self.plotter = View3D(self)
             # pyvistaqt would add a dropped mesh file to the scene.
             self.plotter.setAcceptDrops(False)
+            self.plotter.setMinimumHeight(_VIEW_MIN_HEIGHT_PX)
             self.plotter.renderer.add_axes()
             self.plotter.render()
             layout.addWidget(self.plotter, 1)
@@ -215,6 +235,7 @@ class SolidificationResultsWindow(QWidget):
         self.warnings_text = QPlainTextEdit(self)
         self.warnings_text.setReadOnly(True)
         self.warnings_text.setTabChangesFocus(True)
+        self.warnings_text.setMinimumHeight(_WARNINGS_MIN_HEIGHT_PX)
         self.warnings_text.setMaximumHeight(_WARNINGS_HEIGHT_PX)
         self.warnings_label.setBuddy(self.warnings_text)
         layout.addWidget(self.warnings_text)
@@ -225,12 +246,55 @@ class SolidificationResultsWindow(QWidget):
         self.retranslate_ui()
 
     def _text_label(self) -> QLabel:
-        """A label for a text that can be long or hold a file name, which is never markup."""
+        """A label for a text that can be long."""
         label = QLabel(self)
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
         label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         return label
+
+    def _file_text_label(self) -> WrapAnywhereLabel:
+        """A label for a text with a file name, which is never markup and can be one long word."""
+        label = WrapAnywhereLabel(self)
+        label.wrap_width_px = _WRAP_WIDTH_PX
+        label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        return label
+
+    # -- size --------------------------------------------------------------------------
+
+    def _show_file_text(self, text: str) -> None:
+        """Show ``text`` beside the button, or in a row of its own when its name has to break."""
+        label = self.file_label
+        label.set_full_text(text)
+        layout = self.layout()
+        assert isinstance(layout, QVBoxLayout)
+        layout.removeWidget(label)
+        self._top_row.removeWidget(label)
+        if label.text() == text:
+            self._top_row.insertWidget(1, label, 1)
+        else:
+            layout.insertWidget(layout.indexOf(self.message_label), label)
+
+    def _keep_texts_whole(self) -> None:
+        """Let the window be no lower than its texts and the 3D view need at its present width.
+
+        Qt takes the least height of a window from texts of one line, which cuts off wrapped ones.
+        """
+        layout = self.layout()
+        if layout is not None:
+            height = layout.totalMinimumHeightForWidth(self.width())
+            if height != self.minimumHeight():
+                self.setMinimumHeight(height)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._keep_texts_whole()
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest:  # a text or a part has changed
+            self._keep_texts_whole()
+        return handled
 
     # -- reading -----------------------------------------------------------------------
 
@@ -469,6 +533,11 @@ class SolidificationResultsWindow(QWidget):
                     "the end time that was asked for."
                 ).format(time=end)
             )
+        elif playback.unfinished:
+            end = time_text(time_cell(playback.end_time_s, self._decimal_point()))
+            notes.append(
+                self.tr("The run ended at {time}, before all metal was solid.").format(time=end)
+            )
         if not playback.has_workflow_record:
             notes.append(
                 self.tr(
@@ -503,7 +572,7 @@ class SolidificationResultsWindow(QWidget):
 
     def _update_message(self) -> None:
         text = self.message_text()
-        self.message_label.setText(text)
+        self.message_label.set_full_text(text)
         self.message_label.setVisible(bool(text))
 
     def _update_result_texts(self) -> None:
@@ -521,10 +590,10 @@ class SolidificationResultsWindow(QWidget):
             self.warnings_text.setPlainText(text)
         if playback is None or path is None:
             self.setWindowTitle(self.tr("Solidification results"))
-            self.file_label.setText(self.tr("No results file is open."))
+            self._show_file_text(self.tr("No results file is open."))
             return
         self.setWindowTitle(self.tr("{file} - Solidification results").format(file=path.name))
-        self.file_label.setText(self.tr("File: {file}").format(file=path.name))
+        self._show_file_text(self.tr("File: {file}").format(file=path.name))
         if warnings:
             self.warnings_label.setText(
                 self.tr("Warnings in the file, in English ({count}):").format(count=len(warnings))
