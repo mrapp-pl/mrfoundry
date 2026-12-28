@@ -267,7 +267,7 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert title == "Find hot spots"
     assert text.startswith(
         "The grid is large: it has 20,000,000 voxels in the metal and 20,500,000 cells in the "
-        "box around the solid. Finding hot spots took about 2.5 to 81.6 s on the measurement "
+        "box around the solid. Finding hot spots took about 4.0 to 100.4 s on the measurement "
         "computer for grids large enough for this question. The longest time comes from a shape "
         "with very many triangles: a model with many triangles takes longer. "
     )
@@ -682,7 +682,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
         "cells: 8 times as many as at h, the cube of the refinement factor of the check. "
     )
     assert (
-        "The whole check took about 5.0 to 41.4 s on the measurement computer "
+        "The whole check took about 6.3 to 52.3 s on the measurement computer "
         "for shapes with few triangles and 1 million voxels or more in the metal at h. "
         "A model with many triangles can take longer, even with fewer voxels. "
     ) in text
@@ -1480,7 +1480,8 @@ def test_zones_of_an_old_distance_field_come_with_a_notice(
     assert len(items) == len(shown.warnings) + warns
     if warns:
         assert items.index(notices[0]) == 0
-        assert "Run the analysis again." in notices[0]
+        # The project itself holds the current analysis, so the notice names it (issue #2775).
+        assert notices[0].endswith("is current: show that one instead.")
 
 
 def test_a_thin_wall_found_by_both_steps_is_listed_once(window: MainWindow) -> None:

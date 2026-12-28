@@ -146,7 +146,7 @@ from mrfoundry.mesh.surface_attribution import (
     SURFACE_BODIES_QUANTITY,
     SURFACE_BORDER_WIDTH_QUANTITY,
 )
-from mrfoundry.project import AnalysisWarning
+from mrfoundry.project import AnalysisRecord, AnalysisWarning
 from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
@@ -336,6 +336,7 @@ class FieldPanel(QDockWidget):
         self._result: ShownAnalysis | None = None
         self._import_warnings: tuple[ImportWarning, ...] = ()
         self._surface_turned = False
+        self._current_analysis: tuple[int, str] | None = None
         self.import_warning_text: Callable[[str], str | None] | None = None
         """Translates the code of an import warning (set by the window), or ``None``."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -414,6 +415,21 @@ class FieldPanel(QDockWidget):
         self._surface_turned = surface_turned
         self._reset_slider()
         self.retranslate_ui()
+
+    def set_current_analysis(self, row: int | None, date: str = "") -> bool:
+        """Name the analysis to show instead of an older one; return whether it changed.
+
+        ``row`` is its row in the list of the Project panel, counted from 1, and ``date`` the text
+        in the column "Date" of that row. With ``None`` the notices about an older analysis ask for
+        a new one. The Feeding zones panel takes its texts from :meth:`warning_message`, so it needs
+        an update too when the analysis changed.
+        """
+        current = None if row is None else (row, date)
+        if current == self._current_analysis:
+            return False
+        self._current_analysis = current
+        self.retranslate_ui()
+        return True
 
     def update_result(self, result: ShownAnalysis) -> None:
         """Show the texts of ``result``, the same analysis with other notes; the slice stays."""
@@ -533,34 +549,17 @@ class FieldPanel(QDockWidget):
                 distance=self.mm(analysis.max_distance_m)
             )
         )
-        stored_analysis = outdated_analysis_version(analysis.record)
         unturned = predates_triangle_repair(analysis.record)
-        if stored_analysis is not None and unturned:
-            lines.append(
-                self.tr(
-                    "Computed with an older distance analysis (v{stored}, current v{current}), "
-                    "before the program turned triangles that face the wrong way at import; the "
-                    "modulus, the hot spots and the necks can be wrong. Run the analysis again."
-                ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
-            )
-        elif stored_analysis is not None:
-            lines.append(
-                self.tr(
-                    "Computed with an older distance analysis (v{stored}, current v{current}); "
-                    "run the analysis again."
-                ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
-            )
-        elif unturned:
-            lines.append(
-                self.tr(
-                    "Stored before the program turned triangles that face the wrong way at import; "
-                    "the modulus, the hot spots and the necks can be wrong. Run the analysis again."
-                )
-            )
+        instead = self.current_analysis_text()
+        notice = self._old_analysis_text(analysis.record, named=bool(instead))
+        if notice:
+            lines.append(notice)
         lines.append(self.modulus_text(analysis))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
-            if unturned:  # the line about the triangles asks for the new analysis
+            # The line about the triangles asks for the new analysis; no line asks for one when
+            # another analysis is current.
+            if unturned or instead:
                 text = self.tr(
                     "Computed with an older modulus method (v{stored}, current v{current})."
                 )
@@ -570,6 +569,8 @@ class FieldPanel(QDockWidget):
                     "run the analysis again."
                 )
             lines.append(text.format(stored=stored, current=current_modulus_version()))
+        if instead and (notice or stored is not None):
+            lines.append(instead)
         lines += self.volume_texts(analysis)
         lines.append(self.comparison_text(analysis))
         lines.append(
@@ -580,10 +581,66 @@ class FieldPanel(QDockWidget):
         if analysis.record is None:
             lines.append(self.tr("Not saved: no project is open."))
         elif analysis.overwritten:
-            lines.append(self.tr("Not stored: another program replaced the project file."))
+            lines.append(self.tr("Not stored in the project: run the analysis again to store it."))
         else:
             lines.append(self.tr("Stored in the project."))
         return "\n".join(lines)
+
+    def current_analysis_text(self) -> str:
+        """Return which analysis to show instead of an older one, or ``""`` without one."""
+        if self._current_analysis is None:
+            return ""
+        row, date = self._current_analysis
+        return self.tr(
+            "The analysis in row {row} of the Project panel ({date}) is current: show that one "
+            "instead."
+        ).format(row=row, date=date)
+
+    def _old_analysis_text(self, record: AnalysisRecord | None, *, named: bool) -> str:
+        """Return the notice about an older distance analysis or grid, or ``""``.
+
+        It asks for a new analysis unless a current one is ``named``.
+        """
+        stored = outdated_analysis_version(record)
+        unturned = predates_triangle_repair(record)
+        if stored is not None and unturned:
+            text = (
+                self.tr(
+                    "Computed with an older distance analysis (v{stored}, current v{current}), "
+                    "before the program turned triangles that face the wrong way at import; the "
+                    "modulus, the hot spots and the necks can be wrong."
+                )
+                if named
+                else self.tr(
+                    "Computed with an older distance analysis (v{stored}, current v{current}), "
+                    "before the program turned triangles that face the wrong way at import; the "
+                    "modulus, the hot spots and the necks can be wrong. Run the analysis again."
+                )
+            )
+        elif stored is not None:
+            text = (
+                self.tr("Computed with an older distance analysis (v{stored}, current v{current}).")
+                if named
+                else self.tr(
+                    "Computed with an older distance analysis (v{stored}, current v{current}); "
+                    "run the analysis again."
+                )
+            )
+        elif unturned:
+            return (
+                self.tr(
+                    "Stored before the program turned triangles that face the wrong way at import; "
+                    "the modulus, the hot spots and the necks can be wrong."
+                )
+                if named
+                else self.tr(
+                    "Stored before the program turned triangles that face the wrong way at import; "
+                    "the modulus, the hot spots and the necks can be wrong. Run the analysis again."
+                )
+            )
+        else:
+            return ""
+        return text.format(stored=stored, current=ANALYSIS_VERSION)
 
     def modulus_text(self, analysis: ShownAnalysis) -> str:
         """Return the solidification-modulus line: M = V/A of the whole casting."""
@@ -721,7 +778,7 @@ class FieldPanel(QDockWidget):
             "of a feeding zone can be several percent too large or too small."
         )
         if reason is VolumeFallback.OTHER_SOLID and self._surface_turned:
-            # The notice about the old analysis asks for a new one.
+            # The notice about the old analysis says what to do.
             second = self.tr(
                 "The triangles of the model were turned after the analysis was stored."
             )
@@ -852,10 +909,41 @@ class FieldPanel(QDockWidget):
             limit=self.number(found["limit"]),
         )
 
+    def _old_field_text(self, warning: AnalysisWarning) -> str:
+        """What can be wrong with an older analysis, without asking for a new one."""
+        if warning.value is None or warning.valid_min is None:
+            return self.tr(
+                "The analysis was stored before mrFOUNDRY turned triangles that face the wrong way "
+                "at import, and the model has such triangles: the modulus, the hot spots, the "
+                "feeding zones and their moduli, the necks, the feeding routes and the padding "
+                "advice can be wrong."
+            )
+        text = (
+            self.tr(
+                "The distance field was stored by an older distance analysis (v{stored}, current "
+                "v{current}): the radii of the hot spots, the shape factors, the feeding zones "
+                "and their moduli, the necks, the feeding routes and the padding advice taken from "
+                "it can be wrong."
+            )
+            if warning.quantity == OLD_DISTANCE_ANALYSIS_QUANTITY
+            else self.tr(
+                "The distance field was stored by an older distance analysis (v{stored}, current "
+                "v{current}), before mrFOUNDRY turned triangles that face the wrong way at import, "
+                "and the model has such triangles: the modulus, the radii of the hot spots, the "
+                "shape factors, the feeding zones and their moduli, the necks, the feeding routes "
+                "and the padding advice can be wrong."
+            )
+        )
+        return text.format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
+
     def warning_message(self, warning: AnalysisWarning) -> str:
         """Return a translated message for a known warning, or its English message."""
         if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
             return self.import_warning_text(warning.code) or warning.message
+        if warning.quantity in (OLD_DISTANCE_ANALYSIS_QUANTITY, UNTURNED_TRIANGLES_QUANTITY):
+            instead = self.current_analysis_text()
+            if instead:
+                return f"{self._old_field_text(warning)} {instead}"
         if (
             warning.quantity == OLD_DISTANCE_ANALYSIS_QUANTITY
             and warning.value is not None
@@ -963,6 +1051,13 @@ class FieldPanel(QDockWidget):
             and turned_since_stored(self._result.record, self._import_warnings)
         ):
             # The warning about the triangles, which the text below refers to, is left out.
+            if self._current_analysis is not None:
+                return self.tr(
+                    "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                    "has no voxel inside the solid nearby. The triangles that faced the wrong way "
+                    "can be the cause. If the current analysis gives this warning too, give a "
+                    "finer voxel spacing or the thinnest wall thickness."
+                ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel inside the solid nearby. The triangles that faced the wrong way can "
