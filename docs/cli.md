@@ -794,7 +794,8 @@ indicative time and memory, and says the figures come from one computer only. Th
 meaning of the window's text: "the whole check took about L to H s on the measurement computer for
 shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles can take
 longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside
-voxels. For an analysis
+voxels. It is for this command, which runs the check in its own process; the window gives a higher
+one, because it needs a child process for the check. For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
 lines can differ from those in the zone table, because the check measures them again, to the surface
 (unless two bodies face each other across less than one voxel diagonal). The convergence check

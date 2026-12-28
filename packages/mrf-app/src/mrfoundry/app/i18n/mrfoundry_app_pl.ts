@@ -4730,6 +4730,10 @@ wall [mm]</source>
         <translation>Symulację zatrzymano przed końcem, w chwili {time}. Ostatnia klatka pokazuje tę chwilę, a nie zadany czas końcowy.</translation>
     </message>
     <message>
+        <source>The run ended at {time}, before all metal was solid.</source>
+        <translation>Symulacja zakończyła się w chwili {time}, zanim cały metal zakrzepł.</translation>
+    </message>
+    <message>
         <source>The file does not say how the run was prepared, so warnings of the run can be missing.</source>
         <translation>Plik nie zawiera informacji o przygotowaniu symulacji, więc może w nim brakować jej ostrzeżeń.</translation>
     </message>

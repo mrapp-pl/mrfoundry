@@ -29,6 +29,8 @@ from mrfoundry.app import cli_solidify, solidification_series
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.side_panel import BREAK_OPPORTUNITY
+from mrfoundry.app.solidification_rows import solidification_rows
 from mrfoundry.app.solidification_series import (
     SolidificationPlayback,
     load_playback,
@@ -78,7 +80,7 @@ _METAL_SHAPE = (8, 6, 7)
 """The metal of :func:`_run` in voxels: 40 x 30 x (20 + 15) mm."""
 
 
-def _run(folder: Path, *, stop: bool = False) -> SolidificationRun:
+def _run(folder: Path, *, stop: bool = False, end_time_s: float = 1000.0) -> SolidificationRun:
     """A block of 40 x 30 x 20 mm with a riser of 15 mm on one corner."""
     registry = build_reader_registry()
     meshes = []
@@ -97,7 +99,7 @@ def _run(folder: Path, *, stop: bool = False) -> SolidificationRun:
         meshes[0],
         SolidificationInputs(
             settings=RunSettings(
-                end_time_s=1000.0, output_times_s=(0.5, 1.5), stop_when_solid=True
+                end_time_s=end_time_s, output_times_s=(0.5, 1.5), stop_when_solid=True
             ),
             alloy_id=fake.ALLOY,
             sand_material=fake.SAND,
@@ -131,6 +133,20 @@ def stopped(folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The file of a run that the user stopped."""
     path = folder / "stopped.h5"
     save_solidification_run(_run(tmp_path_factory.mktemp("stopped"), stop=True), path)
+    return path
+
+
+@pytest.fixture(scope="module")
+def unfinished_run(tmp_path_factory: pytest.TempPathFactory) -> SolidificationRun:
+    """A run that reached its end time before all metal was solid."""
+    return _run(tmp_path_factory.mktemp("unfinished"), end_time_s=2.0)
+
+
+@pytest.fixture(scope="module")
+def unfinished(folder: Path, unfinished_run: SolidificationRun) -> Path:
+    """The file of :func:`unfinished_run`."""
+    path = folder / "unfinished.h5"
+    save_solidification_run(unfinished_run, path)
     return path
 
 
@@ -450,6 +466,44 @@ def test_a_stopped_run_says_so(
     assert f"The run was stopped early, at {end:.4g} s." in window.notes_label.text()
 
 
+def test_unfinished_is_what_mrf_solidify_calls_incomplete(
+    tmp_path: Path, unfinished_run: SolidificationRun
+) -> None:
+    runs = {"unfinished": unfinished_run}
+    for name, stop in {"finished": False, "stopped": True}.items():
+        (tmp_path / name).mkdir()
+        runs[name] = _run(tmp_path / name, stop=stop)
+    said = {
+        name: cli_solidify._outcome(solidification_rows(run)).startswith("INCOMPLETE")
+        for name, run in runs.items()
+    }
+    assert said == {"unfinished": True, "finished": False, "stopped": True}
+    assert {name: playback_of(run.result).unfinished for name, run in runs.items()} == said
+
+
+def test_a_run_that_ended_before_all_metal_was_solid_says_so(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+    stopped: Path,
+    unfinished: Path,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, unfinished)
+    assert "The run ended at 2 s, before all metal was solid." in window.notes_label.text()
+    assert "stopped" not in window.notes_label.text()
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert "w chwili 2 s, zanim cały metal zakrzepł." in window.notes_label.text()
+    switcher.set_language("en")
+    qapp.processEvents()
+    # A finished run has no such note, and a stopped one has its own.
+    for path in (results, stopped):
+        assert _open(qapp, window, path)
+        assert "before all metal was solid" not in window.notes_label.text()
+
+
 def test_one_frame_is_shown_and_does_not_play(
     qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], one_frame: Path
 ) -> None:
@@ -493,6 +547,171 @@ def test_the_texts_follow_the_language(
     window.quantity_combo.setCurrentIndex(1)
     assert window.player.legend_title() == "Udział fazy stałej [%]"
     assert "," in window.player.time_label.text().split("t = ")[1]
+
+
+# -- the size of the window ----------------------------------------------------------------
+
+
+def _resize(qapp: QApplication, window: QWidget, width_px: int, height_px: int) -> None:
+    """Resize ``window`` and let the event loop deliver the layout and the refit."""
+    for _ in range(3):
+        window.resize(width_px, height_px)
+        for _ in range(5):
+            qapp.processEvents()
+
+
+def _smallest(qapp: QApplication, window: QWidget) -> tuple[int, int]:
+    _resize(qapp, window, 1, 1)
+    return window.width(), window.height()
+
+
+def _assert_texts_are_whole(window: SolidificationResultsWindow) -> None:
+    for label in (window.file_label, window.message_label, window.notes_label):
+        assert label.isHidden() or label.height() >= label.heightForWidth(label.width())
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_long_name_does_not_make_the_window_wider(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+) -> None:
+    switcher.set_language(language)
+    window = make_window()
+    window.show()
+    assert _open(qapp, window, results)
+    short_px, _ = _smallest(qapp, window)
+    assert window.file_label.y() < window.open_button.geometry().bottom()  # beside the button
+
+    # The name is made up and not on the disk, where the path could be too long for Windows.
+    monkeypatch.setattr(
+        "mrfoundry.app.solidification_results_window.load_playback",
+        lambda path: load_playback(results if path.name.startswith("a") else path),
+    )
+    long = tmp_path / ("a" * 192 + "<b>_1.h5")
+    assert window.open_file(long)
+    for close in (False, True):  # "Reading ...", then "... is still being read"
+        if close:
+            assert not window.close()
+        assert long.name in window.message_label.full_text()
+        assert _smallest(qapp, window)[0] <= short_px
+    _wait(qapp, lambda: not window.is_busy)
+    assert window.path == long
+    assert _smallest(qapp, window)[0] <= short_px
+    _assert_texts_are_whole(window)
+    # The whole name is there, wrapped and in the tool tip, and is not read as markup.
+    assert window.file_label.text().replace(BREAK_OPPORTUNITY, "").endswith(f": {long.name}")
+    assert "&lt;b&gt;" in window.file_label.toolTip()
+    assert window.file_label.y() > window.open_button.geometry().bottom()  # a row of its own
+
+    assert not _open(qapp, window, tmp_path / ("b" * 200 + ".h5"))
+    width_px, height_px = _smallest(qapp, window)
+    assert width_px <= short_px
+    assert height_px <= 720
+    _assert_texts_are_whole(window)
+
+    assert _open(qapp, window, results)
+    assert _smallest(qapp, window)[0] == short_px
+    assert window.file_label.text().endswith(": run.h5")
+    assert window.file_label.y() < window.open_button.geometry().bottom()
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25])
+def test_a_long_name_with_spaces_does_not_make_the_window_too_high(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scale: float,
+) -> None:
+    monkeypatch.setattr(
+        "mrfoundry.app.solidification_results_window.load_playback",
+        lambda _path: load_playback(results),
+    )
+    window = make_window()
+    font = window.font()
+    font.setPointSizeF(font.pointSizeF() * scale)
+    window.setFont(font)
+    window.show()
+    assert _open(qapp, window, results.with_name("copy of the cover " * 8 + ".h5"))
+    width_px, height_px = _smallest(qapp, window)
+    assert width_px >= 440  # narrower, the notes would take too many lines
+    assert height_px <= 720
+    assert window.file_label.y() > window.open_button.geometry().bottom()
+    _assert_texts_are_whole(window)
+
+
+def test_the_name_is_beside_the_button_whenever_it_fits_there(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "mrfoundry.app.solidification_results_window.load_playback",
+        lambda _path: load_playback(results),
+    )
+    window = make_window()
+    window.show()
+    assert _open(qapp, window, results.with_name("casting_4711_solidification.h5"))
+
+    def beside() -> bool:
+        return window.file_label.y() < window.open_button.geometry().bottom()
+
+    _resize(qapp, window, 1000, 760)
+    assert beside()
+    _smallest(qapp, window)
+    assert not beside()
+    _resize(qapp, window, 1000, 760)
+    assert beside()
+    # A larger font takes the place away without a change of the text or of the width.
+    font = window.font()
+    font.setPointSizeF(font.pointSizeF() * 6)
+    window.file_label.setFont(font)
+    for _ in range(5):
+        qapp.processEvents()
+    assert not beside()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the 3D view has no size to measure")
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("case", ["finished", "stopped", "message"])
+def test_a_low_window_cuts_off_no_number_of_the_color_bar(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+    stopped: Path,
+    language: str,
+    case: str,
+) -> None:
+    switcher.set_language(language)
+    window = make_window(view_3d=True)
+    window.show()
+    assert _open(qapp, window, results if case == "finished" else stopped)
+    if case == "message":
+        assert not _open(qapp, window, results.with_name("missing.h5"))
+    plotter, player = window.plotter, window.player
+    assert plotter is not None
+    assert player is not None
+    for size in ((640, 480), (1, 1)):
+        _resize(qapp, window, *size)
+        assert plotter.height() >= 140
+        assert window.width() <= 1280
+        assert window.height() <= 720
+        assert window.warnings_text.height() >= 40
+        _assert_texts_are_whole(window)
+        labels = player._legend_label_actors
+        assert labels
+        for label in labels:
+            box = [0.0] * 4
+            label.GetBoundingBox(plotter.renderer, box)
+            _x, y = label.GetPositionCoordinate().GetComputedDisplayValue(plotter.renderer)
+            assert y + box[2] >= 0
 
 
 # -- files that cannot be shown ------------------------------------------------------------
@@ -570,7 +789,8 @@ def test_a_file_that_cannot_be_shown_leaves_the_open_result(
 
     path = make(results, tmp_path)
     assert not _open(qapp, window, path)
-    assert window.message_label.text() == f"{path.name} was not opened. {reason}"
+    # The name of the folder of the test is so long that the shown text can have breaks in it.
+    assert window.message_label.full_text() == f"{path.name} was not opened. {reason}"
     assert not window.message_label.isHidden()
     assert window.player is player
     assert (player.frame_index, window.quantity_combo.currentIndex()) == (2, 1)
