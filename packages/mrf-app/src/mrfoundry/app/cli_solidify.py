@@ -14,10 +14,10 @@ profile. This module has no formula and no default for a physical value. Nothing
 project; the file is only read.
 
 Everything that is missing is named in one error before the grid is made. Then the command prints
-the inputs of the file and the estimate. On a terminal it asks whether to start, unless ``--yes`` is
-given. Without a terminal there is nobody to ask, so ``--yes`` or ``--estimate-only`` is required,
-and the command says so before any work. ``--max-minutes`` and ``--max-memory-mb`` refuse a run
-whose estimate is larger.
+the inputs of the file, the values of the materials and the estimate. On a terminal it asks whether
+to start, unless ``--yes`` is given. Without a terminal there is nobody to ask, so ``--yes`` or
+``--estimate-only`` is required, and the command says so before any work. ``--max-minutes`` and
+``--max-memory-mb`` refuse a run whose estimate is larger.
 
 While it runs, a line on stderr that is written again and again shows the progress, only when
 stderr is a terminal. Ctrl-C ends the run after the current step: the result up to that time is
@@ -30,8 +30,7 @@ that fails keeps the rest from being done: a stdout without a reader does not st
 ``-o``, and a result that cannot be stored is still printed.
 
 ``-o`` stores the whole result as an HDF5 file (``docs/solidification-results-format.md``). It
-needs h5py, which the installed program does not have yet (issue #2435); this is checked first. It
-holds every warning of the run.
+needs h5py; without it ``-o`` is refused before the run. The file holds every warning of the run.
 
 The results go to stdout and the warnings to stderr. Exit codes: 0 success (warnings allowed, also
 when not all metal is solid at the end time), 1 error, a refused run or the answer no, 2 invalid
@@ -60,7 +59,13 @@ from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE, positive_len
 from mrfoundry.app.cli_gating import _require_replaceable, _same_file
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.path_checks import path_exists, path_is_file
-from mrfoundry.core.materials import MaterialLoadError, load_materials
+from mrfoundry.core.materials import (
+    MaterialLoadError,
+    ResolvedMaterial,
+    ScalarProperty,
+    TableProperty,
+    load_materials,
+)
 from mrfoundry.core.profile import (
     ProfileLoadError,
     ProfileResolutionError,
@@ -76,6 +81,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.solidification_input_file import SolidificationInputFile
     from mrfoundry.app.solidification_rows import EstimateRows, SolidificationRows, TimeCell
     from mrfoundry.geometry.model_readers import ReaderRegistry
+    from mrfoundry.mesh import MaterialDomain
     from mrfoundry.project import LoadedProject
     from mrfoundry.solid import OuterCondition
     from mrfoundry.workflow import (
@@ -89,6 +95,7 @@ if TYPE_CHECKING:
 __all__ = [
     "add_solidify_parser",
     "estimate_lines",
+    "material_lines",
     "run_solidify",
     "solidification_lines",
     "warning_texts",
@@ -103,6 +110,24 @@ _KINDS: Final[Mapping[str, str]] = {
     "gating": "gating system",
 }
 """The kinds of metal by the value of ``MaterialCategory``."""
+
+_PROPERTIES: Final[Mapping[str, str]] = {
+    "density_solid_kg_per_m3": "solid density",
+    "density_liquid_kg_per_m3": "liquid density",
+    "liquidus_temperature_k": "liquidus",
+    "solidus_temperature_k": "solidus",
+    "melting_temperature_k": "melting temperature",
+    "solid_fraction": "solid fraction",
+    "latent_heat_j_per_kg": "latent heat",
+    "enthalpy_j_per_kg": "enthalpy",
+    "specific_heat_j_per_kg_k": "specific heat",
+    "thermal_conductivity_w_per_m_k": "thermal conductivity",
+    "heat_transfer_coefficient_w_per_m2_k": "heat transfer coefficient",
+}
+"""The properties of the materials that a run uses, in the order they are shown."""
+
+_ONLY_CHECKED: Final = ("liquidus_temperature_k", "solidus_temperature_k")
+"""Properties that a run only checks when the alloy has a ``solid_fraction`` table."""
 
 _LOST_FIELDS: Final = (
     "without a results file (-o) the curves of the thermocouples and the fields at output_times_s "
@@ -300,10 +325,13 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
 
     shown = _unique(warning.message for warning in (*bodies.warnings, *prepared.warnings))
     _print_warnings(shown, err)
+    assert resolver is not None  # without one, the materials are missing
+    assert resolver.materials is not None  # the same
     printer = _Printer(out)
     printer.show(
         [
             *input_lines(given, bodies.bodies),
+            *material_lines(given, prepared.domain.domain, resolver.materials),
             f"casting size in voxels: {_size(casting_size_m(prepared.domain.domain))}",
             f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm",
             *estimate_lines(
@@ -919,6 +947,90 @@ def input_lines(given: SolidificationInputFile, bodies: Sequence[MoldAssemblyBod
         x, y, z = (_shown(m_to_mm(value)) for value in point.position_m)
         lines.append(f"input thermocouple {point.name}: x {x}, y {y}, z {z} mm")
     return lines
+
+
+def material_lines(
+    given: SolidificationInputFile,
+    domain: MaterialDomain,
+    materials: Mapping[str, ResolvedMaterial],
+) -> list[str]:
+    """The values of the materials in ``domain``, before the run, so that a wrong one shows there.
+
+    ``materials`` are those passed to the run. One line for each: the alloy, the sand, the
+    materials of the other bodies, then each contact of the alloy with one of them.
+    """
+    present = [entry for entry in domain.table.entries if domain.cells_of(entry.material_id)]
+    metals = [entry for entry in present if entry.category.is_metal]
+    molds = [entry for entry in present if not entry.category.is_metal]
+    alloy = metals[0].material  # all metal is one alloy
+    assert given.sand_material is not None  # missing_inputs has named it otherwise
+    uses = {alloy: ["alloy"]}
+    # The roles are those of the inputs: in the domain a core is sand.
+    for name, role in (
+        (given.sand_material, "sand"),
+        *((body.material, body.role.value) for body in given.bodies),
+    ):
+        if any(mold.material == name for mold in molds):
+            assert name is not None  # as the material of a mold cell
+            if role not in uses.setdefault(name, []):
+                uses[name].append(role)
+    lines = [
+        f"material {name}: {', '.join([*use, *_property_texts(materials[name])])}"
+        for name, use in uses.items()
+    ]
+    touching = {
+        mold.material
+        for mold in molds
+        if any(domain.face_area_m2(metal.material_id, mold.material_id) > 0.0 for metal in metals)
+    }
+    for name in uses:
+        lines += [
+            f"contact {alloy} with {name}: {', '.join(_property_texts(contact))}"
+            for contact in materials.values()
+            if name in touching
+            and (contact.material.alloy_id, contact.material.mold_id) == (alloy, name)
+        ]
+    return lines
+
+
+def _property_texts(material: ResolvedMaterial) -> list[str]:
+    """The values of ``material`` that the run uses, each with its unit."""
+    entries = {resolved.entry.prop: resolved.entry for resolved in material.entries.values()}
+    fraction = entries.get("solid_fraction")
+    if fraction is None or fraction.basis != "volume":
+        entries.pop("density_liquid_kg_per_m3", None)  # only converts a fraction by volume
+    return [
+        f"{label} {_property_value(entries[prop])}"
+        + (" only for checks" if fraction is not None and prop in _ONLY_CHECKED else "")
+        for prop, label in _PROPERTIES.items()
+        if prop in entries
+    ]
+
+
+def _property_value(entry: ScalarProperty | TableProperty) -> str:
+    if isinstance(entry, ScalarProperty):
+        if entry.unit == "K":
+            return _temperature(entry.value)
+        return f"{_shown(entry.value)} {entry.unit}"
+    points = list(zip(entry.temperature_k, entry.values, strict=True))
+    low, high = min(entry.values), max(entry.values)
+    if entry.prop == "solid_fraction":
+        # The range of the whole table would hide where the metal freezes.
+        solid_k = max(at for at, value in points if value == high)
+        liquid_k = min(at for at, value in points if value == low)
+        return (
+            f"{_shown(high)} to {_shown(low)} by {entry.basis} "
+            f"from {_temperature_range(solid_k, liquid_k)}"
+        )
+    values = _shown(low) if low == high else f"{_shown(low)} to {_shown(high)}"
+    return f"{values} {entry.unit} from {_temperature_range(points[0][0], points[-1][0])}"
+
+
+def _temperature_range(low_k: float, high_k: float) -> str:
+    return (
+        f"{_shown(low_k)} to {_shown(high_k)} K "
+        f"({_shown(k_to_degc(low_k))} to {_shown(k_to_degc(high_k))} degC)"
+    )
 
 
 def estimate_lines(rows: EstimateRows, *, may_end_earlier: bool) -> list[str]:
