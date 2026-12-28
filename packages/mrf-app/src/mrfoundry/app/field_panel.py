@@ -181,6 +181,7 @@ from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     OBSERVER_FAILED_QUANTITY,
     PROFILE_MATERIALS_QUANTITY,
+    SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
 )
@@ -197,6 +198,11 @@ DEFAULT_SLICE_AXIS = 1
 """Axis of the first slice shown after an analysis: Y, a vertical section through the middle."""
 
 _PANEL_MIN_WIDTH_PX = 260
+
+_SEPARATE_RISER_NAME_RE: Final = re.compile(
+    r"the model of riser (?P<name>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\") holds "
+)
+"""The quoted name of the riser in the message of a :data:`SEPARATE_RISERS_QUANTITY` warning."""
 
 _FIRST_LAYER_NUMBER = 1
 """Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
@@ -408,6 +414,8 @@ class FieldPanel(QDockWidget):
 
         self.warnings_label = SelectableLabel(body)
         self.warnings_label.setWordWrap(True)
+        # A warning can hold a name the user gave, which is never markup.
+        self.warnings_label.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
@@ -1293,6 +1301,19 @@ class FieldPanel(QDockWidget):
                 "the mold, the metal freezes sooner in the calculation than in reality. Give the "
                 "real height of the mold above the open top."
             ).format(height=self.mm(warning.value))
+        if warning.quantity == SEPARATE_RISERS_QUANTITY and warning.value is not None:
+            named = _SEPARATE_RISER_NAME_RE.match(warning.message)
+            if named is not None:
+                return self.tr(
+                    "The model of riser {name} holds {count} separate bodies. They have one common "
+                    "solidification time, that of the last one, so a riser that is solid earlier "
+                    "does not show. Give each riser a file of its own."
+                ).format(name=named["name"], count=int(warning.value))
+            return self.tr(
+                "The model of one riser holds {count} separate bodies. They have one common "
+                "solidification time, that of the last one, so a riser that is solid earlier does "
+                "not show. Give each riser a file of its own."
+            ).format(count=int(warning.value))
         if warning.quantity == OBSERVER_FAILED_QUANTITY:
             return self.tr(
                 "An additional calculation of the solidification simulation failed after its last "
