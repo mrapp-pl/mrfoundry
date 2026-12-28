@@ -726,7 +726,8 @@ status bar and in the project list.
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
 - The import warnings stored with an analysis appear in the Distance field panel too. For an analysis
   from before mrFOUNDRY turned triangles that face the wrong way, the warnings caused by such triangles
-  are left out when the import turns them now: running the analysis again is enough.
+  are left out when the import turns them now: running the analysis again is enough. The counts in
+  the status bar and in the project list leave them out too; `mrf info` counts all stored warnings.
 
 ## Saving and the .mrcast file
 

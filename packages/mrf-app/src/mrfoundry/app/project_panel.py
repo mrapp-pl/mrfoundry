@@ -7,17 +7,18 @@ or its range with the three edges in the tool tip), the thinnest wall in millime
 estimate with its uncertainty, "not determined" when part of the solid is not resolved; see
 :mod:`mrfoundry.app.wall_text`), the solidification modulus of the whole casting in
 millimeters (ADR 0005; an en dash for analyses stored before it was computed, see
-:mod:`mrfoundry.app.modulus_text`), and the number of warnings. The columns are as wide as
-their headers and contents, and the panel as wide as the columns. The values come in meters
-from the stored :class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only
-(rule 1). A click on a row, or Enter on the selected row, asks the window to show that analysis's
+:mod:`mrfoundry.app.modulus_text`), and the number of warnings that the Distance field panel
+lists for it (issue #2861). The columns are as wide as their headers and contents, and the panel
+as wide as the columns. The values come in meters from the stored
+:class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only (rule 1).
+A click on a row, or Enter on the selected row, asks the window to show that analysis's
 stored distance field; the arrow keys only move the selection, so moving through the list reads
 no field and opens no message.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.analysis_version_text import without_unturned_triangles
 from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
 from mrfoundry.app.modulus_text import (
     current_modulus_version,
@@ -58,6 +60,7 @@ from mrfoundry.core.units import (
     format_significant,
     m_to_mm,
 )
+from mrfoundry.geometry.surface_mesh import ImportWarning
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
 __all__ = [
@@ -235,6 +238,7 @@ class ProjectPanel(QDockWidget):
         self._project: Project | None = None
         self._path: Path | None = None
         self._shown_record: AnalysisRecord | None = None
+        self._import_warnings: tuple[ImportWarning, ...] = ()
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
 
@@ -269,6 +273,15 @@ class ProjectPanel(QDockWidget):
         self._project = project
         self._path = path
         self._fill_list()
+        self.retranslate_ui()
+
+    def set_import_warnings(self, import_warnings: Iterable[ImportWarning]) -> None:
+        """Count the warnings of the listed analyses as the Distance field panel lists them.
+
+        ``import_warnings`` are those of reading the model of the project now. They tell whether
+        the import turns triangles that it did not turn when an older version stored an analysis.
+        """
+        self._import_warnings = tuple(import_warnings)
         self.retranslate_ui()
 
     @property
@@ -497,10 +510,11 @@ class ProjectPanel(QDockWidget):
 
     def _row(self, record: AnalysisRecord) -> list[str]:
         wall = self.wall_cell_text(record)
+        warnings = without_unturned_triangles(record.warnings, record, self._import_warnings)
         return [
             format_analysis_time(record.created_at, DATE_FORMAT),
             format_spacing_range_mm(record.spacing_m, decimal_point=self.decimal_point()),
             wall,
             self.modulus_cell_text(record),
-            str(len(record.warnings)),
+            str(len(warnings)),
         ]
