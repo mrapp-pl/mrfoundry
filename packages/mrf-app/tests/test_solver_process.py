@@ -14,7 +14,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -60,6 +60,24 @@ def _received_result(connection: Any) -> tuple[str, Any]:
     kind, sizes = connection.recv()
     assert len(sizes) == 1
     return kind, pickle.loads(connection.recv_bytes())
+
+
+def _start_thread(target: Callable[[], object]) -> threading.Event:
+    """Run ``target`` in a thread; the event is set when it has ended.
+
+    Not a timed ``Thread.join``: on Windows with Python 3.13 it can block until the thread ends
+    (#2794), so a test of a thread that hangs would hang too.
+    """
+    ended = threading.Event()
+
+    def run() -> None:
+        try:
+            target()
+        finally:
+            ended.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    return ended
 
 
 @pytest.fixture(autouse=True)
@@ -133,15 +151,13 @@ def test_cancel_ends_the_child_within_a_bounded_time() -> None:
             except BaseException as error:
                 outcome.append(error)
 
-        waiter = threading.Thread(target=wait_for_job)
-        waiter.start()
+        ended = _start_thread(wait_for_job)
         assert started.wait(CANCEL_LIMIT_S * 6)
         begin = time.monotonic()
         process.cancel()
-        waiter.join(CANCEL_LIMIT_S)
+        assert ended.wait(CANCEL_LIMIT_S)
         elapsed_s = time.monotonic() - begin
 
-        assert not waiter.is_alive()
         assert elapsed_s < CANCEL_LIMIT_S
         assert not process.is_alive()
         assert len(outcome) == 1
@@ -223,16 +239,24 @@ def test_a_close_survives_a_child_reaped_by_another_thread(
 def test_a_runner_that_cannot_be_closed_does_not_stop_the_exit_handler(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    broken = SolverProcess(jobs.sleep_quietly)
-    other = SolverProcess(jobs.sleep_quietly)
+    for _ in range(2):
+        SolverProcess(jobs.sleep_quietly)
+    close = SolverProcess.close
+    closed: list[SolverProcess[Any]] = []
 
-    def fail() -> None:
-        raise OSError("cannot end it")
+    def fail_the_first(process: SolverProcess[Any]) -> None:
+        # The first, because the order of the set of runners is not known.
+        closed.append(process)
+        if len(closed) == 1:
+            raise OSError("cannot end it")
+        close(process)
 
-    monkeypatch.setattr(broken, "cancel", fail)
+    monkeypatch.setattr(SolverProcess, "close", fail_the_first)
     solver_process._end_live_processes()
 
-    assert not other.is_alive()
+    assert len(closed) == 2
+    broken = closed[0]
+    assert _solver_children() == [broken._process]
     monkeypatch.undo()
     broken.close()
 
@@ -438,13 +462,11 @@ def test_close_from_another_thread_while_waiting_reports_a_cancel() -> None:
         except BaseException as error:
             outcome.append(error)
 
-    waiter = threading.Thread(target=wait_for_job)
-    waiter.start()
+    ended = _start_thread(wait_for_job)
     assert started.wait(CANCEL_LIMIT_S * 6)
     process.close()
-    waiter.join(CANCEL_LIMIT_S)
 
-    assert not waiter.is_alive()
+    assert ended.wait(CANCEL_LIMIT_S)
     assert len(outcome) == 1
     assert isinstance(outcome[0], JobCancelledError)
     with pytest.raises(RuntimeError, match="closed"):
@@ -518,14 +540,11 @@ def test_a_close_from_another_thread_lets_the_final_step_finish(tmp_path: Path) 
     process = SolverProcess(jobs.save_slowly, (str(target), 0.5))
     saving = threading.Event()
     outcome: list[str] = []
-    waiter = threading.Thread(
-        target=lambda: outcome.append(process.wait(lambda message: saving.set()))
-    )
-    waiter.start()
+    ended = _start_thread(lambda: outcome.append(process.wait(lambda message: saving.set())))
     assert saving.wait(CANCEL_LIMIT_S * 6)
     process.close()
-    waiter.join(CANCEL_LIMIT_S)
 
+    assert ended.wait(CANCEL_LIMIT_S)
     assert outcome == ["saved"]
     assert target.read_text(encoding="utf-8") == "complete"
 
@@ -760,12 +779,10 @@ def test_the_priority_option_is_honored(
     monkeypatch.setattr(solver_process, "_lower_priority", lambda: lowered.append(True))
     here, there = multiprocessing.Pipe(duplex=False)
     # In a thread: the job runner ignores SIGINT only in a main thread.
-    runner = threading.Thread(
-        target=solver_process._run_job,
-        args=(there, jobs.count_to, (1,), below_normal_priority, there),
+    ended = _start_thread(
+        lambda: solver_process._run_job(there, jobs.count_to, (1,), below_normal_priority, there)
     )
-    runner.start()
-    runner.join(CANCEL_LIMIT_S)
+    assert ended.wait(CANCEL_LIMIT_S)
     messages = [here.recv(), _received_result(here)]
     here.close()
 
@@ -788,10 +805,9 @@ def test_an_answer_for_a_parent_that_closed_its_end_is_dropped() -> None:
             errors.append(error)
 
     # In a thread: the job runner ignores SIGINT only in a main thread.
-    runner = threading.Thread(target=run)
-    runner.start()
-    runner.join(CANCEL_LIMIT_S)
+    ended = _start_thread(run)
 
+    assert ended.wait(CANCEL_LIMIT_S)
     assert errors == []
 
 
@@ -804,11 +820,8 @@ def test_a_failed_priority_change_is_sent_to_the_parent_as_a_warning(
     monkeypatch.setattr(solver_process, "_lower_priority", fail)
     here, there = multiprocessing.Pipe(duplex=False)
     # In a thread: the job runner ignores SIGINT only in a main thread.
-    runner = threading.Thread(
-        target=solver_process._run_job, args=(there, jobs.count_to, (0,), True, there)
-    )
-    runner.start()
-    runner.join(CANCEL_LIMIT_S)
+    ended = _start_thread(lambda: solver_process._run_job(there, jobs.count_to, (0,), True, there))
+    assert ended.wait(CANCEL_LIMIT_S)
     messages = [here.recv(), _received_result(here)]
     here.close()
 
