@@ -7,7 +7,8 @@ Usage::
 ``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
 STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
 has no such solid (an STL import, or a STEP import whose solid could not be stored) is an
-error, and so is a project whose STEP model can no longer be read. The output must end in
+error, and so is a project whose STEP model can no longer be read or has another size than the
+solid made from it. The output must end in
 ``.step`` or ``.stp``. It takes the STEP file with ``-o/--output``, like ``mrf import`` and
 ``mrf report``; the older second positional argument still works, and giving both or neither is
 a usage error (exit code 2).
@@ -41,8 +42,8 @@ def add_step_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
             "of mass, inertia); on a mismatch nothing is written. A project imported from an STL "
             "file has no solid, nor has a STEP import whose solid could not be stored "
             "(mrf import warns then). The STEP model the solid was made from is read first; "
-            "if it is refused, nothing is written. AP242 is written as AP242DIS, the Draft "
-            "International Standard version of AP242."
+            "if it is refused or the solid has another size, nothing is written. AP242 is "
+            "written as AP242DIS, the Draft International Standard version of AP242."
         ),
     )
     export_step.add_argument("project", help="the .mrcast project file")
