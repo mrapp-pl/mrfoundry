@@ -132,7 +132,8 @@ instead of `-o casting.h5`.
   of the whole casting.
 - `all metal solid after:` is the time from the full mold until the last metal is solid.
 - `casting:` and a line `body ...:` for each riser and the gating system have the time of that body. A
-  riser that is solid before the casting can no longer feed it. **Give each riser a model file of its
+  riser that is solid before the casting can no longer feed it. One that is solid after it may still not
+  [reach all of the casting](#metal-that-no-riser-reaches). **Give each riser a model file of its
   own:** two risers in one file have one time, that of the last one of them.
 - `last place to freeze:` gives a point in the coordinates of the model. In the casting it is a place
   that the riser may not feed; in a riser it is where you want it.
@@ -146,6 +147,54 @@ instead of `-o casting.h5`.
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
   first run, so that the estimate of the finer run is realistic.
 - Run the final variant with two voxel sizes. If the times differ much, both are still inexact.
+
+### Metal that no riser reaches
+
+The times say which body was solid last. They do not say whether the riser could reach the metal: a thin
+section between them can be solid long before. Add `--pockets` to the command to list the pockets of metal
+that were cut off from **every** riser while they were not solid. The run then takes longer; the estimate
+counts it. The window of the app does not show them yet.
+
+All values below are fictitious, so only compare the lines with each other. First a cube of 60 mm with a
+riser of 40 x 40 x 50 mm on it, which is too small:
+
+```text
+casting: solid after 11.64 s, volume 216 cm3
+body riser: riser, solid after 8.937 s, volume 80 cm3
+pockets: 1 cut off from every riser while not solid; places to look at, not a verdict
+pocket 1: at 8.938 s, near x 28.75, y 28.75, z 36.25 mm, 14.25 cm3 not solid (6.6 % of the casting), the riser it was connected to was solid first
+```
+
+The times say the same here: the riser is solid before the casting. Now two blocks of 40 mm, joined by a
+bar of 20 x 20 x 40 mm, with one riser of 40 x 40 x 60 mm on the first block:
+
+```text
+casting: solid after 7.41 s, volume 144 cm3
+body riser: riser, solid after 7.511 s, volume 96 cm3
+last place to freeze: x 21.25, y 18.75, z 46.25 mm, in the riser
+pockets: 1 cut off from every riser while not solid; places to look at, not a verdict
+pocket 1: at 2.667 s, near x 98.75, y 18.75, z 18.75 mm, 22.88 cm3 not solid (15.9 % of the casting), the metal between it and the riser was solid
+```
+
+The times look fine: the riser is solid last. But the bar was solid after 2.7 s, and the second block had to
+freeze without the riser. A larger riser on the first block does not help it. A riser of its own, a thicker
+bar or a chill on the second block can.
+
+How to read a pocket:
+
+- **It is a place to look at, not a defect.** How much metal it lacks depends on the shrinkage of the
+  alloy, which the simulation does not use.
+- The volume is that of the voxels that were not **fully** solid at that time, also where they were nearly
+  solid. It is not the size of a cavity. Metal of the gating system is not counted.
+- The times are those of the simulation, so all its warnings hold for the pockets too. **Repeat the run with
+  a smaller voxel**: with half the voxel size the pocket of a cube like the first one became smaller by a
+  fifth. Pockets of fewer than 27 voxels are only counted.
+- **No pocket is no sign of a sound casting.** A riser counts until its last voxel is fully solid, even when it
+  has hardly any liquid left. The feeding distance and porosity along the middle of a wall are not
+  covered.
+- Do not add up the volumes. Metal that melted again can be in the list twice.
+- Without a riser in the input file the command says so and lists nothing: then all metal is without one from
+  the start.
 
 ## In the app
 

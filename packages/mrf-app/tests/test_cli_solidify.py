@@ -33,6 +33,8 @@ from mrfoundry.project import load_project
 from mrfoundry.solid import (
     Adiabatic,
     Convection,
+    IsolationCause,
+    LiquidRegions,
     NativeUpdateStep,
     OuterConditions,
     RunSettings,
@@ -40,6 +42,8 @@ from mrfoundry.solid import (
 )
 from mrfoundry.workflow import (
     BodyRole,
+    CutOffPocket,
+    CutOffPockets,
     MoldAssemblyBody,
     RunProgress,
     SolidificationInputs,
@@ -857,6 +861,146 @@ def test_a_result_that_cannot_be_saved_is_still_printed(
         err.splitlines()[-1]
         == f"error: the results file {bench.results} was not written: disk full"
     )
+
+
+# --- the pockets --------------------------------------------------------------------------
+
+
+def _pocket(cause: IsolationCause, **more: object) -> CutOffPocket:
+    given: dict[str, object] = {
+        "cause": cause,
+        "time_s": 2.5,
+        "center_m": (0.0125, 0.0175, 0.0225),
+        "cell_count": 40,
+        "volume_m3": 5e-6,
+        "casting_share": 0.078125,
+        "connected_again_s": None,
+        **more,
+    }
+    return CutOffPocket(**given)  # type: ignore[arg-type]
+
+
+def test_a_riser_that_froze_first_leaves_a_pocket(bench: Bench) -> None:
+    bench.write(INPUTS + RISER)
+    code, plain, plain_err = bench.solidify("-o", bench.results, "--yes")
+    assert code == cli.EXIT_OK, plain_err
+    assert "pocket" not in plain
+    without = load_solidification_result(bench.results)
+    code, out, err = bench.solidify("-o", bench.results, "--yes", "--force", "--pockets")
+    assert code == cli.EXIT_OK, err
+    lines = _lines(out)
+    assert lines["pockets"].startswith("1 cut off from every riser while not solid; places to look")
+    text = lines["pocket 1"]
+    riser_s = lines["body riser 1"].split(", ")[1].removeprefix("solid after ").removesuffix(" s")
+    found = re.fullmatch(
+        r"at (.*) s, near x (.*), y (.*), z (.*) mm, (.*) cm3 not solid \((.*) % of the casting\), "
+        r"the riser it was connected to was solid first",
+        text,
+    )
+    assert found is not None, text
+    # The step in which the last cell of the riser became solid, and never before it.
+    assert 0.0 <= float(found[1]) - float(riser_s) < 0.03
+    assert all(0.0 < float(found[axis]) < EDGE_MM for axis in (2, 3, 4))
+    assert float(found[6]) == pytest.approx(100.0 * float(found[5]) / 64.0, abs=0.06)
+    # The same run otherwise; the pockets are not in the file.
+    for name in ("result", "casting", "all metal solid after", "last place to freeze", "warnings"):
+        assert _lines(plain)[name] == lines[name]
+    assert err == plain_err
+    stored = load_solidification_result(bench.results)
+    np.testing.assert_array_equal(stored.solidification_time_s, without.solidification_time_s)
+    assert list(stored.provenance["observers"]) == ["liquid_regions"]
+
+
+def test_the_estimate_counts_the_memory_of_the_pockets(bench: Bench) -> None:
+    fine = INPUTS.replace("spacing_m = 0.005", "spacing_m = 0.0025")
+    assert fine != INPUTS
+    bench.write(fine + RISER)
+    memory = []
+    for options in ((), ("--pockets",)):
+        code, out, err = bench.solidify("--estimate-only", *options)
+        assert code == cli.EXIT_OK, err
+        assert "\npocket" not in out
+        memory.append(float(_lines(out)["estimate memory"].removesuffix(" MB")))
+    assert memory[0] < memory[1]
+
+
+def test_without_a_riser_there_are_no_pockets_to_list(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mrfoundry.solid.LiquidRegions", None)  # nothing is followed
+    code, out, err = bench.solidify("--no-file", "--yes", "--pockets")
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["pockets"] == (
+        "not listed, because there is no riser: all metal is without one from the start"
+    )
+
+
+def test_a_riser_without_a_voxel_is_no_riser(bench: Bench) -> None:
+    trimesh.creation.box(bounds=((1, 30, EDGE_MM), (2, 31, 41))).export(bench.folder / "pin.stl")
+    bench.write(INPUTS + _riser("pin"))
+    code, out, err = bench.solidify("--no-file", "--yes", "--pockets")
+    assert code == cli.EXIT_OK, err
+    assert "there is no riser" in _lines(out)["pockets"]
+
+
+def test_pockets_that_cannot_be_found_do_not_cost_the_result(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: LiquidRegions) -> None:
+        raise RuntimeError("fictitious")
+
+    monkeypatch.setattr(LiquidRegions, "finish", fail)
+    bench.write(INPUTS + RISER)
+    code, out, err = bench.solidify("-o", bench.results, "--yes", "--pockets")
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["pockets"] == "not known, see the warnings"
+    assert "liquid_regions" in err
+    assert bench.results.exists()
+
+
+def test_the_lines_of_the_pockets(bench: Bench) -> None:
+    domain = _direct(bench).result.domain
+    causes = [cause for cause in IsolationCause if cause is not IsolationCause.INHERITED]
+    found = CutOffPockets(True, tuple(_pocket(cause) for cause in causes), 2, 9.0)
+    lines = cli_solidify.pocket_lines(found, domain)
+    where = "near x 12.5, y 17.5, z 22.5 mm, 5 cm3 not solid (7.8 % of the casting)"
+    assert lines == [
+        "pockets: 4 cut off from every riser while not solid; places to look at, not a verdict",
+        f"pocket 1: at 2.5 s, {where}, not connected to a riser from the start",
+        f"pocket 2: at 2.5 s, {where}, the metal between it and the riser was solid",
+        f"pocket 3: at 2.5 s, {where}, the riser it was connected to was solid first",
+        f"pocket 4: at 2.5 s, {where}, it was solid and melted again",
+        "pockets too small for this grid: 2 of fewer than 27 voxels, not listed; a smaller voxel "
+        "can show whether they are real",
+    ]
+    start = _pocket(IsolationCause.NO_RISER, time_s=0.0, connected_again_s=90.0)
+    [_, line] = cli_solidify.pocket_lines(CutOffPockets(True, (start,), 0, 99.0), domain)
+    assert line.startswith("pocket 1: from the start, near x")
+    assert line.endswith(", connected with a riser again at 90 s (1.5 min)")
+    [none] = cli_solidify.pocket_lines(CutOffPockets(True, (), 0, 9.0), domain)
+    assert none == (
+        "pockets: none was found that was cut off from every riser while not solid; this does not "
+        "show that the casting is sound"
+    )
+
+
+def test_of_many_pockets_the_largest_are_printed_and_the_others_counted(bench: Bench) -> None:
+    domain = _direct(bench).result.domain
+    many = CutOffPockets(True, (_pocket(IsolationCause.CUT_OFF),) * 13, 0, 9.0)
+    lines = cli_solidify.pocket_lines(many, domain)
+    assert lines[0].startswith("pockets: 13 cut off")
+    assert len(lines) == 12
+    assert lines[-1] == "smaller pockets not shown: 3"
+
+
+def test_ctrl_c_prints_the_pockets_so_far(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        cli_solidify._ProgressLine, "show", lambda self, row: signal.raise_signal(signal.SIGINT)
+    )
+    bench.write(INPUTS + RISER)
+    code, out, _ = bench.solidify("--no-file", "--yes", "--pockets")
+    assert code == cli.EXIT_INTERRUPTED
+    assert "pockets: " in out
 
 
 # --- Ctrl-C -------------------------------------------------------------------------------
