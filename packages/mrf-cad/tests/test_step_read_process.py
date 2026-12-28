@@ -33,6 +33,7 @@ from mrfoundry.cad import (
     StepReadCrashError,
     StepReader,
     StepReadTimeoutError,
+    close_idle_step_readers,
     read_step,
     read_step_with_unit,
     shape_signature,
@@ -455,6 +456,55 @@ def test_a_reader_beyond_the_idle_ones_that_are_kept_is_stopped(
     finally:
         for reader in (*kept, extra):
             reader.close()
+
+
+def test_the_idle_reader_is_ended_and_a_later_read_starts_a_new_one(
+    tmp_path: Path, no_idle_reader: None
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    close_idle_step_readers()  # nothing to end
+    assert not read_step(path).IsNull()
+    (first,) = step_read_process._idle_step_readers
+
+    close_idle_step_readers()
+
+    assert not first.is_alive()
+    assert first._connection.closed
+    assert step_read_process._idle_step_readers == []
+    assert not read_step(path).IsNull()
+    (second,) = step_read_process._idle_step_readers
+    assert second is not first
+    assert second.is_alive()
+
+
+def test_a_reader_that_another_thread_reads_with_is_not_ended(
+    tmp_path: Path, no_idle_reader: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    assert not read_step(path).IsNull()
+    (idle,) = step_read_process._idle_step_readers
+    reading, go_on = threading.Event(), threading.Event()
+    wait_for_message = _StepReader._wait_for_message
+
+    def wait_later(self: _StepReader, deadline: float) -> list[object]:
+        reading.set()  # the request is sent
+        assert go_on.wait(_READER_START_WAIT_S)
+        return wait_for_message(self, deadline)
+
+    monkeypatch.setattr(_StepReader, "_wait_for_message", wait_later)
+    shapes: list[TopoDS_Shape] = []
+    thread = threading.Thread(target=lambda: shapes.append(read_step(path)))
+    thread.start()
+    try:
+        assert reading.wait(_READER_START_WAIT_S)
+        close_idle_step_readers()
+        assert idle.is_alive()
+    finally:
+        go_on.set()
+        thread.join()
+
+    assert len(shapes) == 1
+    assert step_read_process._idle_step_readers == [idle]
 
 
 @pytest.mark.parametrize("timeout_s", [0.0, -1.0, float("nan"), float("inf"), True])
