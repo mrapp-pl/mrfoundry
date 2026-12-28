@@ -413,7 +413,8 @@ void init_column_pieces(ColumnPieces* self, nb::handle triangles, nb::handle col
                         nb::handle column_y, double band_x, double band_y) {
     const InputArray given = array_argument(triangles, "triangles");
     const std::size_t count = given.ndim() > 0 ? given.shape(0) : 0;
-    const InputArray corners = plain_array<double>(triangles, "triangles", "float64", {count, 3, 3});
+    const InputArray corners =
+        plain_array<double>(triangles, "triangles", "float64", {count, 3, 3});
     const InputArray x = plain_array<std::int64_t>(column_x, "column_x", "int64", {count});
     const InputArray y = plain_array<std::int64_t>(column_y, "column_y", "int64", {count});
     new (self) ColumnPieces({static_cast<const double*>(corners.data()),
@@ -481,8 +482,10 @@ NB_MODULE(_native, m) {
         .def("__init__", &init_column_pieces, nb::arg("triangles"), nb::arg("column_x"),
              nb::arg("column_y"), nb::arg("band_x"), nb::arg("band_y"))
         .def_prop_ro(
-            "triangle", [](const ColumnPieces& self) { return copied<std::int64_t>(self.triangle()); },
-            nb::rv_policy::automatic, "The row of the triangle that each piece is a part of, int64.")
+            "triangle",
+            [](const ColumnPieces& self) { return copied<std::int64_t>(self.triangle()); },
+            nb::rv_policy::automatic,
+            "The row of the triangle that each piece is a part of, int64.")
         .def_prop_ro(
             "lowest", [](const ColumnPieces& self) { return copied<double>(self.lowest()); },
             nb::rv_policy::automatic, "The smallest z of each piece.")
@@ -491,7 +494,8 @@ NB_MODULE(_native, m) {
             nb::rv_policy::automatic, "The largest z of each piece.")
         .def_prop_ro(
             "at_side", [](const ColumnPieces& self) { return copied<bool>(self.at_side()); },
-            nb::rv_policy::automatic, "Whether each piece lies within the band of one side plane of its column.")
+            nb::rv_policy::automatic,
+            "Whether each piece lies within the band of one side plane of its column.")
         .def("area_and_moment", &piece_area_and_moment, nb::arg("reference"),
              "Return the signed projected area of every piece and the integral of z - reference.")
         .def("moment_below", &piece_moment_below, nb::arg("piece"), nb::arg("plane"),

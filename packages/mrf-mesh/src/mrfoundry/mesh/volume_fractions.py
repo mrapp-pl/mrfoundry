@@ -33,8 +33,8 @@ of the pieces: every new corner is interpolated along an edge of the piece, and 
 integrals come from a fan of triangles over the corners. Nothing divides by the z
 component of a normal, so a facet whose normal is horizontal up to rounding (the side
 facets of a tessellated cylinder, tilted or read from STEP) adds a contribution of the
-size of its tiny projected area, as it should. The form that writes each triangle as ``z
-= c + gx * x + gy * y`` divides by that component, so its gradients grow without bound
+size of its tiny projected area, as it should. The form that writes each triangle as
+``z = c + gx * x + gy * y`` divides by that component, so its gradients grow without bound
 on such facets; it needs a cut-off on the normal that this form does not.
 
 **Exact 0 and 1: the coordinate band.** The fractions use the coordinate band of the
@@ -727,7 +727,8 @@ def _add_pieces(
     """
     slope, constant, cut = targets
     _, ny, nz = slope.shape
-    pieces = ColumnPieces(triangles, ci, cj, band[0], band[1])
+    # The native code reads the corners in C order; an array of a caller can have another one.
+    pieces = ColumnPieces(np.ascontiguousarray(triangles), ci, cj, band[0], band[1])
     pair = pieces.triangle
     if not len(pair):
         return

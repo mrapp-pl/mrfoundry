@@ -48,7 +48,7 @@ which has the method and adds the values up.
 
 - **The same bits as the NumPy version** that it replaced, because every value is computed by the
   same operations in the same order. `tests/test_column_pieces.py` keeps that version and compares.
-- It runs on one thread. The memory is about 250 bytes per piece.
+- It runs on one thread. The memory is 130 to 280 bytes per piece.
 
 ## The conduction step
 

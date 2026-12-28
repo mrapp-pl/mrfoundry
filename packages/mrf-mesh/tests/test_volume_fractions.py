@@ -546,6 +546,16 @@ def test_open_surface_is_rejected() -> None:
         cut_cell_fractions(mesh, layout)
 
 
+def test_the_memory_order_of_the_triangles_does_not_matter() -> None:
+    mesh = _mesh(_box([0.0, 0.0, 0.0], [0.01, 0.011, 0.013]))
+    layout = _layout(mesh.bounds_m, 0.002, (0.0, 0.0, 0.0))
+    results = [
+        cut_cell_fractions_of_triangles(triangles, layout, find_shells(mesh)).fractions
+        for triangles in (mesh.triangles_m, np.asfortranarray(mesh.triangles_m))
+    ]
+    np.testing.assert_array_equal(results[0], results[1])
+
+
 def test_inconsistent_orientation_is_rejected() -> None:
     vertices, faces = _box([0.0, 0.0, 0.0], [0.01, 0.01, 0.01])
     faces = faces.copy()
@@ -1025,7 +1035,8 @@ that does not grow with the grid stays below ``MEMORY_SLACK_BYTES``."""
 
 MEMORY_SLACK_BYTES = 4_000_000
 """Allowance for the memory that does not grow with the grid in the memory test: a chunk
-of ``MEMORY_CHUNK`` pairs (about 0.5 kB each, module docstring) and Python objects."""
+of ``MEMORY_CHUNK`` pairs (about 0.5 kB each, module docstring) and Python objects.
+``tracemalloc`` does not see the part of the pairs that the native code holds."""
 
 
 def test_peak_memory_of_one_shell_is_bounded_per_cell(monkeypatch: pytest.MonkeyPatch) -> None:
