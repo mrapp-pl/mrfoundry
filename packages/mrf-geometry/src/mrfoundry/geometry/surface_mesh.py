@@ -136,7 +136,7 @@ class SurfaceMesh:
         self.faces.setflags(write=False)
 
     def __setstate__(self, state: dict[str, Any]) -> None:
-        # Pickling and deep copying lose the flag. Without it, results that are kept with the
+        # Deep copies and ordinary pickles lose the flag. Without it, results that are kept with the
         # mesh are not used again (find_shells), as in the child processes of the app (#2894).
         self.__dict__.update(state)
         self.vertices_m.setflags(write=False)
