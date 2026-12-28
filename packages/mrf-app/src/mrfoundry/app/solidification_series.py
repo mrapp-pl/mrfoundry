@@ -29,6 +29,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.mesh import MaterialCategory, VoxelGrid
 from mrfoundry.solid import OutputState, SolidificationResult, load_solidification_result
+from mrfoundry.solid.solver import UNFINISHED_QUANTITY
 
 __all__ = [
     "SOLID_FRACTION",
@@ -88,6 +89,9 @@ class SolidificationPlayback:
         solid_fraction: its solid fraction; ``None`` for an alloy that has none.
         end_time_s: simulated time at the end of the run.
         stopped: whether the user stopped the run before its end time.
+        unfinished: whether the run ended before all metal was solid, stopped or not. The solver
+            says so with a warning in the same case in which ``mrf solidify`` prints
+            ``INCOMPLETE``.
         warnings: the messages of all warnings in the file, each once, in English.
         has_workflow_record: whether the file has the record of a workflow. A file without it can
             lack warnings of the run (``docs/solidification-results-format.md``, section 7).
@@ -97,6 +101,7 @@ class SolidificationPlayback:
     solid_fraction: FieldSeries | None
     end_time_s: float
     stopped: bool
+    unfinished: bool
     warnings: tuple[str, ...]
     has_workflow_record: bool
 
@@ -127,6 +132,7 @@ def playback_of(result: SolidificationResult) -> SolidificationPlayback:
         solid_fraction=solid_fraction_series(result),
         end_time_s=result.end_time_s,
         stopped=result.stopped_by_caller,
+        unfinished=any(warning.quantity == UNFINISHED_QUANTITY for warning in result.warnings),
         warnings=tuple(dict.fromkeys(warning.message for warning in result.warnings)),
         has_workflow_record=result.workflow_provenance is not None,
     )

@@ -93,7 +93,9 @@ def find_hot_spots(window: "MainWindow") -> bool:
     shown, mesh = window._shown, window._surface_mesh
     if window.is_busy or shown is None or mesh is None:
         return False
-    cost = hot_spot_step_cost(shown.inside_count, cells=shown.field.grid.cell_count)
+    cost = hot_spot_step_cost(
+        shown.inside_count, cells=shown.field.grid.cell_count, in_child_process=True
+    )
     if cost.warn:
         panel = window.feeding_zone_panel
         answer = QMessageBox.question(
@@ -182,7 +184,9 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
         )
         return False
     panel = window.feeding_zone_panel
-    cost = convergence_check_cost(shown.inside_count, cells_at_h=shown.field.grid.cell_count)
+    cost = convergence_check_cost(
+        shown.inside_count, cells_at_h=shown.field.grid.cell_count, in_child_process=True
+    )
     if cost.warn:
         answer = QMessageBox.question(
             window,
