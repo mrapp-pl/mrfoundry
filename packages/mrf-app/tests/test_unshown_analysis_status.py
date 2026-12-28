@@ -48,10 +48,8 @@ _EARLIER_STORED = (
     "warnings: {count}."
 )
 _NO_VIEW = "The 3D view is not available, so no slice is shown."  # the windows here have none
-_OVERWRITTEN = "Not stored in the project: another program replaced the file."
-_EARLIER_OVERWRITTEN = (
-    "The earlier analysis is not stored in the project: another program replaced the file."
-)
+_OVERWRITTEN = "Not stored in the project."
+_EARLIER_OVERWRITTEN = "The earlier analysis is not stored in the project."
 
 # name -> (stage at which the calculation raises, the error); "read-back" raises after the save.
 _CASES: dict[str, tuple[str, Exception, str, str]] = {

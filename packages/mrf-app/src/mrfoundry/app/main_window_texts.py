@@ -227,15 +227,10 @@ def status_text(window: "MainWindow") -> str:
         parts.append(_shown_analysis_text(window, shown))
         if shown.overwritten:
             parts.append(
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "Not stored in the project: another program replaced the file.",
-                )
+                QCoreApplication.translate("MainWindow", "Not stored in the project.")
                 if failure is None
                 else QCoreApplication.translate(
-                    "MainWindow",
-                    "The earlier analysis is not stored in the project: another program "
-                    "replaced the file.",
+                    "MainWindow", "The earlier analysis is not stored in the project."
                 )
             )
         if window.plotter is None:

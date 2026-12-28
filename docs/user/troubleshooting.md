@@ -524,9 +524,10 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 
 ### The app says that project settings changed
 
-- **The dialog shows:** "Project settings changed" after **Analyze**, **File > Save** or another
-  action that saves first: "Another program changed the project file \<name> while it was open here.
-  The window now uses the settings of the file:", then each setting with its value before and now.
+- **The dialog shows:** "Project settings changed" after **Analyze**, **File > Save**, **File >
+  Save as...** or another action that saves first: "Another program changed the project file
+  \<name> while it was open here. The window now uses the settings of the file:", then each setting
+  with its value before and now.
   If the new analysis was lost as well, "Analysis not stored" gives the same text.
 - **Cause:** another program (for example `mrf set-mold`, `mrf set-alloy` or a second window) wrote
   the project file after this window last read or saved it. The values of the file win, also over

@@ -3,8 +3,9 @@
 The settings are those of :class:`mrfoundry.workflow.ProjectSetting`: the mold top with the
 parting plane, the alloy and the project name. A block of :mod:`mrfoundry.app.main_window` in its
 own module, following the pattern set by :mod:`mrfoundry.app.main_window_report`. It imports no
-other module of the window, so :mod:`mrfoundry.app.main_window_analysis` and
-:mod:`mrfoundry.app.main_window_project` can both use it.
+other module of the window, so :mod:`mrfoundry.app.main_window_analysis`,
+:mod:`mrfoundry.app.main_window_project` and :mod:`mrfoundry.app.main_window_save_as` can all use
+it.
 """
 
 import logging
