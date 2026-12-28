@@ -116,6 +116,10 @@ def _add_analysis_menu_and_tool_bar(window: "MainWindow") -> None:
     window.analysis_menu.addSeparator()
     window.solidification_action.triggered.connect(window.show_solidification_dialog)
     window.analysis_menu.addAction(window.solidification_action)
+    window.open_solidification_results_action.triggered.connect(
+        window.open_solidification_results_dialog
+    )
+    window.analysis_menu.addAction(window.open_solidification_results_action)
     window.analysis_menu.addSeparator()
     window.compute_settings_action = QAction(window)
     window.compute_settings_action.triggered.connect(window.choose_compute_settings_dialog)

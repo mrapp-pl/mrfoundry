@@ -377,6 +377,15 @@ An estimate fits only the saved project: with unsaved changes the window says "T
 changes. The simulation reads the file, so save the project first." The warnings, the missing inputs and
 the reasons of errors are in English, as the command prints them.
 
+**Analysis > Open solidification results** plays a results file that is already there, for example one
+that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
+several of these windows can be open to compare runs. It needs no project. A file that cannot be read gives
+a message in that window.
+
+Reading a results file counts as a job, because it can take much memory: while the app works or a
+simulation is calculated, no results file can be opened, and while one is read, no other job and no
+simulation can start, and the main window does not close.
+
 The installed program has no public materials, on which a foundry profile builds. The window says so
 there and does not calculate; `mrf solidify` does, with `--public-materials`.
 
@@ -902,14 +911,15 @@ Opening, creating, saving and exporting, importing a model, the analysis, Find h
 convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
 project, Open recent, Open model, Foundry profile, Analyze, Find hot spots, Calculate gating
-system, Export gating calculation, Computation settings, Save, Save as, Export report, Export
+system, Export gating calculation, Open solidification results, Computation settings, Save, Save as, Export report, Export
 STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
 panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
 Feeding zones panel) are disabled, and files dropped on the window are refused.
 
 The [solidification simulation](#solidification-simulation) counts as such a job, for its estimate and its
 run. It shows its progress in its own window, and the status bar of the main window says "The
-solidification simulation is calculating in its own window."
+solidification simulation is calculating in its own window." Reading a results file of a simulation counts
+as a job, too; the status bar then says "Reading a results file of a solidification simulation..."
 
 ### Canceling a job
 
