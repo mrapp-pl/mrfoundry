@@ -264,9 +264,12 @@ change written between that second read and the end of the save is still lost.
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
 line that names the options to use follows them, for the first of these cases that applies:
 
-- a gap narrower than a voxel is closed on the grid (only a finer `--spacing-mm` helps),
+- a gap narrower than a voxel within one body is closed on the grid (only a finer `--spacing-mm`
+  helps),
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
   `--thinnest-wall-mm`; a smaller one if it was given),
+- separate bodies nearly touch and the estimated thinnest wall could not be determined (close the
+  gap and merge them in CAD, or a `--spacing-mm` smaller than the narrowest gap),
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
   given `--thinnest-wall-mm` or `--spacing-mm`).
 
@@ -498,11 +501,19 @@ The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
 `analysis note: computed with an older distance analysis (v5, current v6); run the analysis again (mrf analyze)`.
+One that a later version of the program stored gets a line in the same place that advises to update:
+`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v7, this program v6); update mrFOUNDRY`.
+Do not run the analysis again for it: that would use the older method.
+An analysis from before mrFOUNDRY turned triangles that face the wrong way at import, of a model
+that has such triangles, gets this line in the same place:
+`analysis note: stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again (mrf analyze)`.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
 `modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.
-It is absent for a current modulus and for an analysis without a modulus.
+A modulus of a newer version gets
+`modulus note: computed with a newer version of mrFOUNDRY (modulus method v12, this program v11); update mrFOUNDRY`.
+The line is absent for a current modulus and for an analysis without a modulus.
 
 The output ends with exactly eleven `workflow step` lines, one per step of the casting
 engineer's workflow, in step order, after everything above: the same states the desktop app's
@@ -523,8 +534,9 @@ reason. The words are fixed identifiers, not translated:
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
-  stored, but each ran on another model than the project's or has no modulus of the current
-  method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
+  stored, but each ran on another model than the project's, has no modulus of the current
+  or a newer method version, or has the `analysis note:` about triangles that face the wrong
+  way), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
   calculation is not stored in the project), `yield_not_stored` (step 9: the yield belongs to
   the gating calculation, for the gating mass and the riser volumes entered there, and is not
   stored either), `model_not_step` (step 10: the casting model
@@ -763,9 +775,9 @@ window's text: "the whole check took about L to H s on the measurement computer 
 voxels at h and more; fewer voxels took less; the measured shapes have few triangles; a model with
 many triangles takes longer". For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
-lines can differ from those in the zone table, because the check measures them again, to the
-surface (unless it warns about bodies less than one voxel diagonal apart). The convergence check rebuilds the grid at h from
-the casting model, so the zone numbers in its
+lines can differ from those in the zone table, because the check measures them again, to the surface
+(unless two bodies face each other across less than one voxel diagonal). The convergence check
+rebuilds the grid at h from the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
 
@@ -846,11 +858,16 @@ joins and the neck radius.
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
 the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
-should be run again. The convergence check calculates its own fields at h and h/2 with the current
-version, so its numbers can differ from those of the stored field above them. Then come the
-warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
-on the grid or an unlikely length unit), then those of reading the model again, then those of the
-hot spots and of the two checks. A warning with the same text is printed once. When more than four
+should be run again. A warning in the same place says so for an analysis from before mrFOUNDRY
+turned triangles that face the wrong way at import, when the model has such triangles; the modulus
+can then be wrong too. The convergence check calculates its own fields at h and h/2 with the current
+version, so its numbers can differ from those of the stored field above them. When a later version
+of the program stored the field, the first warning says that instead and advises to update
+mrFOUNDRY. Then come the warnings stored with the chosen analysis, which `mrf analyze` printed too
+(for example a gap closed on the grid or an unlikely length unit), then those of reading the model
+again, then those of the hot spots and of the two checks. A warning with the same text is printed once. A stored import
+warning whose text is outdated is left out when reading the model again gives the same warning in
+today's words. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
 undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot
@@ -1513,9 +1530,9 @@ wrote cube.h5
   not its place, so the command cannot protect the original of that file from `--force`. A folder that cannot
   be written and too little disk space are an `error:` before the run. When writing fails all the same,
   the summary is still printed, followed by an `error:`.
-- **The installed program** cannot write the results file yet, because it does not contain h5py
-  ([#2435](https://github.com/mrapp-pl/mrfoundry/issues/2435)). `-o` is then refused before the run;
-  `--no-file` prints the summary. In a checkout, `uv sync --all-packages` installs h5py.
+- **h5py** writes the results file. The installed program contains it, and in a checkout
+  `uv sync --all-packages` installs it. Without h5py `-o` is refused before the run, and `--no-file`
+  still prints the summary.
 
 ### `mrf report`
 

@@ -7,6 +7,7 @@ a real alloy, foundry or filter, and source keys that name no real source.
 import dataclasses
 import re
 from collections.abc import Callable, Iterator
+from functools import cache
 from typing import Any
 
 import pytest
@@ -80,8 +81,13 @@ def _entered_area_warning(value: float | None, valid_range: ValidityRange | None
     )
 
 
+@cache
 def _result(**changes: Any) -> Result[GatingCalculation]:
-    """A calculation without a warning, except that the volume profile leaves out the risers."""
+    """A calculation without a warning, except that the volume profile leaves out the risers.
+
+    The same changes give the same object: many tests show the same few results, and the
+    inputs and the result are immutable.
+    """
     inputs = GatingInputs(
         gate_level_m=0.0,
         metal_level_m=0.2,
@@ -224,14 +230,18 @@ class _Window:
 
 
 @pytest.fixture
-def shown(qapp: QApplication) -> Iterator[_Window]:
+def shown(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> Iterator[_Window]:
     window = _Window(qapp)
     window.settle()
     yield window
-    window.set_language("en")
-    window.window.close()
-    window.window.deleteLater()
-    window.settle()
+    # The window is really deleted, and before the language changes: every window that is left
+    # alive is translated and laid out again at each change of the language in a later test.
+    try:
+        dispose_window(qapp, window.window)
+    finally:
+        window.set_language("en")
 
 
 @pytest.fixture

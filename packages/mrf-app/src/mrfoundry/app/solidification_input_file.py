@@ -71,8 +71,7 @@ choices, NaN and infinity, and the settings of the run. It stops at the first pr
 :class:`SolidificationInputFileError`, which names the file and the key; entries of a list are
 counted from 1. The workflow checks what the values mean. This module does not import Qt.
 
-``mrf-solid`` is imported with a clear message when it is missing: for the app it is only the extra
-``solidification``, until its libraries can go into the bundle (issue #2435).
+``mrf-solid`` is imported with a clear message when it is missing from the installation.
 """
 
 from __future__ import annotations

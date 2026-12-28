@@ -189,6 +189,10 @@
         <translation>Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.</translation>
     </message>
     <message>
+        <source>The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help.</source>
+        <translation>Proces obliczeń zakończył się nieoczekiwanie. Możliwą przyczyną jest brak pamięci. W takim przypadku może pomóc mniejsza rozdzielczość lub zamknięcie innych programów.</translation>
+    </message>
+    <message>
         <source>The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
         <translation>Projekt został utworzony w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
     </message>
@@ -219,6 +223,10 @@
     <message>
         <source>The STEP model in the project places a shape with a transformation that earlier versions of mrFOUNDRY read incorrectly. Any results stored in the project were calculated from a wrong shape: do not use them. Export the model again from CAD as one part, or without scaled or mirrored placements, and create a new project from it. See the details.</source>
         <translation>Model STEP w projekcie umieszcza kształt za pomocą przekształcenia, które wcześniejsze wersje mrFOUNDRY odczytywały błędnie. Jeśli w projekcie są zapisane wyniki, obliczono je z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD jako jedną część albo bez elementów wstawionych ze skalą lub odbiciem lustrzanym i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
+    </message>
+    <message>
+        <source>The STEP model in the project was refused, because the shape read from it could be wrong or incomplete. Earlier versions of mrFOUNDRY did not refuse such a model, so any results stored in the project may come from a wrong shape: do not use them. Export the model again from CAD, as STL if STEP does not work, and create a new project from it. See the details.</source>
+        <translation>Model STEP w projekcie został odrzucony, bo odczytany z niego kształt mógłby być błędny lub niepełny. Wcześniejsze wersje mrFOUNDRY nie odrzucały takiego modelu, więc jeśli w projekcie są zapisane wyniki, mogą pochodzić z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD, a jeśli STEP nie zadziała, jako STL, i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
     </message>
     <message>
         <source>The casting model could not be imported. See the details.</source>
@@ -775,6 +783,14 @@
         <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis again.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
+        <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
         <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
@@ -879,32 +895,64 @@
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Jeśli inne ostrzeżenie mówi, że trójkąty nie mają zgodnej orientacji, najpierw ją popraw: mniejszy rozmiar woksela nie wypełni części wspólnej brył. W przeciwnym razie brakuje ścianek cieńszych niż woksel: podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
-        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the distance field next to them can be too large. Give a finer voxel spacing.</source>
-        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a pole odległości obok nich może być za duże. Podaj mniejszy rozmiar woksela.</translation>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the metal on both sides counts as one. Give a finer voxel spacing.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a metal po obu stronach liczy się jako jedna całość. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) apart, or touch or overlap and meet in a sharp notch, so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. A finer voxel spacing may help with a gap, but not with a notch. Merge the bodies in CAD if they form one casting.</source>
         <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
-        <source>The voxel grid joins separate bodies of the casting model (pairs of bodies: {count}), so the analyses take them for one casting, and a neck or a feeding route between them can run through the mold. Give a voxel spacing smaller than the gap, or merge the bodies in CAD if they form one casting.</source>
-        <translation>Siatka wokseli łączy osobne bryły modelu odlewu (par brył: {count}), więc analizy traktują je jako jeden odlew, a przewężenie lub droga zasilania między nimi może przebiegać przez formę. Podaj rozmiar woksela mniejszy niż szczelina albo połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Bodies of the model that touch or overlap meet in a sharp notch or leave slits between them, narrower than one voxel diagonal ({diagonal} mm), so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. Merge the bodies in CAD if they form one casting.</source>
+        <translation>Bryły modelu, które stykają się lub zachodzą na siebie, tworzą ostry karb albo zostawiają między sobą szczeliny węższe niż jedna przekątna woksela ({diagonal} mm), więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
-        <source>{gap} mm apart, joined at ({place}) mm</source>
-        <translation>{gap} mm od siebie, połączone w punkcie ({place}) mm</translation>
+        <source>Separate bodies of the casting model nearly touch but have a gap between them (pairs of bodies: {count}).</source>
+        <translation>Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina (par brył: {count}).</translation>
     </message>
     <message>
-        <source>{text} The narrowest gaps: {pairs}.</source>
-        <translation>{text} Najwęższe szczeliny: {pairs}.</translation>
+        <source>{gap} mm at ({place}) mm: bodies joined by the grid</source>
+        <translation>{gap} mm w punkcie ({place}) mm: bryły połączone przez siatkę</translation>
     </message>
     <message>
-        <source>{text} The gaps: {pairs}.</source>
-        <translation>{text} Szczeliny: {pairs}.</translation>
+        <source>{gap} mm at ({place}) mm: bodies joined through another body</source>
+        <translation>{gap} mm w punkcie ({place}) mm: bryły połączone przez siatkę za pośrednictwem innej bryły</translation>
     </message>
     <message>
-        <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns about such a gap.</source>
-        <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega o takiej szczelinie.</translation>
+        <source>{gap} mm at ({place}) mm: bodies kept apart</source>
+        <translation>{gap} mm w punkcie ({place}) mm: bryły rozdzielone</translation>
+    </message>
+    <message>
+        <source>The narrowest gaps: {pairs}.</source>
+        <translation>Najwęższe szczeliny: {pairs}.</translation>
+    </message>
+    <message>
+        <source>The gaps: {pairs}.</source>
+        <translation>Szczeliny: {pairs}.</translation>
+    </message>
+    <message>
+        <source>Bodies joined by the grid count as one casting: a neck or a feeding route between them can run through the mold, and it can be impossible to determine the thinnest wall.</source>
+        <translation>Bryły połączone przez siatkę są traktowane jak jeden odlew: przewężenie lub droga zasilania między nimi może przebiegać przez formę, a wyznaczenie najcieńszej ścianki może być niemożliwe.</translation>
+    </message>
+    <message>
+        <source>Bodies kept apart do not feed each other.</source>
+        <translation>Bryły rozdzielone nie zasilają się nawzajem.</translation>
+    </message>
+    <message>
+        <source>Where two bodies face each other across less than one voxel diagonal ({diagonal} mm), the distances in the whole casting can be too large by up to about that, and by more next to the gap.</source>
+        <translation>Gdy dwie bryły leżą naprzeciw siebie w odległości mniejszej niż jedna przekątna woksela ({diagonal} mm), odległości w całym odlewie mogą być za duże nawet o mniej więcej tę wartość, a obok szczeliny jeszcze bardziej.</translation>
+    </message>
+    <message>
+        <source>If bodies belong together, such as a riser and its casting, close the gap and merge them in CAD.</source>
+        <translation>Jeśli bryły stanowią całość, na przykład nadlew i odlew, zlikwiduj szczelinę i połącz je w CAD.</translation>
+    </message>
+    <message>
+        <source>If the gaps are meant, give a voxel spacing smaller than the narrowest one: the grid then keeps the bodies apart.</source>
+        <translation>Jeśli szczeliny są zamierzone, podaj rozmiar woksela mniejszy niż najwęższa z nich: siatka rozdzieli wtedy bryły.</translation>
+    </message>
+    <message>
+        <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns that the distances can be too large.</source>
+        <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega, że odległości mogą być za duże.</translation>
     </message>
     <message>
         <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable.</source>
@@ -3122,6 +3170,18 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Save project as</source>
         <translation>Zapisz projekt jako</translation>
+    </message>
+    <message>
+        <source>Analysis results will be lost</source>
+        <translation>Wyniki analizy zostaną utracone</translation>
+    </message>
+    <message>
+        <source>The analysis of {name} was run without a project. Its results are not stored in the new project and are cleared from the window: you have to run the analysis again in the new project.</source>
+        <translation>Analizę modelu {name} wykonano bez projektu. Jej wyniki nie zostaną zapisane w nowym projekcie i znikną z okna: w nowym projekcie trzeba uruchomić analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Save without results</source>
+        <translation>Zapisz bez wyników</translation>
     </message>
     <message>
         <source>Analyses not merged</source>

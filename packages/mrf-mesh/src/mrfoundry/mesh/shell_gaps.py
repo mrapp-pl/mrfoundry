@@ -67,6 +67,7 @@ def shells_face_across_gap(
     width_m: float,
     sample_step_m: float,
     *,
+    body_of_face: NDArray[np.int64] | None = None,
     threads: int = 1,
 ) -> bool:
     """Whether two shells of a mesh face each other across less than ``width_m`` (module
@@ -79,6 +80,9 @@ def shells_face_across_gap(
             :func:`~mrfoundry.geometry.material_surface.material_surface`.
         width_m: Width below which a gap counts: the voxel diagonal of the grid.
         sample_step_m: Voxel edge that sets the density of the points on the surface.
+        body_of_face: The body of every triangle, from
+            :func:`~mrfoundry.geometry.separate_bodies.separate_bodies`, to look only at shells of
+            the same body, such as those that touch or overlap; ``None`` for all shells.
         threads: Number of threads of the distance queries. It does not change the result.
     """
     if len(structure.shells) < 2:
@@ -94,6 +98,7 @@ def shells_face_across_gap(
     members = [shell.face_indices for shell in structure.shells]
     shell_low = np.array([face_low[m].min(axis=0) for m in members])
     shell_high = np.array([face_high[m].max(axis=0) for m in members])
+    body = None if body_of_face is None else body_of_face[[m[0] for m in members]]
     kept = _rows_by_shell(structure, surface)
     kept_low, kept_high = surface.triangles_m.min(axis=1), surface.triangles_m.max(axis=1)
     contact_m = CONTACT_FRACTION * surface_mesh.diagonal_m
@@ -101,6 +106,8 @@ def shells_face_across_gap(
     for label, mine in enumerate(kept):
         near = _meet(shell_low, shell_high, shell_low[label], shell_high[label], width_m)
         near[label] = False
+        if body is not None:
+            near &= body == body[label]
         if len(mine) == 0 or not near.any():
             continue
         others = np.concatenate([members[k] for k in np.flatnonzero(near)])

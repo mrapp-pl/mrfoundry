@@ -273,6 +273,7 @@ def _print_analysis_notes(
         UNRESOLVED_GAP_QUANTITY,
     )
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
         VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
@@ -330,6 +331,17 @@ def _print_analysis_notes(
                 "--thinnest-wall-mm"
             )
         print(f"hint: part of the solid is missing from the voxel grid; {remedy}", file=err)
+    elif (
+        NEAR_BODIES_QUANTITY in quantities
+        and record.thinnest_wall_source == "estimated"
+        and record.thinnest_wall_m is None
+    ):
+        print(
+            "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
+            "them in CAD; otherwise give a voxel spacing smaller than the narrowest gap with "
+            "--spacing-mm (the thinnest wall does not change this)",
+            file=err,
+        )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
         if not _spacing_given(args):
             remedy = (
@@ -349,10 +361,15 @@ def _print_analysis_notes(
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
-    from mrfoundry.app.analysis_version_text import outdated_analysis_version
+    from mrfoundry.app.analysis_version_text import (
+        newer_analysis_version,
+        outdated_analysis_version,
+        predates_triangle_repair,
+    )
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
+        newer_modulus_version,
         outdated_modulus_version,
     )
     from mrfoundry.app.wall_text import (
@@ -367,6 +384,20 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}analysis note: computed with an older distance analysis (v{stored_analysis}, "
             f"current v{ANALYSIS_VERSION}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    if predates_triangle_repair(record):
+        print(
+            f"{indent}analysis note: stored before the program turned triangles that face the "
+            "wrong way at import; the modulus, the hot spots and the necks can be wrong; run the "
+            "analysis again (mrf analyze)",
+            file=out,
+        )
+    newer_analysis = newer_analysis_version(record)
+    if newer_analysis is not None:
+        print(
+            f"{indent}analysis note: computed with a newer version of mrFOUNDRY (distance analysis "
+            f"v{newer_analysis}, this program v{ANALYSIS_VERSION}); update mrFOUNDRY",
             file=out,
         )
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
@@ -406,6 +437,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}modulus note: computed with an older modulus method (v{stored_version}, "
             f"current v{current_modulus_version()}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    newer_modulus = newer_modulus_version(record.modulus)
+    if newer_modulus is not None:
+        print(
+            f"{indent}modulus note: computed with a newer version of mrFOUNDRY (modulus method "
+            f"v{newer_modulus}, this program v{current_modulus_version()}); update mrFOUNDRY",
             file=out,
         )
     _print_modulus_volume(record, out, indent)

@@ -67,10 +67,13 @@ def make_window(
     # question and block the run (headless CI included). Answer it with Discard.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
-        for window in windows:
+        try:
+            for window in windows:
+                dispose_window(qapp, window)
+        finally:
             # Translators are installed application-wide: leave the next test in English.
-            window.set_language("en")
-            dispose_window(qapp, window)
+            for window in windows:
+                window._switcher.set_language("en")
 
 
 @pytest.fixture
@@ -1041,6 +1044,7 @@ def test_polish_side_panels_show_every_line_and_whole_headers(
     wait_until: WaitUntil,
     ui_translation: Translate,
     font_name: str,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> None:
     from PySide6.QtCore import QSettings
     from PySide6.QtGui import QFont
@@ -1129,9 +1133,10 @@ def test_polish_side_panels_show_every_line_and_whole_headers(
         assert sum(header.sectionSize(c) for c in range(columns)) <= tree.viewport().width()
         assert not tree.horizontalScrollBar().isVisible()
     finally:
-        window.set_language("en")
-        window.close()
-        qapp.processEvents()
+        try:
+            dispose_window(qapp, window)
+        finally:
+            window._switcher.set_language("en")
 
 
 def _stl_project(window: "MainWindow", tmp_path: Path) -> Path:
