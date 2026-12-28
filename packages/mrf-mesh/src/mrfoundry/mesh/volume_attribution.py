@@ -538,7 +538,8 @@ def _offsets_by_distance(spacing_m: tuple[float, float, float]) -> NDArray[np.in
     # Sorted before the sum, so that steps along different axes with the same edges give the
     # same sum.
     squares = np.sort((offsets * edges) ** 2, axis=1).sum(axis=1)
-    return offsets[np.argsort(squares, kind="stable")]
+    nearest_first: NDArray[np.int64] = offsets[np.argsort(squares, kind="stable")]
+    return nearest_first
 
 
 def _nearest_labels(
