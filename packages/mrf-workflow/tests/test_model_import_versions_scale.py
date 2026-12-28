@@ -17,6 +17,7 @@ from mrfoundry.geometry.model_readers import (
 )
 from mrfoundry.project import LoadedProject, load_project
 from mrfoundry.workflow import (
+    StoredModelScaleError,
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
@@ -90,16 +91,30 @@ def test_stl_project_with_mm_and_inch_scale_is_not_computed_silently(tmp_path: P
     registry = ReaderRegistry([StlReader()])
     loaded = load_project(_project(tmp_path, ".stl", registry))
     broken = _with_stored_reference(loaded, original_units="mm", scale_to_m=0.0254)
-    with pytest.raises(ModelImportError, match=r"'mm'.*0\.0254.*0\.001"):
+    with pytest.raises(ModelImportError, match=r"'mm'.*0\.0254.*0\.001") as raised:
         import_casting_model_from_project(broken, registry, now=NOW)
+    # An STL file has no unit that an earlier version could have read wrong.
+    assert type(raised.value) is ModelImportError
 
 
-def test_step_project_with_a_different_stored_unit_is_an_error(tmp_path: Path) -> None:
+@pytest.mark.parametrize("unit", ["in", "mm"])
+def test_step_project_with_a_different_stored_scale_has_its_own_error(
+    tmp_path: Path, unit: str
+) -> None:
     registry = ReaderRegistry([_FakeStepReader()])
     loaded = load_project(_project(tmp_path, ".step", registry))
-    broken = _with_stored_reference(loaded, original_units="in", scale_to_m=0.0254)
-    with pytest.raises(ModelImportError, match=r"'in'.*'mm'"):
+    broken = _with_stored_reference(loaded, original_units=unit, scale_to_m=0.0254)
+    with pytest.raises(StoredModelScaleError, match=rf"'{unit}'.*0\.0254.*'mm'.*0\.001"):
         import_casting_model_from_project(broken, registry, now=NOW)
+
+
+def test_step_project_with_only_another_unit_name_is_not_of_another_scale(tmp_path: Path) -> None:
+    registry = ReaderRegistry([_FakeStepReader()])
+    loaded = load_project(_project(tmp_path, ".step", registry))
+    broken = _with_stored_reference(loaded, original_units="in")
+    with pytest.raises(ModelImportError, match=r"'in'.*'mm'") as raised:
+        import_casting_model_from_project(broken, registry, now=NOW)
+    assert type(raised.value) is ModelImportError
 
 
 def test_matching_unit_and_scale_re_import_as_before(tmp_path: Path) -> None:

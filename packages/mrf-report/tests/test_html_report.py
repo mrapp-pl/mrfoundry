@@ -490,7 +490,12 @@ def _wall_row(report: str) -> str:
 
 @pytest.mark.parametrize(
     "quantity",
-    ["voxel_volume_deviation", "unresolved_surface_fraction", "unresolved_gap_fraction"],
+    [
+        "voxel_volume_deviation",
+        "unresolved_surface_fraction",
+        "unresolved_gap_fraction",
+        "near_body_pairs",
+    ],
 )
 def test_an_estimate_lost_on_an_unresolved_grid_reads_not_determined(
     tmp_path: Path, quantity: str
@@ -502,6 +507,16 @@ def test_an_estimate_lost_on_an_unresolved_grid_reads_not_determined(
     row = _wall_row(render_project_file(_save(tmp_path, [record])[0]))
     assert "not determined" in row
     assert "not found" not in row
+
+
+def test_a_wall_found_next_to_near_bodies_is_shown(tmp_path: Path) -> None:
+    near = AnalysisWarning(code="out_of_range", message="x", quantity="near_body_pairs", value=1.0)
+    record = _record(wall_m=0.004, warnings=(near,)).model_copy(
+        update={"thinnest_wall_source": "estimated"}
+    )
+    row = _wall_row(render_project_file(_save(tmp_path, [record])[0]))
+    assert "4 mm" in row
+    assert "not determined" not in row
 
 
 def test_no_wall_without_such_a_warning_reads_not_found(tmp_path: Path) -> None:
