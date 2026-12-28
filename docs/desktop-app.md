@@ -756,8 +756,10 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
   deleted, moved or cannot be read). Open the model again with **File > Open model...** (from
   where it is now; restore it first if it was deleted), then use **Save as...** again (see [troubleshooting](user/troubleshooting.md#save-as-says-the-casting-model-could-not-be-imported)).
   An analysis run before the project existed is not stored in it: the
-  shown distance field is cleared, and **Analysis > Analyze** stores the next analysis in the
-  new project.
+  shown distance field and the hot spots found on it are cleared, and **Analysis > Analyze**
+  stores the next analysis in the new project. When such an analysis is shown, "Analysis
+  results will be lost" says so before the file dialog opens: **Save without results** goes on, and
+  **Cancel** (the default button, also Esc) writes nothing and keeps the results in the window.
 
 With the demo solid shown there is nothing to save, so Save as is disabled.
 
