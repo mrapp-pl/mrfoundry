@@ -6,9 +6,90 @@ the figures of the review of #179 (S3), and gives the input for a possible GUI w
 reports numbers; it decides nothing. The convergence step (`hot_spot_convergence`) and the feeding routes are measured
 in their own section below.
 
+## The window and its child process (2026-12-28)
+
+Since #2780 the window runs the hot spot step and the convergence check in a child process. The child has its own Python
+and libraries, and its own copy of the mesh and of the distance field or the grids. The section below measures the job
+inside one process, so its estimates left that out (#2892). The question of the window now takes its memory from this
+section. `mrf hot-spots --convergence` runs the check in its own process and keeps the estimate of the section below.
+
+**Results in short**
+
+- Estimate for the window and its child together: **step 164 MiB + 36 B per cell of the box + 19 B per voxel in the
+  metal; check 149 MiB + 338 B per cell + 461 B per voxel**, both counted at h. No run here is above it. The estimate is
+  1.10 to 1.43 times the largest run of a row; another run or computer can need more.
+- About 150 MiB of it is there for any model: the row "block, very coarse" has 8 505 cells.
+- The estimate for one process is below the measured sum in 9 of the 10 rows of the step and in 7 of the 9 of the check.
+
+**What is measured and what is calculated.** Measured: "Added memory" and the times. Calculated: both estimates, from the
+two counts. The three figures of each job have the smallest sum of relative excess for which no run of a row is above the
+estimate (`fit_window.py.txt`): 148.3 MiB, 32.43 and 17.27 B for the step, and 135.4 MiB, 306.68 and 418.94 B for the
+check. The app adds 10 % and rounds up, as in the section below.
+
+**How.** The real window, offscreen and without the 3D view, opened a project, showed its stored analysis and ran the job
+(`bench_window.py.txt`). A second process read the resident memory of the window and of all its child processes every
+10 ms. "Added" is the highest sum during the job minus the sum just before it. Shared libraries count once per process, and
+a peak shorter than 10 ms can be missed. A process that was forked and has not started its own program yet is left out:
+for a moment it shares all pages of the window. A first round without this rule counted the window twice in 2 of its 33
+runs; that round was thrown away and every row measured again.
+
+**Machine:** as in the section below, with kernel 6.18.44 and `main` at 258e1f5f; 4 threads. 3 runs per row, each in a new
+window, one at a time; files were read and edited during the runs. All models are invented: `block`, `tilted_plate` and
+`housing_turned` are those of the section below, and the plates with bosses or cylinders those of #2892. Raw data, scripts
+and spacings: [`data/window-and-child-2026-12-28/`](data/window-and-child-2026-12-28/).
+
+Hot spot step ("Find hot spots"):
+
+| Shape | Triangles | Voxels in the metal | Cells of the box | Time s, median | Added memory MiB, median (runs) | Estimate of the window MiB | Estimate of one process MiB |
+|---|---:|---:|---:|---:|---|---:|---:|
+| block, very coarse | 12 | 6 175 | 8 505 | 0.7 | 149 (148, 149, 149) | 164 | 0 |
+| block | 12 | 5 069 638 | 5 256 240 | 3.6 | 385 (385, 393, 384) | 436 | 293 |
+| block | 12 | 30 233 088 | 30 843 512 | 16.8 | 1600 (1600, 1600, 1591) | 1771 | 1740 |
+| tilted_plate | 12 | 5 062 423 | 22 069 308 | 10.4 | 785 (785, 778, 796) | 1013 | 582 |
+| tilted_plate | 12 | 10 076 709 | 43 746 801 | 20.6 | 1326 (1326, 1343, 1323) | 1849 | 1155 |
+| housing_turned | 1 238 | 1 578 820 | 42 549 834 | 20.8 | 1244 (1244, 1244, 1242) | 1653 | 794 |
+| housing_turned | 1 238 | 3 020 222 | 81 120 360 | 36.7 | 2283 (2283, 2286, 2280) | 3004 | 1513 |
+| plate, 80 bosses, STEP | 8 332 | 4 971 628 | 46 957 680 | 27.4 | 1303 (1303, 1308, 1294) | 1866 | 1005 |
+| plate, 80 bosses, STL | 1 290 432 | 4 985 214 | 46 957 680 | 91.8 | 1468 (1486, 1468, 1446) | 1866 | 1006 |
+| plate and 80 cylinders, 81 bodies, STL | 30 732 | 4 984 236 | 46 957 680 | 31.5 | 1681 (1680, 1682, 1681) | 1866 | 1006 |
+
+Convergence check ("Check convergence (h/2)"), after the step in the same window:
+
+| Shape | Triangles | Voxels in the metal at h | Cells of the box at h | Time s, median | Added memory MiB, median (runs) | Estimate of the window MiB | Estimate of one process MiB |
+|---|---:|---:|---:|---:|---|---:|---:|
+| block, very coarse | 12 | 6 175 | 8 505 | 0.9 | 140 (140, 140, 139) | 154 | 5 |
+| block | 12 | 635 460 | 682 682 | 4.2 | 588 (589, 579, 588) | 648 | 492 |
+| block | 12 | 1 029 000 | 1 093 968 | 5.9 | 794 (795, 786, 794) | 954 | 794 |
+| block | 12 | 3 000 000 | 3 131 808 | 15.2 | 1801 (1819, 1801, 1795) | 2477 | 2300 |
+| tilted_plate | 12 | 1 022 183 | 4 524 760 | 16.4 | 1568 (1568, 1572, 1539) | 2057 | 1608 |
+| housing_turned | 1 238 | 305 706 | 8 344 314 | 30.5 | 2696 (2698, 2696, 2672) | 2973 | 2148 |
+| plate, 12 bosses, STL | 193 728 | 1 011 040 | 8 273 265 | 36.4 | 2738 (2741, 2738, 2722) | 3260 | 2496 |
+| plate and 12 cylinders, 13 bodies, STL | 6 156 | 1 010 964 | 8 273 265 | 38.9 | 2641 (2629, 2661, 2641) | 3260 | 2496 |
+| plate, 80 bosses, STEP | 8 332 | 1 017 165 | 9 726 600 | 46.9 | 3056 (3075, 3056, 3027) | 3731 | 2846 |
+
+**The figures of #2892**, measured the day before on 482bd1e5 and read every 20 ms. The estimates of the window cover
+these too:
+
+| Model | Job | Voxels in the metal | Cells of the box | Added memory MiB, median (smallest to largest) | Estimate of the window MiB |
+|---|---|---:|---:|---|---:|
+| plate, 80 bosses, STEP | step | 4 971 628 | 46 957 680 | 1306 (1302 to 1319) | 1866 |
+| plate, 80 bosses, STL | step | 4 985 214 | 46 957 680 | 1457 (1446 to 1487) | 1866 |
+| plate and 80 cylinders, 81 bodies, STL | step | 4 984 236 | 46 957 680 | 1679 (1679 to 1682) | 1866 |
+| plate, 12 bosses, STL | check | 1 011 040 | 8 273 265 | 2680 (2658 to 2688) | 3260 |
+| plate and 12 cylinders, 13 bodies, STL | check | 1 010 964 | 8 273 265 | 2664 (2657 to 2669) | 3260 |
+
+- **Time.** The ranges of the questions are still those of the section below. The plate with 1 290 432 triangles took 92 s in
+  the window (89 to 92), longer than the 81.6 s at the end of the range of the step.
+- **More metal than measured.** For a solid block above about 3.4 x 10^7 voxels, more than any row here, the estimate of the
+  window falls below that of one process, which is far too high for a block. Such a size is an extrapolation, and the
+  question says so.
+- **Not measured:** Windows, where the child starts and shares memory in another way, the window with the 3D view, real
+  castings, and other numbers of threads.
+
 ## Box and metal (2026-12-25)
 
-The app's cost note (`hot_spot_cost.py`) takes all its figures from this section. The hot spot step and the convergence
+The app's cost note (`hot_spot_cost.py`) takes its figures from this section, except the memory in the questions of the
+window, which comes from the section above. The hot spot step and the convergence
 check were measured again on the code of the day, after the memory of the wall estimate fell (#2620), and on shapes that
 fill little of their box (#2619) or have many triangles (#2688). These are software measurements of one computer on
 fictitious shapes. They are not properties of castings, and another computer will differ.
@@ -48,7 +129,7 @@ uv run python docs/measurements/data/cost-box-and-metal-2026-12-25/bench_models.
 ```
 
 Time and memory are measured as in "How to read it" (polled every 5 ms, so lower bounds of the true peak). "Estimate" is
-what the app gives for the row.
+the estimate for a job in one process, as `mrf hot-spots --convergence` gives it for the check.
 
 **How the two figures were chosen.** They are the pair with the smallest sum of relative excess for which the estimate
 is not below the *largest* run of any row, so not only the median (a linear program over the rows below, `fit.py.txt` in the data folder). It gave
