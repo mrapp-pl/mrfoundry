@@ -314,6 +314,26 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   result. If the file was replaced during the calculation, the result is lost and the file is left
   as it is. Reopen the project, then analyze again.
 
+After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
+status bar then says what happened to the new analysis:
+
+- "The analysis failed." after "Analysis failed",
+- "The analysis finished, but it was not stored." after "Analysis could not be stored",
+- "The new analysis is stored in the project, but it is not shown." after "Cannot show analysis",
+- "The analysis finished, but it is not known whether it was stored." after "Analysis may not be
+  stored",
+- "No new analysis: the project file now holds another casting model." after "Analysis not run".
+
+If an earlier result is still on the screen, the status bar goes on with "The window shows the
+earlier analysis: voxel spacing \<spacing> mm, warnings: \<count>.", or "The window shows the earlier
+stored analysis of \<date>: ..." if it was opened from the list of stored analyses. If another
+program had overwritten that result, "The earlier analysis is not stored in the project: another
+program replaced the file." follows.
+
+Showing an analysis, or finding hot spots, a convergence check or feeding routes that succeed, ends
+the message about the new analysis. So does File > Save or File > Save as, except after "Analysis
+failed" and "Analysis could not be stored".
+
 ### Computation settings
 
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
@@ -557,7 +577,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   analysis (v5, current v6); run the analysis again." An analysis from before mrFOUNDRY turned
   triangles that face the wrong way at import, of a model that has such triangles, gets "Stored
   before the program turned triangles that face the wrong way at import; the modulus, the hot spots
-  and the necks can be wrong. Run the analysis again." Use the model of the whole casting:
+  and the necks can be wrong. Run the analysis again." Its modulus has the same warning sign (⚠) in
+  the column, and the tooltip says that the modulus can be wrong. Use the model of the whole
+  casting:
   [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
   and no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
