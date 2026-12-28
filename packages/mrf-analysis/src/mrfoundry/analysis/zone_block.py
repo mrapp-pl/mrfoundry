@@ -69,7 +69,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 import edt
 import numpy as np
@@ -284,7 +284,7 @@ def _not_climbing(
     climbs &= ~met
     hit |= met
     # Positions in ``cells``; a voxel that stops or has met a sphere points to itself.
-    pointer = np.arange(cells.size, dtype=index_dtype)
+    pointer: NDArray[np.integer[Any]] = np.arange(cells.size, dtype=index_dtype)
     position = np.zeros(covered.size, dtype=index_dtype)
     position[cells] = pointer
     pointer[climbs] = position[target[climbs]]
