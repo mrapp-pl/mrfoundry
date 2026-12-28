@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication
 
+from mrfoundry.app import main_window_solidification
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
     STAGE_HOT_SPOT_CONVERGENCE,
@@ -158,6 +159,8 @@ def status_text(window: "MainWindow") -> str:
     message = window._job_message()
     if message is not None:
         return window._with_elapsed_time(message)
+    if main_window_solidification.is_calculating(window):
+        return main_window_solidification.calculating_text()
     parts: list[str] = []
     shown = window._shown
     result = window._import_result

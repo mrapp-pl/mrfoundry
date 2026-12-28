@@ -1,0 +1,521 @@
+"""The longer texts of the window for a solidification run, in the language of the interface.
+
+:func:`preview_lines` tells what is known before a run, :func:`outcome_lines` what came out of it,
+:func:`error_message` why there is no result and :func:`error_detail` the English reason. They stand
+next to :mod:`mrfoundry.app.solidification_texts`, which has the lines with the numbers of the
+estimate, the progress and the summary, and need no widget.
+
+The warnings, the missing inputs and the reasons of an error come from the workflow in English. A
+heading says so. They name the keys of the input file, as ``mrf solidify`` does.
+
+**Units.** The inputs are in SI. A temperature is shown in K and °C and a length in mm, for display
+only.
+"""
+
+from __future__ import annotations
+
+import errno
+from collections.abc import Sequence
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication
+
+from mrfoundry.app.cli_solidify import _INPUT_DIGITS, _KELVIN, _in_file_words, _unique
+from mrfoundry.app.error_texts import describe_error, technical_detail
+from mrfoundry.app.number_text import localize_number
+from mrfoundry.app.solidification_input_file import SolidificationInputFileError
+from mrfoundry.app.solidification_job import (
+    InputsChangedError,
+    ResultsNotSavedError,
+    SolidificationOutcome,
+)
+from mrfoundry.app.solidification_preview import (
+    ALLOY,
+    SAND,
+    MaterialValues,
+    PropertyValues,
+    SolidificationPreview,
+)
+from mrfoundry.app.solidification_rows import estimate_rows
+from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts
+from mrfoundry.core.materials import MaterialLoadError
+from mrfoundry.core.profile import ProfileLoadError, ProfileResolutionError
+from mrfoundry.core.units import format_significant, k_to_degc, m_to_mm
+from mrfoundry.geometry.model_readers import ModelImportError
+from mrfoundry.mesh import CellLimitError, OpenSurfaceError
+from mrfoundry.project import AnalysisWarning
+from mrfoundry.solid import (
+    Convection,
+    OuterCondition,
+    ResultsFileTooLargeError,
+    Side,
+    SymmetryPlane,
+)
+from mrfoundry.workflow import STAGE_RESULTS_FILE, BodyRole, SourcedValue, format_megabytes
+
+__all__ = [
+    "error_detail",
+    "error_message",
+    "outcome_lines",
+    "preview_lines",
+    "run_stage_text",
+]
+
+_BULLET = "• "
+
+_KNOWN_VALUE_ERRORS = (ModelImportError, OpenSurfaceError)
+"""Kinds of ``ValueError`` about the casting model, for which ``describe_error`` has a text."""
+
+
+def run_stage_text(stage: str) -> str:
+    """The text of a stage of the estimate or the run, also of the one that writes the file."""
+    if stage == STAGE_RESULTS_FILE:
+        return QCoreApplication.translate("SolidificationDialog", "Writing the results file...")
+    return stage_text(stage)
+
+
+# --- before the run -------------------------------------------------------------------------
+
+
+def preview_lines(preview: SolidificationPreview, decimal_point: str) -> list[str]:
+    """What is missing, the estimate, the warnings, the inputs and the materials, in that order."""
+    estimate = preview.estimate
+    lines: list[str] = []
+    if estimate.missing:
+        lines += [
+            QCoreApplication.translate(
+                "SolidificationDialog", "Missing inputs, in English ({count}):"
+            ).format(count=len(estimate.missing)),
+            *(_BULLET + _missing_text(line) for line in estimate.missing),
+            QCoreApplication.translate(
+                "SolidificationDialog",
+                "Write the inputs into the input file and the material data into the foundry "
+                "profile, then estimate again. No value has a default.",
+            ),
+            "",
+        ]
+    if estimate.estimate is not None:
+        lines += [
+            QCoreApplication.translate("SolidificationDialog", "Estimate:"),
+            *(
+                _BULLET + text
+                for text in estimate_texts(
+                    estimate_rows(estimate.estimate, decimal_point),
+                    may_end_earlier=estimate.stop_when_solid,
+                )
+            ),
+            _BULLET
+            + QCoreApplication.translate(
+                "SolidificationDialog",
+                "The memory is that of the simulation only. The program needs several hundred MB "
+                "more.",
+            ),
+            "",
+        ]
+    lines += [*_warning_lines(estimate.warnings), "", *_input_lines(preview, decimal_point)]
+    if preview.materials:
+        lines += [
+            "",
+            QCoreApplication.translate("SolidificationDialog", "Material values:"),
+            *(_BULLET + _material_text(material, decimal_point) for material in preview.materials),
+        ]
+    return lines
+
+
+def _missing_text(line: str) -> str:
+    """A missing input, and where the window or the file takes it when its text does not say so."""
+    line = _in_file_words(line)
+    if line.startswith("alloy_id:"):
+        remedy = QCoreApplication.translate(
+            "SolidificationDialog", "Material > Alloy sets it in the project."
+        )
+    elif line.startswith("up:"):
+        remedy = QCoreApplication.translate(
+            "SolidificationDialog", "Orientation > Mold top sets it in the project."
+        )
+    elif line.startswith("outer.open_metal:"):
+        remedy = QCoreApplication.translate(
+            "SolidificationDialog",
+            "It is the table [outer.open_metal] of the input file, with the keys {keys}.",
+        ).format(
+            keys="kind, heat_transfer_coefficient_w_per_m2_k, environment_temperature_k, source"
+        )
+    else:
+        return line
+    return f"{line}. {remedy}"
+
+
+def _warning_lines(warnings: Sequence[AnalysisWarning]) -> list[str]:
+    texts = _unique(warning.message for warning in warnings)
+    if not texts:
+        return [QCoreApplication.translate("SolidificationDialog", "There are no warnings.")]
+    return [
+        QCoreApplication.translate(
+            "SolidificationDialog", "Warnings, in English ({count}):"
+        ).format(count=len(texts)),
+        *(_BULLET + text for text in texts),
+    ]
+
+
+def _input_lines(preview: SolidificationPreview, decimal_point: str) -> list[str]:
+    """The inputs of the file, so that a wrong unit shows; one that is missing has no line."""
+    given = preview.given
+    lines = [
+        _labeled(
+            QCoreApplication.translate("SolidificationDialog", "Pouring temperature"),
+            _given_temperature(given.pour_temperature_k, decimal_point),
+        ),
+        _labeled(
+            QCoreApplication.translate("SolidificationDialog", "Mold temperature"),
+            _given_temperature(given.mold_temperature_k, decimal_point),
+        ),
+    ]
+    thickness = given.sand_thickness_m
+    if thickness is not None:
+        if isinstance(thickness, tuple):
+            text = ", ".join(
+                f"{axis} {_mm(low, decimal_point)} / {_mm(high, decimal_point)}"
+                for axis, (low, high) in zip("xyz", thickness, strict=True)
+            )
+            text = QCoreApplication.translate(
+                "SolidificationDialog", "{sizes} mm (minimum / maximum side)"
+            ).format(sizes=text)
+        else:
+            text = QCoreApplication.translate(
+                "SolidificationDialog", "{size} mm on every side"
+            ).format(size=_mm(thickness, decimal_point))
+        lines.append(
+            _labeled(QCoreApplication.translate("SolidificationDialog", "Sand thickness"), text)
+        )
+    if given.mold_above_open_top_m is not None:  # takes the place of the sand thickness there
+        lines.append(
+            _labeled(
+                QCoreApplication.translate("SolidificationDialog", "Mold above the open top"),
+                f"{_mm(given.mold_above_open_top_m, decimal_point)} mm",
+            )
+        )
+    if given.end_time_s is not None:
+        end = f"{_shown(given.end_time_s, decimal_point)} s"
+        if given.stop_when_solid:
+            end = QCoreApplication.translate(
+                "SolidificationDialog", "{time}, or when all metal is solid"
+            ).format(time=end)
+        lines.append(
+            _labeled(QCoreApplication.translate("SolidificationDialog", "End of the run"), end)
+        )
+    if given.spacing_m is not None:
+        lines.append(
+            _labeled(
+                QCoreApplication.translate("SolidificationDialog", "Voxel size"),
+                f"{_mm(given.spacing_m, decimal_point)} mm",
+            )
+        )
+    if given.open_casting_top:
+        lines.append(
+            QCoreApplication.translate("SolidificationDialog", "The top of the casting is open.")
+        )
+    if given.outer is not None:
+        if given.outer.open_metal is not None:
+            lines.append(
+                _labeled(
+                    QCoreApplication.translate("SolidificationDialog", "Open metal surface"),
+                    _condition(given.outer.open_metal, decimal_point),
+                )
+            )
+        lines += [
+            _labeled(_side(side), _condition(condition, decimal_point))
+            for side, condition in given.outer.sides.items()
+        ]
+    for body in given.bodies:
+        parts = [_use(body.role.value), body.path.name]
+        if body.unit is not None:
+            parts.append(
+                QCoreApplication.translate("SolidificationDialog", "unit {unit}").format(
+                    unit=body.unit
+                )
+            )
+        if body.open_top:
+            parts.append(QCoreApplication.translate("SolidificationDialog", "open top"))
+        lines.append(
+            _labeled(
+                QCoreApplication.translate("SolidificationDialog", "Body {name}").format(
+                    name=body.name
+                ),
+                ", ".join(parts),
+            )
+        )
+    for point in given.thermocouples:
+        x, y, z = (_mm(value, decimal_point) for value in point.position_m)
+        lines.append(
+            _labeled(
+                QCoreApplication.translate("SolidificationDialog", "Thermocouple {name}").format(
+                    name=point.name
+                ),
+                f"x {x}, y {y}, z {z} mm",
+            )
+        )
+    heading = QCoreApplication.translate("SolidificationDialog", "Inputs from the file:")
+    return [heading, *(_BULLET + line for line in lines)]
+
+
+def _labeled(label: str, text: str) -> str:
+    return f"{label}: {text}"
+
+
+def _shown(value: float, decimal_point: str) -> str:
+    return localize_number(format_significant(value, _INPUT_DIGITS), decimal_point)
+
+
+def _mm(length_m: float, decimal_point: str) -> str:
+    return _shown(m_to_mm(length_m), decimal_point)
+
+
+def _temperature(value_k: float, decimal_point: str) -> str:
+    kelvin, celsius = (_shown(value, decimal_point) for value in (value_k, k_to_degc(value_k)))
+    return f"{kelvin} K ({celsius} °C)"
+
+
+def _given_temperature(value: SourcedValue | None, decimal_point: str) -> str:
+    if value is None:
+        return QCoreApplication.translate(
+            "SolidificationDialog", "not in the input file, so that of the foundry profile"
+        )
+    keys = ", ".join(value.source_keys)
+    return f"{_temperature(value.value, decimal_point)}, " + (
+        QCoreApplication.translate("SolidificationDialog", "sources: {keys}").format(keys=keys)
+        if keys
+        else QCoreApplication.translate("SolidificationDialog", "no source")
+    )
+
+
+def _condition(condition: OuterCondition, decimal_point: str) -> str:
+    if isinstance(condition, Convection):
+        source = (
+            QCoreApplication.translate("SolidificationDialog", "no source")
+            if "TODO" in condition.source
+            else QCoreApplication.translate("SolidificationDialog", "sources: {keys}").format(
+                keys=condition.source
+            )
+        )
+        return QCoreApplication.translate(
+            "SolidificationDialog", "{coefficient} W/(m2*K), environment {temperature}, {source}"
+        ).format(
+            coefficient=_shown(condition.heat_transfer_coefficient_w_per_m2_k, decimal_point),
+            temperature=_temperature(condition.environment_temperature_k, decimal_point),
+            source=source,
+        )
+    if isinstance(condition, SymmetryPlane):
+        return QCoreApplication.translate("SolidificationDialog", "plane of symmetry")
+    return QCoreApplication.translate("SolidificationDialog", "no heat passes")
+
+
+def _side(side: Side) -> str:
+    # The key of the input file, which is the same in every language.
+    return QCoreApplication.translate("SolidificationDialog", "Side {name}").format(name=side.value)
+
+
+def _use(use: str) -> str:
+    """What a material or a body is used for."""
+    texts = {
+        ALLOY: QCoreApplication.translate("SolidificationDialog", "alloy"),
+        SAND: QCoreApplication.translate("SolidificationDialog", "sand"),
+        BodyRole.RISER.value: QCoreApplication.translate("SolidificationDialog", "riser"),
+        BodyRole.GATING.value: QCoreApplication.translate("SolidificationDialog", "gating system"),
+        BodyRole.CHILL.value: QCoreApplication.translate("SolidificationDialog", "chill"),
+        BodyRole.SLEEVE.value: QCoreApplication.translate("SolidificationDialog", "sleeve"),
+        BodyRole.CORE.value: QCoreApplication.translate("SolidificationDialog", "core"),
+    }
+    return texts.get(use, use)
+
+
+def _material_text(material: MaterialValues, decimal_point: str) -> str:
+    values = "; ".join(_property_text(value, decimal_point) for value in material.values)
+    if not material.uses:
+        return QCoreApplication.translate(
+            "SolidificationDialog", "Contact of the alloy with {name}: {values}"
+        ).format(name=material.name, values=values)
+    uses = ", ".join(_use(use) for use in material.uses)
+    return f"{material.name} ({uses}): {values}"
+
+
+def _property_text(value: PropertyValues, decimal_point: str) -> str:
+    if value.from_k is None or value.to_k is None:
+        text = (
+            _temperature(value.first, decimal_point)
+            if value.unit == "K"
+            else f"{_shown(value.first, decimal_point)} {value.unit}"
+        )
+    else:
+        text = _shown(value.first, decimal_point)
+        if value.last != value.first:
+            text = QCoreApplication.translate("SolidificationDialog", "{low} to {high}").format(
+                low=text, high=_shown(value.last, decimal_point)
+            )
+        if value.basis is None:
+            text = f"{text} {value.unit}"
+        elif value.basis == "volume":
+            text = QCoreApplication.translate("SolidificationDialog", "{range} by volume").format(
+                range=text
+            )
+        else:
+            text = QCoreApplication.translate("SolidificationDialog", "{range} by mass").format(
+                range=text
+            )
+        text = QCoreApplication.translate(
+            "SolidificationDialog", "{values} from {low} to {high}"
+        ).format(
+            values=text,
+            low=_temperature(value.from_k, decimal_point),
+            high=_temperature(value.to_k, decimal_point),
+        )
+    text = f"{_property_label(value.prop)} {text}"
+    if value.only_checked:
+        text = QCoreApplication.translate("SolidificationDialog", "{value} (only checked)").format(
+            value=text
+        )
+    return text
+
+
+def _property_label(prop: str) -> str:
+    texts = {
+        "density_solid_kg_per_m3": QCoreApplication.translate(
+            "SolidificationDialog", "solid density"
+        ),
+        "density_liquid_kg_per_m3": QCoreApplication.translate(
+            "SolidificationDialog", "liquid density"
+        ),
+        "liquidus_temperature_k": QCoreApplication.translate("SolidificationDialog", "liquidus"),
+        "solidus_temperature_k": QCoreApplication.translate("SolidificationDialog", "solidus"),
+        "melting_temperature_k": QCoreApplication.translate(
+            "SolidificationDialog", "melting temperature"
+        ),
+        "solid_fraction": QCoreApplication.translate("SolidificationDialog", "solid fraction"),
+        "latent_heat_j_per_kg": QCoreApplication.translate("SolidificationDialog", "latent heat"),
+        "enthalpy_j_per_kg": QCoreApplication.translate("SolidificationDialog", "enthalpy"),
+        "specific_heat_j_per_kg_k": QCoreApplication.translate(
+            "SolidificationDialog", "specific heat"
+        ),
+        "thermal_conductivity_w_per_m_k": QCoreApplication.translate(
+            "SolidificationDialog", "thermal conductivity"
+        ),
+        "heat_transfer_coefficient_w_per_m2_k": QCoreApplication.translate(
+            "SolidificationDialog", "heat transfer coefficient"
+        ),
+    }
+    return texts.get(prop, prop)
+
+
+# --- after the run --------------------------------------------------------------------------
+
+
+def outcome_lines(outcome: SolidificationOutcome) -> list[str]:
+    """The summary of a run and all its warnings, also those shown before it."""
+    return [
+        QCoreApplication.translate("SolidificationDialog", "Result:"),
+        *(_BULLET + text for text in summary_texts(outcome.rows)),
+        "",
+        *_warning_lines(outcome.warnings),
+    ]
+
+
+def error_message(
+    error: BaseException, decimal_point: str, *, unsure_file: Path | None = None
+) -> str:
+    """Why an estimate or a run gave no result, in the current language.
+
+    ``unsure_file`` is the results file of a run that may have been written although the run
+    failed: the save was allowed, and what became of it is not known.
+    """
+    if isinstance(error, ResultsNotSavedError):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The simulation has ended, but its results file was not written, so only the summary "
+            "below is left. {reason}",
+        ).format(reason=error_message(error.error, decimal_point))
+    text = _reason(error, decimal_point)
+    if unsure_file is not None:
+        text = "\n".join(
+            (
+                text,
+                QCoreApplication.translate(
+                    "SolidificationDialog",
+                    "This came while the results file was being written, so {file} may be there. "
+                    "Open it to find out.",
+                ).format(file=unsure_file.name),
+            )
+        )
+    return text
+
+
+def _reason(error: BaseException, decimal_point: str) -> str:
+    if isinstance(error, InputsChangedError):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "{file} was changed after the estimate. Estimate again before you start.",
+        ).format(file=error.path.name)
+    if isinstance(error, SolidificationInputFileError):
+        return QCoreApplication.translate(
+            "SolidificationDialog", "The input file cannot be used. The reason is below."
+        )
+    if isinstance(error, (ProfileLoadError, ProfileResolutionError, MaterialLoadError)):
+        return QCoreApplication.translate(
+            "SolidificationDialog", "The foundry profile cannot be used. The reason is below."
+        )
+    if isinstance(error, ResultsFileTooLargeError):
+        size, limit = (
+            localize_number(text, decimal_point)
+            for text in format_megabytes(error.size_bytes, error.limit_bytes)
+        )
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The results file would need up to {size} MB, more than the largest one, {limit} MB. "
+            "Give fewer output_times_s or thermocouples, a shorter end_time_s or a larger "
+            "spacing_m in the input file.",
+        ).format(size=size, limit=limit)
+    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        return QCoreApplication.translate(
+            "SolidificationDialog", "There is not enough free disk space for the results file."
+        )
+    if isinstance(error, ImportError):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "This installation cannot write results files, because a component is missing.",
+        )
+    if isinstance(error, CellLimitError):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The grid would have too many voxels. Check the unit of every body and of the "
+            "casting, and spacing_m and sand_thickness_m, both in meters, in the input file.",
+        )
+    if isinstance(error, _KNOWN_VALUE_ERRORS) or not isinstance(error, ValueError):
+        return describe_error(error)
+    text = QCoreApplication.translate(
+        "SolidificationDialog", "The simulation cannot use these inputs. The reason is below."
+    )
+    if _KELVIN.search(str(error)):  # degrees Celsius in the file are the usual reason
+        text = " ".join(
+            (
+                text,
+                QCoreApplication.translate(
+                    "SolidificationDialog",
+                    "Temperatures in the input file are in K, not in °C.",
+                ),
+            )
+        )
+    return text
+
+
+def error_detail(error: BaseException) -> list[str]:
+    """The English reason of ``error`` under its heading."""
+    if isinstance(error, ResultsNotSavedError):
+        error = error.error
+    if isinstance(error, CellLimitError):
+        detail = str(error).split(";", 1)[0]  # the rest is about an argument of a function
+    elif type(error) is ValueError:
+        detail = _in_file_words(str(error))
+    else:
+        detail = _in_file_words(technical_detail(error))
+    return [
+        QCoreApplication.translate("SolidificationDialog", "Details, in English:"),
+        _BULLET + detail,
+    ]

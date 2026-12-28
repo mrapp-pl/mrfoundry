@@ -3521,6 +3521,22 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>Too late to cancel: the result is being saved or is ready.</source>
         <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
     </message>
+    <message>
+        <source>Solidi&amp;fication simulation...</source>
+        <translation>Symulacja &amp;krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Simulate how the casting of the open project freezes, with the inputs of a file; nothing is stored in the project</source>
+        <translation>Symuluj krzepnięcie odlewu z otwartego projektu na podstawie pliku danych; w projekcie nic nie jest zapisywane</translation>
+    </message>
+    <message>
+        <source>The solidification simulation is calculating in its own window.</source>
+        <translation>Symulacja krzepnięcia trwa w osobnym oknie.</translation>
+    </message>
+    <message>
+        <source>A solidification simulation is running. Stop or cancel it in its window, then close.</source>
+        <translation>Trwa symulacja krzepnięcia. Zakończ ją lub anuluj w jej oknie, a potem zamknij program.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -4014,6 +4030,465 @@ wall [mm]</source>
     <message>
         <source>Only while the 3D view has the focus</source>
         <translation>Tylko gdy widok 3D ma fokus</translation>
+    </message>
+</context>
+<context>
+    <name>SolidificationDialog</name>
+    <message>
+        <source>Choose the input file</source>
+        <translation>Wybierz plik danych</translation>
+    </message>
+    <message>
+        <source>Input files (*.toml);;All files (*)</source>
+        <translation>Pliki danych (*.toml);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Choose the foundry profile</source>
+        <translation>Wybierz profil odlewni</translation>
+    </message>
+    <message>
+        <source>Choose the results file</source>
+        <translation>Wybierz plik wyników</translation>
+    </message>
+    <message>
+        <source>Results files (*.h5);;All files (*)</source>
+        <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Cancel the simulation</source>
+        <translation>Anuluj symulację</translation>
+    </message>
+    <message>
+        <source>The simulation ends without a result, and no results file is written. Cancel it?</source>
+        <translation>Symulacja zakończy się bez wyniku, a plik wyników nie powstanie. Anulować ją?</translation>
+    </message>
+    <message>
+        <source>This installation has no public materials, on which a foundry profile builds, so this window cannot calculate. The command mrf solidify can, with the option --public-materials.</source>
+        <translation>Ta instalacja nie ma materiałów publicznych, na których opiera się profil odlewni, więc to okno nie może liczyć. Może to zrobić polecenie mrf solidify z opcją --public-materials.</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>Najpierw otwórz lub utwórz projekt.</translation>
+    </message>
+    <message>
+        <source>The project has unsaved changes. The simulation reads the file, so save the project first.</source>
+        <translation>Projekt ma niezapisane zmiany. Symulacja czyta plik, więc najpierw zapisz projekt.</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished.</source>
+        <translation>Poczekaj, aż zakończy się bieżąca operacja.</translation>
+    </message>
+    <message>
+        <source>Canceled. No results file was written.</source>
+        <translation>Anulowano. Nie zapisano pliku wyników.</translation>
+    </message>
+    <message>
+        <source>Choose the input file, then estimate the run.</source>
+        <translation>Wybierz plik danych, a potem oszacuj obliczenia.</translation>
+    </message>
+    <message>
+        <source>Estimate the run first. Nothing is simulated yet.</source>
+        <translation>Najpierw oszacuj obliczenia. Szacowanie nie uruchamia symulacji.</translation>
+    </message>
+    <message>
+        <source>The run cannot start, because inputs are missing.</source>
+        <translation>Symulacji nie można rozpocząć, ponieważ brakuje danych.</translation>
+    </message>
+    <message>
+        <source>Check the estimate, the warnings and the values, then start.</source>
+        <translation>Sprawdź oszacowanie, ostrzeżenia i wartości, a potem rozpocznij symulację.</translation>
+    </message>
+    <message>
+        <source>Canceling...</source>
+        <translation>Anulowanie...</translation>
+    </message>
+    <message>
+        <source>Stopping after the current time step. The result is kept.</source>
+        <translation>Zatrzymywanie po bieżącym kroku czasowym. Wynik zostanie zachowany.</translation>
+    </message>
+    <message>
+        <source>Starting...</source>
+        <translation>Uruchamianie...</translation>
+    </message>
+    <message>
+        <source>The model is prepared again for the run. {stage}</source>
+        <translation>Model jest ponownie przygotowywany do symulacji. {stage}</translation>
+    </message>
+    <message>
+        <source>Too late to cancel: the result is being saved or is ready.</source>
+        <translation>Za późno na anulowanie: wynik jest zapisywany albo jest już gotowy.</translation>
+    </message>
+    <message>
+        <source>Stop or cancel the calculation before you close this window.</source>
+        <translation>Zatrzymaj lub anuluj obliczenia, zanim zamkniesz to okno.</translation>
+    </message>
+    <message>
+        <source>The results file {file} was written.</source>
+        <translation>Zapisano plik wyników {file}.</translation>
+    </message>
+    <message>
+        <source>Another program made {file} during the run, and that file was kept.</source>
+        <translation>W trakcie obliczeń inny program utworzył plik {file} i ten plik pozostał bez zmian.</translation>
+    </message>
+    <message>
+        <source>Solidification simulation</source>
+        <translation>Symulacja krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: the result is only in the results file.</source>
+        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: wynik jest tylko w pliku wyników.</translation>
+    </message>
+    <message>
+        <source>Project:</source>
+        <translation>Projekt:</translation>
+    </message>
+    <message>
+        <source>Input file:</source>
+        <translation>Plik danych:</translation>
+    </message>
+    <message>
+        <source>Foundry profile:</source>
+        <translation>Profil odlewni:</translation>
+    </message>
+    <message>
+        <source>Results file:</source>
+        <translation>Plik wyników:</translation>
+    </message>
+    <message>
+        <source>not chosen</source>
+        <translation>nie wybrano</translation>
+    </message>
+    <message>
+        <source>Choose &amp;input file...</source>
+        <translation>Wybierz plik &amp;danych...</translation>
+    </message>
+    <message>
+        <source>Choose &amp;profile...</source>
+        <translation>Wybierz &amp;profil...</translation>
+    </message>
+    <message>
+        <source>Choose &amp;results file...</source>
+        <translation>Wybierz plik &amp;wyników...</translation>
+    </message>
+    <message>
+        <source>&amp;Estimate</source>
+        <translation>&amp;Oszacuj</translation>
+    </message>
+    <message>
+        <source>&amp;Start simulation</source>
+        <translation>&amp;Rozpocznij symulację</translation>
+    </message>
+    <message>
+        <source>&amp;View results</source>
+        <translation>Pokaż wy&amp;niki</translation>
+    </message>
+    <message>
+        <source>Stop and &amp;keep the result so far</source>
+        <translation>&amp;Zatrzymaj i zachowaj dotychczasowy wynik</translation>
+    </message>
+    <message>
+        <source>&amp;Cancel without a result</source>
+        <translation>&amp;Anuluj bez wyniku</translation>
+    </message>
+    <message>
+        <source>Progress of the simulation</source>
+        <translation>Postęp symulacji</translation>
+    </message>
+    <message>
+        <source>Estimate, warnings and result</source>
+        <translation>Oszacowanie, ostrzeżenia i wynik</translation>
+    </message>
+    <message>
+        <source>Writing the results file...</source>
+        <translation>Zapisywanie pliku wyników...</translation>
+    </message>
+    <message>
+        <source>Missing inputs, in English ({count}):</source>
+        <translation>Brakujące dane, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>Write the inputs into the input file and the material data into the foundry profile, then estimate again. No value has a default.</source>
+        <translation>Wpisz dane do pliku danych, a dane materiałowe do profilu odlewni, i oszacuj ponownie. Żadna wartość nie jest przyjmowana domyślnie.</translation>
+    </message>
+    <message>
+        <source>Estimate:</source>
+        <translation>Oszacowanie:</translation>
+    </message>
+    <message>
+        <source>The memory is that of the simulation only. The program needs several hundred MB more.</source>
+        <translation>To pamięć samej symulacji. Program potrzebuje kilkuset MB więcej.</translation>
+    </message>
+    <message>
+        <source>Material values:</source>
+        <translation>Wartości materiałowe:</translation>
+    </message>
+    <message>
+        <source>Material &gt; Alloy sets it in the project.</source>
+        <translation>W projekcie ustawia go menu Materiał &gt; Stop.</translation>
+    </message>
+    <message>
+        <source>Orientation &gt; Mold top sets it in the project.</source>
+        <translation>W projekcie ustawia go menu Orientacja &gt; Góra formy.</translation>
+    </message>
+    <message>
+        <source>It is the table [outer.open_metal] of the input file, with the keys {keys}.</source>
+        <translation>To tabela [outer.open_metal] pliku danych z kluczami {keys}.</translation>
+    </message>
+    <message>
+        <source>There are no warnings.</source>
+        <translation>Brak ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>Warnings, in English ({count}):</source>
+        <translation>Ostrzeżenia, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>Pouring temperature</source>
+        <translation>Temperatura zalewania</translation>
+    </message>
+    <message>
+        <source>Mold temperature</source>
+        <translation>Temperatura formy</translation>
+    </message>
+    <message>
+        <source>{sizes} mm (minimum / maximum side)</source>
+        <translation>{sizes} mm (strona minimum / maksimum)</translation>
+    </message>
+    <message>
+        <source>{size} mm on every side</source>
+        <translation>{size} mm z każdej strony</translation>
+    </message>
+    <message>
+        <source>Sand thickness</source>
+        <translation>Grubość masy</translation>
+    </message>
+    <message>
+        <source>Mold above the open top</source>
+        <translation>Forma nad otwartym wierzchem</translation>
+    </message>
+    <message>
+        <source>{time}, or when all metal is solid</source>
+        <translation>{time} albo gdy cały metal zakrzepnie</translation>
+    </message>
+    <message>
+        <source>End of the run</source>
+        <translation>Koniec symulacji</translation>
+    </message>
+    <message>
+        <source>Voxel size</source>
+        <translation>Rozmiar woksela</translation>
+    </message>
+    <message>
+        <source>The top of the casting is open.</source>
+        <translation>Wierzch odlewu jest otwarty.</translation>
+    </message>
+    <message>
+        <source>Open metal surface</source>
+        <translation>Otwarta powierzchnia metalu</translation>
+    </message>
+    <message>
+        <source>unit {unit}</source>
+        <translation>jednostka {unit}</translation>
+    </message>
+    <message>
+        <source>open top</source>
+        <translation>otwarty wierzch</translation>
+    </message>
+    <message>
+        <source>Body {name}</source>
+        <translation>Bryła {name}</translation>
+    </message>
+    <message>
+        <source>Thermocouple {name}</source>
+        <translation>Termopara {name}</translation>
+    </message>
+    <message>
+        <source>Inputs from the file:</source>
+        <translation>Dane z pliku:</translation>
+    </message>
+    <message>
+        <source>not in the input file, so that of the foundry profile</source>
+        <translation>nie ma jej w pliku danych, więc użyta będzie wartość z profilu odlewni</translation>
+    </message>
+    <message>
+        <source>sources: {keys}</source>
+        <translation>źródła: {keys}</translation>
+    </message>
+    <message>
+        <source>no source</source>
+        <translation>brak źródła</translation>
+    </message>
+    <message>
+        <source>{coefficient} W/(m2*K), environment {temperature}, {source}</source>
+        <translation>{coefficient} W/(m2*K), otoczenie {temperature}, {source}</translation>
+    </message>
+    <message>
+        <source>plane of symmetry</source>
+        <translation>płaszczyzna symetrii</translation>
+    </message>
+    <message>
+        <source>no heat passes</source>
+        <translation>brak przepływu ciepła</translation>
+    </message>
+    <message>
+        <source>Side {name}</source>
+        <translation>Strona {name}</translation>
+    </message>
+    <message>
+        <source>alloy</source>
+        <translation>stop</translation>
+    </message>
+    <message>
+        <source>sand</source>
+        <translation>masa formierska</translation>
+    </message>
+    <message>
+        <source>riser</source>
+        <translation>nadlew</translation>
+    </message>
+    <message>
+        <source>gating system</source>
+        <translation>układ wlewowy</translation>
+    </message>
+    <message>
+        <source>chill</source>
+        <translation>ochładzalnik</translation>
+    </message>
+    <message>
+        <source>sleeve</source>
+        <translation>otulina</translation>
+    </message>
+    <message>
+        <source>core</source>
+        <translation>rdzeń</translation>
+    </message>
+    <message>
+        <source>Contact of the alloy with {name}: {values}</source>
+        <translation>Styk stopu z {name}: {values}</translation>
+    </message>
+    <message>
+        <source>{low} to {high}</source>
+        <translation>{low} do {high}</translation>
+    </message>
+    <message>
+        <source>{range} by volume</source>
+        <translation>{range} objętościowo</translation>
+    </message>
+    <message>
+        <source>{range} by mass</source>
+        <translation>{range} masowo</translation>
+    </message>
+    <message>
+        <source>{values} from {low} to {high}</source>
+        <translation>{values} od {low} do {high}</translation>
+    </message>
+    <message>
+        <source>{value} (only checked)</source>
+        <translation>{value} (tylko sprawdzane)</translation>
+    </message>
+    <message>
+        <source>solid density</source>
+        <translation>gęstość fazy stałej</translation>
+    </message>
+    <message>
+        <source>liquid density</source>
+        <translation>gęstość fazy ciekłej</translation>
+    </message>
+    <message>
+        <source>liquidus</source>
+        <translation>likwidus</translation>
+    </message>
+    <message>
+        <source>solidus</source>
+        <translation>solidus</translation>
+    </message>
+    <message>
+        <source>melting temperature</source>
+        <translation>temperatura topnienia</translation>
+    </message>
+    <message>
+        <source>solid fraction</source>
+        <translation>udział fazy stałej</translation>
+    </message>
+    <message>
+        <source>latent heat</source>
+        <translation>ciepło utajone</translation>
+    </message>
+    <message>
+        <source>enthalpy</source>
+        <translation>entalpia</translation>
+    </message>
+    <message>
+        <source>specific heat</source>
+        <translation>ciepło właściwe</translation>
+    </message>
+    <message>
+        <source>thermal conductivity</source>
+        <translation>przewodność cieplna</translation>
+    </message>
+    <message>
+        <source>heat transfer coefficient</source>
+        <translation>współczynnik wymiany ciepła</translation>
+    </message>
+    <message>
+        <source>Result:</source>
+        <translation>Wynik:</translation>
+    </message>
+    <message>
+        <source>The simulation has ended, but its results file was not written, so only the summary below is left. {reason}</source>
+        <translation>Symulacja się zakończyła, ale pliku wyników nie zapisano, więc zostało tylko podsumowanie poniżej. {reason}</translation>
+    </message>
+    <message>
+        <source>This came while the results file was being written, so {file} may be there. Open it to find out.</source>
+        <translation>Stało się to podczas zapisywania pliku wyników, więc plik {file} może istnieć. Otwórz go, aby to sprawdzić.</translation>
+    </message>
+    <message>
+        <source>{file} was changed after the estimate. Estimate again before you start.</source>
+        <translation>{file}: zawartość zmieniła się po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The input file cannot be used. The reason is below.</source>
+        <translation>Nie można użyć pliku danych. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The foundry profile cannot be used. The reason is below.</source>
+        <translation>Nie można użyć profilu odlewni. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The results file would need up to {size} MB, more than the largest one, {limit} MB. Give fewer output_times_s or thermocouples, a shorter end_time_s or a larger spacing_m in the input file.</source>
+        <translation>Plik wyników zająłby do {size} MB, a największy dozwolony ma {limit} MB. Podaj w pliku danych mniej wartości output_times_s lub termopar, krótszy end_time_s albo większy spacing_m.</translation>
+    </message>
+    <message>
+        <source>There is not enough free disk space for the results file.</source>
+        <translation>Na dysku jest za mało wolnego miejsca na plik wyników.</translation>
+    </message>
+    <message>
+        <source>This installation cannot write results files, because a component is missing.</source>
+        <translation>Ta instalacja nie może zapisywać plików wyników, ponieważ brakuje w niej składnika.</translation>
+    </message>
+    <message>
+        <source>The grid would have too many voxels. Check the unit of every body and of the casting, and spacing_m and sand_thickness_m, both in meters, in the input file.</source>
+        <translation>Siatka miałaby za dużo wokseli. Sprawdź jednostkę każdej bryły i odlewu oraz spacing_m i sand_thickness_m w pliku danych, oba w metrach.</translation>
+    </message>
+    <message>
+        <source>The simulation cannot use these inputs. The reason is below.</source>
+        <translation>Symulacja nie może użyć tych danych. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>Temperatures in the input file are in K, not in °C.</source>
+        <translation>Temperatury w pliku danych są w K, a nie w °C.</translation>
+    </message>
+    <message>
+        <source>Details, in English:</source>
+        <translation>Szczegóły, po angielsku:</translation>
     </message>
 </context>
 <context>

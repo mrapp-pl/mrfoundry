@@ -46,6 +46,8 @@ _MENUS: Final[dict[str, list[str]]] = {
         "calculate_gating_action",
         "export_gating_action",
         _SEPARATOR,
+        "solidification_action",
+        _SEPARATOR,
         "compute_settings_action",
     ],
     "orientation_menu": [
