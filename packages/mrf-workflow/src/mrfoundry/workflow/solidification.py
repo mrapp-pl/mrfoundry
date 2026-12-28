@@ -59,8 +59,8 @@ Cancelling
 ----------
 
 ``check_cancelled`` is called before every stage and before every time step, those of the trial
-included (ADR 0018). It raises to stop the run; the exception reaches the caller unchanged. A
-single stage or step is not interrupted.
+included (ADR 0018), and during the search for separate bodies in a riser. It raises to stop the
+run; the exception reaches the caller unchanged. Any other single stage or step is not interrupted.
 
 Progress and stopping
 ---------------------
@@ -150,6 +150,8 @@ from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, Ther
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.separate_bodies import separate_bodies
+from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
     DomainBody,
@@ -210,6 +212,7 @@ __all__ = [
     "PROFILE_MATERIALS_QUANTITY",
     "RISER_COMPARISON_LIMITS",
     "RUN_BYTES_PER_CELL",
+    "SEPARATE_RISERS_QUANTITY",
     "STAGE_MATERIAL_DOMAIN",
     "STAGE_RUN_ESTIMATE",
     "STAGE_SOLIDIFICATION",
@@ -332,6 +335,9 @@ MOLD_HEIGHT_QUANTITY: Final = "mold_height_above_open_top_m"
 
 UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
 """Quantity of the warning that a side has no sand, but the casting does not reach it."""
+
+SEPARATE_RISERS_QUANTITY: Final = "separate_bodies_in_riser"
+"""Quantity of the warning that one riser consists of separate bodies, which share one time."""
 
 _TRACKED_DISTRIBUTIONS = (
     "mrf-core",
@@ -1138,6 +1144,7 @@ def prepare_solidification(
     )
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
+    separate_risers = _separate_risers_warnings(inputs.bodies, check_cancelled)
 
     stages.start(STAGE_RUN_ESTIMATE)
     estimate, input_warnings = _estimate(
@@ -1150,6 +1157,7 @@ def prepare_solidification(
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
+        *(_rule_warning(w) for w in separate_risers),
         # Those of the solver, in its order: the result has them again, and each only once.
         *(_rule_warning(w) for w in (*domain.warnings, *input_warnings)),
     ]
@@ -2123,6 +2131,56 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
             ),
         ),
     )
+
+
+def _separate_risers_warnings(
+    bodies: Sequence[MoldAssemblyBody], check_cancelled: CancelCheck | None = None
+) -> tuple[RuleWarning, ...]:
+    """Risers whose surface holds more than one separate body: they get one time (#2699).
+
+    A gating system often has several bodies, so it gives no warning. Neither does a surface that
+    is not consistently oriented, because its bodies cannot be told apart reliably. A shell that
+    is on average thinner than twice the contact tolerance of ``mrf-geometry`` (a stray sheet)
+    holds no metal. It does not count, and it does not join two bodies that it touches.
+    """
+    warnings = []
+    for body in bodies:
+        if body.role is not BodyRole.RISER:
+            continue
+        if check_cancelled is not None:
+            check_cancelled()
+        mesh = body.surface_mesh
+        structure = find_shells(mesh)
+        if not structure.oriented or len(structure.shells) < 2:
+            continue
+        a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
+        triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
+        area_m2 = np.bincount(structure.face_shell, triangle_m2)
+        volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
+        # The contact tolerance on each side: a plate as thin as twice that is a sheet.
+        is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
+        if np.count_nonzero(is_metal) < 2:
+            continue
+        if not np.all(is_metal):
+            mesh = SurfaceMesh(mesh.vertices_m, mesh.faces[is_metal[structure.face_shell]])
+            structure = find_shells(mesh)
+        label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
+        count = int(label.max()) + 1
+        if count < 2:
+            continue
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=SEPARATE_RISERS_QUANTITY,
+                value=float(count),
+                message=(
+                    f"the model of riser {body.name!r} holds {count} separate bodies. They have "
+                    "one common solidification time, that of the last one, so a riser that is "
+                    "solid earlier does not show. Give each riser a file of its own"
+                ),
+            )
+        )
+    return tuple(warnings)
 
 
 def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
