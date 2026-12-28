@@ -36,7 +36,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import product
 from typing import TYPE_CHECKING, Any, Final
 
@@ -44,6 +44,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.geometry.separate_bodies import separate_bodies
+from mrfoundry.mesh.alignment import coordinate_band_voxels
 from mrfoundry.mesh.surface_distance import nearest_triangle
 
 if TYPE_CHECKING:
@@ -57,6 +58,7 @@ __all__ = [
     "RouteGap",
     "body_of_cells",
     "find_contacts",
+    "joined_by_contacts",
     "kept_apart_neighbors",
     "mesh_bodies",
     "riser_gaps",
@@ -193,6 +195,11 @@ def _body_of_box(field: DistanceField, body_of_face: NDArray[np.int64]) -> NDArr
     A voxel of the solid lies in that body, and no surface point of a body that touches it nowhere
     is nearer than its own. This saves the search for the nearest triangle, most of the time where
     many bodies stand on one.
+
+    The boxes are wider by twice the coordinate band
+    (:func:`~mrfoundry.mesh.alignment.coordinate_band_voxels`): the center of a voxel of the solid
+    can lie outside its body by the shift at which :mod:`mrfoundry.mesh.voxelization` samples it,
+    less than two bands, and then the box of another body alone could hold it.
     """
     mesh = field.surface_mesh
     assert mesh is not None  # it gave body_of_face
@@ -202,6 +209,10 @@ def _body_of_box(field: DistanceField, body_of_face: NDArray[np.int64]) -> NDArr
     np.minimum.at(low_m, body_of_face, corners_m.min(axis=1))
     np.maximum.at(high_m, body_of_face, corners_m.max(axis=1))
     centers_m = [field.grid.centers_m(axis) for axis in range(3)]
+    spacing_m = np.asarray(field.grid.spacing_m)
+    largest_m = max(float(np.abs(mesh.vertices_m).max()), *(np.abs(c).max() for c in centers_m))
+    margin_m = 2.0 * coordinate_band_voxels(largest_m, spacing_m) * spacing_m
+    low_m, high_m = low_m - margin_m, high_m + margin_m
     body = np.full(field.grid.shape, _IN_NO_BOX, dtype=np.int32)
     for one in range(count):
         part = body[
@@ -264,13 +275,27 @@ class Contacts:
 
 
 def find_contacts(
-    field: DistanceField, body_of_face: NDArray[np.int64], pairs: Sequence[NearBodies]
+    field: DistanceField,
+    body_of_face: NDArray[np.int64],
+    pairs: Sequence[NearBodies],
+    zones: NDArray[np.integer[Any]],
+    touching: Iterable[tuple[int, int]],
 ) -> Contacts | None:
-    """The contacts of the bodies on the grid; ``None`` when it joins none of the pairs."""
-    # Two bodies in one piece of the grid can touch only at edges or corners of voxels, and a neck
-    # can lie there. In different pieces such a contact joins nothing.
-    known = {pair.bodies for pair in pairs if pair.joined}
-    if not known:
+    """The contacts of the bodies on the grid; ``None`` when it joins none of the pairs.
+
+    Two bodies can touch only at edges or corners of voxels. Whether that joins them is decided by
+    the hot spot analysis (:mod:`.hot_spots`, "Bodies"), so a link counts when its two voxels lie in
+    one zone, or in two of the pairs ``touching`` between which that analysis found a neck.
+
+    Args:
+        field: The distance field with its mesh.
+        body_of_face: From :func:`mesh_bodies`.
+        pairs: The near bodies.
+        zones: The zone of every voxel.
+        touching: The pairs of zones with a neck between them, the lower one first.
+    """
+    # Bodies become one by voxels that share a face, or by way of others that do.
+    if not any(pair.voxel_faces for pair in pairs):
         return None
     body = _body_of_box(field, body_of_face)
     body[~field.grid.mask] = -1
@@ -278,7 +303,9 @@ def find_contacts(
     body[tuple(unknown.T)] = _body_of(field, body_of_face, unknown)
     first, second = [np.empty((0, 3), dtype=np.int64)], [np.empty((0, 3), dtype=np.int64)]
     count = int(body_of_face.max()) + 1
-    keys = np.array([low * count + high for low, high in known], dtype=np.int64)
+    zone_count = int(zones.max()) + 1
+    known = np.array([low * count + high for low, high in (p.bodies for p in pairs)])
+    necks = np.array([a * zone_count + b for a, b in touching], dtype=np.int64)
     for offset in _HALF_OFFSETS:
         here = tuple(
             slice(max(0, -d), n - max(0, d)) for d, n in zip(offset, body.shape, strict=True)
@@ -289,12 +316,28 @@ def find_contacts(
         one, other = body[here], body[there]
         index = np.argwhere((one != other) & (one >= 0) & (other >= 0))
         a, b = (part[tuple(index.T)].astype(np.int64) for part in (one, other))
-        index = index[np.isin(np.minimum(a, b) * count + np.maximum(a, b), keys)]
+        s, t = (zones[part][tuple(index.T)].astype(np.int64) for part in (here, there))
+        joined = (s == t) | np.isin(np.minimum(s, t) * zone_count + np.maximum(s, t), necks)
+        index = index[joined & np.isin(np.minimum(a, b) * count + np.maximum(a, b), known)]
         first.append(index + np.array([part.start for part in here], dtype=np.int64))
         second.append(index + np.array([part.start for part in there], dtype=np.int64))
     ends = np.concatenate(first), np.concatenate(second)
     width_m = np.minimum(*(field.values_m[tuple(end.T)] for end in ends)).astype(np.float64)
     return Contacts(body, *ends, width_m)
+
+
+def joined_by_contacts(pairs: Sequence[NearBodies], contacts: Contacts) -> tuple[NearBodies, ...]:
+    """The pairs, with those that have a contact marked as joined.
+
+    :mod:`mrfoundry.mesh.near_bodies` looks at voxels that share a face. The hot spot analysis can
+    join two bodies by way of a third one whose voxels hang together only at edges.
+    """
+    ends = [contacts.body[tuple(part.T)] for part in (contacts.first, contacts.second)]
+    met = set(zip(np.minimum(*ends).tolist(), np.maximum(*ends).tolist(), strict=True))
+    return tuple(
+        pair if pair.joined or pair.bodies not in met else replace(pair, joined_through_others=True)
+        for pair in pairs
+    )
 
 
 def _pieces(
@@ -356,7 +399,8 @@ def _crossings(
             if there not in came:
                 came[there] = here, contacts.widest(field, np.array(ways, dtype=np.int64))
                 queue.append(there)
-    assert goal in came  # the two hang together, and every link between two bodies is known
+    if goal not in came:  # only with a mesh that is not that of the field: nothing is known
+        return []
     way: list[int] = []
     step = came[goal]
     while step is not None:

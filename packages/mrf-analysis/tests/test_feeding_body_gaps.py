@@ -18,6 +18,7 @@ from mrfoundry.analysis.body_gaps import (
     RouteGap,
     _body_of,
     _body_of_box,
+    body_of_cells,
     kept_apart_neighbors,
     mesh_bodies,
 )
@@ -478,3 +479,59 @@ def test_a_changed_deficit_of_a_route_across_a_gap_does_not_advise_padding(on: s
     assert (warning.value, warning.valid_range) == (plain.value, plain.valid_range)
     assert f"the route at {on} leads across a gap" in warning.message
     assert "plan for at least the larger deficit" not in warning.message
+
+
+@pytest.mark.parametrize("depth", [6.0, 0.0])
+def test_bodies_joined_by_way_of_a_third_one_in_two_voxel_parts_name_the_gap(depth: float) -> None:
+    """The voxels of the third body hang together only at an edge, so the hot spot analysis joins
+    the blocks and near_bodies does not. There is no way through metal, and no padding helps."""
+
+    def box(low: tuple[float, ...], high: tuple[float, ...]) -> Box:
+        (x0, y0, z0), (x1, y1, z1) = (tuple(v * 1e-3 for v in end) for end in (low, high))
+        return (x0, y0, z0), (x1, y1, z1)
+
+    top = -2.2 - depth  # of the second part of the third body
+    mesh = _mesh(
+        (box((0, 0, 0), (24, 24, 24)),),
+        (box((24.2, 24.2, -2 - depth), (56, 56, 24)),),
+        (
+            box((0, 0, top), (12, 24, -0.2)),
+            box((0, 23.9, 2 * top + 0.4), (56, 56, top + 0.1)),
+        ),
+    )
+    grid = generate_voxel_grid(mesh, spacing_m=(0.004, 0.004, 0.002))
+    analysis = find_hot_spots(distance_field_m(grid))
+    assert len(analysis.hot_spots) > 1
+    for riser in range(1, len(analysis.hot_spots) + 1):
+        for route in feeding_routes(analysis, [riser]).routes:
+            assert route.gaps
+            assert all("padding" not in w.message for w in route.warnings)
+
+
+@pytest.mark.parametrize("spacing_mm", [2.0, 3.0, 4.0, 6.0])
+def test_a_face_on_a_plane_of_voxel_centers_does_not_put_its_voxels_in_another_body(
+    spacing_mm: float,
+) -> None:
+    """The center of such a voxel can lie a rounding error outside its own body. The box of the
+    bracket around the body holds it, so that box alone must not decide."""
+    h = spacing_mm * 1e-3
+    for k in range(4, 12):
+        z = (k + 0.5) * h
+        body: tuple[Box, ...] = (
+            ((0.0, 0.0, z), (8 * h, 8 * h, z + 7 * h)),
+            ((7.9 * h, h, z), (13.1 * h, 7 * h, z + 0.8 * h)),
+            ((13 * h, 0.0, z), (23 * h, 10 * h, z + 9 * h)),
+        )
+        bracket: tuple[Box, ...] = (
+            ((-3 * h, -3 * h, 0.0), (26 * h, 13 * h, (k - 2) * h)),
+            ((13 * h, 10 * h + 2e-4, 0.0), (26 * h, 13 * h, (k + 12) * h)),
+        )
+        field = distance_field_m(generate_voxel_grid(_mesh(body, bracket), spacing_m=h))
+        body_of_face = mesh_bodies(field)
+        assert body_of_face is not None
+        solid = np.argwhere(field.grid.mask)
+        boxed = _body_of_box(field, body_of_face)[tuple(solid.T)]
+        exact = np.array(body_of_cells(field, body_of_face, [tuple(cell) for cell in solid]))
+        known = boxed >= 0
+        assert known.any()
+        np.testing.assert_array_equal(boxed[known], exact[known])
