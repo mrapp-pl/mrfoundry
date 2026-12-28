@@ -523,8 +523,8 @@ def _sigint_held_back_for_start() -> Iterator[None]:
     child nobody knows. So in the main thread the handler only notes the signal, and the signal is
     sent again at the end of the block.
 
-    Nothing to do on Windows, which has no signal mask. The STEP reader has the same helper
-    (:mod:`mrfoundry.cad.step_read_process`), which is not imported here because it loads OCP.
+    Nothing to do on Windows, which has no signal mask. The STEP reader has the same problem
+    (#2929), but this module must not import :mod:`mrfoundry.cad`, which loads OCP.
     """
     if sys.platform == "win32":
         yield
@@ -537,13 +537,13 @@ def _sigint_held_back_for_start() -> Iterator[None]:
 
     handler = signal.getsignal(signal.SIGINT)
     in_main_thread = threading.current_thread() is threading.main_thread()
-    # Not callable: the signal is ignored, or it ends the program at once.
-    replaced = in_main_thread and callable(handler)
+    # ``None``: not set from Python, so it could not be restored.
+    replaced = in_main_thread and handler not in (None, signal.SIG_IGN)
     if replaced:
         signal.signal(signal.SIGINT, note)
     try:
-        # ``spawn`` starts this helper process when it is missing, and in Python 3.13.0 that
-        # start unblocks SIGINT (#2943). So it must run before.
+        # ``spawn`` starts this helper process when it is missing, and in Python 3.13.0
+        # and 3.13.1 that start unblocks SIGINT. So it must run before.
         resource_tracker.ensure_running()
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
         try:

@@ -450,6 +450,55 @@ def test_a_ctrl_c_during_its_start_does_not_reach_the_child(
     assert completed.returncode == 0
 
 
+# With the default action SIGINT ends the program at once, here by a signal to another thread right
+# after the child was created, when the child still waits for the data it starts with.
+END_THE_PROGRAM_DURING_A_START = """
+import signal
+import sys
+import threading
+from multiprocessing import util
+
+sys.path.append(sys.argv[1])
+import solver_process_jobs
+from mrfoundry.app.solver_process import SolverProcess
+
+spawn = util.spawnv_passfds
+
+
+def spawn_then_interrupt(path, args, descriptors):
+    pid = spawn(path, args, descriptors)
+    if any("spawn_main" in str(arg) for arg in args):  # not the resource tracker
+        signal.pthread_kill(thread.ident, signal.SIGINT)
+    return pid
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    thread = threading.Thread(target=threading.Event().wait, daemon=True)
+    thread.start()
+    util.spawnv_passfds = spawn_then_interrupt
+    SolverProcess(solver_process_jobs.sleep_quietly)
+"""
+
+
+@posix_only
+def test_a_ctrl_c_that_ends_the_program_during_a_start_prints_nothing(tmp_path: Path) -> None:
+    script = tmp_path / "end_the_program.py"
+    script.write_text(END_THE_PROGRAM_DURING_A_START, encoding="utf-8")
+
+    # Returns once the child has ended too, because it holds the output pipes open.
+    completed = subprocess.run(
+        [sys.executable, str(script), _TESTS_DIRECTORY],
+        timeout=60.0,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.stderr == ""
+    assert completed.returncode == -signal.SIGINT
+
+
 @pytest.fixture
 def default_sigint() -> Iterator[None]:
     """SIGINT raises ``KeyboardInterrupt``, also when the tests were started with it ignored."""
