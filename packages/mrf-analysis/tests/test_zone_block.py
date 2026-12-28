@@ -301,7 +301,7 @@ def test_the_blocks_do_not_need_the_ascent_of_the_zones() -> None:
 
 
 SHARED_VOLUME = (
-    "the grid divides thinner parts between zones, so this volume can be too small or too large"
+    "the grid divides thinner parts between zones, so its volume can be too small or too large"
 )
 
 
@@ -317,7 +317,7 @@ def test_the_warnings_are_short_enough_to_be_shown_whole_from_a_project() -> Non
     assert one is not None
     assert len(one.message) <= 500
     assert (
-        len(blocks_modulus_warning(dict.fromkeys(range(1, 30), (0.01234, 0.02345))).message) <= 500
+        len(blocks_modulus_warning(dict.fromkeys(range(1, 384), (0.01234, 0.02345))).message) <= 500
     )
 
 
@@ -328,7 +328,8 @@ def test_the_warning_starts_above_the_limit() -> None:
     assert warning is not None
     assert "the modulus of zone 3, 4.00 mm" in warning.message
     assert "10.1 % more (the program warns above 10 %)" in warning.message
-    assert "feed the volume of the whole zone" in warning.message
+    assert "size it from the thick part's modulus" in warning.message
+    assert "feed the whole zone" in warning.message
     assert warning.message.endswith(SHARED_VOLUME)
     assert warning.valid_range is not None
     assert warning.valid_range.max == pytest.approx(MAX_BLOCK_MODULUS_RATIO * zone)

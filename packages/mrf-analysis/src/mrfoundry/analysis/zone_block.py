@@ -357,10 +357,10 @@ def block_moduli(
 
 
 _RISER_ADVICE: Final = (
-    "and can freeze after a riser sized from the zone modulus; use its modulus for the riser: "
-    "usually safe, but can be larger than needed, much larger if walls join on several sides; "
-    "feed the volume of the whole zone; the grid divides thinner parts between zones, so this "
-    "volume can be too small or too large"
+    "and can freeze after a riser sized from the zone modulus; size it from the thick part's "
+    "modulus: usually safe, but can be larger than needed, much larger if walls join on several "
+    "sides; feed the whole zone; the grid divides thinner parts between zones, so its volume can "
+    "be too small or too large"
 )
 """End of both warnings. Short, because the assistant cuts a stored text after 500 characters. How
 the grid divides the metal between zones: issues #2209 and #2518."""
