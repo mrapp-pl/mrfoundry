@@ -173,6 +173,8 @@ _FEEDING_ZONE_LABELS = (
     "convergence_label",
     "routes_label",
     "routes_warnings_label",
+    "route_comparison_label",
+    "route_comparison_warnings_label",
 )
 
 

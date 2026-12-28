@@ -657,7 +657,9 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
   and the warnings of the Heuvers check.
 
-Their results are not stored either; a new analysis or new zones drop them. Details:
+With both results the panel also compares the routes at h and h/2. The results are not stored either;
+a new analysis or new zones drop them, and choosing other riser zones drops the routes and their
+comparison. Details:
 [user/hot-spots-and-feeding-zones.md](user/hot-spots-and-feeding-zones.md#in-the-desktop-app).
 
 ### Gating inputs and Gating calculation
