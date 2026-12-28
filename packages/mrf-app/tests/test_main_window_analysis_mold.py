@@ -59,6 +59,22 @@ def make_window(
         dispose_window(qapp, window)
 
 
+@pytest.fixture(autouse=True)
+def told(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The titles of the message boxes, which close at once."""
+    from PySide6.QtWidgets import QMessageBox
+
+    titles: list[str] = []
+
+    def close_at_once(box: QMessageBox) -> int:
+        assert box.windowTitle() == "Project settings changed"
+        titles.append(box.windowTitle())
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", close_at_once)
+    return titles
+
+
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
     """A box with its lower corner at the origin, mold top -Z and a parting plane."""
@@ -118,7 +134,7 @@ def _drawn_actor_count(window: "MainWindow") -> int:
 
 
 def test_analyze_draws_the_mold_top_and_the_plane_set_in_the_file(
-    make_window: Callable[[], "MainWindow"], project: Path
+    make_window: Callable[[], "MainWindow"], project: Path, told: list[str]
 ) -> None:
     window = make_window()
     _open(window, project)
@@ -127,6 +143,7 @@ def test_analyze_draws_the_mold_top_and_the_plane_set_in_the_file(
 
     _analyze(window)
 
+    assert told == ["Project settings changed"]
     assert window.mold_orientation is not None
     assert window.mold_orientation.axis == "+x"
     arrow = _bounds_m(window.mold_top_actor)
@@ -145,7 +162,7 @@ def test_analyze_draws_the_mold_top_and_the_plane_set_in_the_file(
 
 
 def test_analyze_moves_only_the_plane_for_another_height(
-    make_window: Callable[[], "MainWindow"], project: Path
+    make_window: Callable[[], "MainWindow"], project: Path, told: list[str]
 ) -> None:
     window = make_window()
     _open(window, project)
@@ -158,6 +175,7 @@ def test_analyze_moves_only_the_plane_for_another_height(
 
     _analyze(window)
 
+    assert told == ["Project settings changed"]
     plane = _bounds_m(window.parting_plane_actor)
     np.testing.assert_allclose(plane[4:], 0.03, atol=_TOLERANCE_M)
     np.testing.assert_allclose(_bounds_m(window.mold_top_actor), arrow, atol=_TOLERANCE_M)
@@ -165,7 +183,7 @@ def test_analyze_moves_only_the_plane_for_another_height(
 
 
 def test_analyze_removes_the_plane_that_the_file_no_longer_has(
-    make_window: Callable[[], "MainWindow"], project: Path
+    make_window: Callable[[], "MainWindow"], project: Path, told: list[str]
 ) -> None:
     window = make_window()
     _open(window, project)
@@ -173,12 +191,13 @@ def test_analyze_removes_the_plane_that_the_file_no_longer_has(
 
     _analyze(window)
 
+    assert told == ["Project settings changed"]
     assert window.parting_plane is None
     assert window.parting_plane_actor is None
 
 
 def test_an_ordinary_analysis_keeps_the_view(
-    make_window: Callable[[], "MainWindow"], project: Path
+    make_window: Callable[[], "MainWindow"], project: Path, told: list[str]
 ) -> None:
     window = make_window()
     _open(window, project)
@@ -196,6 +215,7 @@ def test_an_ordinary_analysis_keeps_the_view(
     np.testing.assert_allclose(_bounds_m(window.mold_top_actor), arrow, atol=_TOLERANCE_M)
     np.testing.assert_allclose(_bounds_m(window.parting_plane_actor), plane, atol=_TOLERANCE_M)
     assert _drawn_actor_count(window) == actors  # drawn again, not drawn twice
+    assert told == []
 
 
 def test_the_turned_view_does_not_fit_the_old_plane(
@@ -214,7 +234,7 @@ def test_the_turned_view_does_not_fit_the_old_plane(
 
 
 def test_analyze_draws_a_mold_top_set_for_the_first_time(
-    make_window: Callable[[], "MainWindow"], tmp_path: Path, project: Path
+    make_window: Callable[[], "MainWindow"], tmp_path: Path, project: Path, told: list[str]
 ) -> None:
     path = tmp_path / "unset.mrcast"
     stl = project.with_suffix(".stl")
@@ -226,6 +246,7 @@ def test_analyze_draws_a_mold_top_set_for_the_first_time(
 
     _analyze(window)
 
+    assert told == ["Project settings changed"]
     assert _bounds_m(window.mold_top_actor)[1] > _BOX_M[0]
     np.testing.assert_allclose(_bounds_m(window.parting_plane_actor)[:2], 0.02, atol=_TOLERANCE_M)
     np.testing.assert_allclose(_camera(window)[2], (1, 0, 0), atol=1e-9)

@@ -1,8 +1,8 @@
 """File > Save when another program changed settings in the open project file (issue #1986).
 
-A setting changed only in the file is kept and shown, one changed only in the window is saved,
-and the user is asked before a value of the file is replaced. The 3D view need not render for
-these tests: they read its actors.
+A setting changed only in the file is kept, shown and named in a message, one changed only in the
+window is saved, and the user is asked before a value of the file is replaced. The 3D view need
+not render for these tests: they read its actors.
 """
 
 import dataclasses
@@ -169,14 +169,34 @@ def _assert_saved_and_shown(
         )
 
 
+@pytest.fixture
+def told(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The texts of the messages about settings taken over from the file, which close at once."""
+    from PySide6.QtWidgets import QMessageBox
+
+    texts: list[str] = []
+
+    def close_at_once(box: QMessageBox) -> int:
+        assert box.windowTitle() == "Project settings changed"
+        texts.append(box.text())
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", close_at_once)
+    return texts
+
+
 class _Question:
-    """Answers the message boxes of the window with the button ``answer`` (``None``: Escape)."""
+    """Answers the question of the window with the button ``answer`` (``None``: Escape).
+
+    ``told`` gets the texts of the messages about settings taken over from the file.
+    """
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, answer: str | None = None) -> None:
         from PySide6.QtWidgets import QMessageBox
 
         self.answer = answer
         self.texts: list[str] = []
+        self.told: list[str] = []
         self._clicked: object = None
         monkeypatch.setattr(QMessageBox, "exec", lambda box: self.click(box))
         monkeypatch.setattr(QMessageBox, "clickedButton", lambda _box: self._clicked)
@@ -184,6 +204,9 @@ class _Question:
     def click(self, box: "QMessageBox") -> int:
         from PySide6.QtWidgets import QMessageBox
 
+        if box.windowTitle() == "Project settings changed":
+            self.told.append(box.text())
+            return 0
         assert box.windowTitle() == "Project file changed"
         cancel = box.button(QMessageBox.StandardButton.Cancel)
         assert box.defaultButton() is cancel
@@ -197,26 +220,37 @@ class _Question:
         return 0
 
 
-# -- a change on one side: no question (the guard of conftest.py fails on a message box) ------
+# -- a change on one side: no question, a message when the value of the file is taken over ----
 
 
-def test_save_keeps_and_shows_an_alloy_set_in_the_file(window: "MainWindow", project: Path) -> None:
+def test_save_keeps_and_shows_an_alloy_set_in_the_file(
+    window: "MainWindow", project: Path, told: list[str]
+) -> None:
     _set_alloy_in_file(project, _STEEL_A)
     _save(window)
     _assert_saved_and_shown(window, project, ("+z", 10, _STEEL_A))
     assert window.statusBar().currentMessage() == "Project saved: box.mrcast"
+    [text] = told
+    assert text.endswith(f"Alloy\n- before: not set\n- now: {_STEEL_A}")
+    assert "Mold top and parting plane\n" not in text
 
 
 def test_save_keeps_and_shows_a_mold_top_and_plane_set_in_the_file(
-    window: "MainWindow", project: Path
+    window: "MainWindow", project: Path, told: list[str]
 ) -> None:
     _mrf("set-mold", str(project), "--top", "+x", "--parting-height", "20")
     _save(window)
     _assert_saved_and_shown(window, project, ("+x", 20, None))
+    [text] = told
+    assert (
+        "Mold top and parting plane\n"
+        "- before: mold top +Z, parting plane at 10 mm\n"
+        "- now: mold top +X, parting plane at 20 mm\n\n"
+    ) in text
 
 
 def test_save_keeps_and_shows_what_a_second_window_saved(
-    make_window: Callable[[], "MainWindow"], window: "MainWindow", project: Path
+    make_window: Callable[[], "MainWindow"], window: "MainWindow", project: Path, told: list[str]
 ) -> None:
     second = _open(make_window(), project)
     _set_alloy(second, _STEEL_B)
@@ -224,19 +258,22 @@ def test_save_keeps_and_shows_what_a_second_window_saved(
     _save(second)
     _save(window)
     _assert_saved_and_shown(window, project, ("+z", 20, _STEEL_B))
+    assert len(told) == 1  # by the first window only
 
 
 def test_save_joins_different_settings_changed_on_both_sides(
-    window: "MainWindow", project: Path
+    window: "MainWindow", project: Path, told: list[str]
 ) -> None:
     _set_alloy_in_file(project, _STEEL_A)
     assert window.set_parting_plane(0.015)
     _save(window)
     _assert_saved_and_shown(window, project, ("+z", 15, _STEEL_A))
+    [text] = told
+    assert "Mold top and parting plane\n" not in text  # the value of the window
 
 
 def test_save_keeps_a_project_imported_again_and_its_new_name(
-    window: "MainWindow", project: Path
+    window: "MainWindow", project: Path, told: list[str]
 ) -> None:
     stl = project.with_suffix(".stl")
     _mrf("import", str(stl), "--unit", "m", "-o", str(project), "--force", "--name", "Bracket")
@@ -245,23 +282,30 @@ def test_save_keeps_a_project_imported_again_and_its_new_name(
     stored = load_project(project).project
     assert stored.name == "Bracket"
     assert len(stored.analyses) == 1  # the window's analysis is added back
+    [text] = told
+    assert "Project name\n- before: box\n- now: Bracket" in text
 
 
 def test_save_asks_nothing_when_both_sides_chose_the_same_value(
-    window: "MainWindow", project: Path
+    window: "MainWindow", project: Path, told: list[str]
 ) -> None:
     _mrf("set-mold", str(project), "--parting-height", "20")
     assert window.set_parting_plane(0.02)
     _save(window)
     _assert_saved_and_shown(window, project, ("+z", 20, None))
+    assert told == []
 
 
-def test_a_second_save_knows_what_the_first_one_wrote(window: "MainWindow", project: Path) -> None:
+def test_a_second_save_knows_what_the_first_one_wrote(
+    window: "MainWindow", project: Path, told: list[str]
+) -> None:
     _set_alloy(window, _STEEL_A)
     _save(window)
     _set_alloy_in_file(project, _STEEL_B)
     _save(window)
     _assert_saved_and_shown(window, project, ("+z", 10, _STEEL_B))
+    [text] = told
+    assert f"Alloy\n- before: {_STEEL_A}\n- now: {_STEEL_B}\n\n" in text
 
 
 def test_save_as_keeps_and_shows_the_settings_of_the_open_file(
@@ -325,6 +369,9 @@ def test_the_version_of_the_window_is_saved_when_the_user_says_so(
 
     assert len(question.texts) == 1
     assert "Mold top" not in question.texts[0]  # changed in the file only: kept, not asked
+    [text] = question.told
+    assert "- now: mold top +Z, no parting plane\n\n" in text
+    assert "Alloy\n" not in text  # the window's version was saved
     _assert_saved_and_shown(window, project, ("+z", None, _STEEL_B))
     assert finished == [("save_project", True)]
     assert window.statusBar().currentMessage() == "Project saved: box.mrcast"

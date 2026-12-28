@@ -284,6 +284,12 @@ The analysis runs in the background, so the window stays responsive, and it
 When it ends, the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
 \<count>." To keep results, use File > New project from model first.
 
+With a project open, the app reads the project file again when the analysis ends. If another program
+changed the mold top, the parting plane, the alloy or the project name in the file since the app
+last read or saved it, the window takes over the values of the file, and "Project settings changed"
+names each such setting with its value before and now. See
+[Saving and the .mrcast file](#saving-and-the-mrcast-file).
+
 If the analysis itself goes wrong, the title of the dialog says what happened to the result:
 
 - **"Analysis failed":** the calculation did not finish, so there is no result. The dialog gives
@@ -308,7 +314,9 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   result stays on the screen, and the status bar and the Distance field panel say that it is not
   stored. File > Save does not store it either: run the analysis again. The app reads the file back
   once, right after storing the result, so it does not notice a program that replaces the file
-  later; in that case the window still holds the analysis, and File > Save adds it back.
+  later; in that case the window still holds the analysis, and File > Save adds it back. If the
+  file also has other settings than the window had, the same dialog names them with their values
+  before and now; a new analysis does not restore the earlier ones.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
@@ -787,7 +795,10 @@ together with the parting plane (one setting, because the plane is measured alon
 the alloy and the project name. **Save** compares the window and the file with the project as the
 window last read or wrote it:
 
-- A setting changed only in the file is kept, and the window shows it after the save.
+- A setting changed only in the file is kept, and the window shows it after the save. The dialog
+  "Project settings changed" names each such setting with its value before and now. To go back to
+  an earlier mold top, parting plane or alloy, set it again and save. (The window cannot clear a
+  mold top or an alloy, so the dialog leaves this advice out if the earlier value was "not set".)
 - A setting changed only in the window is saved.
 - If both changed the same setting to different values, nothing is written yet. The dialog
   "Project file changed" names each such setting with its value in the window and in the file.
