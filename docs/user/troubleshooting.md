@@ -818,6 +818,21 @@ finished, then close." See
   as...** stores it. **File > Save as...** and **File > Export report...** ask before they go on
   without it. Close the other program or let it finish, then run **Analysis > Analyze** again.
 
+### Another program replaced the project file, and earlier analyses are gone from it
+
+- **The dialog shows:** "Earlier analyses not stored" after **Analyze**: "Another program replaced
+  the project file \<name>, and these earlier analyses are no longer in it:\n\<analyses>\nThey could
+  not be stored again:\n\<reason>\nOnly this window still holds them. To store them, save the
+  project." Each analysis is named with its date and voxel spacing. If the new analysis was lost as
+  well, "Analysis not stored" gives the same text.
+- **Cause:** another program wrote an older state of the project over the file, or somebody put a
+  backup copy in its place. The app normally stores the missing analyses again without a dialog and
+  says so in the status bar; here that write failed, for example because the disk is full
+  (`_read_back` in `mrf-app/src/mrfoundry/app/analysis_worker.py`).
+- **What to do:** remove the reason, then use **File > Save**. **File > Save as...** writes them to
+  another file. If you do not need them, close the project without saving; an analysis the file holds
+  stays there.
+
 ### "No distance field" or "Cannot show analysis"
 
 "This analysis was stored without its distance field." means the analysis was made with `mrf
