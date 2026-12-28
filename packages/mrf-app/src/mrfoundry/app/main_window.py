@@ -1320,7 +1320,7 @@ class MainWindow(QMainWindow):
         self._import_result = result
         main_window_analysis.update_current_analysis(self)  # compares the sizes with the model
         self.project_panel.set_import_warnings(result.warnings)
-        self.model_panel.set_result(result)
+        self.model_panel.set_result(result, self._loaded_project)
         self.model_panel.show()
         self._update_actions()
         main_window_mold.show_mold_top(self, turn_view=False)

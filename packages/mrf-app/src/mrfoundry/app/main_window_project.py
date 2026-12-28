@@ -314,10 +314,11 @@ def on_project_saved(window: "MainWindow", path: Path, loaded: object) -> None:
 def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
     """Hold ``loaded``, just read from the file or written to it, as the open project.
 
-    Its analyses are listed, keeping the selection. When the file holds the shown analysis again
-    after another program had overwritten it, the window no longer says that it is not stored.
-    What the status bar said about the file after an analysis that ended with an error is not
-    repeated either: ``loaded`` is newer.
+    Its analyses are listed, keeping the selection. The model is the same, but the file may hold
+    a newer import step of it, for example after ``mrf import --unit`` in another program. When the
+    file holds the shown analysis again after another program had overwritten it, the window no
+    longer says that it is not stored. What the status bar said about the file after an analysis
+    that ended with an error is not repeated either: ``loaded`` is newer.
     """
     if window._analysis_failure in FAILURES_ABOUT_THE_FILE:
         window._analysis_failure = None
@@ -325,6 +326,7 @@ def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
     window._saved_project = loaded
     window.project_panel.set_project(loaded.project, window._project_path)
     window.workflow_steps_panel.set_project(loaded)
+    window.model_panel.set_project(loaded)
     main_window_analysis.update_current_analysis(window)
     shown = window._shown
     record = shown.record if shown is not None else None
