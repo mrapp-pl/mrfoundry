@@ -65,6 +65,7 @@ def _loaded_heavy_modules(
         ["analyze", "--help"],
         ["hot-spots", "--help"],
         ["report", "--help"],
+        ["solidify", "--help"],
     ],
     ids=" ".join,
 )
