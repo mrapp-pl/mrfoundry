@@ -213,6 +213,24 @@ def test_a_pocket_that_got_a_riser_back_says_when() -> None:
     assert again == {40: 3.0, 50: 4.0, 60: None}
 
 
+def test_a_part_of_a_pocket_that_got_a_riser_back_counts_for_it() -> None:
+    inherited = IsolationCause.INHERITED
+    # 0 split into 1 and 2; 1 merged with 3 into 4, which joined a riser in 5; 2 had one later.
+    found = listed(
+        region(0, event(60), end=RegionEnd.SPLIT),
+        region(1, event(30, inherited), parents=(0,), end=RegionEnd.MERGED),
+        region(2, event(30, inherited, fed_again_s=8.0), parents=(0,)),
+        region(3, event(40), end=RegionEnd.MERGED),
+        region(4, event(70, inherited), parents=(1, 3), start_s=4.0, end=RegionEnd.MERGED),
+        region(5, parents=(4,), start_s=6.0, start_riser_cell_count=5),
+        region(6, event(50), end=RegionEnd.SPLIT),
+        region(7, event(25, inherited), parents=(6,)),
+        region(8, event(25, inherited), parents=(6,)),
+    )
+    again = {pocket.cell_count: pocket.connected_again_s for pocket in found.pockets}
+    assert again == {60: 6.0, 40: 6.0, 50: None}
+
+
 # --- the estimate -------------------------------------------------------------------------
 
 

@@ -124,9 +124,11 @@ The result keeps :attr:`LastToFreeze.cells`, eight bytes for each last cell of e
 Time
 ----
 
-:meth:`LiquidRegions.step_duration_s` measures the most time that a step takes: that of a labeling
-of all the metal. Steps in which no cell became solid take less, and so do the later ones, with
-less metal to label.
+:meth:`LiquidRegions.step_duration_s` measures the time of a labeling of all the metal. Steps in
+which no cell became solid take less, and so do the later ones, with less metal to label. A step in
+which a region begins or ends takes several times longer, and far longer when there are thousands of
+regions, because each is worked out. Such steps are few in a run: the mean of a step stayed below
+the measured time in all of 20 runs until the metal was solid. A run of a few steps can take more.
 """
 
 from __future__ import annotations
@@ -172,6 +174,11 @@ OPEN_REGIONS_QUANTITY: Final = "liquid_regions_not_solid_volume_m3"
 _BYTES_PER_BOX_CELL: Final = 25
 """Most memory held at one time per cell of the box around the metal; the highest figure for a split
 in the module docstring. A numerical parameter."""
+
+_PIECES: Final = 32
+"""Pieces, at least, into which the box around the liquid is cut to look for the casting cells of
+its regions, unless a row of it is longer than a piece. A numerical parameter: more pieces need less
+memory."""
 
 _TIMED_LABELINGS: Final = 3
 """Labelings that are timed for :meth:`LiquidRegions.step_duration_s`. A numerical parameter: the
@@ -493,10 +500,11 @@ class LiquidRegions:
         return domain.cell_count + _BYTES_PER_BOX_CELL * box_cells
 
     def step_duration_s(self, domain: MaterialDomain) -> float:
-        """Most wall-clock time per step of a run on ``domain``, measured on this machine.
+        """Wall-clock time per step of a run on ``domain``, measured on this machine.
 
-        As if some metal became solid in every step while nearly all of it is liquid, so a run
-        takes less (module docstring, "Time"). It holds no more memory than a run on ``domain``.
+        As if some metal became solid in every step while nearly all of it is liquid. The mean of a
+        whole run is normally below it, a single step is not (module docstring, "Time"). It holds no
+        more memory than a run on ``domain``.
         """
         metal = np.isin(domain.material_ids, domain.table.metal_ids)
         if not np.any(metal):
@@ -783,7 +791,7 @@ def _casting_parts(
     """Of each label that ``wanted`` marks, the number of casting cells and the center of the one
     nearest to their mean; of several, the one with the lowest index.
 
-    Worked out plane by plane, so no index of every cell is held.
+    Worked out in pieces of the box, in the order of the cells, so no index of every cell is held.
     """
     found: dict[int, tuple[int, tuple[float, float, float] | None]] = {
         int(label): (0, None) for label in np.flatnonzero(wanted)
@@ -793,28 +801,34 @@ def _casting_parts(
     domain = watch.run.domain
     casting_ids = domain.table.ids_of(MaterialCategory.CASTING)
     low = [first + metal.start for first, metal in zip(labeling.low, watch.box, strict=True)]
-    _, columns, layers = labeling.labels.shape
+    columns, layers = labeling.labels.shape[1:]
+    # A plane of a plate that is thin along x is a large part of it, so planes are cut as well.
+    rows = max(1, labeling.labels.size // (_PIECES * layers))
     spacing = np.array(domain.spacing_m)
 
-    def planes() -> Iterator[tuple[LabelArray, NDArray[np.float64]]]:
-        """The labels of the wanted casting cells of each plane, and their cell indices."""
+    def pieces() -> Iterator[tuple[LabelArray, NDArray[np.float64]]]:
+        """The labels of the wanted casting cells of each piece, and their cell indices."""
         for index, plane in enumerate(labeling.labels):
-            ids = domain.material_ids[
-                low[0] + index, low[1] : low[1] + columns, low[2] : low[2] + layers
-            ]
-            y, z = np.nonzero(wanted[plane] & np.isin(ids, casting_ids))
-            yield plane[y, z], np.column_stack([np.full(y.size, index), y, z]).astype(np.float64)
+            for row in range(0, columns, rows):
+                piece = plane[row : row + rows]
+                first = low[1] + row
+                ids = domain.material_ids[
+                    low[0] + index, first : first + piece.shape[0], low[2] : low[2] + layers
+                ]
+                y, z = np.nonzero(wanted[piece] & np.isin(ids, casting_ids))
+                indices = np.column_stack([np.full(y.size, index), y + row, z])
+                yield piece[y, z], indices.astype(np.float64)
 
     counts = np.zeros(wanted.size, dtype=np.intp)
     totals = np.zeros((wanted.size, 3))
-    for labels, cells in planes():
+    for labels, cells in pieces():
         counts += np.bincount(labels, minlength=wanted.size)
         for axis in range(3):
             totals[:, axis] += np.bincount(labels, cells[:, axis], minlength=wanted.size)
     means = totals / np.maximum(counts, 1)[:, np.newaxis]
     nearest = np.full(wanted.size, np.inf)
     places = np.zeros((wanted.size, 3))
-    for labels, cells in planes():
+    for labels, cells in pieces():
         distances = np.sum(((cells - means[labels]) * spacing) ** 2, axis=1)
         order = np.lexsort((distances, labels))  # stable: the lowest index of equal ones is first
         first = order[np.flatnonzero(np.diff(labels[order], prepend=0))]

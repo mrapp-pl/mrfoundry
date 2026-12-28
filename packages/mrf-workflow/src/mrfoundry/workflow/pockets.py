@@ -18,8 +18,9 @@ where they are nearly solid; it is not the volume of a cavity. Cells of the gati
 and a region of gating alone is left out.
 
 A pocket that falls apart later is listed once, with its volume when it was cut off. One that was
-connected with a riser again, because metal melted, keeps its place in the list with that time. It
-can be cut off once more and is then in the list again, so the volumes must not be added up.
+connected with a riser again, itself or a part of it, because metal melted, keeps its place in the
+list with that time. It can be cut off once more and is then in the list again, so the volumes must
+not be added up.
 
 A pocket is a place to look at. It is no verdict on porosity: how much metal it lacks depends on the
 shrinkage of the alloy, which is not used here.
@@ -45,13 +46,14 @@ from typing import Final
 import numpy as np
 
 from mrfoundry.mesh import MaterialCategory, MaterialDomain
-from mrfoundry.solid import Isolation, IsolationCause, LiquidRegion, LiquidRegionsResult, RegionEnd
+from mrfoundry.solid import Isolation, IsolationCause, LiquidRegion, LiquidRegionsResult
 
 __all__ = ["MIN_POCKET_CELLS", "CutOffPocket", "CutOffPockets", "cut_off_pockets"]
 
 MIN_POCKET_CELLS: Final = 27
 """Fewest casting cells of a pocket that is listed. A numerical parameter: a cube of three voxels,
-the smallest one with a voxel that does not touch its surface."""
+the smallest one with a voxel that does not touch its surface. The shape is not looked at: a longer
+bar or sheet of one voxel is listed, though the grid does not resolve it either."""
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,8 @@ class CutOffPocket:
         cell_count: number of its casting cells that were not solid then.
         volume_m3: volume of these cells.
         casting_share: this volume over that of all casting cells, from 0 to 1.
-        connected_again_s: when it was connected with a riser again, or ``None``.
+        connected_again_s: when it, or the first part of it, was connected with a riser again, or
+            ``None``.
     """
 
     cause: IsolationCause
@@ -135,11 +138,24 @@ def cut_off_pockets(regions: LiquidRegionsResult, domain: MaterialDomain) -> Cut
 def _connected_again_s(
     region: LiquidRegion, event: Isolation, children: dict[int, list[LiquidRegion]]
 ) -> float | None:
-    """When a riser cell melted again in ``region``, or it joined a region with a riser."""
+    """The earliest time at which a riser cell melted again in ``region`` or in one that came from
+    it, or one of these joined a region with a riser."""
     if event.fed_again_s is not None:
         return event.fed_again_s
-    if event is region.isolations[-1] and region.end is RegionEnd.MERGED:
-        [joined] = children[region.number]
-        if joined.start_riser_cell_count:
-            return joined.start_s
-    return None
+    if event is not region.isolations[-1]:
+        return None
+    times_s = []
+    seen = {region.number}
+    left = list(children.get(region.number, ()))
+    while left:
+        later = left.pop()
+        if later.number in seen:
+            continue
+        seen.add(later.number)
+        if later.start_riser_cell_count:
+            times_s.append(later.start_s)
+        elif later.isolations and later.isolations[0].fed_again_s is not None:
+            times_s.append(later.isolations[0].fed_again_s)
+        else:
+            left.extend(children.get(later.number, ()))
+    return min(times_s, default=None)

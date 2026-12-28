@@ -958,6 +958,22 @@ def test_pockets_that_cannot_be_found_do_not_cost_the_result(
     assert bench.results.exists()
 
 
+def test_an_error_in_the_list_of_pockets_does_not_cost_the_result(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object) -> None:
+        raise RuntimeError("fictitious")
+
+    monkeypatch.setattr("mrfoundry.workflow.cut_off_pockets", fail)
+    bench.write(INPUTS + RISER)
+    code, out, err = bench.solidify("-o", bench.results, "--yes", "--pockets")
+    assert code == cli.EXIT_OK, err
+    lines = _lines(out)
+    assert lines["pockets"] == "not known, because of an unexpected RuntimeError"
+    assert "all metal solid after" in lines
+    assert bench.results.exists()
+
+
 def test_the_lines_of_the_pockets(bench: Bench) -> None:
     domain = _direct(bench).result.domain
     causes = [cause for cause in IsolationCause if cause is not IsolationCause.INHERITED]
@@ -1029,7 +1045,9 @@ def test_ctrl_c_prints_the_pockets_so_far(bench: Bench, monkeypatch: pytest.Monk
     bench.write(INPUTS + RISER)
     code, out, _ = bench.solidify("--no-file", "--yes", "--pockets")
     assert code == cli.EXIT_INTERRUPTED
-    assert "pockets: " in out
+    assert "pockets: none was found" in out
+    [end] = [line for line in out.splitlines() if line.startswith("pockets after ")]
+    assert end.endswith(" are not known: metal was not solid at the end of the run")
 
 
 # --- Ctrl-C -------------------------------------------------------------------------------

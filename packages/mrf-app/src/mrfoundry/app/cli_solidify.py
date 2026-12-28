@@ -812,13 +812,24 @@ def _pocket_lines_of(
     run: SolidificationRun, regions: LiquidRegions | None, *, complete: bool
 ) -> list[str]:
     """The lines for ``--pockets``."""
+    from mrfoundry.app.solidification_rows import time_cell
     from mrfoundry.workflow import cut_off_pockets
 
     if regions is None:
         return [_NO_RISER_FOR_POCKETS]
     if not complete:
         return ["pockets: not known, see the warnings"]
-    return pocket_lines(cut_off_pockets(regions.result, run.result.domain), run.result.domain)
+    domain = run.result.domain
+    try:
+        lines = pocket_lines(cut_off_pockets(regions.result, domain), domain)
+    except Exception as exc:  # whatever it is, it must not cost the result of the run
+        return [f"pockets: not known, because of an unexpected {type(exc).__name__}"]
+    if any(region.end is None for region in regions.result.regions):
+        end = _time(time_cell(regions.result.end_time_s))
+        lines.append(
+            f"pockets after {end} are not known: metal was not solid at the end of the run"
+        )
+    return lines
 
 
 @contextlib.contextmanager

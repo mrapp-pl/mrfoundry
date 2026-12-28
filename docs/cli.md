@@ -1562,9 +1562,11 @@ wrote cube.h5
   middle of it, the volume of its voxels that were not fully solid then, its share of the casting, and
   why. The user guide explains [how to read them](user/solidification.md#metal-that-no-riser-reaches).
   A pocket of fewer than 27 voxels is only counted, because the grid does not resolve it. An empty
-  list does not mean that the casting is fed. The times and the temperatures do not change. The run took 13 to 37 % longer in 20 runs with fictitious
-  materials, more for small grids and with more threads. The estimate before the run counts the
-  memory and at most this time. The pockets are printed only: the results file has no place for them.
+  list does not mean that the casting is fed. When metal was not solid at the end of the run, a last
+  line says that later pockets are not known. The times and the temperatures do not change. The runs
+  took about 10 to 45 % longer, with fictitious materials, more for small grids and with more
+  threads. The estimate before the run counts the memory and this time. The pockets are printed only:
+  the results file has no place for them.
 - **Not all metal solid** at `end_time_s` is not an error (exit code 0). The line `all metal solid
   after:` then says `not reached`, with the share of the metal that was not solid.
 - **The volume** is that of the voxels. It differs from the volume of the model when they are coarse.

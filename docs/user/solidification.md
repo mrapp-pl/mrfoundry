@@ -187,16 +187,18 @@ How to read a pocket:
 - The volume is that of the voxels that were not **fully** solid at that time, also where they were nearly
   solid. It is not the size of a cavity. Metal of the gating system is not counted.
 - The times are those of the simulation, so all its warnings hold for the pockets too. **Repeat the run with
-  a smaller voxel**: with half the voxel size the pocket of a cube like the first one became smaller by a
-  fifth. Pockets of fewer than 27 voxels are only counted.
+  a smaller voxel**: the pocket of the cube above has 19.5 cm3 with voxels of 5 mm, 14.25 cm3 with 2.5 mm and
+  12.48 cm3 with 1.25 mm. Pockets of fewer than 27 voxels are only counted. A larger one that is only one or
+  two voxels thick is listed, but the grid does not resolve it either.
 - **An empty list does not mean that the casting is fed.** The simulation does not know how much metal a riser
   holds, so a riser can run empty while it is still connected. Example: a plate of 150 x 150 x 20 mm with an
-  insulated open riser of 50 x 50 mm that is only 10 mm high. The riser is solid last and no pocket is listed. But it holds
-  25 cm3, and with a shrinkage of 5.5 % (a fictitious value) the plate and the riser need 26 cm3. The same
-  can happen when a part of the casting is as high as the riser or higher. Check the volume of the riser as well,
-  for example with [`mrf size-riser`](../cli.md#mrf-size-riser).
+  insulated open riser of 50 x 50 mm that is only 10 mm high. The riser is solid last and no pocket is
+  listed. But it holds 25 cm3, and with a shrinkage of 5.5 % (a fictitious value) the plate and the riser
+  need 26 cm3. The same can happen when a part of the casting is as high as the riser or higher. Check the
+  volume of the riser as well, for example with [`mrf size-riser`](../cli.md#mrf-size-riser).
 - A riser counts until its last voxel is fully solid, even when it has hardly any liquid left. The feeding
   distance and porosity along the middle of a wall are not covered.
+- When metal was not solid at the end of the run, a last line says that later pockets are not known.
 - Do not add up the volumes. Metal that melted again can be in the list twice.
 - Without a riser in the input file the command says so and lists nothing: then all metal is without one from
   the start.

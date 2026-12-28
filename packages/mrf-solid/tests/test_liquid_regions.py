@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import tracemalloc
 from collections import deque
 from collections.abc import Sequence
 from itertools import product
@@ -1098,6 +1099,36 @@ def test_each_region_of_one_labeling_has_its_own_casting_part() -> None:
 def test_a_riser_that_froze_leaves_the_casting_cells_of_that_time() -> None:
     [region] = track("RCCCC", "#####", "..###", "...#.").regions
     assert casting_parts(region) == [(3, (0.0, 3.0))]
+
+
+@pytest.mark.parametrize("shape", [(2, 200, 200), (200, 2, 200), (200, 200, 2)])
+def test_an_isolation_in_a_thin_plate_stays_within_the_stated_memory(
+    shape: tuple[int, int, int],
+) -> None:
+    ids = np.full(shape, CASTING, dtype=np.uint8)
+    along = 0 if shape[0] > 2 else 1
+    np.moveaxis(ids, along, 0)[:4] = RISER
+    late = ids == CASTING
+    observer, run = LiquidRegions(), observed_run(ids)
+    solid = run.metal_table.fully_solid_enthalpy_j_per_m3
+    assert solid is not None
+    states = [
+        ThermalState(field, field)
+        for field in (np.full(shape, solid + 1.0), np.where(late, solid + 1.0, solid))
+    ]
+    tracemalloc.start()
+    try:
+        observer.start(run)
+        observer.observe(ObservedStep(0.0, 1.0, 1.0, states[0], states[1]))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    observer.observe(ObservedStep(1.0, 1.0, 2.0, states[1], states[1]))
+    observer.finish()
+    assert peak <= observer.memory_bytes(run.domain)
+    [region] = observer.result.regions
+    assert region.isolations[0].casting_cell_count == np.count_nonzero(late)
+    assert region.isolations[0].casting_center_m is not None
 
 
 def test_the_time_of_a_step_is_measured_and_grows_with_the_labelings() -> None:
