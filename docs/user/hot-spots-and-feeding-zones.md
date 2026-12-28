@@ -130,6 +130,12 @@ modulus of one box drawn twice came out 43 % too small. A sheet that is real, bu
 lies with its gap within 0.001 % of the size of the model (3 micrometers for a casting of 0.3 m),
 counts as such a copy.
 
+An STL file stores coordinates less precisely the farther the model lies from the origin: to about
+0.001 mm at 10 m. Bodies that touch are therefore taken as touching up to about 0.005 mm apart at
+that distance. Before modulus method version 13 this limit followed only the size of the model. Two
+cubes of 60 mm side by side some meters from the origin could be refused as not watertight, or have
+a modulus of 10 mm instead of 12 mm and an automatic grid with voxels of about 0.2 mm.
+
 The same holds for one body that runs through itself, such as a swept bar whose last arm passes
 through its first: the faces inside the metal do not cool. Before modulus method version 11 they
 counted, and the modulus was too small. The import warns about such a body, because its volume is
