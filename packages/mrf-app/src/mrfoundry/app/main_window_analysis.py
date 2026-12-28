@@ -67,8 +67,10 @@ from mrfoundry.app.main_window_settings import (
     tell_settings_changed,
 )
 from mrfoundry.app.number_text import localize_number
+from mrfoundry.app.project_panel import DATE_FORMAT, format_analysis_time
 from mrfoundry.app.report_export import ProjectReplacedError
 from mrfoundry.app.solver_process import SolverProcessError
+from mrfoundry.app.workflow_status import current_field_analysis
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.workflow import (
     STAGE_GRID_GENERATION,
@@ -328,6 +330,7 @@ def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -
     window._shown_is_stored = stored
     newly_shown = window.field_panel.isHidden()
     imported = window._import_result
+    update_current_analysis(window)
     window.field_panel.set_result(
         shown,
         () if imported is None else imported.warnings,
@@ -339,6 +342,23 @@ def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -
     window._show_slice()
     window._update_hot_spot_action()
     window.statusBar().showMessage(window.status_text())
+
+
+def update_current_analysis(window: "MainWindow") -> None:
+    """Tell the panels which stored analysis to name in the notices about an older one.
+
+    The Project panel lists the analyses in the order of the project, so the index is the row.
+    """
+    loaded = window._loaded_project
+    index = None if loaded is None else current_field_analysis(loaded)
+    if loaded is None or index is None:
+        changed = window.field_panel.set_current_analysis(None)
+    else:
+        created_at = loaded.project.analyses[index].created_at
+        date = format_analysis_time(created_at, DATE_FORMAT)
+        changed = window.field_panel.set_current_analysis(index + 1, date)
+    if changed:
+        window.feeding_zone_panel.retranslate_ui()
 
 
 def fit_field_panel_height(window: "MainWindow") -> None:

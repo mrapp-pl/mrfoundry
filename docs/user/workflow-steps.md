@@ -33,6 +33,10 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
   stored without a modulus does not count, and neither does one whose
   modulus is undefined because the voxels were too coarse for the casting: run that one again
   with a finer voxel size.
+  Step 6 can be done while an older analysis is shown. The notices about it in the Distance field and
+  Feeding zones panels then give the row and the date of the current analysis in the Project panel:
+  click that row to show it. They ask you to run the analysis again only when no current analysis has
+  a distance field of the present version (`mrf analyze --no-field` stores none).
   The app stores a STEP solid only in a project made from a STEP model whose solid could be stored.
 - "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 4, 6 and 10
   show it until they are done. Some of them also give a reason:
