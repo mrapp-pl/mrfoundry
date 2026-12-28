@@ -32,13 +32,12 @@ _TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
 if _TESTS_DIRECTORY not in sys.path:
     sys.path.append(_TESTS_DIRECTORY)
 jobs = importlib.import_module("solver_process_jobs")
+helpers = importlib.import_module("child_job_helpers")
 
 _WAIT_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _BOX_MM = (60.0, 40.0, 30.0)
 _SPACING_MM = 5.0
-_FINE_SPACING_MM = 0.5
-"""A grid of half a million voxels: the analysis takes much longer than a cancel."""
 _TOO_LATE = "Too late to cancel: the result is being saved or is ready."
 _CANCELED = {
     "analysis": "The analysis was canceled.",
@@ -144,7 +143,10 @@ def _choose_menu_entry(window: "MainWindow") -> None:
 
 @pytest.mark.parametrize("cancel", [_click_button, _press_space_on_button, _choose_menu_entry])
 def test_a_canceled_analysis_leaves_the_project_file_and_the_shown_result(
-    window: "MainWindow", project: Path, cancel: Callable[["MainWindow"], None]
+    window: "MainWindow",
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cancel: Callable[["MainWindow"], None],
 ) -> None:
     assert _analyze(window)
     _finish_job(window)
@@ -155,7 +157,11 @@ def test_a_canceled_analysis_leaves_the_project_file_and_the_shown_result(
     window.job_finished.connect(lambda kind, succeeded: ended.append((kind, succeeded)))
 
     assert not _offers_cancel(window)
-    assert _analyze(window, _FINE_SPACING_MM)
+    with monkeypatch.context() as patch:
+        # The child imports the real job, so only the analysis started here is held.
+        held = helpers.analyze_and_hold_at_the_distance_field
+        patch.setattr(child_jobs, "_analyze_and_store_job", held)
+        assert _analyze(window)
     assert _offers_cancel(window)
     _wait_until(lambda: window._job_stage == STAGE_DISTANCE_FIELD)
     cancel(window)
@@ -276,6 +282,7 @@ def test_the_focus_goes_to_the_view_when_the_button_is_disabled(
     window: "MainWindow", qapp: "QApplication"
 ) -> None:
     from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QPushButton, QWidget
 
     view = window.centralWidget()
     assert view is not None
@@ -283,6 +290,10 @@ def test_the_focus_goes_to_the_view_when_the_button_is_disabled(
     assert window._start_job(
         "analysis", _child_job(jobs.report_then_sleep), on_success=_ignore, on_failure=_ignore
     )
+    # Qt gives the focus of a disabled widget to the next one in the tab order: not the view here.
+    other = QPushButton("other", window)
+    other.show()
+    QWidget.setTabOrder(window.cancel_job_button, other)
     window.activateWindow()
     qapp.processEvents()
     _press_space_on_button(window)
@@ -302,6 +313,24 @@ def test_the_texts_are_in_polish(window: "MainWindow") -> None:
     assert window.statusBar().currentMessage().startswith("Anulowanie...")
     _finish_job(window)
     assert window.statusBar().currentMessage() == "Szukanie gorących węzłów zostało anulowane."
+
+
+def test_the_visible_button_is_in_the_status_bar(
+    window: "MainWindow", qapp: "QApplication"
+) -> None:
+    from PySide6.QtCore import QPoint, QRect
+
+    assert window._start_job(
+        "analysis", _child_job(jobs.report_then_sleep), on_success=_ignore, on_failure=_ignore
+    )
+    for _ in range(10):
+        qapp.processEvents()
+    bar, button = window.statusBar(), window.cancel_job_button
+    assert button.isVisible()
+    assert bar.isAncestorOf(button)
+    assert bar.rect().contains(QRect(button.mapTo(bar, QPoint(0, 0)), button.size()))
+    assert window.cancel_job()
+    _finish_job(window)
 
 
 @pytest.mark.parametrize("family", [None, "DejaVu Sans"])
