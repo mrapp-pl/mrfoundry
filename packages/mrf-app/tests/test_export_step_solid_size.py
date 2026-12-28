@@ -5,6 +5,7 @@ the solid stored under ``cad/`` had that size. The projects here are built in ``
 generated STEP files, with the solid that version would have stored; no CAD files are committed.
 """
 
+import dataclasses
 import re
 import time
 from collections.abc import Callable, Iterator
@@ -21,13 +22,21 @@ from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeTorus,
 )
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
-from OCP.TopAbs import TopAbs_SHELL
+from OCP.TopAbs import TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS_Compound, TopoDS_Iterator, TopoDS_Shell
+from OCP.TopoDS import TopoDS_Shell
 
 from mrfoundry.app import step_export
 from mrfoundry.app.cli import main
-from mrfoundry.cad import StepError, add_cad_solid, area_m2, read_step, volume_m3, write_step
+from mrfoundry.cad import (
+    ShapeSignature,
+    StepError,
+    add_cad_solid,
+    area_m2,
+    read_step,
+    volume_m3,
+    write_step,
+)
 from mrfoundry.project import load_project, save_project
 
 if TYPE_CHECKING:
@@ -37,7 +46,9 @@ if TYPE_CHECKING:
 
 BOX_M = (0.1016, 0.2032, 0.3048)
 OLD_SCALE = 0.001
-"""An old version took the coordinates in millimeters for meters and scaled them again."""
+"""Size of the solid an old version stored, as a fraction of the right size."""
+INCH_BOX_SCALE = 25.4
+"""The box in inches has the coordinates of the box in millimeters, so it is this much larger."""
 SIZE_RTOL = 1e-6
 
 _WRONG_SIZE = "does not have the size of the STEP model it was made from"
@@ -112,7 +123,8 @@ def _old_project(tmp_path: Path, *, inches: bool = False) -> Path:
     That version stored millimeters as the unit of the model in inches too.
     """
     project = _import(_model_without_uncertainty(tmp_path, inches=inches))
-    _store_solid(project, _scaled(BRepPrimAPI_MakeBox(*BOX_M).Shape(), OLD_SCALE))
+    scale = OLD_SCALE * (INCH_BOX_SCALE if inches else 1.0)
+    _store_solid(project, _scaled(BRepPrimAPI_MakeBox(*BOX_M).Shape(), scale))
     if inches:
         loaded = load_project(project)
         reference = loaded.project.casting_model
@@ -146,9 +158,11 @@ def test_a_solid_stored_1000_times_too_small_is_refused(
     captured = capsys.readouterr()
     assert captured.out == ""
     number = r"[\d.]+"
+    # The volumes that version 980798d5 stored for the same two files.
+    stored = r"0\.000000103117773" if inches else r"0\.00000000000629263258"
     assert re.fullmatch(
         r"error: the solid 'cad/casting\.step' does not have the size of the STEP model it was "
-        rf"made from: volume 0\.00000000000629263\d* m3 and area {number} m2, but the model as "
+        rf"made from: volume {stored} m3 and area {number} m2, but the model as "
         rf"read today has {number} m3 and {number} m2; an earlier version may have stored the "
         r"solid in the wrong size; nothing was written; create a new project from the STEP file\n",
         captured.err,
@@ -229,24 +243,49 @@ def test_a_solid_of_a_slightly_different_size_is_refused(
     assert _WRONG_SIZE in capsys.readouterr().err
 
 
+_MODEL = ShapeSignature(
+    volume_m3=0.002, area_m2=0.1, solids=1, shells=1, faces=6, edges=12, vertices=8
+)
+
+
+@pytest.mark.parametrize("field", ["volume_m3", "area_m2"])
+@pytest.mark.parametrize(("deviation", "refused"), [(0.0, False), (5e-7, False), (2e-6, True)])
+def test_volume_and_area_are_each_compared_within_the_read_back_tolerance(
+    field: str, deviation: float, refused: bool
+) -> None:
+    changed = {field: getattr(_MODEL, field) * (1.0 + deviation)}
+    stored = dataclasses.replace(_MODEL, **changed)
+
+    if refused:
+        with pytest.raises(step_export.StoredSolidSizeError, match=_WRONG_SIZE):
+            step_export._require_model_size("cad/part.step", stored, _MODEL)
+    else:
+        step_export._require_model_size("cad/part.step", stored, _MODEL)
+
+
+def test_the_volume_of_a_model_without_a_solid_is_not_compared() -> None:
+    """It is rounding noise for a flat shell; these two volumes were seen for one shell."""
+    model = dataclasses.replace(_MODEL, solids=0, volume_m3=-9.8151e-19)
+    stored = dataclasses.replace(model, volume_m3=-9.8162e-19)
+
+    step_export._require_model_size("cad/part.step", stored, model)
+    with pytest.raises(step_export.StoredSolidSizeError, match=_WRONG_SIZE):
+        step_export._require_model_size(
+            "cad/part.step", dataclasses.replace(stored, area_m2=1e-7), model
+        )
+
+
 def _open_shell(scale: float) -> Any:
-    """Five faces of a box, around the origin, so that the volume of the shell is not a size."""
-    box = BRepPrimAPI_MakeBox(gp_Pnt(-0.03, -0.02, -0.01), 0.06, 0.04, 0.02).Shape()
-    shell = TopExp_Explorer(_scaled(box, scale), TopAbs_SHELL).Current()
-    faces: list[Any] = []
-    iterator = TopoDS_Iterator(shell)
-    while iterator.More():
-        faces.append(iterator.Value())
-        iterator.Next()
+    """One turned flat face in a shell: OCCT gives it a volume of rounding noise, not of zero."""
+    turn = gp_Trsf()
+    turn.SetRotation(gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(1.0, 2.0, 3.0)), 0.7)
+    box = BRepPrimAPI_MakeBox(gp_Pnt(0.01, 0.02, 0.03), 0.06, 0.04, 0.02).Shape()
+    turned = BRepBuilderAPI_Transform(_scaled(box, scale), turn, True).Shape()
     builder = BRep_Builder()
-    opened = TopoDS_Shell()
-    builder.MakeShell(opened)
-    for face in faces[:-1]:
-        builder.Add(opened, face)
-    compound = TopoDS_Compound()
-    builder.MakeCompound(compound)
-    builder.Add(compound, opened)
-    return compound
+    shell = TopoDS_Shell()
+    builder.MakeShell(shell)
+    builder.Add(shell, TopExp_Explorer(turned, TopAbs_FACE).Current())
+    return shell
 
 
 @pytest.mark.parametrize(("scale", "code"), [(1.0, 0), (OLD_SCALE, 1)], ids=["same", "small"])

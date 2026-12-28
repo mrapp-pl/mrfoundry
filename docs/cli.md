@@ -1603,7 +1603,7 @@ the model again from CAD and make a new project from it. This costs one more STE
 The solid must also have the size of the model as it is read today: volume and area within the same
 relative tolerance of 1e-6 (only the area for a model without a solid). Both are measured on the
 exact solids, not on the surface mesh. A solid of another size stops the command (exit code 1), and
-nothing is written: an early version read some STEP files 1000 times too small and stored a solid of
+nothing is written: an earlier version could read some STEP files 1000 times too small and store a solid of
 that size, which `mrf analyze` does not replace. Create a new project from the STEP file. A solid with
 another name than the model is not compared.
 

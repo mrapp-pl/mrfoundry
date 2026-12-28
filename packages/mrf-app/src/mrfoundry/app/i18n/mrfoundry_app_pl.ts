@@ -318,7 +318,7 @@
     </message>
     <message>
         <source>The solid stored in the project does not have the size of its STEP model. An earlier version of mrFOUNDRY may have stored it in the wrong size, or another program may have changed the project file. Create a new project from the STEP file, check the size of the model there and export the solid again. See the details.</source>
-        <translation>Bryła zapisana w projekcie nie ma rozmiaru swojego modelu STEP. Wcześniejsza wersja mrFOUNDRY mogła zapisać ją w złym rozmiarze albo inny program mógł zmienić plik projektu. Utwórz nowy projekt z pliku STEP, sprawdź w nim rozmiar modelu i wyeksportuj bryłę ponownie. Zobacz szczegóły.</translation>
+        <translation>Bryła zapisana w projekcie nie ma rozmiaru swojego modelu STEP. Wcześniejsza wersja mrFOUNDRY mogła zapisać ją w błędnym rozmiarze albo inny program mógł zmienić plik projektu. Utwórz nowy projekt z pliku STEP, sprawdź w nim rozmiar modelu i wyeksportuj bryłę ponownie. Zobacz szczegóły.</translation>
     </message>
     <message>
         <source>The STEP solid could not be read or written.</source>
