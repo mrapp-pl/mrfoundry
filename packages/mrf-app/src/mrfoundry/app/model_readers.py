@@ -22,6 +22,7 @@ registry through a :class:`ReaderRegistryProvider`.
 
 from __future__ import annotations
 
+import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,7 @@ __all__ = [
     "ModelFormat",
     "ReaderRegistryProvider",
     "build_reader_registry",
+    "close_idle_step_readers",
     "model_format_for",
 ]
 
@@ -94,6 +96,18 @@ class _LazyStepReader:
         from mrfoundry.cad import StepReader  # loads OCP; allowed edge, see the module docstring
 
         return StepReader().read(path, source_unit)
+
+
+def close_idle_step_readers() -> None:
+    """End the idle STEP reader process of this program, if there is one.
+
+    See ``mrfoundry.cad.close_idle_step_readers``. For a job that has read its last model. It does
+    not load OCP: a program that has not loaded ``mrfoundry.cad`` has read no STEP file.
+    """
+    if "mrfoundry.cad" in sys.modules:
+        from mrfoundry.cad import close_idle_step_readers as close  # allowed edge, as above
+
+        close()
 
 
 _FORMATS: Final = ReaderRegistry(

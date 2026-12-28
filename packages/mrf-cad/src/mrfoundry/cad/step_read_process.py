@@ -595,3 +595,18 @@ def _return_step_reader(reader: _StepReader) -> None:
             _idle_step_readers.append(reader)
             return
     reader.close()
+
+
+def close_idle_step_readers() -> None:
+    """End the reader processes that wait for a next read, to free their memory.
+
+    An idle reader holds a few hundred MiB. For a program that has read its last STEP file but
+    goes on for a while; without this the reader ends with the program. Call it from any thread:
+    a reader that another thread reads with is not idle and goes on. A later read starts a new
+    reader, which takes about a second.
+    """
+    with _IDLE_STEP_READERS_LOCK:
+        readers = _idle_step_readers.copy()
+        _idle_step_readers.clear()
+    for reader in readers:
+        reader.close()

@@ -283,6 +283,17 @@ def test_the_child_loads_neither_qt_nor_the_3d_view_nor_occt() -> None:
     assert "mrfoundry.report" not in modules  # no job writes a report
 
 
+def test_the_end_of_the_idle_step_reader_does_not_load_occt() -> None:
+    code = (
+        "import sys; from mrfoundry.app.model_readers import close_idle_step_readers; "
+        "close_idle_step_readers(); print('OCP' in sys.modules)"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60
+    )
+    assert done.stdout.strip() == "False"
+
+
 def test_the_child_of_the_program_mrf_app_does_not_load_qt(tmp_path: Path) -> None:
     """The child runs the main script again, which is here the one an installer makes."""
     (entry,) = (e for e in metadata.entry_points(group="console_scripts") if e.name == "mrf-app")
@@ -441,7 +452,7 @@ def _step_readers(pid: int) -> list[int]:
 def test_no_step_reader_and_no_unpacked_model_is_left_after_a_cancel(
     stored_projects: dict[str, Path], tmp_path: Path, temporary_folder: Path, stage: str
 ) -> None:
-    """In the first stage the reader is starting or reading, later it is idle."""
+    """In the first stage the reader is starting or reading, later it has ended (#2891)."""
     project = _copy(stored_projects["step"], tmp_path / "work")
     before = _snapshot(project.parent)
     job = project_analysis_job(project, load_project(project), COARSE)
@@ -456,9 +467,9 @@ def test_no_step_reader_and_no_unpacked_model_is_left_after_a_cancel(
                 time.sleep(0.005)
             assert list(temporary_folder.glob("*/*.step"))
         if sys.platform == "linux":
-            while not readers and time.monotonic() < deadline:
+            while stage == STAGE_MODEL_IMPORT and not readers and time.monotonic() < deadline:
                 readers.extend(_step_readers(job._process.pid))
-            assert len(readers) == 1
+            assert len(readers) == (1 if stage == STAGE_MODEL_IMPORT else 0)
 
     pid = _cancel_at(job, stage, wait_for_the_reader)
 
@@ -467,6 +478,31 @@ def test_no_step_reader_and_no_unpacked_model_is_left_after_a_cancel(
     assert _snapshot(project.parent) == before
     for process in (pid, *readers):
         _assert_ended(process)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="finds the reader in /proc")
+def test_the_child_has_no_step_reader_once_the_model_is_read(
+    stored_projects: dict[str, Path], tmp_path: Path
+) -> None:
+    project = _copy(stored_projects["step"], tmp_path / "work")
+    job = project_analysis_job(project, load_project(project), COARSE)
+    seen: list[int] = []
+    readers: dict[str, list[int]] = {}
+
+    def report_stage(stage: str) -> None:
+        assert job._process is not None
+        assert job._process.pid is not None
+        deadline = time.monotonic() + WAIT_LIMIT_S
+        while stage == STAGE_MODEL_IMPORT and not seen and time.monotonic() < deadline:
+            seen.extend(_step_readers(job._process.pid))
+        if stage != STAGE_MODEL_IMPORT:
+            readers[stage] = _step_readers(job._process.pid)
+
+    job(report_stage)
+
+    assert len(seen) == 1  # the check can see a reader
+    assert STAGE_GRID_GENERATION in readers
+    assert not any(readers.values())
 
 
 def _paused_save(project: Path, held: LoadedProject, seconds: float) -> ChildJob[Any]:
