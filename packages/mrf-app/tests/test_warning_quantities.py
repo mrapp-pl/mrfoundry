@@ -561,6 +561,8 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
     names, _unresolved = _emitted_quantities()
     # The comparison of two grids does not run at the limit: h/2 would exceed it.
     names -= {name for name in names if "convergence" in name or "offset" in name}
+    # That of the grid of casting and mold, which has a limit of its own.
+    names.discard("voxel_interface_area_ratio_uncertainty")
     translator = QTranslator()
     if language == "pl":
         assert translator.load(str(translation_binary("pl")))
@@ -575,6 +577,8 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
     assert changed >= field_panel._FINER_SPACING_QUANTITIES
     for name in field_panel._FINER_SPACING_QUANTITIES:
         first, _, last = usual[name].rpartition(". ")
+        if name in field_panel._MORE_THAN_FINER_SPACING_QUANTITIES:
+            first = usual[name].removesuffix(".")
         assert limited[name] == f"{first}. {_NO_FINER[language]}"
         assert any(advice in last for advice in _FINER_ADVICE[language]), (name, last)
     # The advice is in the last sentence; an earlier one may say what a finer spacing does not do.

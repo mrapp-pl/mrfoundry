@@ -224,7 +224,7 @@ from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE, UNRESOLVED_SURFACE_TOLERANCE
 from mrfoundry.mesh.surface_attribution import (
     MAX_SURFACE_SAMPLES,
     SURFACE_SAMPLES_PER_VOXEL_EDGE,
@@ -500,6 +500,7 @@ def region_modulus(
     reference_volume_m3: float | None = None,
     attribution: SurfaceAttribution | None = None,
     volumes: VolumeAttribution | None = None,
+    finer_possible: bool = True,
 ) -> RegionModulus:
     """Modulus ``V/A`` of one region of the voxel grid (ADR 0005, option 1).
 
@@ -519,6 +520,8 @@ def region_modulus(
         attribution: A precomputed :func:`attribute_surface` of the same grid, labels and
             surface, to share between the regions of one label array.
         volumes: A precomputed :func:`attribute_volume` of the same three, likewise.
+        finer_possible: Whether a warning may advise a finer voxel spacing: not when the cell
+            limit set the spacing of the grid.
 
     Returns:
         The modulus with its volume, cooling area, contact area and warnings.
@@ -536,7 +539,9 @@ def region_modulus(
         volumes = attribute_volume(grid, label_array, surface)
     count = int(np.count_nonzero(label_array == region))
     contact = _contact_area_m2(grid, label_array, region)
-    return _region_result(region, count, contact, attribution, volumes, reference_volume_m3)
+    return _region_result(
+        region, count, contact, attribution, volumes, reference_volume_m3, finer_possible
+    )
 
 
 def _region_number(region: int) -> int:
@@ -644,6 +649,7 @@ def _region_result(
     attribution: SurfaceAttribution,
     volumes: VolumeAttribution,
     reference_volume_m3: float | None,
+    finer_possible: bool = True,
 ) -> RegionModulus:
     """The :class:`RegionModulus` of a region of ``count`` voxels, with its warnings.
 
@@ -695,7 +701,9 @@ def _region_result(
             warnings.append(warning)
     if volumes.fallback is not None:
         warnings.append(_counted_volume_warning(volumes.fallback))
-    surface_warning = _unattributed_surface_warning(region, modulus, cooling, attribution, volumes)
+    surface_warning = _unattributed_surface_warning(
+        region, modulus, cooling, attribution, volumes, finer_possible
+    )
     if surface_warning is not None:
         warnings.append(surface_warning)
     return RegionModulus(
@@ -734,6 +742,7 @@ def _unattributed_surface_warning(
     cooling_area_m2: float,
     attribution: SurfaceAttribution,
     volumes: VolumeAttribution,
+    finer_possible: bool,
 ) -> RuleWarning | None:
     """The warning that cooling surface of the region may be missing (module docstring,
     "Warnings"), or ``None``."""
@@ -785,7 +794,7 @@ def _unattributed_surface_warning(
         quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         value=share,
         valid_range=valid_range,
-        message=f"{text}; give a finer voxel spacing",
+        message=f"{text}; {'give a finer voxel spacing' if finer_possible else FINER_NOT_POSSIBLE}",
     )
 
 
@@ -922,6 +931,7 @@ def casting_modulus(
     *,
     reference_volume_m3: float | None = None,
     volumes: VolumeAttribution | None = None,
+    finer_possible: bool = True,
 ) -> RegionModulus:
     """Modulus of the whole casting as one region (M0): its volume over the area of the
     casting surface.
@@ -932,6 +942,7 @@ def casting_modulus(
         reference_volume_m3: The volume enclosed by the surface mesh, for the volume check;
             where bodies overlap, that of :func:`region_reference_volume_m3`.
         volumes: A precomputed :func:`attribute_volume` of the grid, its mask and the surface.
+        finer_possible: As for :func:`region_modulus`.
 
     Raises:
         ValueError: As :func:`region_modulus`.
@@ -945,4 +956,5 @@ def casting_modulus(
         surface,
         reference_volume_m3=reference_volume_m3,
         volumes=volumes,
+        finer_possible=finer_possible,
     )

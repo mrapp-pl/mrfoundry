@@ -83,6 +83,7 @@ from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
@@ -232,7 +233,11 @@ def analyze_casting_model(
     volumes = attribute_volume(generated.grid, generated.grid.mask, mesh)
     reference_volume_m3, reference_warnings = _reference_volume(generated, mesh, volumes)
     modulus = casting_modulus(
-        generated.grid, mesh, reference_volume_m3=reference_volume_m3, volumes=volumes
+        generated.grid,
+        mesh,
+        reference_volume_m3=reference_volume_m3,
+        volumes=volumes,
+        finer_possible=all(w.quantity != CELL_LIMIT_QUANTITY for w in generated.warnings),
     )
     if reference_warnings:
         modulus = replace(modulus, warnings=(*modulus.warnings, *reference_warnings))

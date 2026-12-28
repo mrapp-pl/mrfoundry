@@ -2,6 +2,7 @@
 
 import zipfile
 from datetime import UTC, datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -16,12 +17,16 @@ from mrfoundry.analysis.distance_analysis import (
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
-from mrfoundry.mesh import VolumeFallback
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh import VolumeFallback, generate_voxel_grid
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.project import (
@@ -43,6 +48,7 @@ from mrfoundry.workflow import (
     AnalysisTooLargeToStoreError,
     analyze_casting_model,
     create_project_from_import,
+    distance_analysis,
     format_megabytes,
     import_casting_model,
     import_casting_model_from_project,
@@ -384,3 +390,20 @@ def test_stored_field_must_exist_and_match_the_record(tmp_path: Path) -> None:
     wrong_shape = stored.model_copy(update={"grid": {**stored.grid, "shape": [1, 1, 1]}})
     with pytest.raises(ValueError, match="shape"):
         load_distance_field(loaded, wrong_shape)
+
+
+def test_the_modulus_does_not_advise_a_finer_spacing_at_the_cell_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #2681: a block with a fin of 0.2 mm, which the grid cannot hold within the limit."""
+    boxes = [((0.0, 0.0, 0.0), (0.06, 0.04, 0.03)), ((0.06, 0.0, 0.01), (0.1, 0.04, 0.0102))]
+    fin = t0.boxes_union_mesh(boxes)
+    mesh = SurfaceMesh.from_arrays(fin.vertices, fin.faces)
+    limited = partial(generate_voxel_grid, max_cells=30_000)
+    monkeypatch.setattr(distance_analysis, "generate_voxel_grid", limited)
+    for spacing_m, possible in ((None, False), (0.004, True)):
+        warnings = {w.quantity: w for w in analyze_casting_model(mesh, spacing_m).warnings}
+        assert (CELL_LIMIT_QUANTITY in warnings) != possible
+        message = warnings[MODULUS_UNATTRIBUTED_SURFACE_QUANTITY].message
+        assert message.endswith("; give a finer voxel spacing") == possible
+        assert message.endswith(f"; {FINER_NOT_POSSIBLE}") != possible

@@ -273,6 +273,8 @@ line that names the options to use follows them, for the first of these cases th
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
   given `--thinnest-wall-mm` or `--spacing-mm`).
 
+When the cell limit set the spacing, the hints say that a finer one is not possible instead.
+
 With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
 for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
 all when both options were given. The exception is an estimate that is unreliable only because a

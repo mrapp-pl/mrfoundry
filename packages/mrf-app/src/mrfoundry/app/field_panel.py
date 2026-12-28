@@ -206,11 +206,15 @@ _FINER_SPACING_QUANTITIES = frozenset(
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         HOT_SPOT_VOXELS_ACROSS_QUANTITY,
         HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
-        INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
     }
 )
 """Quantities of the warnings whose text ends, in every language, in one sentence with the advice to
 give a finer voxel spacing (:meth:`FieldPanel.warning_message` replaces it at the cell limit)."""
+
+_MORE_THAN_FINER_SPACING_QUANTITIES = frozenset(
+    {VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY, UNRESOLVED_SURFACE_QUANTITY}
+)
+"""Those of them whose last sentence says something else too, so it stays."""
 
 _OLD_BODY_GAP_START = "separate bodies of the model lie less than one voxel diagonal"
 """Start of the message of :data:`BODY_GAP_QUANTITY` in analyses of earlier versions."""
@@ -1043,6 +1047,8 @@ class FieldPanel(QDockWidget):
         text = self._warning_text(warning)
         if warning.quantity in _FINER_SPACING_QUANTITIES and self._at_cell_limit():
             kept, _, _ = text.rpartition(". ")
+            if warning.quantity in _MORE_THAN_FINER_SPACING_QUANTITIES or not kept:
+                return f"{text} {self._no_finer_spacing_text()}"
             return f"{kept}. {self._no_finer_spacing_text()}"
         return text
 

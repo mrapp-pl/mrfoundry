@@ -36,7 +36,8 @@ from mrfoundry.app.modulus_text import (
 )
 from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VolumeFallback, VoxelGrid
-from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY
+from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning, ModulusRecord
 
 if TYPE_CHECKING:
@@ -395,6 +396,29 @@ def test_the_orientation_warning_says_when_thin_sections_were_not_checked(
         panel.set_result(_shown(record))
         assert shown in panel.warnings_text()
         assert absent not in panel.warnings_text()
+
+
+@pytest.mark.gui
+def test_the_shown_analysis_tells_whether_the_cell_limit_set_the_grid(
+    qapp: "QApplication",
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    no_finer = "The cell limit does not allow a finer voxel spacing."
+    deviation = AnalysisWarning(
+        code="out_of_range", message="x", quantity=VOLUME_DEVIATION_QUANTITY, value=0.1
+    )
+    limit = AnalysisWarning(
+        code="low_confidence", message="x", quantity=CELL_LIMIT_QUANTITY, value=0.01
+    )
+    panel = FieldPanel()
+    for warnings in ([deviation, limit], [deviation]):
+        panel.set_result(_shown(_record(warnings=warnings)))
+        assert (no_finer in panel.warnings_text()) == (limit in warnings)
+        assert ("ive a finer voxel spacing" in panel.warnings_text()) == (limit not in warnings)
+    # The English message of a warning without its value can be one sentence.
+    panel.set_result(_shown(_record(warnings=[limit])))
+    assert panel.warning_message(deviation.model_copy(update={"value": None})) == f"x {no_finer}"
 
 
 _DEVIATION_WARNING = (
