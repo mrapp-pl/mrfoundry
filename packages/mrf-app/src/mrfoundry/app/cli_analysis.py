@@ -127,19 +127,20 @@ def add_grid_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def print_progress(message: str, err: TextIO | None) -> None:
+def print_progress(message: str, err: TextIO | None, *, end: str = "\n") -> None:
     """Print ``message`` on stderr at once, if stderr is a terminal.
 
     Logs and scripts that capture stderr get no progress lines. The terminal is checked for
     every line, because it can go away during a long run. A line that cannot be written is
     dropped: unlike a warning, it carries no result, so it does not stop the command.
-    ``err`` is ``None`` when ``mrf`` runs without a console (``pythonw``).
+    ``err`` is ``None`` when ``mrf`` runs without a console (``pythonw``). ``end`` is that of
+    :func:`print`.
     """
     if err is None:
         return
     try:
         if err.isatty():
-            print(message, file=err, flush=True)
+            print(message, end=end, file=err, flush=True)
     except (OSError, ValueError):  # a closed or broken stderr
         with contextlib.suppress(OSError, ValueError):  # no file descriptor: nothing to drop
             _drop_unwritten(err)
@@ -272,6 +273,7 @@ def _print_analysis_notes(
         UNRESOLVED_GAP_QUANTITY,
     )
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
         VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
@@ -329,6 +331,17 @@ def _print_analysis_notes(
                 "--thinnest-wall-mm"
             )
         print(f"hint: part of the solid is missing from the voxel grid; {remedy}", file=err)
+    elif (
+        NEAR_BODIES_QUANTITY in quantities
+        and record.thinnest_wall_source == "estimated"
+        and record.thinnest_wall_m is None
+    ):
+        print(
+            "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
+            "them in CAD; otherwise give a voxel spacing smaller than the narrowest gap with "
+            "--spacing-mm (the thinnest wall does not change this)",
+            file=err,
+        )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
         if not _spacing_given(args):
             remedy = (

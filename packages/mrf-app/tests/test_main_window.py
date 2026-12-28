@@ -140,9 +140,11 @@ def window(
         main_window.show()
     qapp.processEvents()
     yield main_window
-    # Translators are installed application-wide: leave the next test in English.
-    main_window.set_language("en")
-    dispose_window(qapp, main_window)
+    try:
+        dispose_window(qapp, main_window)
+    finally:
+        # Translators are installed application-wide: leave the next test in English.
+        main_window._switcher.set_language("en")
 
 
 def test_window_builds_with_menus_status_bar_and_3d_view(window: "MainWindow") -> None:
@@ -225,7 +227,10 @@ def test_about_dialog_text_in_both_languages(window: "MainWindow", translated: T
 
 
 def test_stored_language_is_used_on_the_next_start(
-    qapp: "QApplication", tmp_path: Path, translated: Translate
+    qapp: "QApplication",
+    tmp_path: Path,
+    translated: Translate,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> None:
     from PySide6.QtCore import QSettings
 
@@ -239,8 +244,10 @@ def test_stored_language_is_used_on_the_next_start(
         assert window.file_menu.title() == translated("pl", "&File")
         assert window.language_actions["pl"].isChecked()
     finally:
-        window.set_language("en")
-        window.close()
+        try:
+            dispose_window(qapp, window)
+        finally:
+            window._switcher.set_language("en")
 
 
 def _write_cube_stl(path: Path, edge: float) -> Path:
@@ -455,7 +462,10 @@ def test_cancelled_open_dialog_changes_nothing(
 
 
 def test_window_without_3d_view_shows_why_in_both_languages(
-    qapp: "QApplication", tmp_path: Path, translated: Translate
+    qapp: "QApplication",
+    tmp_path: Path,
+    translated: Translate,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> None:
     from PySide6.QtCore import QSettings
 
@@ -491,8 +501,10 @@ def test_window_without_3d_view_shows_why_in_both_languages(
             ]
         )
     finally:
-        window.set_language("en")
-        window.close()
+        try:
+            dispose_window(qapp, window)
+        finally:
+            window._switcher.set_language("en")
 
 
 def test_third_party_notices_open_the_installed_file(

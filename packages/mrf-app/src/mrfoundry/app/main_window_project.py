@@ -16,6 +16,7 @@ as is in :mod:`mrfoundry.app.main_window_save_as`.
 """
 
 from collections.abc import Callable, Collection
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -353,13 +354,18 @@ def on_project_saved(window: "MainWindow", path: Path, loaded: object) -> None:
 def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
     """Hold ``loaded``, just read from the file or written to it, as the open project.
 
-    Its analyses are listed, keeping the selection.
+    Its analyses are listed, keeping the selection. When the file holds the shown analysis again
+    after another program had overwritten it, the window no longer says that it is not stored.
     """
     window._loaded_project = loaded
     window._saved_project = loaded
     window.project_panel.set_project(loaded.project, window._project_path)
     window.workflow_steps_panel.set_project(loaded)
-    record = window._shown.record if window._shown is not None else None
+    shown = window._shown
+    record = shown.record if shown is not None else None
     analyses = loaded.project.analyses
     index = analyses.index(record) if record is not None and record in analyses else None
+    if shown is not None and shown.overwritten and index is not None:
+        window._shown = replace(shown, overwritten=False)
+        window.field_panel.update_result(window._shown)
     window.project_panel.select(index, notify=False)

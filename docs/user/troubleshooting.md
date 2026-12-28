@@ -409,14 +409,34 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   without a message but with a wrong size, orientation or position of a part, or without that part.
   The analyses stored in the project were calculated from that wrong shape. The reason is explained
   in the table of [Opening a model](#opening-a-model).
+- **For other reasons the dialog shows:** "The STEP model in the project was refused, because the
+  shape read from it could be wrong or incomplete. Earlier versions of mrFOUNDRY did not refuse
+  such a model, so any results stored in the project may come from a wrong shape: do not use
+  them. Export the model again from CAD, as STL if STEP does not work, and create a new project from
+  it. See the details." The details then start with one of these messages, each explained in the
+  table of [Opening a model](#opening-a-model):
+  - `STEP file has syntax errors`
+  - `STEP file needs entities from its REFERENCE section`
+  - `STEP file has geometry OCCT could not transfer`
+  - `STEP file has solids of a type OCCT does not translate`
+  - `STEP file has solids behind entities OCCT does not follow`
+  - `STEP file has components whose shape is in another file`
+  - `STEP file has faces that OCCT reads on the wrong side of their edges`
+  - `STEP file has entity names OCCT cannot use`
+  - `STEP file has N entities, but OCCT read M`
+  - `the length unit of STEP file ... has an invalid conversion factor`
+
+  An earlier version could leave out a part of such a model or read it with a wrong shape or size.
+  It did not do so for every such file, so the stored results may also be right, but the program
+  cannot tell.
 - **`mrf report` does not notice it:** `mrf info`, `mrf analyze`, `mrf mesh`, `mrf hot-spots`
   and `mrf export-step` end with an error that gives the message above, but `mrf report` prints the
   stored numbers (volume, modulus and the others) without reading the model again, so it gives no
   warning. Do not rely on a report of such a project, nor on one you made before. To check an older project made from a STEP file, open it in
   the app or run `mrf info <project>`.
-- **What to do:** export the model again from CAD as one part instead of an assembly, or without a
-  scaled or mirrored placement, make a new project from it and run the analysis there. Do not
-  use the old project or its reports any more.
+- **What to do:** export the model again from CAD, make a new project from it and run the analysis
+  there. For a refused placement, export it as one part instead of an assembly, or without a scaled
+  or mirrored placement. For the other reasons, follow the table. Do not use the old project or its reports any more.
 
 ### The project file is damaged
 
@@ -489,9 +509,10 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   analysis again: open the project again to see it.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
-  memory. ...") or the calculation stopped unexpectedly during the save. The project file is
-  complete, with or without the new result. Open the project again to see which; if the result is
-  missing, close other programs and run the analysis again.
+  memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
+  process stopped unexpectedly. ..."). The project file is complete, with or without the new result.
+  Open the project again to see which; if the result is missing, close other programs and run the
+  analysis again.
 
 ### Save says the file holds another casting model
 
@@ -597,6 +618,7 @@ be stored" instead; see
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
+| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. Close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
@@ -624,27 +646,43 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
   solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
-  helps; giving the thinnest wall does not. The text says that the distance field next to the gap
-  can be too large. That holds for a gap between two separate bodies, where the distance is measured
-  on the grid. Next to a slot in one body it is measured to the faces of the slot and is right.
-  Separate bodies that touch on a curved face give this warning too, because their surface meshes
-  leave narrow slits between them: merge them in CAD.
-- "Separate bodies of the model lie less than one voxel diagonal (D mm) apart, or touch or overlap
-  and meet in a sharp notch ..." The distances of the whole casting, also far from the gap, are then
-  measured to voxel centers outside it and not to its surface. They can be too large by up to about
-  one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not
-  resolve, because the metal on both sides may count as one. If the gap is real, try a finer voxel
-  spacing. Where two bodies that touch or overlap meet in a notch sharper than about 45 degrees, a
-  finer spacing makes the error smaller but does not bring the distance to the surface back: next to
-  its edge the notch is narrower than any voxel. If the bodies form one casting, for example a riser
-  cut to the round of a cylinder, merge them in CAD.
-- "The voxel grid joins separate bodies of the casting model (pairs of bodies: N) ..." The gap
-  between two bodies is so narrow that a voxel of one touches a voxel of the other. Every analysis
-  then takes the two for one casting: a neck or a feeding route between them can run through the
-  mold, and a hot spot of one can be hidden by the other. The text gives the gap and a place in
-  the coordinates of the model for each pair, for the eight narrowest gaps at most. A voxel
-  spacing smaller than the gap surely keeps two bodies apart. If they form one casting, merge them
-  in CAD. Bodies that touch or overlap are one casting already and do not give this warning.
+  helps; giving the thinnest wall does not. Next to a slot in one body the distances are measured to
+  the faces of the slot and are right. Bodies that touch on a curved face can give this warning too,
+  because their surface meshes leave narrow slits between them: merge them in CAD. A gap between two
+  separate bodies is not counted in N. It gives the warning "Separate bodies of the casting model
+  nearly touch ..." instead.
+- "Bodies of the model that touch or overlap meet in a sharp notch or leave slits between them,
+  narrower than one voxel diagonal (D mm) ..." The distances of the whole casting, also far from the
+  notch, are then measured to voxel centers outside it and not to its surface. They can be too large
+  by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the
+  grid does not resolve, because the metal on both sides may count as one. In a notch sharper than
+  about 45 degrees, a finer spacing makes the error smaller but does not bring the distance to the
+  surface back: next to its edge the notch is narrower than any voxel. If the bodies form one
+  casting, for example a riser cut to the round of a cylinder, merge them in CAD. Analyses stored by
+  earlier versions have this warning for bodies with a gap between them too, and it then starts with
+  "Separate bodies of the model lie less than one voxel diagonal (D mm) apart, or touch or overlap
+  ...". Those bodies now get the next warning instead.
+- "Separate bodies of the casting model nearly touch but have a gap between them (pairs of bodies:
+  N) ..." Two bodies are closer than two voxels. Often a riser was drawn as a body of its own and
+  does not quite reach the casting. For each pair, for the eight narrowest gaps at most, the text
+  gives the gap, a place in the coordinates of the model and what the grid makes of it:
+  - *Joined by the grid:* a voxel of one body touches a voxel of the other. Every analysis then
+    takes the two for one casting: a neck or a feeding route between them can run through the mold,
+    a hot spot of one can be hidden by the other, and an estimated thinnest wall can read "not
+    determined".
+  - *Joined through another body:* the grid joins both to another body, or to a chain of them,
+    and so makes one casting of them. Their own gap can be open on the grid.
+  - *Kept apart:* the grid does not join them. A riser does not feed the casting across the gap.
+    A body so thin that no voxel center lies in it is missing from the grid and also counts as
+    kept apart.
+
+  Which of these it is depends on where the voxel centers lie, so it can change with the voxel
+  spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
+  the whole casting can be too large. That is so when the bodies face each other across the gap, and
+  not when they only come close at an edge or a corner. If the bodies belong together, close the gap
+  and merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
+  keeps the bodies apart. Bodies that touch or overlap are one casting already and do not give this
+  warning.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
