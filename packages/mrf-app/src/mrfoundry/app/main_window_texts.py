@@ -224,8 +224,9 @@ def status_text(window: "MainWindow") -> str:
     message = window._job_message()
     if message is not None:
         return window._with_elapsed_time(message)
-    if main_window_solidification.is_calculating(window):
-        return main_window_solidification.calculating_text()
+    busy = main_window_solidification.busy_text(window)
+    if busy:
+        return busy
     parts: list[str] = []
     shown = window._shown
     result = window._import_result

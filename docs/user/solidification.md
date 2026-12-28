@@ -168,6 +168,10 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
    them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
    of the run only, unless the input file asks for more times with `output_times_s`.
 
+To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
+solidification results**. It needs no project, and each file gets a window of its own, so you can compare
+two runs. It is not available while the app works.
+
 The curves of thermocouples are only in the results file.
 
 **In the installed program** the window also asks for the folder of the public materials that a foundry

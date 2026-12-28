@@ -54,7 +54,8 @@ meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts i
 - :mod:`mrfoundry.app.main_window_step`: the STEP export.
 
 The solidification simulation has a window and jobs of its own
-(:mod:`mrfoundry.app.main_window_solidification`); while one runs, this window counts as busy.
+(:mod:`mrfoundry.app.main_window_solidification`); while one runs or a results file is read, this
+window counts as busy.
 
 Starting a job and handling its progress, its result and its end is in
 :mod:`mrfoundry.app.main_window_jobs`.
@@ -338,8 +339,9 @@ class MainWindow(QMainWindow):
     gating_inputs_action: QAction
     calculate_gating_action: QAction
     export_gating_action: QAction
-    # Created by main_window_solidification.add_action.
+    # Created by main_window_solidification.add_actions.
     solidification_action: QAction
+    open_solidification_results_action: QAction
     # Created by main_window_menus.build_menus, in the order of the menus.
     file_menu: QMenu
     new_project_action: QAction
@@ -480,7 +482,7 @@ class MainWindow(QMainWindow):
         self._gating = main_window_gating.GatingState()
         main_window_gating.add_gating_panels(self)
         self._solidification = main_window_solidification.SolidificationWindows()
-        main_window_solidification.add_action(self)
+        main_window_solidification.add_actions(self)
         self.find_hot_spots_action = QAction(self)
         self.field_panel.slice_changed.connect(self._on_slice_changed)
         self.field_panel.import_warning_text = self.model_panel.message_for_code
@@ -687,7 +689,7 @@ class MainWindow(QMainWindow):
         self.cancel_job_action.setStatusTip(cancel_tip)
         self.cancel_job_action.setToolTip(cancel_tip)
         main_window_gating.retranslate_gating_actions(self)
-        main_window_solidification.retranslate_action(self)
+        main_window_solidification.retranslate_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
             self.tr("Choose how many processor threads the distance field of the analysis uses")
@@ -1413,9 +1415,10 @@ class MainWindow(QMainWindow):
     def is_busy(self) -> bool:
         """Whether a background job (analysis, import, open, save or export) is running.
 
-        Also while a solidification simulation is estimated or run in its own window.
+        Also while a solidification simulation is estimated or run in its own window, and while
+        a results window reads a file.
         """
-        return self._worker is not None or main_window_solidification.is_calculating(self)
+        return self._worker is not None or main_window_solidification.is_busy(self)
 
     @property
     def is_analysis_running(self) -> bool:
@@ -1463,6 +1466,10 @@ class MainWindow(QMainWindow):
     def show_solidification_dialog(self) -> None:
         """Show the window that estimates and starts a solidification simulation."""
         main_window_solidification.show_dialog(self)
+
+    def open_solidification_results_dialog(self) -> None:
+        """Ask for the results file of a solidification simulation and play it."""
+        main_window_solidification.open_results_dialog(self)
 
     # -- hot spots and feeding zones ---------------------------------------------------
 
