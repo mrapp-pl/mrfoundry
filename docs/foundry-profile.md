@@ -10,7 +10,7 @@ Module docstring, `profile.py`; the file names are `MANIFEST_FILE`, `REFS_FILE` 
 
 - `profile.toml`: the manifest.
 - `refs.bib`: optional, the profile's own references. One that is there but cannot be read (a directory, not valid UTF-8, ...) or holds an entry that is never closed (which would hide every entry after it) fails to load with the same message the checkers report (`read_profile_refs`, `profile.py`).
-- `materials/*.toml`: the ADR 0010 material layer, loaded by `mrfoundry.core.materials` on top of the public one.
+- `materials/*.toml`: the ADR 0010 material layer, loaded by `mrfoundry.core.materials` on top of the public one. [Material files](#material-files) says what to write in them.
 - The section directories below, each holding `*.toml` data files directly in it.
 
 Every TOML file of a profile (`profile.toml`, the section files and `materials/*.toml`) must be UTF-8 without a byte order mark, as TOML requires. A file that is not valid UTF-8 or starts with a byte order mark fails to load with a message that says so, and the checkers report it once and go on with the other files (`read_toml_text`, `tomlfile.py`). A named pipe or another entry that is not a regular file is never opened, since reading it could wait forever: it fails to load as `not a regular file`. An integer with more digits than Python converts and a file name that is not valid UTF-8 (which has no content hash) are errors that name the file, too.
@@ -82,6 +82,233 @@ Entry specifics (all in `profile.py`):
 - `ProfileTable` (`profile.py`): piecewise-linear `x` and `y`, `x_quantity` one of `INPUT_QUANTITIES` (`profile.py`: `mass_kg`, `h_eff_m`, `pouring_temperature_k`); never extrapolated. A table that `pour_time_method` records name as their `table` is a mass-time chart, valid only with one of those records as `pour_time_definition` and with that record's `mass_basis`: a mismatch is a `ProfileResolutionError`, a value not given an `out_of_range` warning, like the coefficient s (`ProfileResolver._chart_basis_warnings`, `profile.py`).
 - `GradedTable` (`profile.py`), only in `protected/` as `[[graded_tables]]`: `id`, `unit` and `rows`, each row `{ grade, dimension_min_m, dimension_max_m, value }` (`GradedRow`, `profile.py`). A row holds the dimensions in `[dimension_min_m, dimension_max_m)`; `dimension_max_m` may be `inf`. Rows of one grade may not overlap, and a gap between them is allowed. The id is unique, with no `applies_to`. `ProfileResolver.graded_value` (`profile.py`) looks up the value of a grade at a dimension in m; it is never interpolated or extrapolated: an unknown grade or a dimension outside every row of its grade is a `ProfileResolutionError`. The value carries the table's provenance warnings and, for a draft, `low_confidence`.
 
+## Material files
+
+One file in `materials/` describes one material (`Material`, `materials.py`). `mrf solidify` needs at least three: the alloy, the sand, and the contact between them. The full format, with every property, is in [data/materials/README.md](../data/materials/README.md); a profile's `materials/` is the user layer described there. This section lists what the simulation needs.
+
+**Every file** starts with these fields, above the first `[[properties]]` or `[[tables]]`:
+
+- `id`: lowercase letters, digits and `_`, starting with a letter. **The file name is the id with `.toml`** (`material_file_name`, `materials.py`), and the id is what `mrf set-alloy --alloy` and the input file of `mrf solidify` take.
+- `kind`: `alloy`, `mold` or `interface` (`MaterialKind`, `materials.py`). Sand, chills, sleeves and cores are all of the kind `mold`.
+- `description`: free text.
+- For an `alloy` also `family` (`cast_steel`, `gray_iron`, `ductile_iron`, `aluminum` or `other`) and `thermal_model` (`cp_latent` or `enthalpy`, see below).
+- For an `interface` also `alloy_id` and `mold_id`, the ids of the two materials that touch.
+
+**What `mrf solidify` needs of each kind.** Units must be written exactly as here (`PROPERTY_CATALOG`, `materials.py`), so convert first: °C + 273.15 gives K, and g/cm³ and kJ/kg times 1000 give kg/m³ and J/kg.
+
+| Kind | `property` | Unit | Form | Needed |
+|---|---|---|---|---|
+| `alloy`, `mold` | `density_solid_kg_per_m3` | `kg/m3` | value, with `at_temperature_k` | always |
+| `alloy`, `mold` | `thermal_conductivity_w_per_m_k` | `W/(m*K)` | table | always |
+| `alloy`, `mold` | `specific_heat_j_per_kg_k` | `J/(kg*K)` | table | always, except for an alloy with `enthalpy` |
+| `alloy` | `latent_heat_j_per_kg` | `J/kg` | value | with `cp_latent` |
+| `alloy` | `melting_temperature_k` | `K` | value | with `cp_latent`, for an alloy that freezes at one temperature |
+| `alloy` | `solid_fraction` | `1` | table, with `basis = "mass"` or `"volume"` | with `cp_latent`, for an alloy with a freezing range |
+| `alloy` | `density_liquid_kg_per_m3` | `kg/m3` | value, with `at_temperature_k` | with a `solid_fraction` whose `basis` is `"volume"` |
+| `alloy` | `enthalpy_j_per_kg` | `J/kg` | table | with `enthalpy` |
+| `alloy` | `liquidus_temperature_k`, `solidus_temperature_k` | `K` | value | with `enthalpy`; optional with `cp_latent` |
+| `mold` | `moisture_mass_fraction` | `1` | value | optional; without the value 0 for the sand, the run warns that evaporating moisture is not modeled |
+| `interface` | `heat_transfer_coefficient_w_per_m2_k` | `W/(m2*K)` | value; the format also takes a table, but the simulation refuses it | for every mold material that touches the metal, exactly one file |
+
+**Every entry** has `property`, `unit`, `description`, `confidence` and `origin`, and the metadata that its origin requires (`REQUIRED_METADATA`, `materials.py`).
+
+- The `bibtex_key` of a `source` must be in the profile's `refs.bib` or in the public one, otherwise `mrf profile check` fails. That of a `vendor_document` must be in the profile's own.
+- A value is a `[[properties]]` entry with `value` and `valid_range = { min, max, unit }`. The value must lie in that range.
+- A table is a `[[tables]]` entry with `temperature_k`, rising, and `values`, at least two points each. Between the points it is linear, and **nothing is extrapolated**: the tables of every material must cover all temperatures of the run, from the coldest (mold or surrounding air) to the pouring temperature.
+- The origins are `foundry_measurement`, `literature`, `default` and, only for a `mold`, `vendor_document`, with the metadata and highest confidence of the [table above](#entry-kinds-and-origin), and two more: `lab_measurement` needs `method`, `laboratory`, `instrument` and `date` (up to `high`), `calphad` needs `software`, `software_version`, `database`, `database_version`, `license` and `composition_reference` (up to `medium`; `low` for the irons).
+- A heat transfer coefficient from `literature` has at most `confidence = "low"` (`PROPERTY_CONFIDENCE_CEILINGS`, `materials.py`).
+
+### Example: an alloy with a freezing range
+
+**Every value here is made up.** None is that of a real alloy or sand, and the source does not exist: replace all of them. The first line of each block is the path of the file in the profile directory.
+
+<details>
+<summary>The five files of the fictitious profile</summary>
+
+```toml
+# profile.toml
+id = "example_profile"
+name = "Fictitious example"
+schema_version = 1
+revision = 1
+status = "draft"
+date = "2026-12-28"
+authors = ["Example Author"]
+
+[[changelog]]
+revision = 1
+date = "2026-12-28"
+author = "Example Author"
+summary = "First revision."
+```
+
+```bibtex
+% refs.bib
+@misc{Fictitious2000,
+  title = {Fictitious source of an example},
+  year = {2000},
+}
+```
+
+```toml
+# materials/example_alloy.toml
+id = "example_alloy"
+kind = "alloy"
+family = "cast_steel"
+thermal_model = "cp_latent"
+description = "Fictitious alloy with a freezing range, not a real material."
+
+[[properties]]
+property = "density_solid_kg_per_m3"
+unit = "kg/m3"
+value = 5000.0
+valid_range = { min = 4000.0, max = 6000.0, unit = "kg/m3" }
+at_temperature_k = 300.0         # the temperature at which it was measured
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[properties]]
+property = "latent_heat_j_per_kg"
+unit = "J/kg"
+value = 100000.0
+valid_range = { min = 90000.0, max = 110000.0, unit = "J/kg" }
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[properties]]
+property = "liquidus_temperature_k"
+unit = "K"
+value = 1000.0
+valid_range = { min = 990.0, max = 1010.0, unit = "K" }
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[properties]]
+property = "solidus_temperature_k"
+unit = "K"
+value = 900.0
+valid_range = { min = 890.0, max = 910.0, unit = "K" }
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "solid_fraction"
+unit = "1"
+temperature_k = [200.0, 900.0, 1000.0, 1300.0]
+values = [1.0, 1.0, 0.0, 0.0]
+basis = "mass"
+description = "Fictitious: a straight line from the solidus to the liquidus."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "specific_heat_j_per_kg_k"
+unit = "J/(kg*K)"
+temperature_k = [200.0, 1300.0]
+values = [500.0, 500.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "thermal_conductivity_w_per_m_k"
+unit = "W/(m*K)"
+temperature_k = [200.0, 1300.0]
+values = [20.0, 20.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+```
+
+```toml
+# materials/example_sand.toml
+id = "example_sand"
+kind = "mold"
+description = "Fictitious sand, not a real material."
+
+[[properties]]
+property = "density_solid_kg_per_m3"
+unit = "kg/m3"
+value = 1000.0
+valid_range = { min = 900.0, max = 1100.0, unit = "kg/m3" }
+at_temperature_k = 300.0
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "specific_heat_j_per_kg_k"
+unit = "J/(kg*K)"
+temperature_k = [200.0, 1300.0]
+values = [1000.0, 1000.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "thermal_conductivity_w_per_m_k"
+unit = "W/(m*K)"
+temperature_k = [200.0, 1300.0]
+values = [1.0, 1.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+```
+
+```toml
+# materials/example_alloy_on_sand.toml
+id = "example_alloy_on_sand"
+kind = "interface"
+alloy_id = "example_alloy"
+mold_id = "example_sand"
+description = "Fictitious contact of the alloy and the sand."
+
+[[properties]]
+property = "heat_transfer_coefficient_w_per_m2_k"
+unit = "W/(m2*K)"
+value = 400.0
+valid_range = { min = 300.0, max = 500.0, unit = "W/(m2*K)" }
+description = "Fictitious."
+confidence = "low"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+```
+
+</details>
+
+`mrf profile check` accepts this profile, with a warning that it is a draft. `mrf solidify` runs with it for `sand_material = "example_sand"`, a pouring temperature of 1100 K and a mold temperature of 300 K.
+
+- **The liquidus and the solidus alone are not enough.** `solid_fraction` says how much of the metal is solid at each temperature: 1 up to the solidus, 0 from the liquidus on. Give it a first point at or below the coldest temperature of the run and a last point at or above the pouring temperature. If your source has only the two temperatures, the shape between them is your assumption: say so in `description`, and use `confidence = "low"`.
+- With `cp_latent`, a `liquidus_temperature_k` or `solidus_temperature_k` that does not agree with the table gives a warning; the run uses the table.
+- **An alloy that freezes at one temperature** has `melting_temperature_k` instead of the `solid_fraction` table, never both. Leave out its liquidus and solidus or give them the same value; another value is an error. [Run a solidification from Python](solidification-from-python.md#1-the-materials) shows the files of such an alloy, with a chill.
+- **An alloy given by its enthalpy** has `thermal_model = "enthalpy"` and, beside it, `reference_temperature_k`, the temperature at which the enthalpy is 0. The table below then replaces `latent_heat_j_per_kg`, `solid_fraction` and `specific_heat_j_per_kg_k`. It holds the latent heat, must rise from point to point, and needs the reference temperature as one of its points. This one describes the alloy of the example with `reference_temperature_k = 300.0`:
+
+```toml
+[[tables]]
+property = "enthalpy_j_per_kg"
+unit = "J/kg"
+temperature_k = [200.0, 300.0, 900.0, 1000.0, 1300.0]
+values = [-50000.0, 0.0, 300000.0, 450000.0, 600000.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+```
+
 ## Effective-head method of mu
 
 A loss coefficient mu is calibrated with some effective head, `mu = m / (rho A t sqrt(2 g H_eff))`, so it belongs to the method of that head. Used with another method, the difference between the two goes into the choke area. The methods are a closed list, `EffectiveHeadMethod` (`profile.py`):
@@ -138,4 +365,4 @@ CI (`.github/workflows/ci.yml`) runs `tools/check_profile.py` on both fictitious
 
 ## Not implemented (as of this page)
 
-Besides `mrf profile`, only `mrf set-alloy --profile DIR` takes a profile: it sets the project's alloy from the public materials with the profile's `materials/` on top ([cli.md](cli.md#mrf-set-alloy)). The desktop app lets the user choose a profile directory (**File > Foundry profile**, `mrfoundry.app.main_window_profile`; see [desktop-app.md](desktop-app.md#foundry-profile)), stores it in its settings (`mrfoundry.app.profile_setting`), and shows in the status bar whether the profile loads and whether it is a draft. **Material > Alloy...** lists the profile's alloys ([desktop-app.md](desktop-app.md#alloy)). The simulation of the solidification can take its materials and temperatures from a profile, from Python only ([solidification-from-python.md](solidification-from-python.md#use-a-foundry-profile)). No other analysis and no report uses the profile's values yet.
+Besides `mrf profile`, two commands take a profile. `mrf solidify --profile DIR` takes the materials and, when the input file leaves them out, the pouring and mold temperatures from it ([cli.md](cli.md#mrf-solidify)). `mrf set-alloy --profile DIR` sets the project's alloy from the public materials with the profile's `materials/` on top ([cli.md](cli.md#mrf-set-alloy)). The desktop app lets the user choose a profile directory (**File > Foundry profile**, `mrfoundry.app.main_window_profile`; see [desktop-app.md](desktop-app.md#foundry-profile)), stores it in its settings (`mrfoundry.app.profile_setting`), and shows in the status bar whether the profile loads and whether it is a draft. **Material > Alloy...** lists the profile's alloys ([desktop-app.md](desktop-app.md#alloy)). From Python the simulation takes a profile too ([solidification-from-python.md](solidification-from-python.md#use-a-foundry-profile)). No geometric analysis and no report uses the profile's values yet.

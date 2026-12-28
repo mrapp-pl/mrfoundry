@@ -2346,6 +2346,7 @@ def test_a_dry_cast_steel_run_that_finishes_has_only_the_warnings_of_its_inputs(
         "open_metal_surface_area_m2",
         "outer_mold_temperature_rise_k",  # the sand of a bar reaches the sides at once
         "heated_mold_layer_voxels",  # and its cells are large for so short a time
+        "freezing_zone_voxels",  # the alloy freezes at one temperature
         "fictitious_contact.heat_transfer_coefficient_w_per_m2_k",  # low confidence
     }
     assert result.source_keys == ("Fixture2000",)

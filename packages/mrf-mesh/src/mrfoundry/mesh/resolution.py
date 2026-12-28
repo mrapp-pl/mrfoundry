@@ -1064,7 +1064,9 @@ def hidden_section_warnings(estimate: WallEstimate) -> list[RuleWarning]:
     return [thinner_section_warning(hidden, estimate)]
 
 
-def thinner_section_warning(section_m: float, estimate: WallEstimate) -> RuleWarning:
+def thinner_section_warning(
+    section_m: float, estimate: WallEstimate, *, share_text: str = ""
+) -> RuleWarning:
     """Warning about a section thinner than the estimate that it does not count (rule 11).
 
     The section is a hidden ridge (:func:`hidden_section_warnings`) or a section the ridges
@@ -1074,7 +1076,10 @@ def thinner_section_warning(section_m: float, estimate: WallEstimate) -> RuleWar
     Args:
         section_m: The thickness of the section.
         estimate: The thinnest-wall estimate that leaves it out.
+        share_text: How much of the surface is concerned, where it was measured, as a clause
+            of the message.
     """
+    share_clause = f" ({share_text})" if share_text else ""
     section_text, estimate_text = outside_limit_texts(section_m, estimate.thickness_m, side="below")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
@@ -1084,6 +1089,6 @@ def thinner_section_warning(section_m: float, estimate: WallEstimate) -> RuleWar
         message=(
             f"a section of about {section_text} m next to a thicker one is not counted as "
             f"a wall, so the thinnest-wall estimate ({estimate_text} m) may be "
-            f"too large; if that section is relevant, {EXPLICIT_INPUT_ADVICE}"
+            f"too large{share_clause}; if that section is relevant, {EXPLICIT_INPUT_ADVICE}"
         ),
     )

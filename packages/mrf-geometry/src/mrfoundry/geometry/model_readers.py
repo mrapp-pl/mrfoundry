@@ -30,6 +30,7 @@ import numpy as np
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m
 from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh, check_surface_mesh
+from mrfoundry.geometry.triangle_orientation import orient_triangles
 
 __all__ = [
     "ModelImportError",
@@ -190,7 +191,9 @@ class StlReader:
     Equal vertices are merged across the whole file. Facets that collapse to a line or a
     point are then removed, and bodies that touch along shared edges get their own
     vertices again, so that each body is checked for watertightness on its own (see
-    :mod:`mrfoundry.geometry.mesh_cleanup`).
+    :mod:`mrfoundry.geometry.mesh_cleanup`). Before that, triangles of a closed surface that
+    face the other way than their neighbors are turned, with a warning (see
+    :mod:`mrfoundry.geometry.triangle_orientation`).
 
     The file's structure is checked, so that a cut-off file is refused instead of imported
     in part: a binary file must hold as many triangle records as its header declares, and
@@ -273,15 +276,20 @@ class StlReader:
                 f"{path} contains no triangles with an area: all {collapsed} facets collapse "
                 "to a line or a point (two or three equal corners); export the model again"
             )
-        mesh, separated = separate_touching_bodies(mesh)
+        oriented = orient_triangles(mesh)
+        mesh, separated = separate_touching_bodies(oriented.mesh)
         return SurfaceMeshReadResult(
             mesh=mesh,
             source_unit=source_unit,
             scale_to_m=scale_to_m,
             reader=self.name,
-            warnings=tuple(check_surface_mesh(mesh, source_unit=source_unit)),
+            warnings=(
+                *oriented.warnings(),
+                *check_surface_mesh(mesh, source_unit=source_unit),
+            ),
             parameters={
                 "collapsed_triangles_removed": collapsed,
+                "triangles_turned": oriented.triangles_turned,
                 "touching_body_edges_separated": separated,
                 "trailing_bytes_ignored": trailing_bytes,
             },

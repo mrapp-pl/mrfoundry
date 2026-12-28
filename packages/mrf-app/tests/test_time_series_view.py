@@ -179,15 +179,15 @@ def test_in_memory_series_rejects_a_frame_of_another_shape(qapp: QApplication) -
 
 def test_slider_and_frame_index_stay_in_sync(qapp: QApplication) -> None:
     view, _ = _view(_series(4))
-    assert view.slider.minimum() == 0
-    assert view.slider.maximum() == 3
+    assert view.slider.minimum() == 1
+    assert view.slider.maximum() == 4
     shown: list[int] = []
     view.frame_changed.connect(shown.append)
 
-    view.slider.setValue(2)
+    view.slider.setValue(3)
     assert view.frame_index == 2
     view.set_frame(1)
-    assert view.slider.value() == 1
+    assert view.slider.value() == 2
     view.set_frame(99)
     assert view.frame_index == 3
     assert shown == [2, 1, 3]
@@ -245,7 +245,6 @@ def test_play_advances_frames_and_stops_at_the_last(qapp: QApplication) -> None:
     view, _ = _view(_series(3))
     view.play_button.click()
     assert view.is_playing
-    assert view.play_button.isChecked()
     assert view.play_button.text() == "&Pause"
 
     view.timer.timeout.emit()
@@ -254,7 +253,6 @@ def test_play_advances_frames_and_stops_at_the_last(qapp: QApplication) -> None:
     view.timer.timeout.emit()
     assert view.frame_index == 2
     assert not view.is_playing
-    assert not view.play_button.isChecked()
     assert view.play_button.text() == "&Play"
 
 
@@ -284,7 +282,6 @@ def test_pause_stops(qapp: QApplication) -> None:
     view.timer.timeout.emit()
     view.play_button.click()
     assert not view.is_playing
-    assert not view.play_button.isChecked()
     assert view.frame_index == 1
     view.pause()
     assert view.frame_index == 1
@@ -325,6 +322,181 @@ def test_frame_interval_rejects_a_speed_that_is_not_positive() -> None:
         frame_interval_ms(0)
 
 
+# -- screen readers ------------------------------------------------------------------
+
+
+@pytest.fixture
+def accessible(qapp: QApplication) -> Iterator[None]:
+    """Accessibility on, as for a screen reader (restored after)."""
+    from PySide6.QtGui import QAccessible
+
+    was_active = QAccessible.isActive()
+    QAccessible.setActive(True)
+    yield
+    QAccessible.setActive(was_active)
+
+
+@pytest.fixture
+def shown_player(
+    qapp: QApplication, accessible: None, dispose_window: Callable[[QApplication, QWidget], None]
+) -> Iterator[TimeSeriesView]:
+    """A player of 5 frames in the active window, so that its controls can have the focus."""
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    view = TimeSeriesView(_series(5))
+    view.show()
+    view.activateWindow()
+    deadline = time.monotonic() + 5.0
+    while not view.isActiveWindow() and time.monotonic() < deadline:
+        qapp.processEvents()
+    assert view.isActiveWindow()
+    yield view
+    view.clear()
+    dispose_window(qapp, view)
+
+
+def _read(widget: QWidget) -> tuple[str, str, str]:
+    """The name, value and description a screen reader gets for a control."""
+    from PySide6.QtGui import QAccessible
+
+    interface = QAccessible.queryAccessibleInterface(widget)
+    assert interface is not None
+    kinds = (QAccessible.Text.Name, QAccessible.Text.Value, QAccessible.Text.Description)
+    name, value, description = (interface.text(kind) for kind in kinds)
+    return name, value, description
+
+
+def test_a_screen_reader_gets_the_shown_frame_and_its_time_after_every_key(
+    qapp: QApplication, shown_player: TimeSeriesView
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QAccessible
+    from PySide6.QtTest import QTest
+
+    view = shown_player
+    assert _read(view.slider) == ("Frame", "1", "Frame 1 of 5, t = 0 s")
+    shown: list[int] = []
+    view.frame_changed.connect(shown.append)
+    view.slider.setFocus()
+    for key, number, time_s in (
+        (Qt.Key.Key_End, "5", "2"),
+        (Qt.Key.Key_Home, "1", "0"),
+        (Qt.Key.Key_Right, "2", "0.5"),
+    ):
+        QTest.keyClick(view.slider, key)
+        text = f"Frame {number} of 5, t = {time_s} s"
+        assert view.time_label.text() == text
+        assert _read(view.slider) == ("Frame", number, text)
+    assert shown == [4, 0, 1]
+
+    interface = QAccessible.queryAccessibleInterface(view.slider)
+    assert interface is not None
+    values = interface.valueInterface()
+    assert values is not None
+    assert (values.minimumValue(), values.maximumValue()) == (1, 5)
+
+
+def test_the_slider_is_read_in_the_new_language(qapp: QApplication, accessible: None) -> None:
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import ensure_translation_binary
+
+    view, _ = _view(_series(5))
+    view.set_frame(1)
+    translator = QTranslator()
+    assert translator.load(str(ensure_translation_binary("pl")))
+    view.decimal_point = lambda: ","
+    qapp.installTranslator(translator)
+    try:
+        qapp.processEvents()
+        assert _read(view.slider) == ("Klatka", "2", "Klatka 2 z 5, t = 0,5 s")
+        view.set_frame(4)
+        assert _read(view.slider) == ("Klatka", "5", "Klatka 5 z 5, t = 2 s")
+    finally:
+        qapp.removeTranslator(translator)
+    view.decimal_point = lambda: "."
+    qapp.processEvents()
+    view.retranslate_ui()
+    assert _read(view.slider) == ("Frame", "5", "Frame 5 of 5, t = 2 s")
+
+
+def test_a_player_without_frames_says_so(qapp: QApplication, accessible: None) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    view, _ = _view(InMemoryTimeSeries("t", "K", _grid(), [], []))
+    assert _read(view.slider)[2] == "No frames to play."
+
+
+def test_the_description_of_the_slider_is_quiet_while_playing(
+    qapp: QApplication, accessible: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    view, _ = _view(_series(4))
+    view.play()
+    # Neither the time of another frame nor a new text for every frame.
+    tool_tip = view.slider.toolTip()
+    assert _read(view.slider) == ("Frame", "1", tool_tip)
+    view.timer.timeout.emit()
+    assert view.time_label.text() == "Frame 2 of 4, t = 0.5 s"
+    assert _read(view.slider) == ("Frame", "2", tool_tip)
+    view.pause()
+    assert _read(view.slider) == ("Frame", "2", "Frame 2 of 4, t = 0.5 s")
+
+    # The end of the series pauses as well.
+    view.play()
+    view.timer.timeout.emit()
+    view.timer.timeout.emit()
+    assert not view.is_playing
+    assert _read(view.slider) == ("Frame", "4", "Frame 4 of 4, t = 1.5 s")
+
+
+def test_the_play_button_has_one_state(qapp: QApplication, accessible: None) -> None:
+    from PySide6.QtGui import QAccessible
+
+    view, _ = _view(_series(3))
+    interface = QAccessible.queryAccessibleInterface(view.play_button)
+    assert interface is not None
+    for name in ("Play", "Pause", "Play"):
+        assert interface.text(QAccessible.Text.Name) == name
+        assert interface.role() == QAccessible.Role.Button
+        state = cast("Any", interface.state())
+        assert not state.checkable
+        assert not state.checked
+        view.play_button.click()
+    view.pause()
+
+
+def test_playing_takes_the_focus_from_the_slider(
+    qapp: QApplication, shown_player: TimeSeriesView
+) -> None:
+    view = shown_player
+    # The value of a slider with the focus would be read out for every frame.
+    # That includes the step from the last frame back to the first.
+    view.set_frame(4)
+    view.slider.setFocus()
+    focused: list[bool] = []
+    view.frame_changed.connect(lambda _index: focused.append(view.slider.hasFocus()))
+    view.play()
+    assert view.frame_index == 0
+    assert focused == [False]
+    assert view.play_button.hasFocus()
+    view.pause()
+    # The focus of another control stays.
+    view.speed_combo.setFocus()
+    view.play()
+    assert view.speed_combo.hasFocus()
+
+
+def test_tab_reaches_the_color_range(qapp: QApplication, shown_player: TimeSeriesView) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    view = shown_player
+    view.speed_combo.setFocus()
+    QTest.keyClick(view.speed_combo, Qt.Key.Key_Tab)
+    assert view.range_label.hasFocus()
+    assert _read(view.range_label)[0] == "Color range over all frames: 0\u20134 1"
+
+
 # -- color range ---------------------------------------------------------------------
 
 
@@ -354,13 +526,27 @@ def test_the_color_range_is_the_range_over_all_frames(qapp: QApplication) -> Non
     assert len(plotter.meshes) == 1
 
 
+def test_only_a_series_with_missing_values_is_drawn_translucent(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    grid = _grid()
+    # NaN outside the solid is not drawn, so it does not count.
+    whole = np.where(grid.mask, 1.0, np.nan)
+    _, plotter = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], [whole, whole]))
+    assert plotter.meshes[0][1]["nan_opacity"] == 1.0
+
+    missing = whole.copy()
+    missing[0, 0, 0] = np.nan
+    _, plotter = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], [whole, missing]))
+    assert plotter.meshes[0][1]["nan_opacity"] == 0.0
+
+
 def test_one_frame_does_not_crash(qapp: QApplication) -> None:
     view, plotter = _view(_series(1))
-    assert view.slider.maximum() == 0
+    assert view.slider.maximum() == 1
     assert view.time_label.text() == "Frame 1 of 1, t = 0 s"
     view.play_button.click()
     assert not view.is_playing
-    assert not view.play_button.isChecked()
     # A single value: the range is that value (VTK draws it with one color).
     assert view.value_range == (0.0, 0.0)
     assert plotter.meshes[0][1]["clim"] == (0.0, 0.0)
@@ -570,13 +756,20 @@ def _temperatures(quantity: str = "temperature") -> InMemoryTimeSeries:
     return InMemoryTimeSeries(quantity, "K", _grid(), [0.0, 1.0, 2.0], frames)
 
 
-def _resize_view(qapp: QApplication, window: QMainWindow, plotter: View3D, width_px: int) -> None:
-    """Give the 3D view a width and let the event loop deliver the resize and the refit."""
-    window.resize(width_px, 400)
+def _resize_view(
+    qapp: QApplication,
+    window: QMainWindow,
+    plotter: View3D,
+    width_px: int,
+    height_px: int = 400,
+) -> None:
+    """Give the 3D view a size and let the event loop deliver the resize and the refit."""
+    window.resize(width_px, height_px)
+    size = (width_px, height_px)
     deadline = time.monotonic() + 10.0
-    while plotter.width() != width_px and time.monotonic() < deadline:
+    while (plotter.width(), plotter.height()) != size and time.monotonic() < deadline:
         qapp.processEvents()
-    assert plotter.width() == width_px
+    assert (plotter.width(), plotter.height()) == size
     for _ in range(5):
         qapp.processEvents()
 
@@ -659,6 +852,43 @@ def test_the_legend_is_fitted_when_the_view_is_resized(
         view.clear()
     finally:
         qapp.removeTranslator(translator)
+
+
+@_needs_view_size
+def test_the_color_bar_makes_room_for_its_labels_in_a_low_view(
+    qapp: QApplication, shown_view_3d: tuple[QMainWindow, View3D]
+) -> None:
+    from mrfoundry.app.legend_labels import LEGEND_POSITION
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    window, plotter = shown_view_3d
+    _resize_view(qapp, window, plotter, 1000)
+    view = TimeSeriesView(_temperatures(), plotter)
+    (bar,) = plotter.scalar_bars.values()
+    labels = view.shown_legend_labels()
+    assert len(labels) == 5
+    assert bar.GetPosition() == pytest.approx(LEGEND_POSITION)
+
+    for height_px in (240, 146, 95):
+        _resize_view(qapp, window, plotter, 1000, height_px)
+        assert view.shown_legend_labels() == labels
+        assert bar.GetPosition()[1] > LEGEND_POSITION[1]
+        strip_px = bar.GetPosition()[1] * height_px
+        for label in view._legend_label_actors:
+            box = [0.0] * 4
+            label.GetBoundingBox(plotter.renderer, box)
+            _x, y = label.GetPositionCoordinate().GetComputedDisplayValue(plotter.renderer)
+            assert y + box[2] >= 0  # above the bottom of the view
+            assert y + box[3] <= strip_px  # and below the bar
+
+    # No room at all: no number rather than half of one.
+    _resize_view(qapp, window, plotter, 1000, 30)
+    assert view.shown_legend_labels() == []
+
+    _resize_view(qapp, window, plotter, 1000)
+    assert view.shown_legend_labels() == labels
+    assert bar.GetPosition() == pytest.approx(LEGEND_POSITION)
+    view.clear()
 
 
 @_needs_view_size

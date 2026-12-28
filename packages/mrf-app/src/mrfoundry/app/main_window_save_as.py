@@ -15,6 +15,7 @@ Save as has two cases:
   created from that model, as File > New project from model would create it from the same
   file and unit. An analysis computed without a project is not stored: the workflow stores
   an analysis only while it runs on a project (``mrfoundry.workflow.run_distance_analysis``).
+  :func:`save_as_dialog` asks before the results shown in the window are lost that way.
 """
 
 from collections.abc import Collection
@@ -27,6 +28,8 @@ from PySide6.QtCore import QCoreApplication
 from mrfoundry.app import background_jobs, main_window_mold, main_window_project
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem
+from mrfoundry.app.main_window_report import ask_to_go_on
+from mrfoundry.app.main_window_settings import changed_settings, tell_settings_changed
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX
 from mrfoundry.workflow import ProjectMismatchError, SettingConflict, SettingConflictError
 
@@ -47,17 +50,29 @@ def save_as_dialog(window: "MainWindow") -> bool:
 
     The dialog starts at the open project's file, or at the model's name with ``.mrcast``.
     ``.mrcast`` is added to a name without it, and the user is asked before an existing file
-    is replaced (``MainWindow._ask_save_path``). Returns whether the save started: ``False``
-    when there is nothing to save, the dialog gives no file to write or another job runs.
+    is replaced (``MainWindow._ask_save_path``). When an analysis of a model opened without a
+    project is shown, the user is asked first whether to go on without its results
+    (:func:`_ask_save_without_results`); the same when another program overwrote the shown
+    analysis in the open project (:func:`_ask_save_without_shown_analysis`). Returns whether the
+    save started: ``False`` when there is nothing to save, the user cancels, the dialog gives no
+    file to write or another job runs.
     """
     window.parting_plane_panel.commit_pending_input()
     if window.is_busy or not can_save_as(window):
         return False
     project, result = window._project_path, window._import_result
     if project is not None:
+        if (
+            window._shown is not None
+            and window._shown.overwritten
+            and not _ask_save_without_shown_analysis(window, project)
+        ):
+            return False
         start = project
     else:
         assert result is not None  # can_save_as
+        if window._shown is not None and not _ask_save_without_results(window, result.source_path):
+            return False
         # As for New project (``MainWindow.ask_project_target``): the model's suffix replaced
         # by ``.mrcast``, so a model named ``..stl`` gives ``..mrcast``.
         start = result.source_path.with_name(file_stem(result.source_path) + PROJECT_SUFFIX)
@@ -71,11 +86,46 @@ def save_as_dialog(window: "MainWindow") -> bool:
     return target is not None and window.save_project_as(target)
 
 
+def _ask_save_without_results(window: "MainWindow", model: Path) -> bool:
+    """Ask whether to create a project from ``model`` although the shown analysis is lost.
+
+    Returns ``True`` to go on.
+    """
+    return ask_to_go_on(
+        window,
+        QCoreApplication.translate("MainWindow", "Analysis results will be lost"),
+        QCoreApplication.translate(
+            "MainWindow",
+            "The analysis of {name} was run without a project. Its results are not stored in "
+            "the new project and are cleared from the window: you have to run the analysis "
+            "again in the new project.",
+        ).format(name=model.name),
+        QCoreApplication.translate("MainWindow", "Save without results"),
+    )
+
+
+def _ask_save_without_shown_analysis(window: "MainWindow", project: Path) -> bool:
+    """Ask whether to save ``project`` to a new file although it lacks the analysis shown."""
+    return ask_to_go_on(
+        window,
+        QCoreApplication.translate("MainWindow", "Analysis not in the new project"),
+        QCoreApplication.translate(
+            "MainWindow",
+            "The analysis shown in the window is not stored in the project {name}, so the new "
+            "project will not contain it either. It stays in the window until you show another "
+            "one or close the project.\n"
+            "To store it, run the analysis again.",
+        ).format(name=project.name),
+        QCoreApplication.translate("MainWindow", "Save without this analysis"),
+    )
+
+
 def save_project_as(window: "MainWindow", target: Path) -> bool:
     """Save the open project, or the model opened without a project, to the file ``target``.
 
     The suffix ``.mrcast`` is added when missing. An existing ``target`` is replaced: the
-    caller asked first (:func:`save_as_dialog`). With a project open, ``target`` the same file
+    caller asked first (:func:`save_as_dialog`), and also about the results of an analysis run
+    without a project, which are lost. With a project open, ``target`` the same file
     as the open one is a plain Save. Runs as a background job; returns whether it started.
     """
     window.parting_plane_panel.commit_pending_input()
@@ -142,7 +192,13 @@ def _same_file(first: Path, second: Path) -> bool:
 
 
 def _on_project_saved_as(window: "MainWindow", source: Path, target: Path, saved: object) -> None:
+    """Hold and show the project as it was saved to ``target``; tell so in the status bar.
+
+    A message names the settings that the save took over from the open file ``source``, where
+    another program had changed them.
+    """
     assert isinstance(saved, background_jobs.SavedAs)
+    changes = changed_settings(window._loaded_project, saved.loaded)
     window._project_path = target
     shown_mold = (window.mold_orientation, window.parting_plane)
     window._refresh_project(saved.loaded)
@@ -159,6 +215,8 @@ def _on_project_saved_as(window: "MainWindow", source: Path, target: Path, saved
             _not_merged_text(source, target, saved.not_merged),
             saved.not_merged,
         )
+    elif changes:
+        tell_settings_changed(window, source, changes)
 
 
 def _not_merged_text(source: Path, target: Path, error: BaseException) -> str:

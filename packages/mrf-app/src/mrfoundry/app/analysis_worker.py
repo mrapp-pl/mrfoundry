@@ -6,26 +6,38 @@ stores the entry and the results file in the project; for a model without a proj
 :func:`mrfoundry.workflow.analyze_casting_model`, the same analysis without persistence.
 The jobs run in :class:`mrfoundry.app.background_jobs.JobWorker`, the window's background
 thread, which keeps the window responsive; :data:`AnalysisWorker` is that worker.
+
+:func:`project_analysis_job` and :func:`model_analysis_job` give the same two jobs with the same
+results, but run them in a child process, where they can be canceled (:mod:`.child_jobs`).
+The window starts these two.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.background_jobs import Job, JobWorker, RegistrySource
+from mrfoundry.app.child_jobs import (
+    ChildJob,
+    model_analysis_in_child,
+    project_analysis_in_child,
+    require_same_model,
+)
 from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
 from mrfoundry.geometry import SurfaceMesh
-from mrfoundry.project import LoadedProject, load_project
+from mrfoundry.project import AnalysisRecord, LoadedProject, load_project, save_project
 from mrfoundry.workflow import (
     CastingModelAnalysis,
     DistanceAnalysisRun,
     ProjectMismatchError,
     StageReporter,
     analyze_casting_model,
-    check_same_model,
+    merge_stored_analyses,
     run_distance_analysis,
 )
 
@@ -35,7 +47,11 @@ __all__ = [
     "ProjectAnalysis",
     "analyze_model",
     "analyze_project",
+    "model_analysis_job",
+    "project_analysis_job",
 ]
+
+_log = logging.getLogger(__name__)
 
 AnalysisJob = Job
 """An analysis job: takes the stage reporter, returns the result."""
@@ -50,22 +66,17 @@ class ProjectAnalysis:
 
     Attributes:
         run: The workflow's result: the stored record and the analysis in memory.
-        loaded: The project read back after the analysis was saved.
+        loaded: The project read back after the analysis was saved, with ``put_back`` in it.
+        put_back: The analyses the window held but the file had lost, because another program
+            had replaced it by an older state.
+        put_back_error: Why ``put_back`` could not be written, so that only ``loaded`` holds
+            them and not the file; ``None`` when they are in the file.
     """
 
     run: DistanceAnalysisRun
     loaded: LoadedProject
-
-
-def _require_same_model(loaded: LoadedProject, held: LoadedProject) -> None:
-    """Raise :class:`ProjectReplacedError` when ``loaded`` holds another model than ``held``.
-
-    Analyses another program added to the same model are not a mismatch.
-    """
-    try:
-        check_same_model(loaded, held)
-    except ProjectMismatchError as error:
-        raise ProjectReplacedError(str(error)) from error
+    put_back: tuple[AnalysisRecord, ...] = ()
+    put_back_error: Exception | None = None
 
 
 def analyze_project(
@@ -88,9 +99,9 @@ def analyze_project(
     ``held`` is the project the window shows; the file must hold the same casting model
     (:class:`~mrfoundry.app.report_export.ProjectReplacedError` otherwise), checked before
     the analysis starts, by the workflow right before it saves, and again on the project read
-    back, as for save and exports.
+    back, as for save and exports. Analyses of ``held`` that the file lacks are then put back.
     """
-    _require_same_model(read_project_once(project)[0], held)
+    require_same_model(read_project_once(project)[0], held)
     try:
         run = run_distance_analysis(
             project,
@@ -102,9 +113,67 @@ def analyze_project(
         )
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
+    return _read_back(project, held, run)
+
+
+def _read_back(project: Path, held: LoadedProject, run: DistanceAnalysisRun) -> ProjectAnalysis:
+    """Read the project after ``run`` was stored, and put back analyses the file has lost.
+
+    There is no file lock: another program may have replaced the file by an older state while the
+    window had it open. ``mrfoundry.workflow.merge_stored_analyses`` adds the analyses that only
+    ``held`` has, as File > Save does; the settings stay those of the file. Nothing is written
+    when none is missing. The analysis of ``run`` is in the file before this second write, so
+    neither an error nor the end of the program during that write can lose it.
+    """
     loaded = load_project(project)
-    _require_same_model(loaded, held)
-    return ProjectAnalysis(run=run, loaded=loaded)
+    require_same_model(loaded, held)
+    # ``held`` as its own base: it has no unsaved settings, so every setting is the file's.
+    merged = merge_stored_analyses(loaded, held, held)
+    stored = loaded.project.analyses
+    put_back = tuple(record for record in merged.project.analyses if record not in stored)
+    if not put_back:
+        return ProjectAnalysis(run=run, loaded=loaded)
+    # The merge prefers the versions of ``held``, but the ones of the new analysis are newer.
+    versions = {**merged.provenance.tool_versions, **loaded.provenance.tool_versions}
+    provenance = merged.provenance.model_copy(update={"tool_versions": versions})
+    merged = replace(merged, provenance=provenance)
+    put_back_error: Exception | None = None
+    try:
+        save_project(merged.project, project, merged.files, provenance=provenance)
+    except Exception as error:  # whatever fails, the new analysis is stored and must be shown
+        put_back_error = error
+    else:
+        _log.warning(
+            "analysis: earlier analyses missing from %s, stored again: %d",
+            project.name,
+            len(put_back),
+        )
+    return ProjectAnalysis(run=run, loaded=merged, put_back=put_back, put_back_error=put_back_error)
+
+
+def project_analysis_job(
+    project: Path,
+    held: LoadedProject,
+    resolution: AnalysisResolution,
+    *,
+    threads: int | None = None,
+) -> ChildJob[ProjectAnalysis]:
+    """:func:`analyze_project` in a child process, which builds its own reader registry.
+
+    A canceled job has left the project file unchanged. The cancel is refused from the stage
+    ``STAGE_RESULTS_FILE`` on, in which the child stores the analysis. The project is read back
+    here and not in the child, and analyses of ``held`` that the file lacks are put back. After an
+    error, :attr:`ChildJob.stored` tells whether the analysis is in the file.
+    """
+
+    return project_analysis_in_child(
+        project,
+        held,
+        resolution.spacing_m,
+        resolution.thinnest_wall_m,
+        analysis_threads() if threads is None else threads,
+        partial(_read_back, project, held),
+    )
 
 
 def analyze_model(
@@ -124,4 +193,16 @@ def analyze_model(
         thinnest_wall_m=resolution.thinnest_wall_m,
         parallel=analysis_threads() if threads is None else threads,
         report_stage=report_stage,
+    )
+
+
+def model_analysis_job(
+    mesh: SurfaceMesh, resolution: AnalysisResolution, *, threads: int | None = None
+) -> ChildJob[CastingModelAnalysis]:
+    """:func:`analyze_model` in a child process."""
+    return model_analysis_in_child(
+        mesh,
+        resolution.spacing_m,
+        resolution.thinnest_wall_m,
+        analysis_threads() if threads is None else threads,
     )

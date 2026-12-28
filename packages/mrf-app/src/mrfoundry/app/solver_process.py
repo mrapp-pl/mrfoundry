@@ -3,7 +3,7 @@
 A computation that runs in a thread of the app (``background_jobs.JobWorker``) takes the
 whole window down when it crashes, runs out of memory or loses its GPU, and it cannot be
 stopped. :class:`SolverProcess` runs a job function in a separate process instead, the way
-:mod:`mrfoundry.cad.step_io` reads STEP files: the child is started with
+:mod:`mrfoundry.cad.step_read_process` reads STEP files: the child is started with
 :mod:`multiprocessing` (``spawn``), sends its progress messages and its answer over a pipe,
 and the parent waits on both the pipe and the process sentinel, so a crash is seen at once
 on every platform. Cancelling ends the child process.
@@ -11,7 +11,13 @@ on every platform. Cancelling ends the child process.
 A job is a picklable function, defined at module level, with the signature
 ``job(report, *args) -> result``. ``report(message)`` sends one picklable progress
 message to the parent; the messages arrive in the order they were sent. The result must be
-picklable too; for a large result, write a file and return its path.
+picklable too. Its arrays are sent in chunks, straight from the memory of the child into that of
+the parent, so a result may hold large ones; read-only arrays stay read-only.
+
+A job that changes a file calls :meth:`JobReport.wait_for_go_ahead` right before it does. The
+parent answers unless the job was canceled, and refuses a cancel from then on, so a canceled
+job has changed nothing. A job names the temporary files it makes with
+:meth:`JobReport.temporary_path`; the parent removes those that a killed child left behind.
 
 The child is started with ``spawn`` on every platform: it is the only start method on
 Windows, and forking a process that runs threads (the Qt app) is unsafe. A script that
@@ -20,23 +26,30 @@ starts a job at module level must therefore guard its main code with
 :func:`multiprocessing.freeze_support` first (the PyInstaller entry scripts in
 ``installer/`` do).
 
-Not wired into the window yet.
+:mod:`mrfoundry.app.child_jobs` holds the jobs of the window that run here.
 """
 
 from __future__ import annotations
 
 import atexit
 import contextlib
+import io
 import logging
 import multiprocessing
 import os
 import pickle
+import shutil
 import signal
 import sys
 import threading
+import time
 import traceback
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterator
+from multiprocessing import resource_tracker
 from multiprocessing.connection import Connection, wait
+from multiprocessing.reduction import ForkingPickler
+from types import FrameType, MappingProxyType
 from typing import Any, Final, Literal
 
 __all__ = [
@@ -45,6 +58,7 @@ __all__ = [
     "JobCrashedError",
     "JobFailedError",
     "JobOutOfMemoryError",
+    "JobReport",
     "ProgressReport",
     "RemoteTraceback",
     "SolverProcess",
@@ -53,7 +67,8 @@ __all__ = [
 ]
 
 ProgressReport = Callable[[Any], None]
-"""The ``report`` callable a job gets: sends one progress message to the parent."""
+"""Takes one progress message: the ``report`` of a job (a :class:`JobReport`) in the child, the
+``on_progress`` of :meth:`SolverProcess.wait` in the parent."""
 
 _log = logging.getLogger(__name__)
 
@@ -67,6 +82,20 @@ _ORPHAN_EXIT_CODE: Final = 1
 
 _EXIT_WAIT_S: Final = 5.0
 """How long the parent waits for the child to end on its own after it sent its answer."""
+
+_FINAL_STEP_WAIT_S: Final = 30.0
+"""How long :meth:`SolverProcess.close` lets a job finish that got the go-ahead (a save)."""
+
+_REMOVE_WAIT_S: Final = 5.0
+"""How long the removal of a temporary file is tried again: on Windows a process that is just
+ending, such as the STEP reader of a killed job, can still hold it open."""
+
+_REMOVE_RETRY_S: Final = 0.05
+"""The pause between two tries of that removal."""
+
+_CHUNK_BYTES: Final = 16 * 1024 * 1024
+"""The largest single message of a result. ``Connection.send`` may fail above about 32 MiB,
+depending on the system (Python documentation of :mod:`multiprocessing`)."""
 
 _WINDOWS_BELOW_NORMAL_PRIORITY_CLASS: Final = 0x00004000
 """``BELOW_NORMAL_PRIORITY_CLASS`` of the Win32 ``SetPriorityClass`` function."""
@@ -85,8 +114,15 @@ _KIND_RESULT: Final = "result"
 _KIND_ERROR: Final = "error"
 _KIND_OUT_OF_MEMORY: Final = "out-of-memory"
 _KIND_WARNING: Final = "warning"
+_KIND_TEMPORARY: Final = "temporary"
+_KIND_FINAL_STEP: Final = "final-step"
 
-_Kind = Literal["progress", "result", "error", "out-of-memory", "warning"]
+_Kind = Literal[
+    "progress", "result", "error", "out-of-memory", "warning", "temporary", "final-step"
+]
+
+_ANSWERS: Final = frozenset({_KIND_RESULT, _KIND_ERROR, _KIND_OUT_OF_MEMORY})
+"""The kinds that end the job; only one is sent, and nothing but its own data follows it."""
 
 
 class SolverProcessError(Exception):
@@ -116,6 +152,8 @@ class JobOutOfMemoryError(SolverProcessError):
     Detected when the job raised :class:`MemoryError` or, on Windows, when the child ended
     with ``STATUS_NO_MEMORY``. A process the Linux out-of-memory killer ends is reported as a
     :class:`JobCrashedError` (signal 9): it cannot be told apart from another ``SIGKILL``.
+
+    The ``__cause__`` is the :class:`MemoryError` of the job, if there was one.
     """
 
 
@@ -137,16 +175,124 @@ class RemoteTraceback(Exception):
         return self.text
 
 
-def _picklable(error: BaseException) -> BaseException:
-    """``error`` if it survives pickling, else a :class:`JobFailedError` with its type and text.
-
-    The same fallback as :func:`mrfoundry.cad.step_io._picklable`, with an error of this module.
-    """
-    try:
-        pickle.loads(pickle.dumps(error))
-    except Exception:
-        return JobFailedError(f"{type(error).__name__}: {error}")
+def _rebuild_error(
+    error_type: type[BaseException], args: tuple[Any, ...], state: dict[str, Any]
+) -> BaseException:
+    """An exception with the given ``args`` and attributes, made without its ``__init__``."""
+    error = error_type.__new__(error_type, *args)
+    error.__dict__.update(state)
     return error
+
+
+class _ErrorCopy:
+    """Pickles an exception by its parts; unpickling gives the exception itself.
+
+    An exception is pickled as a call of its class with ``args``, the arguments that reached
+    ``BaseException``. That fails, or gives another text, for a class whose ``__init__`` takes
+    other arguments, such as ``mrfoundry.workflow.AnalysisTooLargeToStoreError``.
+    """
+
+    def __init__(self, error: BaseException) -> None:
+        self._parts = (type(error), error.args, dict(vars(error)))
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return _rebuild_error, self._parts
+
+
+def _picklable(error: BaseException) -> BaseException | _ErrorCopy:
+    """What to send for ``error``, so that the parent gets the same type and text.
+
+    A :class:`JobFailedError` with the type and text if the exception does not survive pickling.
+    """
+    for candidate in (error, _ErrorCopy(error)):
+        try:
+            received = pickle.loads(pickle.dumps(candidate))
+            if type(received) is type(error) and str(received) == str(error):
+                return candidate
+        except Exception:
+            continue
+    return JobFailedError(f"{type(error).__name__}: {error}")
+
+
+def _reduce_mapping_proxy(mapping: MappingProxyType[Any, Any]) -> tuple[Any, ...]:
+    """Pickle a read-only view of a dictionary, which Python refuses, as a view of a copy."""
+    return _mapping_proxy, (dict(mapping),)
+
+
+def _mapping_proxy(mapping: dict[Any, Any]) -> MappingProxyType[Any, Any]:
+    return MappingProxyType(mapping)
+
+
+class JobReport:
+    """The ``report`` that a job gets in the child process: its line to the parent."""
+
+    def __init__(self, messages: Connection, go_ahead: Connection) -> None:
+        self._messages = messages
+        self._go_ahead = go_ahead
+        self._lock = threading.Lock()
+
+    def _send(self, kind: _Kind, payload: Any) -> None:
+        with self._lock:
+            self._messages.send((kind, payload))
+
+    def __call__(self, message: Any) -> None:
+        """Send one picklable progress message."""
+        self._send(_KIND_PROGRESS, message)
+
+    def temporary_path(self, path: str) -> None:
+        """Name a temporary file or folder of this job, before it is made.
+
+        The parent removes it when the child ends without an answer (a cancel, a crash). The
+        job itself removes it in every other case.
+        """
+        self._send(_KIND_TEMPORARY, path)
+
+    def wait_for_go_ahead(self) -> None:
+        """Ask the parent whether the job may do its final step; return once it may.
+
+        For a job that was canceled this does not return: the parent ends the process. After
+        it returned, a cancel is refused, so only a short step may follow.
+        """
+        self._send(_KIND_FINAL_STEP, None)
+        self._go_ahead.recv()
+
+
+def _result_parts(result: Any) -> deque[memoryview]:
+    """The answer ``result`` as the parts to send.
+
+    The first part is the pickled result without the data of its arrays, the others are that
+    data (pickle protocol 5, "out-of-band"), which is not copied: each part keeps its array alive.
+    """
+    stream = io.BytesIO()
+    buffers: list[pickle.PickleBuffer] = []
+    pickler = ForkingPickler(stream, pickle.HIGHEST_PROTOCOL, True, buffers.append)
+    pickler.dispatch_table = {
+        **pickler.dispatch_table,
+        MappingProxyType: _reduce_mapping_proxy,
+    }
+    pickler.dump(result)
+    return deque([stream.getbuffer(), *(buffer.raw() for buffer in buffers)])
+
+
+def _send_result(messages: Connection, parts: deque[memoryview]) -> None:
+    """Send the answer of :func:`_result_parts`: the sizes of the parts, then the parts in chunks.
+
+    ``parts`` is emptied, so an array that nothing else refers to is freed as soon as it is sent.
+    The two processes together then hold the result once and one array more, not twice (#2891).
+    """
+    messages.send((_KIND_RESULT, [part.nbytes for part in parts]))
+    while parts:
+        part = parts.popleft()
+        for start in range(0, part.nbytes, _CHUNK_BYTES):
+            messages.send_bytes(part[start : start + _CHUNK_BYTES])
+
+
+def _out_of_memory_answer(error: MemoryError) -> tuple[Any, str]:
+    """The error and its traceback; an empty :class:`MemoryError` if even those do not fit."""
+    try:
+        return _picklable(error), traceback.format_exc()
+    except MemoryError:
+        return MemoryError(), ""
 
 
 def _lower_priority(
@@ -208,15 +354,19 @@ def _run_job(
     job: Callable[..., Any],
     args: tuple[Any, ...],
     below_normal_priority: bool,
+    go_ahead: Connection,
 ) -> None:
     """Main function of the child process: run ``job`` and send its answer to the parent.
 
-    Every message is ``(kind, payload)``: any number of progress messages, then one answer,
-    the result, the job's exception (picklable form, and its traceback text) or an
-    out-of-memory note. A failed priority change comes first as a warning text, which the
-    parent logs: this process has none of the app's logging set up. Ctrl+C is left to the
-    parent, which ends this process if it is interrupted. The priority is lowered only here,
-    after ``spawn`` has imported the job's modules.
+    Every message is ``(kind, payload)``: any number of messages of the :class:`JobReport`, then
+    one answer, the result (see :func:`_result_parts`) or the job's exception (picklable form, and
+    its traceback text), where a :class:`MemoryError` has a kind of its own.
+    ``go_ahead`` is the end of the pipe on which the parent allows the final step. A failed
+    priority change comes first as a warning text, which the parent logs: this process has none
+    of the app's logging set up. Ctrl+C is left to the parent, which ends this process if it is
+    interrupted; before this function runs, :func:`_sigint_held_back_for_start` keeps it away (not
+    on Windows). The priority is lowered only here, after ``spawn`` has imported the job's
+    modules.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
         signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -229,14 +379,11 @@ def _run_job(
             with contextlib.suppress(OSError):
                 connection.send((_KIND_WARNING, warning))
 
-    def report(message: Any) -> None:
-        connection.send((_KIND_PROGRESS, message))
-
-    answer: tuple[_Kind, Any]
+    answer: tuple[_Kind, Any] | None = None
     try:
-        result = job(report, *args)
-    except MemoryError:
-        answer = (_KIND_OUT_OF_MEMORY, None)
+        result = job(JobReport(connection, go_ahead), *args)
+    except MemoryError as error:
+        answer = (_KIND_OUT_OF_MEMORY, _out_of_memory_answer(error))
     except Exception as error:
         answer = (_KIND_ERROR, (_picklable(error), traceback.format_exc()))
     except BaseException as error:
@@ -244,10 +391,16 @@ def _run_job(
         # would end the app or its worker thread.
         failure = JobFailedError(f"the job raised {type(error).__name__}: {error}")
         answer = (_KIND_ERROR, (failure, traceback.format_exc()))
-    else:
-        answer = (_KIND_RESULT, result)
     try:
-        connection.send(answer)
+        if answer is None:
+            parts = _result_parts(result)
+            del result  # the parts alone keep its arrays, until each is sent
+            _send_result(connection, parts)
+        else:
+            connection.send(answer)
+    except MemoryError as error:
+        with contextlib.suppress(OSError):
+            connection.send((_KIND_OUT_OF_MEMORY, _out_of_memory_answer(error)))
     except Exception as error:  # the result does not pickle, or the parent end is closed
         failure = JobFailedError(
             f"the job's answer could not be sent to the parent: {type(error).__name__}: {error}"
@@ -255,6 +408,30 @@ def _run_job(
         with contextlib.suppress(OSError):
             connection.send((_KIND_ERROR, (failure, traceback.format_exc())))
     connection.close()
+
+
+def _child_main(
+    connection: Connection,
+    job: Callable[..., Any],
+    args: tuple[Any, ...],
+    below_normal_priority: bool,
+    go_ahead: Connection,
+) -> None:
+    """Run :func:`_run_job` in the child process, then end the process at once.
+
+    The parent waits for the end of the child, and an ordinary end first frees every module: 0.15 s
+    after a job that loaded SciPy, 0.45 s after one that loaded OCP (#2793). The exit functions
+    still run: the one of :mod:`multiprocessing` ends the STEP reader, others remove temporary
+    files. Nothing else is cleaned up, so a job must end its threads and close its files before it
+    returns: a thread still running is stopped, and its work is lost.
+    """
+    _run_job(connection, job, args, below_normal_priority, go_ahead)
+    atexit._run_exitfuncs()
+    for stream in (sys.stdout, sys.stderr):
+        # ``None`` in a program without a console.
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            stream.flush()
+    os._exit(0)
 
 
 def _error_for_exit(
@@ -287,6 +464,27 @@ def _error_for_exit(
     )
 
 
+def _remove_leftover(path: str) -> None:
+    """Remove the temporary file or folder ``path`` of a child that has ended, if it exists."""
+    deadline = time.monotonic() + _REMOVE_WAIT_S
+    while True:
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.unlink(path)
+        except FileNotFoundError:
+            if not os.path.lexists(path):  # ``rmtree`` also raises it for a file inside
+                return
+        except OSError as error:
+            if time.monotonic() >= deadline:
+                _log.warning("a temporary file of a stopped job is left: %s", error)
+                return
+        else:
+            return
+        time.sleep(_REMOVE_RETRY_S)
+
+
 # Strong references: a runner its owner dropped without closing must still end its child at
 # exit, or multiprocessing's exit handler would wait for that child forever.
 _live_processes: set[SolverProcess[Any]] = set()
@@ -310,6 +508,53 @@ def _end_live_processes() -> None:
         except Exception:
             # One runner that cannot be closed must not keep the others' children running.
             _log.exception("a child process could not be ended at exit")
+
+
+@contextlib.contextmanager
+def _sigint_held_back_for_start() -> Iterator[None]:
+    """Hold SIGINT back while the block starts a child process.
+
+    A Ctrl-C in a terminal goes to that process too, and while it still imports its modules, it
+    would end with a traceback (#2944). It inherits the signal mask of this thread, so SIGINT is
+    blocked here.
+
+    The system can then give the signal to another thread of this program, and Python runs the
+    handler in the main thread. A ``KeyboardInterrupt`` in the middle of the start would leave a
+    child nobody knows. So in the main thread the handler only notes the signal, and the signal is
+    sent again at the end of the block.
+
+    Nothing to do on Windows, which has no signal mask. The STEP reader has the same problem
+    (#2929), but this module must not import :mod:`mrfoundry.cad`, which loads OCP.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    came = False
+
+    def note(signum: int, frame: FrameType | None) -> None:
+        nonlocal came
+        came = True
+
+    handler = signal.getsignal(signal.SIGINT)
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    # ``None``: not set from Python, so it could not be restored.
+    replaced = in_main_thread and handler not in (None, signal.SIG_IGN)
+    if replaced:
+        signal.signal(signal.SIGINT, note)
+    try:
+        # ``spawn`` starts this helper process when it is missing, and in Python 3.13.0
+        # and 3.13.1 that start unblocks SIGINT. So it must run before.
+        resource_tracker.ensure_running()
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    finally:
+        if replaced:
+            signal.signal(signal.SIGINT, handler)
+            if came:
+                signal.raise_signal(signal.SIGINT)
 
 
 class SolverProcess[R]:
@@ -340,26 +585,44 @@ class SolverProcess[R]:
         self._close_lock = threading.Lock()
         self._cancelled = False
         self._progress_stopped = False
-        self._waiting = False
+        self._waiter: int | None = None  # the id of the thread in :meth:`wait`
+        self._no_waiter = threading.Event()  # set while ``_waiter`` is ``None``
+        self._no_waiter.set()
+        self._closing = False
         self._closed = False
         self._finished = False
+        self._final_step = False  # the child got the go-ahead: no cancel any more
+        self._answered = False  # the child began its answer, so only raw data can follow
+        self._temporary_paths: list[str] = []
+        self._unread: deque[tuple[_Kind, Any]] = deque()  # what :meth:`_drain` read
         here, there = _SPAWN_CONTEXT.Pipe(duplex=False)
+        go_ahead_there, go_ahead_here = _SPAWN_CONTEXT.Pipe(duplex=False)
         self._connection = here
+        self._go_ahead = go_ahead_here
         self._process = _SPAWN_CONTEXT.Process(
-            target=_run_job,
-            args=(there, job, args, below_normal_priority),
+            target=_child_main,
+            args=(there, job, args, below_normal_priority, go_ahead_there),
             name=PROCESS_NAME,
         )
         try:
-            self._process.start()
+            with _sigint_held_back_for_start():
+                self._process.start()
+                self._pid = self._process.pid
+                with _LIVE_PROCESSES_LOCK:
+                    _live_processes.add(self)
         except BaseException:
-            here.close()
+            # The child's ends first: with them open here, a read would not see the child's end.
+            there.close()
+            go_ahead_there.close()
+            if self._process.pid is None:
+                here.close()
+                go_ahead_here.close()
+            else:  # a Ctrl-C, held back until the child ran: the caller cannot stop it
+                self.close()
             raise
         finally:
             there.close()
-        self._pid = self._process.pid
-        with _LIVE_PROCESSES_LOCK:
-            _live_processes.add(self)
+            go_ahead_there.close()
 
     def __enter__(self) -> SolverProcess[R]:
         return self
@@ -372,25 +635,41 @@ class SolverProcess[R]:
         """The process id of the child."""
         return self._pid
 
+    @property
+    def final_step_allowed(self) -> bool:
+        """Whether the job got the go-ahead for its final step; before that it changed no file."""
+        with self._lock:
+            return self._final_step
+
     def is_alive(self) -> bool:
         """Whether the child process still runs."""
         with self._lock:
             return not self._closed and self._process.is_alive()
 
-    def cancel(self) -> None:
-        """End the child process; a :meth:`wait` running meanwhile raises
-        :class:`JobCancelledError`, unless the child had already sent its answer: then
-        :meth:`wait` returns that answer. Does nothing once the child has ended.
+    def cancel(self) -> bool:
+        """End the child process; return whether the job was canceled.
+
+        A :meth:`wait` running meanwhile raises :class:`JobCancelledError`, unless the child
+        had already sent its answer: then :meth:`wait` returns that answer. A job that got the
+        go-ahead for its final step is not ended (``False``): it runs to its end, and its
+        progress messages are still delivered. ``False`` as well once the child has ended.
 
         Progress messages the child sent before it was ended are dropped, not passed to the
         ``on_progress`` of :meth:`wait`.
         """
         with self._lock:
-            self._progress_stopped = True
-            if self._closed or self._process.exitcode is not None:
-                return
-            self._cancelled = True
-            self._process.kill()
+            if self._final_step:
+                return False
+            return self._kill()
+
+    def _kill(self) -> bool:
+        """End the child, whatever it does; whether it still ran. ``self._lock`` is held."""
+        self._progress_stopped = True
+        if self._closed or self._process.exitcode is not None:
+            return False
+        self._cancelled = not self._final_step
+        self._process.kill()
+        return True
 
     def wait(self, on_progress: ProgressReport | None = None) -> R:
         """Wait for the job; pass each progress message to ``on_progress`` in order.
@@ -415,20 +694,22 @@ class SolverProcess[R]:
                 answer already, or the runner was closed.
         """
         with self._lock:
-            if self._waiting:
+            if self._waiter is not None:
                 raise RuntimeError("another thread waits for this job already")
-            if self._closed:
+            if self._closing:
                 raise RuntimeError("the job runner was closed")
             if self._finished:
                 raise RuntimeError("the job has ended and its outcome was reported already")
-            self._waiting = True
+            self._waiter = threading.get_ident()
+            self._no_waiter.clear()
         try:
             return self._receive(on_progress)
         finally:
             with self._lock:
-                self._waiting = False
+                self._waiter = None
                 if self._closed:
                     self._release()
+                self._no_waiter.set()
 
     def close(self) -> None:
         """End the child if it still runs and release the pipe and the process handle.
@@ -437,17 +718,33 @@ class SolverProcess[R]:
         :class:`JobCancelledError` (or returns the answer the child had sent already, as
         after :meth:`cancel`) and releases them when it returns. Calling it again does
         nothing.
+
+        A job that got the go-ahead for its final step may finish it first, for at most
+        :data:`_FINAL_STEP_WAIT_S`; its result is lost unless another thread waits for it.
         """
         with self._close_lock:
             with self._lock:
                 if self._closed:
                     return
+                self._closing = True
+                finishing = self._final_step and not self._finished
+                read_here = self._waiter in (None, threading.get_ident())
             try:
-                self.cancel()
+                if finishing and read_here:
+                    self._drain(_FINAL_STEP_WAIT_S)
+                elif finishing:
+                    self._process.join(_FINAL_STEP_WAIT_S)
+                with self._lock:
+                    self._kill()
                 self._process.join()
+                # The thread that waits sees the end now. It is given time to read what is left,
+                # because at the exit of the program it does not run on after this.
+                if read_here or self._no_waiter.wait(_EXIT_WAIT_S):
+                    self._drain(0.0)
+                self._remove_leftovers()
                 with self._lock:
                     self._closed = True
-                    if not self._waiting:
+                    if self._waiter is None:
                         self._release()
             finally:
                 with _LIVE_PROCESSES_LOCK:
@@ -459,6 +756,7 @@ class SolverProcess[R]:
         Called with ``self._lock`` held, once the runner is closed and no :meth:`wait` runs.
         """
         self._connection.close()
+        self._go_ahead.close()
         try:
             self._process.close()
         except ValueError:
@@ -474,6 +772,7 @@ class SolverProcess[R]:
             message = self._next_message()
             if message is None:
                 self._process.join()
+                self._remove_leftovers()
                 self._finish()
                 raise _error_for_exit(self._process.exitcode, cancelled=self._cancelled)
             kind, payload = message
@@ -485,41 +784,126 @@ class SolverProcess[R]:
             if kind == _KIND_WARNING:
                 _log.warning("%s", payload)
                 continue
+            if kind == _KIND_TEMPORARY:
+                continue  # noted when it was received
+            if kind == _KIND_FINAL_STEP:
+                self._allow_final_step()
+                continue
             self._join_after_answer()
             self._finish()
             if kind == _KIND_RESULT:
                 result: R = payload
                 return result
-            if kind == _KIND_OUT_OF_MEMORY:
-                raise JobOutOfMemoryError("the computation ran out of memory")
             error, traceback_text = payload
             error.__cause__ = RemoteTraceback(traceback_text)
+            if kind == _KIND_OUT_OF_MEMORY:
+                raise JobOutOfMemoryError("the computation ran out of memory") from error
             raise error
+
+    def _allow_final_step(self) -> None:
+        """Give the child the go-ahead it asked for, unless the job is being ended."""
+        with self._lock:
+            if self._cancelled or self._closing:
+                return
+            self._final_step = True
+            with contextlib.suppress(OSError):  # the child has ended meanwhile
+                self._go_ahead.send(None)
+
+    def _drain(self, timeout_s: float) -> None:
+        """Read messages while nobody receives them, until the answer, the end or the timeout.
+
+        So a child in its final step does not wait for a reader, and the temporary paths a
+        killed child named are known. The messages are kept for :meth:`_next_message`, because
+        :meth:`close` may be called from the ``on_progress`` of a :meth:`wait` that goes on.
+        """
+        deadline = time.monotonic() + timeout_s
+        while not self._answered:
+            remaining_s = max(deadline - time.monotonic(), 0.0)
+            if not self._readable(remaining_s):
+                return
+            try:
+                message = self._receive_message()
+            except (EOFError, OSError):
+                return
+            except Exception:  # a progress message that cannot be unpickled here
+                continue
+            self._unread.append(message)
+
+    def _receive_message(self) -> tuple[_Kind, Any]:
+        """The next message in the pipe; notes what the end of the child has to know."""
+        message: tuple[_Kind, Any] = self._connection.recv()
+        kind, payload = message
+        if kind in _ANSWERS:
+            self._answered = True
+        elif kind == _KIND_TEMPORARY:
+            self._temporary_paths.append(payload)
+        return message
+
+    def _remove_leftovers(self) -> None:
+        """Remove the temporary files of a child that ended without an answer."""
+        if self._answered:
+            return  # the job removed them itself
+        with self._lock:
+            paths, self._temporary_paths = self._temporary_paths, []
+        for path in paths:
+            _remove_leftover(path)
+
+    def _readable(self, timeout_s: float | None = None) -> bool:
+        """Wait for data of the child; ``False`` if it ended and left none, or at the timeout."""
+        # The process sentinel too: on Windows the pipe does not report a dead child.
+        ready = wait([self._connection, self._process.sentinel], timeout_s)
+        return self._connection in ready or (bool(ready) and self._connection.poll())
+
+    def _receive_result(self, sizes: list[int]) -> Any:
+        """The result whose parts :func:`_send_result` sends after their ``sizes``."""
+        parts = []
+        for size in sizes:
+            part = bytearray(size)
+            received = 0
+            while received < size:
+                if not self._readable():
+                    raise EOFError
+                received += self._connection.recv_bytes_into(part, received)
+            parts.append(part)
+        return pickle.loads(parts[0], buffers=parts[1:])
 
     def _next_message(self) -> tuple[_Kind, Any] | None:
         """The next message of the child, or ``None`` if it ended and left no more.
 
+        The payload of a result is the result itself.
+
         Raises:
             JobFailedError: a message could not be unpickled here (for example its class
                 cannot be imported in the parent); the child is ended.
+            JobOutOfMemoryError: the message does not fit in the memory of this process; the
+                child is ended.
         """
+        failure: SolverProcessError
         try:
-            # The process sentinel too: on Windows the pipe does not report a dead child.
-            ready = wait([self._connection, self._process.sentinel])
-            if self._connection not in ready and not self._connection.poll():
+            if self._unread:
+                kind, payload = self._unread.popleft()
+            elif self._readable():
+                kind, payload = self._receive_message()
+            else:
                 return None
-            message: tuple[_Kind, Any] = self._connection.recv()
+            if kind == _KIND_RESULT:
+                payload = self._receive_result(payload)
         except (EOFError, OSError):
             return None
+        except MemoryError:
+            failure = JobOutOfMemoryError("the result of the computation does not fit in memory")
         except Exception as error:
             unreadable = f"{type(error).__name__}: {error}"
+            failure = JobFailedError(f"a message from the job could not be read: {unreadable}")
         else:
-            return message
+            return kind, payload
         # Raised outside the handler, so the error does not keep the unpickler's frames.
-        self.cancel()
+        with self._lock:
+            self._kill()
         self._process.join()
+        self._remove_leftovers()
         self._finish()
-        raise JobFailedError(f"a message from the job could not be read: {unreadable}")
+        raise failure
 
     def _finish(self) -> None:
         """Note that the child has ended and its outcome was reported.

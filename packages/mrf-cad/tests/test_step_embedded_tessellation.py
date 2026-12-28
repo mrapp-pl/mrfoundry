@@ -25,6 +25,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape
 from mrfoundry.cad import StepReader, make_t0_solid, read_step, tessellate, write_step
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ModelImportError
+from mrfoundry.geometry.surface_mesh import ImportWarningCode
 
 _RADIUS_M = 0.05
 # Deflection of the tessellation embedded in the file; coarser than StepReader's default.
@@ -218,3 +219,17 @@ def test_half_collapsed_triangles_are_removed_and_the_rest_is_imported(tmp_path:
 
     assert len(result.mesh.faces) == 1
     assert result.parameters["collapsed_triangles_removed"] == 1
+
+
+def test_a_triangle_that_faces_the_wrong_way_is_turned_with_a_warning(tmp_path: Path) -> None:
+    # Issue #2520: a tetrahedron, one face of which has the opposite orientation.
+    path = _tessellation_only_triangles(
+        tmp_path / "turned.step",
+        [(_ORIGIN, _Y, _X), (_ORIGIN, _X, _Z), (_ORIGIN, _Z, _Y), (_X, _Z, _Y)],
+    )
+
+    result = StepReader().read(path, None)
+
+    assert result.parameters["triangles_turned"] == 1
+    assert result.mesh.volume_m3 == pytest.approx(_CUBE_EDGE_M**3 / 6.0, rel=1e-6)
+    assert ImportWarningCode.TRIANGLES_TURNED in [w.code for w in result.warnings]

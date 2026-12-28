@@ -10,6 +10,7 @@ rho*L = 5e7 J/m3, is poured at 1000 K and freezes at 800 K; the sand starts at 3
 import hashlib
 import json
 import math
+import pickle
 import re
 import shutil
 import time
@@ -19,7 +20,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import h5py
 import numpy as np
@@ -50,6 +51,7 @@ from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
     DomainBody,
     MaterialCategory,
+    MaterialDomain,
     generate_material_domain,
     generate_voxel_grid,
 )
@@ -59,10 +61,15 @@ from mrfoundry.solid import (
     Adiabatic,
     ConductionProblem,
     Convection,
+    EvaluationTemperature,
     InstantFill,
     LiquidRegions,
     NativeUpdateStep,
+    Niyama,
     NumpyUpdateStep,
+    ObservedRun,
+    ObservedStep,
+    ObserverReport,
     OuterConditions,
     PrescribedTemperature,
     RunSettings,
@@ -77,22 +84,30 @@ from mrfoundry.solid import (
     save_xdmf_description,
     simulate_solidification,
 )
+from mrfoundry.solid.liquid_regions import OPEN_REGIONS_QUANTITY
+from mrfoundry.solid.niyama import NIYAMA_TEMPERATURE_QUANTITY
 from mrfoundry.workflow import (
+    RISER_COMPARISON_LIMITS,
     STAGE_GRID_GENERATION,
     STAGE_MATERIAL_DOMAIN,
     STAGE_MODEL_IMPORT,
     STAGE_RUN_ESTIMATE,
     STAGE_SOLIDIFICATION,
     BodyRole,
+    BodyTimes,
+    EstimatedObserver,
     MissingInputsError,
     MoldAssemblyBody,
+    ObserverFailedError,
     RunLimits,
     RunProgress,
     RunRefusedError,
     SolidificationInputs,
+    SolidificationOrder,
     SolidificationRun,
     SourcedValue,
     check_hot_spots,
+    compare_risers_with_casting,
     create_project_from_import,
     import_casting_model,
     prepare_solidification,
@@ -104,6 +119,7 @@ from mrfoundry.workflow.distance_analysis import _rule_warning
 from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     MOLD_TEMPERATURE_PARAMETER,
+    OBSERVER_FAILED_QUANTITY,
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
@@ -474,6 +490,115 @@ def test_each_riser_has_its_own_time_in_any_order_of_the_bodies() -> None:
         assert 1.5 * times[0] < times[1] < times[2]
         found.append(times)
     assert found[0] == found[1]
+
+
+def test_a_run_and_its_file_tell_which_riser_is_solid_first(tmp_path: Path) -> None:
+    run = plate_run(riser("large", 0.005, 0.035), riser("small", 0.09, 0.02))
+    large, small = compared = compare_risers_with_casting(run.bodies, run.result.end_time_s)
+    assert (large.name, large.order) == ("large", SolidificationOrder.AFTER)
+    assert (small.name, small.order) == ("small", SolidificationOrder.BEFORE)
+    assert large.solid_after_casting_s is not None
+    assert small.solid_after_casting_s is not None
+    assert small.solid_after_casting_s < 0.0 < large.solid_after_casting_s
+    loaded = saved(run, tmp_path)
+    assert loaded.workflow_provenance is not None
+    bodies = [BodyTimes(**body) for body in loaded.workflow_provenance["bodies"]]
+    assert compare_risers_with_casting(bodies, loaded.end_time_s) == compared
+
+
+CASTING_BODY, RISER_BODY = MaterialCategory.CASTING, MaterialCategory.RISER
+
+
+def solid_at(category: MaterialCategory, name: str, time_s: float | None) -> BodyTimes:
+    return BodyTimes(name, category, 1e-3, time_s, 1e-4 if time_s is None else 0.0)
+
+
+def orders(bodies: Iterable[BodyTimes]) -> dict[str, tuple[str, float | None]]:
+    return {
+        c.name: (c.order.value, c.solid_after_casting_s)
+        for c in compare_risers_with_casting(bodies, 1000.0)
+    }
+
+
+def test_risers_are_compared_with_the_last_cell_of_the_whole_casting() -> None:
+    bodies = [
+        solid_at(RISER_BODY, "a", 130.0),
+        solid_at(CASTING_BODY, "casting", 80.0),
+        solid_at(CASTING_BODY, "boss", 100.0),
+        BodyTimes("hidden", CASTING_BODY, 0.0, None, 0.0),  # no cell, so no part of the casting
+        solid_at(MaterialCategory.GATING, "gating", 900.0),
+        solid_at(RISER_BODY, "b", 90.0),
+        solid_at(RISER_BODY, "c", 100.0),
+        solid_at(RISER_BODY, "d", None),
+        BodyTimes("e", RISER_BODY, 0.0, None, 0.0),
+    ]
+    assert orders(bodies) == {
+        "a": ("after", 30.0),
+        "b": ("before", -10.0),
+        "c": ("same", 0.0),
+        "d": ("after", None),  # not solid at the end, but the casting was
+        "e": ("unknown", None),
+    }
+    # One part of the casting was not solid at the end, so every riser that was is first.
+    bodies[1] = solid_at(CASTING_BODY, "casting", None)
+    assert orders(bodies) == {
+        "a": ("before", None),
+        "b": ("before", None),
+        "c": ("before", None),
+        "d": ("unknown", None),
+        "e": ("unknown", None),
+    }
+    assert orders(bodies[:1]) == {"a": ("unknown", None)}
+    assert orders([]) == {}
+
+
+@pytest.mark.parametrize(
+    ("riser_s", "casting_s", "text"),
+    [
+        (1334.5, 100.0, "solid 1230 s after the last voxel of the casting (riser 1330 s, casting"),
+        (2.521, 5.2571, "solid 2.74 s before the last voxel of the casting (riser 2.52 s, casting"),
+        (597.3, 600.0, "solid 2.7 s before the last voxel of the casting (riser 597 s, casting 60"),
+        (9.0, 9.0, "solid at the same time as the last voxel of the casting (riser 9 s, casting 9"),
+        (None, 400.0, "solid after the casting, by more than 1600 s. The last voxel of the cas"),
+        (500.0, None, "solid before the casting, by more than 1500 s. The riser was solid at 500"),
+        # 99.96 s and 1239 s: rounded to the nearest, "more than" would be false.
+        (None, 1900.04, "solid after the casting, by more than 99.9 s. The last voxel"),
+        (761.0, None, "solid before the casting, by more than 1230 s. The riser was"),
+        (2000.0, None, "solid before the casting. The riser was solid at 2000 s, and part"),
+        (None, None, "not known whether it or the casting was solid first"),
+    ],
+)
+def test_the_comparison_reads_as_plain_times(
+    riser_s: float | None, casting_s: float | None, text: str
+) -> None:
+    bodies = [solid_at(CASTING_BODY, "casting", casting_s), solid_at(RISER_BODY, "x", riser_s)]
+    (comparison,) = compare_risers_with_casting(bodies, 2000.0)
+    assert comparison.describe().startswith(f"Riser 'x': {text}")
+
+
+def test_the_comparison_names_the_end_of_a_run_that_ended_early() -> None:
+    bodies = [solid_at(RISER_BODY, "x", None), solid_at(CASTING_BODY, "casting", 400.0)]
+    assert compare_risers_with_casting(bodies, 2000.0)[0].describe() == (
+        "Riser 'x': solid after the casting, by more than 1600 s. The last voxel of the casting "
+        "was solid at 400 s, and part of the riser was not solid at the end of the run (2000 s)."
+    )
+    bodies = [solid_at(RISER_BODY, "x", 500.0), solid_at(CASTING_BODY, "casting", None)]
+    assert compare_risers_with_casting(bodies, 2000.0)[0].describe() == (
+        "Riser 'x': solid before the casting, by more than 1500 s. The riser was solid at 500 s, "
+        "and part of the casting was not solid at the end of the run (2000 s)."
+    )
+
+
+def test_the_limits_of_the_comparison_say_what_it_does_not_cover() -> None:
+    for said in (
+        "whole casting, not with the part",
+        "can come from the voxel grid alone",
+        "repeat the run with a smaller voxel",
+        "can still have melted again later",
+        "does not check the riser necks, the feeding distance or centerline porosity",
+        "does not show that a riser feeds",
+    ):
+        assert said in RISER_COMPARISON_LIMITS
 
 
 def test_the_example_of_the_issue_gives_its_times() -> None:
@@ -1079,9 +1204,9 @@ def test_a_gap_in_the_casting_model_and_gaps_to_other_bodies_give_one_warning_ea
     )
     run = run_solidification(casting, inputs(bodies=(chill, riser), sand_thickness_m=0.04))
 
-    joined = [w for w in run.warnings if w.quantity == "joined_body_pairs"]
+    joined = [w for w in run.warnings if w.quantity == "near_body_pairs"]
     assert [w.value for w in joined] == [1.0]
-    assert "separate bodies of the casting model (1 pair)" in joined[0].message
+    assert "nearly touch, 1 pair (1 joined by the grid, 0 kept apart)" in joined[0].message
     gaps = [w for w in run.warnings if "domain_body_gap" in str(w.quantity)]
     assert sum(w.value or 0.0 for w in gaps) == 2.0
     text = " ".join(w.message for w in gaps)
@@ -1429,7 +1554,18 @@ def test_a_run_without_an_occasion_for_it_does_not_warn() -> None:
         sand_thickness_m=0.1,
         spacing_m=0.005,
     )
-    assert found == {f"contact_{SAND}.heat_transfer_coefficient_w_per_m2_k"}
+    # The alloy freezes at one temperature, so no grid resolves its freezing zone.
+    assert found == {
+        f"contact_{SAND}.heat_transfer_coefficient_w_per_m2_k",
+        "freezing_zone_voxels",
+    }
+
+
+def test_a_thin_freezing_zone_reaches_the_result() -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    assert "freezing_zone_voxels" in _warned(settings=settings)
+    gentle = {**by_id(tabulated(), mold(), contact(20.0))}
+    assert "freezing_zone_voxels" not in _warned(settings=settings, materials=gentle)
 
 
 def test_a_table_that_does_not_cover_the_run_is_an_error() -> None:
@@ -1561,6 +1697,13 @@ def test_the_duration_is_the_median_step_times_the_steps(monkeypatch: pytest.Mon
     assert estimate.duration_s == 24.0
 
 
+def test_the_warnings_known_before_the_run_are_the_first_ones_of_the_result() -> None:
+    given = inputs(pour_temperature_k=SourcedValue(1000.0, ()))
+    prepared = prepare_solidification(CUBE.mesh, given)
+    assert any("given without a source" in warning.message for warning in prepared.warnings)
+    assert prepared.run().warnings[: len(prepared.warnings)] == prepared.warnings
+
+
 def test_the_curves_count_in_the_memory() -> None:
     points = tuple(Thermocouple(f"point {i}", (0.02, 0.02, 0.02)) for i in range(400))
     given = inputs(settings=RunSettings(end_time_s=200.0), thermocouples=points)
@@ -1670,6 +1813,119 @@ def test_the_memory_of_the_estimate_counts_the_bodies_of_the_cells() -> None:
     assert one.domain.body_ids is None
     assert one.estimate.metal_cells == prepared.estimate.metal_cells
     assert prepared.estimate.memory_bytes - one.estimate.memory_bytes == body_ids.nbytes
+
+
+def niyama_observer() -> Niyama:
+    return Niyama(EvaluationTemperature(temperature_k=790.0, source="fictitious"))
+
+
+# 75 and 12 % of the cells are metal. With so much sand the larger cube takes ten times longer.
+@pytest.mark.parametrize(("size_m", "sand_m"), [(0.2, 0.01), (0.1, 0.05)])
+@pytest.mark.parametrize("name", ["niyama", "liquid_regions", "both"])
+def test_the_memory_of_the_estimate_counts_the_observers(
+    size_m: float, sand_m: float, name: str
+) -> None:
+    niyama, regions = niyama_observer(), LiquidRegions()
+    by_name: dict[str, list[EstimatedObserver]] = {
+        "niyama": [niyama],
+        "liquid_regions": [regions],
+        "both": [niyama, regions],
+    }
+    observers = by_name[name]
+    given = inputs(
+        materials=by_id(alloy(), mold(c_p=10000.0), contact(1000.0)),
+        spacing_m=0.005,
+        sand_thickness_m=sand_m,
+        settings=RunSettings(end_time_s=200.0, stop_when_solid=True),
+    )
+    plain = prepare_solidification(t0.cube(size_m).mesh, given)
+    prepared = prepare_solidification(t0.cube(size_m).mesh, given, observers=observers)
+    tracemalloc.start()
+    try:
+        run = prepared.run()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert all(body.last_solidification_time_s is not None for body in run.bodies)
+    # The curves are counted up to the end time, which the run does not reach.
+    steps = prepared.estimate.time_steps
+    assert steps is not None
+    unused = (steps - run.result.time_step.step_count) * module._CURVE_BYTES_PER_STEP
+    estimated = prepared.estimate.memory_bytes - unused
+    assert 0.96 * peak <= estimated <= 1.35 * peak
+    assert prepared.estimate.memory_bytes - plain.estimate.memory_bytes == sum(
+        observer.memory_bytes(prepared.domain.domain) for observer in observers
+    )
+
+
+def test_the_estimate_and_the_observers_work_with_an_open_top() -> None:
+    niyama, regions = niyama_observer(), LiquidRegions()
+    prepared = prepare_solidification(
+        t0.cube(0.1).mesh,
+        inputs(
+            materials=by_id(alloy(), mold(c_p=10000.0), contact(1000.0)),
+            open_casting_top=True,
+            up=(0.0, 0.0, 1.0),
+            mold_above_open_top_m=0.0,
+            outer=OuterConditions(open_metal=Convection(1000.0, 300.0, "fictitious")),
+            spacing_m=0.005,
+            sand_thickness_m=0.01,
+            settings=RunSettings(end_time_s=200.0, stop_when_solid=True),
+        ),
+        observers=[niyama, regions],
+    )
+    shape = prepared.domain.domain.shape
+    assert shape == (24, 24, 22)  # no sand above the metal
+    tracemalloc.start()
+    try:
+        run = prepared.run()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    steps = prepared.estimate.time_steps
+    assert steps is not None
+    unused = (steps - run.result.time_step.step_count) * module._CURVE_BYTES_PER_STEP
+    assert 0.96 * peak <= prepared.estimate.memory_bytes - unused <= 1.35 * peak
+    assert run.bodies[0].last_solidification_time_s is not None
+    # The open top counts as a surface of the metal, and the metal is liquid from the start.
+    assert np.all(niyama.result.surface_layer[2:22, 2:22, -1] == 1)
+    assert regions.result.regions[0].start_s == 0.0
+
+
+def test_a_memory_limit_can_refuse_a_run_because_of_its_observers() -> None:
+    niyama = niyama_observer()
+    given = inputs()  # few steps, so that the curves need less memory than the observer
+    run_solidification(CUBE.mesh, given, observers=[niyama])
+    before = niyama.result
+    without = prepare_solidification(CUBE.mesh, given).estimate.memory_bytes
+    limits = RunLimits(max_memory_bytes=without)
+    prepare_solidification(CUBE.mesh, given, limits=limits)
+    with pytest.raises(RunRefusedError, match="bytes of memory") as caught:
+        run_solidification(CUBE.mesh, given, limits=limits, observers=[niyama])
+    assert caught.value.estimate.time_steps is None  # refused before the trial takes memory
+    assert niyama.result is before  # a refused run leaves an observer as it was
+
+
+def test_an_observer_that_does_not_tell_its_memory_is_an_error_before_the_grid() -> None:
+    class Silent:
+        name = "silent"
+
+    stages: list[str] = []
+    with pytest.raises(TypeError, match=r"'silent' needs a method memory_bytes\(domain\)"):
+        run_solidification(
+            CUBE.mesh, inputs(), observers=cast(Any, [Silent()]), report_stage=stages.append
+        )
+    assert stages == []
+
+
+def test_a_prepared_run_can_run_twice_with_its_observers() -> None:
+    regions = LiquidRegions()
+    prepared = prepare_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID), observers=[regions])
+    prepared.run()
+    first = regions.result
+    prepared.run()
+    assert regions.result is not first
+    assert len(regions.result.regions) == len(first.regions) == 1
 
 
 def test_a_run_above_a_limit_is_refused_with_its_estimate() -> None:
@@ -2044,7 +2300,7 @@ def test_the_native_step_is_the_default_and_gives_the_same_result() -> None:
             run.result.outputs[0].temperature_k, default.result.outputs[0].temperature_k
         )
     assert threads.estimate.memory_bytes == default.estimate.memory_bytes
-    # 74 bytes per cell in place of 121.
+    # 75 bytes per cell in place of 122.
     saved = reference.estimate.memory_bytes - default.estimate.memory_bytes
     assert saved == 47 * default.estimate.cells
     assert prepare_solidification(CUBE.mesh, given).estimate.memory_bytes == (
@@ -2079,6 +2335,95 @@ def test_a_run_that_may_stop_early_is_refused_as_an_upper_bound() -> None:
     assert "needs 12 time steps" in message
     assert "take about" in message
     assert "at most" not in message
+
+
+def _scaled_materials(
+    *, conductivity: float = 1.0, heat: float = 1.0, contact_h: float = 1.0
+) -> dict[str, ResolvedMaterial]:
+    """Alloy, sand and contact with these factors, and with tables that bend."""
+
+    def body(name: str, k: float, c_p: float, *extra: dict[str, Any], **fields: Any) -> Any:
+        entries = [
+            entry("density_solid_kg_per_m3", 1000.0, at_temperature_k=300.0),
+            entry(
+                "specific_heat_j_per_kg_k",
+                {200.0: c_p * heat, 900.0: 1.5 * c_p * heat, 2500.0: 1.5 * c_p * heat},
+            ),
+            entry(
+                "thermal_conductivity_w_per_m_k",
+                {200.0: k * conductivity, 900.0: 0.75 * k * conductivity, 2500.0: k * conductivity},
+            ),
+            *extra,
+        ]
+        return material(name, entries, **fields)
+
+    latent = entry("latent_heat_j_per_kg", 5e4 * heat)
+    melting = entry("melting_temperature_k", 800.0)
+    metal = {"kind": "alloy", "family": "cast_steel", "thermal_model": "cp_latent"}
+    return by_id(
+        body(ALLOY, 10.0, 100.0, latent, melting, **metal),
+        body(SAND, 2.0, 100.0, kind="mold"),
+        contact(1000.0 * contact_h),
+    )
+
+
+def _frozen_t(size: float, materials: dict[str, ResolvedMaterial]) -> SolidificationRun:
+    """A T of two blocks, so that the cells differ, with every length times ``size``."""
+
+    def corner(x: float, y: float, z: float) -> tuple[float, float, float]:
+        return size * x, size * y, size * z
+
+    mesh = t0.boxes_union_mesh(
+        [
+            (corner(0.0, 0.0, 0.0), corner(0.08, 0.04, 0.03)),
+            (corner(0.02, 0.0, 0.0), corner(0.05, 0.04, 0.07)),
+        ]
+    )
+    return run_solidification(
+        SurfaceMesh.from_arrays(mesh.vertices, mesh.faces),
+        inputs(
+            settings=RunSettings(end_time_s=1e4, stop_when_solid=True),
+            sand_thickness_m=0.03 * size,
+            spacing_m=SPACING_M * size,
+            materials=materials,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("scale", "factors", "time_factor"),
+    [
+        # Lengths times s: the resistance of the contact, 1/h, has to grow like the metal's, x/k.
+        (2.0, {"contact_h": 0.5}, 4.0),
+        (1.7, {"contact_h": 1.0 / 1.7}, 1.7**2),
+        (1.0, {"conductivity": 2.0, "contact_h": 2.0}, 0.5),
+        (1.0, {"heat": 2.0}, 2.0),
+    ],
+    ids=["lengths x 2", "lengths x 1.7", "conductivity x 2", "heat x 2"],
+)
+def test_every_time_follows_the_laws_of_heat_conduction(
+    scale: float, factors: dict[str, float], time_factor: float
+) -> None:
+    # The equation has one time, x**2 * rho * c / k.
+    base = _frozen_t(1.0, _scaled_materials())
+    other = _frozen_t(scale, _scaled_materials(**factors))
+    times_s = base.result.solidification_time_s
+    assert np.nanmax(times_s) > 2.0 * np.nanmin(times_s)
+    # Measured: 0 for the factors of 2 and 1e-15 for 1.7.
+    np.testing.assert_allclose(
+        other.result.solidification_time_s, time_factor * times_s, rtol=1e-12
+    )
+    assert quantities(other) == quantities(base)
+
+
+def test_the_contact_takes_part_in_the_law_of_the_lengths() -> None:
+    # With the same contact a larger casting is held back less by it, so its times grow by less
+    # than the square of the lengths. Without this the law above would also hold for a run that
+    # ignores the contact. Measured: 3.51 to 3.79 times.
+    materials = _scaled_materials()
+    base, other = _frozen_t(1.0, materials), _frozen_t(2.0, materials)
+    ratio = other.result.solidification_time_s / base.result.solidification_time_s
+    assert np.nanmax(ratio) < 3.9
 
 
 def _cut(*sides: Side, sand_m: float = 0.02) -> dict[str, Any]:
@@ -2464,6 +2809,454 @@ def test_the_height_in_the_warning_is_never_above_the_real_one() -> None:
     assert _shown_height_m(0.0005) == 0.0005
 
 
+# --- observers ----------------------------------------------------------------------------
+
+UNTIL_SOLID = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+
+
+def niyama_without_source() -> Niyama:
+    """Just below the melting temperature of the alloy; it warns that its source is missing."""
+    return Niyama(EvaluationTemperature(790.0, "TODO(source)"))
+
+
+class Recorder:
+    """An observer that writes down the calls it gets, with a warning of its own."""
+
+    def __init__(self, name: str, log: list[str]) -> None:
+        self.name = name
+        self._log = log
+
+    def memory_bytes(self, domain: MaterialDomain) -> int:
+        return 0
+
+    def start(self, run: ObservedRun) -> None:
+        self._log.append(f"{self.name} start")
+
+    def observe(self, step: ObservedStep) -> None:
+        self._log.append(f"{self.name} step")
+
+    def finish(self) -> ObserverReport:
+        self._log.append(f"{self.name} finish")
+        warning = RuleWarning(
+            code=WarningCode.LOW_CONFIDENCE, message="fictitious", quantity=self.name
+        )
+        return ObserverReport((warning,), {"of": self.name})
+
+
+def test_observers_see_the_run_and_do_not_change_it() -> None:
+    given = inputs(settings=UNTIL_SOLID)
+    niyama, regions = niyama_without_source(), LiquidRegions()
+    plain = run_solidification(CUBE.mesh, given)
+    run = run_solidification(CUBE.mesh, given, observers=[niyama, regions])
+    for name in ("liquidus_time_s", "solidification_time_s"):
+        np.testing.assert_array_equal(getattr(run.result, name), getattr(plain.result, name))
+    np.testing.assert_array_equal(
+        run.result.outputs[-1].temperature_k, plain.result.outputs[-1].temperature_k
+    )
+
+    direct_niyama, direct_regions = niyama_without_source(), LiquidRegions()
+    direct = simulate_solidification(
+        run.domain,
+        MATERIALS,
+        initial=InstantFill(1000.0, 300.0),
+        settings=UNTIL_SOLID,
+        observers=[direct_niyama, direct_regions],
+        update_step=NativeUpdateStep,
+    )
+    assert np.any(np.isfinite(niyama.result.niyama_sqrt_k_sqrt_s_per_m))
+    np.testing.assert_array_equal(
+        niyama.result.niyama_sqrt_k_sqrt_s_per_m, direct_niyama.result.niyama_sqrt_k_sqrt_s_per_m
+    )
+    (region,), (expected,) = regions.result.regions, direct_regions.result.regions
+    assert region.last_to_freeze is not None
+    assert expected.last_to_freeze is not None
+    np.testing.assert_array_equal(region.last_to_freeze.cells, expected.last_to_freeze.cells)
+    assert region.end_s == expected.end_s
+    assert run.result.warnings == direct.warnings
+    assert run.provenance["simulation"]["observers"] == direct.provenance["observers"]
+
+
+def test_warnings_of_workflow_solver_and_observer_come_once_and_are_saved(tmp_path: Path) -> None:
+    run = half_in_sand(niyama_without_source())
+    found = [warning.quantity for warning in run.warnings]
+    for quantity in (
+        SYMMETRY_PLANE_QUANTITY,
+        "outer_mold_temperature_rise_k",
+        NIYAMA_TEMPERATURE_QUANTITY,
+    ):
+        assert found.count(quantity) == 1
+    loaded = saved(run, tmp_path)
+    assert_all_warnings(run, loaded)
+    assert loaded.provenance["observers"] == run.result.provenance["observers"]
+
+
+def test_the_progress_is_invisible_beside_the_observers() -> None:
+    given = inputs(settings=RunSettings(end_time_s=0.2, time_step_s=0.1))
+    calls: list[str] = []
+    seen: list[RunProgress] = []
+    run = run_solidification(
+        CUBE.mesh,
+        given,
+        # An iterator can be read only once, and "progress" is a name like any other.
+        observers=cast(Any, iter([Recorder("progress", calls), Recorder("a", calls)])),
+        report_progress=seen.append,
+    )
+    # Only the two steps of the run and not those of the trial.
+    each = ("start", "step", "step", "finish")
+    assert calls == [f"{name} {call}" for call in each for name in ("progress", "a")]
+    assert seen
+    assert list(run.result.provenance["observers"].items()) == [
+        ("progress", {"of": "progress"}),
+        ("a", {"of": "a"}),
+    ]
+    assert [w.quantity for w in run.warnings if w.message == "fictitious"] == ["progress", "a"]
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        (("a", "a"), "every observer needs its own name"),
+        ((module._Progress.name,), "is taken by report_progress"),
+    ],
+)
+def test_a_name_that_is_taken_is_an_error_before_the_preparation(
+    names: tuple[str, ...], message: str
+) -> None:
+    stages: list[str] = []
+    calls: list[str] = []
+    observers = [Recorder(name, calls) for name in names]
+    with pytest.raises(ValueError, match=message):
+        run_solidification(CUBE.mesh, inputs(), observers=observers, report_stage=stages.append)
+    with pytest.raises(ValueError, match=message):
+        prepare_solidification(CUBE.mesh, inputs(), observers=observers, report_stage=stages.append)
+    assert (stages, calls) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("name", "error"), [(5, TypeError), (None, TypeError), ([], TypeError), ("\ud800", ValueError)]
+)
+def test_a_name_that_cannot_be_saved_is_an_error_before_the_grid(
+    name: Any, error: type[Exception]
+) -> None:
+    stages: list[str] = []
+    with pytest.raises(error, match="the name of an observer"):
+        run_solidification(
+            CUBE.mesh, inputs(), observers=[Recorder(name, [])], report_stage=stages.append
+        )
+    assert stages == []
+
+
+def test_a_class_instead_of_an_observer_is_an_error_before_the_grid() -> None:
+    stages: list[str] = []
+    observers = cast(Any, [LiquidRegions])
+    with pytest.raises(TypeError, match=r"use LiquidRegions\(...\) instead of LiquidRegions"):
+        run_solidification(CUBE.mesh, inputs(), observers=observers, report_stage=stages.append)
+    assert stages == []
+
+
+def test_the_last_progress_comes_when_the_observers_have_finished() -> None:
+    calls: list[str] = []
+    run_solidification(
+        CUBE.mesh,
+        inputs(),
+        observers=[Recorder("a", calls)],
+        report_progress=lambda _: calls.append("progress"),
+    )
+    assert calls[-2:] == ["a finish", "progress"]
+
+
+def test_a_refused_run_does_not_touch_the_observers() -> None:
+    calls: list[str] = []
+    with pytest.raises(RunRefusedError):
+        run_solidification(
+            CUBE.mesh,
+            inputs(),
+            limits=RunLimits(max_time_steps=1),
+            observers=[Recorder("a", calls)],
+        )
+    assert calls == []
+
+
+def test_a_cancelled_run_does_not_finish_its_observers() -> None:
+    calls: list[str] = []
+    regions = LiquidRegions()
+    prepare_solidification(CUBE.mesh, inputs(), observers=[regions]).run()
+    prepared = prepare_solidification(
+        CUBE.mesh, inputs(), observers=[regions, Recorder("a", calls)]
+    )
+
+    def cancel() -> None:
+        if calls.count("a step") == 2:
+            raise Cancelled
+
+    with pytest.raises(Cancelled):
+        prepared.run(check_cancelled=cancel)
+    assert calls == ["a start", "a step", "a step"]
+    # Not the regions of the run before.
+    with pytest.raises(RuntimeError, match="no complete run"):
+        _ = regions.result
+
+
+class Telling(Recorder):
+    """Says that it needs ``memory``, or raises it."""
+
+    def __init__(self, memory: Any) -> None:
+        super().__init__("telling", [])
+        self._memory = memory
+
+    def memory_bytes(self, domain: MaterialDomain) -> int:
+        if isinstance(self._memory, Exception):
+            raise self._memory
+        return cast(int, self._memory)
+
+
+def test_a_memory_that_numpy_counted_can_be_saved(tmp_path: Path) -> None:
+    plain = prepare_solidification(CUBE.mesh, inputs()).estimate.memory_bytes
+    for memory in (np.int64(200), np.uint8(200)):
+        run = run_solidification(CUBE.mesh, inputs(), observers=[Telling(memory)])
+        assert type(run.estimate.memory_bytes) is int
+        assert run.estimate.memory_bytes == plain + 200
+        provenance = saved(run, tmp_path).workflow_provenance
+        assert provenance is not None
+        assert provenance["estimate"]["memory_bytes"] == plain + 200
+
+
+@pytest.mark.parametrize("memory", [None, "5", 5.0, math.nan, math.inf, -1, True, np.array(5)])
+def test_a_memory_that_is_no_whole_number_is_an_error_before_the_run(memory: Any) -> None:
+    with pytest.raises(ValueError, match="'telling' must return a whole number of bytes"):
+        prepare_solidification(CUBE.mesh, inputs(), observers=[Telling(memory)])
+
+
+def test_an_error_of_memory_bytes_names_the_observer() -> None:
+    with pytest.raises(LookupError) as caught:
+        prepare_solidification(CUBE.mesh, inputs(), observers=[Telling(LookupError("x"))])
+    assert caught.value.__notes__ == ["raised by memory_bytes of the observer 'telling'"]
+
+
+class Failing(Recorder):
+    """Raises in one of its calls."""
+
+    def __init__(
+        self,
+        name: str,
+        log: list[str],
+        *,
+        at_step: int | None = None,
+        error: BaseException | None = None,
+    ) -> None:
+        super().__init__(name, log)
+        self._at_step = at_step
+        self._error = ArithmeticError("fictitious") if error is None else error
+
+    def observe(self, step: ObservedStep) -> None:
+        super().observe(step)
+        if self._log.count(f"{self.name} step") == self._at_step:
+            raise self._error
+
+    def finish(self) -> ObserverReport:
+        super().finish()
+        raise self._error
+
+
+def test_an_observer_that_fails_after_the_last_step_does_not_lose_the_run(tmp_path: Path) -> None:
+    calls: list[str] = []
+    regions = LiquidRegions()
+    plain = run_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID))
+    observers: list[EstimatedObserver] = [
+        Failing("a", calls),
+        Failing("b", calls, error=LookupError("fictitious")),
+        regions,
+    ]
+    with pytest.raises(ObserverFailedError, match=r"no result: 'a', 'b'") as caught:
+        run_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID), observers=observers)
+    assert caught.value.observers == ("a", "b")
+    assert isinstance(caught.value.__cause__, ArithmeticError)
+    run = caught.value.run
+    np.testing.assert_array_equal(
+        run.result.solidification_time_s, plain.result.solidification_time_s
+    )
+    assert run.bodies == plain.bodies
+    # The run says what is missing, also after saving, and the other observer has its result.
+    messages = [w.message for w in run.warnings if w.quantity == OBSERVER_FAILED_QUANTITY]
+    assert [name in m for name, m in zip(("'a'", "'b'"), messages, strict=True)] == [True, True]
+    assert regions.result.regions
+    loaded = saved(run, tmp_path)
+    assert_all_warnings(run, loaded)
+    assert loaded.provenance["observers"]["a"] == {"failed": "ArithmeticError"}
+
+
+A_WARNING = RuleWarning(code=WarningCode.LOW_CONFIDENCE, message="fictitious", quantity="x")
+
+
+@pytest.mark.parametrize(
+    ("report", "error"),
+    [
+        (None, TypeError),
+        (ObserverReport(cast(Any, None)), TypeError),
+        (ObserverReport(cast(Any, A_WARNING)), TypeError),  # the tuple around it is forgotten
+        (ObserverReport(cast(Any, ("text",))), TypeError),
+        (ObserverReport((), cast(Any, None)), TypeError),
+        (ObserverReport((), cast(Any, [1])), TypeError),
+        (ObserverReport((), {"a": np.arange(3)}), TypeError),
+        (ObserverReport((), {"a": math.nan}), ValueError),
+        (ObserverReport((), cast(Any, {1: "a"})), ValueError),
+        (ObserverReport((), {"a": "\ud800"}), UnicodeEncodeError),
+    ],
+)
+def test_a_report_that_cannot_be_used_does_not_lose_the_run(
+    tmp_path: Path, report: Any, error: type[Exception]
+) -> None:
+    class Reporting(Recorder):
+        def finish(self) -> ObserverReport:
+            return cast(ObserverReport, report)
+
+    with pytest.raises(ObserverFailedError, match="'a'") as caught:
+        run_solidification(CUBE.mesh, inputs(), observers=[Reporting("a", [])])
+    assert type(caught.value.__cause__) is error
+    assert saved(caught.value.run, tmp_path).end_time_s == 1.0
+
+
+def test_a_run_keeps_its_provenance_when_the_observer_runs_again() -> None:
+    class Counting(Recorder):
+        settings: ClassVar[dict[str, int]] = {"runs": 0}
+
+        def finish(self) -> ObserverReport:
+            self.settings["runs"] += 1
+            return ObserverReport((), {"settings": self.settings})
+
+    prepared = prepare_solidification(CUBE.mesh, inputs(), observers=[Counting("a", [])])
+    runs = [prepared.run(), prepared.run()]
+    counted = [run.result.provenance["observers"]["a"]["settings"]["runs"] for run in runs]
+    assert counted == [1, 2]
+
+
+def test_a_run_after_a_failure_of_an_observer_is_complete() -> None:
+    class FailingOnce(Recorder):
+        def finish(self) -> ObserverReport:
+            report = super().finish()
+            if self._log.count("a finish") == 1:
+                raise ArithmeticError("fictitious")
+            return report
+
+    prepared = prepare_solidification(CUBE.mesh, inputs(), observers=[FailingOnce("a", [])])
+    with pytest.raises(ObserverFailedError):
+        prepared.run()
+    run = prepared.run()
+    assert OBSERVER_FAILED_QUANTITY not in {warning.quantity for warning in run.warnings}
+    assert run.result.provenance["observers"]["a"] == {"of": "a"}
+
+
+def test_an_observer_that_fails_at_the_start_is_named() -> None:
+    class NotStarting(Recorder):
+        def start(self, run: ObservedRun) -> None:
+            raise ArithmeticError("fictitious")
+
+    calls: list[str] = []
+    observers = [Recorder("a", calls), NotStarting("b", calls)]
+    with pytest.raises(ArithmeticError, match="fictitious") as caught:
+        run_solidification(CUBE.mesh, inputs(), observers=observers)
+    [note] = caught.value.__notes__
+    assert "observer 'b' before the first step" in note
+    assert calls == ["a start"]
+
+
+def test_the_error_with_the_run_can_be_pickled() -> None:
+    with pytest.raises(ObserverFailedError) as caught:
+        run_solidification(CUBE.mesh, inputs(), observers=[Failing("a", [])])
+    again = pickle.loads(pickle.dumps(caught.value))
+    assert (str(again), again.observers) == (str(caught.value), ("a",))
+    assert again.run.bodies == caught.value.run.bodies
+
+
+@pytest.mark.parametrize("at_step", [1, None])
+def test_an_interrupt_in_an_observer_goes_through(at_step: int | None) -> None:
+    observer = Failing("a", [], at_step=at_step, error=KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt) as caught:
+        run_solidification(CUBE.mesh, inputs(), observers=[observer])
+    assert not hasattr(caught.value, "__notes__")
+
+
+def test_an_error_that_takes_no_note_reaches_the_caller_as_it_is() -> None:
+    class Closed(Exception):
+        def add_note(self, note: str, /) -> None:
+            raise AttributeError("fictitious")
+
+    with pytest.raises(Closed):
+        run_solidification(
+            CUBE.mesh, inputs(), observers=[Failing("a", [], at_step=1, error=Closed())]
+        )
+
+
+def test_an_error_of_the_last_progress_does_not_hide_that_of_an_observer() -> None:
+    calls: list[str] = []
+
+    def report(_: RunProgress) -> None:
+        if "a finish" in calls:
+            raise OSError("fictitious")
+
+    with pytest.raises(OSError, match="fictitious") as caught:
+        run_solidification(
+            CUBE.mesh, inputs(), observers=[Failing("a", calls)], report_progress=report
+        )
+    [note] = caught.value.__notes__
+    assert "observer 'a' failed after the last step (ArithmeticError)" in note
+
+
+def test_an_observer_that_fails_during_the_steps_is_named_with_the_time() -> None:
+    calls: list[str] = []
+    settings = RunSettings(end_time_s=1.0, time_step_s=0.01)
+    with pytest.raises(ArithmeticError, match="fictitious") as caught:
+        run_solidification(
+            CUBE.mesh, inputs(settings=settings), observers=[Failing("a", calls, at_step=3)]
+        )
+    [note] = caught.value.__notes__
+    assert "observer 'a' at 0.03 s" in note
+    assert "without a result" in note
+    assert calls == ["a start", "a step", "a step", "a step"]
+
+
+def test_a_stopped_run_with_observers_still_says_so_when_loaded(tmp_path: Path) -> None:
+    # Stopped when some cells are solid and others are not.
+    shares: list[float] = []
+    niyama, regions = niyama_without_source(), LiquidRegions()
+    whole = run_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID))
+    first_s = float(np.nanmin(whole.result.solidification_time_s))
+    steps = 0
+
+    def stop() -> bool:
+        nonlocal steps
+        steps += 1
+        return steps * whole.result.time_step.time_step_s > first_s
+
+    run = run_solidification(
+        CUBE.mesh,
+        inputs(settings=UNTIL_SOLID),
+        observers=[niyama, regions],
+        report_progress=lambda progress: shares.append(progress.solid_share),
+        stop_requested=stop,
+    )
+    assert 0.0 < shares[-1] < 1.0
+    loaded = saved(run, tmp_path)
+    assert loaded.stopped_by_caller
+    assert_all_warnings(run, loaded)
+    found = [warning.quantity for warning in loaded.warnings]
+    for quantity in ("stopped_at_s", NIYAMA_TEMPERATURE_QUANTITY, OPEN_REGIONS_QUANTITY):
+        assert found.count(quantity) == 1
+    assert list(loaded.provenance["observers"]) == [niyama.name, regions.name]
+    assert regions.result.end_time_s == loaded.end_time_s < whole.result.end_time_s
+
+
+def test_the_hot_spots_can_be_checked_with_a_run_and_with_its_file(tmp_path: Path) -> None:
+    regions = LiquidRegions()
+    run = run_solidification(CUBE.mesh, inputs(settings=UNTIL_SOLID), observers=[regions])
+    hot_spots = find_hot_spots(distance_field_m(generate_voxel_grid(CUBE.mesh, SPACING_M).grid))
+    check = check_hot_spots(hot_spots, run.result, [regions.result])
+    assert len(check.checks[0].pairs) == 1
+    again = check_hot_spots(hot_spots, saved(run, tmp_path), [regions.result])
+    assert again.to_provenance() == check.to_provenance()
+    assert again.warnings == check.warnings
+
+
 # --- saving a run -------------------------------------------------------------------------
 
 
@@ -2478,7 +3271,7 @@ def assert_all_warnings(run: SolidificationRun, loaded: SolidificationResult) ->
     assert set(run.result.warnings) <= set(loaded.warnings)
 
 
-def half_in_sand() -> SolidificationRun:
+def half_in_sand(*observers: EstimatedObserver) -> SolidificationRun:
     """Half a cube, by mistake with sand at the cut face: it freezes much too soon (#2551)."""
     return run_solidification(
         box((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
@@ -2486,6 +3279,7 @@ def half_in_sand() -> SolidificationRun:
             settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
             outer=OuterConditions({Side.X_MIN: SymmetryPlane()}),
         ),
+        observers=observers,
     )
 
 

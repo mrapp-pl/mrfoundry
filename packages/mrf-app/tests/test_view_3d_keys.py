@@ -160,6 +160,7 @@ def test_no_default_key_changes_the_3d_view(qapp: "QApplication", window: "MainW
                 else Qt.KeyboardModifier.NoModifier
             )
             QTest.keyClick(plotter, getattr(Qt.Key, key_name), modifier)
+            QTest.keyRelease(plotter, Qt.Key.Key_Shift)  # no modifier stays held
             qapp.processEvents()
             assert _view_state(window) == before, key_name
     finally:
@@ -249,6 +250,7 @@ def test_a_standard_view_key_works_without_the_focus_in_the_3d_view(
     assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
     window.menuBar().setFocus()
     QTest.keyClick(window.menuBar(), Qt.Key.Key_5, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(window, Qt.Key.Key_Shift)  # no modifier stays held
     position, focal_point, view_up, _angle = _camera(window)
     assert view_up == pytest.approx((0.0, 1.0, 0.0))
     assert position[:2] == pytest.approx(focal_point[:2])

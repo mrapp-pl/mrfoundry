@@ -1,0 +1,71 @@
+"""Wall time of a hot spot job in the window with its child process, and in one process.
+
+Usage: python bench_times.py.txt <bench_window.py.txt> <rounds> <out.json> <row> [<row> ...]
+
+A row is ``<project.mrcast>:<hot|conv>:<threads>[:one]``. The window is that of the script of
+../window-and-child-2026-12-28: "seconds" goes from the call that the menu entry makes, whose
+question is answered at once, until the window has taken over the result and is idle again,
+offscreen and without the 3D view. ``:one`` runs the job of the row in one process too, right
+after the window ("one_process_seconds"; opening the project is not in it). One measurement at a
+time, each in a new process; a round measures every row once. ``threads`` counts only for the
+check: it goes into the settings of the window, as "Compute settings" stores it.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+def one_process(project, job, threads):
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.project import load_project
+    from mrfoundry.workflow import analyze_hot_spots, import_casting_model_from_project, load_distance_field
+
+    loaded = load_project(project)
+    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    record = loaded.project.analyses[0]
+    field = load_distance_field(loaded, record)
+    begin = time.monotonic()
+    if job == "hot":
+        analyze_hot_spots(field, mesh)
+    else:
+        hot_spot_convergence(mesh, field.grid.spacing_m, parallel=threads)
+    print("@" + json.dumps(round(time.monotonic() - begin, 2)), flush=True)
+
+
+def main(script, rounds, out, *rows):
+    loader = importlib.machinery.SourceFileLoader("bench_window", script)
+    spec = importlib.util.spec_from_file_location("bench_window", script, loader=loader)
+    bench = importlib.util.module_from_spec(spec)
+    loader.exec_module(bench)
+    records = {}
+    for _ in range(int(rounds)):
+        for row in rows:
+            name, job, threads, *one = row.split(":")
+            project = Path(name)
+            project.with_suffix(".ini").write_text(f"[compute]\nthreads={threads}\n")
+            counts, run = bench.measure(project, job, False)
+            record = records.setdefault(row, {"model": project.stem, "job": job})
+            sizes = {key: counts[key] for key in ("inside_voxels", "cells", "triangles")}
+            record.update(threads=int(threads), **sizes)
+            record.setdefault("seconds", []).append(run["seconds"])
+            if one:
+                command = [sys.executable, __file__, "--one", name, job, threads]
+                text = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+                line = next(line for line in text.splitlines() if line.startswith("@"))
+                record.setdefault("one_process_seconds", []).append(json.loads(line[1:]))
+            print(record, flush=True)
+            rows_text = ",\n".join(" " + json.dumps(one_row) for one_row in records.values())
+            Path(out).write_text(f"[\n{rows_text}\n]\n")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--one":
+        one_process(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]))
+    else:
+        main(*sys.argv[1:])
