@@ -312,11 +312,13 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
 - **"Analysis not stored"** (with a project only): another program (a second window or `mrf`)
   replaced the project file while the app stored the result, so the new analysis is not in it. The
   result stays on the screen, and the status bar and the Distance field panel say that it is not
-  stored. File > Save does not store it either: run the analysis again. The app reads the file back
-  once, right after storing the result, so it does not notice a program that replaces the file
-  later; in that case the window still holds the analysis, and File > Save adds it back. If the
-  file also has other settings than the window had, the same dialog names them with their values
-  before and now; a new analysis does not restore the earlier ones.
+  stored. File > Save does not store it either: run the analysis again. Until then,
+  [Save as](#save-as) and [Export report](#report) say that the new project or the report will not
+  contain it, and ask whether to go on. Closing the window or opening another project does not ask.
+  The app reads the file back once, right after storing the result, so it does not notice a program
+  that replaces the file later; in that case the window still holds the analysis, and File > Save
+  adds it back. If the file also has other settings than the window had, the same dialog names them
+  with their values before and now; a new analysis does not restore the earlier ones.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
@@ -335,8 +337,7 @@ status bar then says what happened to the new analysis:
 If an earlier result is still on the screen, the status bar goes on with "The window shows the
 earlier analysis: voxel spacing \<spacing> mm, warnings: \<count>.", or "The window shows the earlier
 stored analysis of \<date>: ..." if it was opened from the list of stored analyses. If another
-program had overwritten that result, "The earlier analysis is not stored in the project: another
-program replaced the file." follows.
+program had overwritten that result, "The earlier analysis is not stored in the project." follows.
 
 Showing an analysis, or finding hot spots, a convergence check or feeding routes that succeed, ends
 the message about the new analysis. So does File > Save or File > Save as, except after "Analysis
@@ -650,8 +651,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
   (sphere), in mm. It is a comparison with ideal shapes, not the modulus.
 - **Computed in**: the computing time in seconds.
-- "Stored in the project.", "Not saved: no project is open." or "Not stored: another program
-  replaced the project file."
+- "Stored in the project.", "Not saved: no project is open." or "Not stored in the project: run
+  the analysis again to store it."
 
 Numbers of the modulus, V and A are shown with four significant digits.
 
@@ -714,7 +715,9 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
   and the warnings of the Heuvers check.
 
-Their results are not stored either; a new analysis or new zones drop them. Details:
+With both results the panel also compares the routes at h and h/2. The results are not stored either;
+a new analysis or new zones drop them, and choosing other riser zones drops the routes and their
+comparison. Details:
 [user/hot-spots-and-feeding-zones.md](user/hot-spots-and-feeding-zones.md#in-the-desktop-app).
 
 ### Gating inputs and Gating calculation
@@ -832,9 +835,14 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
 - **With a project open** the dialog starts at the project's file. The project as the window
   holds it, unsaved changes of the mold top, the parting plane and the alloy included, is
   written to the new file, merged with the analyses and the settings of the open file as
-  **File > Save** merges them, with the same question when both changed a setting. The window
+  **File > Save** merges them, with the same question when both changed a setting and the same
+  message "Project settings changed" when only the file did. The window
   then holds the new file: its name is in the title bar and **File > Save** writes to it. The old
   file is read but not changed. Choosing the open file itself is the same as **File > Save**.
+  If the analysis shown is not in the project because another program overwrote it ("Analysis not
+  stored"), "Analysis not in the new project" says before the file dialog that the new file will
+  not contain it either: **Save without this analysis** goes on and leaves it in the window, and
+  **Cancel** (the default button, also Esc) writes nothing.
   If the open file is gone, the project as the window holds it is written, without a warning.
   In two other cases the analyses of the open file cannot be merged. The project as the window
   holds it is then still written to the new file, and "Analyses not merged" says why:
@@ -873,6 +881,14 @@ is read and the report rendered in the background job, the PDF page layout runs 
 thread right after it. It writes the report of the project **as saved in its file**; the status
 bar says
 "Report written: \<file>".
+
+An analysis is stored when it finishes, so the report normally contains the one the window shows.
+While an analysis is shown that another program overwrote right after it was stored ("Analysis not
+stored"), the app first says in "Analysis not in the report" that the report will not contain it
+and shows only the analyses stored in the project. **Export without this analysis** goes on;
+**Cancel** (the default button, also Esc) writes nothing, so that you can run the analysis again.
+The app does not notice a program that replaces the file later, and then does not ask: the report
+lacks the analyses that program dropped. **File > Save** before the export adds them back.
 
 Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report.
 With unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project

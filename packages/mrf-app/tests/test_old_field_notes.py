@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.analysis.feeding_convergence import compare_feeding_routes
 from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION, MODULUS_VOLUME_DEVIATION_QUANTITY
 from mrfoundry.app import cli
 from mrfoundry.app.analysis_version_text import (
@@ -280,6 +281,22 @@ def test_a_new_result_in_the_same_panel_has_no_note(
     panel.set_routes(fresh.routes)
     assert CONVERGENCE_TEXT not in panel.convergence_label.text()
     assert PADDING_TEXT not in panel.routes_warnings_label.text()
+
+
+@pytest.mark.gui
+def test_the_comparison_of_the_routes_keeps_both_notes(
+    zone_panel: Callable[..., "FeedingZonePanel"], old: Path, current: Path
+) -> None:
+    for project, noted in ((old, True), (current, False)):
+        panel = zone_panel(project)
+        convergence, routes = panel.convergence, panel.routes
+        assert convergence is not None
+        assert routes is not None
+        panel.set_routes(routes, compare_feeding_routes(routes, convergence.comparison))
+        assert (CONVERGENCE_TEXT in panel.convergence_label.text()) is noted
+        assert (PADDING_TEXT in panel.routes_warnings_label.text()) is noted
+        # The deficits of the comparison come from the new fields too.
+        assert (CONVERGENCE_TEXT in panel.route_comparison_label.text()) is noted
 
 
 @pytest.mark.gui
