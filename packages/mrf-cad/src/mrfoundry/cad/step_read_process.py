@@ -28,6 +28,7 @@ from ctypes import wintypes
 from multiprocessing import resource_tracker
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
+from types import FrameType
 
 from OCP.BinTools import BinTools
 from OCP.TopoDS import TopoDS_Shape
@@ -280,7 +281,7 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
     exception :func:`_read_step_in_process` raised (see :func:`_picklable`). The loop
     ends when the parent closes the pipe; during a read the operating system ends the process
     then (#2652). Ctrl+C is left to the parent, which stops this process if it is interrupted;
-    before this function runs, :func:`_sigint_blocked_for_start` keeps it away (not on Windows).
+    before this function runs, :func:`_sigint_held_back_for_start` keeps it away (not on Windows).
     ``closed_at_start``: see :func:`_silence_standard_streams`.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
@@ -435,29 +436,49 @@ def _current_folder() -> str | None:
 
 
 @contextlib.contextmanager
-def _sigint_blocked_for_start() -> Iterator[None]:
-    """Block SIGINT in this thread while the block starts a reader process.
+def _sigint_held_back_for_start() -> Iterator[None]:
+    """Hold SIGINT back while the block starts a reader process.
 
-    The process inherits the signal mask. A Ctrl-C in a terminal goes to it too, and while it
-    still imports its modules, it would end with a traceback (#2929). For this program the signal
-    is only held back: ``KeyboardInterrupt`` comes at the end of the block, or already inside it
-    if another thread took the signal.
+    A Ctrl-C in a terminal goes to that process too, and while it still imports its modules, it
+    would end with a traceback (#2929). It inherits the signal mask of this thread, so SIGINT is
+    blocked here.
+
+    That alone does not keep the signal from this program: the system gives it to another thread,
+    and Python runs the handler in the main thread. A ``KeyboardInterrupt`` in the middle of the
+    start would leave a process nobody knows. So in the main thread the handler only notes the
+    signal, and the signal is sent again at the end of the block.
 
     Nothing to do on Windows, which has no signal mask.
     """
     if sys.platform == "win32":
         yield
         return
-    # ``spawn`` starts this helper process when it is missing, and in Python 3.13.0 that start
-    # unblocks SIGINT. So it must run before.
-    resource_tracker.ensure_running()
-    # Read first: blocking raises the KeyboardInterrupt of a signal that came just before it.
-    previous = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    came = False
+
+    def note(signum: int, frame: FrameType | None) -> None:
+        nonlocal came
+        came = True
+
+    handler = signal.getsignal(signal.SIGINT)
+    # Not callable: the signal is ignored, or it ends the program at once.
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    replaced = in_main_thread and callable(handler)
+    if replaced:
+        signal.signal(signal.SIGINT, note)
     try:
-        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
-        yield
+        # ``spawn`` starts this helper process when it is missing, and in Python 3.13.0 that
+        # start unblocks SIGINT. So it must run before.
+        resource_tracker.ensure_running()
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        if replaced:
+            signal.signal(signal.SIGINT, handler)
+            if came:
+                signal.raise_signal(signal.SIGINT)
 
 
 class _StepReader:
@@ -479,10 +500,10 @@ class _StepReader:
                 daemon=True,
             )
             try:
-                with _current_folder_for_start(), _sigint_blocked_for_start():
+                with _current_folder_for_start(), _sigint_held_back_for_start():
                     self._process.start()
             except BaseException:
-                # A Ctrl-C held back until the process ran: nobody else can stop it.
+                # For example a Ctrl-C, held back until the process ran: nobody else can stop it.
                 here.close()
                 there.close()
                 if self._process.pid is not None:

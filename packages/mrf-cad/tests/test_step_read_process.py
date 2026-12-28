@@ -469,59 +469,61 @@ def default_sigint() -> Iterator[None]:
     signal.signal(signal.SIGINT, previous)
 
 
+@pytest.fixture
+def other_thread() -> Iterator[int]:
+    """The id of a waiting thread, which does not block SIGINT."""
+    end = threading.Event()
+    thread = threading.Thread(target=end.wait)
+    thread.start()
+    assert thread.ident is not None
+    yield thread.ident
+    end.set()
+    thread.join()
+
+
 @posix_only
 @pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize("taken_by_another_thread", [False, True])
 def test_a_ctrl_c_while_a_reader_starts_interrupts_the_caller_and_leaves_no_reader(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, other_thread: int, taken_by_another_thread: bool
 ) -> None:
+    """The system gives the signal to any thread that does not block it."""
     if sys.platform == "win32":  # for mypy
         return
     pids: list[int] = []
     spawn = util.spawnv_passfds
 
+    def interrupt_from_another_thread() -> None:
+        noted, note = os.pipe()
+        os.set_blocking(note, False)
+        previous = signal.set_wakeup_fd(note)
+        try:
+            signal.pthread_kill(other_thread, signal.SIGINT)
+            os.read(noted, 1)  # Python has the signal and runs its handler next, in this thread
+        finally:
+            signal.set_wakeup_fd(previous)
+            os.close(noted)
+            os.close(note)
+
     def spawn_then_interrupt(path: bytes, args: list[str], descriptors: list[int]) -> int:
         pid = spawn(path, args, descriptors)
         if any("spawn_main" in str(arg) for arg in args):  # not the resource tracker
             pids.append(pid)
-            signal.raise_signal(signal.SIGINT)
+            if taken_by_another_thread:
+                interrupt_from_another_thread()
+            else:
+                signal.raise_signal(signal.SIGINT)
         return pid
 
     monkeypatch.setattr(util, "spawnv_passfds", spawn_then_interrupt)
-    before = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
     with pytest.raises(KeyboardInterrupt):
         _StepReader()
-    assert signal.pthread_sigmask(signal.SIG_BLOCK, ()) == before
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, ()) == mask
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
     (pid,) = pids
     with pytest.raises(ProcessLookupError):  # ended, and its exit code was fetched
         os.kill(pid, 0)
-
-
-@posix_only
-def test_a_ctrl_c_just_before_the_start_does_not_leave_the_signal_blocked(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    if sys.platform == "win32":  # for mypy
-        return
-    set_mask = signal.pthread_sigmask
-
-    def interrupted(how: int, signals: set[int]) -> set[int]:
-        """As the real one when a signal came just before it: it blocks, then it raises."""
-        previous = set_mask(how, signals)
-        if how == signal.SIG_BLOCK and signals:
-            raise KeyboardInterrupt
-        return previous
-
-    before = set_mask(signal.SIG_BLOCK, ())
-    monkeypatch.setattr(signal, "pthread_sigmask", interrupted)
-    try:
-        with (
-            pytest.raises(KeyboardInterrupt),
-            step_read_process._sigint_blocked_for_start(),
-        ):
-            pytest.fail("the block must not run")
-        assert set_mask(signal.SIG_BLOCK, ()) == before
-    finally:
-        set_mask(signal.SIG_SETMASK, before)
 
 
 def test_a_dead_idle_reader_is_replaced(tmp_path: Path) -> None:
