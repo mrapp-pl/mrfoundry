@@ -4411,8 +4411,8 @@ wall [mm]</source>
         <translation>Zastąp plik</translation>
     </message>
     <message>
-        <source>{name} already exists. Do you want to replace it?</source>
-        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+        <source>{name} already exists in the folder {folder}. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje w folderze {folder}. Czy chcesz go zastąpić?</translation>
     </message>
     <message>
         <source>Cancel the simulation</source>
@@ -4449,6 +4449,14 @@ wall [mm]</source>
     <message>
         <source>Choose the input file, then estimate the run.</source>
         <translation>Wybierz plik danych, a potem oszacuj obliczenia.</translation>
+    </message>
+    <message>
+        <source>The project was changed after this simulation. The result is for the project as it was before.</source>
+        <translation>Projekt został zmieniony po tej symulacji. Wynik dotyczy projektu sprzed zmiany.</translation>
+    </message>
+    <message>
+        <source>The project was changed after the estimate. Estimate again before you start.</source>
+        <translation>Projekt został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>Estimate the run first. Nothing is simulated yet.</source>

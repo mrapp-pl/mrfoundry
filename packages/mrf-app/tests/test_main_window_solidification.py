@@ -219,3 +219,76 @@ def test_a_typed_parting_plane_is_a_change_that_the_dialog_knows(
     window.solidification_action.trigger()
 
     assert "unsaved changes" in dialog.message_label.text()
+
+
+def test_another_project_is_not_calculated_with_the_files_of_the_one_before(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+    other = helpers.Bench(Path(shutil.copytree(bench.folder, bench.folder.parent / "other")))
+
+    assert window.open_project(other.project)
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+
+    assert dialog.project_edit.text() == str(other.project)
+    assert dialog.inputs_edit.text() == ""
+    assert dialog.results_edit.text() == ""
+    assert not dialog.can_estimate
+
+
+def test_save_as_begins_with_no_files(qapp: QApplication, window: MainWindow, bench: Any) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+
+    assert window.save_project_as(bench.folder / "copy.mrcast")
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+
+    assert dialog.project_edit.text() == str(bench.folder / "copy.mrcast")
+    assert dialog.inputs_edit.text() == ""
+    assert dialog.results_edit.text() == ""
+
+
+def test_a_saved_change_needs_a_new_estimate_and_a_save_without_one_does_not(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    def save() -> None:
+        assert window.save_current_project()
+        helpers.wait_until(qapp, lambda: not window.is_busy)
+
+    dialog = _open(qapp, window, bench)
+    save()  # the file is then as the main window writes it
+    dialog.set_inputs(bench.inputs)
+    dialog.estimate()
+    helpers.wait_until(qapp, lambda: not dialog.is_busy)
+    assert dialog.can_start
+    content = bench.project.read_bytes()
+
+    save()
+    assert bench.project.read_bytes() == content
+    assert dialog.can_start
+
+    assert window.set_mold_top("+x")
+    save()
+    assert not dialog.can_start
+    assert dialog.can_estimate
+    assert "changed after the estimate" in dialog.message_label.text()
+
+
+def test_a_stored_analysis_needs_a_new_estimate(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    dialog.estimate()
+    helpers.wait_until(qapp, lambda: not dialog.is_busy)
+    content = bench.project.read_bytes()
+
+    assert window.start_analysis()
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+
+    assert bench.project.read_bytes() != content  # the run would refuse it
+    assert not dialog.can_start
+    assert "changed after the estimate" in dialog.message_label.text()

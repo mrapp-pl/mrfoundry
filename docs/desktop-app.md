@@ -393,6 +393,9 @@ project: the result is only in the results file." [Solidification simulation](us
   no default values for them. The foundry profile is that of **File > Foundry profile**, until you press
   "Choose profile..."; that choice holds for this window only. "Choose results file..." takes the file
   to write; the app adds `.h5` to a name without a suffix.
+  When another project is opened, both files have to be chosen again, so that no project is calculated
+  with the inputs of another one or replaces its result. This holds after **File > Save as** too, because
+  the new file is a project of its own; the shown result goes too, and stays in its results file. Another input file drops the results file. The profile stays.
 - **Estimate** reads the files and calculates nothing yet. The window then shows the voxels, the memory and
   the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. More warnings can come with the result. The memory is that of the simulation
@@ -400,7 +403,7 @@ project: the result is only in the results file." [Solidification simulation](us
   When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"
   and the run cannot start.
 - **Start simulation** starts the run of this estimate. It asks for the results file if none is chosen,
-  and before it replaces one. If the project, the input file, a model or the profile was changed since
+  and before it replaces one, with its name and its folder. If the project, the input file, a model or the profile was changed since
   the estimate, the run does not start and the window says "\<file> was changed after the estimate.
   Estimate again before you start."
 - **During the run** the window shows the stage and, once the simulation has begun, the progress. "Stop
@@ -418,8 +421,12 @@ project: the result is only in the results file." [Solidification simulation](us
   open the project from its new place, then estimate again."
 
 An estimate fits only the saved project: with unsaved changes the window says "The project has unsaved
-changes. The simulation reads the file, so save the project first." The warnings, the missing inputs and
-the reasons of errors are in English, as the command prints them.
+changes. The simulation reads the file, so save the project first." After a saved change, or when an
+analysis was stored in the project, it drops the estimate and asks for a new one. A save that leaves the file
+as it was keeps the estimate. The first save of a file from an older version changes the file. A result
+stays, with "View results". If the casting model, the mold top or the alloy is another one, the window says "The project was changed after this simulation. The result is for
+the project as it was before." The warnings, the missing inputs and the reasons of errors are in English, as
+the command prints them.
 
 The installed program has no public materials, on which a foundry profile builds. There the window has
 one more row, "Public materials:", and calculates only after you have chosen their folder with "Choose
