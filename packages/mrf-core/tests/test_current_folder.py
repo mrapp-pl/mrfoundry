@@ -71,6 +71,19 @@ def test_the_program_goes_back_when_the_object_is_pickled() -> None:
 
 
 @pytest.mark.usefixtures("deleted_folder")
+def test_the_object_can_be_used_again_in_another_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = FolderForStart()
+    with folder:
+        pass
+    monkeypatch.chdir(tmp_path)
+    with folder:
+        pass
+    assert os.path.samefile(os.getcwd(), tmp_path)
+
+
+@pytest.mark.usefixtures("deleted_folder")
 def test_the_lock_is_free_when_the_program_cannot_leave_the_folder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

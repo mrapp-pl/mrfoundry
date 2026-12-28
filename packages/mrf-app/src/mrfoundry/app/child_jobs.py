@@ -206,8 +206,7 @@ def project_analysis_in_child[R](
 
     It is the only job that writes a file. As in ``analysis_worker.analyze_project``, the file must
     hold the casting model of ``held``, checked before the analysis starts and by the workflow
-    right before it saves. ``finish`` reads the project back,
-    from the ``project_path`` of the run.
+    right before it saves. ``finish`` reads the project back, from the ``project_path`` of the run.
 
     A relative ``project`` is taken against the current folder of this moment. If that was deleted,
     the job raises :class:`FileNotFoundError`.

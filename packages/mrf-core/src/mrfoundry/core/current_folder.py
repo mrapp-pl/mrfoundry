@@ -42,7 +42,7 @@ class FolderForStart:
     folder by then, and what follows (the other arguments, on POSIX the new process too) can take
     seconds. The child gets ``None`` for the object.
 
-    Nothing changes on Windows, which does not delete the current folder of a program.
+    The folder never changes on Windows, which does not delete the current folder of a program.
     """
 
     def __init__(self) -> None:
@@ -81,11 +81,12 @@ class FolderForStart:
             return
         self._active = False
         try:
-            if sys.platform != "win32" and self._deleted is not None:
+            deleted, self._deleted = self._deleted, None
+            if sys.platform != "win32" and deleted is not None:
                 try:
-                    os.fchdir(self._deleted)
+                    os.fchdir(deleted)
                 finally:
-                    os.close(self._deleted)
+                    os.close(deleted)
         finally:
             _CURRENT_FOLDER_LOCK.release()
 

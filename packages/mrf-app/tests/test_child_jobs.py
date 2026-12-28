@@ -413,12 +413,15 @@ def test_an_analysis_and_a_step_import_that_start_together_do_not_disturb_each_o
         except Exception as error:
             outcomes[name] = error
 
-    threads = {name: threading.Thread(target=run, args=(name,), name=name) for name in starts}
+    threads = {
+        name: threading.Thread(target=run, args=(name,), name=name, daemon=True) for name in starts
+    }
     threads[first].start()
     assert asked[first].wait(WAIT_LIMIT_S)
     threads[second].start()
     for thread in threads.values():
-        thread.join()
+        thread.join(WAIT_LIMIT_S)
+        assert not thread.is_alive()
     for reader in step_read_process._idle_step_readers:
         reader.close()
 
