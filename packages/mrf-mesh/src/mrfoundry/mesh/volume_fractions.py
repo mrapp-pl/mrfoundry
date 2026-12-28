@@ -28,9 +28,9 @@ projected area and its first moment in z), and it is clipped again against ``z <
 every face ``k`` it straddles.
 
 **Near-vertical facets** (issue #1070: volume off by up to 6.1e-4 unless they are
-handled). The clipping (:class:`mrfoundry.native.ColumnPieces`) works on the 3D corners of the pieces: every new corner is
-interpolated along an edge of the piece, and the integrals come from a fan of triangles
-over the corners. Nothing divides by the z component of a normal, so a facet whose normal
+handled). The clipping (:class:`mrfoundry.native.ColumnPieces`) works on the 3D corners of
+the pieces: every new corner is interpolated along an edge of the piece, and the integrals
+come from a fan of triangles over the corners. Nothing divides by the z component of a normal, so a facet whose normal
 is horizontal up to rounding (the side facets of a tessellated cylinder, tilted or read
 from STEP) adds a contribution of the size of its tiny projected area, as it should. The
 form that writes each triangle as ``z = c + gx * x + gy * y`` divides by that component,

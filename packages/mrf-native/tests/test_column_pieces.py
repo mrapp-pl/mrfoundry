@@ -246,9 +246,9 @@ def test_no_triangle_and_no_piece() -> None:
 def test_wrong_arguments_are_refused() -> None:
     triangles, column = np.zeros((2, 3, 3)), np.zeros(2, dtype=np.int64)
     with pytest.raises(TypeError, match="triangles must have the dtype float64"):
-        ColumnPieces(triangles.astype(np.float32), column, column, 0.0, 0.0)  # type: ignore[arg-type]
+        ColumnPieces(triangles.astype(np.float32), column, column, 0.0, 0.0)
     with pytest.raises(TypeError, match="column_x must have the dtype int64"):
-        ColumnPieces(triangles, column.astype(np.int32), column, 0.0, 0.0)  # type: ignore[arg-type]
+        ColumnPieces(triangles, column.astype(np.int32), column, 0.0, 0.0)
     for wrong in (np.zeros(()), np.zeros((2, 9)), np.zeros((2, 3, 2))):
         with pytest.raises(ValueError, match="triangles has the wrong shape"):
             ColumnPieces(wrong, column, column, 0.0, 0.0)
