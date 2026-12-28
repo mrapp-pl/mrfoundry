@@ -578,6 +578,21 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   Cancel and use **File > Save as...** with a new file name; the open file then keeps its values.
   See [Saving](../desktop-app.md#saving-and-the-mrcast-file).
 
+### The app says that project settings changed
+
+- **The dialog shows:** "Project settings changed" after **Analyze**, **File > Save** or another
+  action that saves first: "Another program changed the project file \<name> while it was open here.
+  The window now uses the settings of the file:", then each setting with its value before and now.
+  If the new analysis was lost as well, "Analysis not stored" gives the same text.
+- **Cause:** another program (for example `mrf set-mold`, `mrf set-alloy` or a second window) wrote
+  the project file after this window last read or saved it. The values of the file win, also over
+  values you had saved here before (`mrf-app/src/mrfoundry/app/main_window_settings.py`,
+  `changed_settings`).
+- **What to do:** if the new values are right, nothing. Otherwise close the other program or let it
+  finish, set the mold top, the parting plane or the alloy again and save. Running the analysis
+  again does not restore them. The window cannot clear a mold top or an alloy that was not set
+  before. Check the gating inputs, whose heights belong to a mold top.
+
 ### Save as says the casting model could not be imported
 
 - **The dialog shows:** "Cannot save project" after **File > Save as...** of a model opened with
