@@ -41,9 +41,16 @@ from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     zone_moduli,
 )
-from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION, RegionModulus, casting_modulus
+from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD_VERSION,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
+    RegionModulus,
+    VolumeFallback,
+    casting_modulus,
+)
 from mrfoundry.analysis.stored_analysis import (
     predates_triangle_repair,
+    turned_since_stored,
     without_unturned_triangles,
 )
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
@@ -500,6 +507,41 @@ def _stored_values_advice(number: int, record: AnalysisRecord, context: ToolCont
     return _new_analysis_advice(number, context)
 
 
+_OTHER_MODEL_ADVICE: Final = "; run the analysis again on this model"
+"""The end of the warning of the hot spot step that the surface does not fit the grid."""
+_TURNED_SURFACE_MESSAGE: Final = (
+    "the volume V of the modulus V/A is counted in whole voxels, so the modulus of a feeding zone "
+    "can be several percent too large or too small: the triangles were turned after the analysis "
+    "was stored"
+)
+
+
+def _without_other_advice(
+    warnings: Iterable[AnalysisWarning], record: AnalysisRecord, current: Iterable[ImportWarning]
+) -> tuple[AnalysisWarning, ...]:
+    """``warnings`` of the hot spot step for a ``record`` that has a warning about its version.
+
+    When the surface does not fit the grid, the step gives another model as the reason and asks for
+    a new analysis. The warning about the version says what to do, and that can be something else.
+    The reason is not another model either when the import turns the triangles only now
+    (``current`` are its warnings).
+    """
+    quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
+    turned = turned_since_stored(record, current)
+
+    def message(text: str) -> str:
+        if turned:
+            return _TURNED_SURFACE_MESSAGE
+        return text.removesuffix(_OTHER_MODEL_ADVICE)
+
+    return tuple(
+        warning.model_copy(update={"message": message(warning.message)})
+        if warning.quantity == quantity
+        else warning
+        for warning in warnings
+    )
+
+
 def _hot_spots(
     inputs: AnalysisInput,
     context: ToolContext,
@@ -522,11 +564,16 @@ def _hot_spots(
     context.raise_if_cancelled()
     result = analyze_hot_spots(field, imported.mesh)
     context.raise_if_cancelled()
+    about_version = _analysis_version_warnings(
+        record, _stored_values_advice(number, record, context)
+    )
+    steps = [result.warnings, *(zone.warnings for zone in result.zones)]
+    if about_version or _is_of_newer_program(record):
+        steps = [_without_other_advice(step, record, imported.warnings) for step in steps]
     # The stored ones last: a project can hold any number of them, also copies of the others.
     warnings = _warnings(
         imported.warnings,
-        result.warnings,
-        *(zone.warnings for zone in result.zones),
+        *steps,
         without_unturned_triangles(record.warnings, record, imported.warnings),
     )
     last = len(context.loaded.project.analyses)
@@ -537,7 +584,7 @@ def _hot_spots(
         _max_radius_shortfall_m(field),
         (
             *_older_analysis_warnings(number, last),
-            *_analysis_version_warnings(record, _stored_values_advice(number, record, context)),
+            *about_version,
             *warnings,
         ),
     )
