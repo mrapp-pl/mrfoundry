@@ -4186,6 +4186,10 @@ wall [mm]</source>
 <context>
     <name>SolidificationTexts</name>
     <message>
+        <source>Reading the models of the other bodies...</source>
+        <translation>Wczytywanie modeli pozostałych brył...</translation>
+    </message>
+    <message>
         <source>Reading the casting model...</source>
         <translation>Wczytywanie modelu odlewu...</translation>
     </message>
