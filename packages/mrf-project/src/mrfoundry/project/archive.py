@@ -191,7 +191,9 @@ def save_project(
         OSError: The temporary file cannot be created for another reason, or
             ``path`` itself, or that folder, is a symbolic link that loops
             (``errno.ELOOP``, raised before any temporary file is created); the
-            ``filename`` is ``path``. Or the temporary file cannot be written, synced
+            ``filename`` is ``path``. Or ``path`` is a device, a named pipe or a socket
+            (``errno.EINVAL``, raised before any temporary file is created): it is never
+            replaced. Or the temporary file cannot be written, synced
             or moved into place, for example because the disk is full
             (``errno.ENOSPC``): the error keeps its class and ``errno``, its
             ``filename`` is ``path`` and it does not name the temporary file, which
@@ -232,7 +234,10 @@ def save_project(
     _reject_directory(Path(path))
     target = _resolve_save_target(path)
     _check_save_folder(target.parent, path)
-    existing = existing_regular_file(target)
+    try:
+        existing = existing_regular_file(target)
+    except OSError as error:
+        raise _save_write_error(error, os.fspath(target), path) from error
     fd, tmp_name = _create_save_temp_file(target, path)
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -395,18 +400,33 @@ def existing_regular_file(target: Path) -> os.stat_result | None:
     ``mrf-cad``) follow the same rule.
 
     ``None`` means the saved file keeps the owner, group and mode it was created with:
-    ``target`` does not exist or is not a regular file, or the platform is Windows, where
-    ``os.chmod`` only sets the read-only flag.
+    ``target`` does not exist or is a folder, which the caller refuses itself, or the platform
+    is Windows, where ``os.chmod`` only sets the read-only flag.
+
+    Raises:
+        OSError: ``target`` exists but is neither a regular file nor a folder
+            (``errno.EINVAL``). Moving a file onto a device, a named pipe or a socket would
+            replace it by a regular file; for a device such as ``/dev/null`` that breaks the
+            machine (issue #2574). On POSIX also if its status cannot be read.
     """
-    if sys.platform == "win32":
-        return None
     try:
         status = os.stat(target)
     except FileNotFoundError:
         return None
-    if not stat.S_ISREG(status.st_mode):
+    except OSError:
+        if sys.platform == "win32":
+            return None
+        raise
+    if stat.S_ISDIR(status.st_mode):
         return None
-    return status
+    if not stat.S_ISREG(status.st_mode):
+        raise OSError(
+            errno.EINVAL,
+            "the target is not a regular file but a device, a named pipe or a socket, which is "
+            "never replaced",
+            os.fspath(target),
+        )
+    return None if sys.platform == "win32" else status
 
 
 def keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:

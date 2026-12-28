@@ -21,7 +21,7 @@ from mrfoundry.app.mesh_figures import (
     mesh_figures,
 )
 from mrfoundry.core.units import mm_to_m
-from mrfoundry.geometry import t0
+from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL, WallSource
 
@@ -303,3 +303,16 @@ def test_the_module_does_not_load_a_command_module() -> None:
         [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=120
     )
     assert run.stdout.strip() == "[]"
+
+
+def test_the_model_volume_of_an_unknown_orientation_is_not_determined() -> None:
+    faces = np.array(_SOLID.faces)
+    faces[0] = faces[0, ::-1]
+    mesh = SurfaceMesh.from_arrays(_SOLID.vertices_m, faces)
+    generated = generate_voxel_grid(mesh, mm_to_m(5.0), locate_quality=True)
+    figures = _figures(generated)
+    for quantity in (_Q.MODEL_VOLUME, _Q.VOLUME_DEVIATION):
+        assert figures[quantity] == MeshFigure(quantity, (), MeshState.NOT_DETERMINED)
+    lines = _lines(generated)
+    assert lines["model volume"] == "not determined"
+    assert lines["voxel volume deviation"] == "not determined"

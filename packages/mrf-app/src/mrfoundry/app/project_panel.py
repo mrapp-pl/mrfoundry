@@ -7,17 +7,19 @@ or its range with the three edges in the tool tip), the thinnest wall in millime
 estimate with its uncertainty, "not determined" when part of the solid is not resolved; see
 :mod:`mrfoundry.app.wall_text`), the solidification modulus of the whole casting in
 millimeters (ADR 0005; an en dash for analyses stored before it was computed, see
-:mod:`mrfoundry.app.modulus_text`), and the number of warnings. The columns are as wide as
-their headers and contents, and the panel as wide as the columns. The values come in meters
-from the stored :class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only
-(rule 1). A click on a row, or Enter on the selected row, asks the window to show that analysis's
+:mod:`mrfoundry.app.modulus_text`), and the number of warnings that the Distance field panel
+lists for it (issue #2861). A modulus that a new analysis would correct has a warning sign
+(:meth:`ProjectPanel.modulus_notices`). The columns are as wide as their headers and contents, and
+the panel as wide as the columns. The values come in meters from the stored
+:class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only (rule 1).
+A click on a row, or Enter on the selected row, asks the window to show that analysis's
 stored distance field; the arrow keys only move the selection, so moving through the list reads
 no field and opens no message.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -33,7 +35,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
+from mrfoundry.app.analysis_version_text import (
+    analyzed_in_another_size,
+    listed_warnings,
+    newer_analysis_version,
+    predates_triangle_repair,
+)
+from mrfoundry.app.field_panel import (
+    format_mm,
+    format_other_size,
+    format_spacing_mm,
+    format_spacing_range_mm,
+)
 from mrfoundry.app.modulus_text import (
     current_modulus_version,
     modulus_texts,
@@ -58,7 +71,9 @@ from mrfoundry.core.units import (
     format_significant,
     m_to_mm,
 )
+from mrfoundry.geometry.surface_mesh import ImportWarning
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
+from mrfoundry.workflow import ImportResult
 
 __all__ = [
     "DATE_FORMAT",
@@ -235,6 +250,9 @@ class ProjectPanel(QDockWidget):
         self._project: Project | None = None
         self._path: Path | None = None
         self._shown_record: AnalysisRecord | None = None
+        self._current_record: AnalysisRecord | None = None
+        self._imported: ImportResult | None = None
+        self._import_warnings: tuple[ImportWarning, ...] = ()
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
 
@@ -271,6 +289,15 @@ class ProjectPanel(QDockWidget):
         self._fill_list()
         self.retranslate_ui()
 
+    def set_import_warnings(self, import_warnings: Iterable[ImportWarning]) -> None:
+        """Count the warnings of the listed analyses as the Distance field panel lists them.
+
+        ``import_warnings`` are those of reading the model of the project now. They tell whether
+        the import turns triangles that it did not turn when an older version stored an analysis.
+        """
+        self._import_warnings = tuple(import_warnings)
+        self.retranslate_ui()
+
     @property
     def selected_index(self) -> int | None:
         """Index of the selected analysis in ``Project.analyses``, or ``None``."""
@@ -286,12 +313,31 @@ class ProjectPanel(QDockWidget):
         It is found again by its entry after :meth:`set_project`, and is ``None`` when the
         listed project no longer has that entry.
         """
-        if self._shown_record is None or self._project is None:
+        return self._index_of(self._shown_record)
+
+    def _index_of(self, wanted: AnalysisRecord | None) -> int | None:
+        if wanted is None or self._project is None:
             return None
         for index, record in enumerate(self._project.analyses):
-            if record == self._shown_record:
+            if record == wanted:
                 return index
         return None
+
+    def set_current_analysis(self, index: int | None, imported: ImportResult | None = None) -> None:
+        """Name analysis ``index`` in the notices about an older modulus (``None``: no analysis).
+
+        It is the one of :func:`~mrfoundry.app.workflow_status.current_field_analysis`. Without one
+        the notices ask for a new analysis. Like the shown analysis it is found again by its entry
+        after :meth:`set_project`. ``imported`` is the model as it is read now: an analysis of this
+        file in another size gets a notice
+        (:func:`~mrfoundry.app.analysis_version_text.analyzed_in_another_size`).
+        """
+        analyses = self._project.analyses if self._project is not None else []
+        current = None if index is None else analyses[index]
+        if current != self._current_record or imported is not self._imported:
+            self._current_record = current
+            self._imported = imported
+            self.retranslate_ui()
 
     def set_shown(self, index: int | None) -> None:
         """Remember that the window shows analysis ``index`` (``None``: none) and select it.
@@ -376,6 +422,11 @@ class ProjectPanel(QDockWidget):
                 ),
             )
             item.setToolTip(_MODULUS_COLUMN, self.modulus_tool_tip(record))
+            # A screen reader gets the meaning of the warning sign at the modulus and also at the
+            # date, the only cell of the row that the arrow keys reach.
+            notices = "\n".join(self.modulus_notices(record))
+            for column in (0, _MODULUS_COLUMN):
+                item.setData(column, Qt.ItemDataRole.AccessibleDescriptionRole, notices)
         self._fit_columns()
 
     def _fit_columns(self) -> None:
@@ -463,7 +514,8 @@ class ProjectPanel(QDockWidget):
     def modulus_cell_text(self, record: AnalysisRecord) -> str:
         """Solidification modulus of a stored analysis for the table, in millimeters.
 
-        An en dash for an analysis stored before the modulus was computed.
+        An en dash for an analysis stored before the modulus was computed. A warning sign
+        follows a modulus with a notice (:meth:`modulus_notices`).
         """
         if record.modulus is None:
             return _EN_DASH
@@ -471,36 +523,97 @@ class ProjectPanel(QDockWidget):
         if texts.modulus_mm is None:
             return self.tr("undefined")
         number = self.number(texts.modulus_mm)
-        if outdated_modulus_version(record.modulus) is not None:
+        if self.modulus_notices(record):
             return f"{number} {_WARNING_SIGN}"
         return number
 
     def modulus_tool_tip(self, record: AnalysisRecord) -> str:
-        """Tool tip of the modulus cell: what the modulus is and its V and A."""
+        """Tool tip of the modulus cell: what the modulus is, its V and A and its notices."""
         if record.modulus is None:
             return self.tr("Not computed: this analysis was stored before the modulus was added")
         texts = modulus_texts(record.modulus)
         tip = self.tr(
             "Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²"
         ).format(volume=self.number(texts.volume_cm3), area=self.number(texts.area_cm2))
+        return "\n".join((tip, *self.modulus_notices(record)))
+
+    def modulus_notices(self, record: AnalysisRecord) -> list[str]:
+        """Why the stored modulus is not to be used, and what to do; empty when it can be used.
+
+        It was computed with the model in another size, with an older method, or from triangles that
+        the import turns today
+        (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`). The notices ask for
+        a new analysis, or the last one names the current analysis (:meth:`set_current_analysis`).
+        """
+        if record.modulus is None:
+            return []
+        notices = []
+        instead = self.current_analysis_text()
+        size = analyzed_in_another_size(record, self._imported)
+        if size is not None:
+            advise = not instead and newer_analysis_version(record) is None
+            notices.append(
+                format_other_size(size, advise=advise, decimal_point=self.decimal_point())
+            )
+        # One notice asks for a new analysis: the one about the size, when there is one.
+        asked = bool(instead) or size is not None
         stored = outdated_modulus_version(record.modulus)
         if stored is not None:
-            tip += "\n" + self.outdated_modulus_text(stored)
-        return tip
+            notices.append(self.outdated_modulus_text(stored, named=asked))
+        if predates_triangle_repair(record):
+            notices.append(
+                self.tr(
+                    "Stored before the program turned triangles that face the wrong way at import; "
+                    "the modulus can be wrong."
+                )
+                if asked
+                else self.tr(
+                    "Stored before the program turned triangles that face the wrong way at import; "
+                    "the modulus can be wrong. Run the analysis again."
+                )
+            )
+        if notices and instead:
+            notices.append(instead)
+        return notices
 
-    def outdated_modulus_text(self, stored_version: str) -> str:
-        """The notice for a modulus computed with an older method version."""
+    def current_analysis_text(self) -> str:
+        """Which analysis to show instead of an older one, or ``""`` without one."""
+        index = self._index_of(self._current_record)
+        if index is None or self._current_record is None:
+            return ""
+        date = format_analysis_time(self._current_record.created_at, DATE_FORMAT)
         return self.tr(
-            "Computed with an older modulus method (v{stored}, current v{current}); "
-            "run the analysis again."
-        ).format(stored=stored_version, current=current_modulus_version())
+            "The analysis in row {row} of the Project panel ({date}) is current: show that one "
+            "instead."
+        ).format(row=index + 1, date=date)
+
+    def outdated_modulus_text(self, stored_version: str, *, named: bool = False) -> str:
+        """The notice for a modulus computed with an older method version.
+
+        It asks for a new analysis unless a current one is ``named`` or another notice asks for it.
+        """
+        text = (
+            self.tr("Computed with an older modulus method (v{stored}, current v{current}).")
+            if named
+            else self.tr(
+                "Computed with an older modulus method (v{stored}, current v{current}); "
+                "run the analysis again."
+            )
+        )
+        return text.format(stored=stored_version, current=current_modulus_version())
 
     def _row(self, record: AnalysisRecord) -> list[str]:
         wall = self.wall_cell_text(record)
+        warnings = listed_warnings(
+            record.warnings,
+            record,
+            self._import_warnings,
+            analyzed_in_another_size(record, self._imported),
+        )
         return [
             format_analysis_time(record.created_at, DATE_FORMAT),
             format_spacing_range_mm(record.spacing_m, decimal_point=self.decimal_point()),
             wall,
             self.modulus_cell_text(record),
-            str(len(record.warnings)),
+            str(len(warnings)),
         ]

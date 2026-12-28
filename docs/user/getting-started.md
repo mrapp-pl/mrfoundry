@@ -41,7 +41,8 @@ still depends on what is open, so each panel stays hidden until it has something
    the file manager does the same as this entry with that file
    ([Drag and drop](../desktop-app.md#drag-and-drop)). If you opened a model with **Open
    model...** after all, **File > Save as...** creates a project from it; an analysis you ran
-   before that is not stored in the new project, so run **Analyze** again.
+   before that is not stored in the new project, so run **Analyze** again. The app asks before it
+   clears the results ("Analysis results will be lost").
 2. For an STL file the app asks "Length unit of the coordinates in \<file name>:" in a dialog
    titled "STL unit". An STL file has no unit, so a wrong answer scales the whole model (by 1000
    for millimeters read as meters) ([STL unit question](../desktop-app.md#stl-unit-question)). A
@@ -118,7 +119,9 @@ the surface of the casting; these distances together are the *distance field*.
    [`mrf analyze`](../cli.md#mrf-analyze).
 2. The status bar follows the stages. While the job runs, the actions that would conflict are
    disabled ([Analysis](../desktop-app.md#analysis),
-   [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). With a project
+   [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). To stop the
+   analysis, press **Cancel** in the status bar or choose **Analysis > Cancel the running
+   operation** ([Canceling a job](../desktop-app.md#canceling-a-job)). With a project
    open the result is stored in the project file at once.
 3. When it ends the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
    \<count>."
@@ -134,9 +137,9 @@ The numbers a first session needs:
 
 - "Voxel spacing": the edge lengths of one voxel along x, y and z.
 - "Thinnest wall": the thickness of the thinnest wall, marked "(estimate)" when the app estimated
-  it (with its uncertainty after ±) or "(given)" when you entered it. "not found" or "not
-  determined (part of the solid is not resolved)" means that the voxel grid gives no reliable
-  figure.
+  it (with its uncertainty after ±, unless the estimate is fewer than four voxels across) or
+  "(given)" when you entered it. "not found" or "not determined (part of the solid is not
+  resolved)" means that the voxel grid gives no reliable figure.
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning.
 - "Maximum distance": the largest distance from a voxel center inside the casting to its surface. It

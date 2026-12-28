@@ -94,6 +94,7 @@ INVENTED = Wording(
     riser_selection="Vojoj ({risers})",
     grid_check_value="Anka\u016d: {}",
     grid_check="Du kradoj",
+    casting_mass="Maso kun {}",
     quote="<{}> (vi skribu)",
     run="{tool} #{number}",
     other_text="alia {}",

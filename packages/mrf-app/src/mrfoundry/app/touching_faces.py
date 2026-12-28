@@ -151,7 +151,9 @@ def check_touching_faces(mesh: SurfaceMesh) -> TouchingFaces:
 def _ranges(start: np.ndarray, end: np.ndarray) -> np.ndarray:
     """The integers of every range ``start[k] <= i < end[k]``, one range after another."""
     sizes = end - start
-    return np.repeat(start - (np.cumsum(sizes) - sizes), sizes) + np.arange(sizes.sum())
+    first = np.repeat(start - (np.cumsum(sizes) - sizes), sizes)
+    result: np.ndarray = first + np.arange(sizes.sum())
+    return result
 
 
 @dataclass(frozen=True)
@@ -374,13 +376,14 @@ def precompute_touching_faces(result: ImportResult) -> None:
 def warnings_settle_the_area(result: ImportResult) -> bool:
     """Whether the import warnings make :func:`check_touching_faces` needless or meaningless.
 
-    An overlap warning withholds the area anyway, and the test means nothing for normals that
-    are not consistently outwards.
+    A warning about bodies that overlap, or about a surface that runs through itself, withholds
+    the area anyway, and the test means nothing for normals that are not consistently outwards.
     """
     return any(
         w.code
         in (
             ImportWarningCode.OVERLAPPING_SHELLS,
+            ImportWarningCode.SELF_CROSSING,
             ImportWarningCode.INCONSISTENT_WINDING,
             ImportWarningCode.INVERTED,
         )

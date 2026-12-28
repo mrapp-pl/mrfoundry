@@ -24,4 +24,7 @@ class StepReadTimeoutError(StepError):
 
 
 class StepReadCrashError(StepError):
-    """The process that reads a STEP file with OCCT stopped (crashed) before it answered."""
+    """The process that reads a STEP file with OCCT could not start or stopped before it answered.
+
+    The message tells the two cases apart. In the first one the file was not read.
+    """

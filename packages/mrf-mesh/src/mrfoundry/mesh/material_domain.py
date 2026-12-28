@@ -182,9 +182,10 @@ The domain keeps one byte per cell. Voxelizing a body takes the memory of a voxe
 own bounding box (:mod:`mrfoundry.mesh.generate`, "Memory"), not of the domain, and is released
 before the next body, except for one byte per cell of the boxes of all bodies but sand. With
 several metal bodies the box around all metal also takes one byte per cell for the body of
-each cell (two bytes with more than 255 metal bodies) while the domain is built. Counts
-and faces are taken from about ``_SLAB_CELLS`` cells at a time. So the memory that grows with
-the mold is the one byte per cell.
+each cell (two bytes with more than 255 metal bodies). It stays as long as the
+:class:`GeneratedMaterialDomain` (``body_ids``), and while the domain is built there are two of
+them for a moment. Counts and faces are taken from about ``_SLAB_CELLS`` cells at a time. So the
+memory that grows with the mold is the one byte per cell.
 
 All quantities are SI. Nothing here is a physical constant; the numerical parameters are
 named and marked as such.
@@ -196,7 +197,7 @@ import hashlib
 import math
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import cached_property
 from typing import Any, Final
@@ -205,7 +206,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
 from mrfoundry.mesh.alignment import (
     AXES,
     COORDINATE_BAND_ULPS,
@@ -990,6 +991,14 @@ class GeneratedMaterialDomain:
         cut_faces: The faces of the metal on the sides without sand, in the order of the bodies.
         mold_above_open_top_m: The height of the mold above the highest open top asked for; it
             replaces ``sand_thickness_m`` on that side. ``None`` when it was left out.
+        metal_bodies: Names of the metal bodies in the order given. The first one is number 1 in
+            ``body_ids``.
+        body_ids: Which metal body each cell belongs to, read-only, on the box of the metal
+            cells: the number of the body, or 0 in the mold. A cell where bodies overlap belongs
+            to the body that got it (:attr:`BodyCells.cell_count`), so a body can have fewer
+            cells here than its own volume holds. One byte per cell for up to 255 metal bodies,
+            two or more above that. ``None`` with one metal body: all metal is its.
+        body_ids_low: Cell of the domain where ``body_ids`` starts; (0, 0, 0) without it.
     """
 
     domain: MaterialDomain
@@ -1004,6 +1013,10 @@ class GeneratedMaterialDomain:
     open_tops: tuple[OpenTop, ...] = ()
     cut_faces: tuple[CutFace, ...] = ()
     mold_above_open_top_m: float | None = None
+    metal_bodies: tuple[str, ...] = ()
+    # Left out of == and hash(), which an array does not have.
+    body_ids: NDArray[np.unsignedinteger[Any]] | None = field(default=None, compare=False)
+    body_ids_low: tuple[int, int, int] = (0, 0, 0)
 
     @property
     def has_warnings(self) -> bool:
@@ -1422,6 +1435,11 @@ def generate_material_domain(
     # Only consistently oriented triangles tell the surface towards the mold from the faces
     # where bodies, or the shells of one body, touch.
     surface = _joined_surface([(given[index].surface_mesh, metal[index].faces) for index in metal])
+    # The joined surface has no import of its own. The largest deflection holds for all bodies, so a
+    # coarse one can hide a thin crossing in another one.
+    deflection_m = max(
+        (recorded_deflection_m(given[index].surface_mesh) for index in metal), default=0.0
+    )
     surface_known = all(fill.oriented for fill in metal.values())
     # The metal regions that can have a staircase.
     stepped = {
@@ -1538,6 +1556,10 @@ def generate_material_domain(
 
     around_metal = _with_one_layer(ids, metal_low - corner, metal_high - corner)
     border = _MetalBorder.of(around_metal, tags, table.metal_ids, layout.spacing_m)
+    body_ids: NDArray[np.unsignedinteger[Any]] | None = None
+    if tags is not None:
+        body_ids = tags[1:-1, 1:-1, 1:-1].copy()  # without the layer that the border needs
+        body_ids.flags.writeable = False
     del tags
     attribution: SurfaceAttribution | None = None
     if surface_known:
@@ -1546,6 +1568,7 @@ def generate_material_domain(
             table,
             grid.layout([int(a) - 1 for a in metal_low], around_metal.shape),
             surface,
+            deflection_m,
         )
         attribution = _without_faces(attribution, (*open_faces, *cut_faces))
     interfaces = _metal_interfaces(domain, attribution, border)
@@ -1580,6 +1603,9 @@ def generate_material_domain(
         open_tops=open_faces,
         cut_faces=cut_faces,
         mold_above_open_top_m=mold_height,
+        metal_bodies=tuple(given[index].name for index in tag_of),
+        body_ids=body_ids,
+        body_ids_low=(0, 0, 0) if body_ids is None else (xa, ya, za),
     )
 
 
@@ -2486,13 +2512,18 @@ def _around_edges[T: np.generic](cells: NDArray[T], axis: int) -> list[NDArray[T
 
 
 def _attribute_metal(
-    ids: NDArray[np.uint8], table: MaterialTable, layout: GridLayout, surface: SurfaceMesh
+    ids: NDArray[np.uint8],
+    table: MaterialTable,
+    layout: GridLayout,
+    surface: SurfaceMesh,
+    deflection_m: float,
 ) -> SurfaceAttribution:
     """The surface of the metal split among the metal IDs."""
     metal = np.zeros(MAX_MATERIAL_ID + 1, dtype=np.uint8)
     metal[list(table.metal_ids)] = table.metal_ids
     labels = metal[ids]
-    return attribute_surface(VoxelGrid.from_layout(layout, labels != 0), labels, surface)
+    grid = VoxelGrid.from_layout(layout, labels != 0)
+    return attribute_surface(grid, labels, surface, deflection_m=deflection_m)
 
 
 def _metal_interfaces(

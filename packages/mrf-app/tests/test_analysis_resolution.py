@@ -87,20 +87,21 @@ def _analyze(window: "MainWindow", wait_until: WaitUntil, resolution: object | N
 
 
 def _record_calls(monkeypatch: pytest.MonkeyPatch, name: str) -> list[dict[str, Any]]:
-    """Wrap ``mrfoundry.app.analysis_worker.<name>``; return the list of its calls."""
-    from mrfoundry.app import analysis_worker
+    """Wrap ``mrfoundry.app.child_jobs.<name>``; return the list of its calls."""
+    from mrfoundry.app import child_jobs
 
-    real = getattr(analysis_worker, name)
+    real = getattr(child_jobs, name)
     calls: list[dict[str, Any]] = []
 
     def recording(*args: Any, **kwargs: Any) -> Any:
         calls.append({"args": args, "kwargs": kwargs})
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(analysis_worker, name, recording)
+    monkeypatch.setattr(child_jobs, name, recording)
     return calls
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_default_is_automatic(
     window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -122,6 +123,7 @@ def test_default_is_automatic(
     assert calls[0]["kwargs"]["thinnest_wall_m"] is None
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_chosen_values_reach_the_model_analysis(
     window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -137,6 +139,7 @@ def test_chosen_values_reach_the_model_analysis(
     assert calls[1]["kwargs"]["thinnest_wall_m"] is None
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_chosen_values_reach_the_project_analysis_and_the_record(
     project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -158,6 +161,7 @@ def test_chosen_values_reach_the_project_analysis_and_the_record(
     assert f"{_SPACING_MM:g}" in project_window.statusBar().currentMessage()
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_analyze_action_asks_and_cancel_starts_nothing(
     window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -218,6 +222,7 @@ def test_dialog_allows_both_values_as_the_cli_does(qapp: "QApplication") -> None
     assert dialog.resolution == both
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_both_values_reach_the_project_analysis_and_the_record(
     project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -500,6 +505,7 @@ def test_parse_length_uses_the_cli_check() -> None:
             parse_length_mm(bad)
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_chosen_values_survive_saving_unsaved_changes_first(
     project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -789,6 +795,7 @@ def test_the_buttons_stay_on_a_screen_too_low_for_the_texts(
     assert dialog.frameGeometry().top() >= 0
     assert dialog.frameGeometry().bottom() < screen_px
     for widget in (dialog.error_label, dialog.buttons):
+        assert widget.parentWidget() is dialog  # not in the part that scrolls
         assert dialog.rect().contains(widget.geometry())
     area = dialog.scroll_area
 
@@ -910,7 +917,7 @@ def test_no_text_is_clipped_after_a_language_change_in_the_open_dialog(
 def test_on_a_low_screen_focus_starts_on_the_first_checkbox_and_shows_on_the_texts(
     window: "MainWindow", qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
     from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
@@ -930,14 +937,22 @@ def test_on_a_low_screen_focus_starts_on_the_first_checkbox_and_shows_on_the_tex
     QTest.keyClick(dialog.spacing_check, Qt.Key.Key_Tab)
     assert _focused(qapp, dialog) is area
     with_focus = dialog.grab().toImage()
-    dialog.wall_check.setFocus()
+    # With the keyboard: after setFocus() the style draws no focus frame at all.
+    QTest.keyClick(area, Qt.Key.Key_Backtab)
+    assert _focused(qapp, dialog) is dialog.spacing_check
     area.verticalScrollBar().setValue(0)
-    margin = area.geometry().adjusted(-3, -3, 3, 3)
     without_focus = dialog.grab().toImage()
-    row = [with_focus.pixel(x, margin.top()) for x in range(margin.left(), margin.right())]
-    assert row != [
-        without_focus.pixel(x, margin.top()) for x in range(margin.left(), margin.right())
+    changed = [
+        QPoint(x, y)
+        for x in range(with_focus.width())
+        for y in range(with_focus.height())
+        if with_focus.pixel(x, y) != without_focus.pixel(x, y)
     ]
+    # The frame is around the texts: on all four sides, and nothing changes farther out.
+    frame = area.geometry().adjusted(-3, -3, 3, 3)
+    assert {point.x() for point in changed} >= {frame.left(), frame.right()}
+    assert {point.y() for point in changed} >= {frame.top(), frame.bottom()}
+    assert [point for point in changed if not frame.contains(point)] == []
     dialog.close()
 
 

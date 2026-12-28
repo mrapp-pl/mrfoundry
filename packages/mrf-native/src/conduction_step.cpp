@@ -7,11 +7,19 @@
 // CMakeLists.txt for GCC and Clang, and by the pragma below for MSVC.
 //
 // Order of the work. The grid is cut into blocks of planes of equal x. A thread goes through its
-// block plane by plane and row by row, and keeps the conductivities of two planes and the heat
-// through the x faces between them. All other work arrays are rows, which stay in the cache.
+// block plane by plane and row by row, and keeps the resistances of the half cells of two planes
+// and the heat through the x faces between them. All other work arrays are rows, which stay in the
+// cache.
+//
+// Speed. Divisions take most of the time, and vector instructions do two of them in the time of
+// one. They round like the scalar ones, so this changes no bit. The compilers use them for loops
+// without a branch and without a table lookup. So the lookups come first: a row is cut into runs of
+// cells with the same material and in the same piece of a curve, and the cells of a run share all
+// coefficients. The grids of castings have long runs: most cells are sand, and sand changes slowly.
+// In a grid without any runs the step is slower than one that looks up every cell.
 //
 // Balance. The heat through a face is a function of the cell on its lower side and the one on
-// its upper side, in this order (face_heat). It is added to the lower cell and subtracted from
+// its upper side, in this order (heat_through). It is added to the lower cell and subtracted from
 // the upper one. Within a block it is computed once. The faces between two blocks are computed
 // twice, once by each block, from the same arrays by the same function with the same order of
 // the two cells, so both get the same bits, and what one block adds the other subtracts.
@@ -23,6 +31,7 @@
 #include "conduction_step.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -53,7 +62,7 @@ constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
 
 // Settings of the work split. They change the speed, never the result. A thread takes longer to
 // start than a small block takes to compute. More blocks than threads even out their load, but
-// every block computes the conductivities of two planes that its neighbors compute as well.
+// every block computes the half cells of two planes that its neighbors compute as well.
 constexpr std::size_t kMinCellsPerThread = 4096;
 constexpr std::size_t kBlocksPerThread = 4;
 
@@ -75,15 +84,70 @@ bool all_finite(const std::vector<double>& values) {
     return std::all_of(values.begin(), values.end(), [](double v) { return std::isfinite(v); });
 }
 
-// The segment [node, next node) that holds `at`; the last node belongs to the last segment.
-// `at` must lie within the nodes. `guess` is any segment: neighbors are mostly in the same one.
-std::size_t segment_of(const std::vector<double>& nodes, double at, std::size_t guess) noexcept {
-    if (guess + 1 < nodes.size() && nodes[guess] <= at && at < nodes[guess + 1]) {
-        return guess;
+// Whether `count` values are all finite. A value is not if its exponent has only ones, and then
+// adding one to the exponent carries into the sign bit, which was cleared.
+bool all_finite(const double* values, std::size_t count) noexcept {
+    constexpr std::uint64_t kExponent = 0x7FF0'0000'0000'0000;
+    constexpr std::uint64_t kOne = 0x0010'0000'0000'0000;
+    std::uint64_t carries = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        carries |= (std::bit_cast<std::uint64_t>(values[i]) & kExponent) + kOne;
     }
-    const auto after = std::upper_bound(nodes.begin(), nodes.end(), at);
-    const auto segment = static_cast<std::size_t>(after - nodes.begin()) - 1;
-    return std::min(segment, nodes.size() - 2);
+    return (carries >> 63) == 0;
+}
+
+// The piece that holds `at`, which must not lie before the first one.
+template <typename Piece>
+const Piece& piece_at(const std::vector<Piece>& pieces, double at) noexcept {
+    const auto after =
+        std::upper_bound(pieces.begin() + 1, pieces.end(), at,
+                         [](double value, const Piece& piece) { return value < piece.low; });
+    return *(after - 1);
+}
+
+// Whether `count` values all lie in `piece`. The loop has no early end, so that it is vectorized.
+template <typename Piece>
+bool all_in(const Piece& piece, const double* values, std::size_t count) noexcept {
+    const double low = piece.low;
+    const double high = piece.high;
+    std::uint64_t outside = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        outside |= values[i] >= low && values[i] < high ? 0U : 1U;
+    }
+    return outside == 0;
+}
+
+// The end of the run of values in `piece` that starts at `begin`.
+template <typename Piece>
+std::size_t run_end(const Piece& piece, const double* values, std::size_t begin,
+                    std::size_t end) noexcept {
+    constexpr std::size_t kAtOnce = 32;
+    std::size_t i = begin + 1;
+    while (i < end) {
+        const std::size_t count = std::min(kAtOnce, end - i);
+        if (!all_in(piece, values + i, count)) {
+            break;
+        }
+        i += count;
+    }
+    while (i < end && all_in(piece, values + i, 1)) {
+        ++i;
+    }
+    return i;
+}
+
+// Heat in W through `count` faces with one contact resistance, from the upper cells into the lower
+// ones.
+void heat_through(std::size_t count, double area, double contact,
+                  const double* __restrict lower_half, const double* __restrict upper_half,
+                  const double* __restrict lower_temperature,
+                  const double* __restrict upper_temperature, double* __restrict heat) noexcept {
+    for (std::size_t i = 0; i < count; ++i) {
+        const double conductance = area / (lower_half[i] + contact + upper_half[i]);
+        const double through = conductance * (upper_temperature[i] - lower_temperature[i]);
+        // Towards a cell outside, `through` may be NaN: its temperature can be anything.
+        heat[i] = conductance > 0.0 ? through : 0.0;
+    }
 }
 
 // A sum that carries the rounding error of every addition along and adds it at the end. Its own
@@ -114,17 +178,21 @@ ConductionStep::ConductionStep(const std::array<std::size_t, 3>& grid_shape,
     : shape_(grid_shape),
       plane_cells_(grid_shape[1] * grid_shape[2]),
       cells_(grid_shape[0] * plane_cells_),
-      material_ids_(material_ids, material_ids + cells_),
       volume_(spacing[0] * spacing[1] * spacing[2]),
       contact_resistance_(std::move(contact_resistance)),
       contact_size_(contact_size) {
     require(cells_ > 0, "material_ids must hold at least one cell");
     for (std::size_t axis = 0; axis < 3; ++axis) {
         area_[axis] = volume_ / spacing[axis];
-        half_width_[axis] = spacing[axis] / 2.0;
         require(std::isfinite(spacing[axis]) && spacing[axis] > 0.0 &&
                     std::isnormal(volume_) && std::isnormal(area_[axis]),
                 "spacing_m must be three positive lengths whose product is a normal number");
+        const double half = spacing[axis] / 2.0;
+        const auto same = std::find(half_widths_.begin(), half_widths_.end(), half);
+        width_of_[axis] = static_cast<std::size_t>(same - half_widths_.begin());
+        if (same == half_widths_.end()) {
+            half_widths_.push_back(half);
+        }
     }
     for (const MaterialCurves& curves : materials) {
         add_material(curves);
@@ -138,14 +206,30 @@ ConductionStep::ConductionStep(const std::array<std::size_t, 3>& grid_shape,
                     "contact_resistance must be infinite for material ID 0");
         }
     }
-    for (std::size_t cell = 0; cell < cells_; ++cell) {
-        const std::uint8_t id = material_ids_[cell];
-        if (id >= contact_size_ || (id != 0 && materials_[id].node_temperature.empty())) {
-            refuse("material_ids has the ID " + std::to_string(id) + " at " + where(cell) +
-                   ", which has no curves or no contact resistance");
-        }
-    }
+    add_rows(material_ids);
     add_outer_faces(outer_faces);
+}
+
+void ConductionStep::add_rows(const std::uint8_t* material_ids) {
+    const std::size_t nz = shape_[2];
+    row_first_run_.push_back(0);
+    for (std::size_t first = 0; first < cells_; first += nz) {
+        const std::uint8_t* ids = material_ids + first;
+        for (std::size_t z = 0; z < nz; ++z) {
+            if (z > 0 && ids[z] == ids[z - 1]) {
+                runs_.back().end = z + 1;
+                continue;
+            }
+            if (ids[z] >= contact_size_ ||
+                (ids[z] != 0 && materials_[ids[z]].temperature.empty())) {
+                refuse("material_ids has the ID " + std::to_string(ids[z]) + " at " +
+                       where(first + z) + ", which has no curves or no contact resistance");
+            }
+            runs_.push_back({z + 1, ids[z]});
+        }
+        row_first_run_.push_back(runs_.size());
+    }
+    runs_.shrink_to_fit();
 }
 
 void ConductionStep::add_material(const MaterialCurves& curves) {
@@ -153,7 +237,7 @@ void ConductionStep::add_material(const MaterialCurves& curves) {
     require(curves.material_id >= 1 && curves.material_id <= 255,
             name + " is outside 1 to 255");
     Material& material = materials_[static_cast<std::size_t>(curves.material_id)];
-    require(material.node_temperature.empty(), name + " is given twice");
+    require(material.temperature.empty(), name + " is given twice");
 
     const std::size_t nodes = curves.node_temperature.size();
     require(nodes >= 2 && curves.node_enthalpy.size() == nodes &&
@@ -165,13 +249,29 @@ void ConductionStep::add_material(const MaterialCurves& curves) {
             name + ": the nodes of the enthalpy curve must be finite and must not decrease");
     require(std::isfinite(curves.enthalpy_rounding) && curves.enthalpy_rounding >= 0.0,
             name + ": the enthalpy rounding must be finite and not negative");
-    material.curvature.resize(nodes - 1);
+    const std::vector<double>& enthalpy = curves.node_enthalpy;
+    const std::vector<double>& temperature = curves.node_temperature;
+    // An enthalpy outside the curve by rounding gets the temperature of the end: 0 * s is zero.
+    const auto constant = [&](double low, double high, double at) {
+        material.temperature.push_back({low, high, low, 1.0, 0.0, at, at});
+    };
+    // Where nodes are equal, the last segment that starts there counts, as in the lookup.
+    const auto after = std::upper_bound(enthalpy.begin(), enthalpy.end(), enthalpy.front());
+    const auto first = std::min(static_cast<std::size_t>(after - enthalpy.begin()), nodes - 1) - 1;
+    constant(enthalpy.front() - curves.enthalpy_rounding, enthalpy.front(), temperature[first]);
     for (std::size_t i = 0; i + 1 < nodes; ++i) {
-        material.curvature[i] = curves.quadratic[i] / curves.linear[i];
+        const double curvature = curves.quadratic[i] / curves.linear[i];
         require(std::isfinite(curves.linear[i]) && curves.linear[i] > 0.0 &&
-                    std::isfinite(material.curvature[i]),
+                    std::isfinite(curvature),
                 name + ": every segment of the enthalpy curve must rise");
+        material.temperature.push_back({enthalpy[i], enthalpy[i + 1], enthalpy[i],
+                                        curves.linear[i], curvature, temperature[i],
+                                        temperature[i + 1]});
     }
+    // `high` is not part of a piece, but the end with the rounding is still accepted.
+    constant(enthalpy.back(),
+             std::nextafter(enthalpy.back() + curves.enthalpy_rounding, kInfinity),
+             temperature.back());
 
     const std::size_t points = curves.conductivity_temperature.size();
     require(points >= 1 && curves.conductivity.size() == points,
@@ -180,23 +280,17 @@ void ConductionStep::add_material(const MaterialCurves& curves) {
                 std::all_of(curves.conductivity.begin(), curves.conductivity.end(),
                             [](double value) { return value > 0.0; }),
             name + ": the conductivity must be positive and finite");
-    material.conductivity_slope.resize(points - 1);
+    const std::vector<double>& at = curves.conductivity_temperature;
+    const std::vector<double>& value = curves.conductivity;
+    material.conductivity.push_back({-kInfinity, at.front(), at.front(), 0.0, value.front()});
     for (std::size_t i = 0; i + 1 < points; ++i) {
-        const double width =
-            curves.conductivity_temperature[i + 1] - curves.conductivity_temperature[i];
-        material.conductivity_slope[i] =
-            (curves.conductivity[i + 1] - curves.conductivity[i]) / width;
-        require(width > 0.0 && std::isfinite(material.conductivity_slope[i]),
+        const double width = at[i + 1] - at[i];
+        const double slope = (value[i + 1] - value[i]) / width;
+        require(width > 0.0 && std::isfinite(slope),
                 name + ": the temperatures of the conductivity must increase");
+        material.conductivity.push_back({at[i], at[i + 1], at[i], slope, value[i]});
     }
-
-    material.node_enthalpy = curves.node_enthalpy;
-    material.linear = curves.linear;
-    material.lowest_enthalpy = curves.node_enthalpy.front() - curves.enthalpy_rounding;
-    material.highest_enthalpy = curves.node_enthalpy.back() + curves.enthalpy_rounding;
-    material.conductivity_temperature = curves.conductivity_temperature;
-    material.conductivity = curves.conductivity;
-    material.node_temperature = curves.node_temperature;
+    material.conductivity.push_back({at.back(), kInfinity, at.back(), 0.0, value.back()});
 }
 
 void ConductionStep::add_outer_faces(const std::vector<OuterFaceGroup>& groups) {
@@ -206,8 +300,7 @@ void ConductionStep::add_outer_faces(const std::vector<OuterFaceGroup>& groups) 
         require(std::isfinite(group.temperature), "the temperature of outer faces must be finite");
         require(group.resistance >= 0.0, "the resistance of outer faces must not be negative");
         const auto axis = static_cast<std::size_t>(group.axis);
-        face_groups_.push_back(
-            {area_[axis], 2.0 * half_width_[axis], group.temperature, group.resistance});
+        face_groups_.push_back({axis, group.temperature, group.resistance});
         count += group.cells.size();
     }
     outer_faces_.reserve(count);
@@ -215,7 +308,7 @@ void ConductionStep::add_outer_faces(const std::vector<OuterFaceGroup>& groups) 
         for (const std::int64_t index : groups[group].cells) {
             // A negative index becomes a very large one.
             const auto cell = static_cast<std::size_t>(index);
-            require(index >= 0 && cell < cells_ && material_ids_[cell] != 0,
+            require(index >= 0 && cell < cells_ && material_id_at(cell) != 0,
                     "an outer face has the cell " + std::to_string(index) +
                         ", which is not in the domain");
             outer_faces_.push_back({cell, group});
@@ -241,9 +334,11 @@ void ConductionStep::add_outer_faces(const std::vector<OuterFaceGroup>& groups) 
 }
 
 ConductionStep::Workspace ConductionStep::make_workspace() const {
+    const std::vector<double> half_cells(half_widths_.size() * plane_cells_);
     const std::vector<double> plane(plane_cells_);
     const std::vector<double> row(shape_[2]);
-    return {plane, plane, plane, row, row, row, row, row, row};
+    const std::vector<double> row_faces(shape_[2] + 1);
+    return {half_cells, half_cells, plane, row, row, row, row_faces, row};
 }
 
 std::string ConductionStep::where(std::size_t cell) const {
@@ -252,82 +347,141 @@ std::string ConductionStep::where(std::size_t cell) const {
            std::to_string(in_plane / shape_[2]) + ", " + std::to_string(in_plane % shape_[2]) + ")";
 }
 
-// The first cell from `begin` to `end` - 1 in the domain whose value is not finite, or kNone.
-std::size_t ConductionStep::first_not_finite(const double* values, std::size_t begin,
-                                             std::size_t end) const {
-    for (std::size_t cell = begin; cell < end; ++cell) {
-        if (!std::isfinite(values[cell]) && material_ids_[cell] != 0) {
-            return cell;
+// The material ID of a cell. It looks through the runs of its row.
+std::uint8_t ConductionStep::material_id_at(std::size_t cell) const {
+    const Run* run = runs_.data() + row_first_run_[cell / shape_[2]];
+    while (run->end <= cell % shape_[2]) {
+        ++run;
+    }
+    return run->material_id;
+}
+
+// The first cell in the domain and the rows from `begin_row` to `end_row` - 1 whose value is not
+// finite, or kNone.
+std::size_t ConductionStep::first_not_finite(const double* values, std::size_t begin_row,
+                                             std::size_t end_row) const {
+    for (std::size_t row = begin_row; row < end_row; ++row) {
+        const double* row_values = values + row * shape_[2];
+        std::size_t z = 0;
+        for (const Run* run = runs_.data() + row_first_run_[row]; z < shape_[2]; ++run) {
+            if (run->material_id == 0 || all_finite(row_values + z, run->end - z)) {
+                z = run->end;
+                continue;
+            }
+            for (; z < run->end; ++z) {
+                if (!std::isfinite(row_values[z])) {
+                    return row * shape_[2] + z;
+                }
+            }
         }
     }
     return kNone;
 }
 
-// Conductivities of the cells of plane `x`. A cell outside the domain gets infinity, so that its
-// half of a face adds no resistance; the contact resistance blocks the heat there.
-void ConductionStep::plane_conductivity(std::size_t x, const double* temperature,
-                                        double* result) const {
-    const std::uint8_t* ids = material_ids_.data() + x * plane_cells_;
-    const double* temperatures = temperature + x * plane_cells_;
-    std::size_t segment = 0;
-    for (std::size_t cell = 0; cell < plane_cells_; ++cell) {
-        if (ids[cell] == 0) {
-            result[cell] = kInfinity;
+// The resistance of half of each cell of plane `x` to heat through 1 m2, across each of
+// half_widths_: one plane of values after the other. It is zero for a cell outside the domain,
+// where the contact resistance blocks the heat.
+void ConductionStep::half_resistances(std::size_t x, const double* temperature,
+                                      double* result) const {
+    const std::size_t nz = shape_[2];
+    for (std::size_t i = 0; i < half_widths_.size() * shape_[1]; ++i) {
+        const double half = half_widths_[i / shape_[1]];
+        const std::size_t row = x * shape_[1] + i % shape_[1];
+        const double* __restrict at = temperature + row * nz;
+        double* __restrict resistance = result + i * nz;
+        std::size_t z = 0;
+        for (const Run* run = runs_.data() + row_first_run_[row]; z < nz; ++run) {
+            if (run->material_id == 0) {
+                std::fill(resistance + z, resistance + run->end, 0.0);
+                z = run->end;
+                continue;
+            }
+            const std::vector<ConductivityPiece>& pieces =
+                materials_[run->material_id].conductivity;
+            while (z < run->end) {
+                const ConductivityPiece piece = piece_at(pieces, at[z]);
+                const std::size_t end = run_end(piece, at, z, run->end);
+                for (; z < end; ++z) {
+                    resistance[z] = half / (piece.slope * (at[z] - piece.node) + piece.value);
+                }
+            }
+        }
+    }
+}
+
+// Heat in W through the faces between two rows, from the upper row into the lower one.
+void ConductionStep::heat_between_rows(const CellRow& lower, const CellRow& upper,
+                                       std::size_t axis, double* heat) const {
+    const Run* lower_run = lower.runs;
+    const Run* upper_run = upper.runs;
+    for (std::size_t z = 0; z < shape_[2];) {
+        const std::size_t end = std::min(lower_run->end, upper_run->end);
+        heat_through(end - z, area_[axis], contact(*lower_run, *upper_run),
+                     lower.half_resistance + z, upper.half_resistance + z, lower.temperature + z,
+                     upper.temperature + z, heat + z);
+        lower_run += lower_run->end == end ? 1 : 0;
+        upper_run += upper_run->end == end ? 1 : 0;
+        z = end;
+    }
+}
+
+// Heat in W through the faces between the cells of a row: heat[z] from cell z + 1 into cell z.
+void ConductionStep::heat_within_row(const CellRow& row, double* heat) const {
+    const auto through = [&](std::size_t begin, std::size_t end, double resistance) {
+        heat_through(end - begin, area_[2], resistance, row.half_resistance + begin,
+                     row.half_resistance + begin + 1, row.temperature + begin,
+                     row.temperature + begin + 1, heat + begin);
+    };
+    const Run* run = row.runs;
+    std::size_t z = 0;
+    for (; run->end < shape_[2]; z = run->end, ++run) {
+        through(z, run->end - 1, contact(*run, *run));
+        through(run->end - 1, run->end, contact(run[0], run[1]));
+    }
+    through(z, run->end - 1, contact(*run, *run));
+}
+
+// The temperatures of the cells of `row`, whose enthalpies and temperatures the pointers give.
+// Outside the domain it sets both to zero. Returns the first cell whose enthalpy is outside the
+// curve of its material, or kNone.
+//
+// The temperature is the root s of the quadratic of its segment, in the form that
+// mrfoundry.solid.enthalpy derives.
+std::size_t ConductionStep::row_temperatures(std::size_t row, double* __restrict enthalpy,
+                                             double* __restrict temperature) const {
+    std::size_t first_outside = kNone;
+    std::size_t z = 0;
+    for (const Run* run = runs_.data() + row_first_run_[row]; z < shape_[2]; ++run) {
+        if (run->material_id == 0) {
+            std::fill(enthalpy + z, enthalpy + run->end, 0.0);
+            std::fill(temperature + z, temperature + run->end, 0.0);
+            z = run->end;
             continue;
         }
-        const Material& material = materials_[ids[cell]];
-        const std::vector<double>& nodes = material.conductivity_temperature;
-        const double at = temperatures[cell];
-        if (at <= nodes.front()) {
-            result[cell] = material.conductivity.front();
-        } else if (at >= nodes.back()) {
-            result[cell] = material.conductivity.back();
-        } else {
-            segment = segment_of(nodes, at, segment);
-            result[cell] = material.conductivity_slope[segment] * (at - nodes[segment]) +
-                           material.conductivity[segment];
+        const std::vector<EnthalpyPiece>& pieces = materials_[run->material_id].temperature;
+        while (z < run->end) {
+            if (!(enthalpy[z] >= pieces.front().low && enthalpy[z] < pieces.back().high)) {
+                first_outside = std::min(first_outside, row * shape_[2] + z);  // also NaN
+                temperature[z] = 0.0;
+                ++z;
+                continue;
+            }
+            const EnthalpyPiece piece = piece_at(pieces, enthalpy[z]);
+            const std::size_t end = run_end(piece, enthalpy, z, run->end);
+            for (; z < end; ++z) {
+                const double r = (enthalpy[z] - piece.node) / piece.linear;
+                // Both limits only remove rounding: the exact root is real and at most 1. They are
+                // written with ?: because std::max keeps GCC from vectorizing the loop.
+                const double square = 1.0 + 4.0 * piece.curvature * r;
+                const double root = std::sqrt(square < 0.0 ? 0.0 : square);
+                const double share = 2.0 * r / (1.0 + root);
+                const double s = 1.0 < share ? 1.0 : share;
+                const double between = piece.left + (piece.right - piece.left) * s;
+                temperature[z] = s == 1.0 ? piece.right : between;
+            }
         }
     }
-}
-
-// The temperature at an enthalpy that the curve accepts: the root s of the quadratic of its
-// segment, in the form that mrfoundry.solid.enthalpy derives. `segment` is a guess and gets the
-// segment.
-double ConductionStep::temperature_at(const Material& material, double enthalpy,
-                                      std::size_t& segment) noexcept {
-    const std::vector<double>& nodes = material.node_enthalpy;
-    if (enthalpy >= nodes.back()) {
-        return material.node_temperature.back();
-    }
-    const double at = std::max(enthalpy, nodes.front());
-    segment = segment_of(nodes, at, segment);
-    const double r = (at - nodes[segment]) / material.linear[segment];
-    const double q = material.curvature[segment];
-    // Both limits only remove rounding: the exact root is real and at most 1.
-    const double root = std::sqrt(std::max(1.0 + 4.0 * q * r, 0.0));
-    const double s = std::min(2.0 * r / (1.0 + root), 1.0);
-    const double left = material.node_temperature[segment];
-    const double right = material.node_temperature[segment + 1];
-    return s == 1.0 ? right : left + (right - left) * s;
-}
-
-// Heat in W through the faces between `count` pairs of cells, from the upper into the lower one.
-void ConductionStep::face_heat(const CellRow& lower, const CellRow& upper, std::size_t axis,
-                               std::size_t count, double* contact, double* heat) const {
-    for (std::size_t i = 0; i < count; ++i) {
-        contact[i] = contact_resistance_[lower.material_id[i] * contact_size_ +
-                                         upper.material_id[i]];
-    }
-    const double area = area_[axis];
-    const double half = half_width_[axis];
-    for (std::size_t i = 0; i < count; ++i) {
-        const double resistance =
-            half / lower.conductivity[i] + contact[i] + half / upper.conductivity[i];
-        const double conductance = area / resistance;
-        const double through = conductance * (upper.temperature[i] - lower.temperature[i]);
-        // Towards a cell outside, `through` may be NaN: its temperature can be anything.
-        heat[i] = conductance > 0.0 ? through : 0.0;
-    }
+    return first_outside;
 }
 
 // Computes the planes from `begin` to `end` - 1. Returns the first cell whose new enthalpy is
@@ -339,110 +493,93 @@ std::size_t ConductionStep::advance_planes(std::size_t begin, std::size_t end,
     const std::size_t nx = shape_[0];
     const std::size_t ny = shape_[1];
     const std::size_t nz = shape_[2];
-    const auto cells_at = [&](std::size_t x, std::size_t y, std::size_t z,
-                              const std::vector<double>& conductivity) -> CellRow {
-        const std::size_t cell = (x * ny + y) * nz + z;
-        return {material_ids_.data() + cell, conductivity.data() + y * nz + z,
-                before.temperature + cell};
+    // The row at (x, y), for the faces normal to `axis`.
+    const auto cells_at = [&](std::size_t x, std::size_t y, std::size_t axis,
+                              const std::vector<double>& half) -> CellRow {
+        const std::size_t row = x * ny + y;
+        return {runs_.data() + row_first_run_[row],
+                half.data() + width_of_[axis] * plane_cells_ + y * nz,
+                before.temperature + row * nz};
     };
     std::size_t first_outside = kNone;
-    std::size_t segment = 0;
 
-    plane_conductivity(begin, before.temperature, work.conductivity_next.data());
     if (begin == 0) {
         std::fill(work.x_heat.begin(), work.x_heat.end(), 0.0);
+        half_resistances(begin, before.temperature, work.half_next.data());
     } else {
-        plane_conductivity(begin - 1, before.temperature, work.conductivity_here.data());
+        half_resistances(begin - 1, before.temperature, work.half_next.data());
+        std::swap(work.half_here, work.half_next);
+        half_resistances(begin, before.temperature, work.half_next.data());
         for (std::size_t y = 0; y < ny; ++y) {
-            face_heat(cells_at(begin - 1, y, 0, work.conductivity_here),
-                      cells_at(begin, y, 0, work.conductivity_next), 0, nz, work.contact.data(),
-                      work.x_heat.data() + y * nz);
+            heat_between_rows(cells_at(begin - 1, y, 0, work.half_here),
+                              cells_at(begin, y, 0, work.half_next), 0,
+                              work.x_heat.data() + y * nz);
         }
     }
 
     for (std::size_t x = begin; x < end; ++x) {
-        std::swap(work.conductivity_here, work.conductivity_next);
+        std::swap(work.half_here, work.half_next);
         if (x + 1 < nx) {
-            plane_conductivity(x + 1, before.temperature, work.conductivity_next.data());
+            half_resistances(x + 1, before.temperature, work.half_next.data());
         }
         CompensatedSum outer_heat;
         std::size_t face = plane_first_face_[x];
         std::fill(work.y_heat_lower.begin(), work.y_heat_lower.end(), 0.0);
 
         for (std::size_t y = 0; y < ny; ++y) {
-            const CellRow here = cells_at(x, y, 0, work.conductivity_here);
-            const std::size_t first = (x * ny + y) * nz;
-            double* rate = work.heat_rate.data();
+            const std::size_t row = x * ny + y;
+            const std::size_t first = row * nz;
 
-            // x_heat holds the heat through the lower x faces and takes that of the upper ones.
-            double* x_lower = work.x_heat.data() + y * nz;
-            double* x_upper = work.x_heat_upper.data();
+            // The heat through the upper faces of the row. That through the lower ones is there:
+            // x_heat has it from the plane before, y_heat_lower from the row before.
+            double* __restrict x_lower = work.x_heat.data() + y * nz;
+            double* __restrict x_upper = work.x_heat_upper.data();
             if (x + 1 < nx) {
-                face_heat(here, cells_at(x + 1, y, 0, work.conductivity_next), 0, nz,
-                          work.contact.data(), x_upper);
+                heat_between_rows(cells_at(x, y, 0, work.half_here),
+                                  cells_at(x + 1, y, 0, work.half_next), 0, x_upper);
             } else {
                 std::fill_n(x_upper, nz, 0.0);
             }
-            for (std::size_t z = 0; z < nz; ++z) {
-                rate[z] = x_upper[z] - x_lower[z];
-                x_lower[z] = x_upper[z];
-            }
-
-            const double* y_lower = work.y_heat_lower.data();
-            double* y_upper = work.y_heat_upper.data();
+            const double* __restrict y_lower = work.y_heat_lower.data();
+            double* __restrict y_upper = work.y_heat_upper.data();
             if (y + 1 < ny) {
-                face_heat(here, cells_at(x, y + 1, 0, work.conductivity_here), 1, nz,
-                          work.contact.data(), y_upper);
+                heat_between_rows(cells_at(x, y, 1, work.half_here),
+                                  cells_at(x, y + 1, 1, work.half_here), 1, y_upper);
             } else {
                 std::fill_n(y_upper, nz, 0.0);
             }
+            // z_heat[z] is the heat through the lower face of cell z. Its two ends stay zero.
+            double* __restrict z_heat = work.z_heat.data();
+            heat_within_row(cells_at(x, y, 2, work.half_here), z_heat + 1);
+
+            double* __restrict rate = work.heat_rate.data();
             for (std::size_t z = 0; z < nz; ++z) {
-                rate[z] = rate[z] + y_upper[z] - y_lower[z];
+                rate[z] = x_upper[z] - x_lower[z] + y_upper[z] - y_lower[z] + z_heat[z + 1] -
+                          z_heat[z];
+                x_lower[z] = x_upper[z];
             }
             std::swap(work.y_heat_lower, work.y_heat_upper);
-
-            double* z_heat = work.z_heat.data();
-            face_heat(here, cells_at(x, y, 1, work.conductivity_here), 2, nz - 1,
-                      work.contact.data(), z_heat);
-            z_heat[nz - 1] = 0.0;
-            rate[0] += z_heat[0];
-            for (std::size_t z = 1; z < nz; ++z) {
-                rate[z] = rate[z] + z_heat[z] - z_heat[z - 1];
-            }
 
             for (; face < plane_first_face_[x + 1] && outer_faces_[face].cell < first + nz;
                  ++face) {
                 const FaceGroup& group = face_groups_[outer_faces_[face].group];
                 const std::size_t z = outer_faces_[face].cell - first;
+                const CellRow cells = cells_at(x, y, group.axis, work.half_here);
+                // half / k has the bits of width / (2 * k), as NumpyUpdateStep computes it.
                 const double conductance =
-                    group.area / (group.width / (2.0 * here.conductivity[z]) + group.resistance);
-                const double through = conductance * (group.temperature - here.temperature[z]);
+                    area_[group.axis] / (cells.half_resistance[z] + group.resistance);
+                const double through = conductance * (group.temperature - cells.temperature[z]);
                 rate[z] += through;
                 outer_heat.add(through);
             }
 
+            const double* __restrict old_enthalpy = before.enthalpy + first;
+            double* __restrict new_enthalpy = after.enthalpy + first;
             for (std::size_t z = 0; z < nz; ++z) {
-                after.enthalpy[first + z] =
-                    before.enthalpy[first + z] + step_per_volume * rate[z];
+                new_enthalpy[z] = old_enthalpy[z] + step_per_volume * rate[z];
             }
-            for (std::size_t z = 0; z < nz; ++z) {
-                const std::size_t cell = first + z;
-                const std::uint8_t id = material_ids_[cell];
-                if (id == 0) {
-                    after.enthalpy[cell] = 0.0;
-                    after.temperature[cell] = 0.0;
-                    continue;
-                }
-                const Material& material = materials_[id];
-                const double enthalpy = after.enthalpy[cell];
-                if (!(enthalpy >= material.lowest_enthalpy &&
-                      enthalpy <= material.highest_enthalpy)) {  // also NaN
-                    first_outside = std::min(first_outside, cell);
-                    after.temperature[cell] = 0.0;
-                    continue;
-                }
-                after.temperature[cell] = temperature_at(material, enthalpy, segment);
-            }
+            first_outside = std::min(
+                first_outside, row_temperatures(row, new_enthalpy, after.temperature + first));
         }
         plane_heat[x] = outer_heat.value();
     }
@@ -462,23 +599,25 @@ double ConductionStep::advance(const OldState& before, const NewState& after, do
     const std::size_t blocks = workers == 1 ? 1 : std::min(nx, workers * kBlocksPerThread);
     const auto first_plane = [&](std::size_t block) { return block * nx / blocks; };
 
-    std::vector<std::size_t> first_bad(blocks, kNone);
-    const auto refuse_first_bad = [&](const char* name, const double* values, const char* text) {
+    const auto refuse_first_bad = [&](const std::vector<std::size_t>& first_bad, const char* name,
+                                      const double* values, const char* text) {
         const std::size_t cell = *std::min_element(first_bad.begin(), first_bad.end());
         if (cell != kNone) {
             refuse(std::string(name) + " is " + number(values[cell]) + " at " + where(cell) +
-                   text + std::to_string(material_ids_[cell]));
+                   text + std::to_string(material_id_at(cell)));
         }
     };
-    const auto require_finite = [&](const char* field, const double* old_values) {
-        for_each_block(blocks, workers, [&](std::size_t, std::size_t block) {
-            first_bad[block] = first_not_finite(old_values, first_plane(block) * plane_cells_,
-                                                first_plane(block + 1) * plane_cells_);
-        });
-        refuse_first_bad(field, old_values, ", which has the material ID ");
-    };
-    require_finite("the old enthalpy_j_per_m3", before.enthalpy);
-    require_finite("the old temperature_k", before.temperature);
+    std::vector<std::size_t> bad_enthalpy(blocks, kNone);
+    std::vector<std::size_t> bad_temperature(blocks, kNone);
+    for_each_block(blocks, workers, [&](std::size_t, std::size_t block) {
+        const std::size_t begin = first_plane(block) * shape_[1];
+        const std::size_t end = first_plane(block + 1) * shape_[1];
+        bad_enthalpy[block] = first_not_finite(before.enthalpy, begin, end);
+        bad_temperature[block] = first_not_finite(before.temperature, begin, end);
+    });
+    const char* const in_material = ", which has the material ID ";
+    refuse_first_bad(bad_enthalpy, "the old enthalpy_j_per_m3", before.enthalpy, in_material);
+    refuse_first_bad(bad_temperature, "the old temperature_k", before.temperature, in_material);
 
     // Allocated here, before the first value is written.
     std::vector<double> plane_heat(nx);
@@ -487,11 +626,13 @@ double ConductionStep::advance(const OldState& before, const NewState& after, do
     for (std::size_t worker = 0; worker < workers; ++worker) {
         work.push_back(make_workspace());
     }
+    std::vector<std::size_t> first_outside(blocks, kNone);
     for_each_block(blocks, workers, [&](std::size_t worker, std::size_t block) {
-        first_bad[block] = advance_planes(first_plane(block), first_plane(block + 1), before, after,
-                                          step_per_volume, work[worker], plane_heat.data());
+        first_outside[block] =
+            advance_planes(first_plane(block), first_plane(block + 1), before, after,
+                           step_per_volume, work[worker], plane_heat.data());
     });
-    refuse_first_bad("the new enthalpy_j_per_m3", after.enthalpy,
+    refuse_first_bad(first_outside, "the new enthalpy_j_per_m3", after.enthalpy,
                      ", which is outside the enthalpy table of the material ID ");
     CompensatedSum outer_heat;
     for (const double heat : plane_heat) {

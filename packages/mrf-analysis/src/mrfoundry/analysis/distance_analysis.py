@@ -17,8 +17,8 @@
   with the same :func:`mrfoundry.mesh.estimate_thinnest_wall` on the field computed here;
 * warnings (rule 11): those of the grid generation, plus, for a bare grid, when fewer than
   ``min_voxels_across_wall`` voxels span the thinnest wall or no voxel lies inside the
-  solid; and, for a generated grid, when separate bodies lie less than one voxel diagonal apart
-  or meet in a sharp notch, so that the field is the distance to the nearest outside voxel center
+  solid; and, for a generated grid, when bodies that touch or overlap meet in a sharp notch, so
+  that the field is the distance to the nearest outside voxel center
   (:data:`BODY_GAP_QUANTITY`; see "The warning about the gap" below);
 * the wall-clock time of each stage, measured with :func:`time.perf_counter`. Grid
   generation happens before this function is called, so its time is recorded only when
@@ -43,7 +43,10 @@ too narrow for that ball, anywhere in the casting: the grid may close it, and th
 both sides counts as one. Two equal plates with a closed gap between them get about twice the
 distance of one. The warning gives the voxel diagonal but no
 width of the gap, because the search stops at the first gap it finds
-(:func:`mrfoundry.mesh.shell_gaps.shells_face_across_gap`).
+(:func:`mrfoundry.mesh.shell_gaps.shells_face_across_gap`). A gap between two separate bodies has no
+such warning: the generator lists it with its width and place, and says what it does to the
+distances (:mod:`mrfoundry.mesh.near_bodies`). This one is then given only when bodies that touch or
+overlap also meet in a notch.
 
 The distance field is not converted to a modulus here: the modulus is V/A of a region of
 the voxel grid (ADR 0005, option 1), computed by :mod:`mrfoundry.analysis.modulus` from the
@@ -61,7 +64,12 @@ from typing import Any, Literal
 
 from mrfoundry.analysis._checks import real_number_as_float
 from mrfoundry.analysis._provenance import warning_provenance
-from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
+from mrfoundry.analysis.edt_field import (
+    DistanceField,
+    DistanceReference,
+    distance_field_m,
+    gap_within_a_body,
+)
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import (
@@ -71,6 +79,7 @@ from mrfoundry.mesh import (
     WallEstimate,
     estimate_thinnest_wall,
 )
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_WALL_QUANTITY,
     hidden_section_warnings,
@@ -92,12 +101,13 @@ __all__ = [
 ANALYSIS_NAME = "mrfoundry.analysis.distance_field"
 """Name of this analysis in the provenance."""
 
-ANALYSIS_VERSION = "5"
+ANALYSIS_VERSION = "6"
 """Version of this analysis. Bump it whenever the same grid would give a different result."""
 
 BODY_GAP_QUANTITY = "body_gap_width"
-"""Quantity name of the warning that separate bodies lie less than one voxel diagonal apart, so
-the field is not measured to the surface (module docstring). It has no value, only the range."""
+"""Quantity name of the warning that bodies that touch or overlap leave a gap below one voxel
+diagonal, so the field is not measured to the surface (module docstring). It has no value, only the
+range."""
 
 STAGE_GRID_GENERATION = "grid_generation"
 """Timing key of the grid generation (measured by the caller)."""
@@ -302,6 +312,11 @@ def analyze_distance_field(
         and generated.surface_mesh is not None
         and field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
         and voxel_grid.mask.any()  # without an inside voxel there is no distance to qualify
+        # A gap between two bodies has the warning of the generator, which says the same.
+        and (
+            not any(w.quantity == NEAR_BODIES_QUANTITY for w in generated.warnings)
+            or gap_within_a_body(voxel_grid, generated.surface_mesh, parallel=parallel)
+        )
     ):
         warnings.append(_body_gap_warning(math.hypot(*voxel_grid.spacing_m)))
     no_inside = estimate is None and not voxel_grid.mask.any()
@@ -337,13 +352,13 @@ def _body_gap_warning(diagonal_m: float) -> RuleWarning:
         quantity=BODY_GAP_QUANTITY,
         valid_range=ValidityRange(min=diagonal_m, max=math.inf, unit="m"),
         message=(
-            "separate bodies of the model lie less than one voxel diagonal "
-            f"({format_significant(m_to_mm(diagonal_m))} mm) apart, or touch or overlap and meet "
-            "in a sharp notch, so the distance field of the whole casting is measured to voxel "
-            "centers outside it and not to its surface: distances can be too large by up to about "
-            "one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid "
-            "does not resolve; a finer voxel spacing may help with a gap but not with a notch, and "
-            "bodies that form one casting should be merged in CAD"
+            "bodies of the model that touch or overlap meet in a sharp notch or leave slits "
+            "between them, narrower than one voxel diagonal "
+            f"({format_significant(m_to_mm(diagonal_m))} mm), so the distance field of the whole "
+            "casting is measured to voxel centers outside it and not to its surface: distances can "
+            "be too large by up to about one voxel diagonal, and by more next to gaps, holes, "
+            "voids and notches that the grid does not resolve; bodies that form one casting should "
+            "be merged in CAD"
         ),
     )
 
