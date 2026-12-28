@@ -639,8 +639,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   - *Joined through another body:* the grid joins both to another body, or to a chain of them,
     and so makes one casting of them. Their own gap can be open on the grid.
   - *Kept apart:* the grid does not join them. A riser does not feed the casting across the gap.
-    A body so thin that no voxel center lies in it is missing from the grid and also reads "kept
-    apart".
+    A body so thin that no voxel center lies in it is missing from the grid and also counts as
+    kept apart.
 
   Which of these it is depends on where the voxel centers lie, so it can change with the voxel
   spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
