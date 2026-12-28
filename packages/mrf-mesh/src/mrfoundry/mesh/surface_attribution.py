@@ -105,7 +105,8 @@ bodies one copy counts at any distance (issue #2684). Only the cut surface is lo
 copies next to each other the first that is not inside another one always counts. Voids that
 overlap are not covered: farther apart than this, the surface of each counts (issue #2685). The
 triangles of earlier shells in the same plane as a triangle are found once, from the triangles,
-allowing for the tilt that rounding gives the normal of a long, narrow triangle
+allowing for the tilt that rounding gives the normal of a long, narrow triangle and, far from the
+origin, for the facets of a shared curved surface that do not line up
 (:data:`_COPLANAR_SEARCH_RADIUS`, :func:`_extra_tilt_rad`). Example: the riser of the example above
 reaching 50 mm into the cube, its four sides flush with those of the cube: ``A`` is again 800 cm2,
 not the 1000 cm2 of both outer surfaces.
@@ -911,8 +912,8 @@ def _coplanar_partners(
     triangles of the shell itself, by the number of the ``whole`` triangle each is a part of. Of
     these, any triangle has one nearly in its plane, itself, so the trees hold the planes beside
     the centroids. Without them, every pair of the long triangles of a bar is a pair to test. A
-    pair is lost where rounding tilts a plane by more than twice that;
-    then both copies count.
+    pair is lost where rounding tilts a plane by more than twice the radius of that search; then
+    both copies count.
     """
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
