@@ -206,14 +206,17 @@ the rows ([hot-spots.md](../measurements/hot-spots.md#box-and-metal-2026-12-25) 
   plus 19 bytes per voxel
   ([measurement](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28)). No
   measured run needed more; another run or computer can.
-- The time range in the question is 2.5 to 81.6 s: the rows with at least 5 x 10^6 voxels in the
-  metal or 2 x 10^7 cells. With at most 8 332 triangles the longest was 30 s. A model with many
-  triangles takes longer: the plate cut into 1 290 432 triangles took 3.4 times as long as with 8 332.
+- The time range in the question is 4.0 to 100.4 s, measured in the window from the click to the
+  result in the panel ([measurement](../measurements/hot-spots.md#times-of-the-window-2026-12-28)): the shapes with
+  at least 5 x 10^6 voxels in the metal or 2 x 10^7 cells. With at most 8 332 triangles the longest was
+  39 s. A model with many triangles takes longer: in the table the plate cut into 1 290 432 triangles
+  took 3.4 times as long as with 8 332.
 - The convergence check at h/2 (the whole check: grids and distance fields at h and h/2, the hot
-  spots on both, the comparison) was measured in the same session. The app asks from 625 000 voxels
-  in the metal or 2.5 x 10^6 cells of the box, both at h. The question gives 5.0 to 41.4 s, the rows
-  from 1.0 x 10^6 voxels at h with at most 8 332 triangles, on four threads and on one. The plate
-  with 1 290 432 triangles took longer, 46.5 s, at only 638 611 voxels at h. The memory estimate of
+  spots on both, the comparison) was measured in the same way. The app asks from 625 000 voxels
+  in the metal or 2.5 x 10^6 cells of the box, both at h. The question gives 6.3 to 52.3 s,
+  measured in the window from 1.0 x 10^6 voxels at h with at most 8 332 triangles, on four threads and on
+  one; the command gives 5.0 to 41.4 s, measured in one process. In one process the plate with
+  1 290 432 triangles took longer, 46.5 s, at only 638 611 voxels at h. The memory estimate of
   the app is 149 MiB plus 338 bytes per cell of the box plus 461 bytes per voxel in the metal, both at
   h, again for the window and its child process. `mrf hot-spots --convergence` runs the check in its
   own process and gives 250 bytes per cell plus 543 bytes per voxel.
