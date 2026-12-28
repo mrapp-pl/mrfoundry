@@ -436,7 +436,7 @@ class MainWindow(QMainWindow):
         self._elapsed_timer.timeout.connect(self._on_elapsed_tick)
         self._closed = False
         self._legend_refit_pending = False
-        self._analysis_failed = False
+        self._analysis_failure: main_window_analysis.AnalysisFailure | None = None
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
         # The open project as the window last read it from its file or wrote it, without the
