@@ -2794,6 +2794,34 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Analiza nie powiodła się.</translation>
     </message>
     <message>
+        <source>The analysis finished, but it was not stored.</source>
+        <translation>Analiza zakończyła się, ale nie została zapisana.</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but it is not known whether it was stored.</source>
+        <translation>Analiza zakończyła się, ale nie wiadomo, czy została zapisana.</translation>
+    </message>
+    <message>
+        <source>The new analysis is stored in the project, but it is not shown.</source>
+        <translation>Nowa analiza jest zapisana w projekcie, ale nie jest wyświetlana.</translation>
+    </message>
+    <message>
+        <source>No new analysis: the project file now holds another casting model.</source>
+        <translation>Brak nowej analizy: plik projektu zawiera teraz inny model odlewu.</translation>
+    </message>
+    <message>
+        <source>The window shows the earlier stored analysis of {date}: voxel spacing {spacing} mm, warnings: {count}.</source>
+        <translation>Okno pokazuje wcześniejszą zapisaną analizę z {date}: rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
+    </message>
+    <message>
+        <source>The window shows the earlier analysis: voxel spacing {spacing} mm, warnings: {count}.</source>
+        <translation>Okno pokazuje wcześniejszą analizę: rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
+    </message>
+    <message>
+        <source>The earlier analysis is not stored in the project: another program replaced the file.</source>
+        <translation>Wcześniejsza analiza nie jest zapisana w projekcie: inny program podmienił plik.</translation>
+    </message>
+    <message>
         <source>Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}.</source>
         <translation>Zapisana analiza z {date}. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
