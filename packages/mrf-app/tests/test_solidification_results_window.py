@@ -620,6 +620,63 @@ def test_a_long_name_does_not_make_the_window_wider(
     assert window.file_label.y() < window.open_button.geometry().bottom()
 
 
+@pytest.mark.parametrize("scale", [1.0, 1.25])
+def test_a_long_name_with_spaces_does_not_make_the_window_too_high(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scale: float,
+) -> None:
+    monkeypatch.setattr(
+        "mrfoundry.app.solidification_results_window.load_playback",
+        lambda _path: load_playback(results),
+    )
+    window = make_window()
+    font = window.font()
+    font.setPointSizeF(font.pointSizeF() * scale)
+    window.setFont(font)
+    window.show()
+    assert _open(qapp, window, results.with_name("copy of the cover " * 8 + ".h5"))
+    width_px, height_px = _smallest(qapp, window)
+    assert width_px >= 440  # narrower, the notes would take too many lines
+    assert height_px <= 720
+    assert window.file_label.y() > window.open_button.geometry().bottom()
+    _assert_texts_are_whole(window)
+
+
+def test_the_name_is_beside_the_button_whenever_it_fits_there(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "mrfoundry.app.solidification_results_window.load_playback",
+        lambda _path: load_playback(results),
+    )
+    window = make_window()
+    window.show()
+    assert _open(qapp, window, results.with_name("casting_4711_solidification.h5"))
+
+    def beside() -> bool:
+        return window.file_label.y() < window.open_button.geometry().bottom()
+
+    _resize(qapp, window, 1000, 760)
+    assert beside()
+    _smallest(qapp, window)
+    assert not beside()
+    _resize(qapp, window, 1000, 760)
+    assert beside()
+    # A larger font takes the place away without a change of the text or of the width.
+    font = window.font()
+    font.setPointSizeF(font.pointSizeF() * 6)
+    window.file_label.setFont(font)
+    for _ in range(5):
+        qapp.processEvents()
+    assert not beside()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the 3D view has no size to measure")
 @pytest.mark.parametrize("language", ["en", "pl"])
 @pytest.mark.parametrize("case", ["finished", "stopped", "message"])

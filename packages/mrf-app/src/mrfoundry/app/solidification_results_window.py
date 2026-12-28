@@ -17,8 +17,9 @@ it could add is a cancel. While a file is read, the window refuses to close, as 
 during a job. An open result stays until the new one has been read, so both are in memory then.
 
 **Size.** A file name without spaces breaks between any two characters, so it does not make the
-window wider; a long one gets a row of its own. The 3D view and all texts keep the height they need
-at the width the window has. In a low window the list of warnings, which scrolls, gives way first.
+window wider; a name that does not fit beside the button gets a row of its own. The 3D view and all
+texts keep the height they need at the width the window has. In a low window the list of warnings,
+which scrolls, gives way first.
 
 **Warnings** are shown in English, as they are in the file. Everything else is translated.
 """
@@ -195,6 +196,8 @@ class SolidificationResultsWindow(QWidget):
         self.open_button.setAutoDefault(False)
         top.addWidget(self.open_button)
         self.file_label = self._file_text_label()
+        # It never sets the width of the window: a name that does not fit goes below the button.
+        self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.file_label, 1)
         # Takes the free width only while the file has a row of its own.
         top.addStretch(0)
@@ -262,26 +265,32 @@ class SolidificationResultsWindow(QWidget):
 
     # -- size --------------------------------------------------------------------------
 
-    def _show_file_text(self, text: str) -> None:
-        """Show ``text`` beside the button, or in a row of its own when its name has to break."""
-        label = self.file_label
-        label.set_full_text(text)
-        layout = self.layout()
+    def _place_file_label(self) -> None:
+        """Put the name of the file beside the button if it fits there on one line, else below."""
+        layout, top, label = self.layout(), self._top_row, self.file_label
         assert isinstance(layout, QVBoxLayout)
-        layout.removeWidget(label)
-        self._top_row.removeWidget(label)
-        if label.text() == text:
-            self._top_row.insertWidget(1, label, 1)
+        margins = layout.contentsMargins()
+        others = (self.open_button, self.quantity_label, self.quantity_combo)
+        free_px = self.width() - margins.left() - margins.right()
+        free_px -= sum(widget.sizeHint().width() + top.spacing() for widget in others)
+        beside = label.fontMetrics().horizontalAdvance(label.full_text()) <= free_px
+        if beside == (top.indexOf(label) >= 0):
+            return
+        if beside:
+            layout.removeWidget(label)
+            top.insertWidget(1, label, 1)
         else:
+            top.removeWidget(label)
             layout.insertWidget(layout.indexOf(self.message_label), label)
 
     def _keep_texts_whole(self) -> None:
-        """Let the window be no lower than its texts and the 3D view need at its present width.
+        """Place the texts for the present width and let the window be no lower than they need.
 
         Qt takes the least height of a window from texts of one line, which cuts off wrapped ones.
         """
         layout = self.layout()
         if layout is not None:
+            self._place_file_label()
             height = layout.totalMinimumHeightForWidth(self.width())
             if height != self.minimumHeight():
                 self.setMinimumHeight(height)
@@ -590,10 +599,10 @@ class SolidificationResultsWindow(QWidget):
             self.warnings_text.setPlainText(text)
         if playback is None or path is None:
             self.setWindowTitle(self.tr("Solidification results"))
-            self._show_file_text(self.tr("No results file is open."))
+            self.file_label.set_full_text(self.tr("No results file is open."))
             return
         self.setWindowTitle(self.tr("{file} - Solidification results").format(file=path.name))
-        self._show_file_text(self.tr("File: {file}").format(file=path.name))
+        self.file_label.set_full_text(self.tr("File: {file}").format(file=path.name))
         if warnings:
             self.warnings_label.setText(
                 self.tr("Warnings in the file, in English ({count}):").format(count=len(warnings))
