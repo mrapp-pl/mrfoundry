@@ -52,6 +52,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.stored_analysis import (
     predates_triangle_repair,
     turned_since_stored,
+    with_casting_named,
     without_unturned_triangles,
 )
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
@@ -576,7 +577,7 @@ def _hot_spots(
     warnings = _warnings(
         imported.warnings,
         *steps,
-        without_unturned_triangles(record.warnings, record, imported.warnings),
+        with_casting_named(without_unturned_triangles(record.warnings, record, imported.warnings)),
     )
     last = len(context.loaded.project.analyses)
     return (

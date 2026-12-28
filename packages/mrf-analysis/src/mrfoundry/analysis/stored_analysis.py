@@ -16,8 +16,15 @@ from collections.abc import Iterable
 from typing import Final
 
 from mrfoundry.analysis.modulus import (
+    CASTING_NAME,
+    CASTING_REGION,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
+    MODULUS_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
@@ -29,6 +36,7 @@ __all__ = [
     "IMPORT_QUANTITY",
     "predates_triangle_repair",
     "turned_since_stored",
+    "with_casting_named",
     "without_unturned_triangles",
 ]
 
@@ -49,6 +57,20 @@ _ORIENTATION_QUANTITIES: Final = frozenset(
 :data:`FIRST_TRIANGLE_REPAIR_GRID_VERSION` stored them. An open surface and shared
 edges also give :data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import
 turns no triangle of such a surface."""
+
+_OLD_CASTING_NAME: Final = f"region {CASTING_REGION} "
+"""What the warnings of the modulus of the casting called it before issue #2641."""
+
+_CASTING_NAME_QUANTITIES: Final = frozenset(
+    {
+        MODULUS_SURFACE_QUANTITY,
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        MODULUS_VOLUME_QUANTITY,
+    }
+)
+"""Quantities of the warnings of a modulus that say which one it is."""
 
 
 def _grid_version(record: AnalysisRecord) -> int | None:
@@ -109,6 +131,22 @@ def without_unturned_triangles(
     if not turned_since_stored(record, current):
         return warnings
     return tuple(warning for warning in warnings if not _is_about_orientation(warning))
+
+
+def with_casting_named(stored: Iterable[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
+    """``stored`` with the casting named as in the warnings of today.
+
+    Earlier versions called it "region 1", which reads like zone 1, and the warnings of a casting
+    with one zone would be listed twice. A stored analysis has only the modulus of the casting.
+    """
+    return tuple(
+        w.model_copy(
+            update={"message": w.message.replace(_OLD_CASTING_NAME, f"{CASTING_NAME} ", 1)}
+        )
+        if w.quantity in _CASTING_NAME_QUANTITIES
+        else w
+        for w in stored
+    )
 
 
 def _is_about_orientation(warning: AnalysisWarning) -> bool:

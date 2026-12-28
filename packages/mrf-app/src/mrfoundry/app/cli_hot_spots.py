@@ -213,6 +213,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
+    from mrfoundry.analysis.stored_analysis import with_casting_named
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
         PADDING_NOTE,
@@ -312,7 +313,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
         route_comparison = compare_feeding_routes(routes, convergence.comparison)
 
-    stored = without_unturned_triangles(record.warnings, record, imported.warnings)
+    stored = with_casting_named(
+        without_unturned_triangles(record.warnings, record, imported.warnings)
+    )
     if other_size is not None:
         stored = without_past_import_warnings(stored, imported.warnings)
     turned = surface_turned_since_stored(record, imported)

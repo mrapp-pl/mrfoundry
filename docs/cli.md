@@ -294,7 +294,7 @@ thinnest wall: not found
 ...
 warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 0.01 m (voxel 0.11 m); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
 warning: no voxel center lies inside the solid; the spacing is too coarse
-warning: region 1 has no voxel; its modulus is undefined
+warning: the casting has no voxel; its modulus is undefined
 warning: the modulus may be too large: 100.0% of the casting surface has no voxel of a region within one voxel (at most 1% allowed), so its cooling area is not counted; give a finer voxel spacing
 ```
 
