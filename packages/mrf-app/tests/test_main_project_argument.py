@@ -7,6 +7,7 @@ new project from that model.
 import logging
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -18,6 +19,10 @@ from mrfoundry.app.main_window_drop import DropKind, DroppedFile
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
+
+    DisposeWindow = Callable[[QApplication, MainWindow], None]
 
 
 def test_split_file_argument_finds_a_project_by_suffix() -> None:
@@ -47,7 +52,11 @@ def test_split_file_argument_leaves_unknown_suffixes_and_options() -> None:
 
 
 def _run_main(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication", argv: list[str]
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: "QApplication",
+    dispose_window: "DisposeWindow",
+    argv: list[str],
 ) -> tuple[list[Path], list[Path], list[list[str]]]:
     """Run ``main(argv)`` offscreen; return the projects opened, models imported, Qt argv.
 
@@ -114,13 +123,15 @@ def _run_main(
         assert main_module.main(argv) == 0
         assert log_folders == [main_module.default_log_folder()]
     finally:
-        for window in windows:
-            window.set_language("en")
-            window.close()
-        qapp.processEvents()
-        QCoreApplication.setOrganizationName(names[0])
-        QCoreApplication.setApplicationName(names[1])
-        QCoreApplication.setApplicationVersion(names[2])
+        try:
+            for window in windows:
+                dispose_window(qapp, window)
+        finally:
+            for window in windows:
+                window._switcher.set_language("en")
+            QCoreApplication.setOrganizationName(names[0])
+            QCoreApplication.setApplicationName(names[1])
+            QCoreApplication.setApplicationVersion(names[2])
     assert logging.getLogger("mrfoundry").handlers == handlers
     assert sys.excepthook is excepthook
     assert threading.excepthook is thread_excepthook
@@ -134,12 +145,19 @@ def _run_main(
 
 @pytest.mark.gui
 def test_main_opens_the_project_given_on_the_command_line(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication"
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: "QApplication",
+    dispose_window: "DisposeWindow",
 ) -> None:
     project = tmp_path / "part.mrcast"
 
     opened, imported, qt_argv = _run_main(
-        monkeypatch, tmp_path, qapp, ["mrfoundry", str(project), "-platform", "offscreen"]
+        monkeypatch,
+        tmp_path,
+        qapp,
+        dispose_window,
+        ["mrfoundry", str(project), "-platform", "offscreen"],
     )
 
     assert opened == [project.resolve()]
@@ -149,13 +167,20 @@ def test_main_opens_the_project_given_on_the_command_line(
 
 @pytest.mark.gui
 def test_main_starts_a_new_project_from_the_model_given_on_the_command_line(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication"
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: "QApplication",
+    dispose_window: "DisposeWindow",
 ) -> None:
     model = tmp_path / "part.stl"
     model.write_bytes(b"")  # never read: the import is recorded, not run
 
     opened, imported, qt_argv = _run_main(
-        monkeypatch, tmp_path, qapp, ["mrfoundry", "-platform", "offscreen", str(model)]
+        monkeypatch,
+        tmp_path,
+        qapp,
+        dispose_window,
+        ["mrfoundry", "-platform", "offscreen", str(model)],
     )
 
     assert imported == [model.resolve()]
@@ -165,43 +190,48 @@ def test_main_starts_a_new_project_from_the_model_given_on_the_command_line(
 
 @pytest.mark.gui
 def test_main_makes_a_relative_model_path_absolute(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication"
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: "QApplication",
+    dispose_window: "DisposeWindow",
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "Part.STEP").write_bytes(b"")  # never read: the import is recorded, not run
 
-    _, imported, _ = _run_main(monkeypatch, tmp_path, qapp, ["mrfoundry", "Part.STEP"])
+    _, imported, _ = _run_main(
+        monkeypatch, tmp_path, qapp, dispose_window, ["mrfoundry", "Part.STEP"]
+    )
 
     assert imported == [(tmp_path / "Part.STEP").resolve()]
 
 
 def _record_status_messages(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Record every status bar message of every main window instead of showing it."""
-    from PySide6.QtWidgets import QMainWindow
+    from PySide6.QtWidgets import QStatusBar
 
     messages: list[str] = []
-    real_status_bar = QMainWindow.statusBar
-
-    def status_bar(self: QMainWindow) -> object:
-        bar = real_status_bar(self)
-        monkeypatch.setattr(bar, "showMessage", lambda text, *_: messages.append(text))
-        return bar
-
-    monkeypatch.setattr(QMainWindow, "statusBar", status_bar)
+    # On the class: undoing a patch of the window's own bar would write to a deleted object.
+    monkeypatch.setattr(QStatusBar, "showMessage", lambda _bar, text, *_: messages.append(text))
     return messages
 
 
 @pytest.mark.gui
 @pytest.mark.parametrize("folder", [False, True])
 def test_main_refuses_a_model_path_that_is_not_a_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication", folder: bool
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: "QApplication",
+    dispose_window: "DisposeWindow",
+    folder: bool,
 ) -> None:
     model = tmp_path / "missing.stl"
     if folder:
         model.mkdir()
     messages = _record_status_messages(monkeypatch)
 
-    opened, imported, _ = _run_main(monkeypatch, tmp_path, qapp, ["mrfoundry", str(model)])
+    opened, imported, _ = _run_main(
+        monkeypatch, tmp_path, qapp, dispose_window, ["mrfoundry", str(model)]
+    )
 
     assert imported == []
     assert opened == []
@@ -210,14 +240,17 @@ def test_main_refuses_a_model_path_that_is_not_a_file(
 
 @pytest.mark.gui
 def test_main_refuses_a_model_path_that_cannot_be_checked(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication"
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: "QApplication",
+    dispose_window: "DisposeWindow",
 ) -> None:
     # Too long for one path component: Path.is_file raises OSError (ENAMETOOLONG).
     name = f"{'x' * 300}.stl"
     messages = _record_status_messages(monkeypatch)
 
     opened, imported, _ = _run_main(
-        monkeypatch, tmp_path, qapp, ["mrfoundry", str(tmp_path / name)]
+        monkeypatch, tmp_path, qapp, dispose_window, ["mrfoundry", str(tmp_path / name)]
     )
 
     assert imported == []
@@ -228,7 +261,11 @@ def test_main_refuses_a_model_path_that_cannot_be_checked(
 @pytest.mark.gui
 @pytest.mark.parametrize("name", ["part.stl", "part.mrcast"])
 def test_main_refuses_a_path_that_cannot_be_made_absolute(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication", name: str
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: "QApplication",
+    dispose_window: "DisposeWindow",
+    name: str,
 ) -> None:
     # Path.resolve does not raise for an over-long name on Linux, but it can raise OSError
     # elsewhere (for example on Windows); a project is then refused as well as a model.
@@ -243,7 +280,9 @@ def test_main_refuses_a_path_that_cannot_be_made_absolute(
     messages = _record_status_messages(monkeypatch)
     monkeypatch.setattr(Path, "resolve", resolve)
 
-    opened, imported, _ = _run_main(monkeypatch, tmp_path, qapp, ["mrfoundry", str(given)])
+    opened, imported, _ = _run_main(
+        monkeypatch, tmp_path, qapp, dispose_window, ["mrfoundry", str(given)]
+    )
 
     assert imported == []
     assert opened == []

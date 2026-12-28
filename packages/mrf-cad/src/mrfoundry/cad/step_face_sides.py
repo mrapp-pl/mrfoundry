@@ -14,7 +14,8 @@ read is not where the file puts it. The side in the file comes from a second tra
 model without the repair.
 
 :func:`transfer_on_right_side` transfers a file again with other settings of the repair when a face
-is misplaced, and refuses the file when no setting helps.
+is misplaced. When no setting helps, it does the same without the parameter curves of the file
+(#2627), and refuses the file when that does not help either.
 """
 
 from __future__ import annotations
@@ -42,10 +43,19 @@ from OCP.IntTools import IntTools_FClass2d
 from OCP.Precision import Precision
 from OCP.ShapeAnalysis import ShapeAnalysis_Surface
 from OCP.STEPControl import STEPControl_Reader
+from OCP.StepGeom import StepGeom_SurfaceCurve
+from OCP.StepShape import StepShape_EdgeCurve
 from OCP.TCollection import TCollection_AsciiString
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED, TopAbs_ShapeEnum
+from OCP.TopAbs import (
+    TopAbs_COMPOUND,
+    TopAbs_EDGE,
+    TopAbs_FACE,
+    TopAbs_IN,
+    TopAbs_REVERSED,
+    TopAbs_ShapeEnum,
+)
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
+from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Iterator, TopoDS_Shape
 
 from mrfoundry.cad.step_dropped_solids import _transfer_losses
 from mrfoundry.cad.step_errors import StepError
@@ -53,6 +63,8 @@ from mrfoundry.cad.step_occt import _occt_messages_silenced
 from mrfoundry.cad.step_repeated_shapes import _Placed
 
 type _FixModes = dict[str, str]
+
+_DEFAULT_REPAIR: Final[_FixModes] = {}
 
 # Parameters of ``ShapeFix_Shape`` that turn off every repair that changes a face or its edges. The
 # faces then have the edges, directions and surfaces of the file.
@@ -114,8 +126,12 @@ def transfer_on_right_side(
 
     ``unit_mm`` is the length unit the reader was given with ``SetSystemLengthUnit``.
 
+    When the settings of the repair do not help, the model loses its parameter curves
+    (:func:`_drop_parameter_curves`); its entities keep their number and order.
+
     Raises:
-        StepError: a face is misplaced with every setting of the repair.
+        StepError: a face is misplaced with every setting of the repair, with the parameter curves
+            of the file and without them.
     """
     faces = _faces(reader.OneShape())
     if not any(_closes_on_itself(BRepAdaptor_Surface(face, False)) for face in faces):
@@ -129,9 +145,15 @@ def transfer_on_right_side(
     others.append(reader)
     for repair in _OTHER_REPAIRS:
         candidate = _transferred_again(reader, unit_mm, repair)
-        if _is_complete(candidate) and not _misplaced_faces(in_file, _faces(candidate.OneShape())):
+        if _is_right(candidate, in_file):
             return CheckedTransfer(candidate, tuple(others))
         others.append(candidate)
+    if _drop_parameter_curves(reader):
+        for repair in (_DEFAULT_REPAIR, *_OTHER_REPAIRS):
+            candidate = _transferred_again(reader, unit_mm, repair)
+            if _is_right(candidate, in_file):
+                return CheckedTransfer(candidate, tuple(others))
+            others.append(candidate)
     raise StepError(
         f"STEP file has faces that OCCT reads on the wrong side of their edges ({len(misplaced)} "
         f"found, first: {_surface_name(misplaced[0])}); the shape and its volume would be wrong, "
@@ -158,15 +180,57 @@ def _transferred_again(
     return again
 
 
+def _drop_parameter_curves(reader: STEPControl_Reader) -> bool:
+    """Let each edge in the model of ``reader`` refer to its curve in space only.
+
+    A file can also give an edge as a curve in the parameters of each of its two surfaces. With
+    these curves OCCT puts a face of a mirrored ball on the wrong side with every setting of the
+    repair; without them it computes them itself, and the face is right (#2627). The model is
+    changed in place, so this works for every way to write the file. Transfers that are finished
+    keep their shapes.
+
+    Returns:
+        Whether an edge had such curves. If not, another transfer would give the same shape.
+    """
+    model = reader.WS().Model()
+    dropped = False
+    for index in range(1, model.NbEntities() + 1):
+        edge = model.Value(index)
+        if not isinstance(edge, StepShape_EdgeCurve):
+            continue
+        curve = edge.EdgeGeometry()
+        # A seam curve is a surface curve too.
+        if isinstance(curve, StepGeom_SurfaceCurve) and curve.Curve3d() is not None:
+            edge.SetEdgeGeometry(curve.Curve3d())
+            dropped = True
+    return dropped
+
+
+def _is_right(reader: STEPControl_Reader, in_file: list[TopoDS_Face]) -> bool:
+    """Whether another transfer is complete and has every face where the file puts it."""
+    return _is_complete(reader) and not _misplaced_faces(in_file, _faces(reader.OneShape()))
+
+
 def _is_complete(reader: STEPControl_Reader) -> bool:
-    """Whether another repair left nothing out and gave a valid shape.
+    """Whether another repair left nothing out and gave valid bodies.
 
     The sides are tested only on surfaces that close on themselves, and the setting applies to all
     faces, so this looks at the others.
     """
     if reader.NbShapes() == 0 or _transfer_losses(reader):
         return False
-    return bool(BRepCheck_Analyzer(reader.OneShape()).IsValid())
+    return all(_is_valid(body) for body in _bodies(reader.OneShape()))
+
+
+def _is_valid(body: TopoDS_Shape) -> bool:
+    """Whether ``BRepCheck_Analyzer`` finds ``body`` valid, apart from faces of triangles only.
+
+    It finds every face without a surface invalid, and with it the whole body, with the default
+    repair too (#2626). In a body with such faces only the faces that have a surface are checked.
+    """
+    faces = _faces(body)
+    checked = [body] if len(faces) == len(_parts(body, TopAbs_FACE)) else faces
+    return all(BRepCheck_Analyzer(shape).IsValid() for shape in checked)
 
 
 def _misplaced_faces(in_file: list[TopoDS_Face], read: list[TopoDS_Face]) -> list[TopoDS_Face]:
@@ -377,6 +441,18 @@ def _faces(shape: TopoDS_Shape) -> list[TopoDS_Face]:
     """The faces of ``shape`` that have a surface. A face can also hold triangles only."""
     faces = [TopoDS.Face(face) for face in _parts(shape, TopAbs_FACE)]
     return [face for face in faces if BRep_Tool.Surface_s(face) is not None]
+
+
+def _bodies(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+    """The shapes in ``shape`` that are not compounds, taken out of all nested compounds."""
+    if shape.ShapeType() != TopAbs_COMPOUND:
+        return [shape]
+    bodies: list[TopoDS_Shape] = []
+    children = TopoDS_Iterator(shape)
+    while children.More():
+        bodies.extend(_bodies(children.Value()))
+        children.Next()
+    return bodies
 
 
 def _parts(shape: TopoDS_Shape, kind: TopAbs_ShapeEnum) -> list[TopoDS_Shape]:

@@ -23,7 +23,12 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import recent_projects as stored_projects
-from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.error_texts import (
+    describe_error,
+    log_error,
+    plain_box_text,
+    show_error_dialog,
+)
 from mrfoundry.app.path_checks import path_exists
 
 if TYPE_CHECKING:
@@ -71,11 +76,13 @@ def open_recent_project(window: "MainWindow", path: Path) -> bool:
         QMessageBox.warning(
             window,
             QCoreApplication.translate("MainWindow", "Project not found"),
-            QCoreApplication.translate(
-                "MainWindow",
-                "The project {name} no longer exists at {path}. It was removed from the "
-                "list of recent projects.",
-            ).format(name=path.name, path=path),
+            plain_box_text(
+                QCoreApplication.translate(
+                    "MainWindow",
+                    "The project {name} no longer exists at {path}. It was removed from the "
+                    "list of recent projects.",
+                ).format(name=path.name, path=path)
+            ),
         )
         return False
     return window.maybe_save_changes(partial(window.open_project, path))

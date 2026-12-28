@@ -31,6 +31,7 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
+from mrfoundry.app import main_window_solidification
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.profile_setting import (
     ProfileProblem,
@@ -82,6 +83,7 @@ def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
     window._profile_check = check
     update_profile_status(window)
     window._update_gating()
+    main_window_solidification.update_state(window)
     return check
 
 

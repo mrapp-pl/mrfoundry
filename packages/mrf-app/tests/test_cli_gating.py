@@ -6,6 +6,7 @@ source keys that name no real source.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import io
 import json
@@ -18,7 +19,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, get_args
+from typing import Any
 
 import pytest
 import trimesh
@@ -28,12 +29,12 @@ from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
 from mrfoundry.app.gating_input_file import read_gating_input_file
 from mrfoundry.app.gating_rows import GatingQuantity, GatingRows, MissingSizing, gating_rows
 from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.core.profile import MassBasis
 from mrfoundry.core.validity import Result
 from mrfoundry.project import MoldOrientation, Project, load_project, save_project
+from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, build_versions
 from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.report.gating_section import render_gating_section
-from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY, FilterCriterion, GatingElement
+from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY
 from mrfoundry.workflow import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
@@ -119,6 +120,10 @@ def _main(capsys: pytest.CaptureFixture[str], *args: str | Path) -> tuple[int, s
     code = cli.main([str(arg) for arg in args])
     captured = capsys.readouterr()
     return code, captured.out, captured.err
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _set_mold(capsys: pytest.CaptureFixture[str], project: Path, *options: str) -> None:
@@ -310,10 +315,10 @@ def test_the_inputs_that_are_not_in_the_result_are_printed_with_their_units(
     assert _input_labels(_lines(out)) == {
         "input liquid density": "7000.125 kg/m3",
         "input loss coefficient mu": (
-            "0.5, valid range [0.25, 0.75], effective-head method fill_profile"
+            "0.5, valid range [0.25, 0.75], determined with the effective head from the real shape"
         ),
         "input gravity g": "10 m/s2",
-        "input mold class": "sand",
+        "input mold class": "sand mold",
         "input gating ratio": "1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized",
         "input ingate velocity limit": "0.5 m/s, verified",
         "input flow split": "not given, in proportion to the ingate areas",
@@ -326,6 +331,40 @@ def test_the_inputs_that_are_not_in_the_result_are_printed_with_their_units(
         "input pour time coefficient s": "2 s/kg^0.5, for the gross poured mass",
         "input ingate 1": "point (0, 40, 0) mm, area from the gating ratio",
     }
+
+
+@pytest.mark.parametrize(
+    ("head_method", "head_words"),
+    [("two_heights", "from two heights"), ("other", "by another method")],
+)
+def test_the_chosen_inputs_are_words_in_the_text_and_identifiers_in_the_json(
+    project: Path, capsys: pytest.CaptureFixture[str], head_method: str, head_words: str
+) -> None:
+    text = _changed(
+        ('"fill_profile"', f'"{head_method}"'),
+        ('mold_class = "sand"', 'mold_class = "permanent"'),
+        ("[1, 2, 2]", "[1, 1, 1]"),
+        ('"unpressurized"', '"naturally_pressurized"'),
+    )
+    output = project.with_name("out.json")
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project, text), "--json", output
+    )
+    assert code == cli.EXIT_OK, err
+    printed = _lines(out)
+    assert (
+        printed["input loss coefficient mu"]
+        == f"0.5, determined with the effective head {head_words}"
+    )
+    assert printed["input mold class"] == "permanent mold"
+    assert printed["input gating ratio"] == (
+        "1 : 1 : 1 (sprue bottom : runner : ingates), naturally pressurized"
+    )
+
+    inputs = json.loads(output.read_text("utf-8"))["inputs"]
+    assert inputs["loss_coefficient"]["effective_head_method"] == head_method
+    assert inputs["mold_class"]["value"] == "permanent"
+    assert inputs["gating_ratio"]["system_type"] == "naturally_pressurized"
 
 
 def test_the_other_forms_of_the_inputs_are_printed_and_written(
@@ -371,7 +410,7 @@ def test_the_other_forms_of_the_inputs_are_printed_and_written(
         (
             ("value = 0.5\nsource_keys", "value = 0.05\nsource_keys"),
             "loss coefficient mu",
-            "0.05, effective-head method fill_profile",
+            "0.05, determined with the effective head from the real shape",
             "loss_coefficient",
             0.05,
         ),
@@ -442,6 +481,8 @@ def test_the_warnings_of_the_model_import_are_printed_and_written(
     class _Imported:
         def __init__(self, imported: ImportResult) -> None:
             self.mesh, self.warnings = imported.mesh, (_Warning(),)
+            self.sha256 = imported.sha256
+            self.source_unit, self.scale_to_m = imported.source_unit, imported.scale_to_m
 
     monkeypatch.setattr(
         workflow,
@@ -650,9 +691,11 @@ def test_the_inputs_of_the_steps_left_out_are_marked_as_not_used(
     assert code == cli.EXIT_OK, err
     assert _input_labels(_lines(out)) == {
         "input liquid density (not used)": "7000 kg/m3",
-        "input loss coefficient mu (not used)": "0.5, effective-head method fill_profile",
+        "input loss coefficient mu (not used)": (
+            "0.5, determined with the effective head from the real shape"
+        ),
         "input gravity g (not used)": "10 m/s2",
-        "input mold class (not used)": "sand",
+        "input mold class (not used)": "sand mold",
         "input gating ratio (not used)": (
             "1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized"
         ),
@@ -926,6 +969,121 @@ def test_the_json_file_has_every_value_in_si_the_warnings_and_the_sources(
     assert document["gate_level_source"] == "input_file"
 
 
+def test_two_versions_of_a_model_with_one_name_give_files_that_name_their_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], pages: list[str]
+) -> None:
+    """The case of issue #2511: a ring of 40 mm and one of 36 mm, both named ``ring.stl``."""
+    inputs = tmp_path / "inputs.toml"
+    inputs.write_text(_changed((POINT, "point_m = [0.06, 0.0, 0.01]\n")), encoding="utf-8")
+    hashes, versions = [], build_versions()
+    for height_mm in (40.0, 36.0):
+        folder = tmp_path / f"{height_mm:.0f}"
+        folder.mkdir()
+        model, project = folder / "ring.stl", folder / "ring.mrcast"
+        ring = trimesh.creation.annulus(r_min=40.0, r_max=60.0, height=height_mm)
+        ring.apply_translation((0.0, 0.0, height_mm / 2.0))
+        ring.export(model)
+        assert _main(capsys, "import", model, "-o", project, "--unit", "mm")[0] == cli.EXIT_OK
+        _set_mold(capsys, project, "--top", "+z")
+        output, page = folder / "out.json", folder / "out.html"
+        argv: list[str | Path] = ["gating", project, "--inputs", inputs, "--json", output]
+        argv += ["--html", page, "--pdf", folder / "out.pdf"]
+        code, _, err = _main(capsys, *argv)
+        assert code == cli.EXIT_OK, err
+
+        digest = _sha256(model)
+        hashes.append(digest)
+        document = json.loads(output.read_text("utf-8"))
+        assert document["project_name"] == "ring"
+        assert document["casting_model"] == {
+            "path": "input/ring.stl",
+            "sha256": digest,
+            "length_unit": "mm",
+            "length_unit_assumed": False,
+            "scale_to_meters": {"value": 0.001, "unit": "m"},
+        }
+        assert document["program"] == {
+            "build_commit": versions[BUILD_COMMIT_KEY],
+            "app_version": versions[APP_VERSION_KEY],
+        }
+        for text in (page.read_text("utf-8"), pages[-1]):
+            assert "<code>input/ring.stl</code>" in text
+            assert text.count(f"<code>{digest}</code>") == 1
+            assert f"<code>{versions[BUILD_COMMIT_KEY]}</code>" in text
+        # No date: the same input gives the same files.
+        before = output.read_bytes(), page.read_bytes()
+        assert _main(capsys, *argv, "--force")[0] == cli.EXIT_OK
+        assert (output.read_bytes(), page.read_bytes()) == before
+    assert hashes[0] != hashes[1]
+
+
+def test_one_stl_file_imported_in_two_units_gives_files_that_name_the_unit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], pages: list[str]
+) -> None:
+    """The case of issue #2615: the hash of the file is the same, the casting is not."""
+    model, inputs = tmp_path / "block.stl", tmp_path / "inputs.toml"
+    block = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [12.0, 8.0, 4.0]])
+    block.export(model)
+    text = _changed((POINT, "point_m = [0.0, 0.004, 0.0]\n"))
+    inputs.write_text(text, encoding="utf-8")
+    models: list[dict[str, object]] = []
+    rows: list[str] = []
+    printed: list[str] = []
+    for unit in ("mm", "cm"):
+        project = tmp_path / f"{unit}.mrcast"
+        assert _main(capsys, "import", model, "-o", project, "--unit", unit)[0] == cli.EXIT_OK
+        _set_mold(capsys, project, "--top", "+z")
+        output, page = tmp_path / f"{unit}.json", tmp_path / f"{unit}.html"
+        argv: list[str | Path] = ["gating", project, "--inputs", inputs, "--json", output]
+        argv += ["--html", page, "--pdf", tmp_path / f"{unit}.pdf"]
+        code, _, err = _main(capsys, *argv)
+        assert code == cli.EXIT_OK, err
+        models.append(json.loads(output.read_text("utf-8"))["casting_model"])
+        for found, content in ((rows, page.read_text("utf-8")), (printed, pages[-1])):
+            found += re.findall("<th[^>]*>Input length unit</th><td>(.*?)</td>", content)
+    same = {"path": "input/block.stl", "sha256": _sha256(model)}
+    assert models == [
+        same
+        | {
+            "length_unit": unit,
+            "length_unit_assumed": False,
+            "scale_to_meters": {"value": scale, "unit": "m"},
+        }
+        for unit, scale in (("mm", 0.001), ("cm", 0.01))
+    ]
+    assert printed == [
+        "mm (scale to meters 0.001 m per original unit)",
+        "cm (scale to meters 0.01 m per original unit)",
+    ]
+    assert [re.sub("<.*?>", "", row) for row in rows] == printed
+
+
+def test_a_unit_that_the_import_assumed_is_marked_in_every_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], pages: list[str]
+) -> None:
+    """The case of issue #2753: an STL file has no unit, and ``mrf import`` ran without --unit."""
+    model, inputs = tmp_path / "block.stl", tmp_path / "inputs.toml"
+    trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [120.0, 80.0, 40.0]]).export(model)
+    inputs.write_text(_changed((POINT, "point_m = [0.0, 0.04, 0.0]\n")), encoding="utf-8")
+    project, output, page = (tmp_path / f"block.{end}" for end in ("mrcast", "json", "html"))
+    argv: list[str | Path] = ["gating", project, "--inputs", inputs, "--json", output]
+    argv += ["--html", page, "--pdf", tmp_path / "block.pdf"]
+    models: list[dict[str, object]] = []
+    texts: list[str] = []
+    for unit in ([], ["--unit", "mm"]):
+        assert _main(capsys, "import", model, "-o", project, *unit, "--force")[0] == cli.EXIT_OK
+        _set_mold(capsys, project, "--top", "+z")
+        code, _, err = _main(capsys, *argv, "--force")
+        assert code == cli.EXIT_OK, err
+        models.append(json.loads(output.read_text("utf-8"))["casting_model"])
+        texts += [page.read_text("utf-8"), pages[-1]]
+    assert [found.pop("length_unit_assumed") for found in models] == [True, False]
+    assert models[0] == models[1]
+    assert models[0]["length_unit"] == "mm"
+    assert [text.count("<td>mm, assumed (scale to meters ") for text in texts] == [1, 1, 0, 0]
+    assert [text.count("<td>mm (scale to meters ") for text in texts] == [0, 0, 1, 1]
+
+
 def test_the_json_file_has_the_inputs_in_si_with_their_source_keys(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1073,7 +1231,7 @@ def test_the_html_page_has_the_section_of_the_printed_result(
 
     ((used, result),) = results  # calculated once
     page = output.read_text("utf-8")
-    assert render_gating_section(used, result) in page
+    assert render_gating_section(used, result, mold_top_shown=True) in page
     assert result.warnings
     assert all(html.escape(warning.message) in page for warning in result.warnings)
     name = load_project(project).project.name
@@ -1106,7 +1264,8 @@ def test_a_result_without_a_sizing_gives_a_page(
     result = _expected(project, inputs)
     assert result.value.sizing is None
     page = output.read_text("utf-8")
-    assert render_gating_section(read_gating_input_file(inputs).to_inputs(), result) in page
+    used = read_gating_input_file(inputs).to_inputs()
+    assert render_gating_section(used, result, mold_top_shown=True) in page
     assert page.endswith("</body></html>\n")
 
 
@@ -1249,8 +1408,15 @@ def test_the_pdf_file_is_made_from_the_print_variant_of_the_page(
         read_gating_input_file(inputs).to_inputs(),
         result,
         project_name=load_project(project).project.name,
+        model_path="input/block.stl",
+        model_sha256=_sha256(project.with_name("block.stl")),
+        model_length_unit="mm",
+        model_scale_to_m=0.001,
+        model_unit_assumed=False,
         mold_top="+z",
         gate_level_source="the input file",
+        build_commit=build_versions()[BUILD_COMMIT_KEY],
+        app_version=build_versions()[APP_VERSION_KEY],
     )
     assert page == render(for_print=True)
     assert html_output.read_text("utf-8") == render()
@@ -1643,8 +1809,8 @@ SUBNORMAL = (
         pytest.param(
             ("[1, 2, 2]", "[1, 2, 0.5]"),
             "",
-            "the gating ratio 1.0:2.0:0.5 chokes at the ingate, but a unpressurized system chokes "
-            "at the sprue_bottom",
+            "the gating ratio 1.0:2.0:0.5 chokes at the ingates, but an unpressurized system "
+            "chokes at the sprue bottom",
             id="ratio_and_system_type",
         ),
     ],
@@ -1726,11 +1892,7 @@ def test_every_word_of_a_result_has_a_text() -> None:
     assert set(cli_gating._LABELS) == set(GatingQuantity)
     assert len(set(cli_gating._LABELS.values())) == len(cli_gating._LABELS)
     assert set(cli_gating._POUR_TIME_METHODS) == set(PourTimeMethod)
-    assert set(cli_gating._CHOKE_ELEMENTS) == set(GatingElement)
-    assert cli_gating._CHOKE_ELEMENTS[GatingElement.RUNNER] == "runner"
-    assert set(cli_gating._FILTER_CRITERIA) == set(FilterCriterion)
     assert set(cli_gating._MISSING_SIZING) == set(MissingSizing)
-    assert set(cli_gating._MASS_BASES) == set(get_args(MassBasis))
 
 
 def test_the_help_loads_no_model_libraries() -> None:

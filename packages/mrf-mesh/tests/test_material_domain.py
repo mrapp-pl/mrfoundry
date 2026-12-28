@@ -10,6 +10,7 @@ import json
 import math
 import tracemalloc
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -272,6 +273,107 @@ def test_overlap_without_a_rule_goes_to_the_body_given_first_with_a_warning(
         assert warning.quantity == material_domain.DISPUTED_CELLS_QUANTITY
         assert warning.value == 8 * 8 * 2
         assert "'b'" in warning.message if order[0] is a else "'a'" in warning.message
+
+
+# Which body a cell belongs to ----------------------------------------------------------
+
+
+def _body_cells(result: GeneratedMaterialDomain) -> dict[str, int]:
+    assert result.body_ids is not None
+    counts = np.bincount(result.body_ids.ravel(), minlength=len(result.metal_bodies) + 1)
+    return dict(zip(result.metal_bodies, counts[1:].tolist(), strict=True))
+
+
+def test_each_metal_cell_names_its_body() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (12, 6, 4)))
+    large = _body("large", RISER, _box((0, 0, 4), (5, 5, 9)))
+    small = _body("small", RISER, _box((8, 1, 4), (11, 4, 7)))
+    chill = _body("chill", CHILL, _box((0, 0, -3), (12, 6, 0)), CHILL_METAL)
+    # The box of the metal is 12 x 6 x 9 cells; the chill is no metal of the casting.
+    given = {"casting": casting, "large": large, "small": small, "chill": chill}
+    for order in (("casting", "large", "small", "chill"), ("small", "chill", "casting", "large")):
+        result = _domain(*(given[name] for name in order))
+        metal = [name for name in order if name != "chill"]
+        assert result.metal_bodies == tuple(metal)
+        expected = np.zeros((12, 6, 9), dtype=np.uint8)
+        expected[:, :, :4] = metal.index("casting") + 1
+        expected[:5, :5, 4:] = metal.index("large") + 1
+        expected[8:11, 1:4, 4:7] = metal.index("small") + 1
+        ids = result.body_ids
+        assert ids is not None
+        np.testing.assert_array_equal(ids, expected)
+        assert ids.dtype == np.uint8
+        assert not ids.flags.writeable
+        assert ids.base is None  # no larger array stays in memory behind it
+        # The corner puts it at the right place of the domain.
+        x, y, z = result.body_ids_low
+        assert (x, y) == (4, 4)
+        placed = np.zeros(result.domain.shape, dtype=bool)
+        placed[x : x + 12, y : y + 6, z : z + 9] = ids > 0
+        np.testing.assert_array_equal(placed, result.domain.mask_of(CASTING, RISER))
+
+
+def test_a_domain_of_several_metal_bodies_can_be_compared_and_hashed() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (6, 6, 6)))
+    result = _domain(casting, _body("riser", RISER, _box((0, 0, 6), (6, 6, 12))))
+    assert result.body_ids is not None
+    same = replace(result, body_ids=result.body_ids.copy())
+    assert same == result
+    assert hash(same) == hash(result)
+
+
+def test_one_metal_body_needs_no_numbers() -> None:
+    chill = _body("chill", CHILL, _box((0, 0, -3), (6, 6, 0)), CHILL_METAL)
+    result = _domain(chill, _body("casting", CASTING, _box((0, 0, 0), (6, 6, 6))))
+    assert result.metal_bodies == ("casting",)
+    assert result.body_ids is None
+    assert result.body_ids_low == (0, 0, 0)
+
+
+def test_a_cell_of_two_bodies_belongs_to_the_one_that_got_it() -> None:
+    # The risers reach 2 layers into the casting, which comes first, and share 2 x 4 x 6 cells.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 4, 4)))
+    a = _body("a", RISER, _box((0, 0, 2), (6, 4, 10)))
+    b = _body("b", RISER, _box((4, 0, 2), (10, 4, 10)))
+    for order, cells in (((a, b), (144, 96)), ((b, a), (96, 144))):
+        result = _domain(*order, casting, sand_cells=6)
+        assert _body_cells(result) == {"casting": 160, "a": cells[0], "b": cells[1]}
+        assert _body_cells(result) == {body.name: body.cell_count for body in result.bodies}
+
+
+def test_a_metal_body_without_a_cell_keeps_its_number() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 8)))
+    hidden = _body("hidden", RISER, _box((2, 2, 2), (5, 5, 5)))
+    riser = _body("riser", RISER, _box((0, 0, 8), (8, 8, 12)))
+    result = _domain(casting, hidden, riser)
+    assert _body_cells(result) == {"casting": 512, "hidden": 0, "riser": 256}
+    assert material_domain.BODY_CELLS_QUANTITY in _quantities(result)
+
+
+@pytest.mark.parametrize(("count", "dtype"), [(255, np.uint8), (256, np.uint16)])
+def test_more_than_255_metal_bodies_take_two_bytes_per_cell(count: int, dtype: type) -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (32, 32, 2)))
+    risers = [
+        _body(f"riser {n}", RISER, _box((x, y, 2), (x + 1, y + 1, 3)))
+        for n in range(1, count)
+        for x, y in [(2.0 * (n % 16), 2.0 * (n // 16))]
+    ]
+    result = _domain(casting, *risers, sand_cells=1)
+    ids = result.body_ids
+    assert ids is not None
+    assert ids.dtype == dtype
+    assert ids[2 * ((count - 1) % 16), 2 * ((count - 1) // 16), 2] == count
+    assert set(_body_cells(result).values()) == {2048, 1}
+
+
+def test_the_numbers_of_a_cut_body_start_at_the_cut() -> None:
+    casting = _body("casting", CASTING, _box((0, -4, 0), (6, 4, 4)))
+    riser = _body("riser", RISER, _box((0, -2, 4), (2, 2, 9)))
+    result = _cut(casting, riser)
+    assert result.body_ids_low == (0, 4, 4)
+    assert result.body_ids is not None
+    assert result.body_ids.shape == (6, 8, 9)
+    assert _body_cells(result) == {"casting": 6 * 8 * 4, "riser": 2 * 4 * 5}
 
 
 def test_two_bodies_of_one_material_overlap_without_a_dispute() -> None:

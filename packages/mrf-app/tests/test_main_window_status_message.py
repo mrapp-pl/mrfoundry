@@ -143,7 +143,7 @@ def _fail_an_analysis(
     """
     from PySide6.QtWidgets import QMessageBox
 
-    from mrfoundry.app import main_window_analysis
+    from mrfoundry.app import child_jobs
 
     assert window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
     _finish_job(window)
@@ -157,7 +157,7 @@ def _fail_an_analysis(
     def fail(*_args: object, **_kwargs: object) -> None:
         raise ValueError("no analysis")
 
-    monkeypatch.setattr(main_window_analysis, "analyze_project", fail)
+    monkeypatch.setattr(child_jobs, "run_distance_analysis", fail)
     monkeypatch.setattr(QMessageBox, "exec", lambda _box: 0)
     assert window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
     _finish_job(window)
@@ -165,6 +165,7 @@ def _fail_an_analysis(
     assert window.shown_analysis is not None
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_found_hot_spots_replace_the_message_about_the_failed_analysis(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -175,14 +176,15 @@ def test_found_hot_spots_replace_the_message_about_the_failed_analysis(
     assert _message(window).startswith("Distance field ready.")
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_failed_hot_spots_keep_the_message_about_the_failed_analysis(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(*_args: object) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
         raise ValueError("no hot spots")
 
     _fail_an_analysis(window, monkeypatch)
-    monkeypatch.setattr("mrfoundry.app.main_window_zones.analyze_shown_feeding_zones", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.analyze_hot_spots", fail)
     assert window.find_hot_spots()
     _finish_job(window)
     assert window.feeding_zone_panel.analysis is None
@@ -204,6 +206,7 @@ def _extra_result(window: "MainWindow", extra: str) -> object:
 _EXTRAS = ["convergence", "routes"]
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 @pytest.mark.parametrize("extra", _EXTRAS)
 def test_a_finished_zone_check_replaces_the_message_about_the_failed_analysis(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, extra: str
@@ -215,22 +218,28 @@ def test_a_finished_zone_check_replaces_the_message_about_the_failed_analysis(
     assert _message(window).startswith("Distance field ready.")
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 @pytest.mark.parametrize("extra", _EXTRAS)
 def test_a_failed_zone_check_keeps_the_message_about_the_failed_analysis(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, extra: str
 ) -> None:
-    def fail(*_args: object) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
         raise ValueError("no result")
 
     _fail_an_analysis(window, monkeypatch, find_zones=True)
-    job = "run_hot_spot_convergence" if extra == "convergence" else "run_feeding_routes"
-    monkeypatch.setattr(f"mrfoundry.app.main_window_zones.{job}", fail)
+    job = (
+        "child_jobs.hot_spot_convergence"
+        if extra == "convergence"
+        else "main_window_zones.run_feeding_routes"
+    )
+    monkeypatch.setattr(f"mrfoundry.app.{job}", fail)
     _start_extra(window, extra)
     _finish_job(window)
     assert _extra_result(window, extra) is None
     assert _message(window).startswith(_FAILED_TEXT)
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 @pytest.mark.parametrize("extra", _EXTRAS)
 def test_a_dropped_zone_check_keeps_the_message_about_the_failed_analysis(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, extra: str

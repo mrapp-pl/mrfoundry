@@ -23,7 +23,7 @@ from mrfoundry.solid.conditions import (
 )
 from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
-from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS
+from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS, MIN_HEATED_METAL_LAYER_VOXELS
 from mrfoundry.solid.liquid_regions import (
     Isolation,
     IsolationCause,
@@ -71,7 +71,11 @@ from mrfoundry.solid.solid_fraction import (
     mass_from_volume_solid_fraction,
     volume_from_mass_solid_fraction,
 )
-from mrfoundry.solid.solver import BOX_HEATING_TOLERANCE, simulate_solidification
+from mrfoundry.solid.solver import (
+    BOX_HEATING_TOLERANCE,
+    SIDE_HEAT_TOLERANCE,
+    simulate_solidification,
+)
 from mrfoundry.solid.update_step import (
     NumpyUpdateStep,
     ThermalState,
@@ -85,7 +89,9 @@ __all__ = [
     "DEFAULT_SAFETY_FACTOR",
     "MAX_JSON_BYTES",
     "MIN_HEATED_LAYER_VOXELS",
+    "MIN_HEATED_METAL_LAYER_VOXELS",
     "RESULTS_FORMAT_VERSION",
+    "SIDE_HEAT_TOLERANCE",
     "Adiabatic",
     "ConductionProblem",
     "Convection",

@@ -2,8 +2,8 @@
 
 import multiprocessing
 
-# First: in the bundle, a STEP reader process (mrfoundry.cad.step_io) starts this same
-# executable, and freeze_support() runs that process's work instead of the program.
+# First: in the bundle, a STEP reader process (mrfoundry.cad.step_read_process) starts this
+# same executable, and freeze_support() runs that process's work instead of the program.
 multiprocessing.freeze_support()
 
 # Imports only the standard library; it imports mrfoundry.app.cli itself and handles a Ctrl-C

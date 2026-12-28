@@ -25,7 +25,7 @@ from mrfoundry.mesh import (
     volume_attribution,
     volume_fractions,
 )
-from mrfoundry.mesh.volume_attribution import count_volume
+from mrfoundry.mesh.volume_attribution import attribute_volumes, count_volume
 from mrfoundry.mesh.volume_fractions import _tiles, cut_cell_fractions_of_triangles
 
 RTOL = 1e-9
@@ -263,6 +263,23 @@ def test_labels_too_large_for_one_bin_each() -> None:
 
 
 # -- Where the fractions cannot be used ------------------------------------------------
+
+
+@pytest.mark.parametrize("far_voxels", [1, 10**6])
+@pytest.mark.parametrize("opened", [False, True])
+def test_two_label_arrays_give_the_volumes_of_two_calls(
+    opened: bool, far_voxels: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mrfoundry.mesh.volume_attribution._FAR_VOXELS", far_voxels)
+    wedge = _wedge(100.0, 10.0, 30.0)  # its tip is far from every voxel inside
+    grid = generate_voxel_grid(wedge, 0.005).grid
+    arrays = (_bands(grid, 5), _bands(grid, 2))
+    surface = _open(wedge) if opened else wedge
+    first, second = attribute_volumes(grid, arrays, surface)
+    assert first == attribute_volume(grid, arrays[0], surface)
+    assert second == attribute_volume(grid, arrays[1], surface)
+    assert first.cells_by_label != second.cells_by_label
+    assert (first.method is VolumeMethod.VOXEL_COUNT) is opened
 
 
 def _open(mesh: SurfaceMesh) -> SurfaceMesh:

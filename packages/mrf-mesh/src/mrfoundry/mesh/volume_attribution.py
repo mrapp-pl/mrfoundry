@@ -37,9 +37,14 @@ of the 26 voxels around it, or where none of them is in the mask, the nearest on
   label itself (label 0, a part of the casting that belongs to no region), the volume is
   *unattributed*. Otherwise a region would get metal from the skin of its neighbor.
 
-Every voxel gives its whole fraction to exactly one label, 0 included. So the volumes of all
-regions and the unattributed volume add up to the volume of the casting, up to the rounding of
-the sum.
+* **Separate bodies keep their own metal** (:mod:`mrfoundry.mesh.body_parts`, issue #2598). The
+  nearest voxel is one of the same body, and a voxel that holds metal of two bodies is split
+  between them by the fraction of each. Without this, two equal 60 mm cubes with a gap of 0.5 mm
+  had zone volumes 7 % too large and too small.
+
+Every voxel gives the whole fraction of a body to exactly one label, 0 included. So the
+volumes of all regions and the unattributed volume add up to the volume of the casting, up to the
+rounding of the sum.
 
 When the fractions cannot be used
 ---------------------------------
@@ -99,6 +104,8 @@ the grid: a few arrays of one tile, the block of (triangle, column) pairs, and t
 voxel units (:mod:`mrfoundry.mesh.volume_fractions`, "Memory"). Metal far from every voxel of the
 mask is collected until there are ``_FAR_VOXELS`` such voxels, and then given to its regions; the
 border voxels of the mask are searched about a million at a time.
+Only telling separate bodies apart takes memory that grows with the grid: one byte per cell, and
+one per cell of the box around every body.
 
 Measured with ``tracemalloc`` on a 100 mm cube, a cylinder of that size and a plate of 400 x 400
 x 20 mm, both also tilted, and one box in another: 56 to 152 MB on 1 million cells, 44 to 152 MB
@@ -118,7 +125,8 @@ All quantities are SI. Nothing here is a physical constant.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import math
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final
@@ -129,6 +137,7 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.geometry.shells import find_shells, overlapping_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import MAX_COORDINATE_BAND_VOXELS, GridLayout
+from mrfoundry.mesh.body_parts import BodyPart, body_parts, divides_the_casting
 from mrfoundry.mesh.surface_attribution import checked_labels, checked_triangles, joined_surface
 from mrfoundry.mesh.volume_fractions import CutCellFractions, FractionTile, cut_cell_fraction_tiles
 from mrfoundry.mesh.voxel_grid import VoxelGrid, checked_total_volume_m3
@@ -138,6 +147,7 @@ __all__ = [
     "VolumeFallback",
     "VolumeMethod",
     "attribute_volume",
+    "attribute_volumes",
     "count_volume",
 ]
 
@@ -241,11 +251,80 @@ def attribute_volume(
     Raises:
         ValueError: Invalid labels or triangles.
     """
-    label_array = checked_labels(grid, labels)
-    cells = _Cells.of_labels(label_array)
+    return attribute_volumes(grid, (labels,), surface)[0]
+
+
+def attribute_volumes(
+    grid: VoxelGrid, label_arrays: Sequence[ArrayLike], surface: SurfaceMesh | ArrayLike
+) -> tuple[VolumeAttribution, ...]:
+    """:func:`attribute_volume` of each of ``label_arrays``, in their order.
+
+    All of them take the volume the same way: when one has to count voxels, all do. Otherwise the
+    results equal those of separate calls.
+    """
+    arrays = [checked_labels(grid, labels) for labels in label_arrays]
+    parts = _body_parts(grid, arrays, surface)
+    if not parts:
+        return _attribute(grid, arrays, surface)
+    is_divided = [divides_the_casting(grid, labels) for labels in arrays]
+    divided = [labels for labels, split in zip(arrays, is_divided, strict=True) if split]
+    undivided = [labels for labels, split in zip(arrays, is_divided, strict=True) if not split]
+    by_part = [
+        _attribute(part.grid, [part.labels(labels) for labels in divided], part.surface)
+        for part in parts
+    ]
+    whole = _attribute(grid, undivided, surface) if undivided else ()
+    # One calculation never mixes the two methods.
+    reasons = [
+        volumes[0].fallback for volumes in (*by_part, whole) if volumes and volumes[0].fallback
+    ]
+    if reasons:
+        return tuple(count_volume(grid, labels, reasons[0]) for labels in arrays)
+    of_divided = iter([_together(volumes) for volumes in zip(*by_part, strict=True)])
+    of_undivided = iter(whole)
+    return tuple(next(of_divided if split else of_undivided) for split in is_divided)
+
+
+def _body_parts(
+    grid: VoxelGrid,
+    arrays: Sequence[NDArray[np.integer[Any]]],
+    surface: SurfaceMesh | ArrayLike,
+) -> tuple[BodyPart, ...]:
+    """The separate bodies of the casting; none when it is taken as a whole."""
+    given = surface if isinstance(surface, SurfaceMesh) else checked_triangles(surface)
+    joined = joined_surface(given)
+    if not arrays or joined is None or _reaches_out_of(grid, joined[0]):
+        return ()
+    return body_parts(grid, arrays, joined[0])
+
+
+def _together(volumes: Sequence[VolumeAttribution]) -> VolumeAttribution:
+    """The volumes of the bodies of one casting, all taken from the fractions, added up."""
+    by_label: dict[int, float] = {}
+    for volume in volumes:
+        for label, cells in volume.cells_by_label.items():
+            by_label[label] = by_label.get(label, 0.0) + cells
+    return VolumeAttribution(
+        method=VolumeMethod.CUT_CELL_FRACTIONS,
+        fallback=None,
+        cells_by_label=dict(sorted(by_label.items())),
+        unattributed_cells=math.fsum(volume.unattributed_cells for volume in volumes),
+        total_cells=math.fsum(volume.total_cells for volume in volumes),
+        overlap_cells=math.fsum(volume.overlap_cells or 0.0 for volume in volumes),
+        cell_volume_m3=volumes[0].cell_volume_m3,
+    )
+
+
+def _attribute(
+    grid: VoxelGrid,
+    arrays: Sequence[NDArray[np.integer[Any]]],
+    surface: SurfaceMesh | ArrayLike,
+) -> tuple[VolumeAttribution, ...]:
+    """:func:`attribute_volumes` of labels already validated, without telling bodies apart."""
+    sums = [_Cells.of_labels(labels) for labels in arrays]
     tiles = _fraction_tiles(grid, surface)
     if isinstance(tiles, VolumeFallback):
-        return count_volume(grid, label_array, tiles)
+        return tuple(count_volume(grid, labels, tiles) for labels in arrays)
     far: list[tuple[NDArray[np.int64], NDArray[np.float64]]] = []
     far_count = 0
     overlap = 0.0
@@ -255,16 +334,23 @@ def attribute_volume(
             result = _determined(result, _UNDETERMINED_WEIGHT)
         reason = _unusable_fractions(result, grid.mask[columns])
         if reason is not None:
-            return count_volume(grid, label_array, reason)
-        far.append(_add_tile(cells, grid, label_array, columns, result.fractions))
+            return tuple(count_volume(grid, labels, reason) for labels in arrays)
+        for cells, labels in zip(sums, arrays, strict=True):
+            left = _add_tile(cells, grid, labels, columns, result.fractions)
+        far.append(left)  # the same voxels for every label array
         overlap += result.overlap_cells
         far_count += len(far[-1][0])
         if far_count >= _FAR_VOXELS:
-            _add_far(cells, grid, label_array, far)
+            for cells, labels in zip(sums, arrays, strict=True):
+                _add_far(cells, grid, labels, far)
             far, far_count = [], 0
     if far_count:
-        _add_far(cells, grid, label_array, far)
-    return cells.attribution(VolumeMethod.CUT_CELL_FRACTIONS, None, overlap, grid.voxel_volume_m3)
+        for cells, labels in zip(sums, arrays, strict=True):
+            _add_far(cells, grid, labels, far)
+    return tuple(
+        cells.attribution(VolumeMethod.CUT_CELL_FRACTIONS, None, overlap, grid.voxel_volume_m3)
+        for cells in sums
+    )
 
 
 def count_volume(grid: VoxelGrid, labels: ArrayLike, reason: VolumeFallback) -> VolumeAttribution:
@@ -307,7 +393,10 @@ def _fraction_tiles(
 
 def _reaches_out_of(grid: VoxelGrid, mesh: SurfaceMesh) -> bool:
     """Whether the surface has a point outside the grid, beyond the largest coordinate band."""
-    low, high = (mesh.bounds_m - np.asarray(grid.origin_m)) / np.asarray(grid.spacing_m)
+    # A part of a casting has the vertices of all bodies (BodyPart.surface), so not mesh.bounds_m.
+    points_m = mesh.triangles_m.reshape(-1, 3)
+    bounds_m = np.stack([points_m.min(axis=0), points_m.max(axis=0)])
+    low, high = (bounds_m - np.asarray(grid.origin_m)) / np.asarray(grid.spacing_m)
     band = MAX_COORDINATE_BAND_VOXELS
     return bool(np.any(low < -band) or np.any(high > np.asarray(grid.shape) + band))
 

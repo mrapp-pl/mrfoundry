@@ -213,6 +213,9 @@ def compare(
     return record, comparison
 
 
+_CHANGE_RE: Final = re.compile(r"_change(?:_[a-z0-9]+)?\Z")
+
+
 def _value(view: CallView, path: str, reference: str) -> _Value:
     entry = view.entry(path)
     if entry is not None and entry.value is None:
@@ -230,6 +233,11 @@ def _value(view: CallView, path: str, reference: str) -> _Value:
         )
     if is_part_number(entry):
         raise ToolRefusedError(f"{reference} is the number of a part, not a value")
+    if _CHANGE_RE.search(entry.path):
+        raise ToolRefusedError(
+            f"{reference} is a change with a sign, so the smallest one is not the least change; "
+            "show the changes next to each other"
+        )
     if any(is_vector(level.key) for level in entry.levels):
         raise ToolRefusedError(f"{reference} belongs to a point or a direction")
     if not is_finite(entry.number.value):

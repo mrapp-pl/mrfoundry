@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from mrfoundry.assistant import tools
 from mrfoundry.assistant.call_log import CallLog, LoggedData, LoggedWarning, ToolCallRecord
@@ -26,6 +26,7 @@ from mrfoundry.assistant.tool_data import (
 )
 from mrfoundry.assistant.tools import (
     RESULT_NOT_LOGGED,
+    STOPPED,
     Confirmation,
     ConfirmationRequiredError,
     PendingCall,
@@ -200,6 +201,41 @@ def test_definition_has_the_schemas_and_the_units() -> None:
     assert definition["outputSchema"]["properties"]["length_m"]["unit"] == "m"
     side = _tool(Spy(), side_effects=True).definition()
     assert side["annotations"] == {"readOnlyHint": False}
+
+
+def test_the_schemas_are_built_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Asked(EchoInput):
+        pass
+
+    class Answered(EchoOutput):
+        pass
+
+    built = []
+
+    def watch(model: type[BaseModel]) -> None:
+        build = model.model_json_schema
+
+        def spy(**options: Any) -> dict[str, Any]:
+            built.append((model, options["mode"]))
+            return build(**options)
+
+        monkeypatch.setattr(model, "model_json_schema", spy)
+
+    watch(Asked)
+    watch(Answered)
+    tool = dataclasses.replace(_tool(Spy()), input_model=Asked, output_model=Answered)
+    first = tool.definition()
+    assert tool.definition() == first
+    assert built == [(Asked, "validation"), (Answered, "serialization")]
+
+
+def test_a_changed_definition_does_not_change_the_next_one() -> None:
+    tool = _tool(Spy())
+    definition = tool.definition()
+    expected = json.dumps(definition)
+    definition["inputSchema"]["properties"].clear()
+    definition["outputSchema"]["properties"]["length_m"]["unit"] = "mm"
+    assert json.dumps(tool.definition()) == expected
 
 
 @pytest.mark.parametrize("name", ["", "Echo", "a b", "1a", "a\n"])
@@ -385,6 +421,7 @@ def test_other_error_with_the_name_of_an_own_one_is_told_apart(context: ToolCont
     for error, name in (
         (other("x"), "somewhere.ToolRefusedError"),
         (lost("x"), f"somewhere.{RESULT_NOT_LOGGED}"),
+        (type(STOPPED, (Exception,), {"__module__": "somewhere"})("x"), f"somewhere.{STOPPED}"),
         (ToolRefusedError("x"), "ToolRefusedError"),
     ):
         registry = ToolRegistry([_tool(Spy(error))])
