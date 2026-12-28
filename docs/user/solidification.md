@@ -131,7 +131,7 @@ instead of `-o casting.h5`.
 ### See the fields in ParaView
 
 The results file holds the temperature and the freezing times of every voxel. ParaView, a free program
-from [paraview.org](https://www.paraview.org/), shows them. It needs a second, small file, which the
+from `paraview.org`, shows them. It needs a second, small file, which the
 option `--xdmf` writes:
 
 ```text
@@ -139,7 +139,11 @@ mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR -o cast
 ```
 
 The last two lines are then `wrote casting.h5` and `wrote casting.h5.xdmf`. The name after `-o` has to end
-in `.h5` and may have only the letters A to Z and a to z, digits, spaces and `_ . ( ) + -`.
+in `.h5` and may have only the letters A to Z and a to z, digits, spaces and `_ . ( ) + -`, no
+space at the start.
+
+**To watch the metal freeze, give `output_times_s` in the input file before the run.** Without it only the
+end of the run is stored, when usually all metal is solid. The freezing times are there in any case.
 
 1. In ParaView choose **File > Open** and open `casting.h5.xdmf`, not `casting.h5`.
 2. ParaView asks for a reader. Choose **XDMF Reader**, also when another one is already marked: the
@@ -154,8 +158,10 @@ in `.h5` and may have only the letters A to Z and a to z, digits, spaces and `_ 
      has one plain color.
    - `temperature_k`: the temperature in kelvin, in the sand, too, at the time chosen in the toolbar.
    - `solid_fraction`: 0 is liquid, 1 is solid.
-6. With `Time` in the toolbar go through the stored times. For more of them give `output_times_s` in the
-   input file.
+6. With `Time` in the toolbar go through the stored times. The colors keep the range of the time at which you
+   chose the field, so that a later value can lie outside it. Set the range first: open **View > Color Map
+   Editor** and point at its buttons to see their names. **Rescale to data range over all timesteps** takes
+   the whole run, and **Rescale to custom range** takes two numbers, 0 and 1 for `solid_fraction`.
 
 Lengths are in meters. To compare two runs, open both files and give both the same plane, the same time and the
 same range of colors.
@@ -165,10 +171,12 @@ again. Otherwise ParaView shows wrong values, often without an error.
 
 ### Get the curves of the thermocouples
 
-ParaView does not show the curves: they are in the results file, but not in the fields. Its filters can
+The file has curves only when the input file has `[[thermocouples]]`.
+ParaView does not show them: they are not among the fields. Its filters can
 draw the temperature of a voxel over time, but only at the stored times. The curve in the file has a value for
 every time step. This short Python script writes the curves to `curves.csv`, which a spreadsheet can open.
-It needs Python with the package `h5py` (`pip install h5py`), but not mrFOUNDRY:
+It needs Python with the package `h5py` (`pip install h5py`), but not mrFOUNDRY.
+Save it as `curves.py` in the folder of `casting.h5` and run `python curves.py` there:
 
 ```python
 import csv

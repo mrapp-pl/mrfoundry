@@ -1538,8 +1538,8 @@ wrote cube.h5
   It is next to the results file that was really written: with a number in its name when that has
   one, and in the folder of the file when `-o` is a symbolic link. It needs `-o` (otherwise exit code 2). The
   name of the results file has to end in `.h5` and may have only the letters A to Z and a to z, digits,
-  spaces and `_ . ( ) + -`, because viewers show wrong values with some others. Another name is an
-  `error:` before the run. An older `RESULTS.xdmf` of mrFOUNDRY is replaced. A file of another program is
+  spaces and `_ . ( ) + -`, no space at the start, because viewers show wrong values with some others.
+  Another name is an `error:` before the run, and so is a folder with a backslash on Linux and macOS. An older `RESULTS.xdmf` of mrFOUNDRY is replaced. A file of another program is
   replaced only with `--force`, and an input of the run, a folder or a link never. When only this file
   cannot be written, the results file stays and the command ends with an `error:`. A run without `--xdmf`
   that replaces a results file prints a `note:` when an older `RESULTS.xdmf` no longer fits it.

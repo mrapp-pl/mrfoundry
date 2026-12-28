@@ -23,7 +23,7 @@ from vtkmodules.vtkIOXdmf2 import vtkXdmfReader
 
 from mrfoundry.app import cli, cli_solidify
 from mrfoundry.app.cli_args import EXIT_USAGE
-from mrfoundry.solid import load_solidification_result
+from mrfoundry.solid import load_solidification_result, results_xdmf
 from mrfoundry.workflow import SolidificationRun, save_solidification_run
 
 _TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
@@ -317,9 +317,49 @@ def test_a_folder_that_viewers_do_not_find_is_refused(bench: Bench) -> None:
 
 
 @posix_only
+def test_a_link_made_during_the_run_is_kept_also_with_force(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    theirs = bench.folder / "theirs"
+    theirs.write_text("theirs")
+
+    def link(self: object, row: object) -> None:
+        if not bench.xdmf.is_symlink():
+            bench.xdmf.symlink_to(theirs)
+
+    monkeypatch.setattr(cli_solidify._ProgressLine, "show", link)
+    code, _, err = bench.solidify("-o", bench.results, "--yes", "--xdmf", "--force")
+    assert code == cli.EXIT_ERROR
+    assert "not an ordinary file" in err.splitlines()[-1]
+    assert bench.xdmf.is_symlink()
+    assert theirs.read_text() == "theirs"
+
+
+def test_a_file_that_cannot_be_read_is_replaced_only_with_force(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bench.xdmf.write_text("theirs")
+    check = results_xdmf._check_target
+
+    def unreadable(target: Path) -> None:
+        if target.exists():
+            raise PermissionError(13, "Permission denied", str(target))
+        check(target)
+
+    monkeypatch.setattr(results_xdmf, "_check_target", unreadable)
+    message = bench.refused(bench.results)
+    assert f"{bench.xdmf} already exists and cannot be read: Permission denied" in message
+    code, _, err = bench.solidify("-o", bench.results, "--yes", "--xdmf", "--force")
+    assert code == cli.EXIT_OK, err
+    _assert_vtk_shows(bench.xdmf, bench.results)
+
+
+@posix_only
 @pytest.mark.usefixtures("no_run")
-def test_a_name_without_room_for_the_ending_is_refused(bench: Bench) -> None:
-    message = bench.refused(bench.folder / ("n" * 248 + ".h5"))
+@pytest.mark.parametrize("length", [245, 248])
+def test_a_name_without_room_for_the_ending_is_refused(bench: Bench, length: int) -> None:
+    """The shorter one has room for the ending, but not for a number as well."""
+    message = bench.refused(bench.folder / ("n" * length + ".h5"))
     assert "cannot be written: File name too long" in message
 
 

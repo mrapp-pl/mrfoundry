@@ -32,7 +32,7 @@ that fails keeps the rest from being done: a stdout without a reader does not st
 ``-o`` stores the whole result as an HDF5 file (``docs/solidification-results-format.md``). It
 needs h5py; without it ``-o`` is refused before the run. The file holds every warning of the run.
 ``--xdmf`` also writes the small file that ParaView needs to open it, next to the file that was
-really written. Whatever would make that impossible is refused before the run, too.
+really written. A name or place that does not allow it is refused before the run, too.
 
 The results go to stdout and the warnings to stderr. Exit codes: 0 success (warnings allowed, also
 when not all metal is solid at the end time), 1 error, a refused run or the answer no, 2 invalid
@@ -791,6 +791,12 @@ def _require_xdmf_place(output: Path, project: Path, inputs_path: Path, *, overw
             raise FileExistsError(
                 f"the file for ParaView {target} already exists and is not one of mrFOUNDRY "
                 "(use --force)"
+            ) from exc
+    except OSError as exc:
+        if not overwrite:
+            raise ValueError(
+                f"the file for ParaView {target} already exists and cannot be read: "
+                f"{exc.strerror or exc} (use --force to replace it)"
             ) from exc
 
 
