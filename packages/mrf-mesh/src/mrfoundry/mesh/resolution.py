@@ -1010,7 +1010,7 @@ def estimate_thinnest_wall(
         _check_given_field(given, grid)
     if not grid.mask.any():
         return None
-    field = _distance_field(grid) if given is None else given
+    field: _Field = _distance_field(grid) if given is None else given
     ridges = _ridges(field, grid, is_edge, is_section)
 
     field: _Field = _distance_field(grid) if given is None else given
