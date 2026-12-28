@@ -3990,6 +3990,10 @@ wall [mm]</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong. Run the analysis again.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>
         <translation>Nie obliczono: analiza została zapisana przed dodaniem modułu</translation>
     </message>
