@@ -138,6 +138,72 @@ def test_grid_aligned_boxes_that_only_touch_are_all_watertight_and_apart() -> No
     assert (not_watertight, overlapping) == (0, 0)
 
 
+def _bars_mm(*bounds: tuple[ArrayLike, ArrayLike]) -> list[Part]:
+    return [_box(np.array(low) / 1000.0, np.array(high) / 1000.0) for low, high in bounds]
+
+
+# Issue #2826: overlapping bars that share a corner edge, where their faces lie in the same planes.
+L_SHAPE = _bars_mm(([0, 0, 0], [100, 30, 30]), ([70, 0, 0], [100, 100, 30]))
+RING = _bars_mm(
+    ([0, 0, 0], [150, 30, 30]),
+    ([120, 0, 0], [150, 150, 30]),
+    ([0, 120, 0], [150, 150, 30]),
+    ([0, 0, 0], [30, 150, 30]),
+)
+COLUMN_IN_A_CORNER = _bars_mm(([0, 0, 0], [60, 60, 60]), ([0, 0, 0], [30, 30, 60]))
+
+
+@pytest.mark.parametrize("rotation_deg", [0.0, 37.0])
+@pytest.mark.parametrize(
+    ("bodies", "shared_edges"),
+    [(L_SHAPE, 1), (RING, 4), (COLUMN_IN_A_CORNER, 1)],
+    ids=["L", "ring", "column"],
+)
+def test_overlapping_bodies_that_share_an_edge_are_separated(
+    bodies: list[Part], shared_edges: int, rotation_deg: float
+) -> None:
+    rotation = Rotation.from_rotvec(np.radians(rotation_deg) * np.array([0.6, 0.0, 0.8]))
+    merged = _mesh(*bodies, rotation=rotation.as_matrix())
+    assert not merged.is_watertight
+
+    mesh, separated = separate_touching_bodies(merged)
+
+    assert separated == shared_edges
+    assert mesh.is_watertight
+    volumes = [shell.volume_m3 for shell in find_shells(mesh).shells]
+    assert sorted(volumes) == pytest.approx(sorted(_volume_m3(body) for body in bodies))
+    assert [w.code for w in check_surface_mesh(mesh, source_unit="m")] == [
+        ImportWarningCode.OVERLAPPING_SHELLS
+    ]
+
+
+def test_an_open_body_that_shares_an_edge_with_another_one_stays_open() -> None:
+    first, (vertices, faces) = L_SHAPE
+    for removed in range(len(faces)):
+        merged = _mesh(first, (vertices, np.delete(faces, removed, axis=0)))
+        mesh, _ = separate_touching_bodies(merged)
+        assert not mesh.is_watertight
+
+
+def test_random_overlapping_boxes_become_whole_boxes_or_stay_as_they_are() -> None:
+    # On a coarse lattice most pairs share corners, edges or parts of faces.
+    rng = np.random.default_rng(2826)
+    step_m = 0.01
+    whole = 0
+    for _ in range(300):
+        low = rng.integers(0, 3, (3, 3)) * step_m
+        high = low + rng.integers(1, 4, (3, 3)) * step_m
+        bodies = [_box(*bounds) for bounds in zip(low, high, strict=True)]
+        merged = _mesh(*bodies)
+        mesh, _ = separate_touching_bodies(merged)
+        if merged.is_watertight or not mesh.is_watertight:
+            continue
+        whole += 1
+        volumes = [abs(shell.volume_m3) for shell in find_shells(mesh).shells]
+        assert sum(volumes) == pytest.approx(sum(_volume_m3(body) for body in bodies))
+    assert whole > 50
+
+
 def test_coincident_copies_of_a_body_are_not_separated() -> None:
     # Two copies of the same box at the same place are not two touching bodies: every edge
     # has two equally good partners, so the edges are left as they are.
