@@ -159,7 +159,7 @@ def _preview_job(
     tempfile.tempdir = temporary_folder
     _name_temporary_paths(report, request.project)
 
-    read = _read(request)
+    read = _read(request, report)
     warnings = read.bodies.warnings
     prepared: PreparedSolidification | None = None
     missing = missing_inputs(

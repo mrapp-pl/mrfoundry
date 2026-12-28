@@ -34,7 +34,10 @@ from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
-from mrfoundry.app.analysis_version_text import old_distance_analysis_warnings
+from mrfoundry.app.analysis_version_text import (
+    old_distance_analysis_warnings,
+    without_unturned_triangles,
+)
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
@@ -112,9 +115,13 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
         return
     # The hot spots come from the analysis shown, not from a later one that failed: the
     # status bar, updated when the job finishes, must not start with that failure any more.
-    window._analysis_failed = False
+    window._analysis_failure = None
     old_version = old_distance_analysis_warnings(shown.record)
-    window.feeding_zone_panel.set_analysis(result, (*old_version, *shown.warnings), shown.record)
+    imported = window._import_result
+    stored = without_unturned_triangles(
+        shown.warnings, shown.record, () if imported is None else imported.warnings
+    )
+    window.feeding_zone_panel.set_analysis(result, (*old_version, *stored), shown.record)
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
         window._zone_markers.clear()
@@ -190,7 +197,7 @@ def _on_convergence_succeeded(
     if not _extras_are_current(window, shown, analysis):
         return
     if isinstance(result, HotSpotConvergence):
-        window._analysis_failed = False  # as in _on_hot_spots_succeeded
+        window._analysis_failure = None  # as in _on_hot_spots_succeeded
         window.feeding_zone_panel.set_convergence(result)
 
 
@@ -250,7 +257,7 @@ def _on_routes_succeeded(
     if not _extras_are_current(window, shown, analysis):
         return
     if isinstance(result, FeedingAnalysis):
-        window._analysis_failed = False  # as in _on_hot_spots_succeeded
+        window._analysis_failure = None  # as in _on_hot_spots_succeeded
         window.feeding_zone_panel.set_routes(result)
 
 
