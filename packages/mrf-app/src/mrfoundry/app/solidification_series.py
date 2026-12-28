@@ -9,8 +9,9 @@ to 1). :func:`load_playback` reads a results file and keeps only what a window s
 draws the outside of the cells it gets. With the mold among them that is the outside of the sand
 box, which hides the casting, and the much colder sand would take most of the color range.
 
-A series is cut to the box around the metal, so it needs little memory beside the result, and the
-result can be dropped once the series are made. A cell of that box outside the metal is NaN.
+A series is a copy, cut to the box around the metal: 8 bytes for each cell of that box and output
+state. The result can be dropped once the series are made, which frees the fields of the mold. A
+cell of the box outside the metal is NaN.
 
 The module has no Qt and no texts for the user. It calculates nothing: every value is one of the
 result.

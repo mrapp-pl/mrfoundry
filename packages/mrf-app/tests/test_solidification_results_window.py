@@ -340,8 +340,11 @@ def test_both_quantities_are_drawn_in_their_units(
     # Opaque, or the far side of the casting shines through the near one.
     actor = window.player._actor
     assert actor.GetMapper().GetLookupTable().IsOpaque()
-    # One player, one color bar: the one before is gone from the view.
+    # The camera shows the whole casting: its center is the focal point.
     assert window.plotter is not None
+    camera = window.plotter.renderer.GetActiveCamera()
+    assert camera.GetFocalPoint() == pytest.approx((0.020, 0.015, 0.0175))
+    # One player, one color bar: the one before is gone from the view.
     assert len(window.plotter.scalar_bars) == 1
 
 
@@ -581,6 +584,44 @@ def test_a_file_that_cannot_be_shown_leaves_the_open_result(
     assert _open(qapp, window, results)
     assert window.message_label.text() == ""
     assert window.message_label.isHidden()
+
+
+def test_a_result_that_cannot_be_drawn_leaves_the_open_one(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    window = make_window(view_3d=True)
+    assert _open(qapp, window, results)
+    window.quantity_combo.setCurrentIndex(1)
+    assert window.player is not None
+    window.player.set_frame(1)
+    drawn = _drawn(window)
+
+    calls: list[tuple[Any, ...]] = []
+
+    def fail_once(*args: Any) -> Any:
+        calls.append(args)
+        if len(calls) == 1:
+            raise MemoryError
+        return TimeSeriesView(*args)
+
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.TimeSeriesView", fail_once)
+    assert not _open(qapp, window, stopped)
+    assert window.message_label.text() == (
+        "stopped.h5 was not opened. There is not enough memory to read it. Close other programs."
+    )
+    assert window.path == results
+    assert window.file_label.text() == "File: run.h5"
+    assert "stopped early" not in window.notes_label.text()
+    assert window.quantity_combo.currentIndex() == 1
+    assert window.player.frame_index == 1
+    np.testing.assert_array_equal(_drawn(window), drawn)
+    assert window.open_button.isEnabled()
 
 
 def test_the_first_file_can_fail_as_well(

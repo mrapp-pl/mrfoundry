@@ -143,6 +143,10 @@ class SolidificationResultsWindow(QWidget):
     place of the 3D view, :attr:`plotter` is ``None`` and only the controls work.
     ``decimal_point`` gives the decimal separator of the UI language. A closed window is finished:
     it has freed its 3D view and its result, so open another one.
+
+    The window must not be deleted while :attr:`is_busy`: Qt ends the process when the thread of a
+    job is destroyed. It refuses to close then, but Qt does not ask it when its parent closes or
+    is deleted, so whoever owns the window has to check.
     """
 
     reading_finished = Signal(bool)
@@ -287,10 +291,14 @@ class SolidificationResultsWindow(QWidget):
         self._close_refused = False
         worker.deleteLater()
         self.open_button.setEnabled(True)
-        shown = isinstance(outcome, SolidificationPlayback)
+        shown = False
         if isinstance(outcome, SolidificationPlayback):
-            self._show(path, outcome)
-        elif isinstance(outcome, BaseException):
+            try:
+                self._replace_result(path, outcome)
+                shown = True
+            except Exception as error:  # whatever fails, the window must say so and go on
+                outcome = error
+        if isinstance(outcome, BaseException):
             # It also frees the traceback, which holds the arrays that were read.
             log_error(_log, f"Results file {path.name} not opened", outcome)
             self._problem = (path, outcome)
@@ -298,6 +306,25 @@ class SolidificationResultsWindow(QWidget):
         self.reading_finished.emit(shown)
 
     # -- the result --------------------------------------------------------------------
+
+    def _replace_result(self, path: Path, playback: SolidificationPlayback) -> None:
+        """Show another result; when that fails, show the one before again and raise the error."""
+        before = (self._path, self._playback)
+        quantity = self.quantity_combo.currentIndex()
+        frame = 0 if self.player is None else self.player.frame_index
+        try:
+            self._show(path, playback)
+        except Exception:
+            old_path, old_playback = before
+            self._path, self._playback = None, None
+            self.quantity_combo.clear()
+            self._update_result_texts()
+            if old_path is not None and old_playback is not None:
+                self._show(old_path, old_playback)
+                self.quantity_combo.setCurrentIndex(quantity)
+                if self.player is not None:
+                    self.player.set_frame(frame)
+            raise
 
     def _show(self, path: Path, playback: SolidificationPlayback) -> None:
         """Show another result from its first frame, with the quantity chosen before."""
