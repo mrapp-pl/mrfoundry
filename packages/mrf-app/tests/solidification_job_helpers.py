@@ -7,6 +7,7 @@ the jobs by name. What a job patches here is patched in the child process only.
 import errno
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -14,13 +15,15 @@ from typing import Any
 
 from mrfoundry.app import solidification_job
 from mrfoundry.app.solver_process import JobReport
+from mrfoundry.solid.results_file import ResultsFileTooLargeError
 from mrfoundry.workflow import RunProgress, save_solidification_run
 
 HELD = "held"
 """The stage that a held job reports."""
 
-PROGRESS, SIMULATED, WRITTEN = "progress", "simulated", "written"
-"""Points besides the stages: the first progress, before the go-ahead, before the file is moved."""
+UNPACKED, PROGRESS, SIMULATED, WRITTEN = "unpacked", "progress", "simulated", "written"
+"""Points besides the stages: the folder for the casting model is made, the first progress, before
+the go-ahead, before the file is moved."""
 
 _HOLD_LIMIT_S = 600.0
 
@@ -61,7 +64,15 @@ def hold(report: JobReport, job: Callable[..., Any], point: str, release: str, *
         save_solidification_run(run, path)
         holding.at(WRITTEN)
 
+    make_folder = tempfile.mkdtemp
+
+    def make_folder_and_hold(*args: Any, **kwargs: Any) -> str:
+        folder: str = make_folder(*args, **kwargs)
+        holding.at(UNPACKED)
+        return folder
+
     setattr(solidification_job, "save_solidification_run", save_and_hold)  # noqa: B010
+    setattr(tempfile, "mkdtemp", make_folder_and_hold)  # noqa: B010
     return job(holding, *args)
 
 
@@ -80,12 +91,22 @@ def hold_an_overwriting_save(
     return job(holding, *args)
 
 
-def fail_in_the_save(report: JobReport, job: Callable[..., Any], *args: Any) -> Any:
+def fail_in_the_save(report: JobReport, job: Callable[..., Any], kind: str, *args: Any) -> Any:
     def fail(run: Any, path: Any) -> None:
         Path(path).write_bytes(b"a part of the file")
+        if kind == "too large":  # does not pickle by itself
+            raise ResultsFileTooLargeError("too large", size_bytes=2, limit_bytes=1)
         raise OSError(errno.ENOSPC, "No space left on device", str(path))
 
     setattr(solidification_job, "save_solidification_run", fail)  # noqa: B010
+    return job(report, *args)
+
+
+def with_value(
+    report: JobReport, job: Callable[..., Any], name: str, value: object, *args: Any
+) -> Any:
+    """Run ``job`` with another ``value`` of a constant of its module."""
+    setattr(solidification_job, name, value)
     return job(report, *args)
 
 

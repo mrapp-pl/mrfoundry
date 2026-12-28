@@ -10,6 +10,7 @@ import multiprocessing
 import os
 import shutil
 import signal
+import stat
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -428,6 +429,26 @@ def test_a_canceled_run_changes_no_file(bench: Bench, point: str, overwrite: boo
     assert bench.folders() == ["profile"]
 
 
+@pytest.mark.parametrize("which", ["estimate", "run"])
+def test_a_cancel_removes_the_unpacked_casting_model(
+    bench: Bench, temporary_folder: Path, which: str
+) -> None:
+    real: ChildJob[Any] = (
+        solidification_estimate_job(bench.request) if which == "estimate" else bench.run_job()
+    )
+    job = bench.held(real, helpers.UNPACKED)
+    during: list[int] = []
+
+    def cancel() -> None:
+        during.append(len(list(temporary_folder.iterdir())))
+        assert job.cancel()
+
+    with pytest.raises(JobCancelledError):
+        job(_when_held(cancel))
+
+    assert during == [1]  # the fixture checks that nothing is left
+
+
 @pytest.mark.parametrize("point", [STAGE_RESULTS_FILE, helpers.WRITTEN])
 def test_a_cancel_at_the_save_is_refused_and_the_file_is_written(bench: Bench, point: str) -> None:
     job = bench.held(bench.run_job(), point)
@@ -579,19 +600,26 @@ def test_a_file_made_during_the_run_is_kept_and_the_result_gets_a_number(bench: 
     assert bench.results.read_bytes() == (bench.folder / "r-2.h5").read_bytes() == OLD
 
 
-def test_a_failed_save_does_not_lose_the_texts_and_the_warnings(bench: Bench) -> None:
+@pytest.mark.parametrize(
+    ("kind", "error", "text"),
+    [
+        ("disk", OSError, "No space left on device"),
+        ("too large", ResultsFileTooLargeError, "too large"),
+    ],
+)
+def test_a_failed_save_does_not_lose_the_texts_and_the_warnings(
+    bench: Bench, kind: str, error: type[Exception], text: str
+) -> None:
     before = bench.snapshot()
     job = bench.run_job()
-    job._args = (job._job, *job._args)
+    job._args = (job._job, kind, *job._args)
     job._job = helpers.fail_in_the_save
 
     with pytest.raises(ResultsNotSavedError) as caught:
         job(_no_stage)
 
-    assert str(caught.value) == (
-        f"the results file {bench.results} was not written: No space left on device"
-    )
-    assert isinstance(caught.value.error, OSError)
+    assert str(caught.value) == f"the results file {bench.results} was not written: {text}"
+    assert type(caught.value.error) is error
     assert caught.value.outcome.results is None
     assert caught.value.outcome.rows.solid_after is not None
     assert caught.value.outcome.warnings[0].message.startswith("riser 1: ")
@@ -656,6 +684,98 @@ def test_a_result_without_room_is_refused(bench: Bench, monkeypatch: pytest.Monk
     monkeypatch.setattr(shutil, "disk_usage", lambda path: shutil._ntuple_diskusage(9, 9, 0))
     with pytest.raises(OSError, match="No space left"):
         solidification_job._require_room(bench.results, small, given)
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "error", "preparation"),
+    [
+        ("DEFAULT_MAX_RESULTS_BYTES", 1, ResultsFileTooLargeError, PREPARATION),
+        ("_LONGEST_WORK_FILE", "x" * 300, OSError, []),  # a name that no file system takes
+    ],
+)
+def test_the_run_checks_the_room_and_the_place_before_it_simulates(
+    bench: Bench, name: str, value: object, error: type[Exception], preparation: list[str]
+) -> None:
+    job = bench.run_job()
+    job._args = (job._job, name, value, *job._args)
+    job._job = helpers.with_value
+    stages: list[str] = []
+
+    with pytest.raises(error):
+        job(stages.append)
+
+    assert stages == preparation
+    assert bench.folders() == ["profile"]
+
+
+def test_the_folder_of_the_public_materials_is_used_and_not_written_to(bench: Bench) -> None:
+    public = Path(shutil.copytree(bench.profile / "materials", bench.folder / "public"))
+    request = SolidificationRequest(bench.project, bench.inputs, public_materials=public)
+    resolver = solidification_job._resolver(request)
+    assert resolver is not None
+    assert resolver.materials is not None
+    assert fake.ALLOY in resolver.materials
+
+    job = solidification_run_job(replace(bench.estimated, request=request), public / "r.h5")
+    with pytest.raises(ValueError, match="folder with materials"):
+        job(_no_stage)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a named pipe")
+@pytest.mark.parametrize("which", ["project", "results"])
+def test_a_named_pipe_is_refused(bench: Bench, which: str) -> None:
+    path: Path = getattr(bench, which)
+    job = bench.run_job(overwrite=True)
+    path.unlink(missing_ok=True)
+    os.mkfifo(path)  # type: ignore[attr-defined,unused-ignore]
+
+    with pytest.raises((OSError, ValueError), match=r"not a regular file|not a file"):
+        job(_no_stage)
+    path.unlink()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows replaces no read-only file")
+def test_a_read_only_results_file_is_refused_before_the_run(bench: Bench) -> None:
+    bench.results.write_bytes(OLD)
+    bench.results.chmod(stat.S_IREAD)
+    stages: list[str] = []
+
+    with pytest.raises(PermissionError):
+        bench.run_job(overwrite=True)(stages.append)
+
+    assert stages == []
+    bench.results.chmod(stat.S_IWRITE)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+def test_a_numbered_file_is_beside_the_target_of_a_link(bench: Bench) -> None:
+    other = bench.folder / "other"
+    other.mkdir()
+    bench.results.symlink_to(other / "r.h5")
+    job = bench.held(bench.run_job(), helpers.WRITTEN)
+
+    def make_the_target_and_go_on() -> None:
+        (other / "r.h5").write_bytes(OLD)
+        bench.let_go()
+
+    outcome = job(_when_held(make_the_target_and_go_on))
+
+    assert outcome.results == other / "r-2.h5"
+    assert (other / "r.h5").read_bytes() == OLD
+
+
+def test_the_run_gets_the_threads_of_the_request(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: dict[str, Any] = {}
+    monkeypatch.setattr(
+        solidification_job, "prepare_solidification", lambda *args, **options: given.update(options)
+    )
+    request = replace(bench.request, threads=3)
+    report: Any = None
+    solidification_job._prepare(request, solidification_job._read(request), report)
+
+    assert given["update_step"].keywords == {"threads": 3}
 
 
 # --- the same inputs ----------------------------------------------------------------------------

@@ -23,7 +23,9 @@ one, with its warning.
 then on a cancel is refused. Without ``overwrite`` no file is ever replaced: one that is there
 before the run is an error, and next to one that another program made meanwhile the result gets a
 number in its name. A place that cannot be written is refused before the run. When the save fails
-all the same, :class:`ResultsNotSavedError` still has the texts and warnings of the run.
+all the same, :class:`ResultsNotSavedError` still has the texts and warnings of the run. After any
+other error with ``job.save_allowed``, such as a child that was killed during the save, the file can
+be there although ``job.stored`` is ``False``.
 
 **The same inputs.** The run compares the project, the input file, the models that it names and the
 content of the profile with those of the estimate, and raises :class:`InputsChangedError` when one
@@ -48,6 +50,7 @@ from functools import partial
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from pathlib import Path
+from typing import Any
 
 from mrfoundry.app.child_jobs import ChildJob, _name_temporary_paths, _temporary_folder
 from mrfoundry.app.cli_args import require_output_folder
@@ -65,7 +68,7 @@ from mrfoundry.app.cli_solidify import (
 )
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.number_text import C_DECIMAL_POINT
-from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.app.report_export import read_project_once
 from mrfoundry.app.solidification_input_file import (
@@ -75,7 +78,7 @@ from mrfoundry.app.solidification_input_file import (
     read_solidification_input_file,
 )
 from mrfoundry.app.solidification_rows import SolidificationRows, solidification_rows
-from mrfoundry.app.solver_process import JobReport
+from mrfoundry.app.solver_process import JobReport, _picklable, _rebuild_error
 from mrfoundry.core.materials import load_materials
 from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.geometry.model_readers import ReaderRegistry
@@ -199,6 +202,11 @@ class ResultsNotSavedError(RuntimeError):
         )
         self.outcome = outcome
         self.error = error
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # An error that does not pickle by itself must not take the outcome with it.
+        state = {**vars(self), "error": _picklable(self.error)}
+        return _rebuild_error, (type(self), self.args, state)
 
 
 class SolidificationRunJob(ChildJob[SolidificationOutcome]):
@@ -388,6 +396,10 @@ class _Read:
 def _read(request: SolidificationRequest) -> _Read:
     """Read all files of ``request``; the hashes are those of the content that was read."""
     registry = build_reader_registry()
+    if path_exists(request.project) and not (
+        path_is_file(request.project) or path_is_dir(request.project)
+    ):  # opening a named pipe would wait forever; the reader names a folder itself
+        raise OSError(errno.EINVAL, "not a regular file", str(request.project))
     project, project_hash = read_project_once(request.project)
     hashes: list[tuple[Path, str | None]] = [(request.project, project_hash)]
     # The readers take a path, so the content is hashed before and after they read it.
@@ -475,6 +487,8 @@ def _require_results_place(
             raise ValueError(f"the results file cannot replace what is not a file: {results}")
         if not overwrite:
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(results))
+        if os.name == "nt" and not os.access(target, os.W_OK):  # Windows replaces no such file
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(results))
     for folder in (request.profile, request.public_materials):
         if folder is not None and target.is_relative_to(os.path.realpath(folder)):
             raise ValueError(f"the results file cannot be in a folder with materials: {results}")
