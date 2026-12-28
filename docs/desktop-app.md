@@ -417,6 +417,15 @@ that the folder does not have, or contradicts it, the window says that the two d
 change in the folder after the estimate is not noticed: press **Estimate** again. The alloy of the project has to be set with
 [`mrf set-alloy`](user/solidification.md#step-1-make-the-project) there, because **Material > Alloy** has no alloys to offer.
 
+**Analysis > Open solidification results** plays a results file that is already there, for example one
+that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
+several of these windows can be open to compare runs. It needs no project. A file that cannot be read gives
+a message in that window.
+
+Reading a results file counts as a job, because it can take much memory: while the app works or a
+simulation is calculated, no results file can be opened, and while one is read, no other job and no
+simulation can start, and the main window does not close.
+
 ## Mold top and parting plane
 
 With a project open, the casting model of the project can carry a mold top and a flat parting
@@ -566,7 +575,12 @@ the app works. The right-click menu does not have them.
 Describes the imported file, one item per line:
 
 - "File": the file name, "Format": STL or STEP.
-- "Length unit of the file": the unit used for the import.
+- "Length unit of the file": the unit used for the import. It reads "Length unit: mm, assumed" when
+  neither the file nor the user gave a unit, so check "Size". That is so for a project that
+  `mrf import` made from an STL file without `--unit`, and for a STEP file that declares no length
+  unit, also when it was opened or made into a project in the app. If the millimeters are wrong,
+  import the file again with `--unit`. A project of an STL file from an older program does not
+  record this. The app itself always asks for the unit of an STL file.
 - "Size": the extent of the model in x, y and z, in millimeters.
 - "Triangles": the number of triangles of the surface.
 - "Watertight: yes/no": whether the surface encloses a volume.
@@ -631,7 +645,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   wrong way at import, of a model that has such triangles, gets one line for both instead: "Computed
   with an older distance analysis (v5, current v6), before the program turned triangles that face
   the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis
-  again." The line about the modulus method then does not ask for it once more. The modulus of such an
+  again." The line about the modulus method then does not ask for it once more. When the project
+  also holds a current analysis with a distance field, the panel and the tooltip name its row in the
+  Project panel instead of asking for a new one. The modulus of such an
   analysis has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
   wrong. Use the model of the whole casting: [the modulus of a half model is too
   small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
@@ -974,14 +990,15 @@ Opening, creating, saving and exporting, importing a model, the analysis, Find h
 convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
 project, Open recent, Open model, Foundry profile, Analyze, Find hot spots, Calculate gating
-system, Export gating calculation, Computation settings, Save, Save as, Export report, Export
-STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
+system, Export gating calculation, Open solidification results, Computation settings, Save, Save
+as, Export report, Export STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
 panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
 Feeding zones panel) are disabled, and files dropped on the window are refused.
 
 The [solidification simulation](#solidification-simulation) counts as such a job, for its estimate and its
 run. It shows its progress in its own window, and the status bar of the main window says "The
-solidification simulation is calculating in its own window."
+solidification simulation is calculating in its own window." Reading a results file of a simulation counts
+as a job, too; the status bar then says "Reading a results file of a solidification simulation..."
 
 ### Canceling a job
 

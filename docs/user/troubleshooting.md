@@ -624,9 +624,16 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-A warning sign (⚠) after a modulus in the Project panel means that the analysis should be run
-again. The tooltip of the modulus gives the reason, which is an older modulus method, triangles
-that face the wrong way, or both; the notes below explain them.
+A warning sign (⚠) after a modulus in the Project panel means that the modulus should not be used.
+The tooltip of the modulus gives the reason, which is an older modulus method, triangles that face
+the wrong way, or both; the notes below explain them. It also says what to do: run the analysis
+again, or show the current analysis that the project already holds.
+
+The notes below ask for a new analysis only when the project holds no current one with a distance
+field. Otherwise they end differently and name it: "The analysis in row 1 of the Project panel
+(2026-12-28 10:00) is current: show that one instead." Click that row. The notes of `mrf info` and the report
+then say `analysis 1 is current`, and the warning of `mrf hot-spots` ends with
+`analysis 1 is current; use --analysis 1`. No new analysis is needed then.
 
 The note "Computed with an older modulus method (v3, current v4); run the analysis again": the
 analysis was computed with an earlier version of the modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
@@ -937,8 +944,8 @@ number but not a zone label gives one `error:` line without the usage text, also
   whole box around the solid, so a thin or turned casting needs more than its metal suggests. Many
   triangles add time. On the measured shapes the step alone took 0.65 s (block, 1.0 x 10^6 voxels in
   the metal) to 30 s (thin turned housing, 8.1 x 10^7 cells in the box), and 82 s for a plate with
-  1 290 432 triangles, on one Linux computer. The memory estimate for the step in one process, as
-  in this command, is 18 bytes per cell of the box plus 42 bytes per voxel in the metal; the app needs
+  1 290 432 triangles, on one Linux computer (39 s and 100 s in the window, on another one). The memory
+  estimate for the step in one process, as in this command, is 18 bytes per cell of the box plus 42 bytes per voxel in the metal; the app needs
   more, because it runs the step in a child process. Sources and more rows:
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones). The command
   prints no progress, and `total time:` in its output covers the step only.

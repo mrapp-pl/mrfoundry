@@ -351,6 +351,7 @@ def update_current_analysis(window: "MainWindow") -> None:
     """
     loaded = window._loaded_project
     index = None if loaded is None else current_field_analysis(loaded)
+    window.project_panel.set_current_analysis(index)
     if loaded is None or index is None:
         changed = window.field_panel.set_current_analysis(None)
     else:

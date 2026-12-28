@@ -219,6 +219,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         old_distance_analysis_warnings,
         surface_turned_since_stored,
         with_turned_surface_reason,
+        without_new_analysis_advice,
         without_unturned_triangles,
     )
     from mrfoundry.app.feeding_zone_rows import (
@@ -230,6 +231,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     from mrfoundry.app.hot_spot_cost import convergence_check_cost
     from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.app.modulus_text import outdated_modulus_version
     from mrfoundry.app.workflow_status import current_field_analysis
     from mrfoundry.mesh import VolumeFallback
     from mrfoundry.mesh.errors import CellLimitError
@@ -294,9 +296,15 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     turned = surface_turned_since_stored(record, imported)
     old_analysis = old_distance_analysis_warnings(record)
     current_number: int | None = None
-    if old_analysis and (index := current_field_analysis(loaded)) is not None:
-        current_number = index + 1
-        old_analysis = old_distance_analysis_warnings(record, current_number)
+    found = with_turned_surface_reason(result.warnings) if turned else result.warnings
+    old_modulus = outdated_modulus_version(record.modulus) is not None
+    if (old_analysis or old_modulus) and (index := current_field_analysis(loaded)) is not None:
+        if old_analysis:
+            current_number = index + 1
+            old_analysis = old_distance_analysis_warnings(record, current_number)
+            found = without_new_analysis_advice(found)
+        else:  # the command does not use the stored modulus, so there is no notice about it
+            found = without_new_analysis_advice(found, index + 1)
     messages = _distinct_messages(
         old_analysis,
         newer_distance_analysis_warnings(record),
@@ -307,7 +315,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             imported.warnings,
         ),
         imported.warnings,
-        with_turned_surface_reason(result.warnings) if turned else result.warnings,
+        found,
         convergence.warnings if convergence is not None else (),
         routes.warnings if routes is not None else (),
         route_comparison.warnings if route_comparison is not None else (),

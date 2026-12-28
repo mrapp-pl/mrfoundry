@@ -1055,6 +1055,10 @@
         <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli. Uruchom analizę ponownie dla tego modelu.</translation>
     </message>
     <message>
+        <source>The surface mesh is not the one the voxel grid was made from.</source>
+        <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli.</translation>
+    </message>
+    <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
         <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
     </message>
@@ -3833,6 +3837,30 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>A solidification simulation is running. Stop or cancel it in its window, then close.</source>
         <translation>Trwa symulacja krzepnięcia. Zatrzymaj ją lub anuluj w jej oknie, a potem zamknij program.</translation>
     </message>
+    <message>
+        <source>&amp;Open solidification results...</source>
+        <translation>Otwórz &amp;wyniki symulacji krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Play the results file of a solidification simulation in a window of its own; no project is needed</source>
+        <translation>Odtwórz plik wyników symulacji krzepnięcia w osobnym oknie; projekt nie jest potrzebny</translation>
+    </message>
+    <message>
+        <source>Reading a results file of a solidification simulation...</source>
+        <translation>Wczytywanie pliku wyników symulacji krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished.</source>
+        <translation>Poczekaj, aż zakończy się bieżąca operacja.</translation>
+    </message>
+    <message>
+        <source>Open solidification results</source>
+        <translation>Otwórz wyniki symulacji krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Results files (*.h5);;All files (*)</source>
+        <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -3855,6 +3883,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Length unit of the file: {unit}</source>
         <translation>Jednostka długości pliku: {unit}</translation>
+    </message>
+    <message>
+        <source>Length unit: {unit}, assumed</source>
+        <translation>Jednostka długości: {unit}, przyjęta domyślnie</translation>
     </message>
     <message>
         <source>Size: {x} × {y} × {z} mm</source>
@@ -4286,8 +4318,20 @@ wall [mm]</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}).</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}).</translation>
+    </message>
+    <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong. Run the analysis again.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny.</translation>
+    </message>
+    <message>
+        <source>The analysis in row {row} of the Project panel ({date}) is current: show that one instead.</source>
+        <translation>Analiza w wierszu {row} panelu Projekt ({date}) jest aktualna: wyświetl ją zamiast tej.</translation>
     </message>
     <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>
