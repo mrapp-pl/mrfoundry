@@ -53,6 +53,9 @@ the grids show it:
 When a route leads across a gap between two bodies (:mod:`.feeding`, step 7), the warning says so
 and does not advise padding: that does not close a gap.
 
+:attr:`RouteComparison.change` holds the same cause as a value, for a program that writes its own
+text.
+
 It also names the hot spot behind the larger deficit when that is not the hot spot of the fed zone:
 a riser there is an alternative to the padding.
 
@@ -78,7 +81,8 @@ from __future__ import annotations
 import itertools
 import math
 from dataclasses import dataclass, replace
-from typing import Any, Final
+from enum import StrEnum
+from typing import Any, Final, Literal
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, feeding_routes
@@ -95,6 +99,10 @@ __all__ = [
     "FEEDING_GAP_ON_ONE_GRID_QUANTITY",
     "FEEDING_ROUTES_UNCHECKED_QUANTITY",
     "FeedingRouteComparison",
+    "OneGridContact",
+    "OneGridZone",
+    "RouteChange",
+    "RouteChangeCause",
     "RouteComparison",
     "compare_feeding_routes",
 ]
@@ -128,6 +136,79 @@ FEEDING_ROUTES_UNCHECKED_QUANTITY: Final = "feeding_routes_unchecked"
 number."""
 
 
+Grid = Literal["h", "h/2"]
+"""The grid that a cause is about."""
+
+
+class RouteChangeCause(StrEnum):
+    """Why the route and its deficit changed with the grid (module docstring, "Why the deficit
+    changed")."""
+
+    EQUAL_WAYS = "equal_ways"
+    """Two ways to the riser are nearly equally wide."""
+    ONE_GRID_ZONES = "one_grid_zones"
+    """Zones on the routes exist on one grid only (:attr:`RouteChange.zones`)."""
+    ONE_GRID_CONTACTS = "one_grid_contacts"
+    """Zones on the routes touch on one grid only (:attr:`RouteChange.contacts`)."""
+
+
+@dataclass(frozen=True)
+class OneGridZone:
+    """A zone without a counterpart: its label on the grid ``grid``, the only one that has it."""
+
+    zone: int
+    grid: Grid
+
+
+@dataclass(frozen=True)
+class OneGridContact:
+    """Two zones that touch only on the grid ``grid``, the smaller label first. Both labels are
+    those at h, whichever grid it is."""
+
+    zones: tuple[int, int]
+    grid: Grid
+
+
+@dataclass(frozen=True)
+class RouteChange:
+    """The cause of a changed route.
+
+    Attributes:
+        cause: Which of the cases it is.
+        zones: The zones that exist on one grid only, those at h first, each in the order of its
+            route; empty in the other cases.
+        contacts: The zones that touch on one grid only, likewise.
+    """
+
+    cause: RouteChangeCause
+    zones: tuple[OneGridZone, ...] = ()
+    contacts: tuple[OneGridContact, ...] = ()
+
+    @property
+    def text(self) -> str:
+        """The cause in the words of the warning."""
+        if self.cause is RouteChangeCause.EQUAL_WAYS:
+            return "two ways to the riser are nearly equally wide"
+        if self.cause is RouteChangeCause.ONE_GRID_ZONES:
+            return ", ".join(
+                f"zone {one.zone} at {one.grid} has no counterpart at "
+                f"{'h/2' if one.grid == 'h' else 'h'}"
+                for one in self.zones
+            )
+        touching = ", ".join(
+            f"{one.zones[0]} and {one.zones[1]} only at {one.grid}" for one in self.contacts
+        )
+        return f"zones that touch on one grid only: {touching}"
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record."""
+        return {
+            "cause": self.cause.value,
+            "zones": [{"zone": one.zone, "grid": one.grid} for one in self.zones],
+            "contacts": [{"zones": list(one.zones), "grid": one.grid} for one in self.contacts],
+        }
+
+
 @dataclass(frozen=True)
 class RouteComparison:
     """The routes of one zone at h and h/2.
@@ -138,7 +219,8 @@ class RouteComparison:
         fine_zones: The zones of ``fine`` in the labels at h; ``None`` for a zone without a match.
         limit_m: The largest change of the deficit that is no difference (module docstring, "What
             counts as a difference"); ``None`` when unfed or on the field of a bare grid.
-        cause: Why the deficit differs, if the grids show it (module docstring); otherwise ``None``.
+        change: Why the deficit differs, if the grids show it (module docstring); otherwise
+            ``None``.
         warning: The warning (rule 11) when the grids disagree, otherwise ``None``.
     """
 
@@ -146,8 +228,13 @@ class RouteComparison:
     fine: FeedingRoute
     fine_zones: tuple[int | None, ...]
     limit_m: float | None
-    cause: str | None = None
+    change: RouteChange | None = None
     warning: RuleWarning | None = None
+
+    @property
+    def cause(self) -> str | None:
+        """The text of :attr:`change`, as in the warning."""
+        return None if self.change is None else self.change.text
 
     @property
     def same_route(self) -> bool:
@@ -207,6 +294,7 @@ class RouteComparison:
             "deficit_change_m": self.deficit_change_m,
             "limit_m": self.limit_m,
             "cause": self.cause,
+            "change": None if self.change is None else self.change.to_provenance(),
             "agrees": self.agrees,
         }
 
@@ -326,38 +414,42 @@ def _equal_ways(
     return low_m <= other_high_m and other_low_m <= high_m
 
 
-def _cause(
+def _change(
     coarse: HotSpotAnalysis, fine: HotSpotAnalysis, route: RouteComparison, to_fine: dict[int, int]
-) -> str | None:
+) -> RouteChange | None:
     """Why the two routes differ, if the grids show it (module docstring)."""
     coarse_way = tuple(to_fine.get(zone) for zone in route.coarse.zones)
     equal = _equal_ways(fine, coarse_way, route.fine.zones)
     if equal is None:
         equal = _equal_ways(coarse, route.fine_zones, route.coarse.zones)
     if equal:
-        return "two ways to the riser are nearly equally wide"
-    lost = [
-        f"zone {zone} at {on} has no counterpart at {other}"
-        for zones, matches, on, other in (
-            (route.coarse.zones, coarse_way, "h", "h/2"),
-            (route.fine.zones, route.fine_zones, "h/2", "h"),
-        )
+        return RouteChange(RouteChangeCause.EQUAL_WAYS)
+    sides: tuple[tuple[tuple[int, ...], tuple[int | None, ...], Grid], ...] = (
+        (route.coarse.zones, coarse_way, "h"),
+        (route.fine.zones, route.fine_zones, "h/2"),
+    )
+    lost = tuple(
+        OneGridZone(zone, on)
+        for zones, matches, on in sides
         for zone, match in zip(zones, matches, strict=True)
         if match is None
-    ]
+    )
     if lost:
-        return ", ".join(lost)
+        return RouteChange(RouteChangeCause.ONE_GRID_ZONES, zones=lost)
     # In the labels at h: every zone on the two routes has a match.
-    contacts = [
-        f"{min(a, b)} and {max(a, b)} only at {on}"
-        for way, matched_way, on, analysis in (
-            (route.coarse.zones, coarse_way, "h", fine),
-            (route.fine_zones, route.fine_zones, "h/2", coarse),
-        )
+    ways: tuple[
+        tuple[tuple[int | None, ...], tuple[int | None, ...], Grid, HotSpotAnalysis], ...
+    ] = (
+        (route.coarse.zones, coarse_way, "h", fine),
+        (route.fine_zones, route.fine_zones, "h/2", coarse),
+    )
+    contacts = tuple(
+        OneGridContact((min(a, b), max(a, b)), on)
+        for way, matched_way, on, analysis in ways
         for (a, b), pair in zip(itertools.pairwise(way), _pairs(matched_way), strict=True)
         if a is not None and b is not None and pair not in _necks(analysis)
-    ]
-    return f"zones that touch on one grid only: {', '.join(contacts)}" if contacts else None
+    )
+    return RouteChange(RouteChangeCause.ONE_GRID_CONTACTS, contacts=contacts) if contacts else None
 
 
 def _past_hot_spot(route: FeedingRoute, zone_texts: list[str]) -> str:
@@ -489,7 +581,7 @@ def _compare_route(
         )
         route = replace(route, limit_m=limit_m)
     if route.agrees is False and not route.same_route:
-        route = replace(route, cause=_cause(coarse.analysis, fine.analysis, route, to_fine))
+        route = replace(route, change=_change(coarse.analysis, fine.analysis, route, to_fine))
     return replace(route, warning=_route_warning(route))
 
 
