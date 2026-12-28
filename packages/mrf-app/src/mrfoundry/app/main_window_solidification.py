@@ -140,8 +140,10 @@ def update_state(window: MainWindow) -> None:
     window.open_solidification_results_action.setEnabled(not window.is_busy)
     _update_open_buttons(window)
     if dialog is not None:
+        saved = window._saved_project
         dialog.set_state(
             window._project_path,
+            saved=None if saved is None else saved.project,
             modified=window.is_modified,
             blocked=window._worker is not None or is_reading(window),
             profile=load_profile_dir(window._settings),

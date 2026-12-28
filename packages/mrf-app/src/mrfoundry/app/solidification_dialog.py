@@ -22,6 +22,10 @@ open with :meth:`SolidificationDialog.set_state`, and must not delete it while
 :attr:`SolidificationDialog.is_busy`: Qt ends the process when the thread of a job is destroyed. The
 window refuses to close then, but Qt does not ask it when its parent closes.
 
+**A saved change of the project** drops the estimate, because the run compares the whole file with
+that of the estimate. The result stays, as it can be hours of work, and the window says when the
+project is not the one it was calculated for.
+
 The warnings, the missing inputs and the reasons of errors are in English, as the command prints
 them. Everything else is translated.
 """
@@ -79,6 +83,7 @@ from mrfoundry.app.solidification_preview import (
 from mrfoundry.app.solidification_rows import progress_row
 from mrfoundry.app.solidification_texts import progress_text
 from mrfoundry.core.materials import material_files
+from mrfoundry.project import Project
 from mrfoundry.workflow import STAGE_RESULTS_FILE, RunProgress
 
 __all__ = ["SolidificationDialog"]
@@ -120,6 +125,7 @@ class SolidificationDialog(QWidget):
 
         self._project: Path | None = None
         self._files_project: Path | None = None
+        self._saved: Project | None = None
         self._is_modified = False
         self._is_blocked = False
         self._inputs: Path | None = None
@@ -129,8 +135,10 @@ class SolidificationDialog(QWidget):
         self._results: Path | None = None
 
         self._preview: SolidificationPreview | None = None
+        self._estimate_is_old = False
         self._public_is_empty = False
         self._outcome: SolidificationOutcome | None = None
+        self._calculated: Project | None = None
         self._written: Path | None = None
         self._error: BaseException | None = None
         self._unsure_file: Path | None = None
@@ -252,7 +260,13 @@ class SolidificationDialog(QWidget):
         return preview is not None and preview.estimate.estimate is not None and self.can_estimate
 
     def set_state(
-        self, project: Path | None, *, modified: bool, blocked: bool, profile: Path | None
+        self,
+        project: Path | None,
+        *,
+        saved: Project | None,
+        modified: bool,
+        blocked: bool,
+        profile: Path | None,
     ) -> None:
         """Take over the state of the main window; ignored while a job of this window runs.
 
@@ -261,6 +275,7 @@ class SolidificationDialog(QWidget):
 
         Args:
             project: the file of the open project.
+            saved: its content as last read or written, without the changes of ``modified``.
             modified: whether it has changes that are not in the file, which the job would miss.
             blocked: whether another job runs.
             profile: the foundry profile of the program, used until the user chooses another here.
@@ -272,8 +287,10 @@ class SolidificationDialog(QWidget):
                 if self._files_project is not None and project != self._files_project:
                     self._inputs = self._results = None
                 self._files_project = project
-            self._project = project
+            self._project, self._saved = project, saved
             self._forget_results()
+        elif saved is not self._saved and saved != self._saved:
+            self._take_changed_project(saved)
         if not self._profile_chosen and profile != self._profile:
             self._profile = profile
             self._forget_results()
@@ -281,13 +298,28 @@ class SolidificationDialog(QWidget):
         self._is_blocked = blocked
         self._update()
 
+    def _take_changed_project(self, saved: Project | None) -> None:
+        """Drop what does not hold for the new content of the project; a result stays."""
+        same_casting = _casting(saved) == _casting(self._saved)
+        self._saved = saved
+        if self._preview is not None:
+            # Also after a change that the simulation does not read, such as a stored analysis:
+            # the run refuses every other content of the file (InputsChangedError).
+            self._preview = None
+            self._estimate_is_old = True
+        kept = (self._outcome, self._written, self._unsure_file)
+        if not same_casting and all(result is None for result in kept):
+            self._clear_result()  # an error can be about what was changed
+
     def _forget_results(self) -> None:
         """Drop the estimate and the result: they belong to other files."""
         self._preview = None
+        self._estimate_is_old = False
         self._clear_result()
 
     def _clear_result(self) -> None:
         self._outcome = None
+        self._calculated = None
         self._written = None
         self._error = None
         self._unsure_file = None
@@ -501,6 +533,7 @@ class SolidificationDialog(QWidget):
         if worker is None or job is None:
             return
         self._worker = self._job = None
+        self._calculated = self._saved  # set_state changes nothing during a job
         self._close_refused = False
         worker.deleteLater()
         if isinstance(received, SolidificationPreview):
@@ -593,13 +626,27 @@ class SolidificationDialog(QWidget):
             )
         elif self._outcome is not None:
             texts.append(self._saved_text())
+        if self._outcome is not None and _casting(self._saved) != _casting(self._calculated):
+            texts.append(
+                self.tr(
+                    "The project was changed after this simulation. The result is for the project "
+                    "as it was before."
+                )
+            )
         obstacle = self._obstacle_text()
         if obstacle:
             texts.append(obstacle)
         elif self._inputs is None:
             texts.append(self.tr("Choose the input file, then estimate the run."))
         elif self._preview is None:
-            if self._error is None:
+            if self._estimate_is_old:
+                texts.append(
+                    self.tr(
+                        "The project was changed after the estimate. Estimate again before you "
+                        "start."
+                    )
+                )
+            elif self._error is None:
                 texts.append(self.tr("Estimate the run first. Nothing is simulated yet."))
         elif self._preview.estimate.estimate is None:
             texts.append(self.tr("The run cannot start, because inputs are missing."))
@@ -743,6 +790,11 @@ class SolidificationDialog(QWidget):
             return
         self.progress_bar.setRange(0, progress.max_step_count)
         self.progress_bar.setValue(progress.step_count)
+
+
+def _casting(project: Project | None) -> tuple[object, ...]:
+    """What a simulation reads from ``project``, without its times and stored analyses."""
+    return () if project is None else (project.casting_model, project.alloy_id)
 
 
 def _has_no_material(folder: Path | None) -> bool:

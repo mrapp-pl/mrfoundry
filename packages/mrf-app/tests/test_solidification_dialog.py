@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 from collections.abc import Callable, Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +20,7 @@ import pytest
 
 from mrfoundry.app import cli, solidification_job
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
+from mrfoundry.project import MoldOrientation, Project, load_project
 from mrfoundry.solid import load_solidification_result
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE
 
@@ -72,7 +74,13 @@ def dialog(
 
 
 def _set_state(dialog: SolidificationDialog, bench: Any, **changes: Any) -> None:
-    state = {"modified": False, "blocked": False, "profile": bench.profile, **changes}
+    state = {
+        "saved": load_project(bench.project).project,
+        "modified": False,
+        "blocked": False,
+        "profile": bench.profile,
+        **changes,
+    }
     dialog.set_state(state.pop("project", bench.project), **state)
 
 
@@ -726,6 +734,87 @@ def test_a_canceled_estimate_says_nothing_about_a_results_file(
 
     assert "The estimate was canceled." in dialog.message_label.text()
     assert "results file" not in dialog.message_label.text()
+
+
+# -- a saved change of the project -------------------------------------------------------------
+
+ESTIMATE_IS_OLD = "The project was changed after the estimate. Estimate again before you start."
+RESULT_IS_OLD = "The project was changed after this simulation."
+
+
+def _turned(project: Project) -> Project:
+    """``project`` with another mold top."""
+    assert project.casting_model is not None
+    model = project.casting_model.model_copy(
+        update={"mold_orientation": MoldOrientation.from_axis("+x")}
+    )
+    return project.model_copy(update={"casting_model": model})
+
+
+def test_a_changed_project_drops_the_estimate(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _estimate(qapp, dialog, bench)
+    _set_state(dialog, bench)  # read again without a change
+    assert dialog.can_start
+
+    _set_state(dialog, bench, saved=_turned(load_project(bench.project).project))
+
+    assert dialog.message_label.text() == ESTIMATE_IS_OLD
+    assert dialog.details_text.toPlainText() == ""
+    assert not dialog.start_button.isEnabled()
+    assert dialog.estimate_button.isEnabled()
+    assert dialog.inputs_edit.text() == str(bench.inputs)
+    _estimate(qapp, dialog, bench)
+    assert ESTIMATE_IS_OLD not in dialog.message_label.text()
+    assert dialog.can_start
+
+
+def test_a_changed_project_keeps_the_result_and_says_that_it_is_older(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    before = load_project(bench.project).project
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    dialog.start()
+    _end(qapp, dialog)
+    summary = dialog.details_text.toPlainText()
+    assert "All metal is solid after" in summary
+    opened: list[Path] = []
+    dialog.results_requested.connect(opened.append)
+
+    # A stored analysis changes the file, but nothing that the simulation reads.
+    later = before.model_copy(update={"modified_at": before.modified_at + timedelta(seconds=1)})
+    _set_state(dialog, bench, saved=later)
+    assert RESULT_IS_OLD not in dialog.message_label.text()
+    assert ESTIMATE_IS_OLD in dialog.message_label.text()
+
+    _set_state(dialog, bench, saved=_turned(later))
+    lines = dialog.message_label.text().splitlines()
+    assert lines[0] == "The results file out.h5 was written."
+    assert lines[1].startswith(RESULT_IS_OLD)
+    assert lines[2:] == [ESTIMATE_IS_OLD]
+    assert dialog.details_text.toPlainText() == summary
+    assert not dialog.start_button.isEnabled()
+    dialog.show_results_button.click()
+    assert opened == [bench.results]
+
+    _set_state(dialog, bench, saved=later)  # changed back
+    assert RESULT_IS_OLD not in dialog.message_label.text()
+    assert not dialog.start_button.isEnabled()
+
+
+def test_an_error_goes_when_the_project_is_changed(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    bench.write("unknown_key = 1\n" + helpers.INPUTS)
+    _estimate(qapp, dialog, bench)
+    assert "cannot be used" in dialog.message_label.text()
+
+    _set_state(dialog, bench, saved=_turned(load_project(bench.project).project))
+
+    assert dialog.message_label.text() == "Estimate the run first. Nothing is simulated yet."
+    assert dialog.details_text.toPlainText() == ""
 
 
 # -- texts -------------------------------------------------------------------------------------

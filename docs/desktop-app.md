@@ -406,8 +406,12 @@ project: the result is only in the results file." [Solidification simulation](us
   the summary and the warnings are still shown.
 
 An estimate fits only the saved project: with unsaved changes the window says "The project has unsaved
-changes. The simulation reads the file, so save the project first." The warnings, the missing inputs and
-the reasons of errors are in English, as the command prints them.
+changes. The simulation reads the file, so save the project first." After a saved change, or when an
+analysis was stored in the project, it drops the estimate and asks for a new one; a save that changes
+nothing keeps it. A result stays, with "View results". If the casting model, the mold top, the parting plane
+or the alloy is another one, the window says "The project was changed after this simulation. The result is for
+the project as it was before." The warnings, the missing inputs and the reasons of errors are in English, as
+the command prints them.
 
 The installed program has no public materials, on which a foundry profile builds. There the window has
 one more row, "Public materials:", and calculates only after you have chosen their folder with "Choose

@@ -4211,6 +4211,14 @@ wall [mm]</source>
         <translation>Wybierz plik danych, a potem oszacuj obliczenia.</translation>
     </message>
     <message>
+        <source>The project was changed after this simulation. The result is for the project as it was before.</source>
+        <translation>Projekt został zmieniony po tej symulacji. Wynik dotyczy projektu sprzed zmiany.</translation>
+    </message>
+    <message>
+        <source>The project was changed after the estimate. Estimate again before you start.</source>
+        <translation>Projekt został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
         <source>Estimate the run first. Nothing is simulated yet.</source>
         <translation>Najpierw oszacuj obliczenia. Szacowanie nie uruchamia symulacji.</translation>
     </message>
