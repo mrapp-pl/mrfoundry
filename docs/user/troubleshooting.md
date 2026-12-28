@@ -456,17 +456,19 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
     gives no uncertainty with its units, the casting was also read 1000 times too small, and so were
     the lengths in the stored results.
   - Another program changed the project file: the unit or scale stored in it, or the model.
-- **`mrf report` and `mrf export-step` do not notice it:** `mrf info`, `mrf analyze`, `mrf mesh` and
+- **`mrf report` does not notice it:** `mrf info`, `mrf analyze`, `mrf mesh` and
   `mrf hot-spots` end with an error that gives the message above. `mrf report` prints the stored
   numbers without reading the model again; at most it lists the warnings stored with the import.
-  `mrf export-step` writes the solid stored in the project and does not compare the scale of the
-  model. Do not use a report or a STEP file made from such a project.
+  `mrf export-step` does not compare the unit, but it writes nothing when the solid stored in the
+  project has another size than the model read today. Do not use a report made from such a project,
+  nor a STEP file that an earlier version exported from it.
 - **Projects in millimeters are not refused:** the early version also read a STEP file in
   millimeters without an uncertainty 1000 times too small, but the stored unit is then right and the
   project opens. The **Casting model** panel and `mrf info` show the size read today, not the one
   the stored results were calculated in. If the import warnings in `mrf report` say that the file
   declares no length unit, create a new project from the STEP file as below: the solid stored in the
-  old project has the wrong size too.
+  old project has the wrong size too, and a new analysis does not correct it. **File > Export
+  STEP...** and `mrf export-step` refuse a solid of the wrong size.
 - **What to do:** create a new project from the original STEP file (the project file is a ZIP
   archive with a copy in its `input/` folder), compare the size in the **Casting model** panel with
   the drawing, and run the analysis again. Do not use the old project or its reports any more.
@@ -942,7 +944,11 @@ written:\n\<reason>". The reason is a short translated sentence (`error_texts.py
 `describe_error`), for example "The solid fails the geometry validity check." for an invalid
 solid, "The exported STEP file failed the read-back check, so it was discarded and an existing
 file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
-surface)." or "The STEP solid could not be read or written." The English message of an `error:` row
+surface)." or "The STEP solid could not be read or written." For a stored solid of the wrong size it
+is "The solid stored in the project does not have the size of its STEP model. An earlier version of
+mrFOUNDRY may have stored it in the wrong size, or another program may have changed the project
+file. Create a new project from the STEP file, check the size of the model there and export the solid
+again. See the details." The English message of an `error:` row
 (without `error:`) is under **Show Details...** in the dialog and in the log file. **File > Export STEP...** is
 available only when the project holds a STEP solid.
 
@@ -959,6 +965,7 @@ available only when the project holds a STEP solid.
 | `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: the project was created, but its solid could not be stored in 'cad/': the STEP model is not a closed solid` (during `mrf import`; with `: faces or shells lie outside a closed solid` at the end when a closed solid has extra faces or shells) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py` (`_store_solid`, the text up to the colon), `mrf-cad/src/mrfoundry/cad/project_solids.py` (`casting_model_to_cad`, `NotClosedSolidError`: the reason), called through `step_export.py` (`store_casting_solid`) |
 | `error: cannot read the casting model 'input/...', so the solid 'cad/...' made from it may be incomplete: <reason>; nothing was written; export the model again from CAD and make a new project from it` | `mrf export-step` reads the STEP model of the project first, and the model is refused. An older version may have read it without a part of it, so the solid stored in the project can lack that part. `<reason>` is one of the messages under [Opening a model](#opening-a-model). Do what is said there, export the model again from CAD and make a new project from it. | `step_export.py` (`_require_readable_model`) |
+| `error: the solid 'cad/...' does not have the size of the STEP model it was made from: volume ... m3 and area ... m2, but the model as read today has ... m3 and ... m2; an earlier version may have stored the solid in the wrong size; nothing was written; create a new project from the STEP file` | An early version read some STEP files 1000 times too small and stored a solid of that size. Running the analysis again does not replace the solid. Create a new project from the STEP file (the project file is a ZIP archive with a copy in its `input/` folder), check the size of the model and export the solid again. | `step_export.py` (`_require_model_size`) |
 | `error: the project has several solids in 'cad/': <names>; choose one with --solid` | More than one STEP file in `cad/`. Pick one with `--solid`. | `step_export.py` (`_select_solid`) |
 | `error: the solid '...' fails the OCCT validity check (BRepCheck_Analyzer); nothing was written` or `refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); repair the geometry first` | The stored solid is invalid; nothing is written. Repair the model in CAD. | `step_export.py`, `mrf-cad/src/mrfoundry/cad/step_io.py` |
 | `error: the STEP file written cannot be read back: ...`, `error: the STEP file read back has no geometry (its bounding box is void): ...` or `error: the STEP file written does not match the solid: ...` | The read-back check failed. The last message lists every difference, for example in the volume or the center of mass. No file is created, and an existing file is left unchanged. | `step_io.py` (`verify_step_file`) |
