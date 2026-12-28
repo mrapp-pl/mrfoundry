@@ -1100,9 +1100,9 @@ def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindo
     items = _warning_items(panel.routes_warnings_text())
     (above,) = [item for item in items if item.startswith(f"Zone {middle}:")]
     assert "Add a riser to it." not in above  # one is drawn already
-    assert f"Zone {high}, which carries a riser, lies behind a gap of 5 mm between" in above
+    assert f"Zone {high}, which carries a riser, lies behind a gap of 5 mm at " in above
     (below,) = [item for item in items if item.startswith(f"Zone {low}:")]
-    assert f"Zone {middle} lies behind a gap of 5 mm between" in below
+    assert f"Zone {middle} lies behind a gap of 5 mm at " in below
     window.set_language("pl")
     assert f"Strefa {high}, na której stoi nadlew, leży za szczeliną o szerokości 5 mm" in (
         panel.routes_warnings_text()

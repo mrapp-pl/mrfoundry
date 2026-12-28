@@ -429,8 +429,8 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   of the casting without a riser, so it is not fed. Add a riser to it."
   When the voxel grid kept a body near this zone apart from it, there may be a riser already that
   does not touch. The text then reads "This feeding zone is in a part of the casting without a
-  riser, so it is not fed. Zone N, which carries a riser, lies behind a gap of N mm between two
-  separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and
+  riser, so it is not fed. Zone N, which carries a riser, lies behind a gap of N mm at N; N;
+  N mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and
   repeat the analysis. If the gap is meant, add a riser to this zone." The words about a riser are
   left out when no near body has one. Near means a gap below two voxel edges. A body so thin that it
   has no feeding zone is not named.
@@ -440,8 +440,10 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   own riser or put a chill on it." The app adds where each gap is: "The neck between zones N and N
   lies in the gap between two bodies. The gap is N mm wide, at N; N; N mm.", or "Zone N runs across
   a gap of N mm at N; N; N mm." when the gap is not at a neck. The warning is given when the route
-  cannot do without the gap: no way through metal is as wide. A separate body that only stands
-  beside the route does not count. The warning takes the place of the one about an isolated hot spot
+  cannot do without the gap: no way through metal is as wide on the voxel grid. A separate body that
+  only stands beside the route does not count. The neck next to such a body can still read too wide,
+  and its padding too small, because the grid counts both bodies as one. The warning about separate
+  bodies that nearly touch then remains. The warning takes the place of the one about an isolated hot spot
   (below), because padding a neck does not close a gap. The routes and their numbers stay the same.
 - **Gap at a riser.** "There is a gap of N mm between two separate bodies here. If they form one
   casting, such as a riser and the part it feeds, merge them in CAD and repeat the analysis. If the
@@ -449,7 +451,8 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   N, position N; N; N mm" or "Zones N and N, position N; N; N mm". It is given for a gap at a riser
   zone that no route and no unfed zone names, for example when every zone carries a riser, when
   another riser feeds the zone behind the gap, or when riser and casting are one zone. The riser may
-  then not touch the casting.
+  then not touch the casting. For a gap that the voxel grid keeps open, the zones named are those at
+  the gap; the riser can be on another zone of the same part.
 - **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
   be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
   radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone

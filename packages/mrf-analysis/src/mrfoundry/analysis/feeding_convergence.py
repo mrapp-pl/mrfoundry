@@ -120,8 +120,8 @@ deficit of the zone on that grid, in meters."""
 
 FEEDING_GAP_ON_ONE_GRID_QUANTITY: Final = "feeding_gap_on_one_grid"
 """Quantity name of the same warning when a gap between two separate bodies, which only one of the
-grids joins, makes the difference; its value is the gap in meters, the widest one of the route when
-the route crosses several and none of them is the one next to the zone."""
+grids joins, makes the difference; its value is the gap in meters, the widest one when there are
+several such gaps on the route."""
 
 FEEDING_ROUTES_UNCHECKED_QUANTITY: Final = "feeding_routes_unchecked"
 """Quantity name of the one warning about zones whose deficit was not checked; its value is their
@@ -369,7 +369,11 @@ def _past_hot_spot(route: FeedingRoute, zone_texts: list[str]) -> str:
     return f", past hot spot {zone_texts[route.zones.index(worst.far_peak_zone)]}"
 
 
-def _route_warning(route: RouteComparison) -> RuleWarning | None:
+def _route_warning(
+    route: RouteComparison, joined_on_other: frozenset[tuple[int, int]] | None = None
+) -> RuleWarning | None:
+    """The warning of a route that does not agree. ``joined_on_other`` are the pairs of bodies that
+    the grid on which the zone is unfed joins, if the mesh tells them."""
     if route.agrees is not False:
         return None
     zone = route.coarse.zone
@@ -379,13 +383,17 @@ def _route_warning(route: RouteComparison) -> RuleWarning | None:
             (route.coarse, "h", "h/2") if route.coarse.fed else (route.fine, "h/2", "h")
         )
         path = coarse_path if route.coarse.fed else route.fine_route_text
-        near = (route.fine if route.coarse.fed else route.coarse).kept_apart
-        if near is not None and fed.gaps:
-            own = [gap.gap_m for gap in fed.gaps if gap.bodies == near.bodies]
+        # A gap on the route that both grids join is not what makes the difference.
+        opened = (
+            []
+            if joined_on_other is None
+            else [gap.gap_m for gap in fed.gaps if gap.bodies not in joined_on_other]
+        )
+        if opened:
             return RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=FEEDING_GAP_ON_ONE_GRID_QUANTITY,
-                value=max(own or [gap.gap_m for gap in fed.gaps]),
+                value=max(opened),
                 message=(
                     f"zone {zone} is fed at {grid} (route {path}) but unfed at {other}: the route "
                     "leads across a gap between two separate bodies that the voxel grid joins at "
@@ -430,15 +438,21 @@ def _route_warning(route: RouteComparison) -> RuleWarning | None:
         f"{coarse_path}{coarse_past}) but {route.fine.max_deficit_m * 1e3:.2f} mm at h/2 (route "
         f"{route.fine_route_text}{fine_past}), more than {beyond}{cause}: {advice}"
     )
+    change_m = abs(route.deficit_change_m)
+    allowed = ValidityRange(min=0.0, max=route.limit_m, unit="m")
+    if across:
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY,
+            value=change_m,
+            valid_range=allowed,
+            message=message,
+        )
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
-        quantity=(
-            FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY
-            if across
-            else FEEDING_DEFICIT_CHANGE_QUANTITY
-        ),
-        value=abs(route.deficit_change_m),
-        valid_range=ValidityRange(min=0.0, max=route.limit_m, unit="m"),
+        quantity=FEEDING_DEFICIT_CHANGE_QUANTITY,
+        value=change_m,
+        valid_range=allowed,
         message=message,
     )
 
@@ -458,7 +472,8 @@ def _compare_route(
         limit_m=None,
     )
     if route.deficit_change_m is None:  # unfed on a grid
-        return replace(route, warning=_route_warning(route))
+        unfed_on = fine if coarse_route.fed else coarse
+        return replace(route, warning=_route_warning(route, unfed_on.joined_bodies))
     larger, smaller = coarse_route, fine_route
     if route.deficit_change_m > 0.0:
         larger, smaller = smaller, larger

@@ -987,7 +987,7 @@ class FeedingZonePanel(QDockWidget):
                     ),
                 )
                 if route.kept_apart is None
-                else self._kept_apart_line(route.zone, route.kept_apart)
+                else self._kept_apart_line(route.zone, route.kept_apart, spacing_m)
                 for route in result.routes
                 for warning in route.warnings
             ]
@@ -1153,28 +1153,32 @@ class FeedingZonePanel(QDockWidget):
             sentences.append(self.tr("More gaps on this route: {count}.").format(count=more))
         return " ".join(sentences)
 
-    def _kept_apart_line(self, zone: int, near: KeptApartBody) -> str:
+    def _kept_apart_line(
+        self, zone: int, near: KeptApartBody, spacing_m: tuple[float, float, float]
+    ) -> str:
         """The warning of an unfed zone next to a body that the grid kept apart from its own. It
         takes the place of the advice to add a riser: one may be drawn already."""
         text = (
             self.tr(
                 "This feeding zone is in a part of the casting without a riser, so it is not fed. "
-                "Zone {zone}, which carries a riser, lies behind a gap of {gap} mm between two "
-                "separate bodies, which the voxel grid keeps apart. If they form one casting, "
-                "merge them in CAD and repeat the analysis. If the gap is meant, add a riser to "
-                "this zone."
+                "Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} "
+                "mm between two separate bodies, which the voxel grid keeps apart. If they form "
+                "one casting, merge them in CAD and repeat the analysis. If the gap is meant, add "
+                "a riser to this zone."
             )
             if near.has_riser
             else self.tr(
                 "This feeding zone is in a part of the casting without a riser, so it is not fed. "
-                "Zone {zone} lies behind a gap of {gap} mm between two separate bodies, which the "
-                "voxel grid keeps apart. If they form one casting, merge them in CAD and repeat "
-                "the analysis. If the gap is meant, add a riser to this zone."
+                "Zone {zone} lies behind a gap of {gap} mm at {position} mm between two separate "
+                "bodies, which the voxel grid keeps apart. If they form one casting, merge them "
+                "in CAD and repeat the analysis. If the gap is meant, add a riser to this zone."
             )
         )
         gap = format_significant(m_to_mm(near.gap_m), GAP_DIGITS)
         subject = self.tr("Zone {zone}").format(zone=zone)
-        return f"• {subject}: {text.format(zone=near.zone, gap=self.number(gap))}"
+        position = self._position(near.place_m, spacing_m)
+        text = text.format(zone=near.zone, gap=self.number(gap), position=position)
+        return f"• {subject}: {text}"
 
     def _inversion_text(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
         """That padding the necks alone is not enough when ``route`` has an inversion, or may not

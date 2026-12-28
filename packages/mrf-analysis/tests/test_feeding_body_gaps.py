@@ -8,6 +8,7 @@ layer of centers and is below the two voxel edges up to which bodies are near.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Collection
 
 import numpy as np
 import pytest
@@ -26,6 +27,7 @@ from mrfoundry.analysis.feeding import (
 from mrfoundry.analysis.feeding_convergence import (
     FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY,
     FEEDING_DEFICIT_CHANGE_QUANTITY,
+    FEEDING_FED_ON_ONE_GRID_QUANTITY,
     FEEDING_GAP_ON_ONE_GRID_QUANTITY,
     _route_warning,
     compare_feeding_routes,
@@ -307,6 +309,51 @@ def test_a_zone_cut_off_by_a_gap_on_the_fine_grid_only_names_the_gap() -> None:
     assert route.warning.quantity == FEEDING_GAP_ON_ONE_GRID_QUANTITY
     assert route.warning.value == pytest.approx(0.0009, rel=0.01)
     assert "joins at h and keeps apart at h/2; if they form one casting" in route.warning.message
+    # A gap that both grids join is not the reason, and neither is one of unknown bodies.
+    (gap,) = route.coarse.gaps
+    for joined in (frozenset({gap.bodies}), None):
+        other = _route_warning(route, joined)
+        assert other is not None
+        assert other.quantity == FEEDING_FED_ON_ONE_GRID_QUANTITY
+
+
+def test_bodies_that_a_third_one_joins_can_have_their_neck_at_an_edge_of_voxels() -> None:
+    """Two blocks, 0.2 mm apart in x and in y, face each other only across an edge. A plate 0.2 mm
+    below both makes one piece of them on the grid, so the hot spot analysis finds a neck at the
+    edge. No way leads through metal."""
+    analysis = _analyze(
+        (((0.0, 0.0, 0.0), (0.024, 0.024, 0.024)),),
+        (((0.0242, 0.0242, 0.0), (0.0562, 0.0562, 0.024)),),
+        (((0.0, 0.0, -0.0042), (0.032, 0.032, -0.0002)),),
+    )
+    small = _zone_near(analysis, (0.012, 0.012, 0.012))
+    large = _zone_near(analysis, (0.04, 0.04, 0.012))
+    assert small != large
+    feeding = feeding_routes(analysis, [large])
+    route = feeding.route(small)
+    assert route is not None
+    assert route.gaps
+    assert [w.quantity for w in route.warnings] == [FEEDING_ACROSS_GAP_QUANTITY]
+    _assert_same_numbers(feeding, _without_gaps(analysis, (large,)))
+
+
+def test_the_zones_named_are_those_at_the_gap() -> None:
+    """A block 5 mm above the small cube of the dumbbell, far from the large one."""
+    analysis = _analyze(DUMBBELL, (((0.21, 0.03, 0.085), (0.25, 0.07, 0.125)),))
+    large = _zone_near(analysis, (0.05, 0.05, 0.05))
+    small = _zone_near(analysis, (0.23, 0.05, 0.05))
+    block = _zone_near(analysis, (0.23, 0.05, 0.105))
+    route = feeding_routes(analysis, [large, small]).route(block)
+    assert route is not None
+    assert route.kept_apart is not None
+    assert (route.kept_apart.zone, route.kept_apart.has_riser) == (small, True)
+    # A riser anywhere in the piece comes before the zone at the gap.
+    route = feeding_routes(analysis, [large]).route(block)
+    assert route is not None
+    assert route.kept_apart is not None
+    assert (route.kept_apart.zone, route.kept_apart.has_riser) == (large, True)
+    (gap,) = feeding_routes(analysis, [large, block]).riser_gaps
+    assert set(gap.zones) == {small, block}
 
 
 def test_bodies_beside_each_other_on_both_sides_of_a_neck_do_not_put_it_in_a_gap() -> None:
@@ -328,18 +375,22 @@ def _near(
     return NearBodies((first, second), faces, (0.0, 0.0, 0.0), gap_mm * 1e-3, through_others)
 
 
+def _first(zones: Collection[int], place_m: tuple[float, float, float]) -> int:
+    return min(zones)
+
+
 def test_the_kept_apart_body_is_a_riser_first_and_then_the_nearest_one() -> None:
     """Zone n + 1 has its hot spot in body n; zone 1 is unfed."""
     zones = [0, 1, 2]
     pairs = [_near(0, 1, 1.0), _near(0, 2, 3.0)]
-    with_riser = kept_apart_neighbors(pairs, zones, [1], {3})[1]
+    with_riser = kept_apart_neighbors(pairs, zones, [1], {3}, _first)[1]
     assert (with_riser.zone, with_riser.has_riser, with_riser.bodies) == (3, True, (0, 2))
-    nearest = kept_apart_neighbors(pairs, zones, [1], set())[1]
+    nearest = kept_apart_neighbors(pairs, zones, [1], set(), _first)[1]
     assert (nearest.zone, nearest.has_riser, nearest.gap_m) == (2, False, 1e-3)
 
 
 def test_a_thin_body_without_a_zone_is_not_named_as_kept_apart() -> None:
-    assert kept_apart_neighbors([_near(0, 1, 1.0)], [0], [1], set()) == {}
+    assert kept_apart_neighbors([_near(0, 1, 1.0)], [0], [1], set(), _first) == {}
 
 
 @pytest.mark.parametrize("through_others", [False, True])
@@ -348,10 +399,10 @@ def test_the_bodies_that_the_grid_joins_count_as_one_when_it_keeps_another_apart
 ) -> None:
     """Body 1 stands next to the unfed zone 1 and is joined to body 2, which carries the riser."""
     joined = _near(1, 2, 0.2, faces=0 if through_others else 5, through_others=through_others)
-    near = kept_apart_neighbors([_near(0, 1, 4.0), joined], [0, 1, 2], [1], {3})[1]
+    near = kept_apart_neighbors([_near(0, 1, 4.0), joined], [0, 1, 2], [1], {3}, _first)[1]
     assert (near.zone, near.has_riser, near.bodies) == (3, True, (0, 1))
     # Joined to the body of the zone itself, it is not apart from it.
-    assert kept_apart_neighbors([joined], [0, 1, 2], [2], {3}) == {}
+    assert kept_apart_neighbors([joined], [0, 1, 2], [2], {3}, _first) == {}
 
 
 def test_a_route_across_two_gaps_gives_both_from_the_zone_to_the_riser() -> None:

@@ -14,20 +14,28 @@ because the grid kept its body apart from that of the riser (issue #2681). This 
   through the two zones with the fewest of them. Each is given where that way is widest across it,
   at the two voxels with the largest smaller distance. When these lie in two zones, the gap is at
   the neck. The body of a voxel is that of the surface point nearest to its center.
+
+  "As wide" means as wide on the grid. A body that the grid joined to the side of a thin bar makes
+  the bar look thicker there, because the distances no longer end at the gap. The neck in the bar
+  then reads too wide, and its deficit too small, although the route stays in metal and no gap is
+  named. The warning about near bodies (:mod:`mrfoundry.mesh.near_bodies`) covers that case.
 * **A body kept apart.** :func:`kept_apart_neighbors` takes the pairs of :func:`near_bodies`, joins
   the bodies that the grid joins, and gives every unfed zone the nearest group of bodies that the
-  grid kept apart from its own. One with a riser zone comes first. A body so thin that it has no
+  grid kept apart from its own. One with a riser zone comes first. Of several zones of the group
+  the one nearest to the gap is named, a riser zone if there is one. A body so thin that it has no
   zone is not named. The bodies are those of the mesh: when the grid breaks a thin one into pieces,
   a zone on one piece counts for the whole body.
 * **A riser that does not touch.** A riser zone has no route, so nothing above speaks of a gap
   inside it, between two riser zones, or between a riser and a zone that is fed another way.
-  :func:`riser_gaps` gives these, without the gaps that a route or an unfed zone names already.
+  :func:`riser_gaps` gives these, without the gaps that a route or an unfed zone names already. A
+  gap that the grid kept open counts when a piece on either side of it has a riser zone. The zones
+  named are those at the gap, so neither has to be the riser zone.
 """
 
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import product
 from typing import TYPE_CHECKING, Any, Final
@@ -53,6 +61,7 @@ __all__ = [
     "mesh_bodies",
     "riser_gaps",
     "route_gaps",
+    "zone_nearest",
 ]
 
 
@@ -93,8 +102,9 @@ class RiserGap:
     """A gap between two separate bodies at riser zones, which no route names.
 
     Attributes:
-        zones: The riser zone the gap runs through, or a zone on each of its two sides, of which
-            at least one is a riser zone.
+        zones: The riser zone the gap runs through, or the zone on each of its two sides. When the
+            grid joined the bodies, one of the two is a riser zone. When it kept them apart, a
+            riser zone lies in the same piece as one of them.
         joined: Whether the voxel grid joined the two bodies there. If not, it keeps them apart.
         gap_m: The gap between the two bodies, as in :mod:`mrfoundry.mesh.near_bodies`.
         place_m: Where the gap is.
@@ -120,8 +130,7 @@ class KeptApartBody:
     """A body near that of an unfed zone, which the voxel grid keeps apart from it.
 
     Attributes:
-        zone: A zone of that body: a riser zone if it has one, else the one with the largest hot
-            spot.
+        zone: The zone of that body nearest to the gap, of its riser zones if it has some.
         has_riser: Whether ``zone`` is a riser zone.
         gap_m: The gap between the two bodies, as in :mod:`mrfoundry.mesh.near_bodies`.
         place_m: Where the gap is.
@@ -221,7 +230,9 @@ def find_contacts(
     field: DistanceField, body_of_face: NDArray[np.int64], pairs: Sequence[NearBodies]
 ) -> Contacts | None:
     """The contacts of the bodies on the grid; ``None`` when it joins none of the pairs."""
-    known = {pair.bodies for pair in pairs if pair.voxel_faces}
+    # Two bodies in one piece of the grid can touch only at edges or corners of voxels, and a neck
+    # can lie there. In different pieces such a contact joins nothing.
+    known = {pair.bodies for pair in pairs if pair.joined}
     if not known:
         return None
     solid = np.argwhere(field.grid.mask)
@@ -240,7 +251,6 @@ def find_contacts(
         one, other = body[here], body[there]
         index = np.argwhere((one != other) & (one >= 0) & (other >= 0))
         a, b = (part[tuple(index.T)].astype(np.int64) for part in (one, other))
-        # Bodies that touch only at edges or corners of voxels are not joined.
         index = index[np.isin(np.minimum(a, b) * count + np.maximum(a, b), keys)]
         first.append(index + np.array([part.start for part in here], dtype=np.int64))
         second.append(index + np.array([part.start for part in there], dtype=np.int64))
@@ -269,10 +279,8 @@ def _crossings(
     field: DistanceField, contacts: Contacts, wide: NDArray[np.bool_], start: Cell, end: Cell
 ) -> list[int]:
     """The links on the way through ``wide`` between two of its voxels with the fewest of them, in
-    order; empty when there is a way without one."""
+    order; empty when there is a way without one. The two hang together in ``wide``."""
     links = np.flatnonzero(wide[tuple(contacts.first.T)] & wide[tuple(contacts.second.T)])
-    if len(links) == 0:
-        return []
     ends = [part[links] for part in (contacts.first, contacts.second)]
     wanted = {int(contacts.body[start]), int(contacts.body[end])}
     for part in ends:
@@ -301,8 +309,9 @@ def _crossings(
             if there not in came:
                 came[there] = here, contacts.widest(field, np.array(ways, dtype=np.int64))
                 queue.append(there)
+    assert goal in came  # the two hang together, and every link between two bodies is known
     way: list[int] = []
-    step = came.get(goal)
+    step = came[goal]
     while step is not None:
         way.append(step[1])
         step = came[step[0]]
@@ -356,6 +365,35 @@ def route_gaps(
     return found
 
 
+def zone_nearest(
+    field: DistanceField,
+    zones: NDArray[np.integer[Any]],
+    wanted: Collection[int],
+    place_m: tuple[float, float, float],
+) -> int:
+    """The one of these zones with the voxel center nearest to a place."""
+    if len(wanted) == 1:
+        return next(iter(wanted))
+    centers_m = [field.grid.centers_m(axis) for axis in range(3)]
+    middle = [int(np.argmin(np.abs(c - p))) for c, p in zip(centers_m, place_m, strict=True)]
+    reach = 1
+    while True:
+        # The gap is narrow, so the zones at it are found in the first small boxes.
+        box = tuple(slice(max(0, m - reach), m + reach + 1) for m in middle)
+        index = np.argwhere(np.isin(zones[box], sorted(wanted)))
+        if len(index):
+            break
+        assert reach < max(zones.shape)  # every zone has voxels
+        reach *= 2
+    offsets_m = [
+        c[part][index[:, axis]] - place_m[axis]
+        for axis, (c, part) in enumerate(zip(centers_m, box, strict=True))
+    ]
+    away = np.sum(np.square(offsets_m), axis=0)
+    label = zones[box][tuple(index.T)]
+    return int(label[np.lexsort((label, away))[0]])
+
+
 def _groups(
     pairs: Sequence[NearBodies], body_of_zone: Sequence[int]
 ) -> tuple[NDArray[np.int64], dict[int, list[int]]]:
@@ -376,6 +414,7 @@ def kept_apart_neighbors(
     body_of_zone: Sequence[int],
     unfed: Iterable[int],
     risers: Collection[int],
+    nearest: Callable[[Collection[int], tuple[float, float, float]], int],
 ) -> dict[int, KeptApartBody]:
     """For the unfed zones that have one, the near body that the grid keeps apart from theirs.
 
@@ -384,6 +423,7 @@ def kept_apart_neighbors(
         body_of_zone: The body of the hot spot of the zones 1, 2, ...
         unfed: The zones without a route.
         risers: The riser zones.
+        nearest: Which of some zones is nearest to a place (:func:`zone_nearest`).
     """
     group, zones_of = _groups(pairs, body_of_zone)
     found: dict[int, KeptApartBody] = {}
@@ -397,7 +437,8 @@ def kept_apart_neighbors(
             # A body too thin for a voxel has no zone.
             others = zones_of.get(second if first == own else first)
             if others:
-                named = next((other for other in others if other in risers), others[0])
+                carriers = [other for other in others if other in risers]
+                named = nearest(carriers or others, pair.place_m)
                 near.append(
                     KeptApartBody(named, named in risers, pair.gap_m, pair.place_m, pair.bodies)
                 )
@@ -430,12 +471,14 @@ def riser_gaps(
     if contacts is not None:
         sides = [zones[tuple(part.T)] for part in (contacts.first, contacts.second)]
         links = np.flatnonzero(np.isin(sides, sorted(risers)).any(axis=0))
-        by_pair: dict[tuple[int, int], list[int]] = {}
-        for link in links.tolist():
-            by_pair.setdefault(contacts.bodies_of(link), []).append(link)
+        ends = np.array(
+            [contacts.body[tuple(p[links].T)] for p in (contacts.first, contacts.second)]
+        )
+        low, high = ends.min(axis=0), ends.max(axis=0)
         for pair in pairs:
-            if pair.bodies in by_pair and pair.bodies not in named:
-                link = contacts.widest(field, np.array(by_pair[pair.bodies], dtype=np.int64))
+            own = links[(low == pair.bodies[0]) & (high == pair.bodies[1])]
+            if len(own) and pair.bodies not in named:
+                link = contacts.widest(field, own)
                 where = tuple(sorted({int(side[link]) for side in sides}))
                 place_m = contacts.place_m(field, link)
                 found.append(RiserGap(where, True, pair.gap_m, place_m))
@@ -445,11 +488,7 @@ def riser_gaps(
         apart = pieces[0] != pieces[1] and all(piece in zones_of for piece in pieces)
         if not apart or pair.bodies in named:
             continue
-        where = tuple(
-            # A riser zone first, then one of the body itself and not of one joined to it.
-            min(zones_of[piece], key=lambda z: (z not in risers, body_of_zone[z - 1] != body, z))
-            for piece, body in zip(pieces, pair.bodies, strict=True)
-        )
-        if set(where) & set(risers):
-            found.append(RiserGap(tuple(sorted(where)), False, pair.gap_m, pair.place_m))
+        if any(zone in risers for piece in pieces for zone in zones_of[piece]):
+            at_gap = [zone_nearest(field, zones, zones_of[p], pair.place_m) for p in pieces]
+            found.append(RiserGap(tuple(sorted(at_gap)), False, pair.gap_m, pair.place_m))
     return tuple(sorted(found, key=lambda gap: (gap.zones, gap.gap_m, gap.place_m)))

@@ -86,11 +86,12 @@ Method
 7. **Gaps between bodies.** The grid can join two separate bodies of the surface mesh that nearly
    touch, such as a riser drawn 0.2 mm above the casting. A route then leads across mold. The gaps
    that a route cannot do without are recorded (:attr:`FeedingRoute.gaps`, :mod:`.body_gaps`). A
-   body that only stands beside the route is none. The routes, the radii and the deficits stay the
-   same. For an unfed zone the nearest body that the grid kept apart from its own is given
-   (:attr:`FeedingRoute.kept_apart`). A gap in or next to a riser zone that no route and no unfed
-   zone names is given by :attr:`FeedingAnalysis.riser_gaps`: that riser may not touch the casting.
-   All of this is only known on a field with its surface mesh.
+   body that only stands beside the route is none, though a neck next to it can read too wide. The
+   routes, the radii and the deficits stay the same. For an unfed zone the nearest body that the
+   grid kept apart from its own is given (:attr:`FeedingRoute.kept_apart`). A gap in or next to a
+   riser zone that no route and no unfed zone names is given by :attr:`FeedingAnalysis.riser_gaps`:
+   that riser may not touch the casting. All of this is only known on a field with its surface
+   mesh.
 
 Every zone without a riser is an isolated hot spot
 --------------------------------------------------
@@ -155,6 +156,7 @@ import math
 import operator
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Final, NamedTuple
 
 import numpy as np
@@ -170,6 +172,7 @@ from mrfoundry.analysis.body_gaps import (
     mesh_bodies,
     riser_gaps,
     route_gaps,
+    zone_nearest,
 )
 from mrfoundry.analysis.edt_field import DistanceReference
 from mrfoundry.analysis.hot_spots import (
@@ -423,6 +426,9 @@ class FeedingAnalysis:
         warnings: All warnings of the routes, then those of the riser zones (rule 11).
         riser_gaps: Gaps between separate bodies at riser zones that no route names (module
             docstring, step 7).
+        joined_bodies: The pairs of separate bodies of the mesh that the grid joined, by the labels
+            of :attr:`~mrfoundry.analysis.body_gaps.RouteGap.bodies`; ``None`` when no mesh with
+            more than one body tells them apart.
     """
 
     analysis: HotSpotAnalysis
@@ -431,6 +437,7 @@ class FeedingAnalysis:
     inversion_tolerance_m: float
     warnings: tuple[RuleWarning, ...] = ()
     riser_gaps: tuple[RiserGap, ...] = ()
+    joined_bodies: frozenset[tuple[int, int]] | None = None
 
     @property
     def has_warnings(self) -> bool:
@@ -719,6 +726,7 @@ class _BodyGaps(NamedTuple):
     after: dict[int, tuple[RouteGap, ...]]  # between the hot spots of a fed zone and the next one
     kept_apart: dict[int, KeptApartBody]  # by unfed zone
     at_risers: tuple[RiserGap, ...]
+    joined: frozenset[tuple[int, int]] | None  # the pairs of bodies that the grid joined
 
 
 def _body_gaps(
@@ -732,10 +740,10 @@ def _body_gaps(
     field = analysis.field
     body_of_face = mesh_bodies(field)
     if body_of_face is None or field.surface_mesh is None:
-        return _BodyGaps({}, {}, ())
+        return _BodyGaps({}, {}, (), None)
     pairs = near_bodies(field.surface_mesh, field.grid, body_of_face)
     if not pairs:
-        return _BodyGaps({}, {}, ())
+        return _BodyGaps({}, {}, (), frozenset())
     spots = [spot.index for spot in analysis.hot_spots]
     contacts = find_contacts(field, body_of_face, pairs)
     after = {}
@@ -746,11 +754,14 @@ def _body_gaps(
         }
         after = route_gaps(field, analysis.zones, pairs, contacts, parent, ways)
     body_of_zone = body_of_cells(field, body_of_face, spots)
-    kept_apart = kept_apart_neighbors(pairs, body_of_zone, unfed, risers)
+    kept_apart = kept_apart_neighbors(
+        pairs, body_of_zone, unfed, risers, partial(zone_nearest, field, analysis.zones)
+    )
     named = {gap.bodies for gaps in after.values() for gap in gaps}
     named |= {near.bodies for near in kept_apart.values()}
     at_risers = riser_gaps(field, analysis.zones, pairs, contacts, body_of_zone, risers, named)
-    return _BodyGaps(after, kept_apart, at_risers)
+    joined = frozenset(pair.bodies for pair in pairs if pair.joined)
+    return _BodyGaps(after, kept_apart, at_risers, joined)
 
 
 def _gaps_along(
@@ -881,7 +892,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
     geometry = _neck_geometry(analysis, parent, tree, voxels, sorted(paths))
     connections = {(c.zone_a, c.zone_b): c for c in analysis.connections}
     unfed = [zone for zone in range(1, zone_count + 1) if zone not in risers and zone not in paths]
-    after, kept_apart, at_risers = _body_gaps(analysis, parent, geometry, unfed, risers)
+    after, kept_apart, at_risers, joined = _body_gaps(analysis, parent, geometry, unfed, risers)
     # One check per neck and far peak, shared by all the routes through that neck that see
     # the same far peak (the checks are immutable).
     checks_by_peak: dict[tuple[int, int], NeckCheck] = {}
@@ -1045,4 +1056,5 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         inversion_tolerance_m=inversion_tolerance_m,
         warnings=tuple(all_warnings),
         riser_gaps=at_risers,
+        joined_bodies=joined,
     )
