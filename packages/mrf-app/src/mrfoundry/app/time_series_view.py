@@ -57,6 +57,7 @@ from mrfoundry.app.legend_labels import (
     legend_title_fitted,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.side_panel import SelectableLabel
 from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VoxelGrid
 
@@ -82,6 +83,8 @@ FRAMES_PER_SECOND_CHOICES: Final = (1, 2, 5, 10, 25)
 """Playback speeds offered in the speed box, in frames per second of wall-clock time."""
 DEFAULT_FRAMES_PER_SECOND: Final = 5
 """Playback speed chosen when the player opens."""
+_FIRST_FRAME_NUMBER: Final = 1
+"""Number of the first frame on the slider and in the line below it (counted from 1)."""
 _MS_PER_S: Final = 1000
 _VALUE_DIGITS: Final = 4
 """Fewest significant digits of the shown values (display only); the two ends of the color
@@ -265,6 +268,11 @@ class TimeSeriesView(QWidget):
 
     ``plotter`` is the window's 3D view; without one (no usable OpenGL) only the controls
     work. Every user-visible string is set in :meth:`retranslate_ui`.
+
+    For screen readers, the value of the slider is the frame number that the window shows, and
+    its description is the line below it, which holds the time. While the frames are played, the
+    slider has no such description, because it would change with every frame, and :meth:`play`
+    takes the focus from the slider, whose value would be read out for every frame.
     """
 
     frame_changed = Signal(int)
@@ -298,15 +306,18 @@ class TimeSeriesView(QWidget):
 
         layout = QVBoxLayout(self)
         self.slider = QSlider(Qt.Orientation.Horizontal, self)
-        self.slider.setRange(0, max(0, source.frame_count - 1))
+        # The slider counts frames from 1, as the line below it does, so that a screen reader
+        # announces the frame the window shows; :attr:`frame_index` stays 0-based.
+        self.slider.setRange(_FIRST_FRAME_NUMBER, max(_FIRST_FRAME_NUMBER, source.frame_count))
         self.slider.setTracking(True)
         layout.addWidget(self.slider)
         self.time_label = QLabel(self)
         layout.addWidget(self.time_label)
 
         buttons = QHBoxLayout()
+        # Not checkable: its text says what it does next, and a check mark on "Pause" would
+        # read as "paused".
         self.play_button = QPushButton(self)
-        self.play_button.setCheckable(True)
         buttons.addWidget(self.play_button)
         self.speed_label = QLabel(self)
         buttons.addWidget(self.speed_label)
@@ -319,7 +330,7 @@ class TimeSeriesView(QWidget):
         buttons.addStretch(1)
         layout.addLayout(buttons)
 
-        self.range_label = QLabel(self)
+        self.range_label = SelectableLabel(self)
         self.range_label.setWordWrap(True)
         layout.addWidget(self.range_label)
 
@@ -341,7 +352,7 @@ class TimeSeriesView(QWidget):
             widget.setEnabled(has_frames)
 
         self.slider.valueChanged.connect(self._on_slider_changed)
-        self.play_button.toggled.connect(self._on_play_toggled)
+        self.play_button.clicked.connect(self._on_play_clicked)
         self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
         self.retranslate_ui()
         self._draw()
@@ -356,7 +367,7 @@ class TimeSeriesView(QWidget):
     @property
     def frame_index(self) -> int:
         """Index of the shown frame (0 without frames)."""
-        return self.slider.value()
+        return self.slider.value() - _FIRST_FRAME_NUMBER
 
     @property
     def is_playing(self) -> bool:
@@ -375,34 +386,33 @@ class TimeSeriesView(QWidget):
 
     def set_frame(self, index: int) -> None:
         """Show frame ``index`` (clamped to the frames there are)."""
-        self.slider.setValue(index)
+        self.slider.setValue(index + _FIRST_FRAME_NUMBER)
 
     def play(self) -> None:
         """Start playing from the shown frame; from the first one when at the last frame."""
         if self._source.frame_count < 2 or self._cleared:
-            self.play_button.setChecked(False)
             return
         if self.frame_index >= self._source.frame_count - 1:
             self.set_frame(0)
+        if self.slider.hasFocus():
+            self.play_button.setFocus()
         self.timer.start()
-        self._set_play_checked(True)
+        self._update_play_state()
 
     def pause(self) -> None:
         """Stop playing; the shown frame stays."""
         self.timer.stop()
-        self._set_play_checked(False)
+        self._update_play_state()
 
-    def _set_play_checked(self, checked: bool) -> None:
-        self.play_button.blockSignals(True)
-        self.play_button.setChecked(checked)
-        self.play_button.blockSignals(False)
+    def _update_play_state(self) -> None:
         self._update_play_text()
+        self._update_slider_description()
 
-    def _on_play_toggled(self, checked: bool) -> None:
-        if checked:
-            self.play()
-        else:
+    def _on_play_clicked(self) -> None:
+        if self.is_playing:
             self.pause()
+        else:
+            self.play()
 
     def _advance(self) -> None:
         last = self._source.frame_count - 1
@@ -651,7 +661,7 @@ class TimeSeriesView(QWidget):
             self._plotter.render()
 
     def _update_play_text(self) -> None:
-        if self.play_button.isChecked():
+        if self.is_playing:
             self.play_button.setText(self.tr("&Pause"))
             self.play_button.setToolTip(self.tr("Stop playing at the shown frame"))
         else:
@@ -660,6 +670,11 @@ class TimeSeriesView(QWidget):
 
     def _update_time(self) -> None:
         self.time_label.setText(self.time_text())
+        self._update_slider_description()
+
+    def _update_slider_description(self) -> None:
+        # Without a description, Qt gives screen readers the tool tip.
+        self.slider.setAccessibleDescription("" if self.is_playing else self.time_text())
 
     def time_text(self) -> str:
         """Return the text that describes the shown frame."""
