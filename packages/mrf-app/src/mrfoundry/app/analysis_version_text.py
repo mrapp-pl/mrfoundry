@@ -46,6 +46,7 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.app.wall_text import format_length_mm
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
+from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY
 from mrfoundry.mesh.surface_attribution import (
     SURFACE_BODIES_QUANTITY,
     SURFACE_BORDER_WIDTH_QUANTITY,
@@ -118,7 +119,7 @@ FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 20
 """The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
 from a surface with the triangles turned at import, also where bodies share an edge (issue #2560;
 version 17 did not turn those). A grid of version 17 to 19 whose triangles still cannot be turned is
-reported as well: a new analysis gives it the same result and ends the notice."""
+reported as well: a new analysis usually gives it the same result, and ends the notice."""
 
 TURNED_SURFACE_REASON: Final = "the triangles were turned after the analysis was stored"
 """Why the volumes are counted in whole voxels when :func:`surface_turned_since_stored`."""
@@ -137,7 +138,9 @@ _IMPORT_QUANTITY: Final = "import"
 _ORIENTATION_QUANTITIES: Final = frozenset(
     {
         SURFACE_BODIES_QUANTITY,
+        SURFACE_ORIENTATION_QUANTITY,
         MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNKNOWN_ORIENTATION],
+        MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     }
 )
 """Quantities of the warnings that come from triangles facing both ways, as programs from before

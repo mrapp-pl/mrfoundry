@@ -69,15 +69,38 @@ def _boxes(target: Path, *, turned: int) -> Path:
     return target
 
 
+def _boxes_sharing_an_edge(target: Path) -> Path:
+    """The boxes with one turned triangle, and a third box that shares an edge with the first."""
+    both = trimesh.load_mesh(_boxes(target, turned=1))
+    third = trimesh.creation.box((100.0, 60.0, 40.0)).subdivide()
+    third.apply_translation((0.0, 60.0, -40.0))
+    three = trimesh.util.concatenate([both, third])
+    assert isinstance(three, trimesh.Trimesh)
+    three.export(target)
+    return target
+
+
 def _with_old_versions(project: Path) -> None:
+    def change(record: dict[str, Any]) -> None:
+        record["modulus"]["version"] = OLD_MODULUS
+        # No program with a grid before version 17 gave this warning.
+        record["warnings"] = [
+            w for w in record["warnings"] if w["quantity"] != "surface_orientation"
+        ]
+
+    _with_old_grid(project, change)
+
+
+def _with_old_grid(
+    project: Path, change: Callable[[dict[str, Any]], None] = lambda record: None
+) -> None:
+    """Give the stored analysis the grid version ``OLD_GRID``, and ``change`` its record."""
     with zipfile.ZipFile(project) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
     data = json.loads(members["project.json"])
     record = data["analyses"][0]
     record["grid"]["generator"]["version"] = OLD_GRID
-    record["modulus"]["version"] = OLD_MODULUS
-    # No program with a grid before version 17 gave this warning.
-    record["warnings"] = [w for w in record["warnings"] if w["quantity"] != "surface_orientation"]
+    change(record)
     members["project.json"] = json.dumps(data).encode()
     with zipfile.ZipFile(project, "w") as archive:
         for name, content in members.items():
@@ -114,6 +137,20 @@ def sound(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def unrepaired(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """As old, but half of a box faces the wrong way, which the import does not turn today."""
     return _stored(tmp_path_factory.mktemp("unrepaired"), turned=24)
+
+
+@pytest.fixture(scope="module")
+def shared_edge(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Boxes that share an edge, with the grid and all warnings of the version before the import
+    turned triangles of such bodies (issue #2560)."""
+    folder = tmp_path_factory.mktemp("shared")
+    stl, project = _boxes_sharing_an_edge(folder / "three.stl"), folder / "three.mrcast"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(model_readers, "orient_triangles", OrientedSurface)
+        assert cli.main(["import", str(stl), "-o", str(project), "--unit", "mm"]) == cli.EXIT_OK
+        assert cli.main(["analyze", str(project), *SPACING]) == cli.EXIT_OK
+    _with_old_grid(project)
+    return project
 
 
 @pytest.fixture(scope="module")
@@ -349,6 +386,18 @@ def test_hot_spots_leave_out_the_warnings_that_a_new_analysis_makes_needless(
     assert f"warnings: {len(warnings)}" in out.splitlines()
 
 
+def test_bodies_that_share_an_edge_get_the_notice_and_no_advice_to_repair(
+    shared_edge: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = _record(shared_edge)
+    assert predates_triangle_repair(record)
+    assert "surface_orientation" in {w.quantity for w in record.warnings}
+    err = _run("hot-spots", shared_edge, capsys)[1]
+    assert err.startswith(HOT_SPOTS_NOTE)
+    assert "was turned to match" in err
+    assert not _asks_for_a_repair(err)
+
+
 def test_hot_spots_keep_the_advice_when_the_import_cannot_turn_the_triangles(
     unrepaired: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -376,6 +425,9 @@ def test_only_warnings_about_the_orientation_are_left_out(old: Path, repeated: P
         warning("unresolved_surface_fraction", value=0.2),
     )
     assert without_unturned_triangles(others, record, [TURNED]) == others
+
+    for quantity in ("surface_orientation", "modulus_unattributed_surface_unknown_orientation"):
+        assert without_unturned_triangles([warning(quantity)], record, [TURNED]) == ()
 
     unknown = warning("surface_bodies", "low_confidence")
     assert without_unturned_triangles([unknown], record, [TURNED]) == ()
