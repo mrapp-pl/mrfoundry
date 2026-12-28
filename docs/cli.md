@@ -1628,6 +1628,13 @@ model), the model under `input/` is read first. A model that is refused today st
 it, and the solid stored then lacks that part, which the checks of the solid cannot notice. Export
 the model again from CAD and make a new project from it. This costs one more STEP parse per export.
 
+The solid must also have the size of the model as it is read today: volume and area within the same
+relative tolerance of 1e-6 (only the area for a model without a solid). Both are measured on the
+exact solids, not on the surface mesh. A solid of another size stops the command (exit code 1), and
+nothing is written: an earlier version could read some STEP files 1000 times too small and store a solid of
+that size, which `mrf analyze` does not replace. Create a new project from the STEP file. A solid with
+another name than the model is not compared.
+
 ```text
 $ mrf export-step --help
 usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
@@ -1640,8 +1647,9 @@ the solid (validity, numbers of solids, shells and faces, volume, area, center
 of mass, inertia); on a mismatch nothing is written. A project imported from
 an STL file has no solid, nor has a STEP import whose solid could not be
 stored (mrf import warns then). The STEP model the solid was made from is read
-first; if it is refused, nothing is written. AP242 is written as AP242DIS, the
-Draft International Standard version of AP242.
+first; if it is refused or the solid has another size, nothing is written.
+AP242 is written as AP242DIS, the Draft International Standard version of
+AP242.
 
 positional arguments:
   project               the .mrcast project file

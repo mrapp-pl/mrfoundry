@@ -5,6 +5,7 @@ the jobs by name. What a job patches here is patched in the child process only.
 """
 
 import errno
+import multiprocessing
 import os
 import sys
 import tempfile
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from mrfoundry.app import solidification_input_file, solidification_job
+from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.solver_process import JobReport
 from mrfoundry.solid.results_file import ResultsFileTooLargeError
 from mrfoundry.workflow import RunProgress, import_casting_model, save_solidification_run
@@ -119,3 +121,36 @@ def with_value(
 def modules_after(report: JobReport, job: Callable[..., Any], *args: Any) -> list[str]:
     job(report, *args)
     return sorted(sys.modules)
+
+
+def _process_ids() -> list[int | None]:
+    return [process.pid for process in multiprocessing.active_children()]
+
+
+class _ProcessesReport:
+    """The report of a job that notes the processes of the child when a stage starts."""
+
+    def __init__(self, report: JobReport) -> None:
+        self._report = report
+        self.at_stage: dict[str, list[int | None]] = {}
+
+    def __call__(self, message: Any) -> None:
+        if isinstance(message, str):
+            self.at_stage[message] = _process_ids()
+        self._report(message)
+
+    def temporary_path(self, path: str) -> None:
+        self._report.temporary_path(path)
+
+    def wait_for_go_ahead(self) -> None:
+        self._report.wait_for_go_ahead()
+
+
+def processes_at_the_stages(
+    report: JobReport, job: Callable[..., Any], model: Path, *args: Any
+) -> tuple[dict[str, list[int | None]], list[int | None]]:
+    """The processes that the child of ``job`` has at each stage, and after it reads ``model``."""
+    noting = _ProcessesReport(report)
+    job(noting, *args)
+    import_casting_model(model, None, registry=build_reader_registry())
+    return noting.at_stage, _process_ids()

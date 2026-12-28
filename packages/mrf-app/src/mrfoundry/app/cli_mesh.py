@@ -126,7 +126,7 @@ def add_mesh_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
 
 
 def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_readers
     from mrfoundry.mesh import generate_voxel_grid, voxel_boundary_surface
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.workflow import import_casting_model_from_project
@@ -152,6 +152,8 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         raise ValueError(f"project {loaded.project.name!r} has no casting model to mesh")
     print_progress("reading the casting model of the project...", err)
     imported = import_casting_model_from_project(loaded, build_reader_registry())
+    # The command reads no other model: free the memory of the reader before the grid is made.
+    close_idle_step_readers()
     for import_warning in imported.warnings:
         print(f"warning: {import_warning.message}", file=err)
     spacing_mm: float | None = args.spacing_mm

@@ -413,6 +413,53 @@ def test_the_child_loads_neither_qt_nor_the_3d_view(bench: Bench) -> None:
     assert not {"PySide6", "pyvista", "vtkmodules", "OCP"} & set(modules)
 
 
+@pytest.fixture(scope="module")
+def step_bench(made: Bench, tmp_path_factory: pytest.TempPathFactory) -> Bench:
+    """As ``made``, with the casting and the riser as STEP files."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+
+    from mrfoundry.cad import write_step
+
+    folder = tmp_path_factory.mktemp("step") / "work"
+    shutil.copytree(made.profile, folder / "profile")
+    bench = Bench(folder)
+    cube, riser = folder / "cube.step", folder / "riser.step"
+    write_step(BRepPrimAPI_MakeBox(0.04, 0.04, 0.04).Shape(), cube)
+    corners = gp_Pnt(0.01, 0.01, 0.04), gp_Pnt(0.03, 0.03, 0.06)
+    write_step(BRepPrimAPI_MakeBox(*corners).Shape(), riser)
+    for args in (
+        ("import", cube, "-o", bench.project),
+        ("set-alloy", bench.project, "--alloy", fake.ALLOY, "--profile", bench.profile),
+    ):
+        assert cli.main([str(arg) for arg in args]) == cli.EXIT_OK
+    bench.write(INPUTS.replace('file = "riser.stl"\nunit = "mm"', 'file = "riser.step"'))
+    return Bench(folder, bench.estimate())
+
+
+@pytest.mark.parametrize("which", ["estimate", "run"])
+def test_the_step_reader_ends_when_the_models_are_read(step_bench: Bench, which: str) -> None:
+    """An idle reader would hold its memory until the end of the simulation (#2890)."""
+    real: ChildJob[Any] = (
+        solidification_estimate_job(step_bench.request)
+        if which == "estimate"
+        else step_bench.run_job()
+    )
+    args = (real._job, step_bench.folder / "cube.step", *real._args)
+
+    at_stage, after_a_later_read = ChildJob(helpers.processes_at_the_stages, args, tuple)(_no_stage)
+
+    readers = at_stage.pop(STAGE_MODEL_IMPORT)
+    assert len(readers) == 1  # it has read the riser, and reads the casting too
+    expected = [stage for stage in PREPARATION if stage != STAGE_MODEL_IMPORT]
+    if which == "run":
+        expected += [STAGE_SOLIDIFICATION, STAGE_RESULTS_FILE]
+    assert at_stage == {stage: [] for stage in expected}
+    # A later read starts a new reader.
+    assert len(after_a_later_read) == 1
+    assert after_a_later_read != readers
+
+
 def test_the_job_worker_of_the_window_runs_and_cancels_the_run(bench: Bench) -> None:
     results: list[Any] = []
     worker = JobWorker(bench.run_job())

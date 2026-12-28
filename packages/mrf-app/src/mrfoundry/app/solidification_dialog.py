@@ -6,6 +6,11 @@ A run starts only after an estimate, which shows what the run takes, the inputs,
 values, every warning and every missing input. After the run come its summary and all warnings; the
 fields are in the results file, which :attr:`SolidificationDialog.results_requested` asks to show.
 
+**The public materials**, on which every foundry profile builds, come with a source checkout and not
+with an installed program. Without them the window has a row for their folder, like the option
+``--public-materials`` of ``mrf solidify``, and calculates only once one is chosen. No folder is
+guessed.
+
 **The jobs** are those of :mod:`mrfoundry.app.solidification_preview` and
 :mod:`mrfoundry.app.solidification_job`, each in a child process that a
 :class:`~mrfoundry.app.background_jobs.JobWorker` waits for. The run prepares the model again, which
@@ -73,6 +78,7 @@ from mrfoundry.app.solidification_preview import (
 )
 from mrfoundry.app.solidification_rows import progress_row
 from mrfoundry.app.solidification_texts import progress_text
+from mrfoundry.core.materials import material_files
 from mrfoundry.workflow import STAGE_RESULTS_FILE, RunProgress
 
 __all__ = ["SolidificationDialog"]
@@ -88,7 +94,7 @@ class SolidificationDialog(QWidget):
 
     ``decimal_point`` gives the decimal separator of the language. ``has_public_materials`` tells
     whether this installation has the public materials, on which every foundry profile builds; an
-    installed program has none.
+    installed program has none, and the window then asks for their folder.
     """
 
     busy_changed = Signal()
@@ -118,9 +124,11 @@ class SolidificationDialog(QWidget):
         self._inputs: Path | None = None
         self._profile: Path | None = None
         self._profile_chosen = False
+        self._public_materials: Path | None = None
         self._results: Path | None = None
 
         self._preview: SolidificationPreview | None = None
+        self._public_is_empty = False
         self._outcome: SolidificationOutcome | None = None
         self._written: Path | None = None
         self._error: BaseException | None = None
@@ -156,8 +164,13 @@ class SolidificationDialog(QWidget):
         self.profile_label, self.profile_edit, self.profile_button = self._file_row(
             files, 2, self.choose_profile
         )
+        self.public_label, self.public_edit, self.public_button = self._file_row(
+            files, 3, self.choose_public_materials
+        )
+        for widget in (self.public_label, self.public_edit, self.public_button):
+            widget.setVisible(not self._has_public_materials)
         self.results_label, self.results_edit, self.results_button = self._file_row(
-            files, 3, self.choose_results
+            files, 4, self.choose_results
         )
         layout.addLayout(files)
 
@@ -306,6 +319,18 @@ class SolidificationDialog(QWidget):
             self._forget_results()
             self._update()
 
+    def choose_public_materials(self) -> None:
+        """Ask for the folder of the public materials, for this window only."""
+        name = QFileDialog.getExistingDirectory(
+            self,
+            self.tr("Choose the folder of the public materials"),
+            "" if self._public_materials is None else str(self._public_materials),
+        )
+        if name and not self.is_busy:
+            self._public_materials = Path(name)
+            self._forget_results()
+            self._update()
+
     def choose_results(self) -> bool:
         """Ask for the results file; return whether one was chosen.
 
@@ -338,7 +363,9 @@ class SolidificationDialog(QWidget):
         assert self._project is not None  # else there is an obstacle
         assert self._inputs is not None  # can_estimate
         self._forget_results()
-        request = SolidificationRequest(self._project, self._inputs, self._profile)
+        request = SolidificationRequest(
+            self._project, self._inputs, self._profile, self._public_materials
+        )
         self._begin(solidification_preview_job(request))
         return True
 
@@ -465,6 +492,9 @@ class SolidificationDialog(QWidget):
         worker.deleteLater()
         if isinstance(received, SolidificationPreview):
             self._preview = received
+            self._public_is_empty = bool(received.estimate.missing) and _has_no_material(
+                self._public_materials
+            )
         elif isinstance(received, SolidificationOutcome):
             self._outcome = received
             self._written = received.results
@@ -510,11 +540,11 @@ class SolidificationDialog(QWidget):
 
     def _obstacle_text(self) -> str:
         """Why nothing can start in this window now, apart from its own job; empty if it can."""
-        if not self._has_public_materials:
+        if not self._has_public_materials and self._public_materials is None:
             return self.tr(
-                "This installation has no public materials, on which a foundry profile builds, so "
-                "this window cannot calculate. The command mrf solidify can, with the option "
-                "--public-materials."
+                "This installation has no public materials, on which a foundry profile builds. "
+                "Choose their folder first. An empty folder is enough when the profile has every "
+                "material of the run."
             )
         if self._project is None:
             return self.tr("Open or create a project first.")
@@ -534,7 +564,13 @@ class SolidificationDialog(QWidget):
         texts = []
         if self._error is not None:
             texts.append(
-                error_message(self._error, self._decimal_point(), unsure_file=self._unsure_file)
+                error_message(
+                    self._error,
+                    self._decimal_point(),
+                    unsure_file=self._unsure_file,
+                    public_materials=self._public_materials,
+                    profile=self._profile,
+                )
             )
         elif self._was_canceled:
             texts.append(
@@ -603,7 +639,11 @@ class SolidificationDialog(QWidget):
         if self._outcome is not None:
             parts.append(outcome_lines(self._outcome))
         elif self._preview is not None:
-            parts.append(preview_lines(self._preview, self._decimal_point()))
+            parts.append(
+                preview_lines(
+                    self._preview, self._decimal_point(), public_is_empty=self._public_is_empty
+                )
+            )
         return "\n\n".join("\n".join(lines) for lines in parts)
 
     def changeEvent(self, event: QEvent) -> None:
@@ -625,6 +665,7 @@ class SolidificationDialog(QWidget):
             (self.project_label, self.project_edit, self.tr("Project:")),
             (self.inputs_label, self.inputs_edit, self.tr("Input file:")),
             (self.profile_label, self.profile_edit, self.tr("Foundry profile:")),
+            (self.public_label, self.public_edit, self.tr("Public materials:")),
             (self.results_label, self.results_edit, self.tr("Results file:")),
         ):
             label.setText(text)
@@ -632,6 +673,8 @@ class SolidificationDialog(QWidget):
             edit.setPlaceholderText(self.tr("not chosen"))
         self.inputs_button.setText(self.tr("Choose &input file..."))
         self.profile_button.setText(self.tr("Choose &profile..."))
+        if not self._has_public_materials:  # else its row is hidden
+            self.public_button.setText(self.tr("Choose public &materials..."))
         self.results_button.setText(self.tr("Choose &results file..."))
         self.estimate_button.setText(self.tr("&Estimate"))
         self.start_button.setText(self.tr("&Start simulation"))
@@ -648,6 +691,7 @@ class SolidificationDialog(QWidget):
             (self.project_edit, self._project),
             (self.inputs_edit, self._inputs),
             (self.profile_edit, self._profile),
+            (self.public_edit, self._public_materials),
             (self.results_edit, self._results),
         ):
             text = "" if path is None else str(path)
@@ -655,7 +699,12 @@ class SolidificationDialog(QWidget):
                 edit.setText(text)
                 edit.setCursorPosition(len(text))  # the name of the file, not the first folder
         busy = self.is_busy
-        for button in (self.inputs_button, self.profile_button, self.results_button):
+        for button in (
+            self.inputs_button,
+            self.profile_button,
+            self.public_button,
+            self.results_button,
+        ):
             button.setEnabled(not busy)
         self.estimate_button.setEnabled(self.can_estimate)
         self.start_button.setEnabled(self.can_start)
@@ -681,6 +730,14 @@ class SolidificationDialog(QWidget):
             return
         self.progress_bar.setRange(0, progress.max_step_count)
         self.progress_bar.setValue(progress.step_count)
+
+
+def _has_no_material(folder: Path | None) -> bool:
+    """Whether ``folder`` was chosen and has no material file; ``False`` when not known."""
+    try:
+        return folder is not None and not material_files(folder)
+    except OSError:
+        return False
 
 
 def _is_file(path: Path) -> bool:
