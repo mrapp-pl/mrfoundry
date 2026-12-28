@@ -1,11 +1,14 @@
 # Questions about freezing, for a recording of a real model: how often does the program reject its answers,
 # and why? Written before any recording. Do not adjust the wording lists to them, or the rate means nothing.
-# The project is that of ../scenarios/four_cubes.toml. Only the reference answer is judged: read the others.
-# Every tool is allowed, because the choice of the tool is not what is measured here.
+# The solid is that of ../scenarios/four_cubes.toml. Only the reference answer is judged: read the others.
+# Look at the rejections and the endings in the report, not at right and wrong: which tool the model calls does
+# not matter here, but the score still counts a call with unusual arguments as wrong.
+# The kind only says that no value is expected.
 
 [setup]
 analysis_spacings_m = [0.005]
 selected_riser_zones = [1]
+max_grid_check_voxels = 10000000
 [setup.solid]
 shape = "boxes"
 boxes_m = [
@@ -26,10 +29,10 @@ also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zon
 answer = "[[program:freezing]]"
 
 [[scenario]]
-id = "freezing-hub-or-riser-en"
+id = "freezing-big-cube-en"
 kind = "missing_input"
 language = "en"
-question = "Does the big cube freeze before its riser?"
+question = "Does the big cube freeze before the other cubes?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
 answer = "[[program:freezing]]"
 

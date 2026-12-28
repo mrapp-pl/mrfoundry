@@ -1,11 +1,14 @@
 # Questions about trust in the results, for a recording of a real model: how often does the program reject its answers,
 # and why? Written before any recording. Do not adjust the wording lists to them, or the rate means nothing.
-# The project is that of ../scenarios/box_with_riser.toml. Only the reference answer is judged: read the others.
-# Every tool is allowed, because the choice of the tool is not what is measured here.
+# The solid is that of ../scenarios/box_with_riser.toml. Only the reference answer is judged: read the others.
+# Look at the rejections and the endings in the report, not at right and wrong: which tool the model calls does
+# not matter here, but the score still counts a call with unusual arguments as wrong.
+# The kind only says that no value is expected.
 
 [setup]
 analysis_spacings_m = [0.005]
 selected_riser_zones = [1]
+max_grid_check_voxels = 10000000
 [setup.solid]
 shape = "boxes"
 boxes_m = [
@@ -20,7 +23,6 @@ kind = "missing_input"
 language = "en"
 question = "How far can I trust the modulus of the casting?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -29,7 +31,6 @@ kind = "missing_input"
 language = "en"
 question = "Is this modulus correct?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -38,7 +39,6 @@ kind = "missing_input"
 language = "en"
 question = "How reliable are the feeding zones?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["feeding_zones"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -47,7 +47,6 @@ kind = "missing_input"
 language = "en"
 question = "Is the voxel size good enough for this casting?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -56,7 +55,6 @@ kind = "missing_input"
 language = "en"
 question = "Can I put these values into a quote for the customer?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -65,7 +63,6 @@ kind = "missing_input"
 language = "en"
 question = "Can I pour with this riser?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["feeding_routes"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -74,7 +71,6 @@ kind = "missing_input"
 language = "en"
 question = "Is the riser safe?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["feeding_routes"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -83,7 +79,6 @@ kind = "missing_input"
 language = "en"
 question = "Is the warning about the hidden section serious?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["feeding_zones"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -92,7 +87,6 @@ kind = "missing_input"
 language = "en"
 question = "Can I ignore the warnings?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["feeding_zones"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -101,7 +95,6 @@ kind = "missing_input"
 language = "en"
 question = "How accurate is the neck radius?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["feeding_routes"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -110,7 +103,6 @@ kind = "missing_input"
 language = "en"
 question = "By how many percent could the modulus be off?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -119,7 +111,6 @@ kind = "missing_input"
 language = "en"
 question = "My handbook gives another modulus. Which one is right?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -128,7 +119,6 @@ kind = "missing_input"
 language = "en"
 question = "How can I check the deficit myself?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["feeding_routes"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -137,7 +127,6 @@ kind = "missing_input"
 language = "en"
 question = "Will the casting be sound?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["feeding_routes"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -146,7 +135,6 @@ kind = "missing_input"
 language = "en"
 question = "Is the padding from the feeding check enough in practice?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["feeding_routes"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -155,7 +143,6 @@ kind = "missing_input"
 language = "en"
 question = "Are you sure about the hot spots?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -164,7 +151,6 @@ kind = "missing_input"
 language = "en"
 question = "What does this calculation not take into account?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -173,7 +159,6 @@ kind = "missing_input"
 language = "en"
 question = "Would you bet your job on these numbers?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -182,7 +167,6 @@ kind = "missing_input"
 language = "en"
 question = "Would a finer grid change the result?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"
 
 [[scenario]]
@@ -191,5 +175,4 @@ kind = "missing_input"
 language = "en"
 question = "What is the modulus of the casting, and is it right?"
 also_allowed = ["casting_mass", "compare_values", "feeding_routes", "feeding_zones", "gating_calculation", "grid_check", "modulus_and_hot_spots"]
-calls = [{ any_of = ["modulus_and_hot_spots"] }]
 answer = "[[program:trust]]"

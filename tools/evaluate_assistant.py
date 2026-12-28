@@ -42,7 +42,7 @@ from pathlib import Path
 from string import ascii_uppercase
 from typing import Final
 
-from mrfoundry.assistant.answer_references import problems_of
+from mrfoundry.assistant.answer_references import MAX_EXPLAINED, ReferenceProblem, problems_of
 from mrfoundry.assistant.answer_text import TextProblem
 from mrfoundry.assistant.display_value import write_value
 from mrfoundry.assistant.evaluation import (
@@ -215,29 +215,52 @@ def _percent(share: float | None) -> str:
 
 
 _CLAIMS: Final = frozenset({TextProblem.FREEZING, TextProblem.TRUST})
+_STATEMENTS: Final = frozenset({ReferenceProblem.PLACE_OF_STATEMENT, ReferenceProblem.OTHER_TEXT})
+
+
+def _group(explanation: str) -> str:
+    """Return what kind of check rejected an answer, the first that fits."""
+    problems = problems_of(explanation)
+    if problems & _CLAIMS:
+        return "check for claims about freezing or trust (it can also reject an honest sentence)"
+    # An answer that is too long, or a copied note, is rejected before the claims are looked for,
+    # and a long explanation is cut.
+    if (
+        not problems
+        or ReferenceProblem.TOO_LONG in problems
+        or len(explanation.splitlines()) >= MAX_EXPLAINED
+    ):
+        return "not known whether it has a claim: rejected earlier, or too many findings"
+    if problems & _STATEMENTS:
+        return "place of a statement of the program, or text about it"
+    return "only other checks, such as those for numbers, comparisons and warnings"
 
 
 def rejection_lines(evaluation: Evaluation) -> list[str]:
-    """Return how many runs lost their answer, and what the first answers were rejected for."""
-    judged = [run for run in evaluation.runs if run.rejections or run.answer is not None]
-    first = [problems_of(run.rejections[0]) for run in judged if run.rejections]
+    """Return how the runs ended and what the first answers were rejected for."""
+    first = [run.rejections[0] for run in evaluation.runs if run.rejections]
+    endings = Counter(run.ending for run in evaluation.runs)
+    lines = ["", "| End of the run | Runs |", "|---|---|"]
+    lines += [f"| {ending} | {count} |" for ending, count in endings.most_common()]
     if not first:
-        return []
-    lost = sum(run.answer is None for run in judged if run.rejections)
-    causes = Counter(problem.value for problems in first for problem in problems)
-    causes["another reason"] = sum(not problems for problems in first)
+        return lines
+    groups = Counter(map(_group, first))
+    reasons = Counter(problem.value for text in first for problem in problems_of(text))
     return [
+        *lines,
         "",
-        f"Of {len(judged)} runs in which the model answered, the first answer was rejected in "
-        f"{len(first)}, and "
-        f"{lost} of these ended without an answer.",
-        f"Rejected first answers with a claim about freezing or trust: "
-        f"{sum(bool(problems & _CLAIMS) for problems in first)}; only for other reasons: "
-        f"{sum(not problems & _CLAIMS for problems in first)}.",
+        "An answer that ends as rejected is lost: the engineer sees only results and warnings.",
+        "",
+        f"| What rejected the first answer | Runs, {len(first)} in all |",
+        "|---|---|",
+        *(f"| {name} | {count} |" for name, count in groups.most_common()),
+        "",
+        "One answer can have several reasons. They have the names of the program "
+        "(`TextProblem`, `ReferenceProblem`):",
         "",
         "| Reason against the first answer | Runs |",
         "|---|---|",
-        *(f"| {name} | {count} |" for name, count in causes.most_common() if count),
+        *(f"| {name} | {count} |" for name, count in reasons.most_common()),
     ]
 
 
