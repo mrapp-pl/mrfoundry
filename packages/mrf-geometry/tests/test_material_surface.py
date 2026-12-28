@@ -14,10 +14,22 @@ import trimesh
 from numpy.typing import NDArray
 
 from mrfoundry.geometry import SurfaceMesh, t0
-from mrfoundry.geometry.material_surface import MaterialSurface, material_surface
+from mrfoundry.geometry.material_surface import (
+    MaterialSurface,
+    _clip_to_convex,
+    _half_segments,
+    _halves,
+    _split_few,
+    material_surface,
+)
 from mrfoundry.geometry.shells import find_shells
 
 type Point = tuple[float, float, float]
+
+SPLIT_TOLERANCE = 1e-9
+ROUNDING = 1e-12
+"""Difference by which NumPy can round a product otherwise than the plain numbers, on a processor
+without a fused multiply-add. A numerical tolerance, not a physical constant."""
 
 
 def _box(lo: Point, hi: Point) -> trimesh.Trimesh:
@@ -277,3 +289,60 @@ def test_two_threads_that_ask_at_once_get_the_same_surface() -> None:
     for surface in surfaces:
         np.testing.assert_array_equal(surface.triangles_m, surfaces[0].triangles_m)
         np.testing.assert_array_equal(surface.face_index, surfaces[0].face_index)
+
+
+def _split_with_arrays(
+    polygon: NDArray[np.float64], inside: NDArray[np.float64], tolerance_m: float
+) -> list[NDArray[np.float64]]:
+    """The array version of ``_split_few``, which it replaced for pieces with few segments."""
+    done: list[NDArray[np.float64]] = []
+    todo = [(polygon, inside)]
+    while todo:
+        polygon, inside = todo.pop()
+        while len(inside):
+            start, end = inside[0]
+            along = (end - start) / np.linalg.norm(end - start)
+            across = np.array([-along[1], along[0]])
+            rest = inside[1:]
+            halves = _halves(
+                polygon,
+                rest,
+                (polygon[:, :2] - start) @ across,
+                (rest - start) @ across,
+                tolerance_m,
+            )
+            if halves:
+                todo.extend(halves)
+                break
+            inside = rest
+        else:
+            done.append(polygon[:, 2:])
+    return done
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_splitting_with_plain_numbers_is_the_array_version(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    count = int(rng.integers(0, 17))
+    triangle = np.array([[0.0, 0.0], [1.0, 0.0], [rng.uniform(-0.5, 1.5), rng.uniform(0.1, 1.0)]])
+    segments = rng.uniform(-0.3, 1.3, (count, 2, 2))
+    if count > 4:
+        segments[1] = segments[0][::-1]  # the same line again
+        segments[2, 0] = triangle[0]  # through a corner
+        segments[3] = triangle[:2]  # along a side
+    clipped = _clip_to_convex(segments, triangle, SPLIT_TOLERANCE)
+    expected_clipped = segments
+    for k in range(3):
+        edge = triangle[k] - triangle[k - 1]
+        inward = np.array([-edge[1], edge[0]]) / np.linalg.norm(edge)
+        expected_clipped = _half_segments(
+            expected_clipped, (expected_clipped - triangle[k - 1]) @ inward, SPLIT_TOLERANCE
+        )
+    np.testing.assert_allclose(clipped, expected_clipped, rtol=0.0, atol=ROUNDING)
+    # Any values can be carried along as the position in space.
+    corners = np.hstack([triangle, rng.normal(size=(3, 3))])
+    pieces = _split_few(corners.tolist(), clipped.tolist(), SPLIT_TOLERANCE)
+    expected = _split_with_arrays(corners, clipped, SPLIT_TOLERANCE)
+    assert [len(piece) for piece in pieces] == [len(piece) for piece in expected]
+    for piece, other in zip(pieces, expected, strict=True):
+        np.testing.assert_allclose(piece, other, rtol=0.0, atol=ROUNDING)
