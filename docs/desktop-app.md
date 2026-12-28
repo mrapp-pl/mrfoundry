@@ -781,7 +781,8 @@ status bar and in the project list.
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
 - The import warnings stored with an analysis appear in the Distance field panel too. For an analysis
   from before mrFOUNDRY turned triangles that face the wrong way, the warnings caused by such triangles
-  are left out when the import turns them now: running the analysis again is enough.
+  are left out when the import turns them now: running the analysis again is enough. The counts in
+  the status bar and in the project list leave them out too; `mrf info` counts all stored warnings.
 
 ## Saving and the .mrcast file
 
@@ -906,7 +907,10 @@ and writes the stored solid to it in the background; the status bar says "STEP f
 selected one sets the STEP schema. AP242 is written as AP242DIS, the Draft International
 Standard version of AP242 that the OCCT library offers. The STEP model
 in the project is read first: when it is refused, because an older version may have stored an
-incomplete solid from it, nothing is written. Then the solid is checked for validity. The file is
+incomplete solid from it, nothing is written. Then the volume and area of the stored solid are
+compared with those of the model: an earlier version may have stored it in the wrong size. If they
+differ, nothing is written, and the message says to create a new project from the STEP file. Then the
+solid is checked for validity. The file is
 written to a temporary file and checked by reading it back (valid solid, the
 same number of solids, shells and faces, volume and area within a tolerance, the same center
 of mass and inertia) before it is moved into place. If that check fails, the message is "The

@@ -1315,6 +1315,7 @@ class MainWindow(QMainWindow):
         main_window_gating.model_replaced(self, result)
         self.show_surface(result.mesh)
         self._import_result = result
+        self.project_panel.set_import_warnings(result.warnings)
         self.model_panel.set_result(result, self._loaded_project)
         self.model_panel.show()
         self._update_actions()

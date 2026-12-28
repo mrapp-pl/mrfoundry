@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app import main_window_solidification
+from mrfoundry.app.analysis_version_text import without_unturned_triangles
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
     STAGE_HOT_SPOT_CONVERGENCE,
@@ -180,11 +181,16 @@ def _analysis_failure_text(failure: AnalysisFailure) -> str:
 def _shown_analysis_text(window: "MainWindow", shown: ShownAnalysis) -> str:
     """Return the status bar sentence about the analysis ``shown`` on the screen.
 
-    After a later analysis that ended with an error, it says that this is the earlier one.
+    After a later analysis that ended with an error, it says that this is the earlier one. It
+    counts the warnings that the Distance field panel lists (issue #2861).
     """
     earlier = window._analysis_failure is not None
     spacing = format_spacing_mm(shown.spacing_m, decimal_point=window.decimal_point())
-    count = len(shown.warnings)
+    imported = window._import_result
+    warnings = without_unturned_triangles(
+        shown.warnings, shown.record, () if imported is None else imported.warnings
+    )
+    count = len(warnings)
     if window._shown_is_stored and shown.created_at is not None:
         text = (
             QCoreApplication.translate(
