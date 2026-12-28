@@ -665,7 +665,7 @@ def test_a_missing_results_folder_is_named_before_the_run(
         "The folder gone, chosen for the results file, was not found. Create the folder or choose "
         "another results file, then start the simulation."
     )
-    assert str(bench.folder / "gone") in dialog.details_text.toPlainText()
+    assert repr(str(bench.folder / "gone")) in dialog.details_text.toPlainText()
     switcher.set_language("pl")
     qapp.processEvents()
     assert "Nie znaleziono folderu gone, wybranego dla pliku" in dialog.message_label.text()
@@ -689,7 +689,7 @@ def test_a_results_folder_that_goes_during_the_run_is_named(
     message = dialog.message_label.text()
     assert "only the summary below is left. The folder results, chosen for the" in message
     details = dialog.details_text.toPlainText()
-    assert str(folder) in details
+    assert repr(str(folder)) in details
     assert ".mrf-" not in details
     assert "Result:" in details
 
@@ -705,7 +705,7 @@ def test_a_missing_project_is_named(
         "The project cube.mrcast was not found. It may have been moved, renamed or deleted. Put "
         "the file back, or open the project from its new place, then estimate again."
     )
-    assert str(bench.project) in dialog.details_text.toPlainText()
+    assert repr(str(bench.project)) in dialog.details_text.toPlainText()
     switcher.set_language("pl")
     qapp.processEvents()
     assert "Nie znaleziono projektu cube.mrcast." in dialog.message_label.text()
