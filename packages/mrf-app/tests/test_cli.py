@@ -6,11 +6,12 @@ STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib import metadata
 from pathlib import Path
@@ -49,6 +50,59 @@ def _block_stl(path: Path, scale_to_unit: float, *, drop_face: bool = False) -> 
     vertices = (np.asarray(block.vertices) + BLOCK_M / 2) * scale_to_unit
     trimesh.Trimesh(vertices, faces, process=False).export(path, file_type="stl")
     return path
+
+
+def _write_casting_step(path: Path) -> None:
+    write_step(make_box_with_cylinder(), path)
+
+
+ProjectOf = Callable[..., Path]
+"""``project_of(model file name, writer of the model, *options of mrf import)``."""
+
+
+@pytest.fixture(scope="module")
+def _imported_once(tmp_path_factory: pytest.TempPathFactory) -> ProjectOf:
+    """The project of a model, imported by ``mrf import`` once for all tests of this file.
+
+    A process of ``mrf`` takes about a second to start, and most tests need the same few
+    projects only as their input. The file name stands for the model: one name, one model.
+    """
+    projects: dict[tuple[str, ...], tuple[Callable[[Path], object], Path]] = {}
+
+    def imported(model_name: str, write_model: Callable[[Path], object], *options: str) -> Path:
+        key = (model_name, *options)
+        if key not in projects:
+            folder = tmp_path_factory.mktemp("imported")
+            model = folder / model_name
+            write_model(model)
+            project = model.with_suffix(".mrcast")
+            done = _mrf("import", model, *options, "-o", project)
+            assert done.returncode == 0, done.stderr
+            projects[key] = (write_model, project)
+        writer, project = projects[key]
+        assert writer is write_model, f"two models have the name {model_name}"
+        return project
+
+    return imported
+
+
+@pytest.fixture
+def project_of(_imported_once: ProjectOf, tmp_path: Path) -> ProjectOf:
+    """Like ``_imported_once``, but a copy in ``tmp_path`` that the test may change."""
+
+    def copied(model_name: str, write_model: Callable[[Path], object], *options: str) -> Path:
+        project = _imported_once(model_name, write_model, *options)
+        return Path(shutil.copy(project, tmp_path / project.name))
+
+    return copied
+
+
+def _write_block_mm(path: Path) -> None:
+    _block_stl(path, 1000.0)
+
+
+def _write_open_block_mm(path: Path) -> None:
+    _block_stl(path, 1000.0, drop_face=True)
 
 
 def _size_line(stdout: str) -> list[float]:
@@ -101,12 +155,10 @@ def test_import_stl_with_unit_then_info(tmp_path: Path, unit: str, scale_to_unit
     assert _size_line(info.stdout) == pytest.approx(list(BLOCK_M), rel=1e-6)
 
 
-def test_info_prints_the_mold_top(tmp_path: Path) -> None:
+def test_info_prints_the_mold_top(project_of: ProjectOf) -> None:
     from mrfoundry.project import MoldOrientation, save_project
 
-    project = tmp_path / "block.mrcast"
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    assert _mrf("import", model, "-o", project).returncode == 0
+    project = project_of("block.stl", _write_block_mm)
     loaded = load_project(project)
     reference = loaded.project.casting_model
     assert reference is not None
@@ -121,12 +173,10 @@ def test_info_prints_the_mold_top(tmp_path: Path) -> None:
     assert "parting plane: not set" in info.stdout
 
 
-def test_info_prints_the_parting_plane(tmp_path: Path) -> None:
+def test_info_prints_the_parting_plane(project_of: ProjectOf) -> None:
     from mrfoundry.project import MoldOrientation, PartingPlane, save_project
 
-    project = tmp_path / "block.mrcast"
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    assert _mrf("import", model, "-o", project).returncode == 0
+    project = project_of("block.stl", _write_block_mm)
     loaded = load_project(project)
     reference = loaded.project.casting_model
     assert reference is not None
@@ -228,10 +278,8 @@ def _analyze_then_info(project: Path) -> tuple[str, str]:
     return analyzed.stdout, info.stdout
 
 
-def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+def test_import_analyze_info_on_stl(project_of: ProjectOf) -> None:
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
 
     summary, info = _analyze_then_info(project)
 
@@ -302,10 +350,10 @@ def test_no_volume_method_when_no_voxel_lies_in_the_casting(tmp_path: Path) -> N
     assert "Modulus volume method" not in html
 
 
-def test_info_on_an_analysis_stored_before_the_modulus(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "-o", project).returncode == 0
+def test_info_on_an_analysis_stored_before_the_modulus(
+    tmp_path: Path, project_of: ProjectOf
+) -> None:
+    project = project_of("block.stl", _write_block_mm)
     assert _mrf("analyze", project, "--no-field").returncode == 0
     older = tmp_path / "older.mrcast"
     with zipfile.ZipFile(project) as source, zipfile.ZipFile(older, "w") as out:
@@ -324,11 +372,8 @@ def test_info_on_an_analysis_stored_before_the_modulus(tmp_path: Path) -> None:
     assert "  modulus: not computed (analysis stored before the modulus was added)" in shown.stdout
 
 
-def test_import_analyze_info_on_step(tmp_path: Path) -> None:
-    model = tmp_path / "casting.step"
-    write_step(make_box_with_cylinder(), model)
-    project = tmp_path / "casting.mrcast"
-    assert _mrf("import", model, "-o", project).returncode == 0
+def test_import_analyze_info_on_step(project_of: ProjectOf) -> None:
+    project = project_of("casting.step", _write_casting_step)
 
     summary, info = _analyze_then_info(project)
 
@@ -355,11 +400,8 @@ def test_import_analyze_info_on_step(tmp_path: Path) -> None:
     assert _line(summary, "warnings: ") == "warnings: 0"
 
 
-def test_analyze_with_a_given_thinnest_wall(tmp_path: Path) -> None:
-    model = tmp_path / "casting.step"
-    write_step(make_box_with_cylinder(), model)
-    project = tmp_path / "casting.mrcast"
-    assert _mrf("import", model, "-o", project).returncode == 0
+def test_analyze_with_a_given_thinnest_wall(project_of: ProjectOf) -> None:
+    project = project_of("casting.step", _write_casting_step)
 
     analyzed = _mrf("analyze", project, "--thinnest-wall-mm", "40", "--no-field")
 
@@ -389,8 +431,8 @@ def _hint(stderr: str) -> str:
     return hint
 
 
-def _dumbbell_project(tmp_path: Path) -> Path:
-    """Project with two 40 mm cubes joined by a 40 mm long bar of 10 x 10 mm (issue #2406)."""
+def _write_dumbbell_mm(path: Path) -> None:
+    """Two 40 mm cubes joined by a 40 mm long bar of 10 x 10 mm (issue #2406)."""
     from mrfoundry.geometry import t0
 
     dumbbell = t0.boxes_union_mesh(
@@ -400,18 +442,16 @@ def _dumbbell_project(tmp_path: Path) -> Path:
             ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
         ]
     )
-    model = tmp_path / "dumbbell.stl"
     trimesh.Trimesh(np.asarray(dumbbell.vertices) * 1000.0, dumbbell.faces, process=False).export(
-        model, file_type="stl"
+        path, file_type="stl"
     )
-    project = tmp_path / "dumbbell.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
-    return project
 
 
 @pytest.mark.parametrize("command", ["analyze", "run"])
-def test_the_hint_does_not_advise_an_option_that_cannot_help(tmp_path: Path, command: str) -> None:
-    project = _dumbbell_project(tmp_path)
+def test_the_hint_does_not_advise_an_option_that_cannot_help(
+    project_of: ProjectOf, command: str
+) -> None:
+    project = project_of("dumbbell.stl", _write_dumbbell_mm, "--unit", "mm")
 
     def hint(*options: str) -> str:
         done = _mrf(command, project, *options, "--no-field")
@@ -432,8 +472,8 @@ def test_the_hint_does_not_advise_an_option_that_cannot_help(tmp_path: Path, com
     )
 
 
-def _stepped_cube_project(tmp_path: Path, step_height_mm: float) -> Path:
-    """Project with a 40 mm cube and a 10 x 40 mm step of the given height (issue #2635)."""
+def _write_stepped_cube_mm(path: Path, step_height_mm: float) -> None:
+    """A 40 mm cube and a 10 x 40 mm step of the given height (issue #2635)."""
     from mrfoundry.geometry import t0
 
     stepped = t0.boxes_union_mesh(
@@ -442,20 +482,24 @@ def _stepped_cube_project(tmp_path: Path, step_height_mm: float) -> Path:
             ((0.04, 0.0, 0.0), (0.05, 0.04, step_height_mm / 1000.0)),
         ]
     )
-    model = tmp_path / "stepped.stl"
     trimesh.Trimesh(np.asarray(stepped.vertices) * 1000.0, stepped.faces, process=False).export(
-        model, file_type="stl"
+        path, file_type="stl"
     )
-    project = tmp_path / "stepped.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
-    return project
+
+
+def _write_cube_with_a_30_mm_step(path: Path) -> None:
+    _write_stepped_cube_mm(path, 30.0)
+
+
+def _write_cube_with_a_10_mm_step(path: Path) -> None:
+    _write_stepped_cube_mm(path, 10.0)
 
 
 @pytest.mark.parametrize("command", ["analyze", "run"])
 def test_the_hint_asks_for_the_thickness_of_a_section_next_to_a_thicker_one(
-    tmp_path: Path, command: str
+    project_of: ProjectOf, command: str
 ) -> None:
-    project = _stepped_cube_project(tmp_path, 30.0)
+    project = project_of("step_30.stl", _write_cube_with_a_30_mm_step, "--unit", "mm")
 
     # Here a finer spacing does not remove the warning, so the hint does not ask for one.
     for spacing_mm in ("2", "0.8"):
@@ -473,7 +517,7 @@ def test_the_hint_asks_for_the_thickness_of_a_section_next_to_a_thicker_one(
 
 
 def test_too_few_voxels_across_the_section_keep_the_hint_at_a_finer_spacing(
-    tmp_path: Path,
+    project_of: ProjectOf,
 ) -> None:
     import argparse
     import io
@@ -481,7 +525,7 @@ def test_too_few_voxels_across_the_section_keep_the_hint_at_a_finer_spacing(
     from mrfoundry.app.cli_analysis import _print_analysis_notes
 
     # A step 10 mm high has fewer than 4 voxels of 3 mm across it: its thickness would not help.
-    project = _stepped_cube_project(tmp_path, 10.0)
+    project = project_of("step_10.stl", _write_cube_with_a_10_mm_step, "--unit", "mm")
     done = _mrf("analyze", project, "--spacing-mm", "3", "--no-field")
     assert done.returncode == 0, done.stderr
     assert "next to a thicker one is not counted as a wall" in done.stderr
@@ -498,13 +542,13 @@ def test_too_few_voxels_across_the_section_keep_the_hint_at_a_finer_spacing(
     )
 
 
-def test_without_the_grid_options_the_hint_names_both(tmp_path: Path) -> None:
+def test_without_the_grid_options_the_hint_names_both(project_of: ProjectOf) -> None:
     import argparse
     import io
 
     from mrfoundry.app.cli_analysis import _print_analysis_notes
 
-    project = _dumbbell_project(tmp_path)
+    project = project_of("dumbbell.stl", _write_dumbbell_mm, "--unit", "mm")
     # Coarse grids give the warnings; the records are then printed as if no option was given.
     for spacing_mm in ("500", "4"):
         done = _mrf("analyze", project, "--spacing-mm", spacing_mm, "--no-field")
@@ -522,10 +566,10 @@ def test_without_the_grid_options_the_hint_names_both(tmp_path: Path) -> None:
     ]
 
 
-def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "-o", project).returncode == 0
+def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(
+    project_of: ProjectOf,
+) -> None:
+    project = project_of("block.stl", _write_block_mm)
 
     analyzed = _mrf("analyze", project, "--spacing-mm", "15", "--no-field")
 
@@ -678,10 +722,8 @@ def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Pa
     assert record.voxels_across_thinnest_wall is None
 
 
-def test_analyze_with_spacing_and_no_field_warns_but_succeeds(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "-o", project).returncode == 0
+def test_analyze_with_spacing_and_no_field_warns_but_succeeds(project_of: ProjectOf) -> None:
+    project = project_of("block.stl", _write_block_mm)
 
     analyzed = _mrf("analyze", project, "--spacing-mm", "15", "--no-field")
 
@@ -697,7 +739,7 @@ def test_analyze_with_spacing_and_no_field_warns_but_succeeds(tmp_path: Path) ->
     assert [a.results_file for a in analyses] == [None, "results/distance_field_001.npz"]
 
 
-def test_analyze_errors(tmp_path: Path) -> None:
+def test_analyze_errors(tmp_path: Path, project_of: ProjectOf) -> None:
     missing = _mrf("analyze", tmp_path / "missing.mrcast")
     assert missing.returncode == 1
     assert missing.stderr.startswith("error: project file not found")
@@ -706,9 +748,7 @@ def test_analyze_errors(tmp_path: Path) -> None:
     damaged.write_bytes(b"not a zip")
     assert _mrf("analyze", damaged).returncode == 1
 
-    model = _block_stl(tmp_path / "open.stl", 1000.0, drop_face=True)
-    project = tmp_path / "open.mrcast"
-    assert _mrf("import", model, "-o", project).returncode == 0
+    project = project_of("open.stl", _write_open_block_mm)
     open_surface = _mrf("analyze", project)
     assert open_surface.returncode == 1
     assert open_surface.stderr.splitlines()[-1].startswith("error:")
@@ -720,10 +760,8 @@ def test_analyze_errors(tmp_path: Path) -> None:
         assert "--spacing-mm" in result.stderr
 
 
-def test_run_is_the_pipeline_entry_point_and_stores_the_analysis(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+def test_run_is_the_pipeline_entry_point_and_stores_the_analysis(project_of: ProjectOf) -> None:
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
 
     ran = _mrf("run", project)
 
@@ -740,12 +778,10 @@ def test_run_is_the_pipeline_entry_point_and_stores_the_analysis(tmp_path: Path)
     assert loaded.project.analyses[0].results_file in loaded.files
 
 
-def test_run_stores_the_same_analysis_as_analyze(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
+def test_run_stores_the_same_analysis_as_analyze(project_of: ProjectOf) -> None:
     records = []
     for command in ("analyze", "run"):
-        project = tmp_path / f"{command}.mrcast"
-        assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+        project = project_of("block.stl", _write_block_mm, "--unit", "mm")  # a new copy
         assert _mrf(command, project, "--thinnest-wall-mm", "40", "--no-field").returncode == 0
         records.append(load_project(project).project.analyses[0])
     analyzed, ran = records
@@ -757,10 +793,8 @@ def test_run_stores_the_same_analysis_as_analyze(tmp_path: Path) -> None:
     assert ran.thinnest_wall_source == analyzed.thinnest_wall_source == "given"
 
 
-def test_run_warnings_and_hint_go_to_stderr_and_keep_exit_code_0(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "-o", project).returncode == 0
+def test_run_warnings_and_hint_go_to_stderr_and_keep_exit_code_0(project_of: ProjectOf) -> None:
+    project = project_of("block.stl", _write_block_mm)
 
     ran = _mrf("run", project, "--spacing-mm", "15", "--no-field")
 
@@ -770,7 +804,7 @@ def test_run_warnings_and_hint_go_to_stderr_and_keep_exit_code_0(tmp_path: Path)
     assert _hint(ran.stderr) == f"hint: {FINER_SPACING_OR_WALL_INSTEAD}"
 
 
-def test_run_errors_are_one_line_with_exit_code_1(tmp_path: Path) -> None:
+def test_run_errors_are_one_line_with_exit_code_1(tmp_path: Path, project_of: ProjectOf) -> None:
     missing = _mrf("run", tmp_path / "missing.mrcast")
     assert missing.returncode == 1
     assert missing.stdout == ""
@@ -786,9 +820,7 @@ def test_run_errors_are_one_line_with_exit_code_1(tmp_path: Path) -> None:
     assert len(broken.stderr.splitlines()) == 1
     assert broken.stderr.startswith("error:")
 
-    model = _block_stl(tmp_path / "open.stl", 1000.0, drop_face=True)
-    project = tmp_path / "open.mrcast"
-    assert _mrf("import", model, "-o", project).returncode == 0
+    project = project_of("open.stl", _write_open_block_mm)
     open_surface = _mrf("run", project)
     assert open_surface.returncode == 1
     assert open_surface.stderr.splitlines()[-1].startswith("error:")
@@ -817,11 +849,9 @@ def _unwritable(project: Path) -> Iterator[None]:
 )
 @pytest.mark.parametrize("command", ["analyze", "run"])
 def test_unwritable_project_is_one_error_line_and_leaves_the_project_unchanged(
-    tmp_path: Path, command: str
+    project_of: ProjectOf, command: str
 ) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
     before = project.read_bytes()
 
     with _unwritable(project):
@@ -843,12 +873,10 @@ def test_run_usage_errors_exit_with_status_2(tmp_path: Path) -> None:
         assert "--spacing-mm" in result.stderr
 
 
-def test_report_writes_a_self_contained_html_file(tmp_path: Path) -> None:
+def test_report_writes_a_self_contained_html_file(tmp_path: Path, project_of: ProjectOf) -> None:
     import hashlib
 
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
     assert _mrf("analyze", project, "--spacing-mm", "15", "--no-field").returncode == 0
     output = tmp_path / "report.html"
 
@@ -869,10 +897,8 @@ def test_report_writes_a_self_contained_html_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
-def test_report_file_mode_follows_the_umask(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+def test_report_file_mode_follows_the_umask(tmp_path: Path, project_of: ProjectOf) -> None:
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
     output = tmp_path / "report.html"
 
     assert _mrf("report", project, "-o", output).returncode == 0
@@ -895,10 +921,10 @@ def test_report_errors_exit_with_one(tmp_path: Path) -> None:
     assert _mrf("report", damaged).returncode == 2
 
 
-def test_report_refuses_to_overwrite_the_project_itself(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+def test_report_refuses_to_overwrite_the_project_itself(
+    tmp_path: Path, project_of: ProjectOf
+) -> None:
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
     before = project.read_bytes()
 
     for output in (project, tmp_path / "." / "block.mrcast"):
@@ -909,10 +935,11 @@ def test_report_refuses_to_overwrite_the_project_itself(tmp_path: Path) -> None:
     assert _mrf("info", project).returncode == 0
 
 
-def test_missing_output_folder_names_the_folder_not_a_temporary_file(tmp_path: Path) -> None:
+def test_missing_output_folder_names_the_folder_not_a_temporary_file(
+    tmp_path: Path, project_of: ProjectOf
+) -> None:
     model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
     missing = tmp_path / "nodir"
 
     for args in (
@@ -926,10 +953,11 @@ def test_missing_output_folder_names_the_folder_not_a_temporary_file(tmp_path: P
     assert not missing.exists()
 
 
-def test_output_path_that_is_a_folder_is_reported_plainly(tmp_path: Path) -> None:
+def test_output_path_that_is_a_folder_is_reported_plainly(
+    tmp_path: Path, project_of: ProjectOf
+) -> None:
     model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
     folder = tmp_path / "outdir"
     folder.mkdir()
 
@@ -944,10 +972,11 @@ def test_output_path_that_is_a_folder_is_reported_plainly(tmp_path: Path) -> Non
     assert list(folder.iterdir()) == []  # no temporary file was left behind
 
 
-def test_empty_output_path_is_reported_as_no_file_given(tmp_path: Path) -> None:
+def test_empty_output_path_is_reported_as_no_file_given(
+    tmp_path: Path, project_of: ProjectOf
+) -> None:
     model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
 
     for args in (
         ("import", model, "--unit", "mm", "-o", ""),
@@ -959,10 +988,8 @@ def test_empty_output_path_is_reported_as_no_file_given(tmp_path: Path) -> None:
         assert result.stderr.strip() == "error: no output file given", args
 
 
-def test_absurd_spacing_hint_does_not_mention_max_cells(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+def test_absurd_spacing_hint_does_not_mention_max_cells(project_of: ProjectOf) -> None:
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
 
     result = _mrf("analyze", project, "--spacing-mm", "1e-307")
 
@@ -972,11 +999,9 @@ def test_absurd_spacing_hint_does_not_mention_max_cells(tmp_path: Path) -> None:
     assert result.stderr.strip().endswith("use a coarser --spacing-mm")
 
 
-def test_huge_cell_count_is_printed_in_short_form(tmp_path: Path) -> None:
+def test_huge_cell_count_is_printed_in_short_form(project_of: ProjectOf) -> None:
     # Issue #2204: the count was written in full, about 900 digits.
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
 
     result = _mrf("analyze", project, "--spacing-mm", "1e-300")
 
@@ -988,10 +1013,8 @@ def test_huge_cell_count_is_printed_in_short_form(tmp_path: Path) -> None:
     ), result.stderr
 
 
-def test_absurd_thinnest_wall_is_printed_in_exponent_form(tmp_path: Path) -> None:
-    model = _block_stl(tmp_path / "block.stl", 1000.0)
-    project = tmp_path / "block.mrcast"
-    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+def test_absurd_thinnest_wall_is_printed_in_exponent_form(project_of: ProjectOf) -> None:
+    project = project_of("block.stl", _write_block_mm, "--unit", "mm")
 
     result = _mrf("analyze", project, "--thinnest-wall-mm", "1e308", "--no-field")
 
