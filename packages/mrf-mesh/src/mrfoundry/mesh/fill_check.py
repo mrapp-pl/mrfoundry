@@ -715,9 +715,13 @@ class _Samples:
         ordered: OrderedTriangles | None = None,
     ) -> _Samples:
         """The samples, whatever the order of the triangles; ``ordered`` saves the sort."""
-        needed = _needed_samples(triangles_m, spacing_m)
+        if ordered is None:
+            ordered = OrderedTriangles.of(triangles_m)
+        # Of the sorted triangles too: the sum of the areas rounds differently in another order,
+        # and one more sample moves every point.
+        needed = _needed_samples(ordered.triangles_m, spacing_m)
         count = min(max(needed, _MIN_SAMPLES), _MAX_SAMPLES)
-        return cls._spread(triangles_m, count, max(1, count // needed), ordered)
+        return cls._spread(ordered, count, max(1, count // needed))
 
     @classmethod
     def for_warning(
@@ -727,19 +731,13 @@ class _Samples:
         ordered: OrderedTriangles | None = None,
     ) -> _Samples:
         """At least :data:`_WARNING_SAMPLES` samples; otherwise as :meth:`of`."""
-        count = min(max(_needed_samples(triangles_m, spacing_m), _WARNING_SAMPLES), _MAX_SAMPLES)
-        return cls._spread(triangles_m, count, 1, ordered)
-
-    @classmethod
-    def _spread(
-        cls,
-        triangles_m: NDArray[np.float64],
-        count: int,
-        stride: int,
-        ordered: OrderedTriangles | None,
-    ) -> _Samples:
         if ordered is None:
             ordered = OrderedTriangles.of(triangles_m)
+        needed = _needed_samples(ordered.triangles_m, spacing_m)
+        return cls._spread(ordered, min(max(needed, _WARNING_SAMPLES), _MAX_SAMPLES), 1)
+
+    @classmethod
+    def _spread(cls, ordered: OrderedTriangles, count: int, stride: int) -> _Samples:
         points, index = _surface_samples(ordered.triangles_m, count)
         return cls(points, ordered.position[index], stride)
 
@@ -778,7 +776,7 @@ def check_fill(
 
     Returns:
         The measures of the module docstring. The order in which the triangles and their
-        corners are listed does not matter.
+        corners are listed does not matter, apart from the rounding of the last digits.
     """
     if mesh_volume_m3 is not None and not (math.isfinite(mesh_volume_m3) and mesh_volume_m3 > 0.0):
         raise ValueError(f"the mesh volume must be positive and finite, got {mesh_volume_m3!r}")

@@ -7,6 +7,7 @@ import pytest
 import trimesh
 
 from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.generate import locate_grid_quality
 
@@ -84,6 +85,34 @@ def test_every_order_of_the_triangles_gives_the_same_grid(
     meshes = [mesh, *(_listed_anew(mesh, rng) for _ in range(7))]
     results = {_result(generate_voxel_grid(m, max_cells=4_000_000)) for m in meshes}
     assert len(results) == 1
+
+
+def test_every_order_gives_the_same_sections_where_the_sample_count_is_a_round_number() -> None:
+    # All sizes are whole voxels, so the number of samples calculated from the area is a whole
+    # number too, and the rounding of the sum decides between it and the next one. With one sample
+    # more, the 0.25 mm slot counted as a closed gap and the thinnest wall was lost.
+    boxes_mm = [
+        ((0, 0, 0), (60, 71, 27)),
+        ((0, 0, 27), (10, 14, 35)),
+        ((10.25, 0, 27), (60, 14, 35)),
+    ]
+    solid = boxes_union_mesh(
+        [
+            (
+                (low[0] / 1e3, low[1] / 1e3, low[2] / 1e3),
+                (high[0] / 1e3, high[1] / 1e3, high[2] / 1e3),
+            )
+            for low, high in boxes_mm
+        ]
+    )
+    mesh = SurfaceMesh.from_arrays(solid.vertices, solid.faces, merge_vertices=False)
+    rng = np.random.default_rng(0)
+    orders = [rng.permutation(len(mesh.faces)) for _ in range(12)]
+    listed = [
+        SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[order], merge_vertices=False)
+        for order in orders
+    ]
+    assert len({_result(generate_voxel_grid(m, 1e-3)) for m in listed}) == 1
 
 
 def test_the_located_check_names_the_same_triangles_for_every_order() -> None:
