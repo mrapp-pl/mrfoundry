@@ -12,6 +12,7 @@ import sys
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -181,14 +182,11 @@ def test_stored_warning_about_a_closed_gap_is_printed(
     capsys.readouterr()
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
     captured = capsys.readouterr()
-    line, joined, gap = _warning_lines(captured.err)
-    assert "gaps narrower than a voxel are closed on the grid" in line
-    assert "separate bodies of the model lie less than one voxel diagonal" in gap
-    assert "(1 pair)" in joined
-    assert "1 mm apart, joined at" in joined
-    assert [line, joined, gap] == _stored_warning_lines(project, 1)
+    (line,) = _warning_lines(captured.err)  # one gap, one warning (issue #2681)
+    assert "1 pair (1 joined by the grid, 0 kept apart): 1 mm apart at (" in line
+    assert [line] == _stored_warning_lines(project, 1)
     assert "zones: 1" in captured.out  # the two cubes became one
-    assert _warning_total(captured.out) == 3
+    assert _warning_total(captured.out) == 1
 
 
 def test_the_notice_of_an_old_distance_field_comes_first(
@@ -434,10 +432,10 @@ def test_warnings_are_those_of_the_chosen_analysis(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
-    # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
-    assert cli.main(["analyze", str(project), "--spacing-mm", "0.55"]) == cli.EXIT_OK
+    # Two voxels are less than the gap of 1 mm, so this analysis has nothing to warn about.
+    assert cli.main(["analyze", str(project), "--spacing-mm", "0.49"]) == cli.EXIT_OK
     assert _stored_warning_lines(project, 2) == []
-    for number, expected in (("1", 3), ("2", 0)):
+    for number, expected in (("1", 1), ("2", 0)):
         capsys.readouterr()
         assert cli.main(["hot-spots", str(project), "--analysis", number]) == cli.EXIT_OK
         captured = capsys.readouterr()
@@ -691,6 +689,30 @@ def test_the_check_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
     assert grid.mask.size > np.count_nonzero(grid.mask)
 
 
+def test_the_command_prints_the_cost_note_once_before_a_large_check(
+    dumbbell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2871: no test noticed when the command did not print the note."""
+    large = convergence_check_cost(700_000, cells_at_h=3_000_000)
+    note = io.StringIO()
+    _print_convergence_cost(large, note)  # its text is checked in the next test
+    assert note.getvalue().startswith("note: the convergence check at h/2 ")
+    err_before_check: list[str] = []
+
+    def cost(_inside_voxels: int, *, cells_at_h: int) -> object:
+        return large
+
+    def check(*args: Any) -> object:
+        err_before_check.append(capsys.readouterr().err)
+        return run_hot_spot_convergence(*args)
+
+    monkeypatch.setattr("mrfoundry.app.hot_spot_cost.convergence_check_cost", cost)
+    monkeypatch.setattr("mrfoundry.app.feeding_zone_extras_job.run_hot_spot_convergence", check)
+    assert cli.main(["hot-spots", str(dumbbell), "--convergence"]) == cli.EXIT_OK
+    assert err_before_check == [note.getvalue()]
+    assert "note: the convergence check" not in capsys.readouterr().err
+
+
 def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     """Same threshold as the window's question (625 000 inside voxels or 2.5 million cells at h)."""
     small = io.StringIO()
@@ -700,12 +722,12 @@ def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     # 3 000 000 cells x 250 B + 700 000 voxels x 543 B = 1.05 GiB
     _print_convergence_cost(convergence_check_cost(700_000, cells_at_h=3_000_000), large)
     assert large.getvalue() == (
-        "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
-        "(700 000 at h times 8); the whole check took about 5.0 to 41.4 s on the measurement "
-        "computer for 1 million voxels at h and more; fewer voxels took less; the measured shapes "
-        "have few triangles; a model with many triangles takes longer; memory "
-        "estimate about 1.1 GiB (the highest measured use per voxel at h, for 1 million voxels "
-        "and more); the figures come from one computer only and are a rough guide\n"
+        "note: the convergence check at h/2 runs on about 5 600 000 inside voxels and 24 000 000 "
+        "cells in the box around the solid (700 000 and 3 000 000 at h, times 8); the whole check "
+        "took about 5.0 to 41.4 s on the measurement computer for shapes with few triangles and "
+        "1 million inside voxels or more at h; a model with many triangles can take longer, even "
+        "with fewer voxels; memory estimate about 1.1 GiB, from the cells of the box and the "
+        "inside voxels at h; the figures come from one computer only and are a rough guide\n"
     )
 
 

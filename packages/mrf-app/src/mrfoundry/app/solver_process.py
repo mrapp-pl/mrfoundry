@@ -256,11 +256,11 @@ class JobReport:
         self._go_ahead.recv()
 
 
-def _send_result(messages: Connection, result: Any) -> None:
-    """Send the answer ``result``: the sizes of its parts, then the parts in chunks.
+def _result_parts(result: Any) -> deque[memoryview]:
+    """The answer ``result`` as the parts to send.
 
     The first part is the pickled result without the data of its arrays, the others are that
-    data (pickle protocol 5, "out-of-band"), which is never copied as a whole here.
+    data (pickle protocol 5, "out-of-band"), which is not copied: each part keeps its array alive.
     """
     stream = io.BytesIO()
     buffers: list[pickle.PickleBuffer] = []
@@ -270,9 +270,18 @@ def _send_result(messages: Connection, result: Any) -> None:
         MappingProxyType: _reduce_mapping_proxy,
     }
     pickler.dump(result)
-    parts = [stream.getbuffer(), *(buffer.raw() for buffer in buffers)]
+    return deque([stream.getbuffer(), *(buffer.raw() for buffer in buffers)])
+
+
+def _send_result(messages: Connection, parts: deque[memoryview]) -> None:
+    """Send the answer of :func:`_result_parts`: the sizes of the parts, then the parts in chunks.
+
+    ``parts`` is emptied, so an array that nothing else refers to is freed as soon as it is sent.
+    The two processes together then hold the result once and one array more, not twice (#2891).
+    """
     messages.send((_KIND_RESULT, [part.nbytes for part in parts]))
-    for part in parts:
+    while parts:
+        part = parts.popleft()
         for start in range(0, part.nbytes, _CHUNK_BYTES):
             messages.send_bytes(part[start : start + _CHUNK_BYTES])
 
@@ -349,7 +358,7 @@ def _run_job(
     """Main function of the child process: run ``job`` and send its answer to the parent.
 
     Every message is ``(kind, payload)``: any number of messages of the :class:`JobReport`, then
-    one answer, the result (see :func:`_send_result`) or the job's exception (picklable form, and
+    one answer, the result (see :func:`_result_parts`) or the job's exception (picklable form, and
     its traceback text), where a :class:`MemoryError` has a kind of its own.
     ``go_ahead`` is the end of the pipe on which the parent allows the final step. A failed
     priority change comes first as a warning text, which the parent logs: this process has none
@@ -382,7 +391,9 @@ def _run_job(
         answer = (_KIND_ERROR, (failure, traceback.format_exc()))
     try:
         if answer is None:
-            _send_result(connection, result)
+            parts = _result_parts(result)
+            del result  # the parts alone keep its arrays, until each is sent
+            _send_result(connection, parts)
         else:
             connection.send(answer)
     except MemoryError as error:
@@ -395,6 +406,30 @@ def _run_job(
         with contextlib.suppress(OSError):
             connection.send((_KIND_ERROR, (failure, traceback.format_exc())))
     connection.close()
+
+
+def _child_main(
+    connection: Connection,
+    job: Callable[..., Any],
+    args: tuple[Any, ...],
+    below_normal_priority: bool,
+    go_ahead: Connection,
+) -> None:
+    """Run :func:`_run_job` in the child process, then end the process at once.
+
+    The parent waits for the end of the child, and an ordinary end first frees every module: 0.15 s
+    after a job that loaded SciPy, 0.45 s after one that loaded OCP (#2793). The exit functions
+    still run: the one of :mod:`multiprocessing` ends the STEP reader, others remove temporary
+    files. Nothing else is cleaned up, so a job must end its threads and close its files before it
+    returns: a thread still running is stopped, and its work is lost.
+    """
+    _run_job(connection, job, args, below_normal_priority, go_ahead)
+    atexit._run_exitfuncs()
+    for stream in (sys.stdout, sys.stderr):
+        # ``None`` in a program without a console.
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            stream.flush()
+    os._exit(0)
 
 
 def _error_for_exit(
@@ -516,7 +551,7 @@ class SolverProcess[R]:
         self._connection = here
         self._go_ahead = go_ahead_here
         self._process = _SPAWN_CONTEXT.Process(
-            target=_run_job,
+            target=_child_main,
             args=(there, job, args, below_normal_priority, go_ahead_there),
             name=PROCESS_NAME,
         )

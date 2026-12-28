@@ -354,6 +354,21 @@ def test_the_color_range_is_the_range_over_all_frames(qapp: QApplication) -> Non
     assert len(plotter.meshes) == 1
 
 
+def test_only_a_series_with_missing_values_is_drawn_translucent(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    grid = _grid()
+    # NaN outside the solid is not drawn, so it does not count.
+    whole = np.where(grid.mask, 1.0, np.nan)
+    _, plotter = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], [whole, whole]))
+    assert plotter.meshes[0][1]["nan_opacity"] == 1.0
+
+    missing = whole.copy()
+    missing[0, 0, 0] = np.nan
+    _, plotter = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], [whole, missing]))
+    assert plotter.meshes[0][1]["nan_opacity"] == 0.0
+
+
 def test_one_frame_does_not_crash(qapp: QApplication) -> None:
     view, plotter = _view(_series(1))
     assert view.slider.maximum() == 0
@@ -570,13 +585,20 @@ def _temperatures(quantity: str = "temperature") -> InMemoryTimeSeries:
     return InMemoryTimeSeries(quantity, "K", _grid(), [0.0, 1.0, 2.0], frames)
 
 
-def _resize_view(qapp: QApplication, window: QMainWindow, plotter: View3D, width_px: int) -> None:
-    """Give the 3D view a width and let the event loop deliver the resize and the refit."""
-    window.resize(width_px, 400)
+def _resize_view(
+    qapp: QApplication,
+    window: QMainWindow,
+    plotter: View3D,
+    width_px: int,
+    height_px: int = 400,
+) -> None:
+    """Give the 3D view a size and let the event loop deliver the resize and the refit."""
+    window.resize(width_px, height_px)
+    size = (width_px, height_px)
     deadline = time.monotonic() + 10.0
-    while plotter.width() != width_px and time.monotonic() < deadline:
+    while (plotter.width(), plotter.height()) != size and time.monotonic() < deadline:
         qapp.processEvents()
-    assert plotter.width() == width_px
+    assert (plotter.width(), plotter.height()) == size
     for _ in range(5):
         qapp.processEvents()
 
@@ -659,6 +681,43 @@ def test_the_legend_is_fitted_when_the_view_is_resized(
         view.clear()
     finally:
         qapp.removeTranslator(translator)
+
+
+@_needs_view_size
+def test_the_color_bar_makes_room_for_its_labels_in_a_low_view(
+    qapp: QApplication, shown_view_3d: tuple[QMainWindow, View3D]
+) -> None:
+    from mrfoundry.app.legend_labels import LEGEND_POSITION
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    window, plotter = shown_view_3d
+    _resize_view(qapp, window, plotter, 1000)
+    view = TimeSeriesView(_temperatures(), plotter)
+    (bar,) = plotter.scalar_bars.values()
+    labels = view.shown_legend_labels()
+    assert len(labels) == 5
+    assert bar.GetPosition() == pytest.approx(LEGEND_POSITION)
+
+    for height_px in (240, 146, 95):
+        _resize_view(qapp, window, plotter, 1000, height_px)
+        assert view.shown_legend_labels() == labels
+        assert bar.GetPosition()[1] > LEGEND_POSITION[1]
+        strip_px = bar.GetPosition()[1] * height_px
+        for label in view._legend_label_actors:
+            box = [0.0] * 4
+            label.GetBoundingBox(plotter.renderer, box)
+            _x, y = label.GetPositionCoordinate().GetComputedDisplayValue(plotter.renderer)
+            assert y + box[2] >= 0  # above the bottom of the view
+            assert y + box[3] <= strip_px  # and below the bar
+
+    # No room at all: no number rather than half of one.
+    _resize_view(qapp, window, plotter, 1000, 30)
+    assert view.shown_legend_labels() == []
+
+    _resize_view(qapp, window, plotter, 1000)
+    assert view.shown_legend_labels() == labels
+    assert bar.GetPosition() == pytest.approx(LEGEND_POSITION)
+    view.clear()
 
 
 @_needs_view_size

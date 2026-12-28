@@ -6,7 +6,7 @@ panel follows in #2364 and #2450; ``test_gating_input_panel.py`` checks where it
 the chain.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 from PySide6.QtCore import Qt
@@ -41,11 +41,15 @@ _GATING_INPUT_LABELS = [
 @pytest.fixture(
     params=[*_PANEL_LABELS, *_GATING_INPUT_LABELS], ids=lambda p: f"{p[0].__name__}.{p[1]}"
 )
-def panel_label(request: pytest.FixtureRequest, qapp: QApplication) -> Iterator[QLabel]:
+def panel_label(
+    request: pytest.FixtureRequest,
+    qapp: QApplication,
+    dispose_window: Callable[[QApplication, QWidget], None],
+) -> Iterator[QLabel]:
     panel_class, name = request.param
     panel: QDockWidget = panel_class()
     yield getattr(panel, name)
-    panel.deleteLater()
+    dispose_window(qapp, panel)
 
 
 def test_label_text_is_selectable_by_mouse_and_keyboard(panel_label: QLabel) -> None:
@@ -60,7 +64,9 @@ def test_tab_reaches_the_label_while_it_shows_text(panel_label: QLabel) -> None:
     assert panel_label.focusPolicy() & Qt.FocusPolicy.TabFocus
 
 
-def test_selectable_label_takes_tab_focus_only_while_it_shows_text(qapp: QApplication) -> None:
+def test_selectable_label_takes_tab_focus_only_while_it_shows_text(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> None:
     # Imported here so that the panel tests above also run (and fail) without the class.
     from mrfoundry.app.side_panel import SELECTABLE_TEXT, SelectableLabel
 
@@ -76,17 +82,18 @@ def test_selectable_label_takes_tab_focus_only_while_it_shows_text(qapp: QApplic
     label.clear()
     assert label.focusPolicy() == Qt.FocusPolicy.ClickFocus
     assert label.textInteractionFlags() == SELECTABLE_TEXT
-    label.deleteLater()
+    dispose_window(qapp, label)
 
 
 @pytest.fixture
-def host(qapp: QApplication) -> Iterator[QMainWindow]:
+def host(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> Iterator[QMainWindow]:
     """Main window with a line edit before the dock area, so that Tab has a start."""
     window = QMainWindow()
     window.setCentralWidget(QLineEdit(window))
     yield window
-    window.close()
-    window.deleteLater()
+    dispose_window(qapp, window)
 
 
 def _tab_chain(host: QMainWindow, qapp: QApplication) -> list[QWidget | None]:
@@ -144,13 +151,15 @@ def test_tab_skips_an_empty_label_and_reaches_it_once_it_shows_text(
     assert label not in _tab_chain(host, qapp)
 
 
-def test_the_panels_build_their_empty_labels_off_the_tab_chain(qapp: QApplication) -> None:
+def test_the_panels_build_their_empty_labels_off_the_tab_chain(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> None:
     for panel_class, name in _EMPTY_AT_START:
         panel = panel_class()
         label: QLabel = getattr(panel, name)
         assert label.text() == "", name
         assert not label.focusPolicy() & Qt.FocusPolicy.TabFocus, name
-        panel.deleteLater()
+        dispose_window(qapp, panel)
 
 
 # Every label the Feeding zones panel builds with ``FeedingZonePanel._label``.
@@ -168,7 +177,7 @@ _FEEDING_ZONE_LABELS = (
 
 
 def test_feeding_zone_panel_labels_are_selectable_by_keyboard_and_reached_by_tab(
-    qapp: QApplication,
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
 ) -> None:
     from mrfoundry.app.side_panel import SELECTABLE_TEXT
 
@@ -184,4 +193,4 @@ def test_feeding_zone_panel_labels_are_selectable_by_keyboard_and_reached_by_tab
         label.setText("")
         assert label.focusPolicy() == Qt.FocusPolicy.ClickFocus, name
         assert label.wordWrap(), name
-    panel.deleteLater()
+    dispose_window(qapp, panel)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Final
 
 from PySide6.QtCore import QEvent, Qt, Signal
@@ -66,6 +66,8 @@ from mrfoundry.app.analysis_version_text import (
     UNTURNED_TRIANGLES_QUANTITY,
     outdated_analysis_version,
     predates_triangle_repair,
+    turned_since_stored,
+    without_unturned_triangles,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
@@ -101,6 +103,7 @@ from mrfoundry.core.units import (
     format_significant,
     m_to_mm,
 )
+from mrfoundry.geometry.surface_mesh import ImportWarning
 from mrfoundry.mesh.fill_check import (
     SURFACE_ORIENTATION_QUANTITY,
     THIN_SECTION_QUANTITY,
@@ -109,7 +112,6 @@ from mrfoundry.mesh.fill_check import (
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.joined_bodies import JOINED_BODIES_QUANTITY, listed_pairs_mm
 from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
     BODY_GAP_CLOSED_QUANTITY,
@@ -127,6 +129,12 @@ from mrfoundry.mesh.material_domain import (
     SECOND_TOP_QUANTITY,
     THIN_CUT_END_QUANTITY,
     WHOLE_BODY_QUANTITY,
+)
+from mrfoundry.mesh.near_bodies import (
+    JOINED_BODIES_QUANTITY,
+    NEAR_BODIES_QUANTITY,
+    NearBodiesText,
+    read_near_bodies_message,
 )
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
@@ -184,6 +192,9 @@ _PANEL_MIN_WIDTH_PX = 260
 
 _FIRST_LAYER_NUMBER = 1
 """Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
+
+_OLD_BODY_GAP_START = "separate bodies of the model lie less than one voxel diagonal"
+"""Start of the message of :data:`BODY_GAP_QUANTITY` in analyses of earlier versions."""
 
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
@@ -323,6 +334,8 @@ class FieldPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._result: ShownAnalysis | None = None
+        self._import_warnings: tuple[ImportWarning, ...] = ()
+        self._surface_turned = False
         self.import_warning_text: Callable[[str], str | None] | None = None
         """Translates the code of an import warning (set by the window), or ``None``."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -382,10 +395,29 @@ class FieldPanel(QDockWidget):
         """The shown analysis, or ``None``."""
         return self._result
 
-    def set_result(self, result: ShownAnalysis | None) -> None:
-        """Show the controls for ``result`` (or clear them), starting at the middle layer."""
+    def set_result(
+        self,
+        result: ShownAnalysis | None,
+        import_warnings: Iterable[ImportWarning] = (),
+        *,
+        surface_turned: bool = False,
+    ) -> None:
+        """Show the controls for ``result`` (or clear them), starting at the middle layer.
+
+        ``import_warnings`` are those of reading the model now. They tell whether the import turns
+        triangles that it did not turn when an older version stored ``result``. ``surface_turned``
+        says that this is why the surface is not the one of the stored grid
+        (:func:`~mrfoundry.app.analysis_version_text.surface_turned_since_stored`).
+        """
         self._result = result
+        self._import_warnings = tuple(import_warnings)
+        self._surface_turned = surface_turned
         self._reset_slider()
+        self.retranslate_ui()
+
+    def update_result(self, result: ShownAnalysis) -> None:
+        """Show the texts of ``result``, the same analysis with other notes; the slice stays."""
+        self._result = result
         self.retranslate_ui()
 
     def set_slice_controls_visible(self, visible: bool) -> None:
@@ -502,14 +534,23 @@ class FieldPanel(QDockWidget):
             )
         )
         stored_analysis = outdated_analysis_version(analysis.record)
-        if stored_analysis is not None:
+        unturned = predates_triangle_repair(analysis.record)
+        if stored_analysis is not None and unturned:
+            lines.append(
+                self.tr(
+                    "Computed with an older distance analysis (v{stored}, current v{current}), "
+                    "before the program turned triangles that face the wrong way at import; the "
+                    "modulus, the hot spots and the necks can be wrong. Run the analysis again."
+                ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
+            )
+        elif stored_analysis is not None:
             lines.append(
                 self.tr(
                     "Computed with an older distance analysis (v{stored}, current v{current}); "
                     "run the analysis again."
                 ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
             )
-        if predates_triangle_repair(analysis.record):
+        elif unturned:
             lines.append(
                 self.tr(
                     "Stored before the program turned triangles that face the wrong way at import; "
@@ -519,12 +560,16 @@ class FieldPanel(QDockWidget):
         lines.append(self.modulus_text(analysis))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
-            lines.append(
-                self.tr(
+            if unturned:  # the line about the triangles asks for the new analysis
+                text = self.tr(
+                    "Computed with an older modulus method (v{stored}, current v{current})."
+                )
+            else:
+                text = self.tr(
                     "Computed with an older modulus method (v{stored}, current v{current}); "
                     "run the analysis again."
-                ).format(stored=stored, current=current_modulus_version())
-            )
+                )
+            lines.append(text.format(stored=stored, current=current_modulus_version()))
         lines += self.volume_texts(analysis)
         lines.append(self.comparison_text(analysis))
         lines.append(
@@ -534,6 +579,8 @@ class FieldPanel(QDockWidget):
         )
         if analysis.record is None:
             lines.append(self.tr("Not saved: no project is open."))
+        elif analysis.overwritten:
+            lines.append(self.tr("Not stored: another program replaced the project file."))
         else:
             lines.append(self.tr("Stored in the project."))
         return "\n".join(lines)
@@ -632,12 +679,20 @@ class FieldPanel(QDockWidget):
         )
 
     def warnings_text(self) -> str:
-        """Return the analysis warnings, or a note that there are none."""
+        """Return the analysis warnings, or a note that there are none.
+
+        Nothing is said when every warning is left out as needless next to the notice of
+        :meth:`info_text`: the analysis did have warnings.
+        """
         if self._result is None:
             return ""
-        warnings = self._result.warnings
-        if not warnings:
+        if not self._result.warnings:
             return self.tr("No warnings.")
+        warnings = without_unturned_triangles(
+            self._result.warnings, self._result.record, self._import_warnings
+        )
+        if not warnings:
+            return ""
         lines = [self.tr("Warnings:")]
         lines += [f"• {self.warning_message(warning)}" for warning in warnings]
         return "\n".join(lines)
@@ -665,6 +720,12 @@ class FieldPanel(QDockWidget):
             "The volume of the solidification modulus is counted in whole voxels, so the modulus "
             "of a feeding zone can be several percent too large or too small."
         )
+        if reason is VolumeFallback.OTHER_SOLID and self._surface_turned:
+            # The notice about the old analysis asks for a new one.
+            second = self.tr(
+                "The triangles of the model were turned after the analysis was stored."
+            )
+            return f"{first} {second}"
         advice = {
             VolumeFallback.UNDETERMINED_CELLS: self.tr(
                 "The surfaces of two bodies of the model pass through the same voxel, and how "
@@ -688,26 +749,90 @@ class FieldPanel(QDockWidget):
         }
         return f"{first} {advice[reason]}"
 
-    def _joined_bodies_text(self, message: str, count: int) -> str:
-        """The text about bodies that the grid joins; ``message`` lists the pairs."""
-        text = self.tr(
-            "The voxel grid joins separate bodies of the casting model (pairs of bodies: {count}), "
-            "so the analyses take them for one casting, and a neck or a feeding route between them "
-            "can run through the mold. Give a voxel spacing smaller than the gap, or merge the "
-            "bodies in CAD if they form one casting."
-        ).format(count=count)
-        listed = [
-            self.tr("{gap} mm apart, joined at ({place}) mm").format(
-                gap=self.number(gap), place="; ".join(self.number(x) for x in place)
-            )
-            for gap, place in listed_pairs_mm(message)
+    def _body_gap_text(self, message: str, diagonal: str) -> str:
+        """The text that the field is not measured to the surface, with the voxel diagonal."""
+        if message.startswith(_OLD_BODY_GAP_START):
+            # Before the warning about near bodies this one was given for a gap between them too.
+            return self.tr(
+                "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
+                "apart, or touch or overlap and meet in a sharp notch, so the distance field of "
+                "the whole casting is measured to voxel centers "
+                "outside it and not to its surface: distances can be too large by up to about "
+                "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
+                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
+                "notch. Merge the bodies in CAD "
+                "if they form one casting."
+            ).format(diagonal=diagonal)
+        return self.tr(
+            "Bodies of the model that touch or overlap meet in a sharp notch or leave slits "
+            "between them, narrower than one voxel diagonal ({diagonal} mm), so the distance field "
+            "of the whole casting is measured to voxel centers outside it and not to its surface: "
+            "distances can be too large by up to about one voxel diagonal, and by more next to "
+            "gaps, holes, voids and notches that the grid does not resolve. Merge the bodies in "
+            "CAD if they form one casting."
+        ).format(diagonal=diagonal)
+
+    def _near_bodies_text(self, message: str, count: int) -> str:
+        """The text about bodies that nearly touch; ``message`` lists the pairs."""
+        parts = [
+            self.tr(
+                "Separate bodies of the casting model nearly touch but have a gap between them "
+                "(pairs of bodies: {count})."
+            ).format(count=count)
         ]
-        if not listed:
-            return text
-        pairs = " | ".join(listed)
-        if count > len(listed):
-            return self.tr("{text} The narrowest gaps: {pairs}.").format(text=text, pairs=pairs)
-        return self.tr("{text} The gaps: {pairs}.").format(text=text, pairs=pairs)
+        read = read_near_bodies_message(message)
+        if read is not None:
+            parts.extend(self._near_bodies_details(read, count))
+        parts.append(
+            self.tr(
+                "If bodies belong together, such as a riser and its casting, close the gap and "
+                "merge them in CAD."
+            )
+        )
+        if read is None or read.joined or read.diagonal_mm is not None:
+            parts.append(
+                self.tr(
+                    "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
+                    "the grid then keeps the bodies apart."
+                )
+            )
+        return " ".join(parts)
+
+    def _near_bodies_details(self, read: NearBodiesText, count: int) -> list[str]:
+        """The pairs, and what follows from those joined and those kept apart."""
+        joined = self.tr("{gap} mm at ({place}) mm: bodies joined by the grid")
+        through = self.tr("{gap} mm at ({place}) mm: bodies joined through another body")
+        apart = self.tr("{gap} mm at ({place}) mm: bodies kept apart")
+        pairs = " | ".join(
+            (through if pair.through_another else joined if pair.joined else apart).format(
+                gap=self.number(pair.gap_mm),
+                place="; ".join(self.number(x) for x in pair.place_mm),
+            )
+            for pair in read.listed
+        )
+        if count > len(read.listed):
+            parts = [self.tr("The narrowest gaps: {pairs}.").format(pairs=pairs)]
+        else:
+            parts = [self.tr("The gaps: {pairs}.").format(pairs=pairs)]
+        if read.joined:
+            parts.append(
+                self.tr(
+                    "Bodies joined by the grid count as one casting: a neck or a feeding route "
+                    "between them can run through the mold, and it can be impossible to determine "
+                    "the thinnest wall."
+                )
+            )
+        if read.kept_apart:
+            parts.append(self.tr("Bodies kept apart do not feed each other."))
+        if read.diagonal_mm is not None:
+            parts.append(
+                self.tr(
+                    "Where two bodies face each other across less than one voxel diagonal "
+                    "({diagonal} mm), the distances in the whole casting can be too large by up to "
+                    "about that, and by more next to the gap."
+                ).format(diagonal=self.number(read.diagonal_mm))
+            )
+        return parts
 
     def _section_share_text(self, message: str) -> str:
         """How much of the surface a thinner section concerns, with a leading space.
@@ -738,16 +863,28 @@ class FieldPanel(QDockWidget):
         ):
             return self.tr(
                 "The distance field was stored by an older distance analysis (v{stored}, current "
-                "v{current}): the radii of the hot spots, the shape factors, the feeding zones, "
-                "the necks, the feeding routes and the padding advice taken from it can be wrong. "
-                "Run the analysis again."
+                "v{current}): the radii of the hot spots, the shape factors, the feeding zones "
+                "and their moduli, the necks, the feeding routes and the padding advice taken from "
+                "it can be wrong. Run the analysis again."
+            ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
+        if (
+            warning.quantity == UNTURNED_TRIANGLES_QUANTITY
+            and warning.value is not None
+            and warning.valid_min is not None
+        ):
+            return self.tr(
+                "The distance field was stored by an older distance analysis (v{stored}, current "
+                "v{current}), before mrFOUNDRY turned triangles that face the wrong way at import, "
+                "and the model has such triangles: the modulus, the radii of the hot spots, the "
+                "shape factors, the feeding zones and their moduli, the necks, the feeding routes "
+                "and the padding advice can be wrong. Run the analysis again."
             ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
         if warning.quantity == UNTURNED_TRIANGLES_QUANTITY:
             return self.tr(
                 "The analysis was stored before mrFOUNDRY turned triangles that face the wrong way "
                 "at import, and the model has such triangles: the modulus, the hot spots, the "
-                "feeding zones, the necks, the feeding routes and the padding advice can be wrong. "
-                "Run the analysis again."
+                "feeding zones and their moduli, the necks, the feeding routes and the padding "
+                "advice can be wrong. Run the analysis again."
             )
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
             minimum = warning.valid_min
@@ -819,6 +956,19 @@ class FieldPanel(QDockWidget):
                 "from the volume of the model by {deviation} %, so walls thinner than a voxel "
                 "may be missing. Give a finer voxel spacing or the thinnest wall thickness."
             ).format(deviation=self.number(f"{100.0 * warning.value:+.1f}"))
+        if (
+            warning.quantity == UNRESOLVED_SURFACE_QUANTITY
+            and warning.value is not None
+            and self._result is not None
+            and turned_since_stored(self._result.record, self._import_warnings)
+        ):
+            # The warning about the triangles, which the text below refers to, is left out.
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel inside the solid nearby. The triangles that faced the wrong way can "
+                "be the cause, so run the analysis again first. If the new analysis gives this "
+                "warning too, give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == UNRESOLVED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
@@ -831,28 +981,22 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
-                "closed and the distance field next to them can be too large. Give a finer voxel "
-                "spacing."
+                "closed and the metal on both sides counts as one. Give a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
-            return self.tr(
-                "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
-                "apart, or touch or overlap and meet in a sharp notch, so the distance field of "
-                "the whole casting is measured to voxel centers "
-                "outside it and not to its surface: distances can be too large by up to about "
-                "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
-                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
-                "notch. Merge the bodies in CAD "
-                "if they form one casting."
-            ).format(diagonal=self.mm(warning.valid_min))
-        if warning.quantity == JOINED_BODIES_QUANTITY and warning.value is not None:
-            return self._joined_bodies_text(warning.message, round(warning.value))
+            return self._body_gap_text(warning.message, self.mm(warning.valid_min))
+        if (
+            warning.quantity in (NEAR_BODIES_QUANTITY, JOINED_BODIES_QUANTITY)
+            and warning.value is not None
+        ):
+            return self._near_bodies_text(warning.message, round(warning.value))
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
             return self.tr(
                 "The distance fields at h and h/2 are not measured the same way: separate bodies "
                 "lie less than one voxel diagonal apart on one of the two grids only, so part of "
                 "the difference between the grids comes from that and not from the voxel size. "
-                "Use a voxel spacing at which neither grid warns about such a gap."
+                "Use a voxel spacing at which neither grid warns that the distances can be too "
+                "large."
             )
         if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
             text = self.tr(

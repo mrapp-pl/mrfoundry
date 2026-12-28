@@ -13,10 +13,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from functools import partial
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -278,6 +280,45 @@ def test_the_child_loads_neither_qt_nor_the_3d_view_nor_occt() -> None:
 
     assert "mrfoundry.app.child_jobs" in modules
     assert not {"PySide6", "pyvista", "vtkmodules", "OCP"} & set(modules)
+    assert "mrfoundry.report" not in modules  # no job writes a report
+
+
+def test_the_end_of_the_idle_step_reader_does_not_load_occt() -> None:
+    code = (
+        "import sys; from mrfoundry.app.model_readers import close_idle_step_readers; "
+        "close_idle_step_readers(); print('OCP' in sys.modules)"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60
+    )
+    assert done.stdout.strip() == "False"
+
+
+def test_the_child_of_the_program_mrf_app_does_not_load_qt(tmp_path: Path) -> None:
+    """The child runs the main script again, which is here the one an installer makes."""
+    (entry,) = (e for e in metadata.entry_points(group="console_scripts") if e.name == "mrf-app")
+    script = tmp_path / "program.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""
+            import sys
+            from {entry.module} import {entry.attr}
+            if __name__ == "__main__":
+                sys.path.append({_TESTS_DIRECTORY!r})
+                import child_job_helpers
+                from mrfoundry.app.child_jobs import ChildJob
+                modules = ChildJob(child_job_helpers.loaded_modules, (), list)(print)
+                assert "{entry.module}" in modules, "the child did not run this script"
+                print([name for name in ("PySide6", "mrfoundry.app.main") if name in modules])
+            """
+        ),
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        [sys.executable, script], capture_output=True, text=True, check=False, timeout=120
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip() == "[]"
 
 
 def test_the_job_worker_of_the_window_runs_a_child_job(shown: ShownAnalysis) -> None:
@@ -411,7 +452,7 @@ def _step_readers(pid: int) -> list[int]:
 def test_no_step_reader_and_no_unpacked_model_is_left_after_a_cancel(
     stored_projects: dict[str, Path], tmp_path: Path, temporary_folder: Path, stage: str
 ) -> None:
-    """In the first stage the reader is starting or reading, later it is idle."""
+    """In the first stage the reader is starting or reading, later it has ended (#2891)."""
     project = _copy(stored_projects["step"], tmp_path / "work")
     before = _snapshot(project.parent)
     job = project_analysis_job(project, load_project(project), COARSE)
@@ -426,9 +467,10 @@ def test_no_step_reader_and_no_unpacked_model_is_left_after_a_cancel(
                 time.sleep(0.005)
             assert list(temporary_folder.glob("*/*.step"))
         if sys.platform == "linux":
-            while not readers and time.monotonic() < deadline:
+            readers.extend(_step_readers(job._process.pid))
+            while stage == STAGE_MODEL_IMPORT and not readers and time.monotonic() < deadline:
                 readers.extend(_step_readers(job._process.pid))
-            assert len(readers) == 1
+            assert len(readers) == (1 if stage == STAGE_MODEL_IMPORT else 0)
 
     pid = _cancel_at(job, stage, wait_for_the_reader)
 
@@ -437,6 +479,30 @@ def test_no_step_reader_and_no_unpacked_model_is_left_after_a_cancel(
     assert _snapshot(project.parent) == before
     for process in (pid, *readers):
         _assert_ended(process)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="finds the reader in /proc")
+def test_the_child_has_no_step_reader_once_the_model_is_read(
+    stored_projects: dict[str, Path], tmp_path: Path
+) -> None:
+    project = _copy(stored_projects["step"], tmp_path / "work")
+    job = project_analysis_job(project, load_project(project), COARSE)
+    seen: list[int] = []
+    left: list[list[int]] = []
+
+    def report_stage(stage: str) -> None:
+        assert job._process is not None
+        assert job._process.pid is not None
+        deadline = time.monotonic() + WAIT_LIMIT_S
+        while stage == STAGE_MODEL_IMPORT and not seen and time.monotonic() < deadline:
+            seen.extend(_step_readers(job._process.pid))
+        if stage == STAGE_GRID_GENERATION:  # the first stage after the import
+            left.append(_step_readers(job._process.pid))
+
+    job(report_stage)
+
+    assert len(seen) == 1  # the check can see a reader
+    assert left == [[]]
 
 
 def _paused_save(project: Path, held: LoadedProject, seconds: float) -> ChildJob[Any]:
@@ -534,14 +600,19 @@ def test_a_cancel_from_another_thread_ends_the_call(shown: ShownAnalysis) -> Non
 
 def test_a_cancel_before_the_start_starts_no_process(monkeypatch: pytest.MonkeyPatch) -> None:
     job = model_analysis_job(DUMBBELL, COARSE)
+    started: list[object] = []
 
-    def fail(*args: object) -> None:
+    def start(*args: object) -> None:
+        # Noted, because a canceled job turns every error into ``JobCancelledError``.
+        started.append(args)
         raise AssertionError("a process was started")
 
-    monkeypatch.setattr(child_jobs, "SolverProcess", fail)
+    monkeypatch.setattr(child_jobs, "SolverProcess", start)
     assert job.cancel() is True
     with pytest.raises(JobCancelledError):
         job(_no_stage)
+
+    assert started == []
 
 
 def test_a_cancel_while_the_process_starts_leaves_the_project_as_it_was(

@@ -1,7 +1,8 @@
-"""The app's bundle holds no h5py before a Windows bundle with it is checked (issue #2435).
+"""The app's bundle holds h5py, which ``mrf solidify`` writes its results file with (issue #2834).
 
-The installer is built from ``uv sync --all-packages --no-dev --group installer``. These tests
-follow ``uv.lock`` as that command does.
+h5py is an extra of ``mrf-solid``. The installer is built from ``uv sync --all-packages --no-dev
+--group installer``, without extras, so ``mrf-app`` has to require ``mrf-solid[results]``. These
+tests follow ``uv.lock`` as that command does.
 """
 
 from __future__ import annotations
@@ -39,10 +40,10 @@ def installed(extras: tuple[tuple[str, str], ...] = (), groups: tuple[str, ...] 
     return {name for name, _ in found}
 
 
-def test_the_installer_has_no_h5py() -> None:
+def test_the_installer_has_h5py() -> None:
     names = installed(groups=("installer",))
     assert {"mrf-solid", "mrf-workflow", "numpy", "pyinstaller"} <= names
-    assert "h5py" not in names
+    assert "h5py" in names
 
 
 def test_the_extra_and_the_dev_group_have_it() -> None:

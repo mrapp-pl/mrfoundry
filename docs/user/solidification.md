@@ -1,0 +1,246 @@
+# Solidification simulation
+
+This page explains how to simulate the freezing of a casting for the first time, from an STL file to
+the result, with the command `mrf solidify` in a terminal. The app does the same steps with the same
+input file: see [In the app](#in-the-app). [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
+
+Read this first:
+
+- **The results have not been compared with measured castings.** Use them to compare variants of one
+  casting, not as measured times.
+- **It is not a prediction of shrinkage or porosity.** The simulation says when and where the metal
+  becomes solid. Filling, shrinkage, feeding flow and radiation are not modeled.
+- **The program has no default for any physical value.** Temperatures, the sand thickness and all
+  material data are yours to give. What is missing is named before anything is calculated.
+- **Nothing is stored in the project.** Keep the input file with the results file.
+
+Terms follow the [glossary](../GLOSSARY.md).
+
+## What you need
+
+1. A closed model of the casting, as STL or STEP. Risers, gating system, chills, sleeves and cores are
+   separate files in the same coordinates.
+2. A [foundry profile](../foundry-profile.md) with the thermal data of the alloy, of the sand and of
+   every chill, sleeve or core, and with the heat transfer coefficient between the metal and each of
+   them. [Material files](../foundry-profile.md#material-files) lists what to write, with an example.
+3. The temperature of the metal when the mold is full, and the temperature of the mold.
+
+## Step 1: make the project
+
+```text
+mrf import casting.stl -o casting.mrcast --unit mm
+mrf set-alloy casting.mrcast --alloy ALLOY_ID --profile PROFILE_DIR
+mrf set-mold casting.mrcast --top +z
+```
+
+**In the installed program** add `--public-materials DIR` wherever this page uses `--profile`, for
+`mrf set-alloy` and for `mrf solidify`: the installation contains no materials of its own. When your
+profile has every material of the run, an empty folder is enough.
+
+The mold top is needed only when a riser, the gating system or the casting has an open top.
+
+## Step 2: write the input file
+
+Copy this into `solidify.toml` and replace every `...`. The file cannot be read before that, so no
+value is used by accident.
+
+```toml
+end_time_s = ...            # stop at this simulated time at the latest
+sand_material = "..."       # id of the sand in the profile
+pour_temperature_k = { value = ..., source_keys = ["..."] }
+mold_temperature_k = { value = ..., source_keys = ["..."] }
+sand_thickness_m = ...      # sand around the metal, on every side; more than the thickest chill
+
+[[bodies]]                  # one block for each riser, chill, ...; none for the casting
+name = "riser 1"
+role = "riser"              # or "gating", "chill", "sleeve", "core"
+file = "riser.stl"          # relative to the folder of this file
+unit = "mm"                 # unit of an STL file; a STEP file has its own
+open_top = false            # true when its top is open to the air
+```
+
+**Every value is in SI units, also when your drawing is not:**
+
+| You have | Write |
+| --- | --- |
+| a temperature in °C | the value plus 273.15, in kelvin |
+| a length in mm | the value divided by 1000, in meters |
+| a time in minutes | the value times 60, in seconds |
+
+- A chill, a sleeve and a core also need `material = "..."`, the id in the profile. Risers and the
+  gating system have the alloy of the casting.
+- With `open_top = true` the program also needs the condition of the open surface in a block
+  `[outer.open_metal]`, and the height of the mold above it; see [All keys](#all-keys).
+- **When the mold ends level with the open top**, or only a little above it, also give the condition of
+  the upper side of the mold: `[outer.sides.z_max]` when up is +z. Without it that side gives off no
+  heat. The calculated times are then too long, so the riser looks better than it is. Write
+  `mold_above_open_top_m` above the first `[[bodies]]`, 0 when they are level or else the height in
+  meters, and these blocks at the end of the file:
+
+  ```toml
+  [outer.open_metal]            # the open top of the riser
+  kind = "convection"
+  heat_transfer_coefficient_w_per_m2_k = ...
+  environment_temperature_k = ...
+  source = "..."
+
+  [outer.sides.z_max]           # the upper side of the mold
+  kind = "convection"
+  heat_transfer_coefficient_w_per_m2_k = ...
+  environment_temperature_k = ...
+  source = "..."
+  ```
+
+- `end_time_s` only has to be long enough: the run stops as soon as all metal is solid. Do not make it
+  a hundred times too long, because the estimated duration grows with it.
+- Leave out `source_keys` when you have no source. The run then warns that the value has none.
+
+## Step 3: look at the estimate
+
+```text
+mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR --estimate-only
+```
+
+It prints your inputs again, with °C and mm beside the SI values, the size of every body, the voxel size,
+and how much memory and time the run needs at most. A temperature that comes from the profile is shown
+only after the run. Check the temperatures, the sand and the sizes first: a body of the wrong size has the
+wrong `unit`. Read the warnings, too.
+
+The lines `material ...:` and `contact ...:` show the values of the profile that the run calculates with:
+density, latent heat, the temperatures at which the metal freezes, specific heat, thermal conductivity
+and heat transfer coefficients. **Compare them with your data sheets.** A number in another unit, such
+as a latent heat in kJ/kg instead of J/kg, changes the time as much as a wrong temperature, and often no
+warning names it. Correct it in the profile. Of a table only the lowest and highest value and the range of
+temperatures are shown, so check its points in the profile.
+
+If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
+size with `spacing_m`, in meters.
+
+## Step 4: run it
+
+```text
+mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR -o casting.h5
+```
+
+The program asks whether to start and then shows the progress. Ctrl-C stops the run after the
+current time step and keeps the result up to that time. To print only the summary, use `--no-file`
+instead of `-o casting.h5`.
+
+## Read the result
+
+- `result:` says first whether the run is complete. After `INCOMPLETE` the times below it are not those
+  of the whole casting.
+- `all metal solid after:` is the time from the full mold until the last metal is solid.
+- `casting:` and a line `body ...:` for each riser and the gating system have the time of that body. A
+  riser that is solid before the casting can no longer feed it. **Give each riser a model file of its
+  own:** two risers in one file have one time, that of the last one of them.
+- `last place to freeze:` gives a point in the coordinates of the model. In the casting it is a place
+  that the riser may not feed; in a riser it is where you want it.
+- A chill changes the time of the casting only if it cools the place that freezes last. To see what it
+  does elsewhere, run once with and once without it, with a results file, and compare the fields
+  there. A thermocouple in the metal above the chill shows the difference as a curve.
+- `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
+  coarse.
+- **Read every warning.** The most important one says that the grid is coarse for the heat that the
+  sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
+  that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
+  first run, so that the estimate of the finer run is realistic.
+- Run the final variant with two voxel sizes. If the times differ much, both are still inexact.
+
+## In the app
+
+**Analysis > Solidification simulation** opens a window for the run. It has no fields for temperatures
+or materials: they stay in the input file of [step 2](#step-2-write-the-input-file). Make the project
+([step 1](#step-1-make-the-project)) and the input file first, then:
+
+1. Open the project. Set the alloy with **Material > Alloy** and, for an open top, the mold top with
+   **Orientation > Mold top**, if the project does not have them yet. Save the project.
+2. Choose the input file. The foundry profile is the one of the app; you can choose another one for this
+   window.
+3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
+   your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
+   [step 3](#step-3-look-at-the-estimate).
+4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
+   begins, which can take some seconds.
+5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
+   Ctrl-C in the terminal. **Cancel without a result** writes nothing.
+6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
+   them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
+   of the run only, unless the input file asks for more times with `output_times_s`.
+
+The curves of thermocouples are only in the results file. The installed program does not contain the
+public materials that a foundry profile builds on, so the window cannot calculate there: use the command with
+`--public-materials`. [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
+
+## Half of a symmetric casting
+
+A model that is cut in half at a plane of symmetry needs a fraction of the time. Give the cut side
+**both** of these settings, here for a model that is cut at its largest x:
+
+```toml
+sand_thickness_m = [[..., 0], [..., ...], [..., ...]]    # no sand on the cut side
+
+[outer.sides.x_max]
+kind = "symmetry_plane"
+```
+
+Without sand on the cut side but without the plane the program refuses the run. With the plane but
+with sand on that side the cut face gives off heat, and the times are much too short; a warning says so.
+
+## All keys
+
+A file with every key. Lines that start with `#` are optional: remove the `#` from the ones that you
+need, and replace every `...`.
+
+```toml
+end_time_s = ...                  # the run ends at this simulated time at the latest
+sand_material = "..."             # id of the sand in the profile
+sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, z_max]]
+#pour_temperature_k = { value = ..., source_keys = ["..."] }  # without it: that of the profile
+#mold_temperature_k = { value = ..., source_keys = ["..."] }  # without it: that of the profile
+#alloy_id = "..."                # without it: the alloy of the project
+#mold_type = "..."               # for values of the profile that depend on it
+#spacing_m = ...                 # voxel edge; without it: chosen from the thinnest wall
+#thinnest_wall_m = ...           # a known wall, instead of the estimate of the program
+#stop_when_solid = ...           # false goes on to end_time_s when all metal is solid
+#output_times_s = [..., ...]     # times at which the fields are stored as well
+#safety_factor = ...             # share of the largest possible time step
+#time_step_s = ...               # the time step itself; give this or safety_factor, not both
+#open_casting_top = ...          # true when the top of the casting itself is open to the air
+#up = [..., ..., ...]            # direction that is up; without it: the mold top of the project
+#mold_above_open_top_m = ...     # height of the mold above an open top; 0 when they are level
+
+#[[bodies]]                      # one block for each body besides the casting
+#name = "..."
+#role = "..."                    # riser, gating, chill, sleeve or core
+#file = "..."                    # STL or STEP, relative to the folder of this file
+#unit = "..."                    # mm, cm, m or in; needed for an STL file
+#material = "..."                # for a chill, a sleeve and a core
+#open_top = ...                  # true or false; for a riser and the gating system
+
+#[outer.open_metal]              # the surface of every open top
+#kind = "convection"             # or "adiabatic", which has no other key
+#heat_transfer_coefficient_w_per_m2_k = ...
+#environment_temperature_k = ...
+#source = "..."                  # BibTeX key
+
+#[outer.sides.x_min]             # a side of the mold: x_min, x_max, y_min, ..., z_max, outside
+#kind = "adiabatic"              # or "symmetry_plane", or "convection" with the keys above
+
+#[[thermocouples]]               # points whose temperature is recorded in every step
+#name = "..."
+#position_m = [..., ..., ...]
+```
+
+## When something goes wrong
+
+| Message | Reason and remedy |
+| --- | --- |
+| `inputs are missing in ...` | Each line below it is one value for the input file, or material data for the profile. |
+| `... the run goes from ... K; nothing is extrapolated` | A temperature is outside the material tables of the profile. Often it was written in °C. |
+| `the pouring temperature ... must be above the liquidus` | The same, or the wrong alloy is set in the project. |
+| `... would have ... cells` | The voxels are too small, the sand thickness was written in mm, or a body or the casting has the wrong unit. |
+| `the domain cuts off ... cells` | A chill, a sleeve or a core is thicker than the sand. `sand_thickness_m` is measured from the metal: make it larger than the thickest of them. |
+| `body '...' has no cell in the domain` | The body lies outside the mold: its `unit` is wrong, or it has other coordinates than the casting. |
+| `the outer mold cells warmed by up to ... K` | There are two reasons. With an open top, check first that the upper side of the mold has its condition ([step 2](#step-2-write-the-input-file)): a larger `sand_thickness_m` does not help there, because `mold_above_open_top_m` replaces it on that side. Otherwise the sand around the metal is too thin: give a larger `sand_thickness_m`. |
+| `all metal solid after: not reached` | The run ended first: give a larger `end_time_s`. |

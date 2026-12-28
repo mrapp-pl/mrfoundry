@@ -1,0 +1,691 @@
+"""The window that estimates and starts a solidification simulation of the open project.
+
+:class:`SolidificationDialog` asks for the input file of ``mrf solidify``, the foundry profile and
+the results file. It has no field and no default for a physical value: they stay in the input file.
+A run starts only after an estimate, which shows what the run takes, the inputs, the material
+values, every warning and every missing input. After the run come its summary and all warnings; the
+fields are in the results file, which :attr:`SolidificationDialog.results_requested` asks to show.
+
+**The jobs** are those of :mod:`mrfoundry.app.solidification_preview` and
+:mod:`mrfoundry.app.solidification_job`, each in a child process that a
+:class:`~mrfoundry.app.background_jobs.JobWorker` waits for. The run prepares the model again, which
+the window says. "Stop and keep the result" and "Cancel without a result" are two buttons, and the
+second one asks first once the simulation has begun, because that can be hours of work.
+
+**The owner** (:mod:`mrfoundry.app.main_window_solidification`) tells the window which project is
+open with :meth:`SolidificationDialog.set_state`, and must not delete it while
+:attr:`SolidificationDialog.is_busy`: Qt ends the process when the thread of a job is destroyed. The
+window refuses to close then, but Qt does not ask it when its parent closes.
+
+The warnings, the missing inputs and the reasons of errors are in English, as the command prints
+them. Everything else is translated.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from pathlib import Path
+from typing import Final
+
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.app.background_jobs import JobWorker
+from mrfoundry.app.child_jobs import ChildJob
+from mrfoundry.app.error_texts import log_error, plain_box_text
+from mrfoundry.app.file_suffix import file_suffix
+from mrfoundry.app.number_text import C_DECIMAL_POINT
+from mrfoundry.app.path_checks import path_is_file
+from mrfoundry.app.solidification_dialog_texts import (
+    error_detail,
+    error_message,
+    outcome_lines,
+    preview_lines,
+    run_stage_text,
+)
+from mrfoundry.app.solidification_job import (
+    InputsChangedError,
+    ResultsNotSavedError,
+    SolidificationOutcome,
+    SolidificationRequest,
+    SolidificationRunJob,
+    solidification_run_job,
+)
+from mrfoundry.app.solidification_preview import (
+    SolidificationPreview,
+    solidification_preview_job,
+)
+from mrfoundry.app.solidification_rows import progress_row
+from mrfoundry.app.solidification_texts import progress_text
+from mrfoundry.workflow import STAGE_RESULTS_FILE, RunProgress
+
+__all__ = ["SolidificationDialog"]
+
+_log = logging.getLogger(__name__)
+
+_DEFAULT_SIZE_PX: Final = (760, 640)
+RESULTS_SUFFIX: Final = ".h5"
+
+
+class SolidificationDialog(QWidget):
+    """Estimates and runs one simulation at a time, in a window of its own.
+
+    ``decimal_point`` gives the decimal separator of the language. ``has_public_materials`` tells
+    whether this installation has the public materials, on which every foundry profile builds; an
+    installed program has none.
+    """
+
+    busy_changed = Signal()
+    """A job has begun or ended (:attr:`is_busy`)."""
+    job_ended = Signal(bool)
+    """An estimate or a run has ended, after :attr:`busy_changed`; whether it gave a result."""
+    results_requested = Signal(object)
+    """The user wants to see the results file with this :class:`~pathlib.Path`."""
+    _progress_reported = Signal(object)
+    """The progress of the run, sent from the thread of the worker."""
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT,
+        has_public_materials: bool = True,
+    ) -> None:
+        super().__init__(parent, Qt.WindowType.Window)
+        self.setObjectName("solidificationDialog")
+        self._decimal_point = decimal_point
+        self._has_public_materials = has_public_materials
+
+        self._project: Path | None = None
+        self._is_modified = False
+        self._is_blocked = False
+        self._inputs: Path | None = None
+        self._profile: Path | None = None
+        self._profile_chosen = False
+        self._results: Path | None = None
+
+        self._preview: SolidificationPreview | None = None
+        self._outcome: SolidificationOutcome | None = None
+        self._written: Path | None = None
+        self._error: BaseException | None = None
+        self._unsure_file: Path | None = None
+        self._was_canceled = False
+        self._run_was_canceled = False
+
+        self._worker: JobWorker | None = None
+        self._job: ChildJob[SolidificationPreview] | SolidificationRunJob | None = None
+        self._received: object = None
+        self._stage: str | None = None
+        self._progress: RunProgress | None = None
+        self._is_canceling = False
+        self._is_ending = False
+        self._was_refused = False
+        self._close_refused = False
+
+        self._build()
+        self._progress_reported.connect(self._on_progress)
+        self.resize(*_DEFAULT_SIZE_PX)
+        self.retranslate_ui()
+
+    def _build(self) -> None:
+        layout = QVBoxLayout(self)
+        self.notes_label = self._text_label()
+        layout.addWidget(self.notes_label)
+
+        files = QGridLayout()
+        self.project_label, self.project_edit, _ = self._file_row(files, 0, None)
+        self.inputs_label, self.inputs_edit, self.inputs_button = self._file_row(
+            files, 1, self.choose_inputs
+        )
+        self.profile_label, self.profile_edit, self.profile_button = self._file_row(
+            files, 2, self.choose_profile
+        )
+        self.results_label, self.results_edit, self.results_button = self._file_row(
+            files, 3, self.choose_results
+        )
+        layout.addLayout(files)
+
+        starts = QHBoxLayout()
+        self.estimate_button = self._button(self.estimate)
+        self.start_button = self._button(self.start)
+        self.show_results_button = self._button(self._request_results)
+        for button in (self.estimate_button, self.start_button, self.show_results_button):
+            starts.addWidget(button)
+        starts.addStretch(1)
+        layout.addLayout(starts)
+
+        self.message_label = self._text_label()
+        layout.addWidget(self.message_label)
+        self.progress_bar = QProgressBar(self)
+        layout.addWidget(self.progress_bar)
+        # At the two ends of the row, so that nobody takes one for the other.
+        stops = QHBoxLayout()
+        self.end_button = self._button(self.end_early)
+        self.cancel_button = self._button(self.cancel)
+        stops.addWidget(self.end_button)
+        stops.addStretch(1)
+        stops.addWidget(self.cancel_button)
+        layout.addLayout(stops)
+
+        self.details_text = QPlainTextEdit(self)
+        self.details_text.setReadOnly(True)
+        self.details_text.setTabChangesFocus(True)
+        layout.addWidget(self.details_text, 1)
+
+    def _text_label(self) -> QLabel:
+        """A label for a text that can be long or hold a file name, which is never markup."""
+        label = QLabel(self)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        return label
+
+    def _button(self, pressed: Callable[[], object]) -> QPushButton:
+        button = QPushButton(self)
+        button.clicked.connect(lambda _checked=False: pressed())
+        return button
+
+    def _file_row(
+        self, grid: QGridLayout, row: int, choose: Callable[[], object] | None
+    ) -> tuple[QLabel, QLineEdit, QPushButton]:
+        """A label, the path and, with ``choose``, a button that asks for another one."""
+        label, edit = QLabel(self), QLineEdit(self)
+        edit.setReadOnly(True)
+        button = self._button(choose or (lambda: None))
+        button.setVisible(choose is not None)
+        grid.addWidget(label, row, 0)
+        grid.addWidget(edit, row, 1)
+        grid.addWidget(button, row, 2)
+        return label, edit, button
+
+    # -- state -------------------------------------------------------------------------
+
+    @property
+    def is_busy(self) -> bool:
+        """Whether an estimate or a run is in progress."""
+        return self._worker is not None
+
+    @property
+    def is_running(self) -> bool:
+        """Whether a run, not only an estimate, is in progress."""
+        return isinstance(self._job, SolidificationRunJob)
+
+    @property
+    def can_estimate(self) -> bool:
+        """Whether an estimate can start now."""
+        return self._inputs is not None and not self.is_busy and self._obstacle_text() == ""
+
+    @property
+    def can_start(self) -> bool:
+        """Whether a run can start now: after an estimate that names nothing as missing."""
+        preview = self._preview
+        return preview is not None and preview.estimate.estimate is not None and self.can_estimate
+
+    def set_state(
+        self, project: Path | None, *, modified: bool, blocked: bool, profile: Path | None
+    ) -> None:
+        """Take over the state of the main window; ignored while a job of this window runs.
+
+        Args:
+            project: the file of the open project.
+            modified: whether it has changes that are not in the file, which the job would miss.
+            blocked: whether another job runs.
+            profile: the foundry profile of the program, used until the user chooses another here.
+        """
+        if self.is_busy:
+            return
+        if project != self._project:
+            self._project = project
+            self._forget_results()
+        if not self._profile_chosen and profile != self._profile:
+            self._profile = profile
+            self._forget_results()
+        self._is_modified = modified
+        self._is_blocked = blocked
+        self._update()
+
+    def _forget_results(self) -> None:
+        """Drop the estimate and the result: they belong to other files."""
+        self._preview = None
+        self._clear_result()
+
+    def _clear_result(self) -> None:
+        self._outcome = None
+        self._written = None
+        self._error = None
+        self._unsure_file = None
+        self._was_canceled = False
+        self._was_refused = False
+
+    # -- files -------------------------------------------------------------------------
+
+    def choose_inputs(self) -> None:
+        """Ask for the input file."""
+        near = self._inputs or self._project
+        name, _filter = QFileDialog.getOpenFileName(
+            self,
+            self.tr("Choose the input file"),
+            "" if near is None else str(near.parent),
+            self.tr("Input files (*.toml);;All files (*)"),
+        )
+        if name and not self.is_busy:
+            self.set_inputs(Path(name))
+
+    def set_inputs(self, path: Path) -> None:
+        """Take ``path`` as the input file; the estimate of another one is dropped."""
+        self._inputs = path
+        self._forget_results()
+        self._update()
+
+    def choose_profile(self) -> None:
+        """Ask for the folder of a foundry profile, for this window only."""
+        name = QFileDialog.getExistingDirectory(
+            self,
+            self.tr("Choose the foundry profile"),
+            "" if self._profile is None else str(self._profile),
+        )
+        if name and not self.is_busy:
+            self._profile = Path(name)
+            self._profile_chosen = True
+            self._forget_results()
+            self._update()
+
+    def choose_results(self) -> bool:
+        """Ask for the results file; return whether one was chosen.
+
+        The system dialog does not ask about a file that exists: :meth:`start` does, when it is
+        known what is there and with the suffix that is added here.
+        """
+        suggested = self._results
+        if suggested is None and self._inputs is not None:
+            suggested = self._inputs.with_suffix(RESULTS_SUFFIX)
+        name, _filter = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Choose the results file"),
+            "" if suggested is None else str(suggested),
+            self.tr("Results files (*.h5);;All files (*)"),
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not name or self.is_busy:
+            return False
+        path = Path(name)
+        self._results = path if file_suffix(path) else path.with_name(path.name + RESULTS_SUFFIX)
+        self._update()
+        return True
+
+    # -- jobs --------------------------------------------------------------------------
+
+    def estimate(self) -> bool:
+        """Start the estimate; :attr:`job_ended` tells when it is shown."""
+        if not self.can_estimate:
+            return False
+        assert self._project is not None  # else there is an obstacle
+        assert self._inputs is not None  # can_estimate
+        self._forget_results()
+        request = SolidificationRequest(self._project, self._inputs, self._profile)
+        self._begin(solidification_preview_job(request))
+        return True
+
+    def start(self) -> bool:
+        """Start the run of the shown estimate, after the questions about the results file."""
+        if not self.can_start or (self._results is None and not self.choose_results()):
+            return False
+        results = self._results
+        assert results is not None  # chosen just now
+        overwrite = False
+        # The job refuses to replace a file that it reads, so there is nothing to ask.
+        if _is_file(results) and results not in self._files_read():
+            overwrite = self._may_replace(results)
+            if not overwrite:
+                return False
+        if not self.can_start:  # the main window went on while a question was open
+            return False
+        assert self._preview is not None  # can_start
+        self._clear_result()
+        self._begin(
+            solidification_run_job(
+                self._preview.estimate,
+                results,
+                overwrite=overwrite,
+                decimal_point=self._decimal_point(),
+                on_progress=self._progress_reported.emit,
+            )
+        )
+        return True
+
+    def _files_read(self) -> tuple[Path | None, ...]:
+        assert self._preview is not None  # called before a run, which needs one
+        bodies = self._preview.given.bodies
+        return (self._project, self._inputs, *(body.path for body in bodies))
+
+    def _may_replace(self, results: Path) -> bool:
+        answer = QMessageBox.question(
+            self,
+            self.tr("Replace file"),
+            plain_box_text(
+                self.tr("{name} already exists. Do you want to replace it?").format(
+                    name=results.name
+                )
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _begin(self, job: ChildJob[SolidificationPreview] | SolidificationRunJob) -> None:
+        worker = JobWorker(job)
+        # Bound methods of the window: the signals come from the worker thread and are queued.
+        worker.stage_changed.connect(self._on_stage)
+        worker.succeeded.connect(self._keep_received)
+        worker.failed.connect(self._keep_received)
+        worker.finished.connect(self._on_finished)
+        self._worker, self._job = worker, job
+        self._received = None
+        self._stage = None
+        self._progress = None
+        self._is_canceling = self._is_ending = self._close_refused = False
+        self._update()
+        worker.start()
+        self.busy_changed.emit()
+
+    def end_early(self) -> None:
+        """End the simulation after its current time step and keep the result."""
+        if (
+            isinstance(self._job, SolidificationRunJob)
+            and self._progress is not None
+            and not self._is_canceling
+            and self._job.end_early()
+        ):
+            self._is_ending = True
+            self._update()
+
+    def cancel(self) -> None:
+        """Cancel the job without a result; ask first when a simulation would be lost."""
+        worker = self._worker
+        if worker is None or self._is_canceling:
+            return
+        if self._progress is not None and not self._may_cancel():
+            return
+        if worker is not self._worker:  # it ended while the question was open
+            return
+        if worker.cancel():
+            self._is_canceling = True
+        else:
+            self._was_refused = True
+        self._update()
+
+    def _may_cancel(self) -> bool:
+        answer = QMessageBox.question(
+            self,
+            self.tr("Cancel the simulation"),
+            self.tr(
+                "The simulation ends without a result, and no results file is written. Cancel it?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _on_stage(self, stage: str) -> None:
+        self._stage = stage
+        self._update()
+
+    def _on_progress(self, progress: object) -> None:
+        if self.is_running and isinstance(progress, RunProgress):
+            self._progress = progress
+            self._update()
+
+    def _keep_received(self, received: object) -> None:
+        """Keep what the job returned or raised until its thread has ended."""
+        self._received = received
+
+    def _on_finished(self) -> None:
+        worker, job = self._worker, self._job
+        received, self._received = self._received, None
+        if worker is None or job is None:
+            return
+        self._worker = self._job = None
+        self._close_refused = False
+        worker.deleteLater()
+        if isinstance(received, SolidificationPreview):
+            self._preview = received
+        elif isinstance(received, SolidificationOutcome):
+            self._outcome = received
+            self._written = received.results
+        elif isinstance(received, BaseException):
+            self._keep_error(received, job)
+        else:
+            self._was_canceled = True
+            self._run_was_canceled = isinstance(job, SolidificationRunJob)
+        if not self.isActiveWindow():
+            QApplication.alert(self, 0)
+        self._update()
+        self.busy_changed.emit()
+        self.job_ended.emit(isinstance(received, (SolidificationPreview, SolidificationOutcome)))
+
+    def _keep_error(self, error: BaseException, job: ChildJob[object]) -> None:
+        log_error(_log, "solidification simulation failed", error)
+        self._error = error
+        if isinstance(error, ResultsNotSavedError):
+            self._outcome = error.outcome
+        elif job.save_allowed:  # the child ended during the save; the file can be there
+            self._unsure_file = self._results
+            if self._results is not None and _is_file(self._results):
+                self._written = self._results  # so that the user can look at it
+        if isinstance(error, InputsChangedError):
+            self._preview = None
+
+    def _request_results(self) -> None:
+        if self._written is not None:
+            self.results_requested.emit(self._written)
+
+    # -- closing -----------------------------------------------------------------------
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Hide the window, which keeps its files and result; refuse while a job runs."""
+        if self.is_busy:
+            event.ignore()
+            self._close_refused = True
+            self._update()
+            return
+        super().closeEvent(event)
+
+    # -- texts -------------------------------------------------------------------------
+
+    def _obstacle_text(self) -> str:
+        """Why nothing can start in this window now, apart from its own job; empty if it can."""
+        if not self._has_public_materials:
+            return self.tr(
+                "This installation has no public materials, on which a foundry profile builds, so "
+                "this window cannot calculate. The command mrf solidify can, with the option "
+                "--public-materials."
+            )
+        if self._project is None:
+            return self.tr("Open or create a project first.")
+        if self._is_blocked:  # first: it can be the save of the changes
+            return self.tr("Please wait until the current operation has finished.")
+        if self._is_modified:
+            return self.tr(
+                "The project has unsaved changes. The simulation reads the file, so save the "
+                "project first."
+            )
+        return ""
+
+    def message_text(self) -> str:
+        """What the window does, or what came out of the last job and what comes next."""
+        if self.is_busy:
+            return self._busy_text()
+        texts = []
+        if self._error is not None:
+            texts.append(
+                error_message(self._error, self._decimal_point(), unsure_file=self._unsure_file)
+            )
+        elif self._was_canceled:
+            texts.append(
+                self.tr("Canceled. No results file was written.")
+                if self._run_was_canceled
+                else self.tr("The estimate was canceled.")
+            )
+        elif self._outcome is not None:
+            texts.append(self._saved_text())
+        obstacle = self._obstacle_text()
+        if obstacle:
+            texts.append(obstacle)
+        elif self._inputs is None:
+            texts.append(self.tr("Choose the input file, then estimate the run."))
+        elif self._preview is None:
+            if self._error is None:
+                texts.append(self.tr("Estimate the run first. Nothing is simulated yet."))
+        elif self._preview.estimate.estimate is None:
+            texts.append(self.tr("The run cannot start, because inputs are missing."))
+        elif not texts:
+            texts.append(self.tr("Check the estimate, the warnings and the values, then start."))
+        return "\n".join(texts)
+
+    def _busy_text(self) -> str:
+        if self._is_canceling:
+            text = self.tr("Canceling...")
+        elif self._stage == STAGE_RESULTS_FILE:
+            text = run_stage_text(STAGE_RESULTS_FILE)
+        elif self._is_ending:
+            text = self.tr("Stopping after the current time step. The result is kept.")
+        elif self._progress is not None:
+            text = progress_text(progress_row(self._progress, self._decimal_point()))
+        else:
+            text = self.tr("Starting...") if self._stage is None else run_stage_text(self._stage)
+            if self.is_running:
+                text = self.tr("The model is prepared again for the run. {stage}").format(
+                    stage=text
+                )
+        texts = [text]
+        if self._was_refused:
+            texts.append(self.tr("Too late to cancel: the result is being saved or is ready."))
+        elif self._close_refused:
+            texts.append(self.tr("Stop or cancel the calculation before you close this window."))
+        return "\n".join(texts)
+
+    def _saved_text(self) -> str:
+        written = self._written
+        assert written is not None  # an outcome without a file comes with an error
+        text = self.tr("The results file {file} was written.").format(file=written.name)
+        if self._results is not None and written.name != self._results.name:
+            text = " ".join(
+                (
+                    text,
+                    self.tr(
+                        "Another program made {file} during the run, and that file was kept."
+                    ).format(file=self._results.name),
+                )
+            )
+        return text
+
+    def details(self) -> str:
+        """The estimate with its warnings and values, or the result, or the reason of an error."""
+        parts: list[list[str]] = []
+        if self._error is not None:
+            parts.append(error_detail(self._error))
+        if self._outcome is not None:
+            parts.append(outcome_lines(self._outcome))
+        elif self._preview is not None:
+            parts.append(preview_lines(self._preview, self._decimal_point()))
+        return "\n\n".join("\n".join(lines) for lines in parts)
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every visible text in the current language."""
+        # The mnemonics must not repeat a letter within this window.
+        self.setWindowTitle(self.tr("Solidification simulation"))
+        self.notes_label.setText(
+            self.tr(
+                "Simulation of the heat flow, not compared with measured castings. Nothing is "
+                "stored in the project: the result is only in the results file."
+            )
+        )
+        for label, edit, text in (
+            (self.project_label, self.project_edit, self.tr("Project:")),
+            (self.inputs_label, self.inputs_edit, self.tr("Input file:")),
+            (self.profile_label, self.profile_edit, self.tr("Foundry profile:")),
+            (self.results_label, self.results_edit, self.tr("Results file:")),
+        ):
+            label.setText(text)
+            edit.setAccessibleName(text.rstrip(":"))
+            edit.setPlaceholderText(self.tr("not chosen"))
+        self.inputs_button.setText(self.tr("Choose &input file..."))
+        self.profile_button.setText(self.tr("Choose &profile..."))
+        self.results_button.setText(self.tr("Choose &results file..."))
+        self.estimate_button.setText(self.tr("&Estimate"))
+        self.start_button.setText(self.tr("&Start simulation"))
+        self.show_results_button.setText(self.tr("&View results"))
+        self.end_button.setText(self.tr("Stop and &keep the result so far"))
+        self.cancel_button.setText(self.tr("&Cancel without a result"))
+        self.progress_bar.setAccessibleName(self.tr("Progress of the simulation"))
+        self.details_text.setAccessibleName(self.tr("Estimate, warnings and result"))
+        self._update()
+
+    def _update(self) -> None:
+        """Show the state: the paths, what can be pressed, the message, the bar and the details."""
+        for edit, path in (
+            (self.project_edit, self._project),
+            (self.inputs_edit, self._inputs),
+            (self.profile_edit, self._profile),
+            (self.results_edit, self._results),
+        ):
+            text = "" if path is None else str(path)
+            if edit.text() != text:
+                edit.setText(text)
+                edit.setCursorPosition(len(text))  # the name of the file, not the first folder
+        busy = self.is_busy
+        for button in (self.inputs_button, self.profile_button, self.results_button):
+            button.setEnabled(not busy)
+        self.estimate_button.setEnabled(self.can_estimate)
+        self.start_button.setEnabled(self.can_start)
+        self.show_results_button.setEnabled(not busy and self._written is not None)
+        saving = self._stage == STAGE_RESULTS_FILE
+        self.end_button.setVisible(self.is_running)
+        self.end_button.setEnabled(
+            self._progress is not None and not (self._is_ending or self._is_canceling or saving)
+        )
+        self.cancel_button.setVisible(busy)
+        self.cancel_button.setEnabled(not self._is_canceling)
+        self._update_progress_bar(saving=saving)
+        self.message_label.setText(self.message_text())
+        details = self.details()
+        if self.details_text.toPlainText() != details:  # else the place in the text is lost
+            self.details_text.setPlainText(details)
+
+    def _update_progress_bar(self, *, saving: bool) -> None:
+        self.progress_bar.setVisible(self.is_busy)
+        progress = self._progress
+        if progress is None or saving or self._is_canceling:
+            self.progress_bar.setRange(0, 0)  # a busy indicator
+            return
+        self.progress_bar.setRange(0, progress.max_step_count)
+        self.progress_bar.setValue(progress.step_count)
+
+
+def _is_file(path: Path) -> bool:
+    """Whether ``path`` is a file; when that is not known, the job finds out and says why."""
+    try:
+        return path_is_file(path)
+    except OSError:
+        return False

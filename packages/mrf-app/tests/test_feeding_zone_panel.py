@@ -241,7 +241,9 @@ def _large_cost(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         "mrfoundry.app.main_window_zones.hot_spot_step_cost",
-        lambda _count, *, cells: hot_spot_step_cost(20_000_000, cells=20_500_000),
+        lambda _count, *, cells, in_child_process: hot_spot_step_cost(
+            20_000_000, cells=20_500_000, in_child_process=in_child_process
+        ),
     )
 
 
@@ -263,9 +265,15 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Find hot spots"
-    assert "20,000,000 voxels" in text
-    assert "about 2.5 to 81.6 s on the measurement computer" in text
-    assert "about 1.1 GiB" in text  # 20.5e6 cells x 18 B + 20e6 voxels x 42 B
+    assert text.startswith(
+        "The grid is large: it has 20,000,000 voxels in the metal and 20,500,000 cells in the "
+        "box around the solid. Finding hot spots took about 2.5 to 81.6 s on the measurement "
+        "computer for grids large enough for this question. The longest time comes from a shape "
+        "with very many triangles: a model with many triangles takes longer. "
+    )
+    assert "GiB, from the cells of the box and the voxels in the metal." in text
+    assert "overestimates" not in text
+    assert "about 1.2 GiB" in text  # 164 MiB + 20.5e6 cells x 36 B + 20e6 voxels x 19 B
     assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
@@ -311,6 +319,97 @@ def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
     assert "Finding hot spots took" not in text  # the figures are those of the whole check
 
 
+@pytest.mark.parametrize(
+    ("voxels", "cells", "english", "polish"),
+    [
+        (
+            5_000_000,
+            19_999_999,
+            "The grid is large: it has 5,000,000 voxels in the metal. ",
+            "Siatka jest duża: liczba wokseli w metalu wynosi 5 000 000. ",
+        ),
+        (  # the thin turned housing of issue #2619
+            1_574_253,
+            42_427_212,
+            "The grid is large: the box around the solid has 42,427,212 cells, 1,574,253 of them "
+            "in the metal. ",
+            "Siatka jest duża: liczba komórek prostopadłościanu wokół bryły wynosi 42 427 212, "
+            "z czego 1 574 253 w metalu. ",
+        ),
+        (
+            5_000_000,
+            20_000_000,
+            "The grid is large: it has 5,000,000 voxels in the metal and 20,000,000 cells in the "
+            "box around the solid. ",
+            "Siatka jest duża: liczba wokseli w metalu wynosi 5 000 000, a liczba komórek "
+            "prostopadłościanu wokół bryły 20 000 000. ",
+        ),
+    ],
+    ids=["metal", "box", "both"],
+)
+def test_the_step_question_names_the_size_that_caused_it(
+    analyzed: MainWindow, voxels: int, cells: int, english: str, polish: str
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    cost = hot_spot_step_cost(voxels, cells=cells)
+    assert cost.warn
+    for language, start in (("en", english), ("pl", polish)):
+        analyzed.set_language(language)
+        text = _panel(analyzed).cost_warning_text(cost)
+        assert text.replace("\u00a0", " ").startswith(start)
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "english", "polish"),
+    [
+        (
+            625_000,
+            2_499_999,
+            "At h/2 the solid has about 5,000,000 voxels: 625,000 at h times 8, the cube of ",
+            "Przy h/2 liczba wokseli bryły wynosi około 5 000 000: 625 000 przy h razy 8, ",
+        ),
+        (
+            126_440,
+            3_486_000,
+            "At h/2 the box around the solid has about 27,888,000 cells: 3,486,000 at h times 8, ",
+            "Przy h/2 liczba komórek prostopadłościanu wokół bryły wynosi około 27 888 000: "
+            "3 486 000 przy h razy 8, ",
+        ),
+        (
+            625_000,
+            2_500_000,
+            "At h/2 the solid has about 5,000,000 voxels and the box around it about 20,000,000 "
+            "cells: 8 times as many as at h, ",
+            "Przy h/2 liczba wokseli bryły wynosi około 5 000 000, a liczba komórek "
+            "prostopadłościanu wokół niej około 20 000 000: 8 razy więcej niż przy h, ",
+        ),
+    ],
+    ids=["metal", "box", "both"],
+)
+def test_the_convergence_question_names_the_size_that_caused_it(
+    analyzed: MainWindow, voxels: int, cells: int, english: str, polish: str
+) -> None:
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost
+
+    cost = convergence_check_cost(voxels, cells_at_h=cells)
+    assert cost.warn
+    for language, start in (("en", english), ("pl", polish)):
+        analyzed.set_language(language)
+        text = _panel(analyzed).convergence_cost_text(cost)
+        assert text.replace("\u00a0", " ").startswith(start)
+
+
+def test_a_box_above_the_measured_ones_is_an_extrapolation_of_the_grid(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    # The metal is within the measured sizes, only the box is not.
+    text = _panel(analyzed).cost_warning_text(hot_spot_step_cost(3_006_773, cells=80_760_967))
+    assert "The grid is outside the measured sizes, so these figures are an extrapolation." in text
+
+
 def test_both_questions_ask_last_and_do_not_say_that_a_cancel_is_impossible(
     analyzed: MainWindow,
 ) -> None:
@@ -335,17 +434,18 @@ def test_the_step_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
 ) -> None:
     from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
 
-    counts: list[tuple[int, int]] = []
+    counts: list[tuple[int, int, bool]] = []
 
-    def small_cost(count: int, *, cells: int) -> object:
-        counts.append((count, cells))
+    def small_cost(count: int, *, cells: int, in_child_process: bool) -> object:
+        counts.append((count, cells, in_child_process))
         return hot_spot_step_cost(count, cells=cells)
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.hot_spot_step_cost", small_cost)
     _find(analyzed)
     shown = analyzed.shown_analysis
     assert shown is not None
-    assert counts == [(shown.inside_count, shown.field.grid.mask.size)]
+    # The step runs in a child process, whose memory counts too (issue #2892).
+    assert counts == [(shown.inside_count, shown.field.grid.mask.size, True)]
     assert shown.field.grid.mask.size > shown.inside_count
 
 
@@ -556,9 +656,11 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert shown is not None
     counts: list[tuple[int, int]] = []
 
-    def large_cost(count: int, *, cells_at_h: int) -> object:
+    def large_cost(count: int, *, cells_at_h: int, in_child_process: bool) -> object:
         counts.append((count, cells_at_h))
-        return convergence_check_cost(1_000_000, cells_at_h=4_000_000)
+        return convergence_check_cost(
+            1_000_000, cells_at_h=4_000_000, in_child_process=in_child_process
+        )
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.convergence_check_cost", large_cost)
     asked: list[tuple[str, str]] = []
@@ -575,13 +677,17 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Check convergence (h/2)"
-    assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
+    assert text.startswith(
+        "At h/2 the solid has about 8,000,000 voxels and the box around it about 32,000,000 "
+        "cells: 8 times as many as at h, the cube of the refinement factor of the check. "
+    )
     assert (
         "The whole check took about 5.0 to 41.4 s on the measurement computer "
-        "for 1 million voxels at h and more; fewer voxels took less. "
-        "The measured shapes have few triangles; a model with many triangles takes longer."
+        "for shapes with few triangles and 1 million voxels or more in the metal at h. "
+        "A model with many triangles can take longer, even with fewer voxels. "
     ) in text
-    assert "about 1.4 GiB" in text  # 4e6 cells x 250 B + 1e6 voxels x 543 B
+    # 149 MiB + 4e6 cells x 338 B + 1e6 voxels x 461 B: the window and its child (issue #2892)
+    assert "about 1.8 GiB, from the cells of the box and the voxels in the metal at h." in text
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
@@ -1270,25 +1376,25 @@ def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWind
     assert panel.analysis is not None
     assert len(panel.analysis.zones) == 1  # the two cubes became one
     assert panel.analysis.warnings == ()  # the hot spot step cannot see it
-    for language, start, joined_start, gap_start in (
+    for language, start, pair in (
         (
             "en",
-            "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface",
-            "The voxel grid joins separate bodies of the casting model (pairs of bodies: 1)",
-            "Separate bodies of the model lie less than one voxel diagonal (7.73 mm) apart",
+            "Separate bodies of the casting model nearly touch but have a gap between them "
+            "(pairs of bodies: 1)",
+            "1 mm at",
         ),
         (
             "pl",
-            "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni",
-            "Siatka wokseli łączy osobne bryły modelu odlewu (par brył: 1)",
-            "Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela (7,73 mm)",
+            "Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
+            "(par brył: 1)",
+            "1 mm",
         ),
     ):
         window.set_language(language)
-        item, joined, gap = _warning_items(panel.warnings_label.text())
+        # One gap, one text: not also a closed gap and one below a voxel diagonal (issue #2681).
+        (item,) = _warning_items(panel.warnings_label.text())
         assert item.startswith(start)
-        assert joined.startswith(joined_start)
-        assert gap.startswith(gap_start)
+        assert pair in item
         assert panel.warnings_label.text() == window.field_panel.warnings_label.text()
 
 
@@ -1296,11 +1402,11 @@ def test_the_stored_warnings_are_those_of_the_selected_analysis(
     window: MainWindow, tmp_path: Path
 ) -> None:
     _project_of(window, tmp_path, _TWO_CUBES, 4.5)
-    # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
-    assert window.start_analysis(AnalysisResolution(spacing_mm=0.55))
+    # Two voxels are less than the gap of 1 mm, so this analysis has nothing to warn about.
+    assert window.start_analysis(AnalysisResolution(spacing_mm=0.49))
     _wait_idle(window)
     panel = _panel(window)
-    for index, zones, warnings in ((0, 1, 3), (1, 2, 0), (0, 1, 3)):
+    for index, zones, warnings in ((0, 1, 1), (1, 2, 0), (0, 1, 1)):
         window.show_stored_analysis(index)
         _wait_idle(window)
         assert panel.warnings_label.text() == ""  # the zones of the other analysis are gone
