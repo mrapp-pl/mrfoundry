@@ -14,6 +14,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -1353,6 +1354,7 @@ def test_without_a_file_the_result_is_not_lost_when_the_reader_leaves(bench: Ben
         return
     ours, theirs = os.openpty()
     process: subprocess.Popen[bytes] | None = None
+    limit: threading.Timer | None = None
     try:
         process = subprocess.Popen(
             [sys.executable, "-m", "mrfoundry.app.cli", *bench.argv("--no-file")],
@@ -1361,6 +1363,8 @@ def test_without_a_file_the_result_is_not_lost_when_the_reader_leaves(bench: Ben
             stderr=theirs,
             start_new_session=True,
         )
+        limit = threading.Timer(PROCESS_TIMEOUT_S, process.kill)  # ends every read below
+        limit.start()
         os.close(theirs)
         _read_until(ours, b"start the run? [y/N] ")
         assert process.stdout is not None
@@ -1368,12 +1372,15 @@ def test_without_a_file_the_result_is_not_lost_when_the_reader_leaves(bench: Ben
         process.stdout.close()
         os.write(ours, b"y\n")
         shown = _read_to_end(ours).decode()
-        process.wait(PROCESS_TIMEOUT_S)
+        code = process.wait(PROCESS_TIMEOUT_S)
     finally:
+        if limit is not None:
+            limit.cancel()
         if process is not None and process.poll() is None:
             process.kill()  # a failed or interrupted test must not leave the run behind
             process.wait()
         os.close(ours)
+    assert code == cli.EXIT_OK, shown
     assert all(read)  # stdout had a reader before the run
     assert "note: stdout cannot be written; the result follows here" in shown
     assert "all metal solid after: " in shown
