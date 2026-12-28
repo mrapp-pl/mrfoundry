@@ -364,6 +364,43 @@ The method, the warnings and how to read the table are explained in
 [user/hot-spots-and-feeding-zones.md](user/hot-spots-and-feeding-zones.md); `mrf hot-spots`
 prints the same zones (see [cli.md](cli.md)).
 
+### Solidification simulation
+
+**Analysis > Solidification simulation** opens a window that simulates how the casting of the open
+project freezes, as `mrf solidify` does. It needs a project and can stay open beside the main window.
+It says: "Simulation of the heat flow, not compared with measured castings. Nothing is stored in the
+project: the result is only in the results file." [Solidification simulation](user/solidification.md) explains the input file and the result.
+
+- **Files.** "Choose input file..." takes the TOML file with the inputs. The window has no fields and
+  no default values for them. The foundry profile is that of **File > Foundry profile**, until you press
+  "Choose profile..."; that choice holds for this window only. "Choose results file..." takes the file
+  to write; the app adds `.h5` to a name without a suffix.
+- **Estimate** reads the files and calculates nothing yet. The window then shows the voxels, the memory and
+  the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
+  values of the materials. More warnings can come with the result. The memory is that of the simulation
+  only: the program needs several hundred MB more.
+  When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"
+  and the run cannot start.
+- **Start simulation** starts the run of this estimate. It asks for the results file if none is chosen,
+  and before it replaces one. If the project, the input file, a model or the profile was changed since
+  the estimate, the run does not start and the window says "\<file> was changed after the estimate.
+  Estimate again before you start."
+- **During the run** the window shows the stage and, once the simulation has begun, the progress. "Stop
+  and keep the result so far" ends the run after the current time step and writes the file. "Cancel
+  without a result" writes nothing, and asks first once the simulation has begun.
+- **After the run** the window shows the summary and all warnings, and "View results" plays the file in a
+  window of its own. If another program made a file with the chosen name during the run, that file is
+  kept and the result gets a number in its name, unless you had agreed to replace a file of that name; the
+  window says so. If the results file cannot be written,
+  the summary and the warnings are still shown.
+
+An estimate fits only the saved project: with unsaved changes the window says "The project has unsaved
+changes. The simulation reads the file, so save the project first." The warnings, the missing inputs and
+the reasons of errors are in English, as the command prints them.
+
+The installed program has no public materials, on which a foundry profile builds. The window says so
+there and does not calculate; `mrf solidify` does, with `--public-materials`.
+
 ## Mold top and parting plane
 
 With a project open, the casting model of the project can carry a mold top and a flat parting
@@ -872,7 +909,8 @@ ask before they replace an existing file. The system dialog asks about the name 
 app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting
 file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
 replace it?" (preselected answer: No). Declining writes nothing. A name that was not changed gets no
-second question, except for the gating inputs in the cases below.
+second question, except for the gating inputs in the cases below. The results file of a solidification
+simulation is different: the same dialog "Replace file" asks once, when you press "Start simulation".
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
 another program made to the file shown in the panel after it was loaded or saved there, and when
@@ -893,12 +931,16 @@ STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the 
 panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
 Feeding zones panel) are disabled, and files dropped on the window are refused.
 
+The [solidification simulation](#solidification-simulation) counts as such a job, for its estimate and its
+run. It shows its progress in its own window, and the status bar of the main window says "The
+solidification simulation is calculating in its own window."
+
 ### Canceling a job
 
 The analysis (with and without a project), Find hot spots and Check convergence (h/2) can be
-canceled while they run; the other jobs cannot. The button **Cancel** next to the progress bar and
-the menu entry **Analysis > Cancel the running operation** do this. Both are there only while such a
-job runs. With the keyboard, open the Analysis menu and choose the entry, or move to the button with
+canceled while they run; the other jobs cannot. (A solidification simulation is canceled in its own
+window.) The button **Cancel** next to the progress bar and the menu entry **Analysis > Cancel the
+running operation** do this. Both are there only while such a job runs. With the keyboard, open the Analysis menu and choose the entry, or move to the button with
 the Tab key and press the space bar.
 
 The status bar then says "Canceling..." and, a moment later, which job was canceled, for example
@@ -914,7 +956,9 @@ ready."
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for
-every job, a save included: close the window again after it has finished.
+every job, a save included: close the window again after it has finished. During a solidification
+simulation it says "A solidification simulation is running. Stop or cancel it in its window, then close."
+The window of the simulation does not close during its job either.
 
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
 changes": Save writes the project and closes the window once the save has succeeded (if it
