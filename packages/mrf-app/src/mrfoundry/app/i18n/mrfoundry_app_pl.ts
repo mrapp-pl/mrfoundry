@@ -915,8 +915,8 @@
         <translation>Nie zapisano: żaden projekt nie jest otwarty.</translation>
     </message>
     <message>
-        <source>Not stored: another program replaced the project file.</source>
-        <translation>Nie zapisano: inny program podmienił plik projektu.</translation>
+        <source>Not stored in the project: run the analysis again to store it.</source>
+        <translation>Nie zapisano w projekcie: uruchom analizę ponownie, aby ją zapisać.</translation>
     </message>
     <message>
         <source>Stored in the project.</source>
@@ -2692,8 +2692,8 @@ prędkości</translation>
         <translation>Pole odległości gotowe. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
     <message>
-        <source>Not stored in the project: another program replaced the file.</source>
-        <translation>Nie zapisano w projekcie: inny program podmienił plik.</translation>
+        <source>Not stored in the project.</source>
+        <translation>Nie zapisano w projekcie.</translation>
     </message>
     <message>
         <source>Ready. Showing a demo solid.</source>
@@ -3010,8 +3010,8 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Okno pokazuje wcześniejszą analizę: rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
     <message>
-        <source>The earlier analysis is not stored in the project: another program replaced the file.</source>
-        <translation>Wcześniejsza analiza nie jest zapisana w projekcie: inny program podmienił plik.</translation>
+        <source>The earlier analysis is not stored in the project.</source>
+        <translation>Wcześniejsza analiza nie jest zapisana w projekcie.</translation>
     </message>
     <message>
         <source>Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}.</source>
@@ -3432,6 +3432,34 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Save without results</source>
         <translation>Zapisz bez wyników</translation>
+    </message>
+    <message>
+        <source>Analysis not in the new project</source>
+        <translation>Analizy nie będzie w nowym projekcie</translation>
+    </message>
+    <message>
+        <source>The analysis shown in the window is not stored in the project {name}, so the new project will not contain it either. It stays in the window until you show another one or close the project.
+To store it, run the analysis again.</source>
+        <translation>Analiza pokazana w oknie nie jest zapisana w projekcie {name}, więc nie będzie jej też w nowym projekcie. Pozostanie w oknie, dopóki nie pokażesz innej lub nie zamkniesz projektu.
+Aby ją zapisać, uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Save without this analysis</source>
+        <translation>Zapisz bez tej analizy</translation>
+    </message>
+    <message>
+        <source>Analysis not in the report</source>
+        <translation>Analizy nie będzie w raporcie</translation>
+    </message>
+    <message>
+        <source>The analysis shown in the window is not stored in the project {name}, so the report will not contain it. The report shows only the analyses stored in the project.
+To get this analysis into the report, cancel and run it again first.</source>
+        <translation>Analiza pokazana w oknie nie jest zapisana w projekcie {name}, więc nie będzie jej w raporcie. Raport zawiera tylko analizy zapisane w projekcie.
+Aby ta analiza znalazła się w raporcie, anuluj eksport i uruchom ją ponownie.</translation>
+    </message>
+    <message>
+        <source>Export without this analysis</source>
+        <translation>Eksportuj bez tej analizy</translation>
     </message>
     <message>
         <source>Analyses not merged</source>

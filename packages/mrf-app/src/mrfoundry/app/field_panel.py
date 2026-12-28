@@ -581,7 +581,7 @@ class FieldPanel(QDockWidget):
         if analysis.record is None:
             lines.append(self.tr("Not saved: no project is open."))
         elif analysis.overwritten:
-            lines.append(self.tr("Not stored: another program replaced the project file."))
+            lines.append(self.tr("Not stored in the project: run the analysis again to store it."))
         else:
             lines.append(self.tr("Stored in the project."))
         return "\n".join(lines)

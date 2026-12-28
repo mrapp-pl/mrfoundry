@@ -582,9 +582,10 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 
 ### The app says that project settings changed
 
-- **The dialog shows:** "Project settings changed" after **Analyze**, **File > Save** or another
-  action that saves first: "Another program changed the project file \<name> while it was open here.
-  The window now uses the settings of the file:", then each setting with its value before and now.
+- **The dialog shows:** "Project settings changed" after **Analyze**, **File > Save**, **File >
+  Save as...** or another action that saves first: "Another program changed the project file
+  \<name> while it was open here. The window now uses the settings of the file:", then each setting
+  with its value before and now.
   If the new analysis was lost as well, "Analysis not stored" gives the same text.
 - **Cause:** another program (for example `mrf set-mold`, `mrf set-alloy` or a second window) wrote
   the project file after this window last read or saved it. The values of the file win, also over
@@ -810,13 +811,14 @@ finished, then close." See
 
 - **The dialog shows:** "Analysis not stored": "The analysis finished, but another program replaced
   the project file \<name> while the result was being stored. The analysis shown is not stored in the
-  project.\nRun the analysis again to store it." The Distance field panel says "Not stored: another
-  program replaced the project file."
+  project.\nRun the analysis again to store it." The Distance field panel says "Not stored in the
+  project: run the analysis again to store it."
 - **Cause:** another program (a second window or `mrf`) read the project file before the new result
   was stored and wrote it afterwards, so the file does not hold the result
   (`on_analysis_succeeded` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
 - **What to do:** the result is only on the screen, and neither **File > Save** nor **File > Save
-  as...** stores it. Close the other program or let it finish, then run **Analysis > Analyze** again.
+  as...** stores it. **File > Save as...** and **File > Export report...** ask before they go on
+  without it. Close the other program or let it finish, then run **Analysis > Analyze** again.
 
 ### "No distance field" or "Cannot show analysis"
 
