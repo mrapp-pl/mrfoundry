@@ -534,9 +534,8 @@ reason. The words are fixed identifiers, not translated:
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
-  stored, but each ran on another model than the project's, has no modulus of the current
-  or a newer method version, or has the `analysis note:` about triangles that face the wrong
-  way), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
+  stored, but each ran on another model than the project's or has no modulus of the current
+  or a newer method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
   calculation is not stored in the project), `yield_not_stored` (step 9: the yield belongs to
   the gating calculation, for the gating mass and the riser volumes entered there, and is not
   stored either), `model_not_step` (step 10: the casting model
