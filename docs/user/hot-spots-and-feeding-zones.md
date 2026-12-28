@@ -182,9 +182,14 @@ notes next to the numbers they are about (a field of version 5 has the warning o
 - With the convergence check: "The check calculates new distance fields with the current version, so
   its numbers cannot be compared with those of the stored field."
 
-The panel and the command also warn about an analysis from before the program turned triangles that
-face the wrong way at import, of a model that has such triangles: the overlap of two bodies was then
-empty in the voxel grid, so the necks, the radii and the modulus can be much too small.
+The warning names what can be wrong, also the moduli of the zones, from which a riser is sized. For a
+body that runs through itself, a field from before version 6 can give zones that do not exist, with
+moduli that are far too large.
+
+For an analysis from before the program turned triangles that face the wrong way at import, of a
+model that has such triangles, the same warning gives this as a second cause: the overlap of two
+bodies was then empty in the voxel grid, so the necks, the radii and the modulus can be much too
+small.
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies face each other
@@ -321,8 +326,11 @@ the model is not known and the voxel volume has no reference volume. Repair the 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
 warning goes on with the reason and what to do; a model drawn as several bodies has to be joined
-into one body in the CAD program. A finer voxel spacing makes the error smaller but does not remove it.
-See [How the volume is taken](#how-the-volume-is-taken).
+into one body in the CAD program. For an analysis from before the program turned triangles that face
+the wrong way, the reason can be "The triangles of the model were turned after the analysis was
+stored."; the new analysis that the first warning asks for is then enough. A finer voxel spacing
+makes the error smaller but does not remove it. See [How the volume is
+taken](#how-the-volume-is-taken).
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.
@@ -491,8 +499,9 @@ dialog is titled "Find hot spots" and has the buttons Yes and No (No is the defa
   into 1 290 432 triangles; the same plate with 8 332 triangles took 24 s, and the longest time with at most
   8 332 triangles was 30 s;
 - the memory: "The memory estimate is about M GiB, from the cells of the box and the voxels in the
-  metal." It is 18 bytes per cell of the box plus 42 bytes per voxel in the metal. No measured run
-  needed more, and some shapes needed less than half of it, but another run or computer can need more;
+  metal." It is what the window and the child process that runs the step need together: 164 MiB plus
+  36 bytes per cell of the box plus 19 bytes per voxel in the metal. No measured run needed more, but
+  another run or computer can;
 - one more sentence for a size that was not measured on every shape. "Sizes like this were measured
   only on a plain block; shapes with many maxima need more time and memory." comes above 10 022 951
   and up to 30 163 104 voxels in the metal, when the box has at most 30 772 444 cells. "The grid is
@@ -502,7 +511,8 @@ dialog is titled "Find hot spots" and has the buttons Yes and No (No is the defa
 - at the end, "The figures come from one computer only and are a rough guide. Continue?".
 
 All figures are software measurements of one Linux computer on fictitious shapes
-([measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-2026-12-25)). Below both limits the
+([time and sizes](../measurements/hot-spots.md#box-and-metal-2026-12-25),
+[memory](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28)). Below both limits the
 app does not ask.
 
 **The panel.** When the step finishes, the **Feeding zones** panel (Polish: "Strefy zasilania")
@@ -611,8 +621,9 @@ and has the buttons Yes and No (No is the default). Its text gives:
   A thin turned housing with only 126 440 to 302 727 voxels in the metal at h, but 3.5 x 10^6 to
   8.3 x 10^6 cells in its box, took 11 to 27 s;
 - the memory: "The memory estimate for the whole check is about G GiB, from the cells of the box and
-  the voxels in the metal at h." It is 250 bytes per cell of the box plus 543 bytes per voxel in the
-  metal, both counted at h;
+  the voxels in the metal at h." It is for the window and its child process together: 149 MiB plus
+  338 bytes per cell of the box plus 461 bytes per voxel in the metal, both counted at h. The note of
+  `mrf hot-spots --convergence` gives less, because the command runs the check in its own process;
 - the sentences about sizes that were not measured on every shape, as for the step. The one about
   the plain block comes above 1 009 714 and up to 3 000 000 voxels in the metal at h, when the box
   has at most 3 131 808 cells. Any other grid with more than 1 009 714 voxels in the metal, with fewer than
@@ -621,7 +632,8 @@ and has the buttons Yes and No (No is the default). Its text gives:
 
 The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
 the hot spots on both, and the comparison
-([measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-2026-12-25)).
+([time and sizes](../measurements/hot-spots.md#box-and-metal-2026-12-25),
+[memory](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28)).
 
 **Markers in the 3D view.** Each hot spot gets a semi-transparent sphere with the radius of the
 largest inscribed sphere there, and a label with the zone number. The color only tells the zones
@@ -650,6 +662,9 @@ lines: [measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-20
 - Plate with 80 bosses, 5.0 x 10^6 voxels in the metal, 4.7 x 10^7 cells in the box: 24 s with 8 332
   triangles and 82 s with 1 290 432.
 - The memory follows the cells of the box and the voxels in the metal together, not the metal alone.
+- These figures are for the step inside one process. The desktop app runs it in a child process and
+  needs more: 1.3 to 1.5 GiB for the plate with 80 bosses, window and child together
+  ([measurement](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28)).
 - Windows and real castings were not measured this time.
 
 The decision record (ADR 0011) estimated about 30 bytes per inside voxel plus 8 per grid cell

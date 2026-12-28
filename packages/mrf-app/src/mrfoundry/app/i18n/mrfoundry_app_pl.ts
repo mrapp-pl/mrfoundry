@@ -811,20 +811,36 @@
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}).</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}).</translation>
+    </message>
+    <message>
+        <source>Computed with an older distance analysis (v{stored}, current v{current}), before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis again.</source>
+        <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}), zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}), before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the radii of the hot spots, the shape factors, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}), zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, promienie gorących węzłów, współczynniki kształtu, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The triangles of the model were turned after the analysis was stored.</source>
+        <translation>Trójkąty modelu odwrócono dopiero po zapisaniu analizy.</translation>
+    </message>
+    <message>
         <source>Computed with an older distance analysis (v{stored}, current v{current}); run the analysis again.</source>
         <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
-        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones, the necks, the feeding routes and the padding advice taken from it can be wrong. Run the analysis again.</source>
-        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones and their moduli, the necks, the feeding routes and the padding advice taken from it can be wrong. Run the analysis again.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis again.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
-        <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
-        <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+        <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
+        <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
@@ -4696,6 +4712,10 @@ wall [mm]</source>
     <message>
         <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>
         <translation>Symulację zatrzymano przed końcem, w chwili {time}. Ostatnia klatka pokazuje tę chwilę, a nie zadany czas końcowy.</translation>
+    </message>
+    <message>
+        <source>The run ended at {time}, before all metal was solid.</source>
+        <translation>Symulacja zakończyła się w chwili {time}, zanim cały metal zakrzepł.</translation>
     </message>
     <message>
         <source>The file does not say how the run was prepared, so warnings of the run can be missing.</source>
