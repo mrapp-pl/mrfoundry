@@ -22,6 +22,7 @@ to pour") or a wrong frame around a true value ("modulus of the riser you need: 
   example values, remarks and warnings in boxes of their own. Color alone is not enough.
 - Show :attr:`AnswerPartKind.FILE_TEXT` and quotes as such, and no part as Markdown or HTML: a
   part named ``flange <v2>`` would hide everything after its name.
+- Show :attr:`AnswerPartKind.STATEMENT` as a sentence of the program, like a remark.
 - Keep the warnings next to the values they follow, and the note always in view.
 - When there is no answer, also after an exception, show the results of the call log and the parts
   of :func:`warnings_without_an_answer`.
@@ -152,6 +153,9 @@ class AnswerPartKind(StrEnum):
     WARNING = "warning"
     """Written by the program: a warning of a call, with its message in quotes because that of a
     stored analysis comes from the project, or a tool that gave no result."""
+    STATEMENT = "statement"
+    """Written by the program, because of the question or where the model asked for it: that there
+    are no freezing times, or that it cannot say whether the results are right."""
     REMARK = "remark"
     """Written by the program: how far the point of an ingate in the answer was moved, or how far
     an inscribed radius or the radius of a neck in it can be from the true one, or a
@@ -192,7 +196,7 @@ class Answer:
             match part.kind:
                 case AnswerPartKind.FILE_TEXT:
                     shown += f"\u201c{part.text}\u201d"
-                case AnswerPartKind.WARNING | AnswerPartKind.REMARK:
+                case AnswerPartKind.WARNING | AnswerPartKind.REMARK | AnswerPartKind.STATEMENT:
                     shown += f"\n\n{part.text}\n"
                 case AnswerPartKind.NOTE:
                     shown += f"\n\n{part.text}"
@@ -258,7 +262,12 @@ def answer_question(
             if stand_in in stand_ins
         }
         resolved = resolve_answer(
-            answer, log=log, wording=wording, user_texts=user_texts, stand_ins=given
+            answer,
+            log=log,
+            wording=wording,
+            user_texts=user_texts,
+            stand_ins=given,
+            first_call=first_call,
         )
         if not resolved.is_accepted:
             return resolved.explanation()

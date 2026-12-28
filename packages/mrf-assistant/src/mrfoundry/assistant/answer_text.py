@@ -18,12 +18,14 @@ of its words, all from a :class:`~mrfoundry.assistant.wording.Wording`:
   "reduce"). A comparison comes from a tool, as a reference to a yes/no result or
   to a result of :mod:`.comparison`.
 * **Warning words:** the program adds the warnings itself, so the model cannot deny them or
-  call a value valid.
+  call a value valid. It may only point to them ("see the warnings below").
+* **Claims:** when something freezes, and whether a result can be trusted
+  (:mod:`.answer_claims`).
 
 It rejects harmless sentences too ("one of the zones"); the model then gets the word and tries
 again. It does not find a number in a paraphrase ("as many as the fingers of a hand") or in a
-sentence of a few foreign words, and no wrong claim without such a word ("zone A
-freezes last").
+sentence of a few foreign words, and no other wrong claim without such a word ("the riser is in
+the right place").
 """
 
 import re
@@ -32,6 +34,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Final
 
+from mrfoundry.assistant.answer_claims import claims, without_permitted_words
 from mrfoundry.assistant.wording import Wording
 
 FOREIGN_WORDS: Final = 4
@@ -47,6 +50,8 @@ class TextProblem(StrEnum):
     UNIT = "unit"
     JUDGMENT = "judgment"
     WARNING = "warning"
+    FREEZING = "freezing"
+    TRUST = "trust"
     IMITATION = "imitation"
 
 
@@ -97,7 +102,7 @@ class _Patterns:
         )
         self.word = re.compile(rf"{letter}+")
         self.spelled = re.compile(
-            rf"(?<!{letter}){letter}(?:[ .,/-]{{1,3}}{letter}(?!{letter})){{2,}}"
+            rf"(?<!{letter}){letter}(?:[ .,/\u2013\u2014-]{{1,3}}{letter}(?!{letter})){{2,}}"
         )
         self.suffix = re.compile(rf"(?<={letter})['\u2019](?:{wording.suffixes})(?!\w)")
         self.number_in_pieces = re.compile(rf"(?:{wording.number_words})", re.IGNORECASE)
@@ -175,10 +180,13 @@ def _foreign(text: str, patterns: _Patterns) -> list[TextFinding]:
     ]
 
 
-def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
+def text_findings(
+    text: str, wording: Wording, *, has_warnings: bool = False
+) -> tuple[TextFinding, ...]:
     """Return what the model may not write itself.
 
     ``text`` is the answer with ``\\x00`` for every reference and every stand-in of a text.
+    ``has_warnings`` says whether the program shows a warning with the answer.
     """
     patterns = _patterns(wording)
     text = _without_list_numbers(text, patterns.list_number)
@@ -190,6 +198,19 @@ def text_findings(text: str, wording: Wording) -> tuple[TextFinding, ...]:
         TextFinding(TextProblem.CHARACTER, match[0].strip())
         for match in _TALLY_RE.finditer(_RULE_RE.sub("", text))
     ]
+    # The apostrophe stays: "you can't trust it" is no "you can trust it".
+    for reading in dict.fromkeys(
+        re.sub(r"[^\S\n]+", " ", plain)
+        for source in (text, _MARKUP_RE.sub("", text), _MARKUP_RE.sub(" ", text))
+        for plain in (source, re.sub(r"-\s*", "", source), source.replace("\n", " "))
+    ):
+        found += [
+            TextFinding(
+                TextProblem.FREEZING if claim.is_about_freezing else TextProblem.TRUST, claim.text
+            )
+            for claim in claims(reading, wording)
+        ]
+    text = without_permitted_words(text, wording, has_warnings=has_warnings)
     # A word can be split by markup, a line break or a hyphen: "tw**el**ve", "twenty-one".
     readings = {
         re.sub(r"\s+", " ", reading)

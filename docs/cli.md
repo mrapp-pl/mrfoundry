@@ -1486,6 +1486,8 @@ unit = "mm"
 ```text
 $ mrf solidify cube.mrcast --inputs solidify.toml --profile profile -o cube.h5 --yes
 warning: the materials come from the foundry profile 'fictitious_solidification' r1, which is a draft: its values are not reviewed and released
+warning: contact_fictitious_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
+warning: the heat that evaporates moisture in fictitious_sand is not modeled; it counts only if the specific heat and conductivity tables of the sand include it, which the materials data does not say
 input pour temperature: 1000 K (726.85 degC), source keys: FakePour2000
 input mold temperature: 300 K (26.85 degC), source keys: FakeMold2000
 input sand: fictitious_sand, 20 mm on every side
@@ -1509,10 +1511,9 @@ mold temperature: 300 K (26.85 degC), from the input file, source keys: FakeMold
 all metal solid after: 6.416 s
 casting: solid after 6.416 s, volume 64 cm3
 body riser 1: riser, solid after 3.485 s, volume 8 cm3
+note on body riser 1: riser 'riser 1' was solid after 3.485 s, before the casting (6.416 s): from then on it feeds nothing
 last place to freeze: x 17.5, y 17.5, z 22.5 mm, in the casting
-warnings: 5, 1 of them printed before the run
-warning: contact_fictitious_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
-warning: the heat that evaporates moisture in fictitious_sand is not modeled; it counts only if the specific heat and conductivity tables of the sand include it, which the materials data does not say
+warnings: 5, 3 of them printed before the run
 warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In 65 test cases with fictitious materials and a layer of 0 to 1 voxels the last solidification time was up to 386 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
 warning: the alloy freezes at one temperature, so the time between liquidus and solidus of a cell is only the time that the front takes to cross a voxel, with any voxel size
 wrote cube.h5
@@ -1523,7 +1524,8 @@ wrote cube.h5
   transfer coefficient between two materials is found later, when the grid shows that they touch.
 - **The lines before the run** show the inputs of the file, the size of every body, the voxel size and
   an estimate. Check the temperatures and lengths there: they are repeated in degC and mm. What the
-  program already finds wrong or doubtful is a `warning:` at this point. The time steps and the duration
+  program already finds wrong or doubtful is a `warning:` at this point, for example a body outside the
+  mold or without contact with the casting, or a mold too hot to freeze the metal. The time steps and the duration
   are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file
   has `stop_when_solid = false`. `--estimate-only` stops after these lines.
 - **`material ...:` and `contact ...:`** show, before the run, the values of the foundry profile that the
@@ -1549,6 +1551,9 @@ wrote cube.h5
   model file, or a whole gating system, are one body with one time, that of the last of them: give each
   riser a table `[[bodies]]` of its own. Chills, sleeves and cores have no line. The volume counts the
   voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
+- **`note on body ...:`** comes for each riser that was solid before the last voxel of the casting. It
+  compares the calculated times, without a threshold, and is no verdict: another riser may feed the
+  part that freezes later, and a small difference can come from the voxels.
 - **`thermocouple ...:`** has the material that the point lies in, its highest temperature and that at
   the end. The whole curve is only in the results file; a `note:` says so when there is none.
 - **A model whose surface runs through itself**, or that has overlapping bodies in one file, is
