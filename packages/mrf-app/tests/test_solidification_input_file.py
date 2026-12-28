@@ -250,7 +250,7 @@ def test_a_wrong_value_names_the_key(tmp_path: Path, text: str, message: str) ->
     ],
     ids=lambda text: text.splitlines()[0],
 )
-def test_a_key_below_a_table_heading_is_called_misplaced_only_if_the_file_has_it(
+def test_only_a_key_of_the_root_below_a_table_heading_is_called_misplaced(
     tmp_path: Path, heading: str, table: str
 ) -> None:
     assert _error(tmp_path, heading + "spacing_m = 0.01") == (
