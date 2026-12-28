@@ -35,6 +35,7 @@ from PySide6.QtWidgets import QMessageBox
 from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app.analysis_version_text import (
+    analyzed_in_another_size,
     old_distance_analysis_warnings,
     other_size_warnings,
     without_other_size_results,
@@ -123,7 +124,7 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     imported = window._import_result
     current = () if imported is None else imported.warnings
     stored = without_unturned_triangles(shown.warnings, shown.record, current)
-    if (size := window.field_panel.other_size) is not None:
+    if (size := analyzed_in_another_size(shown.record, imported)) is not None:
         old_version = other_size_warnings(size, shown.record)
         stored = without_past_import_warnings(stored, current)
         result = without_other_size_results(result)
