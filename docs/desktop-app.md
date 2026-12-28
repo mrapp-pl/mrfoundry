@@ -303,10 +303,36 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   result is there; the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
+- **"Analysis not stored"** (with a project only): another program (a second window or `mrf`)
+  replaced the project file while the app stored the result, so the new analysis is not in it. The
+  result stays on the screen, and the status bar and the Distance field panel say that it is not
+  stored. File > Save does not store it either: run the analysis again. The app reads the file back
+  once, right after storing the result, so it does not notice a program that replaces the file
+  later; in that case the window still holds the analysis, and File > Save adds it back.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
   as it is. Reopen the project, then analyze again.
+
+After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
+status bar then says what happened to the new analysis:
+
+- "The analysis failed." after "Analysis failed",
+- "The analysis finished, but it was not stored." after "Analysis could not be stored",
+- "The new analysis is stored in the project, but it is not shown." after "Cannot show analysis",
+- "The analysis finished, but it is not known whether it was stored." after "Analysis may not be
+  stored",
+- "No new analysis: the project file now holds another casting model." after "Analysis not run".
+
+If an earlier result is still on the screen, the status bar goes on with "The window shows the
+earlier analysis: voxel spacing \<spacing> mm, warnings: \<count>.", or "The window shows the earlier
+stored analysis of \<date>: ..." if it was opened from the list of stored analyses. If another
+program had overwritten that result, "The earlier analysis is not stored in the project: another
+program replaced the file." follows.
+
+Showing an analysis, or finding hot spots, a convergence check or feeding routes that succeed, ends
+the message about the new analysis. So does File > Save or File > Save as, except after "Analysis
+failed" and "Analysis could not be stored".
 
 ### Computation settings
 
@@ -564,7 +590,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
   (sphere), in mm. It is a comparison with ideal shapes, not the modulus.
 - **Computed in**: the computing time in seconds.
-- "Stored in the project." or "Not saved: no project is open."
+- "Stored in the project.", "Not saved: no project is open." or "Not stored: another program
+  replaced the project file."
 
 Numbers of the modulus, V and A are shown with four significant digits.
 
