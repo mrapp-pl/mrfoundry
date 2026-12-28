@@ -564,14 +564,19 @@ def test_a_cancel_from_another_thread_ends_the_call(shown: ShownAnalysis) -> Non
 
 def test_a_cancel_before_the_start_starts_no_process(monkeypatch: pytest.MonkeyPatch) -> None:
     job = model_analysis_job(DUMBBELL, COARSE)
+    started: list[object] = []
 
-    def fail(*args: object) -> None:
+    def start(*args: object) -> None:
+        # Noted, because a canceled job turns every error into ``JobCancelledError``.
+        started.append(args)
         raise AssertionError("a process was started")
 
-    monkeypatch.setattr(child_jobs, "SolverProcess", fail)
+    monkeypatch.setattr(child_jobs, "SolverProcess", start)
     assert job.cancel() is True
     with pytest.raises(JobCancelledError):
         job(_no_stage)
+
+    assert started == []
 
 
 def test_a_cancel_while_the_process_starts_leaves_the_project_as_it_was(
