@@ -356,12 +356,14 @@ def block_moduli(
     )
 
 
-_SHARED_VOLUME: Final = (
-    "the volume to feed stays that of the whole zone; thinner parts between zones are divided "
-    "among them by the voxel grid, so the volume of one zone can be too small or too large; how "
-    "they are divided does not change the total volume of the zones they join"
+_RISER_ADVICE: Final = (
+    "and can freeze after a riser sized from the zone modulus; use its modulus for the riser: "
+    "usually safe, but it can be larger than needed, much larger where walls join on several "
+    "sides; feed the volume of the whole zone; the grid divides thinner parts between zones, so "
+    "this volume can be too small or too large"
 )
-"""End of both warnings (issue #2518)."""
+"""End of both warnings. Short, because the assistant cuts a stored text after 500 characters. How
+the grid divides the metal between zones: issues #2209 and #2518."""
 
 
 def block_modulus_warning(
@@ -390,10 +392,7 @@ def block_modulus_warning(
             f"the modulus of zone {zone}, {zone_modulus_m * 1e3:.2f} mm, includes its "
             f"thinner parts (walls, bars or a taper): the thick part alone has about "
             f"{block_modulus_m * 1e3:.2f} mm, {more_text} % more (the program warns above "
-            f"{limit_text} %); a riser sized from the modulus of the zone can freeze before the "
-            "thick part, so use the modulus of the thick part for the riser; that is usually on "
-            "the safe side and can make the riser larger than needed, much larger where walls join "
-            f"the thick part on several sides; {_SHARED_VOLUME}"
+            f"{limit_text} %), {_RISER_ADVICE}"
         ),
     )
 
@@ -420,11 +419,7 @@ def blocks_modulus_warning(moduli_m: Mapping[int, tuple[float, float]]) -> RuleW
         valid_range=ValidityRange(min=0.0, max=MAX_BLOCK_MODULUS_RATIO - 1.0, unit="1"),
         message=(
             f"the moduli of {len(excess)} zones ({zone_list_text(list(excess))}) include their "
-            "thinner parts (walls, bars or a taper): the thick part alone has a modulus more than "
-            f"{limit_text} % higher, up to {more_text} % in zone {worst}; a riser sized from the "
-            "modulus of the zone can freeze before the thick part, so use the modulus of the thick "
-            "part for the riser; that is usually on the safe side and can make the riser larger "
-            "than needed, much larger where walls join the thick part on several sides; "
-            f"{_SHARED_VOLUME}"
+            "thinner parts (walls, bars or a taper): the thick part alone has a modulus over "
+            f"{limit_text} % higher, up to {more_text} % in zone {worst}, {_RISER_ADVICE}"
         ),
     )
