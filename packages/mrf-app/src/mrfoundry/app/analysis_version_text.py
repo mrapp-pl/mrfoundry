@@ -12,7 +12,7 @@ it again here would only add a result of an older method, so the user is asked t
 program.
 
 An analysis can also come from an older voxel grid. Since version 17 of the grid
-(:data:`~mrfoundry.mesh.GENERATOR_VERSION`), and since version 23 where bodies share an edge, the
+(:data:`~mrfoundry.mesh.GENERATOR_VERSION`), and since version 20 where bodies share an edge, the
 import turns single triangles that face the wrong way; before, the overlap of two bodies of such a
 model was empty in the grid (issue #2752). Only an analysis with the import warning about such
 triangles is concerned. Its stored warnings that come from those triangles advise to repair the
@@ -114,10 +114,10 @@ FIRST_SURFACE_DISTANCE_VERSION: Final = 5
 """The first version of the distance analysis
 (:data:`~mrfoundry.analysis.distance_analysis.ANALYSIS_VERSION`) that measured to the surface of the
 casting and not to the voxel centers outside it."""
-FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 23
+FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 20
 """The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
 from a surface with the triangles turned at import, also where bodies share an edge (issue #2560;
-version 17 did not turn those). A grid of version 17 to 22 whose triangles still cannot be turned is
+version 17 did not turn those). A grid of version 17 to 19 whose triangles still cannot be turned is
 reported as well: a new analysis gives it the same result and ends the notice."""
 
 TURNED_SURFACE_REASON: Final = "the triangles were turned after the analysis was stored"
