@@ -22,6 +22,9 @@ pattern set by :mod:`mrfoundry.app.main_window_report`, :mod:`mrfoundry.app.main
 """
 
 import logging
+from collections.abc import Collection
+from dataclasses import replace
+from enum import Enum, auto
 from functools import partial
 from typing import TYPE_CHECKING, Final
 from zipfile import BadZipFile
@@ -56,6 +59,12 @@ from mrfoundry.app.legend_labels import (
     legend_tick_texts,
     legend_title_fitted,
 )
+from mrfoundry.app.main_window_settings import (
+    SettingChange,
+    changed_settings,
+    settings_changed_text,
+    tell_settings_changed,
+)
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.report_export import ProjectReplacedError
 from mrfoundry.app.solver_process import SolverProcessError
@@ -77,6 +86,30 @@ _log = logging.getLogger(__name__)
 
 JOB_ANALYSIS: Final = "analysis"
 """Analysis > Analyze: the distance-field analysis."""
+
+
+class AnalysisFailure(Enum):
+    """What happened to an analysis that ended with an error (one per dialog title)."""
+
+    NOT_FINISHED = auto()
+    """The calculation did not finish."""
+    NOT_STORED = auto()
+    """The calculation finished; its result did not get into the project file and is lost."""
+    MAYBE_STORED = auto()
+    """The calculation finished; whether its result is in the project file is not known."""
+    STORED_NOT_SHOWN = auto()
+    """The result is in the project file, but the project could not be read back."""
+    PROJECT_REPLACED = auto()
+    """The project file holds another casting model, found before or after the calculation."""
+
+
+FAILURES_ABOUT_THE_FILE: Final = (
+    AnalysisFailure.MAYBE_STORED,
+    AnalysisFailure.STORED_NOT_SHOWN,
+    AnalysisFailure.PROJECT_REPLACED,
+)
+"""The failures that say what the project file holds, which can change with the next save."""
+
 
 # Distance-field display.
 _MM_PER_M = m_to_mm(1.0)
@@ -152,7 +185,7 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
     else:
         job = model_analysis_job(window._surface_mesh, resolution, threads=threads)
         first_stage = STAGE_GRID_GENERATION
-    window._analysis_failed = False
+    window._analysis_failure = None
     return window._start_job(
         JOB_ANALYSIS,
         job,
@@ -165,21 +198,64 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
 
 
 def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
+    changes: tuple[SettingChange, ...] = ()
     if isinstance(result, ProjectAnalysis):
-        shown = ShownAnalysis.from_record(result.run.record, result.run.analysis.field)
-        window._show_analysis(shown, stored=False)
-        shown_mold = (window.mold_orientation, window.parting_plane)
-        window._refresh_project(result.loaded)
-        # The project was read back from the file, where `mrf set-mold` may have changed the
-        # mold settings since it was opened.
-        main_window_mold.show_refreshed_mold(window, shown_mold)
         analyses = result.loaded.project.analyses
         record = result.run.record
-        window.project_panel.set_shown(analyses.index(record) if record in analyses else None)
+        # There is no file lock: a program that read the file before this analysis was saved
+        # and wrote it afterwards has dropped the analysis.
+        overwritten = record not in analyses
+        shown = replace(
+            ShownAnalysis.from_record(record, result.run.analysis.field), overwritten=overwritten
+        )
+        window._show_analysis(shown, stored=False)
+        shown_mold = (window.mold_orientation, window.parting_plane)
+        # The project was read back from the file, where another program (`mrf set-mold`) may
+        # have changed the settings since the window read or saved it.
+        changes = changed_settings(window._loaded_project, result.loaded)
+        window._refresh_project(result.loaded)
+        main_window_mold.show_refreshed_mold(window, shown_mold)
+        window.project_panel.set_shown(None if overwritten else analyses.index(record))
     elif isinstance(result, CastingModelAnalysis):
         window._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
     # Last, so that the view is fitted to the mold settings of the file as well.
     main_window_camera.refit_untouched_view(window)
+    if window._shown is not None and window._shown.overwritten:
+        _tell_analysis_overwritten(window, changes)
+    elif changes:
+        assert window._project_path is not None  # only a project has settings
+        tell_settings_changed(window, window._project_path, changes)
+
+
+def _tell_analysis_overwritten(window: "MainWindow", changes: Collection[SettingChange]) -> None:
+    """Say that another program replaced the project file, so the analysis is not in it.
+
+    The same message names ``changes``, the settings the window took over from that file.
+    """
+    path = window._project_path
+    assert path is not None  # only an analysis of a project is stored
+    _log.warning("analysis: another program replaced %s, the new analysis is not in it", path.name)
+    text = QCoreApplication.translate(
+        "MainWindow",
+        "The analysis finished, but another program replaced the project file {name} while "
+        "the result was being stored. The analysis shown is not stored in the project.\n"
+        "Run the analysis again to store it.",
+    ).format(name=path.name)
+    if changes:
+        not_restored = QCoreApplication.translate(
+            "MainWindow", "Running the analysis again does not restore the earlier settings."
+        )
+        text = f"{text}\n\n{settings_changed_text(window, path, changes)}\n\n{not_restored}"
+    box = QMessageBox(
+        QMessageBox.Icon.Warning,
+        QCoreApplication.translate("MainWindow", "Analysis not stored"),
+        text,
+        QMessageBox.StandardButton.Ok,
+        window,
+    )
+    box.setTextFormat(Qt.TextFormat.PlainText)  # a file name may look like markup
+    box.exec()
+    box.deleteLater()
 
 
 def show_stored_analysis(window: "MainWindow", index: int) -> bool:
@@ -245,12 +321,13 @@ def restore_analysis_selection(window: "MainWindow") -> None:
 
 
 def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -> None:
-    window._analysis_failed = False
+    window._analysis_failure = None
     window._clear_feeding_zones()
     window._shown = shown
     window._shown_is_stored = stored
     newly_shown = window.field_panel.isHidden()
-    window.field_panel.set_result(shown)
+    imported = window._import_result
+    window.field_panel.set_result(shown, () if imported is None else imported.warnings)
     window.field_panel.show()
     if newly_shown:
         window._fit_field_panel_height()
@@ -297,13 +374,32 @@ def _panel_sharing_the_column(window: "MainWindow") -> QDockWidget | None:
     return None
 
 
+def _analysis_failure(window: "MainWindow", error: BaseException) -> AnalysisFailure:
+    """Return what ``error``, raised by the analysis job that just ended, means for its result."""
+    if isinstance(error, AnalysisTooLargeToStoreError):
+        return AnalysisFailure.NOT_STORED
+    if isinstance(error, ProjectReplacedError):
+        return AnalysisFailure.PROJECT_REPLACED
+    if window._project_path is None:
+        return AnalysisFailure.NOT_FINISHED
+    # Whether the analysis is in the project file: the job reads the project back after it.
+    if window._worker is not None and window._worker.stored is True:
+        return AnalysisFailure.STORED_NOT_SHOWN
+    # At this stage the distance field is already computed.
+    if window._job_stage != STAGE_RESULTS_FILE:
+        return AnalysisFailure.NOT_FINISHED
+    if isinstance(error, (SolverProcessError, MemoryError)):
+        # The process ended or ran out of memory while it saved, perhaps after the save.
+        return AnalysisFailure.MAYBE_STORED
+    return AnalysisFailure.NOT_STORED
+
+
 def on_analysis_failed(
     window: "MainWindow", error: BaseException, *, automatic_spacing: bool
 ) -> None:
-    # Whether the analysis is in the project file: the job reads the project back after it.
-    stored = window._worker is not None and window._worker.stored is True
     log_error(_log, "analysis", error)
-    window._analysis_failed = True
+    failure = _analysis_failure(window, error)
+    window._analysis_failure = failure
     window.statusBar().showMessage(window.status_text())
     if isinstance(error, AnalysisTooLargeToStoreError):
         size_text, limit_text = (
@@ -323,7 +419,7 @@ def on_analysis_failed(
             ).format(size=size_text, limit=limit_text),
         )
         return
-    if isinstance(error, ProjectReplacedError):
+    if failure is AnalysisFailure.PROJECT_REPLACED:
         show_error_dialog(
             window,
             QCoreApplication.translate("MainWindow", "Analysis not run"),
@@ -335,13 +431,11 @@ def on_analysis_failed(
             error,
         )
         return
-    # At this stage the distance field is already computed, and only an analysis of a project
-    # (which has a path) reaches it.
-    storing = stored or window._job_stage == STAGE_RESULTS_FILE
-    if storing and window._project_path is not None:
+    if failure is not AnalysisFailure.NOT_FINISHED:
+        assert window._project_path is not None  # only an analysis of a project is stored
         name = window._project_path.name
         reason = describe_error(error)
-        if stored:
+        if failure is AnalysisFailure.STORED_NOT_SHOWN:
             show_error_dialog(
                 window,
                 QCoreApplication.translate("MainWindow", "Cannot show analysis"),
@@ -354,8 +448,7 @@ def on_analysis_failed(
                 error,
             )
             return
-        if isinstance(error, (SolverProcessError, MemoryError)):
-            # The process ended or ran out of memory while it saved, perhaps after the save.
+        if failure is AnalysisFailure.MAYBE_STORED:
             show_error_dialog(
                 window,
                 QCoreApplication.translate("MainWindow", "Analysis may not be stored"),
@@ -395,7 +488,7 @@ def on_slice_changed(window: "MainWindow", _axis: int, _index: int) -> None:
 
 
 def clear_field(window: "MainWindow") -> None:
-    window._analysis_failed = False
+    window._analysis_failure = None
     window._clear_feeding_zones()
     window._shown = None
     window._shown_is_stored = False

@@ -534,9 +534,8 @@ reason. The words are fixed identifiers, not translated:
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
-  stored, but each ran on another model than the project's, has no modulus of the current
-  or a newer method version, or has the `analysis note:` about triangles that face the wrong
-  way), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
+  stored, but each ran on another model than the project's or has no modulus of the current
+  or a newer method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
   calculation is not stored in the project), `yield_not_stored` (step 9: the yield belongs to
   the gating calculation, for the gating mass and the riser volumes entered there, and is not
   stored either), `model_not_step` (step 10: the casting model
@@ -768,12 +767,14 @@ only is no disagreement while a way as wide exists on the other. `(joined on one
 that there is no way at all on the other grid; that counts as not converged. The limit is the
 largest change with which both grids allow the same true radius, so a change within it does not show
 that a radius is accurate. A neck without a known uncertainty is listed with `no limit known, not
-checked`; it does not change the verdict, but gives a warning. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
-stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
-memory, and says the figures come from one computer only. The time part has the meaning of the
-window's text: "the whole check took about L to H s on the measurement computer for 1 million
-voxels at h and more; fewer voxels took less; the measured shapes have few triangles; a model with
-many triangles takes longer". For an analysis
+checked`; it does not change the verdict, but gives a warning. From 625 000 inside
+voxels or 2.5 million cells in the box around the solid, both at h, where the window asks before the
+check, a `note:` on stderr gives the size that caused it, estimated at h/2 (eight times as many), the
+indicative time and memory, and says the figures come from one computer only. The time part has the
+meaning of the window's text: "the whole check took about L to H s on the measurement computer for
+shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles can take
+longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside
+voxels. For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
 lines can differ from those in the zone table, because the check measures them again, to the surface
 (unless two bodies face each other across less than one voxel diagonal). The convergence check
@@ -860,14 +861,22 @@ field was stored by an older version of the distance analysis, the first warning
 the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
 should be run again. A warning in the same place says so for an analysis from before mrFOUNDRY
 turned triangles that face the wrong way at import, when the model has such triangles; the modulus
-can then be wrong too. The convergence check calculates its own fields at h and h/2 with the current
-version, so its numbers can differ from those of the stored field above them. When a later version
+can then be wrong too. The stored warnings that come from such triangles, with their advice to repair
+the model, are left out when reading the model again turns the triangles: the new analysis is enough.
+When it cannot turn them, they stay. For a field from before version 5 of the distance analysis,
+which measured to the voxel centers, two notes come after the results, and again on stderr after
+the warnings. The `convergence note:` says that the convergence check
+calculates its own fields at h and h/2 with the current version, so its numbers cannot be compared
+with those of the stored field. The `padding note:`, where a warning advises to pad the necks, says
+that the padding can be too small. When a later version
 of the program stored the field, the first warning says that instead and advises to update
 mrFOUNDRY. Then come the warnings stored with the chosen analysis, which `mrf analyze` printed too
 (for example a gap closed on the grid or an unlikely length unit), then those of reading the model
 again, then those of the hot spots and of the two checks. A warning with the same text is printed once. A stored import
 warning whose text is outdated is left out when reading the model again gives the same warning in
-today's words. When more than four
+today's words. A stored warning about the voxel volume is
+left out when an older modulus method gave it: the command checks the volumes of its own moduli with
+the current method. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
 undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot

@@ -1,4 +1,4 @@
-"""Opening a project whose STEP model is refused today (#2165, #2792).
+"""Opening a project whose STEP model is refused today (#2165, #2792, #2820).
 
 Before #1892 and #1930 the STEP reader applied some placements wrong without a message, and before
 other checks it left out a part of the model or read it with a wrong size. An older project can
@@ -21,6 +21,7 @@ from mrfoundry.app.cli import main
 from mrfoundry.app.error_texts import describe_error
 from mrfoundry.geometry.model_readers import ModelImportError
 from mrfoundry.project import load_project, save_project
+from mrfoundry.workflow import StoredModelScaleError
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -43,6 +44,13 @@ _MAYBE_WRONG_SHAPE_TEXT = (
     "incomplete. Earlier versions of mrFOUNDRY did not refuse such a model, so any results "
     "stored in the project may come from a wrong shape: do not use them. Export the model again "
     "from CAD, as STL if STEP does not work, and create a new project from it. See the details."
+)
+_OTHER_SCALE_TEXT = (
+    "The STEP model in the project gives another length unit or scale today than the one stored "
+    "in the project. An earlier version of mrFOUNDRY may have read the model in the wrong size, "
+    "or another program may have changed the project file. Any results stored in the project may "
+    "have been calculated in the wrong size: do not use them. Create a new project from the STEP "
+    "file, check the size of the model there and run the analysis again. See the details."
 )
 _REFUSED = "STEP file places a shape with a transformation OCCT does not apply correctly (1 found, "
 
@@ -402,3 +410,89 @@ def test_the_other_reasons_keep_their_text_without_a_project(qapp: "QApplication
 
     assert describe_error(error) == _NEUTRAL_TEXT
     assert describe_error(error, opening_project=True) == _MAYBE_WRONG_SHAPE_TEXT
+
+
+def _inch_project(tmp_path: Path, *, unit: str, scale_to_m: float) -> Path:
+    """A project of a STEP file in inches without an uncertainty, stored with ``scale_to_m``.
+
+    A version before #352 stored millimeters for that file. It also made the solid and the results
+    1000 times too small; this project does not have those, because opening it does not read them.
+    """
+    model = _assembly(tmp_path)
+    text = model.read_text(encoding="latin-1")
+    text, uncertainties = re.subn(r"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT\(\(#\d+\)\)", "", text)
+    text, units = re.subn(
+        r"= \( LENGTH_UNIT\(\) NAMED_UNIT\(\*\) SI_UNIT\(\.MILLI\.,\.METRE\.\) \);",
+        "= ( CONVERSION_BASED_UNIT('INCH',#9002) LENGTH_UNIT() NAMED_UNIT(#9003) );",
+        text,
+    )
+    assert uncertainties, "write_step changed the layout this test edits"
+    assert units, "write_step changed the layout this test edits"
+    text = _with_entities(
+        text,
+        "#9002 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#9004);\n"
+        "#9003 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n"
+        "#9004 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );",
+    )
+    model.write_text(text, encoding="latin-1", newline="")
+    project = tmp_path / "old.mrcast"
+    assert main(["import", str(model), "-o", str(project)]) == 0
+    loaded = load_project(project)
+    reference = loaded.project.casting_model
+    assert reference is not None
+    assert (reference.original_units, reference.scale_to_m) == ("in", 0.0254)
+    stored = reference.model_copy(update={"original_units": unit, "scale_to_m": scale_to_m})
+    save_project(
+        loaded.project.model_copy(update={"casting_model": stored}),
+        project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+    return project
+
+
+def test_the_dialog_says_that_the_stored_results_may_be_of_the_wrong_size(
+    window: "MainWindow",
+    qapp: "QApplication",
+    tmp_path: Path,
+    dialogs: list[tuple[str, str, str]],
+) -> None:
+    project = _inch_project(tmp_path, unit="mm", scale_to_m=0.001)
+
+    for language in ("en", "pl"):
+        window.set_language(language)
+        assert window.open_project(project)
+        _finish_job(window, qapp)
+
+    (title, english, details), (_, polish, polish_details) = dialogs
+    assert title == "Cannot open project"
+    assert english == f"The project old.mrcast could not be opened:\n{_OTHER_SCALE_TEXT}"
+    translation = _polish(_OTHER_SCALE_TEXT)
+    assert translation
+    assert translation != _OTHER_SCALE_TEXT
+    assert polish.endswith(f":\n{translation}")
+    assert "as 'mm' (scale to meters 0.001)" in details
+    assert "gives 'in' (scale to meters 0.0254)" in details
+    assert polish_details == details
+
+
+def test_a_stored_unit_of_the_same_scale_keeps_the_neutral_text(
+    window: "MainWindow",
+    qapp: "QApplication",
+    tmp_path: Path,
+    dialogs: list[tuple[str, str, str]],
+) -> None:
+    assert window.open_project(_inch_project(tmp_path, unit="mm", scale_to_m=0.0254))
+    _finish_job(window, qapp)
+
+    ((_, text, _),) = dialogs
+    assert text.endswith(f":\n{_NEUTRAL_TEXT}")
+
+
+def test_a_model_of_another_scale_keeps_the_neutral_text_when_no_project_is_opened(
+    qapp: "QApplication",
+) -> None:
+    error = StoredModelScaleError("the project stores the casting model as ...")
+
+    assert describe_error(error) == _NEUTRAL_TEXT
+    assert describe_error(error, opening_project=True) == _OTHER_SCALE_TEXT
