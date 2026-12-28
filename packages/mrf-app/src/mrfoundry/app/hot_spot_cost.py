@@ -10,11 +10,11 @@ the texts share are defined here once: :data:`BYTES_PER_GIB` for that conversion
 :data:`REFINEMENT_VOXEL_FACTOR` (the cube of
 :data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`) for the counts at h/2.
 
-Every figure comes from ``docs/measurements/hot-spots.md``, section "Box and metal
-(2026-12-25)", except the memory of the window (below): software
-measurements of one Linux computer on fictitious shapes, 3 runs each, no castings. They are
-**indicative**: another PC, or a busy one, can need more. The memory figures are peaks polled every
-5 ms, so they are lower bounds of the true peak; nothing here is a prediction or a limit.
+Every figure comes from ``docs/measurements/hot-spots.md``, section "Box and metal (2026-12-25)",
+except the memory of the window (below): software measurements of one Linux computer on fictitious
+shapes, 3 runs each, no castings. They are **indicative**: another PC, or a busy one, can need
+more. The memory figures are peaks polled every 5 ms (window: 10 ms), so they are lower bounds of
+the true peak; nothing here is a prediction or a limit.
 
 * **Memory:** cells of the box times one figure plus voxels in the metal times another
   (:data:`MEMORY_BYTES_PER_CELL`, :data:`MEMORY_BYTES_PER_INSIDE_VOXEL`; for the check
@@ -98,7 +98,8 @@ BYTES_PER_GIB: int = 1024**3
 # the indicative count at h/2.
 REFINEMENT_VOXEL_FACTOR: float = REFINEMENT_FACTOR**3
 
-# All figures below: docs/measurements/hot-spots.md, section "Box and metal (2026-12-25)".
+# All figures below, except WINDOW_... and CONVERGENCE_WINDOW_...:
+# docs/measurements/hot-spots.md, section "Box and metal (2026-12-25)".
 
 # Hot spot step. The fit gave 16.19 B per cell and 37.43 B per voxel in the metal; plus 10 %.
 MEMORY_BYTES_PER_CELL: int = 18

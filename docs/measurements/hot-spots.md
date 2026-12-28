@@ -29,7 +29,9 @@ check. The app adds 10 % and rounds up, as in the section below.
 **How.** The real window, offscreen and without the 3D view, opened a project, showed its stored analysis and ran the job
 (`bench_window.py.txt`). A second process read the resident memory of the window and of all its child processes every
 10 ms. "Added" is the highest sum during the job minus the sum just before it. Shared libraries count once per process, and
-a peak shorter than 10 ms can be missed. A process that was forked and has not started its own program yet is left out:
+a peak shorter than 10 ms can be missed. The `child_...` fields of the raw data count every process below the window. With
+a STEP model that includes the STEP reader, which stays alive after the project was opened; it is in the sum before the
+job too, so it is not in "Added". A process that was forked and has not started its own program yet is left out:
 for a moment it shares all pages of the window. A first round without this rule counted the window twice in 2 of its 33
 runs; that round was thrown away and every row measured again.
 
@@ -80,11 +82,11 @@ these too:
 
 - **Time.** The ranges of the questions are still those of the section below. The plate with 1 290 432 triangles took 92 s in
   the window (89 to 92), longer than the 81.6 s at the end of the range of the step.
-- **More metal than measured.** For a solid block above about 3.4 x 10^7 voxels, more than any row here, the estimate of the
-  window falls below that of one process, which is far too high for a block. Such a size is an extrapolation, and the
-  question says so.
+- **More metal than measured.** For a solid block above about 3.7 x 10^7 voxels, more than any row here, the estimate of the
+  window falls below that of one process, which is far above what a block adds in one process (1736 against 1101 MiB at
+  3.0 x 10^7 voxels). Such a size is an extrapolation, and the question says so.
 - **Not measured:** Windows, where the child starts and shares memory in another way, the window with the 3D view, real
-  castings, and other numbers of threads.
+  castings, other numbers of threads, `tilted_cylinder` and `housing`, and the check with more than 193 728 triangles.
 
 ## Box and metal (2026-12-25)
 
@@ -99,8 +101,8 @@ fictitious shapes. They are not properties of castings, and another computer wil
 - The memory follows two counts: the cells of the whole box and the voxels in the metal. Bytes per voxel in the metal
   alone are no guide: from 25 to 472 B for the step on these shapes (largest run).
 - Estimate of the step: **18 B per cell of the box + 42 B per voxel in the metal**. Estimate of the convergence check:
-  **250 B per cell + 543 B per voxel**, both counted at h. No run of this page is above its estimate, but another
-  repeat can be: the memory differs from run to run.
+  **250 B per cell + 543 B per voxel**, both counted at h. No run of this section is above its estimate, but
+  another repeat can be: the memory differs from run to run.
 - The housing of #2619 (4.2 x 10^7 cells, 1.57 x 10^6 voxels in the metal) added at most 693 MiB; the estimate is
   791 MiB (132 MiB by the old formula). The plate with 80 bosses of #2688 added at most 801 MiB; the estimate is 1014 MiB
   (422 MiB by the old formula).
