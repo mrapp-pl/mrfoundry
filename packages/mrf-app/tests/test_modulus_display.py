@@ -17,6 +17,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -114,6 +115,13 @@ def test_an_exact_volume_has_an_interval_and_no_deviation() -> None:
     assert modulus_texts(tiny, counted=False).interval is None
     undefined = lost.model_copy(update={"modulus_m": None, "cooling_area_m2": 0.0})
     assert modulus_texts(undefined, counted=False).interval is None
+    # Surface with no metal on either side is not missing from A; surface lost to the grid is.
+    for quantity, expected in (
+        (MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY, None),
+        (MODULUS_UNATTRIBUTED_SURFACE_QUANTITY, texts.interval),
+    ):
+        warning = AnalysisWarning(code="low_confidence", message="area", quantity=quantity)
+        assert modulus_texts(lost, counted=False, warnings=[warning]).interval == expected
 
 
 def test_the_volume_method_follows_from_the_record_and_its_warnings() -> None:

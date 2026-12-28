@@ -742,7 +742,7 @@ class FieldPanel(QDockWidget):
         if analysis.modulus is None or not has_volume(analysis.modulus):
             return []
         counted = volume_is_counted(analysis.modulus, analysis.warnings)
-        texts = modulus_texts(analysis.modulus, counted=counted)
+        texts = modulus_texts(analysis.modulus, counted=counted, warnings=analysis.warnings)
         if not counted:
             lines = [self.tr("Volume V: exact, from the part of every voxel that is metal")]
             if texts.interval is not None:

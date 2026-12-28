@@ -33,6 +33,7 @@ from typing import Final, get_args
 
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_RTOL,
     SHAPE_FACTORS,
@@ -185,7 +186,9 @@ def volume_is_counted(record: ModulusRecord, warnings: Iterable[AnalysisWarning]
     return older or volume_count_reason(warnings) is not None
 
 
-def _interval(record: ModulusRecord) -> ModulusInterval | None:
+def _interval(record: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> ModulusInterval | None:
+    if any(w.quantity == MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY for w in warnings):
+        return None  # That surface has no metal on either side: it is not missing from A.
     missing_m2 = record.unattributed_area_m2
     possible_m2 = record.cooling_area_m2 + missing_m2
     if record.modulus_m is None or possible_m2 <= 0.0:
@@ -197,11 +200,14 @@ def _interval(record: ModulusRecord) -> ModulusInterval | None:
     return ModulusInterval(low, high, format_significant(100.0 * missing_m2 / possible_m2, 2))
 
 
-def modulus_texts(record: ModulusRecord, *, counted: bool = True) -> ModulusTexts:
+def modulus_texts(
+    record: ModulusRecord, *, counted: bool = True, warnings: Iterable[AnalysisWarning] = ()
+) -> ModulusTexts:
     """Return the modulus, volume, cooling area and voxel volume deviation as texts.
 
     With ``counted`` false (:func:`volume_is_counted`) there is no deviation, but the interval of
-    the modulus where casting surface is missing from the cooling area.
+    the modulus where casting surface is missing from the cooling area. Nor is there an interval
+    when the ``warnings`` of the analysis say that this surface has no metal on either side.
 
     The deviation is shown on the right side of the modulus tolerance
     :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL`
@@ -218,7 +224,7 @@ def modulus_texts(record: ModulusRecord, *, counted: bool = True) -> ModulusText
         volume_cm3=_number(m3_to_cm3(record.volume_m3)),
         area_cm2=_number(m2_to_cm2(record.cooling_area_m2)),
         volume_deviation_percent=deviation,
-        interval=None if counted else _interval(record),
+        interval=None if counted else _interval(record, warnings),
     )
 
 
