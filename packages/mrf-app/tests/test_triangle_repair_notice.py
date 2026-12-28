@@ -142,6 +142,7 @@ def test_only_an_old_grid_of_a_surface_with_turned_triangles_is_reported(
     assert predates_triangle_repair(record)
     (warning,) = old_distance_analysis_warnings(record)
     assert warning.quantity == UNTURNED_TRIANGLES_QUANTITY
+    assert "the feeding zones and their moduli" in warning.message
     # One notice names both causes (issue #2862).
     (both,) = old_distance_analysis_warnings(record.model_copy(update={"version": "4"}))
     assert (both.quantity, both.value) == (UNTURNED_TRIANGLES_QUANTITY, 4.0)
