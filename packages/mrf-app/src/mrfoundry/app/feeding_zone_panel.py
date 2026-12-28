@@ -63,7 +63,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, deficit_error_mm
+from mrfoundry.analysis.body_gaps import KeptApartBody, RiserGap
+from mrfoundry.analysis.feeding import (
+    FEEDING_RISER_GAP_QUANTITY,
+    FeedingAnalysis,
+    FeedingRoute,
+    deficit_error_mm,
+)
 from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, RouteComparison
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
 from mrfoundry.analysis.hot_spots import (
@@ -91,7 +97,7 @@ from mrfoundry.app.feeding_zone_rows import (
     without_repeated_wall,
     zone_rows,
 )
-from mrfoundry.app.field_panel import format_spacing_mm
+from mrfoundry.app.field_panel import GAP_DIGITS, format_spacing_mm
 from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB, REFINEMENT_VOXEL_FACTOR, HotSpotCost
 from mrfoundry.app.hot_spot_markers import zone_color_rgb
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
@@ -103,8 +109,9 @@ from mrfoundry.app.side_panel import (
     name_after_panel,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
-from mrfoundry.core.units import m_to_mm
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning
+from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS
 from mrfoundry.mesh.surface_attribution import (
     SURFACE_BODIES_QUANTITY,
     SURFACE_BORDER_WIDTH_QUANTITY,
@@ -830,8 +837,12 @@ class FeedingZonePanel(QDockWidget):
         return text.format(a=a, b=b, grid=grid, c=c, d=d, other=other)
 
     def _route_subject(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
-        """The zone of ``route`` and, for a fed zone, the neck with the largest deficit."""
+        """The zone of ``route`` and, for a fed zone, the neck with the largest deficit, unless
+        its route leads across a gap (:meth:`_gaps_text` gives the place then)."""
         if not route.necks:
+            return self.tr("Zone {zone}").format(zone=route.zone)
+        spacing_m = result.analysis.field.grid.spacing_m
+        if route.gaps:
             return self.tr("Zone {zone}").format(zone=route.zone)
         # The first of equal deficits, as in the message of mrfoundry.analysis.feeding.
         worst = max(route.necks, key=lambda neck: neck.deficit_m)
@@ -841,7 +852,17 @@ class FeedingZonePanel(QDockWidget):
             zone=route.zone,
             far=worst.far_zone,
             near=worst.near_zone,
-            position=self._position(worst.position_m, result.analysis.field.grid.spacing_m),
+            position=self._position(worst.position_m, spacing_m),
+        )
+
+    def _riser_gap_subject(self, gap: RiserGap, spacing_m: tuple[float, float, float]) -> str:
+        position = self._position(gap.place_m, spacing_m)
+        if len(gap.zones) == 1:
+            return self.tr("Riser zone {zone}, position {position} mm").format(
+                zone=gap.zones[0], position=position
+            )
+        return self.tr("Zones {first} and {second}, position {position} mm").format(
+            first=gap.zones[0], second=gap.zones[1], position=position
         )
 
     def risers_text(self) -> str:
@@ -947,12 +968,15 @@ class FeedingZonePanel(QDockWidget):
         result = self._routes
         if result is None:
             return ""
+        spacing_m = result.analysis.field.grid.spacing_m
+        at_risers = [w for w in result.warnings if w.quantity == FEEDING_RISER_GAP_QUANTITY]
         text = self._warning_list(
             [
                 self._warning_line(
                     analysis_warning(warning),
                     self._route_subject(result, route),
-                    " ".join(
+                    self._gaps_text(route, spacing_m)
+                    or " ".join(
                         filter(
                             None,
                             (
@@ -962,8 +986,16 @@ class FeedingZonePanel(QDockWidget):
                         )
                     ),
                 )
+                if route.kept_apart is None
+                else self._kept_apart_line(route.zone, route.kept_apart, spacing_m)
                 for route in result.routes
                 for warning in route.warnings
+            ]
+            + [
+                self._warning_line(
+                    analysis_warning(warning), self._riser_gap_subject(gap, spacing_m), ""
+                )
+                for gap, warning in zip(result.riser_gaps, at_risers, strict=True)
             ]
         )
         if self._old_field and advises_padding(result):
@@ -1095,6 +1127,58 @@ class FeedingZonePanel(QDockWidget):
             self.tr("[{zone} at h/2]").format(zone=fine) if zone is None else str(zone)
             for zone, fine in zip(route.fine_zones, route.fine.zones, strict=True)
         ]
+
+    def _gaps_text(self, route: FeedingRoute, spacing_m: tuple[float, float, float]) -> str:
+        """The gaps between bodies on ``route``, one sentence each; empty without one."""
+        sentences = []
+        for gap in route.gaps[:MAX_LISTED_PAIRS]:
+            text = (
+                self.tr("Zone {far} runs across a gap of {gap} mm at {position} mm.")
+                if len(gap.zones) == 1
+                else self.tr(
+                    "The neck between zones {far} and {near} lies in the gap between two bodies. "
+                    "The gap is {gap} mm wide, at {position} mm."
+                )
+            )
+            sentences.append(
+                text.format(
+                    far=gap.zones[0],
+                    near=gap.zones[-1],
+                    gap=self.number(format_significant(m_to_mm(gap.gap_m), GAP_DIGITS)),
+                    position=self._position(gap.place_m, spacing_m),
+                )
+            )
+        if len(route.gaps) > MAX_LISTED_PAIRS:
+            more = str(len(route.gaps) - MAX_LISTED_PAIRS)
+            sentences.append(self.tr("More gaps on this route: {count}.").format(count=more))
+        return " ".join(sentences)
+
+    def _kept_apart_line(
+        self, zone: int, near: KeptApartBody, spacing_m: tuple[float, float, float]
+    ) -> str:
+        """The warning of an unfed zone next to a body that the grid kept apart from its own. It
+        takes the place of the advice to add a riser: one may be drawn already."""
+        text = (
+            self.tr(
+                "This feeding zone is in a part of the casting without a riser, so it is not fed. "
+                "Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} "
+                "mm between two separate bodies, which the voxel grid keeps apart. If they form "
+                "one casting, merge them in CAD and repeat the analysis. If the gap is meant, add "
+                "a riser to this zone."
+            )
+            if near.has_riser
+            else self.tr(
+                "This feeding zone is in a part of the casting without a riser, so it is not fed. "
+                "Zone {zone} lies behind a gap of {gap} mm at {position} mm between two separate "
+                "bodies, which the voxel grid keeps apart. If they form one casting, merge them "
+                "in CAD and repeat the analysis. If the gap is meant, add a riser to this zone."
+            )
+        )
+        gap = format_significant(m_to_mm(near.gap_m), GAP_DIGITS)
+        subject = self.tr("Zone {zone}").format(zone=zone)
+        position = self._position(near.place_m, spacing_m)
+        text = text.format(zone=near.zone, gap=self.number(gap), position=position)
+        return f"• {subject}: {text}"
 
     def _inversion_text(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
         """That padding the necks alone is not enough when ``route`` has an inversion, or may not

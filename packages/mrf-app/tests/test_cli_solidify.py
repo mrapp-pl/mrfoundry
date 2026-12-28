@@ -516,6 +516,16 @@ def test_each_riser_has_its_own_time(bench: Bench) -> None:
     assert lines["body pin"] == "riser, no voxel on this grid, so no time"
     assert "pin" in err  # the domain warns about it
     assert "risers" not in lines
+    # A line for each riser that was solid before the casting, in the numbers of the lines above.
+    casting_s = lines["casting"].split(", ")[0].removeprefix("solid after ")
+    early = {label: text for label, text in lines.items() if label.startswith("note on body ")}
+    assert early == {
+        f"note on body {name}": f"riser {name!r} was solid after {time_s:.4g} s, before the "
+        f"casting ({casting_s}): from then on it feeds nothing"
+        for name, time_s in seconds.items()
+        if time_s < float(casting_s.removesuffix(" s"))
+    }
+    assert "note on body small" in early
 
 
 def _crossed_bar(path: Path) -> None:
