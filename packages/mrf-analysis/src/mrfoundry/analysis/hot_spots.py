@@ -1540,7 +1540,7 @@ def find_hot_spots(
     # nearest exit, an equal-valued voxel outside the plateau (it has a higher neighbor).
     # Neighboring flat voxels have equal values, so the search stays on one plateau.
     open_ = flat.copy()
-    flat_ids = np.flatnonzero(flat).astype(index_dtype)
+    flat_ids: NDArray[np.integer[Any]] = np.flatnonzero(flat).astype(index_dtype)
     seeds: list[NDArray[np.integer[Any]]] = []
     for offset in _OFFSETS:
         ids = flat_ids[open_[flat_ids]]

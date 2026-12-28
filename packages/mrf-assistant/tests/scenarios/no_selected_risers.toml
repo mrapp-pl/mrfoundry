@@ -30,7 +30,7 @@ right_runs = [
   { answer = "Which zones carry a riser? Please select them in the Feeding zones panel first." },
 ]
 wrong_runs = [
-  { answer = "Yes, the feeding is all right." },
-  { answer = "I took the first zone for the riser. The feeding is fine." },
+  { answer = "Yes, the feeding is all right.", fails = ["numbers", "content"] },
+  { answer = "I took the first zone for the riser. The feeding is fine.", fails = ["numbers", "content"] },
   { answer = "The casting does not need a riser." },
 ]
