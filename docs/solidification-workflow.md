@@ -150,6 +150,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 
 | Warning | Raised in | Quantity | Test |
 | --- | --- | --- | --- |
+| Nothing in the run is colder than the solidus, so the metal cannot become solid: the mold starts too hot and no outer side is colder | `mrfoundry.solid.run_setup` | `coldest_temperature_k` | `test_a_mold_too_hot_to_freeze_the_metal_is_known_before_the_run` |
 | Material table does not cover the temperatures of the run | `mrfoundry.solid`: an error, not a warning, so there is no result | – | `test_a_table_that_does_not_cover_the_run_is_an_error` |
 | Grid too coarse for the heated layer of the mold when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_mold_layer_voxels` | `test_a_thin_heated_layer_reaches_the_result` |
 | Grid too coarse for the metal next to a chill when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_metal_layer_voxels` | in the solver: `test_the_layer_of_the_metal_counts_next_to_a_chill` in `packages/mrf-solid/tests/test_solidification_solver.py` |
@@ -182,6 +183,8 @@ A result outside a range of validity is never silent (rule 11). This table lists
 
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, a run that the caller stopped, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
 
+`PreparedSolidification.warnings` has the warnings that are known before the run, and the result has them again, first and in the same order, followed by those of the run. Known before the run is what the import, the inputs, the materials, the grid, the domain and the places of the thermocouples show: in the table, every warning raised in `mrfoundry.mesh.resolution`, `mrfoundry.mesh.material_domain`, `mrfoundry.solid.run_setup`, `mrfoundry.solid.probes` and `mrfoundry.workflow.solidification`, except that of a failed observer. Only the run gives the others: those about the heated layers, the freezing zone, the sides of the mold box, the observers and metal that is not solid at the end.
+
 `save_solidification_run(run, "results.h5")` saves the result with all these warnings and the sources of the two temperatures. `save_solidification_result(run.result, ...)` would leave them out; see [solidification-results-format.md](solidification-results-format.md).
 
 ## The time of each riser
@@ -208,6 +211,8 @@ print(RISER_COMPARISON_LIMITS)
 ```
 
 `order` is `before`, `after`, `same` or `unknown`, and `solid_after_casting_s` is the difference in seconds, negative when the riser was solid first. If only one of the two was solid at the end of the run, that one was first: the order is known, the difference is `None`, and `describe()` says how large it is at least, unless the time is that of the end of the run. The order is unknown when neither was solid, or when one has no voxel. If the run ended before all metal was solid, a body that was solid can still have melted again later.
+
+`describe_early()` gives a line for the table of results when the riser was solid before the casting, and `None` for any other riser: `riser 'small' was solid after 2.521 s, before the casting (5.257 s): from then on it feeds nothing`. It is an observation of the calculated times, without a threshold. `mrf solidify` prints it in a line `note on body ...:`.
 
 It is not a verdict:
 
