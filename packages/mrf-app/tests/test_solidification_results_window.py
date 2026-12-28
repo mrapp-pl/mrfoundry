@@ -1,0 +1,746 @@
+"""The series of a results file and the window that plays them.
+
+The runs use FICTITIOUS materials (``fictitious_solidification.py``). The expected values are read
+from the file with h5py, not through the code under test. The model has no symmetry, so a swapped
+or mirrored axis gives other values.
+"""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+import importlib
+import inspect
+import shutil
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import h5py
+import numpy as np
+import pytest
+import trimesh
+from numpy.typing import NDArray
+
+from mrfoundry.app import cli_solidify, solidification_series
+from mrfoundry.app.cli_profile import public_layer
+from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.solidification_series import (
+    SolidificationPlayback,
+    load_playback,
+    playback_of,
+    solid_fraction_series,
+    temperature_series,
+)
+from mrfoundry.core.profile import ProfileResolver, load_profile
+from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.solid import (
+    RESULTS_FORMAT_VERSION,
+    ResultsFileTooLargeError,
+    RunSettings,
+    SolidificationResult,
+    load_solidification_result,
+    save_solidification_result,
+)
+from mrfoundry.workflow import (
+    BodyRole,
+    MoldAssemblyBody,
+    SolidificationInputs,
+    SolidificationRun,
+    SourcedValue,
+    run_solidification,
+    save_solidification_run,
+)
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
+
+pytestmark = pytest.mark.gui
+
+_TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
+if _TESTS_DIRECTORY not in sys.path:
+    sys.path.append(_TESTS_DIRECTORY)
+fake = importlib.import_module("fictitious_solidification")
+
+_READ_TIMEOUT_S = 60.0
+_ZERO_CELSIUS_K = 273.15
+_VOXEL_M = 0.005
+_SAND_M = 0.02
+_SAND_CELLS = 4
+"""Layers of sand on each side: ``_SAND_M`` in voxels of ``_VOXEL_M``."""
+_METAL_SHAPE = (8, 6, 7)
+"""The metal of :func:`_run` in voxels: 40 x 30 x (20 + 15) mm."""
+
+
+def _run(folder: Path, *, stop: bool = False) -> SolidificationRun:
+    """A block of 40 x 30 x 20 mm with a riser of 15 mm on one corner."""
+    registry = build_reader_registry()
+    meshes = []
+    for name, bounds in {
+        "block": ((0, 0, 0), (40, 30, 20)),
+        "riser": ((0, 0, 20), (15, 15, 35)),
+    }.items():
+        trimesh.creation.box(bounds=bounds).export(folder / f"{name}.stl")
+        meshes.append(registry.read(folder / f"{name}.stl", "mm").mesh)
+    layer = public_layer()
+    assert layer is not None
+    profile = load_profile(
+        fake.write_profile(folder / "profile"), public_materials_dir=layer.materials_dir
+    )
+    return run_solidification(
+        meshes[0],
+        SolidificationInputs(
+            settings=RunSettings(
+                end_time_s=1000.0, output_times_s=(0.5, 1.5), stop_when_solid=True
+            ),
+            alloy_id=fake.ALLOY,
+            sand_material=fake.SAND,
+            pour_temperature_k=SourcedValue(1000.0, ()),
+            mold_temperature_k=SourcedValue(300.0, ()),
+            sand_thickness_m=_SAND_M,
+            spacing_m=_VOXEL_M,
+            bodies=(MoldAssemblyBody("top", BodyRole.RISER, meshes[1]),),
+        ),
+        resolver=ProfileResolver(profile),
+        stop_requested=(lambda: True) if stop else None,
+    )
+
+
+@pytest.fixture(scope="module")
+def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The files of the tests; no test changes one."""
+    return tmp_path_factory.mktemp("results")
+
+
+@pytest.fixture(scope="module")
+def results(folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The file of a finished run."""
+    path = folder / "run.h5"
+    save_solidification_run(_run(tmp_path_factory.mktemp("run")), path)
+    return path
+
+
+@pytest.fixture(scope="module")
+def stopped(folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The file of a run that the user stopped."""
+    path = folder / "stopped.h5"
+    save_solidification_run(_run(tmp_path_factory.mktemp("stopped"), stop=True), path)
+    return path
+
+
+def _changed(results: Path, name: str, **changes: Any) -> Path:
+    """A results file like ``results`` with other fields of the result."""
+    path = results.with_name(name)
+    if not path.exists():
+        result = dataclasses.replace(load_solidification_result(results), **changes)
+        save_solidification_result(result, path)
+    return path
+
+
+@pytest.fixture(scope="module")
+def no_fraction(results: Path) -> Path:
+    """The file of an alloy without a solid fraction."""
+    outputs = load_solidification_result(results).outputs
+    return _changed(
+        results,
+        "no fraction.h5",
+        outputs=tuple(dataclasses.replace(state, solid_fraction=None) for state in outputs),
+    )
+
+
+@pytest.fixture(scope="module")
+def one_frame(results: Path) -> Path:
+    return _changed(
+        results, "one frame.h5", outputs=load_solidification_result(results).outputs[-1:]
+    )
+
+
+@pytest.fixture
+def switcher(qapp: QApplication) -> Iterator[LanguageSwitcher]:
+    switcher = LanguageSwitcher(qapp)
+    yield switcher
+    switcher.set_language("en")
+
+
+@pytest.fixture
+def make_window(
+    qapp: QApplication,
+    switcher: LanguageSwitcher,
+    dispose_window: Callable[[QApplication, QWidget], None],
+) -> Iterator[Callable[..., SolidificationResultsWindow]]:
+    from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
+
+    windows: list[SolidificationResultsWindow] = []
+
+    def make(*, view_3d: bool = False) -> SolidificationResultsWindow:
+        windows.append(
+            SolidificationResultsWindow(
+                view_3d=view_3d, decimal_point=lambda: language_decimal_point(switcher.language)
+            )
+        )
+        return windows[-1]
+
+    yield make
+    for window in windows:
+        dispose_window(qapp, window)
+
+
+def _open(qapp: QApplication, window: SolidificationResultsWindow, path: Path) -> bool:
+    """Open ``path`` and wait until it has been read; return whether it is shown."""
+    ended: list[bool] = []
+    window.reading_finished.connect(ended.append)
+    assert window.open_file(path)
+    _wait(qapp, lambda: bool(ended))
+    window.reading_finished.disconnect(ended.append)
+    assert not window.is_busy
+    return ended[0]
+
+
+def _wait(qapp: QApplication, done: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + _READ_TIMEOUT_S
+    while not done():
+        assert time.monotonic() < deadline
+        qapp.processEvents()
+        time.sleep(0.001)
+
+
+def _in_file(path: Path, name: str) -> NDArray[np.float64]:
+    """A field of the file with the axes output, x, y, z."""
+    with h5py.File(path, "r") as file:
+        return np.asarray(file[name][()], dtype=np.float64).transpose(0, 3, 2, 1)
+
+
+def _metal_in_file(path: Path) -> NDArray[np.bool_]:
+    """The metal cells: those with a solid fraction."""
+    metal: NDArray[np.bool_] = ~np.isnan(_in_file(path, "solid_fraction")[0])
+    return metal
+
+
+# -- the series ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("make", "name", "unit"),
+    [(temperature_series, "temperature_k", "K"), (solid_fraction_series, "solid_fraction", "1")],
+)
+def test_the_frames_are_the_values_and_times_of_the_file(
+    results: Path,
+    make: Callable[[SolidificationResult], solidification_series.FieldSeries | None],
+    name: str,
+    unit: str,
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesSource
+
+    series = make(load_solidification_result(results))
+    assert isinstance(series, TimeSeriesSource)
+    assert series.unit == unit
+    with h5py.File(results, "r") as file:
+        times = file["output_time_s"][()].tolist()
+    assert times[:2] == [0.5, 1.5]
+    assert len(times) == series.frame_count == 3
+    assert [series.frame_time_s(index) for index in range(series.frame_count)] == times
+
+    metal, field = _metal_in_file(results), _in_file(results, name)
+    inside = tuple(slice(_SAND_CELLS, _SAND_CELLS + n) for n in _METAL_SHAPE)
+    assert metal[inside].sum() == metal.sum() == 8 * 6 * 4 + 3 * 3 * 3
+    np.testing.assert_array_equal(series.grid.mask, metal[inside])
+    for index in range(series.frame_count):
+        expected = np.where(metal, field[index], np.nan)[inside]
+        np.testing.assert_array_equal(series.frame_values(index), expected)
+        assert np.isnan(series.frame_values(index)).any()  # the box has cells of sand
+        assert not series.frame_values(index).flags.writeable
+    # The values differ within a frame and between frames, else the comparison shows little.
+    assert np.unique(field[1][metal]).size > 10
+    assert not np.array_equal(field[1][metal], field[2][metal])
+
+
+def test_the_grid_lies_where_the_metal_is(results: Path) -> None:
+    grid = temperature_series(load_solidification_result(results)).grid
+    assert grid.mask.shape == _METAL_SHAPE
+    assert grid.origin_m == pytest.approx((0.0, 0.0, 0.0), abs=1e-12)
+    assert grid.spacing_m == pytest.approx((_VOXEL_M,) * 3)
+
+
+def test_the_playback_keeps_no_array_of_the_result(results: Path) -> None:
+    result = load_solidification_result(results)
+    playback = playback_of(result)
+    assert playback.solid_fraction is not None
+    for series in (playback.temperature, playback.solid_fraction):
+        for frame in series.frames:
+            assert frame.base is None
+            assert not any(np.shares_memory(frame, state.temperature_k) for state in result.outputs)
+    assert playback.end_time_s == result.end_time_s
+    assert playback.has_workflow_record
+    assert not playback.stopped
+
+
+def test_an_alloy_without_a_solid_fraction_has_no_such_series(no_fraction: Path) -> None:
+    result = load_solidification_result(no_fraction)
+    assert solid_fraction_series(result) is None
+    assert load_playback(no_fraction).solid_fraction is None
+
+
+def test_the_series_module_does_not_import_qt() -> None:
+    tree = ast.parse(inspect.getsource(solidification_series))
+    modules = [
+        node.module or ""
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module != "__future__"
+    ]
+    assert not [name for name in modules if "PySide6" in name or name.endswith("_view")]
+
+
+# -- the window ----------------------------------------------------------------------------
+
+
+def _drawn(window: SolidificationResultsWindow) -> NDArray[np.float64]:
+    assert window.player is not None
+    values = window.player.shown_values()
+    assert values is not None
+    return values
+
+
+def test_both_quantities_are_drawn_in_their_units(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window(view_3d=True)
+    assert _open(qapp, window, results)
+    assert window.player is not None
+    assert [
+        window.quantity_combo.itemText(item) for item in range(window.quantity_combo.count())
+    ] == ["Temperature", "Solid fraction"]
+
+    metal = _metal_in_file(results)
+    # The cells of the 3D view are in the order of VTK, x fastest.
+    order = np.flatnonzero(metal.ravel(order="F"))
+    kelvin, fraction = _in_file(results, "temperature_k"), _in_file(results, "solid_fraction")
+    assert window.player.legend_title() == "Temperature [°C]"
+    for index in range(len(kelvin)):
+        window.player.set_frame(index)
+        expected = kelvin[index].ravel(order="F")[order] - _ZERO_CELSIUS_K
+        np.testing.assert_allclose(_drawn(window), expected, rtol=0, atol=1e-9)
+    assert window.player.value_range == pytest.approx(
+        (kelvin[:, metal].min() - _ZERO_CELSIUS_K, kelvin[:, metal].max() - _ZERO_CELSIUS_K)
+    )
+
+    window.player.set_frame(2)
+    window.quantity_combo.setCurrentIndex(1)
+    assert window.player.frame_index == 2
+    assert window.player.legend_title() == "Solid fraction [%]"
+    np.testing.assert_allclose(
+        _drawn(window), 100.0 * fraction[2].ravel(order="F")[order], rtol=0, atol=1e-9
+    )
+    assert window.player.value_range == (0.0, 100.0)
+    # Opaque, or the far side of the casting shines through the near one.
+    actor = window.player._actor
+    assert actor.GetMapper().GetLookupTable().IsOpaque()
+    # One player, one color bar: the one before is gone from the view.
+    assert window.plotter is not None
+    assert len(window.plotter.scalar_bars) == 1
+
+
+def test_another_quantity_keeps_the_speed_and_goes_on_playing(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    before = window.player
+    assert before is not None
+    before.speed_combo.setCurrentIndex(0)
+    before.set_frame(1)
+    before.play()
+    window.quantity_combo.setCurrentIndex(1)
+    after = window.player
+    assert after is not None
+    assert after is not before
+    assert not before.is_playing
+    assert after.is_playing
+    assert (after.frame_index, after.frames_per_second) == (1, before.frames_per_second)
+
+
+def test_without_opengl_only_the_controls_work(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window()
+    assert window.plotter is None
+    assert window.view_unavailable_label is not None
+    assert "3D view is not available" in window.view_unavailable_label.text()
+    assert _open(qapp, window, results)
+    assert window.player is not None
+    window.player.play()
+    window.player.timer.timeout.emit()
+    assert window.player.frame_index == 1
+    assert "Frame 2 of" in window.player.time_label.text()
+    assert "t = 1.5 s" in window.player.time_label.text()
+
+
+def test_the_window_shows_the_file_and_what_to_know_about_it(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    messages = ("first <b>made-up</b> warning", "second made-up warning")
+    path = _changed(
+        results,
+        "a <b>&name.h5" if sys.platform != "win32" else "a &name.h5",
+        workflow_provenance=None,
+        warnings=tuple(
+            RuleWarning(code=WarningCode.LOW_CONFIDENCE, message=text, quantity="made_up")
+            for text in (*messages, messages[0])
+        ),
+    )
+    window = make_window()
+    assert window.file_label.text() == "No results file is open."
+    assert not window.quantity_combo.isEnabled()
+    assert _open(qapp, window, path)
+    assert window.path == path
+    assert window.file_label.text() == f"File: {path.name}"
+    assert window.windowTitle() == f"{path.name} - Solidification results"
+    assert window.message_label.isHidden()
+    assert window.warnings_text.toPlainText() == "• " + "\n• ".join(messages)
+    assert window.warnings_label.text() == "Warnings in the file, in English (2):"
+    assert cli_solidify.NOT_VALIDATED in window.notes_label.text().lower()
+    assert "stopped" not in window.notes_label.text()
+    # Without the record of a workflow, whose warnings can then be missing.
+    assert "warnings of the run can be missing" in window.notes_label.text()
+
+
+def test_all_warnings_of_a_run_are_shown(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    warnings = load_solidification_result(results).warnings
+    assert warnings
+    for warning in warnings:
+        assert f"• {warning.message}" in window.warnings_text.toPlainText()
+    assert "warnings of the run can be missing" not in window.notes_label.text()
+
+
+def test_an_alloy_without_a_solid_fraction_offers_only_the_temperature(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    no_fraction: Path,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    window.quantity_combo.setCurrentIndex(1)
+    # The chosen quantity does not exist in the next file.
+    assert _open(qapp, window, no_fraction)
+    assert window.quantity_combo.count() == 1
+    assert window.quantity_combo.currentText() == "Temperature"
+    assert window.player is not None
+    assert window.player.legend_title() == "Temperature [°C]"
+
+
+def test_a_stopped_run_says_so(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], stopped: Path
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, stopped)
+    end = load_solidification_result(stopped).end_time_s
+    assert f"The run was stopped early, at {end:.4g} s." in window.notes_label.text()
+
+
+def test_one_frame_is_shown_and_does_not_play(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], one_frame: Path
+) -> None:
+    window = make_window(view_3d=True)
+    assert _open(qapp, window, one_frame)
+    assert window.player is not None
+    assert window.player.time_label.text().startswith("Frame 1 of 1, t = ")
+    window.player.play_button.click()
+    assert not window.player.is_playing
+    metal = _metal_in_file(one_frame)
+    drawn = np.sort(_drawn(window)) + _ZERO_CELSIUS_K
+    np.testing.assert_allclose(drawn, np.sort(_in_file(one_frame, "temperature_k")[0][metal]))
+
+
+def test_the_texts_follow_the_language(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    stopped: Path,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, stopped)
+    assert not _open(qapp, window, stopped.with_name("missing.h5"))
+    assert window.player is not None
+    window.player.set_frame(window.player.source.frame_count - 1)
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert window.windowTitle() == "stopped.h5 - Wyniki krzepnięcia"
+    assert window.file_label.text() == "Plik: stopped.h5"
+    assert window.quantity_combo.itemText(1) == "Udział fazy stałej"
+    assert window.player.legend_title() == "Temperatura [°C]"
+    end = load_solidification_result(stopped).end_time_s
+    assert "." in f"{end:.4g}"
+    shown = f"{end:.4g}".replace(".", ",")
+    assert f"w chwili {shown} s." in window.notes_label.text()
+    assert "nieporównana z pomiarami" in window.notes_label.text()
+    assert window.player.time_label.text().endswith(" s")
+    assert "," in window.player.time_label.text().split("t = ")[1]
+    assert window.message_label.text() == "Nie otwarto pliku missing.h5. Nie znaleziono pliku."
+    # A player made in Polish starts with the comma.
+    window.quantity_combo.setCurrentIndex(1)
+    assert window.player.legend_title() == "Udział fazy stałej [%]"
+    assert "," in window.player.time_label.text().split("t = ")[1]
+
+
+# -- files that cannot be shown ------------------------------------------------------------
+
+
+def _damaged(results: Path, folder: Path) -> Path:
+    path = folder / "damaged.h5"
+    data = bytearray(results.read_bytes())
+    kelvin = load_solidification_result(results).outputs[1].temperature_k.T.tobytes()
+    place = data.index(kelvin[:4096])
+    data[place + 100] ^= 0xFF
+    path.write_bytes(data)
+    return path
+
+
+def _newer(results: Path, folder: Path) -> Path:
+    path = folder / "newer.h5"
+    shutil.copyfile(results, path)
+    with h5py.File(path, "r+") as file:
+        file.attrs.modify("format_version", np.int64(RESULTS_FORMAT_VERSION + 1))
+    return path
+
+
+def _older(results: Path, folder: Path) -> Path:
+    path = folder / "older.h5"
+    shutil.copyfile(results, path)
+    with h5py.File(path, "r+") as file:
+        file.attrs.modify("format_version", np.int64(1))
+    return path
+
+
+def _text_file(_results: Path, folder: Path) -> Path:
+    path = folder / "notes.h5"
+    path.write_text("not a results file", "utf-8")
+    return path
+
+
+def _other_hdf5(_results: Path, folder: Path) -> Path:
+    path = folder / "other.h5"
+    with h5py.File(path, "w") as file:
+        file["temperature_k"] = np.zeros(3)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("make", "reason"),
+    [
+        (lambda _results, folder: folder / "missing.h5", "The file was not found."),
+        (lambda _results, folder: folder, "The path is a folder, not a file."),
+        (_damaged, "It is damaged or is not a results file of a solidification run."),
+        (_text_file, "It is damaged or is not a results file of a solidification run."),
+        (_other_hdf5, "It is damaged or is not a results file of a solidification run."),
+        (_newer, "It was made by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it."),
+        (_older, "This version of mrFOUNDRY does not read its format. Run the simulation again."),
+    ],
+    ids=["missing", "folder", "damaged", "text", "other HDF5", "newer", "older"],
+)
+def test_a_file_that_cannot_be_shown_leaves_the_open_result(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    tmp_path: Path,
+    make: Callable[[Path, Path], Path],
+    reason: str,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    player = window.player
+    assert player is not None
+    window.quantity_combo.setCurrentIndex(1)
+    player = window.player
+    assert player is not None
+    player.set_frame(2)
+    notes, warnings = window.notes_label.text(), window.warnings_text.toPlainText()
+
+    path = make(results, tmp_path)
+    assert not _open(qapp, window, path)
+    assert window.message_label.text() == f"{path.name} was not opened. {reason}"
+    assert not window.message_label.isHidden()
+    assert window.player is player
+    assert (player.frame_index, window.quantity_combo.currentIndex()) == (2, 1)
+    assert window.path == results
+    assert window.file_label.text() == "File: run.h5"
+    assert window.notes_label.text() == notes
+    assert window.warnings_text.toPlainText() == warnings
+    assert window.open_button.isEnabled()
+
+    # The next file that opens takes the message away.
+    assert _open(qapp, window, results)
+    assert window.message_label.text() == ""
+    assert window.message_label.isHidden()
+
+
+def test_the_first_file_can_fail_as_well(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], tmp_path: Path
+) -> None:
+    window = make_window(view_3d=True)
+    assert not _open(qapp, window, tmp_path / "missing.h5")
+    assert window.message_label.text() == "missing.h5 was not opened. The file was not found."
+    assert window.file_label.text() == "No results file is open."
+    assert window.player is None
+    assert window.path is None
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (
+            ResultsFileTooLargeError(
+                "made up", size_bytes=9_500_000_000, limit_bytes=8_000_000_000
+            ),
+            "It holds 9500.0 MB of data, more than the 8000.0 MB that can be read.",
+        ),
+        (MemoryError(), "There is not enough memory to read it. Close other programs."),
+    ],
+    ids=["too large", "memory"],
+)
+def test_a_file_that_is_too_large_says_so(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    reason: str,
+) -> None:
+    def fail(_path: Path) -> SolidificationPlayback:
+        raise error
+
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.load_playback", fail)
+    window = make_window()
+    assert not _open(qapp, window, results)
+    assert window.message_label.text() == f"run.h5 was not opened. {reason}"
+
+
+def test_without_h5py_the_window_says_what_is_missing(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("mrfoundry.solid.results_file.h5py", None)  # as after a failed import
+    window = make_window()
+    assert not _open(qapp, window, results)
+    assert window.message_label.text() == (
+        "run.h5 was not opened. This installation cannot read results files, because it has no "
+        "h5py component."
+    )
+
+
+# -- reading and closing -------------------------------------------------------------------
+
+
+def test_the_file_is_read_in_another_thread_and_the_window_stays_open(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    go_on = threading.Event()
+    threads: list[int] = []
+
+    def slow(path: Path) -> SolidificationPlayback:
+        threads.append(threading.get_ident())
+        assert go_on.wait(_READ_TIMEOUT_S)
+        return load_playback(path)
+
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.load_playback", slow)
+    window = make_window()
+    window.show()
+    try:
+        assert window.open_file(results)  # returns while the file is still read
+        assert window.is_busy
+        assert window.message_label.text() == "Reading run.h5..."
+        assert not window.open_button.isEnabled()
+        assert not window.open_file(results)
+        assert not window.close()
+        assert window.isVisible()
+        assert window.message_label.text().startswith("run.h5 is still being read.")
+    finally:
+        go_on.set()
+    _wait(qapp, lambda: not window.is_busy)
+    assert threads
+    assert threads[0] != threading.get_ident()
+    assert window.player is not None
+    assert window.message_label.text() == ""
+    assert window.close()
+
+
+def test_closing_stops_the_player_and_frees_the_view(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window(view_3d=True)
+    assert _open(qapp, window, results)
+    player, plotter = window.player, window.plotter
+    assert player is not None
+    assert plotter is not None
+    player.play()
+    assert player.is_playing
+    assert window.close()
+    assert not player.is_playing
+    assert window.player is None
+    assert window.plotter is None
+    assert plotter._closed
+    assert not window.open_file(results)
+    assert not window.is_busy
+
+
+def test_the_button_opens_the_chosen_file(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    answers = iter([("", ""), (str(results), "")])
+    folders: list[str] = []
+
+    def answer(_parent: object, _title: str, folder: str, _filter: str) -> tuple[str, str]:
+        folders.append(folder)
+        return next(answers)
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(answer))
+    window = make_window()
+    window.open_button.click()  # canceled
+    assert not window.is_busy
+    window.open_button.click()
+    _wait(qapp, lambda: not window.is_busy)
+    assert window.path == results
+    assert folders == ["", ""]
+
+
+def test_no_shortcut_letter_is_used_twice(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    for language in ("en", "pl"):
+        switcher.set_language(language)
+        qapp.processEvents()
+        player = window.player
+        assert player is not None
+        letters = [window.open_button.text(), window.quantity_label.text()]
+        letters += [player.speed_label.text(), player.play_button.text()]
+        player.play()
+        letters.append(player.play_button.text())
+        player.pause()
+        # Play and Pause are one button, which has one of its two texts at a time.
+        used = [text[text.index("&") + 1].lower() for text in letters]
+        assert len(set(used[:4])) == 4, used
+        assert used[4] not in used[:3], used

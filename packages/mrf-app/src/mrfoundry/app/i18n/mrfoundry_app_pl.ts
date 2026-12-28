@@ -3943,6 +3943,113 @@ wall [mm]</source>
     </message>
 </context>
 <context>
+    <name>SolidificationResultsWindow</name>
+    <message>
+        <source>Open results file</source>
+        <translation>Otwórz plik wyników</translation>
+    </message>
+    <message>
+        <source>Results files (*.h5);;All files (*)</source>
+        <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Temperature</source>
+        <translation>Temperatura</translation>
+    </message>
+    <message>
+        <source>Solid fraction</source>
+        <translation>Udział fazy stałej</translation>
+    </message>
+    <message>
+        <source>{file} is still being read. Close the window when it has been read.</source>
+        <translation>Trwa wczytywanie pliku {file}. Zamknij okno, gdy się zakończy.</translation>
+    </message>
+    <message>
+        <source>Reading {file}...</source>
+        <translation>Wczytywanie pliku {file}...</translation>
+    </message>
+    <message>
+        <source>{file} was not opened. {reason}</source>
+        <translation>Nie otwarto pliku {file}. {reason}</translation>
+    </message>
+    <message>
+        <source>This installation cannot read results files, because it has no h5py component.</source>
+        <translation>Ta instalacja nie może czytać plików wyników, ponieważ brakuje w niej składnika h5py.</translation>
+    </message>
+    <message>
+        <source>It was made by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
+        <translation>Plik utworzono w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
+    </message>
+    <message>
+        <source>This version of mrFOUNDRY does not read its format. Run the simulation again.</source>
+        <translation>Ta wersja mrFOUNDRY nie czyta formatu tego pliku. Wykonaj symulację ponownie.</translation>
+    </message>
+    <message>
+        <source>It holds {size} MB of data, more than the {limit} MB that can be read.</source>
+        <translation>Plik zawiera {size} MB danych, więcej niż {limit} MB, które można wczytać.</translation>
+    </message>
+    <message>
+        <source>It is damaged or is not a results file of a solidification run.</source>
+        <translation>Plik jest uszkodzony lub nie jest plikiem wyników symulacji krzepnięcia.</translation>
+    </message>
+    <message>
+        <source>There is not enough memory to read it. Close other programs.</source>
+        <translation>Za mało pamięci, aby wczytać plik. Zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>Simulation of the heat flow, not compared with measured castings.</source>
+        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach.</translation>
+    </message>
+    <message>
+        <source>Only the metal is shown, without the mold.</source>
+        <translation>Pokazany jest tylko metal, bez formy.</translation>
+    </message>
+    <message>
+        <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>
+        <translation>Symulację zatrzymano przed końcem, w chwili {time}. Ostatnia klatka pokazuje tę chwilę, a nie zadany czas końcowy.</translation>
+    </message>
+    <message>
+        <source>The file does not say how the run was prepared, so warnings of the run can be missing.</source>
+        <translation>Plik nie zawiera informacji o przygotowaniu symulacji, więc może w nim brakować jej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>&amp;Open results file...</source>
+        <translation>O&amp;twórz plik wyników...</translation>
+    </message>
+    <message>
+        <source>&amp;Quantity:</source>
+        <translation>Wi&amp;elkość:</translation>
+    </message>
+    <message>
+        <source>The 3D view is not available: this computer does not support OpenGL {version}. Install or update the graphics card driver.</source>
+        <translation>Widok 3D jest niedostępny: ten komputer nie obsługuje OpenGL {version}. Zainstaluj lub zaktualizuj sterownik karty graficznej.</translation>
+    </message>
+    <message>
+        <source>Solidification results</source>
+        <translation>Wyniki krzepnięcia</translation>
+    </message>
+    <message>
+        <source>No results file is open.</source>
+        <translation>Nie otwarto żadnego pliku wyników.</translation>
+    </message>
+    <message>
+        <source>{file} - Solidification results</source>
+        <translation>{file} - Wyniki krzepnięcia</translation>
+    </message>
+    <message>
+        <source>File: {file}</source>
+        <translation>Plik: {file}</translation>
+    </message>
+    <message>
+        <source>Warnings in the file, in English ({count}):</source>
+        <translation>Ostrzeżenia w pliku, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>The file holds no warnings.</source>
+        <translation>Plik nie zawiera ostrzeżeń.</translation>
+    </message>
+</context>
+<context>
     <name>SolidificationTexts</name>
     <message>
         <source>Reading the casting model...</source>

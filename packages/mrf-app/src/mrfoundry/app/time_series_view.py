@@ -187,18 +187,25 @@ def series_value_range(source: TimeSeriesSource) -> tuple[float, float] | None:
 
     ``None`` when there is no such value (no frames, an empty mask, or only NaN).
     """
+    return _range_and_gaps(source)[0]
+
+
+def _range_and_gaps(source: TimeSeriesSource) -> tuple[tuple[float, float] | None, bool]:
+    """The range of :func:`series_value_range`, and whether a voxel of the solid is ever NaN."""
     mask = source.grid.mask
     low = np.inf
     high = -np.inf
+    gaps = False
     for index in range(source.frame_count):
         values = np.asarray(source.frame_values(index), dtype=np.float64)[mask]
+        gaps = gaps or bool(np.isnan(values).any())
         finite = values[np.isfinite(values)]
         if finite.size:
             low = min(low, float(finite.min()))
             high = max(high, float(finite.max()))
     if low > high:
-        return None
-    return low, high
+        return None, gaps
+    return (low, high), gaps
 
 
 def distinguishing_digits(values: Sequence[float], min_digits: int) -> int:
@@ -273,7 +280,7 @@ class TimeSeriesView(QWidget):
         self._cleared = False
         self._cells: pv.UnstructuredGrid | None = None
         self._cell_indices: NDArray[np.intp] | None = None
-        self._value_range = series_value_range(source)
+        self._value_range, self._has_gaps = _range_and_gaps(source)
         self._time_digits = distinguishing_digits(
             [source.frame_time_s(index) for index in range(source.frame_count)], _TIME_DIGITS
         )
@@ -430,7 +437,9 @@ class TimeSeriesView(QWidget):
                 cmap=_COLORMAP,
                 # Fixed over all frames, so a color means the same value in every frame.
                 clim=self._value_range,
-                nan_opacity=0.0,
+                # Only where it is needed: VTK draws a mesh with a transparent NaN color in its
+                # pass for translucent meshes, where the far side shines through the near one.
+                nan_opacity=0.0 if self._has_gaps else 1.0,
                 lighting=True,
                 render=False,
                 reset_camera=False,
