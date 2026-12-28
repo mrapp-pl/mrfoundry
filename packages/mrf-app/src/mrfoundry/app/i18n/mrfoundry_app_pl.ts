@@ -3144,6 +3144,18 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Zapisz projekt jako</translation>
     </message>
     <message>
+        <source>Analysis results will be lost</source>
+        <translation>Wyniki analizy zostaną utracone</translation>
+    </message>
+    <message>
+        <source>The analysis of {name} was run without a project. Its results are not stored in the new project and are cleared from the window: you have to run the analysis again in the new project.</source>
+        <translation>Analizę modelu {name} wykonano bez projektu. Jej wyniki nie zostaną zapisane w nowym projekcie i znikną z okna: w nowym projekcie trzeba uruchomić analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Save without results</source>
+        <translation>Zapisz bez wyników</translation>
+    </message>
+    <message>
         <source>Analyses not merged</source>
         <translation>Analizy nie zostały scalone</translation>
     </message>

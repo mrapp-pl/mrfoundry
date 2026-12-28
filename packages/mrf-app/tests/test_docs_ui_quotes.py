@@ -41,12 +41,18 @@ file (code fences and inline code skipped) is joined into one line, and every
   sentence) and a trailing ``...`` marks a deliberate cut: the quote must then
   be a prefix of a source (of whole words and with two fixed words, if a
   ``{name}`` covers text in it).
+
+Every quote is compared with every source, so the work on a source that does not depend on
+the quote (reading the ``.ts``, cutting a source into pieces, compiling the pattern of a
+piece) is done once and kept for the whole run. The kept values are immutable.
 """
 
 from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
+from functools import cache
 from itertools import pairwise
 from pathlib import Path
 
@@ -123,7 +129,8 @@ def _strip_end(text: str) -> str:
     return text.rstrip(" .:,;")
 
 
-def _sources() -> list[str]:
+@cache
+def _sources() -> tuple[str, ...]:
     """The English ``<source>`` texts and the Polish ``<translation>`` texts of the .ts."""
     root = ET.parse(TS_FILE).getroot()
     out: list[str] = []
@@ -138,7 +145,7 @@ def _sources() -> list[str]:
                     for part in (previous, line)
                     if len(part.split()) >= MIN_PARAGRAPH_WORDS
                 )
-    return out
+    return tuple(out)
 
 
 # A list item or a table row: a code span or a quote does not run into it from the line before.
@@ -200,7 +207,8 @@ def _norm_quote(quote: str) -> str:
     return _strip_end(_norm_ws(quote.replace("\\n", " ")))
 
 
-def _fragments(source: str) -> set[str]:
+@cache
+def _fragments(source: str) -> frozenset[str]:
     """The source and its pieces cut at ': ' and ' (' / ')' boundaries."""
     cuts = {0, len(source)}
     for m in re.finditer(r": | \(|\)", source):
@@ -215,9 +223,10 @@ def _fragments(source: str) -> set[str]:
     pieces.update(p.strip("()") for p in list(pieces))
     pieces.discard("")
     pieces = {p for p in pieces if re.sub(r"{[^{}]*}", "", p).strip(" ()")}  # not only placeholders
-    return pieces
+    return frozenset(pieces)
 
 
+@cache
 def _has_fixed_words(piece: str, minimum: int) -> bool:
     """Whether the text of a piece outside its ``{name}`` placeholders says which text it is."""
     letters = rf"[^\W\d_]{{{MIN_FIXED_WORD_LETTERS},}}"
@@ -226,33 +235,45 @@ def _has_fixed_words(piece: str, minimum: int) -> bool:
     return len(words) >= (max(minimum, 2) if starts_with_placeholder else minimum)
 
 
-def _word_prefixes(piece: str) -> list[str]:
+@cache
+def _word_prefixes(piece: str) -> tuple[str, ...]:
     """The piece cut after each of its words; a ``{name}`` is never cut."""
     ends = [m.end() for m in re.finditer(r"(?:\{[^{}]+\}|[^\s{])+", piece)]
-    return [_strip_end(piece[:end]) for end in ends]
+    return tuple(_strip_end(piece[:end]) for end in ends)
 
 
-def _fills_template(piece: str, source: str, body: str, *, min_words: int = 1) -> bool:
-    """Whether the quote is the piece with a value for each ``{name}``.
+@cache
+def _template_pattern(piece: str, *, cut_before: bool, cut_after: bool) -> re.Pattern[str]:
+    """The pattern of a piece with a value for each ``{name}``.
 
     A ``{name}`` at an edge where the piece was cut out of the source takes one word: it
     must not take the place of the fixed words on the other side of the cut.
     """
-    if not _has_fixed_words(piece, min_words):
-        return False
     any_value, one_word = r"(?:<[^<>]+>|[^<>]+?)", r"(?:<[^<>]+>|[^\s<>]+)"
     piece_re = _to_regex(piece, r"\{[^{}]+\}", any_value)
-    if piece.startswith("{") and not source.startswith(piece):
+    if piece.startswith("{") and cut_before:
         piece_re = one_word + piece_re.removeprefix(any_value)
-    if piece.endswith("}") and not source.endswith(piece):
+    if piece.endswith("}") and cut_after:
         piece_re = piece_re.removesuffix(any_value) + one_word
-    return re.fullmatch(piece_re, body) is not None
+    return re.compile(piece_re)
 
 
-def _matches(quote: str, sources: list[str]) -> bool:
+def _fills_template(piece: str, source: str, body: str, *, min_words: int = 1) -> bool:
+    """Whether the quote is the piece with a value for each ``{name}``."""
+    if not _has_fixed_words(piece, min_words):
+        return False
+    pattern = _template_pattern(
+        piece,
+        cut_before=not source.startswith(piece),
+        cut_after=not source.endswith(piece),
+    )
+    return pattern.fullmatch(body) is not None
+
+
+def _matches(quote: str, sources: Sequence[str]) -> bool:
     cut = quote.endswith(("...", "…"))
     body = _norm_quote(quote.rstrip(".…"))
-    quote_re = _to_regex(body, r"<[^<>]+>")
+    quote_re = re.compile(_to_regex(body, r"<[^<>]+>"))
     for source in sources:
         for piece in _fragments(source):
             if "{" in piece:
@@ -263,7 +284,7 @@ def _matches(quote: str, sources: list[str]) -> bool:
                     for prefix in _word_prefixes(piece)
                 ):
                     return True
-            if re.fullmatch(quote_re, piece) or (cut and re.match(quote_re, piece)):
+            if quote_re.fullmatch(piece) or (cut and quote_re.match(piece)):
                 return True
     return False
 
