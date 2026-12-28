@@ -179,7 +179,7 @@ would exceed it stops the analysis with an error before the field is computed.
 The step runs in the desktop app (**Analysis > Find hot spots**) and in the `mrf hot-spots`
 command ([cli.md](../cli.md#mrf-hot-spots)). From 5 x 10^6 voxels in the metal, or from 2 x 10^7
 cells in the whole box around the solid, the app first asks whether to continue, with a time range
-and a memory estimate taken from the measurement below
+and a memory estimate taken from measurements
 ([hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md#in-the-desktop-app)).
 Time of the step with the distance field already in memory and the memory the step added, medians
 of 3 runs on one Linux computer (2026-12-25). The shapes are fictitious, and the table shows some of
@@ -200,8 +200,12 @@ the rows ([hot-spots.md](../measurements/hot-spots.md#box-and-metal-2026-12-25) 
 
 - The memory follows two counts, the cells of the box and the voxels in the metal. A thin or turned
   casting fills little of its box, so it needs far more memory than its metal alone suggests.
-- The memory estimate in the app's question is 18 bytes per cell of the box plus 42 bytes per voxel
-  in the metal. No measured run needed more; another run or computer can.
+- "Estimate" in the table is for the step in one process: 18 bytes per cell of the box plus 42 bytes
+  per voxel in the metal. The app runs the step in a child process, which needs memory of its own, so
+  its question gives an estimate for the window and the child together: 164 MiB plus 36 bytes per cell
+  plus 19 bytes per voxel
+  ([measurement](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28)). No
+  measured run needed more; another run or computer can.
 - The time range in the question is 2.5 to 81.6 s: the rows with at least 5 x 10^6 voxels in the
   metal or 2 x 10^7 cells. With at most 8 332 triangles the longest was 30 s. A model with many
   triangles takes longer: the plate cut into 1 290 432 triangles took 3.4 times as long as with 8 332.
@@ -209,8 +213,10 @@ the rows ([hot-spots.md](../measurements/hot-spots.md#box-and-metal-2026-12-25) 
   spots on both, the comparison) was measured in the same session. The app asks from 625 000 voxels
   in the metal or 2.5 x 10^6 cells of the box, both at h. The question gives 5.0 to 41.4 s, the rows
   from 1.0 x 10^6 voxels at h with at most 8 332 triangles, on four threads and on one. The plate
-  with 1 290 432 triangles took longer, 46.5 s, at only 638 611 voxels at h. The memory estimate is
-  250 bytes per cell of the box plus 543 bytes per voxel in the metal, both at h.
+  with 1 290 432 triangles took longer, 46.5 s, at only 638 611 voxels at h. The memory estimate of
+  the app is 149 MiB plus 338 bytes per cell of the box plus 461 bytes per voxel in the metal, both at
+  h, again for the window and its child process. `mrf hot-spots --convergence` runs the check in its
+  own process and gives 250 bytes per cell plus 543 bytes per voxel.
 - Of the shapes measured for the check, only the block went above 1.0 x 10^6 voxels at h, up to
   3.0 x 10^6. Beyond the measured sizes the figures are an extrapolation.
 - The step loads the stored distance field and imports the model again first, so a run of

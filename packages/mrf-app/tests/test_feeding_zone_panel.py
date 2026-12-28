@@ -241,7 +241,9 @@ def _large_cost(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         "mrfoundry.app.main_window_zones.hot_spot_step_cost",
-        lambda _count, *, cells: hot_spot_step_cost(20_000_000, cells=20_500_000),
+        lambda _count, *, cells, in_child_process: hot_spot_step_cost(
+            20_000_000, cells=20_500_000, in_child_process=in_child_process
+        ),
     )
 
 
@@ -271,7 +273,7 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     )
     assert "GiB, from the cells of the box and the voxels in the metal." in text
     assert "overestimates" not in text
-    assert "about 1.1 GiB" in text  # 20.5e6 cells x 18 B + 20e6 voxels x 42 B
+    assert "about 1.2 GiB" in text  # 164 MiB + 20.5e6 cells x 36 B + 20e6 voxels x 19 B
     assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
@@ -432,17 +434,18 @@ def test_the_step_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
 ) -> None:
     from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
 
-    counts: list[tuple[int, int]] = []
+    counts: list[tuple[int, int, bool]] = []
 
-    def small_cost(count: int, *, cells: int) -> object:
-        counts.append((count, cells))
+    def small_cost(count: int, *, cells: int, in_child_process: bool) -> object:
+        counts.append((count, cells, in_child_process))
         return hot_spot_step_cost(count, cells=cells)
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.hot_spot_step_cost", small_cost)
     _find(analyzed)
     shown = analyzed.shown_analysis
     assert shown is not None
-    assert counts == [(shown.inside_count, shown.field.grid.mask.size)]
+    # The step runs in a child process, whose memory counts too (issue #2892).
+    assert counts == [(shown.inside_count, shown.field.grid.mask.size, True)]
     assert shown.field.grid.mask.size > shown.inside_count
 
 
@@ -653,9 +656,11 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert shown is not None
     counts: list[tuple[int, int]] = []
 
-    def large_cost(count: int, *, cells_at_h: int) -> object:
+    def large_cost(count: int, *, cells_at_h: int, in_child_process: bool) -> object:
         counts.append((count, cells_at_h))
-        return convergence_check_cost(1_000_000, cells_at_h=4_000_000)
+        return convergence_check_cost(
+            1_000_000, cells_at_h=4_000_000, in_child_process=in_child_process
+        )
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.convergence_check_cost", large_cost)
     asked: list[tuple[str, str]] = []
@@ -681,8 +686,8 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
         "for shapes with few triangles and 1 million voxels or more in the metal at h. "
         "A model with many triangles can take longer, even with fewer voxels. "
     ) in text
-    # 4e6 cells x 250 B + 1e6 voxels x 543 B
-    assert "about 1.4 GiB, from the cells of the box and the voxels in the metal at h." in text
+    # 149 MiB + 4e6 cells x 338 B + 1e6 voxels x 461 B: the window and its child (issue #2892)
+    assert "about 1.8 GiB, from the cells of the box and the voxels in the metal at h." in text
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
@@ -1475,7 +1480,8 @@ def test_zones_of_an_old_distance_field_come_with_a_notice(
     assert len(items) == len(shown.warnings) + warns
     if warns:
         assert items.index(notices[0]) == 0
-        assert "Run the analysis again." in notices[0]
+        # The project itself holds the current analysis, so the notice names it (issue #2775).
+        assert notices[0].endswith("is current: show that one instead.")
 
 
 def test_a_thin_wall_found_by_both_steps_is_listed_once(window: MainWindow) -> None:

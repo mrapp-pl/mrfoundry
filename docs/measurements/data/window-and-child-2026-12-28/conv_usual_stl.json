@@ -1,0 +1,43 @@
+{
+ "model": "usual_stl",
+ "job": "conv",
+ "in_thread": false,
+ "inside_voxels": 1011040,
+ "cells": 8273265,
+ "triangles": 193728,
+ "asked": [
+  "At h/2 the solid has about 8,088,320 voxels: 1,011,040 at h times 8, the cube of the refinement factor of the check. The whole check took about 5.0 to 41.4 s on the measurement computer for 1 million voxels at h and more; fewer voxels took less. The measured shapes have few triangles; a model with many triangles takes longer. The memory estimate for the whole check is about 2.4 GiB (the highest measured use per voxel at h, for 1 million voxels and more). The solid is outside the measured sizes, so these figures are an extrapolation. The figures come from one computer only and are a rough guide. Continue?"
+ ],
+ "runs": [
+  {
+   "seconds": 36.43,
+   "before_mib": 830.2,
+   "added_mib": 2741.2,
+   "peak_at_seconds": 36.28,
+   "window_at_peak_mib": 2006.0,
+   "child_at_peak_mib": 1565.4,
+   "child_peak_mib": 2121.6,
+   "samples": 3435
+  },
+  {
+   "seconds": 36.09,
+   "before_mib": 830.1,
+   "added_mib": 2738.5,
+   "peak_at_seconds": 35.95,
+   "window_at_peak_mib": 2000.0,
+   "child_at_peak_mib": 1568.6,
+   "child_peak_mib": 2132.5,
+   "samples": 3394
+  },
+  {
+   "seconds": 38.02,
+   "before_mib": 830.2,
+   "added_mib": 2721.7,
+   "peak_at_seconds": 37.87,
+   "window_at_peak_mib": 2001.0,
+   "child_at_peak_mib": 1550.9,
+   "child_peak_mib": 2112.0,
+   "samples": 3560
+  }
+ ]
+}

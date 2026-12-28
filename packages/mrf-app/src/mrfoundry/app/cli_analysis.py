@@ -188,9 +188,15 @@ def _run_analysis_step(args: argparse.Namespace, err: TextIO | None) -> tuple[Pa
 
     Each stage is named on ``err`` when it starts (:func:`print_progress`).
     """
-    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_readers
     from mrfoundry.mesh.errors import CellLimitError
-    from mrfoundry.workflow import run_distance_analysis
+    from mrfoundry.workflow import STAGE_MODEL_IMPORT, run_distance_analysis
+
+    def report_stage(stage: str) -> None:
+        if stage != STAGE_MODEL_IMPORT:
+            # The model is read, and the command reads no other: free the memory of the reader.
+            close_idle_step_readers()
+        print_progress(_stage_text(stage), err)
 
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there), as in cli_hot_spots.run_hot_spots.
@@ -207,7 +213,7 @@ def _run_analysis_step(args: argparse.Namespace, err: TextIO | None) -> tuple[Pa
             registry=build_reader_registry(),
             thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
             parallel=analysis_threads(),
-            report_stage=lambda stage: print_progress(_stage_text(stage), err),
+            report_stage=report_stage,
         )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc

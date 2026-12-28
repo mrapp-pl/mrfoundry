@@ -9,6 +9,7 @@ files an old version would have stored; no CAD files are committed.
 import math
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
@@ -20,6 +21,7 @@ from mrfoundry.cad import (
     StepReadTimeoutError,
     add_cad_solid,
     read_step,
+    shape_from_step_bytes,
     volume_m3,
     write_step,
 )
@@ -157,9 +159,12 @@ def test_the_unit_of_the_import_is_used_to_read_the_model(
     model = _box_model(tmp_path)
     assert main(["import", str(model), "-o", str(project)]) == 0
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        step_export, "shape_from_step_bytes", lambda _content, **kwargs: calls.append(kwargs)
-    )
+
+    def record(content: bytes, **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return shape_from_step_bytes(content, **kwargs)
+
+    monkeypatch.setattr(step_export, "shape_from_step_bytes", record)
 
     assert main(["export-step", str(project), "-o", str(tmp_path / "out.step")]) == 0
 

@@ -325,8 +325,9 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   contain it, and ask whether to go on. Closing the window or opening another project does not ask.
   The app reads the file back once, right after storing the result, so it does not notice a program
   that replaces the file later; in that case the window still holds the analysis, and the next
-  File > Save or Analyze adds it back. If the file also has other settings than the window had, the same dialog names them
-  with their values before and now; a new analysis does not restore the earlier ones.
+  File > Save or Analyze adds it back. If the file also has other settings than the window had, the
+  same dialog names them with their values before and now; a new analysis does not restore the
+  earlier ones.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
@@ -415,8 +416,15 @@ An estimate fits only the saved project: with unsaved changes the window says "T
 changes. The simulation reads the file, so save the project first." The warnings, the missing inputs and
 the reasons of errors are in English, as the command prints them.
 
-The installed program has no public materials, on which a foundry profile builds. The window says so
-there and does not calculate; `mrf solidify` does, with `--public-materials`.
+The installed program has no public materials, on which a foundry profile builds. There the window has
+one more row, "Public materials:", and calculates only after you have chosen their folder with "Choose
+public materials...", as with the option `--public-materials` of `mrf solidify`. The app suggests no
+folder, and the choice holds for this window only. An empty folder is enough when the profile has every
+material of the run. A folder that cannot be used gives "The folder \<name> cannot be used as the public
+materials. Choose another one. The reason is below." When a material of the profile needs a public one
+that the folder does not have, or contradicts it, the window says that the two do not fit together. A
+change in the folder after the estimate is not noticed: press **Estimate** again. The alloy of the project has to be set with
+[`mrf set-alloy`](user/solidification.md#step-1-make-the-project) there, because **Material > Alloy** has no alloys to offer.
 
 ## Mold top and parting plane
 
@@ -712,7 +720,9 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
   and the warnings of the Heuvers check.
 
-Their results are not stored either; a new analysis or new zones drop them. Details:
+With both results the panel also compares the routes at h and h/2. The results are not stored either;
+a new analysis or new zones drop them, and choosing other riser zones drops the routes and their
+comparison. Details:
 [user/hot-spots-and-feeding-zones.md](user/hot-spots-and-feeding-zones.md#in-the-desktop-app).
 
 ### Gating inputs and Gating calculation
@@ -785,7 +795,8 @@ status bar and in the project list.
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
 - The import warnings stored with an analysis appear in the Distance field panel too. For an analysis
   from before mrFOUNDRY turned triangles that face the wrong way, the warnings caused by such triangles
-  are left out when the import turns them now: running the analysis again is enough.
+  are left out when the import turns them now: running the analysis again is enough. The counts in
+  the status bar and in the project list leave them out too; `mrf info` counts all stored warnings.
 
 ## Saving and the .mrcast file
 
@@ -923,7 +934,10 @@ and writes the stored solid to it in the background; the status bar says "STEP f
 selected one sets the STEP schema. AP242 is written as AP242DIS, the Draft International
 Standard version of AP242 that the OCCT library offers. The STEP model
 in the project is read first: when it is refused, because an older version may have stored an
-incomplete solid from it, nothing is written. Then the solid is checked for validity. The file is
+incomplete solid from it, nothing is written. Then the volume and area of the stored solid are
+compared with those of the model: an earlier version may have stored it in the wrong size. If they
+differ, nothing is written, and the message says to create a new project from the STEP file. Then the
+solid is checked for validity. The file is
 written to a temporary file and checked by reading it back (valid solid, the
 same number of solids, shells and faces, volume and area within a tolerance, the same center
 of mass and inertia) before it is moved into place. If that check fails, the message is "The
