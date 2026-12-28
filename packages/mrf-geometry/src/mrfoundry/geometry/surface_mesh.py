@@ -53,14 +53,21 @@ likely imported with the wrong length unit (for example millimeters read as mete
 
 
 CONTACT_FRACTION: Final = 1e-6
-"""Smallest contact tolerance (:func:`contact_tolerance_m`), as a fraction of the bounding-box
-diagonal: far below any wall a casting model has. A numerical tolerance, not a physical constant."""
+"""Contact tolerance (:func:`contact_tolerance_m`) of a model near the origin, as a fraction of its
+bounding-box diagonal: far below any wall a casting model has. A numerical tolerance, not a physical
+constant."""
 
 # Contact tolerance in float32 steps (2^-23) of the largest coordinate. An STL file rounds every
 # coordinate by up to half a step, so a corner moves by up to 0.87 steps and two faces that touched
 # come up to 1.7 steps apart. The value is about twice that: the bodies measured for issue #2825
 # needed 2 steps, up to 100 m from the origin. A numerical tolerance, not a physical constant.
 _CONTACT_FLOAT32_STEPS: Final = 4.0
+
+# Largest contact tolerance, as a fraction of the bounding-box diagonal: a model with exact
+# coordinates kilometers away keeps its walls and gaps. A model of 0.2 m reaches it about 400 m from
+# the origin, where the coordinates of an STL file are only good to about 0.05 mm. A numerical
+# tolerance, not a physical constant.
+_MAX_CONTACT_FRACTION: Final = 1e-3
 
 
 def contact_tolerance_m(points_m: NDArray[np.float64]) -> float:
@@ -69,8 +76,11 @@ def contact_tolerance_m(points_m: NDArray[np.float64]) -> float:
     :data:`CONTACT_FRACTION` of the bounding-box diagonal, or :data:`_CONTACT_FLOAT32_STEPS` steps
     of the single-precision numbers of an STL file at the largest coordinate, where that is more:
     for a model more than about two diagonals from the origin (issue #2825). It is about 5
-    micrometers at 10 m. The precision of the source is not known here, so this holds for every
-    model.
+    micrometers at 10 m, and never more than :data:`_MAX_CONTACT_FRACTION` of the diagonal.
+
+    The precision of the source is not known here, so this holds for every model: also in one with
+    exact coordinates, a gap below the tolerance is closed. A text file with fewer digits than a
+    single-precision number has, such as seven significant digits, can round by more than this.
 
     Args:
         points_m: The vertices of the model, shape ``(..., 3)``.
@@ -79,7 +89,8 @@ def contact_tolerance_m(points_m: NDArray[np.float64]) -> float:
     low, high = points.min(axis=0), points.max(axis=0)
     step_m = float(np.finfo(np.float32).eps) * float(max(np.abs(low).max(), np.abs(high).max()))
     diagonal_m = float(np.linalg.norm(high - low))
-    return max(CONTACT_FRACTION * diagonal_m, _CONTACT_FLOAT32_STEPS * step_m)
+    rounding_m = min(_CONTACT_FLOAT32_STEPS * step_m, _MAX_CONTACT_FRACTION * diagonal_m)
+    return max(CONTACT_FRACTION * diagonal_m, rounding_m)
 
 
 class ImportWarningCode(StrEnum):

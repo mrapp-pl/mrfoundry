@@ -209,8 +209,9 @@ _INTERNAL: Final = -1
 _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) - 1
 # Distance, as a fraction of the bounding-box diagonal, within which the bounding boxes
 # of two shells are near each other, so that they can share surface. Far above the contact
-# tolerance of material_surface (about 1e-6 of the diagonal), so no pair that touches is missed. The
-# surface is cut only where there is such a pair. A numerical parameter, not a physical constant.
+# tolerance of material_surface (1e-6 of the diagonal near the origin) and never below it, so no
+# pair that touches is missed. The surface is cut only where there is such a pair. A numerical
+# parameter, not a physical constant.
 _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
 # Largest distance, in contact tolerances of the mesh, at which a sample point lies
 # on a triangle of another shell (module docstring, "Internal surface"). Of two copies farther apart
@@ -218,8 +219,9 @@ _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
 # tests a piece of a triangle at its center, so where one copy is tilted, a piece that stays can be
 # a few offsets deep at a corner: up to as many as it has corners. The limit is above that
 # for the usual pieces. The price: a real sheet is taken for a copy of the face under it when the
-# sheet and the gap below it are together thinner than this (3 micrometers for a model with a
-# diagonal of 0.3 m, 60 for one of 6 m). A numerical tolerance, not a physical constant.
+# sheet and the gap below it are together thinner than this (near the origin 3 micrometers for a
+# model with a diagonal of 0.3 m, 60 for one of 6 m; for any of them about 50 at 10 m from it). A
+# numerical tolerance, not a physical constant.
 _COINCIDENT_CONTACTS: Final = 10.0
 # How far beyond an edge of that triangle, along its plane, the point may lie, in contact
 # tolerances. It only bridges the rounding between neighboring pieces, and must stay small: the
@@ -230,10 +232,10 @@ _BESIDE_CONTACTS: Final = 0.5
 # space of the unit normal and the distance of the plane from the center of the bounding box
 # (as a fraction of its diagonal), and the tilt, in radians, by which the planes of two
 # coplanar triangles may differ when they are paired. Rounding the corners tilts the normal
-# of a triangle by about the rounding over its width: far less, unless a triangle with
-# single-precision corners is narrower than about 1e-4 of its largest coordinate. The
-# exact test on the points then decides. A software parameter.
-_COPLANAR_SEARCH_RADIUS: Final = 1e-3
+# of a triangle by about the rounding over its width: 0.004 for a facet 0.3 mm wide in an STL file
+# 10 m from the origin. With 1e-3, both copies of such facets counted there (issue #2825). The
+# exact test on the points then decides, so a larger value only costs time. A software parameter.
+_COPLANAR_SEARCH_RADIUS: Final = 1e-2
 
 
 def joined_surface(
