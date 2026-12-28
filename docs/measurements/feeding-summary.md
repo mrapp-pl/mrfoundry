@@ -64,9 +64,9 @@ and measured.
 
 ## How sure this is
 
-- Checked again with the program of 2026-12-28 (main at 7565c5a9): the hand calculations, the riser tables and the 60
-  invented castings (301 runs) give the numbers of the report, to the digits that are stored. The thick-block
-  castings (132 runs) are still being checked.
+- All calculations of the report were repeated with the program of 2026-12-28 (main at 7565c5a9), also the 60 invented
+  castings (301 runs) and the castings with thick blocks (132 runs). They give the same numbers, to the digits that are
+  stored. Only the pictures were not drawn again.
 - The 31 runs above are new. They are a few simple shapes chosen from the study, not a random sample.
 - The comparison with hand calculations shows that the balance of metal is right, not that a real casting behaves so.
 - `study/riser-margin` is about another question: whether a coarse grid can swap the order of riser and casting. Its
