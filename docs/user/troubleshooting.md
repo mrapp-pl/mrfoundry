@@ -257,9 +257,12 @@ line prints the reason itself after `error:`. The reason is one of:
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
 riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
-one among them gives the "closed but its normals point inwards" warning below. Two cases are
-still reported only as not watertight: an inverted body that shares edges with another body, and
-two overlapping bodies that share an edge. See [Warnings](../desktop-app.md#warnings).
+one among them gives the "closed but its normals point inwards" warning below. Overlapping bodies
+that share an edge, such as two bars of a frame that meet at a corner, are checked one by one, too,
+and give the warning about bodies that overlap. Three cases are still reported only as not
+watertight, although each body is closed: the same body stored twice, an inverted body that shares a
+whole face with another one, and overlapping bodies that share all edges around a face, such as two
+cylinders of different height on the same base circle. Join such bodies into one in CAD. See [Warnings](../desktop-app.md#warnings).
 
 ### Other import warnings
 
@@ -281,8 +284,8 @@ column):
   [asks for it](#old-analyses).
 - "Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap,
   the voxel grid is empty; ..." The import could not repair the orientation: too much of the area
-  of a closed part of the surface faces each way, it has no inside and outside, or more than two
-  triangles meet at an edge, as where two bodies share an edge. Fix the
+  of a closed part of the surface faces each way, it has no inside and outside, or bodies share all
+  edges around a face, so that the surface does not tell which body a face belongs to. Fix the
   triangle orientation in CAD and import the model again. A finer voxel spacing does not fill the
   overlap. The last sentence means the same as for a surface that
   [is not watertight](#the-surface-is-not-watertight).
@@ -788,6 +791,18 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   too large or too small. Repair the orientation in CAD, see
   [Other import warnings](#other-import-warnings). A finer spacing does not fill an overlap; it only
   brings back walls thinner than a voxel.
+- "N % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid
+  joins. ..." The program cannot tell a real narrow gap from two bodies that touch along a curved
+  face, such as a round neck in its hole, so it gives two moduli. If the gap is real, the modulus
+  shown is right. If the bodies touch there, the one shown is too small: 18 % for a neck of 35 mm
+  radius in a 50 mm plate. The other one leaves out that area. It is no limit: it is too large if
+  some of the gaps are real, and too small if parts of them are wider than a voxel, as on a coarse
+  STL file or a fine grid. Do not size a riser by either. Join the bodies into one in the CAD
+  program, or draw the neck so that it reaches into the casting, without a hole for it, and run the
+  analysis again. A finer spacing does not correct this. Where the gaps are wider than a voxel in
+  most places there is no warning, so its absence does not prove that the bodies are joined. The
+  modulus of a feeding zone next to such a gap is too small in the same way, without a warning of
+  its own.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See

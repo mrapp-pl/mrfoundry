@@ -1050,6 +1050,81 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
         assert pl.endswith(f" może być większy, o co najwyżej {error.replace('.', ',')} mm.")
 
 
+def test_a_route_across_a_gap_says_so_instead_of_padding_the_neck(window: MainWindow) -> None:
+    """Two blocks 0.2 mm apart, which the grid joins (issue #2681)."""
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0402, 0.028, 0.0), (0.0822, 0.068, 0.04)))
+    panel = _zones_of(window, boxes, 4.0)
+    panel.select_zone(1)
+    _wait_for_job(window, window.find_feeding_routes())
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith(
+        "Zone 2: The route from this feeding zone to the riser leads across a gap"
+    )
+    assert (
+        "The neck between zones 2 and 1 lies in the gap between two bodies. The gap is 0.2 mm"
+        in item
+    )
+    assert "pad the necks" not in item
+    assert "the deficit on this route" not in item
+    window.set_language("pl")
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert "leży w szczelinie między dwiema bryłami. Szczelina ma szerokość 0,2 mm" in item
+
+
+def test_a_route_across_many_gaps_lists_the_first_ones_and_counts_the_others(
+    window: MainWindow,
+) -> None:
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0402, 0.028, 0.0), (0.0822, 0.068, 0.04)))
+    panel = _zones_of(window, boxes, 4.0)
+    panel.select_zone(1)
+    _wait_for_job(window, window.find_feeding_routes())
+    assert panel._routes is not None
+    (route,) = panel._routes.routes
+    (gap,) = route.gaps
+    spacing_m = panel._routes.analysis.field.grid.spacing_m
+    many = replace(route, gaps=(gap, *[replace(gap, zones=(1,))] * 9))
+    text = panel._gaps_text(many, spacing_m)
+    assert text.count("Zone 1 runs across a gap of 0.2 mm at") == 7
+    assert text.endswith("More gaps on this route: 2.")
+
+
+def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindow) -> None:
+    """Three cubes of 40 mm in a column, 5 mm apart, with the riser on one at the end."""
+    boxes = tuple(((0.0, 0.0, z), (0.04, 0.04, z + 0.04)) for z in (0.0, 0.045, 0.09))
+    panel = _zones_of(window, boxes, 4.0)
+    assert panel.analysis is not None
+    height = {spot.zone: spot.position_m[2] for spot in panel.analysis.hot_spots.hot_spots}
+    low, middle, high = sorted(height, key=height.__getitem__)
+    panel.select_zone(high)
+    _wait_for_job(window, window.find_feeding_routes())
+    items = _warning_items(panel.routes_warnings_text())
+    (above,) = [item for item in items if item.startswith(f"Zone {middle}:")]
+    assert "Add a riser to it." not in above  # one is drawn already
+    assert f"Zone {high}, which carries a riser, lies behind a gap of 5 mm at " in above
+    (below,) = [item for item in items if item.startswith(f"Zone {low}:")]
+    assert f"Zone {middle} lies behind a gap of 5 mm at " in below
+    window.set_language("pl")
+    assert f"Strefa {high}, na której stoi nadlew, leży za szczeliną o szerokości 5 mm" in (
+        panel.routes_warnings_text()
+    )
+
+
+def test_a_riser_that_does_not_touch_is_named_without_a_route(window: MainWindow) -> None:
+    """Two cubes 5 mm apart, both chosen as riser zones: there is no route to check."""
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)))
+    _zones_of(window, boxes, 4.0)
+    panel = _panel(window)
+    panel.zone_table.selectAll()
+    _wait_for_job(window, window.find_feeding_routes())
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith("Zones 1 and 2, position 18; 18; 4")
+    assert "There is a gap of 5 mm between two separate bodies here." in item
+    window.set_language("pl")
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith("Strefy 1 i 2, położenie ")
+    assert "jest tu szczelina o szerokości 5 mm" in item
+
+
 def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> None:
     panel = _show_chain_zones(window, AnalysisResolution(thinnest_wall_mm=10.0))
     panel.select_zone(3)
@@ -2105,8 +2180,10 @@ def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
     analyzed: MainWindow,
 ) -> None:
     from mrfoundry.analysis.feeding_convergence import (
+        FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY,
         FEEDING_DEFICIT_CHANGE_QUANTITY,
         FEEDING_FED_ON_ONE_GRID_QUANTITY,
+        FEEDING_GAP_ON_ONE_GRID_QUANTITY,
         FEEDING_ROUTES_UNCHECKED_QUANTITY,
     )
     from mrfoundry.project import AnalysisWarning
@@ -2115,21 +2192,29 @@ def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
         AnalysisWarning(code="out_of_range", quantity=quantity, value=value, message="raw")
         for quantity, value in (
             (FEEDING_DEFICIT_CHANGE_QUANTITY, 0.0125),
+            (FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY, 0.0075),
             (FEEDING_FED_ON_ONE_GRID_QUANTITY, 0.004),
+            (FEEDING_GAP_ON_ONE_GRID_QUANTITY, 0.0002),
             (FEEDING_ROUTES_UNCHECKED_QUANTITY, 3.0),
         )
     ]
     message = analyzed.field_panel.warning_message
-    changed, one_grid, unchecked = map(message, warnings)
+    changed, across, one_grid, gap, unchecked = map(message, warnings)
     assert "feeding route of a zone changes by 12.5 mm, more than" in changed
     assert "Plan for at least the larger deficit, or check on a finer grid." in changed
+    assert "changes by 7.5 mm between the two voxel spacings" in across
+    assert "padding does not close a gap" in across
+    assert "larger deficit" not in across
     assert one_grid.startswith("A feeding zone is fed at one voxel spacing and unfed at the other.")
+    assert "a gap between two separate bodies that only one of the grids joins" in gap
     assert "was not checked (zones: 3)" in unchecked
 
     analyzed.set_language("pl")
-    changed, one_grid, unchecked = map(message, warnings)
+    changed, across, one_grid, gap, unchecked = map(message, warnings)
     assert "drodze zasilania strefy zmienia się o 12,5 mm" in changed
+    assert "zmienia się między dwoma rozmiarami woksela o 7,5 mm" in across
     assert one_grid.startswith("Strefa zasilania jest zasilana przy jednym rozmiarze woksela")
+    assert "które łączy tylko jedna z siatek" in gap
     assert "(strefy: 3)" in unchecked
 
 
