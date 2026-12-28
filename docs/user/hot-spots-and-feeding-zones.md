@@ -272,12 +272,12 @@ higher than the zone, the zone warns: "The modulus of a feeding zone includes it
 (walls, bars or a taper): the thick part alone has a modulus of about N mm. A riser sized from the
 modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the
 riser. That is usually on the safe side and can make the riser larger than needed, much larger where
-walls join the thick part on several sides. The volume to feed stays that of the whole zone. Where
-thinner parts join it to other zones, the voxel grid shares them out, so this volume can be too
-small or too large: only that of all these zones together is certain." The thick part also loses
-heat into the thin wall, which this modulus does not count. In most of our examples it was between 7
-% below and 35 % above the value of our own solidification solver, but for a block around the
-crossing of three plates it was about 20 to 120 % above it.
+walls join the thick part on several sides. The volume to feed stays that of the whole zone. Thinner
+parts between zones are divided among them by the voxel grid, so the volume of one zone can be too
+small or too large; how they are divided does not change the total volume of the zones they join."
+The thick part also loses heat into the thin wall, which this modulus does not count. In most of our
+examples it was between 7 % below and 35 % above the value of our own solidification solver, but for
+a block around the crossing of three plates it was about 20 to 120 % above it.
 
 **No warning is no proof.** The program does not split off a wall that is more than about half as
 thick as the thick part, and it finds no thick part where walls or ribs of similar thickness cross.

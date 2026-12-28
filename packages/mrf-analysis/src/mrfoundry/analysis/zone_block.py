@@ -357,9 +357,9 @@ def block_moduli(
 
 
 _SHARED_VOLUME: Final = (
-    "the volume to feed stays that of the whole zone; where thinner parts join it to other zones, "
-    "the voxel grid shares them out, so this volume can be too small or too large, and only that "
-    "of all these zones together is certain"
+    "the volume to feed stays that of the whole zone; thinner parts between zones are divided "
+    "among them by the voxel grid, so the volume of one zone can be too small or too large; how "
+    "they are divided does not change the total volume of the zones they join"
 )
 """End of both warnings (issue #2518)."""
 

@@ -300,6 +300,15 @@ def test_the_blocks_do_not_need_the_ascent_of_the_zones() -> None:
     )
 
 
+SHARED_VOLUME = "does not change the total volume of the zones they join"
+
+
+def test_the_warning_for_many_zones_says_that_the_grid_divides_their_volume() -> None:
+    assert blocks_modulus_warning({1: (3e-3, 4e-3), 2: (3e-3, 5e-3)}).message.endswith(
+        SHARED_VOLUME
+    )
+
+
 def test_the_warning_starts_above_the_limit() -> None:
     zone = 4.0e-3
     assert block_modulus_warning(3, zone, zone * MAX_BLOCK_MODULUS_RATIO * 0.999) is None
@@ -308,7 +317,7 @@ def test_the_warning_starts_above_the_limit() -> None:
     assert "the modulus of zone 3, 4.00 mm" in warning.message
     assert "10.1 % more (the program warns above 10 %)" in warning.message
     assert "the volume to feed stays that of the whole zone" in warning.message
-    assert "only that of all these zones together is certain" in warning.message
+    assert warning.message.endswith(SHARED_VOLUME)
     assert warning.valid_range is not None
     assert warning.valid_range.max == pytest.approx(MAX_BLOCK_MODULUS_RATIO * zone)
     assert block_modulus_warning(1, None, zone) is None

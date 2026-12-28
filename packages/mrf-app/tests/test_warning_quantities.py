@@ -532,3 +532,31 @@ def test_an_unknown_orientation_asks_for_a_repair_and_not_for_a_finer_spacing() 
     )
     message = _panel().warning_message(unresolved)
     assert "a finer voxel spacing does not fill the overlap of bodies" in message
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+@pytest.mark.parametrize("quantity", ["zone_block_modulus", "zone_block_zones"])
+@pytest.mark.parametrize(
+    ("language", "text"),
+    [
+        ("en", "does not change the total volume of the zones they join."),
+        ("pl", "nie zmienia łącznej objętości stref, które te części łączą."),
+    ],
+)
+def test_the_thick_part_texts_say_that_the_grid_divides_the_volume(
+    quantity: str, language: str, text: str
+) -> None:
+    """Issue #2518: equal bosses on a common wall can get very different volumes."""
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translator = QTranslator()
+    if language == "pl":
+        assert translator.load(str(translation_binary("pl")))
+        assert QCoreApplication.installTranslator(translator)
+    try:
+        assert text in _panel().warning_message(_warning(quantity))
+    finally:
+        QCoreApplication.removeTranslator(translator)
