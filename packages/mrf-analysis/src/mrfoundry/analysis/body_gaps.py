@@ -331,13 +331,19 @@ def route_gaps(
     """
     gap_of = {pair.bodies: pair.gap_m for pair in pairs}
     found: dict[int, tuple[RouteGap, ...]] = {}
+    link_zones = [zones[tuple(part.T)] for part in (contacts.first, contacts.second)]
     for far, (start, end, radius_m) in ways.items():
+        # The two zones alone hang together at this radius: it is that of the neck between them. So
+        # without a contact among their voxels there is a way through metal, and the grid need not
+        # be searched.
+        within = np.isin(link_zones, (far, parent[far])).all(axis=0)
+        if not (within & (contacts.width_m >= radius_m)).any():
+            continue
         gaps = []
         wide = field.values_m >= radius_m
         links = _crossings(field, contacts, wide, start, end)
         if links:
-            # A way through a third zone can be just as wide. The route takes the two zones, and
-            # their voxels alone hang together at this radius: it is that of the neck between them.
+            # A way through a third zone can be just as wide, but the route takes the two zones.
             wide &= (zones == far) | (zones == parent[far])
             links = _crossings(field, contacts, wide, start, end)
         for link in links:

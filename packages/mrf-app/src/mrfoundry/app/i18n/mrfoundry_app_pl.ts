@@ -1363,6 +1363,10 @@
         <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie. Daj strefie własny nadlew.</translation>
     </message>
     <message>
+        <source>The largest deficit on the feeding route of a zone changes by {change} mm between the two voxel spacings, more than the voxel grid explains. A route leads across a gap between two separate bodies that the grid joined, and padding does not close a gap. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, give the zone a riser of its own.</source>
+        <translation>Największy niedobór na drodze zasilania strefy zmienia się między dwoma rozmiarami woksela o {change} mm, bardziej niż wyjaśnia to siatka wokseli. Droga prowadzi przez szczelinę między dwiema osobnymi bryłami, które siatka połączyła, a pogrubienie przewężeń nie zamknie szczeliny. Jeśli bryły tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
+    </message>
+    <message>
         <source>A feeding zone is fed at one voxel spacing and unfed at the other, because its route leads across a gap between two separate bodies that only one of the grids joins. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, give the zone a riser of its own.</source>
         <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie, bo jej droga zasilania prowadzi przez szczelinę między dwiema osobnymi bryłami, które łączy tylko jedna z siatek. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
     </message>

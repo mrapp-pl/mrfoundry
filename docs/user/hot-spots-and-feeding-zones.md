@@ -455,10 +455,10 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
   every fed zone whose route crosses no gap, because two touching zones are always two hot spots
-  whose neck is thinner than the lower one. It is not a pass/fail test; its number is how much padding the weakest neck would
-  need. When a zone farther from the riser on the route is thicker than a zone nearer to it (a
-  radius inversion), the app adds: "Zone A, farther from the riser, is thicker than zone B by X mm,
-  so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
+  whose neck is thinner than the lower one. It is not a pass/fail test; its number is how much
+  padding the weakest neck would need. When a zone farther from the riser on the route is thicker
+  than a zone nearer to it (a radius inversion), the app adds: "Zone A, farther from the riser, is
+  thicker than zone B by X mm, so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
   cannot tell which of the two is thicker, it adds instead: "Zone A, farther from the riser,
   measures X mm thicker than zone B, too little for this voxel grid to tell which is thicker (limit
   Y mm). If it is thicker, padding the necks alone is not enough." It leaves this second sentence
@@ -491,6 +491,9 @@ given when
   which can pass a much larger hot spot. The warning names both routes and both deficits. In it,
   `past hot spot N` means that the larger deficit comes from the hot spot of zone N on the way, so a
   riser on zone N can be an alternative. Plan for at least the larger deficit, or check on a finer grid.
+  When one of the routes leads across a gap between two separate bodies that the grid joined, the
+  warning says that instead: padding does not close a gap, so merge the bodies in CAD if they form
+  one casting, or give the zone a riser of its own.
 
 A finer grid does not always settle it. At a joint of plates, where several zones meet, a finer grid
 can still change the route. Then plan for at least the larger deficit.

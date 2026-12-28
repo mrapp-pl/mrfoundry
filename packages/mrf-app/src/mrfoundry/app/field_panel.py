@@ -33,6 +33,7 @@ from mrfoundry.analysis.feeding import (
     FEEDING_UNFED_ZONE_QUANTITY,
 )
 from mrfoundry.analysis.feeding_convergence import (
+    FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY,
     FEEDING_DEFICIT_CHANGE_QUANTITY,
     FEEDING_FED_ON_ONE_GRID_QUANTITY,
     FEEDING_GAP_ON_ONE_GRID_QUANTITY,
@@ -201,6 +202,7 @@ _FIRST_LAYER_NUMBER = 1
 
 GAP_DIGITS = 3
 """Significant digits of the gap between two bodies, as in the warning about near bodies."""
+
 _OLD_BODY_GAP_START = "separate bodies of the model lie less than one voxel diagonal"
 """Start of the message of :data:`BODY_GAP_QUANTITY` in analyses of earlier versions."""
 
@@ -1381,6 +1383,17 @@ class FieldPanel(QDockWidget):
                 "zone changes by {change} mm, more than the grid error allows. This can happen "
                 "when two ways to a riser are nearly equally wide. Plan for at least the larger "
                 "deficit, or check on a finer grid."
+            ).format(change=self.mm(warning.value))
+        if (
+            warning.quantity == FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "The largest deficit on the feeding route of a zone changes by {change} mm between "
+                "the two voxel spacings, more than the voxel grid explains. A route leads across a "
+                "gap between two separate bodies that the grid joined, and padding does not close "
+                "a gap. If they form one casting, merge them in CAD and repeat the analysis. If "
+                "the gap is meant, give the zone a riser of its own."
             ).format(change=self.mm(warning.value))
         if warning.quantity == FEEDING_GAP_ON_ONE_GRID_QUANTITY:
             return self.tr(

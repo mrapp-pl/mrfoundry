@@ -1071,6 +1071,23 @@ def test_a_route_across_a_gap_says_so_instead_of_padding_the_neck(window: MainWi
     assert "leży w szczelinie między dwiema bryłami. Szczelina ma szerokość 0,2 mm" in item
 
 
+def test_a_route_across_many_gaps_lists_the_first_ones_and_counts_the_others(
+    window: MainWindow,
+) -> None:
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0402, 0.028, 0.0), (0.0822, 0.068, 0.04)))
+    panel = _zones_of(window, boxes, 4.0)
+    panel.select_zone(1)
+    _wait_for_job(window, window.find_feeding_routes())
+    assert panel._routes is not None
+    (route,) = panel._routes.routes
+    (gap,) = route.gaps
+    spacing_m = panel._routes.analysis.field.grid.spacing_m
+    many = replace(route, gaps=(gap, *[replace(gap, zones=(1,))] * 9))
+    text = panel._gaps_text(many, spacing_m)
+    assert text.count("Zone 1 runs across a gap of 0.2 mm at") == 7
+    assert text.endswith("More gaps on this route: 2.")
+
+
 def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindow) -> None:
     """Three cubes of 40 mm in a column, 5 mm apart, with the riser on one at the end."""
     boxes = tuple(((0.0, 0.0, z), (0.04, 0.04, z + 0.04)) for z in (0.0, 0.045, 0.09))
@@ -2163,6 +2180,7 @@ def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
     analyzed: MainWindow,
 ) -> None:
     from mrfoundry.analysis.feeding_convergence import (
+        FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY,
         FEEDING_DEFICIT_CHANGE_QUANTITY,
         FEEDING_FED_ON_ONE_GRID_QUANTITY,
         FEEDING_GAP_ON_ONE_GRID_QUANTITY,
@@ -2174,22 +2192,27 @@ def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
         AnalysisWarning(code="out_of_range", quantity=quantity, value=value, message="raw")
         for quantity, value in (
             (FEEDING_DEFICIT_CHANGE_QUANTITY, 0.0125),
+            (FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY, 0.0075),
             (FEEDING_FED_ON_ONE_GRID_QUANTITY, 0.004),
             (FEEDING_GAP_ON_ONE_GRID_QUANTITY, 0.0002),
             (FEEDING_ROUTES_UNCHECKED_QUANTITY, 3.0),
         )
     ]
     message = analyzed.field_panel.warning_message
-    changed, one_grid, gap, unchecked = map(message, warnings)
+    changed, across, one_grid, gap, unchecked = map(message, warnings)
     assert "feeding route of a zone changes by 12.5 mm, more than" in changed
     assert "Plan for at least the larger deficit, or check on a finer grid." in changed
+    assert "changes by 7.5 mm between the two voxel spacings" in across
+    assert "padding does not close a gap" in across
+    assert "larger deficit" not in across
     assert one_grid.startswith("A feeding zone is fed at one voxel spacing and unfed at the other.")
     assert "a gap between two separate bodies that only one of the grids joins" in gap
     assert "was not checked (zones: 3)" in unchecked
 
     analyzed.set_language("pl")
-    changed, one_grid, gap, unchecked = map(message, warnings)
+    changed, across, one_grid, gap, unchecked = map(message, warnings)
     assert "drodze zasilania strefy zmienia się o 12,5 mm" in changed
+    assert "zmienia się między dwoma rozmiarami woksela o 7,5 mm" in across
     assert one_grid.startswith("Strefa zasilania jest zasilana przy jednym rozmiarze woksela")
     assert "które łączy tylko jedna z siatek" in gap
     assert "(strefy: 3)" in unchecked

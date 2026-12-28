@@ -12,7 +12,7 @@ import dataclasses
 import numpy as np
 import pytest
 
-from mrfoundry.analysis.body_gaps import RouteGap
+from mrfoundry.analysis.body_gaps import RouteGap, kept_apart_neighbors
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.feeding import (
     FEEDING_ACROSS_GAP_QUANTITY,
@@ -24,7 +24,10 @@ from mrfoundry.analysis.feeding import (
     feeding_routes,
 )
 from mrfoundry.analysis.feeding_convergence import (
+    FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY,
+    FEEDING_DEFICIT_CHANGE_QUANTITY,
     FEEDING_GAP_ON_ONE_GRID_QUANTITY,
+    _route_warning,
     compare_feeding_routes,
 )
 from mrfoundry.analysis.hot_spot_convergence import compare_hot_spots
@@ -32,6 +35,7 @@ from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh.near_bodies import NearBodies
 
 H = 0.004
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
@@ -303,3 +307,98 @@ def test_a_zone_cut_off_by_a_gap_on_the_fine_grid_only_names_the_gap() -> None:
     assert route.warning.quantity == FEEDING_GAP_ON_ONE_GRID_QUANTITY
     assert route.warning.value == pytest.approx(0.0009, rel=0.01)
     assert "joins at h and keeps apart at h/2; if they form one casting" in route.warning.message
+
+
+def test_bodies_beside_each_other_on_both_sides_of_a_neck_do_not_put_it_in_a_gap() -> None:
+    """A plate 0.2 mm below the whole dumbbell touches both zones at their neck. The neck runs
+    through the bar, so the grid is not even searched for another way."""
+    analysis = _analyze(DUMBBELL, (((0.08, 0.036, 0.0238), (0.22, 0.064, 0.0398)),))
+    large = _zone_near(analysis, (0.05, 0.05, 0.05))
+    small = _zone_near(analysis, (0.23, 0.05, 0.05))
+    route = feeding_routes(analysis, [large]).route(small)
+    assert route is not None
+    assert route.necks[0].position_m[0] == pytest.approx(0.15, abs=0.06)
+    assert route.gaps == ()
+    assert [w.quantity for w in route.warnings] == [FEEDING_HEUVERS_DEFICIT_QUANTITY]
+
+
+def _near(
+    first: int, second: int, gap_mm: float, *, faces: int = 0, through_others: bool = False
+) -> NearBodies:
+    return NearBodies((first, second), faces, (0.0, 0.0, 0.0), gap_mm * 1e-3, through_others)
+
+
+def test_the_kept_apart_body_is_a_riser_first_and_then_the_nearest_one() -> None:
+    """Zone n + 1 has its hot spot in body n; zone 1 is unfed."""
+    zones = [0, 1, 2]
+    pairs = [_near(0, 1, 1.0), _near(0, 2, 3.0)]
+    with_riser = kept_apart_neighbors(pairs, zones, [1], {3})[1]
+    assert (with_riser.zone, with_riser.has_riser, with_riser.bodies) == (3, True, (0, 2))
+    nearest = kept_apart_neighbors(pairs, zones, [1], set())[1]
+    assert (nearest.zone, nearest.has_riser, nearest.gap_m) == (2, False, 1e-3)
+
+
+def test_a_thin_body_without_a_zone_is_not_named_as_kept_apart() -> None:
+    assert kept_apart_neighbors([_near(0, 1, 1.0)], [0], [1], set()) == {}
+
+
+@pytest.mark.parametrize("through_others", [False, True])
+def test_the_bodies_that_the_grid_joins_count_as_one_when_it_keeps_another_apart(
+    through_others: bool,
+) -> None:
+    """Body 1 stands next to the unfed zone 1 and is joined to body 2, which carries the riser."""
+    joined = _near(1, 2, 0.2, faces=0 if through_others else 5, through_others=through_others)
+    near = kept_apart_neighbors([_near(0, 1, 4.0), joined], [0, 1, 2], [1], {3})[1]
+    assert (near.zone, near.has_riser, near.bodies) == (3, True, (0, 1))
+    # Joined to the body of the zone itself, it is not apart from it.
+    assert kept_apart_neighbors([joined], [0, 1, 2], [2], {3}) == {}
+
+
+def test_a_route_across_two_gaps_gives_both_from_the_zone_to_the_riser() -> None:
+    """Two blocks on a plate, all 0.2 mm apart in z: the route from one block to the other goes
+    down into the plate and up again."""
+    analysis = _analyze(
+        (((0.0, 0.0, 0.0), (0.16, 0.04, 0.02)),),
+        (((0.0, 0.0, 0.0202), (0.04, 0.04, 0.0602)),),
+        (((0.11, 0.0, 0.0202), (0.16, 0.04, 0.0702)),),
+    )
+    left = _zone_near(analysis, (0.02, 0.02, 0.04))
+    right = _zone_near(analysis, (0.135, 0.02, 0.045))
+    route = feeding_routes(analysis, [right]).route(left)
+    assert route is not None
+    assert [round(gap.place_m[0] > 0.08) for gap in route.gaps] == [0, 1]
+    assert all(gap.gap_m == pytest.approx(2e-4, rel=0.01) for gap in route.gaps)
+    assert "leads across 2 gaps between separate bodies" in route.warnings[0].message
+
+
+@pytest.mark.parametrize("on", ["h", "h/2"])
+def test_a_changed_deficit_of_a_route_across_a_gap_does_not_advise_padding(on: str) -> None:
+    """The dumbbell is one body and agrees on both grids; the deficits and the gap are set here."""
+    mesh = _mesh(DUMBBELL)
+    grids = [find_hot_spots(distance_field_m(generate_voxel_grid(mesh, h))) for h in (H, H / 2)]
+    (agreeing,) = compare_feeding_routes(
+        feeding_routes(grids[0], [1]), compare_hot_spots(*grids)
+    ).routes
+    assert agreeing.agrees
+    gap = (RouteGap((2, 1), 2e-4, (0.0, 0.0, 0.0), (0, 1)),)
+    changed = dataclasses.replace(
+        agreeing,
+        coarse=dataclasses.replace(agreeing.coarse, max_deficit_m=0.01),
+        fine=dataclasses.replace(agreeing.fine, max_deficit_m=0.02),
+        limit_m=0.001,
+    )
+    plain = _route_warning(changed)
+    assert plain is not None
+    assert plain.quantity == FEEDING_DEFICIT_CHANGE_QUANTITY
+    assert plain.message.endswith("plan for at least the larger deficit, or check on a finer grid")
+    across = (
+        dataclasses.replace(changed, coarse=dataclasses.replace(changed.coarse, gaps=gap))
+        if on == "h"
+        else dataclasses.replace(changed, fine=dataclasses.replace(changed.fine, gaps=gap))
+    )
+    warning = _route_warning(across)
+    assert warning is not None
+    assert warning.quantity == FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY
+    assert (warning.value, warning.valid_range) == (plain.value, plain.valid_range)
+    assert f"the route at {on} leads across a gap" in warning.message
+    assert "plan for at least the larger deficit" not in warning.message
