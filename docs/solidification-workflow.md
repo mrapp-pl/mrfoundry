@@ -1,6 +1,6 @@
 # Solidification of a casting in its mold
 
-`mrfoundry.workflow.run_solidification` simulates how a casting freezes. It takes a project or a surface mesh, the other bodies with their roles, the materials and the process inputs, and returns the freezing times, every warning and the provenance. The method is that of ADR 0014. The command [`mrf solidify`](cli.md#mrf-solidify) runs it with an input file; there is no window for it yet. The results have not been compared with measured castings. For a complete example in Python that you can copy, see [solidification-from-python.md](solidification-from-python.md).
+`mrfoundry.workflow.run_solidification` simulates how a casting freezes. It takes a project or a surface mesh, the other bodies with their roles, the materials and the process inputs, and returns the freezing times, every warning and the provenance. The method is that of ADR 0014. The command [`mrf solidify`](cli.md#mrf-solidify) runs it with an input file, and so does [the app](desktop-app.md#solidification-simulation). The results have not been compared with measured castings. For a complete example in Python that you can copy, see [solidification-from-python.md](solidification-from-python.md).
 
 ```python
 run = run_solidification(
