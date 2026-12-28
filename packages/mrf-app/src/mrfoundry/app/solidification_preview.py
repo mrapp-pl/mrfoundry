@@ -13,6 +13,7 @@ value. Everything is in SI; :mod:`mrfoundry.app.solidification_dialog_texts` mak
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from mrfoundry.app.solidification_rows import casting_size_m
 from mrfoundry.app.solver_process import JobReport
 from mrfoundry.core.materials import ResolvedMaterial, ScalarProperty, TableProperty
 from mrfoundry.mesh import MaterialDomain
+from mrfoundry.project import LoadedProject, MoldOrientation
 from mrfoundry.workflow import MissingInputsError, PreparedSolidification
 
 __all__ = [
@@ -38,8 +40,10 @@ __all__ = [
     "MaterialValues",
     "PreparedValues",
     "PropertyValues",
+    "SimulatedCasting",
     "SolidificationPreview",
     "StartTemperature",
+    "simulated_casting",
     "solidification_preview_job",
 ]
 
@@ -124,6 +128,40 @@ class PreparedValues:
 
 
 @dataclass(frozen=True)
+class SimulatedCasting:
+    """What a run takes from a project; equal for two projects that give the same run.
+
+    Attributes:
+        model_sha256: the hash of the casting model; ``None`` without one.
+        original_units: the length unit of the model.
+        scale_to_m: the factor from that unit to meters.
+        mold_orientation: the mold top.
+        alloy_id: the alloy.
+    """
+
+    model_sha256: str | None = None
+    original_units: str | None = None
+    scale_to_m: float | None = None
+    mold_orientation: MoldOrientation | None = None
+    alloy_id: str | None = None
+
+
+def simulated_casting(loaded: LoadedProject) -> SimulatedCasting:
+    """What a run takes from ``loaded``: not its times, its parting plane and its analyses."""
+    alloy_id, model = loaded.project.alloy_id, loaded.project.casting_model
+    if model is None:
+        return SimulatedCasting(alloy_id=alloy_id)
+    content = loaded.files.get(model.path)
+    return SimulatedCasting(
+        model_sha256=None if content is None else hashlib.sha256(content).hexdigest(),
+        original_units=model.original_units,
+        scale_to_m=model.scale_to_m,
+        mold_orientation=model.mold_orientation,
+        alloy_id=alloy_id,
+    )
+
+
+@dataclass(frozen=True)
 class SolidificationPreview:
     """What is known before a run.
 
@@ -132,12 +170,14 @@ class SolidificationPreview:
         given: the content of the input file.
         body_sizes_m: the size along x, y and z of each body in ``given.bodies``.
         prepared: the rest; ``None`` when inputs are missing.
+        casting: what was read from the project.
     """
 
     estimate: SolidificationEstimate
     given: SolidificationInputFile
     body_sizes_m: tuple[tuple[float, float, float], ...]
     prepared: PreparedValues | None
+    casting: SimulatedCasting
 
 
 def solidification_preview_job(request: SolidificationRequest) -> ChildJob[SolidificationPreview]:
@@ -204,6 +244,7 @@ def _preview_job(
         given=read.given,
         body_sizes_m=tuple(_size_m(body.surface_mesh.extent_m) for body in read.bodies.bodies),
         prepared=values,
+        casting=simulated_casting(read.project),
     )
 
 

@@ -259,7 +259,7 @@ def test_a_saved_change_needs_a_new_estimate_and_a_save_without_one_does_not(
         helpers.wait_until(qapp, lambda: not window.is_busy)
 
     dialog = _open(qapp, window, bench)
-    save()  # a file written by another version could change here
+    save()  # the file is then as the main window writes it
     dialog.set_inputs(bench.inputs)
     dialog.estimate()
     helpers.wait_until(qapp, lambda: not dialog.is_busy)

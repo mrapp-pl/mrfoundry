@@ -385,7 +385,7 @@ project: the result is only in the results file." [Solidification simulation](us
   to write; the app adds `.h5` to a name without a suffix.
   When another project is opened, both files have to be chosen again, so that no project is calculated
   with the inputs of another one or replaces its result. This holds after **File > Save as** too, because
-  the new file is a project of its own. Another input file drops the results file. The profile stays.
+  the new file is a project of its own; the shown result goes too, and stays in its results file. Another input file drops the results file. The profile stays.
 - **Estimate** reads the files and calculates nothing yet. The window then shows the voxels, the memory and
   the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. More warnings can come with the result. The memory is that of the simulation
@@ -407,9 +407,9 @@ project: the result is only in the results file." [Solidification simulation](us
 
 An estimate fits only the saved project: with unsaved changes the window says "The project has unsaved
 changes. The simulation reads the file, so save the project first." After a saved change, or when an
-analysis was stored in the project, it drops the estimate and asks for a new one; a save that changes
-nothing keeps it. A result stays, with "View results". If the casting model, the mold top, the parting plane
-or the alloy is another one, the window says "The project was changed after this simulation. The result is for
+analysis was stored in the project, it drops the estimate and asks for a new one. A save that leaves the file
+as it was keeps the estimate. The first save of a file from an older version changes the file. A result
+stays, with "View results". If the casting model, the mold top or the alloy is another one, the window says "The project was changed after this simulation. The result is for
 the project as it was before." The warnings, the missing inputs and the reasons of errors are in English, as
 the command prints them.
 

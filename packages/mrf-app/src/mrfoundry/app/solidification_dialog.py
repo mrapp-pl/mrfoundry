@@ -22,9 +22,10 @@ open with :meth:`SolidificationDialog.set_state`, and must not delete it while
 :attr:`SolidificationDialog.is_busy`: Qt ends the process when the thread of a job is destroyed. The
 window refuses to close then, but Qt does not ask it when its parent closes.
 
-**A saved change of the project** drops the estimate, because the run compares the whole file with
-that of the estimate. The result stays, as it can be hours of work, and the window says when the
-project is not the one it was calculated for.
+**A saved change of the project** drops the estimate when the file is not the one that was
+estimated, because the run would refuse it. The result stays, as it can be hours of work, and the
+window says when the project would not give the same one any more. Both are compared with what the
+job read and not with what the main window held then: another program can have changed the file.
 
 The warnings, the missing inputs and the reasons of errors are in English, as the command prints
 them. Everything else is translated.
@@ -74,16 +75,19 @@ from mrfoundry.app.solidification_job import (
     SolidificationOutcome,
     SolidificationRequest,
     SolidificationRunJob,
+    _file_hash,
     solidification_run_job,
 )
 from mrfoundry.app.solidification_preview import (
+    SimulatedCasting,
     SolidificationPreview,
+    simulated_casting,
     solidification_preview_job,
 )
 from mrfoundry.app.solidification_rows import progress_row
 from mrfoundry.app.solidification_texts import progress_text
 from mrfoundry.core.materials import material_files
-from mrfoundry.project import Project
+from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import STAGE_RESULTS_FILE, RunProgress
 
 __all__ = ["SolidificationDialog"]
@@ -124,8 +128,8 @@ class SolidificationDialog(QWidget):
         self._has_public_materials = has_public_materials
 
         self._project: Path | None = None
-        self._files_project: Path | None = None
-        self._saved: Project | None = None
+        self._files_project: tuple[Path, object] | None = None
+        self._saved: LoadedProject | None = None
         self._is_modified = False
         self._is_blocked = False
         self._inputs: Path | None = None
@@ -138,7 +142,8 @@ class SolidificationDialog(QWidget):
         self._estimate_is_old = False
         self._public_is_empty = False
         self._outcome: SolidificationOutcome | None = None
-        self._calculated: Project | None = None
+        self._calculated: SimulatedCasting | None = None
+        self._result_is_old = False
         self._written: Path | None = None
         self._error: BaseException | None = None
         self._unsure_file: Path | None = None
@@ -263,15 +268,16 @@ class SolidificationDialog(QWidget):
         self,
         project: Path | None,
         *,
-        saved: Project | None,
+        saved: LoadedProject | None,
         modified: bool,
         blocked: bool,
         profile: Path | None,
     ) -> None:
         """Take over the state of the main window; ignored while a job of this window runs.
 
-        Another ``project`` drops the input file and the results file: they belong to the one
-        before. The new file of File > Save as counts as another project too.
+        Another project drops the input file and the results file: they belong to the one before.
+        The new file of File > Save as counts as another project too, and so does a new project
+        that was written over the file of the one before.
 
         Args:
             project: the file of the open project.
@@ -282,15 +288,18 @@ class SolidificationDialog(QWidget):
         """
         if self.is_busy:
             return
-        if project != self._project:
-            if project is not None:  # without a project nothing starts, and the same can return
-                if self._files_project is not None and project != self._files_project:
-                    self._inputs = self._results = None
-                self._files_project = project
+        is_other = project != self._project
+        if project is not None:  # without a project nothing starts, and the same can return
+            opened = (project, None if saved is None else saved.project.created_at)
+            if self._files_project is not None and opened != self._files_project:
+                self._inputs = self._results = None
+                is_other = True
+            self._files_project = opened
+        if is_other:
             self._project, self._saved = project, saved
             self._forget_results()
-        elif saved is not self._saved and saved != self._saved:
-            self._take_changed_project(saved)
+        elif saved is not self._saved:
+            self._take_saved_project(saved)
         if not self._profile_chosen and profile != self._profile:
             self._profile = profile
             self._forget_results()
@@ -298,17 +307,20 @@ class SolidificationDialog(QWidget):
         self._is_blocked = blocked
         self._update()
 
-    def _take_changed_project(self, saved: Project | None) -> None:
-        """Drop what does not hold for the new content of the project; a result stays."""
-        same_casting = _casting(saved) == _casting(self._saved)
-        self._saved = saved
+    def _take_saved_project(self, saved: LoadedProject | None) -> None:
+        """Drop what does not hold for the project as just read or written; a result stays."""
+        before, self._saved = self._saved, saved
         if self._preview is not None:
-            # Also after a change that the simulation does not read, such as a stored analysis:
-            # the run refuses every other content of the file (InputsChangedError).
-            self._preview = None
-            self._estimate_is_old = True
-        kept = (self._outcome, self._written, self._unsure_file)
-        if not same_casting and all(result is None for result in kept):
+            # The whole file, as in the check of the run: a stored analysis changes it too, and so
+            # can a save without a change when another version of the program wrote the file.
+            (path, content_hash), *_others = self._preview.estimate.hashes
+            if _file_hash(path) != content_hash:
+                self._preview = None
+                self._estimate_is_old = True
+        casting = None if saved is None else simulated_casting(saved)
+        if self._outcome is not None or self._written is not None or self._unsure_file is not None:
+            self._result_is_old = casting != self._calculated
+        elif before is None or casting != simulated_casting(before):
             self._clear_result()  # an error can be about what was changed
 
     def _forget_results(self) -> None:
@@ -320,6 +332,7 @@ class SolidificationDialog(QWidget):
     def _clear_result(self) -> None:
         self._outcome = None
         self._calculated = None
+        self._result_is_old = False
         self._written = None
         self._error = None
         self._unsure_file = None
@@ -430,6 +443,7 @@ class SolidificationDialog(QWidget):
             return False
         assert self._preview is not None  # can_start
         self._clear_result()
+        self._calculated = self._preview.casting  # the run refuses a file with another one
         self._begin(
             solidification_run_job(
                 self._preview.estimate,
@@ -533,7 +547,6 @@ class SolidificationDialog(QWidget):
         if worker is None or job is None:
             return
         self._worker = self._job = None
-        self._calculated = self._saved  # set_state changes nothing during a job
         self._close_refused = False
         worker.deleteLater()
         if isinstance(received, SolidificationPreview):
@@ -626,7 +639,7 @@ class SolidificationDialog(QWidget):
             )
         elif self._outcome is not None:
             texts.append(self._saved_text())
-        if self._outcome is not None and _casting(self._saved) != _casting(self._calculated):
+        if self._result_is_old and (self._outcome is not None or self._written is not None):
             texts.append(
                 self.tr(
                     "The project was changed after this simulation. The result is for the project "
@@ -790,11 +803,6 @@ class SolidificationDialog(QWidget):
             return
         self.progress_bar.setRange(0, progress.max_step_count)
         self.progress_bar.setValue(progress.step_count)
-
-
-def _casting(project: Project | None) -> tuple[object, ...]:
-    """What a simulation reads from ``project``, without its times and stored analyses."""
-    return () if project is None else (project.casting_model, project.alloy_id)
 
 
 def _has_no_material(folder: Path | None) -> bool:
