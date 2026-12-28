@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 import trimesh
 
-from mrfoundry.app import cli
+from mrfoundry.app import analysis_worker, cli
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.project import LoadedProject, load_project, save_project
 
@@ -40,11 +40,16 @@ _KEPT = (
     "The window keeps its values. File > Save takes over a setting changed only in the file, and "
     "asks about one changed both in this window and in the file."
 )
+_SET_AGAIN = (
+    "To get the mold top, parting plane or alloy of this window into the report, use File > Save, "
+    "set it again if the save took over the value of the file, save, and export the report again."
+)
 _ANALYSIS = (
     "The report does not contain the analysis shown in the window, because it is no longer in the "
     "file. To get it into the report, use File > Save, which stores it again, and then export the "
     "report again."
 )
+_GO_ON = ("Export saved version", "Export without this analysis")
 _MOLD = "Mold top and parting plane"
 _WITH_PLANE = "mold top {direction}, parting plane at {offset} mm"
 _WITHOUT_PLANE = "mold top {direction}, no parting plane"
@@ -83,7 +88,7 @@ def window(
 
 @pytest.fixture
 def dialogs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
-    """The title and text of every message box; "Export saved version" is clicked if offered."""
+    """The title and text of every message box; clicks the button that goes on with an export."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QMessageBox
 
@@ -93,7 +98,7 @@ def dialogs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
         assert box.textFormat() == Qt.TextFormat.PlainText  # a name may look like markup
         shown.append((box.windowTitle(), box.text()))
         for button in box.buttons():
-            if button.text().replace("&", "") == "Export saved version":
+            if button.text().replace("&", "") in _GO_ON:
                 button.click()
         return 0
 
@@ -194,6 +199,7 @@ def _text(
     *settings: tuple[str, str, str],
     report: str = "report.html",
     analysis: bool = False,
+    set_again: bool = False,
 ) -> str:
     parts = [tr(_INTRO).format(name=_NAME, report=report)]
     if settings:
@@ -203,6 +209,8 @@ def _text(
             for setting, window, file in settings
         ]
         parts.append(tr(_KEPT))
+    if set_again:
+        parts.append(tr(_SET_AGAIN))
     if analysis:
         parts.append(tr(_ANALYSIS))
     return "\n\n".join(parts)
@@ -226,7 +234,8 @@ def test_a_mold_top_that_differs_in_the_report_is_named(
 
     held = tr(_WITH_PLANE).format(direction="+Z", offset="10")
     in_file = tr(_WITHOUT_PLANE).format(direction=_MINUS_Z)
-    assert dialogs == [(tr(_TITLE), _text(tr, (_MOLD, held, in_file), report=name))]
+    text = _text(tr, (_MOLD, held, in_file), report=name, set_again=True)
+    assert dialogs == [(tr(_TITLE), text)]
     assert f"another program changed {_NAME}, the report {name} differs" in caplog.text
     if name.endswith(".html"):
         assert "-z axis" in report.read_text(encoding="utf-8")
@@ -256,6 +265,43 @@ def test_the_missing_analysis_is_named_and_the_advice_works(
     assert len(load_project(project).project.analyses) == 1
 
 
+def test_the_advice_brings_the_mold_top_of_the_window_into_the_report(
+    window: "MainWindow", project: Path, dialogs: list[tuple[str, str]]
+) -> None:
+    _set_and_save(window)
+    _turn_mold(project)
+    _export(window)
+
+    _save(window)  # takes over the mold top of the file
+    _set_and_save(window)
+    report = _export(window)
+
+    assert [title for title, _ in dialogs] == [_TITLE, "Project settings changed"]
+    assert "+z axis" in report.read_text(encoding="utf-8")
+
+
+def test_an_analysis_the_user_was_asked_about_is_not_named_again(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    older = load_project(project)
+
+    def read_back(path: Path) -> LoadedProject:
+        _write(older, path)  # right after the analysis was stored
+        return load_project(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis_worker, "load_project", read_back)
+        _analyze(window)
+    assert [title for title, _ in dialogs] == ["Analysis not stored"]
+    dialogs.clear()
+
+    _export_with_dialog(window, monkeypatch)
+    assert [title for title, _ in dialogs] == ["Analysis not in the report"]
+
+
 def test_one_message_names_all_settings_and_the_missing_analysis(
     window: "MainWindow", project: Path, dialogs: list[tuple[str, str]]
 ) -> None:
@@ -273,6 +319,7 @@ def test_one_message_names_all_settings_and_the_missing_analysis(
         ("Alloy", _NOT_SET, _ALLOY),
         ("Project name", "box", "<b>Lever</b>"),
         analysis=True,
+        set_again=True,
     )
     assert dialogs == [(_TITLE, text)]
 
@@ -324,7 +371,7 @@ def test_a_setting_changed_in_the_window_and_in_the_file_is_named(
 
     held = _WITHOUT_PLANE.format(direction="+X")
     in_file = _WITHOUT_PLANE.format(direction=_MINUS_Z)
-    assert dialogs[1:] == [(_TITLE, _text(_english, (_MOLD, held, in_file)))]
+    assert dialogs[1:] == [(_TITLE, _text(_english, (_MOLD, held, in_file), set_again=True))]
     assert window.set_mold_top("-z")  # as in the file, so that the save has no conflict
     _save(window)
 

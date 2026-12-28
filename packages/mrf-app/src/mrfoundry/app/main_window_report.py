@@ -43,7 +43,7 @@ from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.report_export import report_format, write_report_bytes
 from mrfoundry.project import LoadedProject
 from mrfoundry.project.errors import ProjectFileError
-from mrfoundry.workflow import SettingConflict
+from mrfoundry.workflow import MoldSetting, ProjectSetting, SettingConflict
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -315,6 +315,14 @@ def _lacks_shown_analysis(window: "MainWindow", loaded: LoadedProject) -> bool:
     )
 
 
+def _can_be_set_again(setting: SettingConflict) -> bool:
+    """Whether the window has a command that sets its value of ``setting`` again.
+
+    It has none that changes the project name, or that clears a mold top or an alloy.
+    """
+    return setting.setting is not ProjectSetting.NAME and setting.held not in (None, MoldSetting())
+
+
 def _tell_report_differs(
     window: "MainWindow",
     output: Path,
@@ -355,6 +363,15 @@ def _tell_report_differs(
                 "MainWindow",
                 "The window keeps its values. File > Save takes over a setting changed only in the "
                 "file, and asks about one changed both in this window and in the file.",
+            )
+        )
+    if any(_can_be_set_again(setting) for setting in settings):
+        parts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "To get the mold top, parting plane or alloy of this window into the report, use "
+                "File > Save, set it again if the save took over the value of the file, save, and "
+                "export the report again.",
             )
         )
     if lacks_analysis:

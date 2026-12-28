@@ -919,9 +919,9 @@ analysis shown, the report is written and the dialog "Report differs from the wi
 names each such setting with its value in the window and in the file, which is the one in the
 report. The window keeps what it shows, and the project file is not changed. **File > Save** takes
 over the settings changed only in the file (see [Save](#saving-and-the-mrcast-file)) and adds the
-analysis back; after that, export the report again. The dialog leaves out the unsaved changes you
-chose not to save with "Export saved version", and an analysis that "Analysis not in the report"
-already named.
+analysis back; after that, set a value of the window again if you want it, save, and export the
+report again. The dialog leaves out the unsaved changes you chose not to save with "Export saved
+version", and an analysis that "Analysis not in the report" already named.
 
 If another program replaced the project file with another casting model since the project was
 opened, the export is refused with "The project file was replaced by another program. Reopen it,

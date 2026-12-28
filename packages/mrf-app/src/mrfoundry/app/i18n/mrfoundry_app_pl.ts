@@ -3326,6 +3326,10 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Okno zachowuje swoje wartości. Plik &gt; Zapisz przejmuje ustawienie zmienione tylko w pliku, a o zmienione zarówno w tym oknie, jak i w pliku pyta.</translation>
     </message>
     <message>
+        <source>To get the mold top, parting plane or alloy of this window into the report, use File &gt; Save, set it again if the save took over the value of the file, save, and export the report again.</source>
+        <translation>Aby w raporcie znalazły się góra formy, płaszczyzna podziału lub stop z tego okna, użyj Plik &gt; Zapisz, ustaw je ponownie, jeśli zapis przejął wartość z pliku, zapisz i wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
         <source>The report does not contain the analysis shown in the window, because it is no longer in the file. To get it into the report, use File &gt; Save, which stores it again, and then export the report again.</source>
         <translation>Raport nie zawiera analizy pokazanej w oknie, bo nie ma jej już w pliku. Aby znalazła się w raporcie, użyj Plik &gt; Zapisz, co zapisze ją ponownie, a potem wyeksportuj raport jeszcze raz.</translation>
     </message>
