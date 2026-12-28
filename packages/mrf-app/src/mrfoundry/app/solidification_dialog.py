@@ -490,9 +490,11 @@ class SolidificationDialog(QWidget):
         self._worker = self._job = None
         self._close_refused = False
         worker.deleteLater()
-        self._public_is_empty = _has_no_material(self._public_materials)
         if isinstance(received, SolidificationPreview):
             self._preview = received
+            self._public_is_empty = bool(received.estimate.missing) and _has_no_material(
+                self._public_materials
+            )
         elif isinstance(received, SolidificationOutcome):
             self._outcome = received
             self._written = received.results
@@ -567,7 +569,6 @@ class SolidificationDialog(QWidget):
                     self._decimal_point(),
                     unsure_file=self._unsure_file,
                     public_materials=self._public_materials,
-                    public_is_empty=self._public_is_empty,
                     profile=self._profile,
                 )
             )

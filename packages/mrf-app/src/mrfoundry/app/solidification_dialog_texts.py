@@ -73,6 +73,11 @@ _RESULTS_PLACE = "the results file "
 the class of the error does not tell them from inputs that cannot be used."""
 
 
+_BETWEEN_LAYERS = ("in the loaded layers", "the public layer")
+"""In the message of an error in a material of the profile that is about the public materials too:
+a contact names a material that neither has, or a value must agree with the public one."""
+
+
 def run_stage_text(stage: str) -> str:
     """The text of a stage of the estimate or the run, also of the one that writes the file."""
     if stage == STAGE_RESULTS_FILE:
@@ -113,13 +118,18 @@ def preview_lines(
             lines.append(
                 QCoreApplication.translate("SolidificationDialog", "No foundry profile is chosen.")
             )
-        if public_is_empty and public is not None:
-            lines.append(
+        if public is not None:
+            text = (
                 QCoreApplication.translate(
                     "SolidificationDialog",
                     "The folder {folder}, chosen for the public materials, has no material files.",
-                ).format(folder=_folder_name(public))
+                )
+                if public_is_empty
+                else QCoreApplication.translate(
+                    "SolidificationDialog", "The public materials are those of the folder {folder}."
+                )
             )
+            lines.append(text.format(folder=_folder_name(public)))
         lines.append("")
     if estimate.estimate is not None:
         rows = estimate_rows(estimate.estimate, decimal_point)
@@ -487,7 +497,6 @@ def error_message(
     *,
     unsure_file: Path | None = None,
     public_materials: Path | None = None,
-    public_is_empty: bool = False,
     profile: Path | None = None,
 ) -> str:
     """Why an estimate or a run gave no result, in the current language.
@@ -495,8 +504,8 @@ def error_message(
     ``unsure_file`` is the results file of a run that may have been written although the run
     failed: the save was allowed, and what became of it is not known. ``public_materials`` is the
     folder that was chosen for them and ``profile`` that of the foundry profile: a profile loads on
-    top of the public materials, so only the path in the error tells which of the two is wrong.
-    With ``public_is_empty`` it can be either: a contact in the profile may name a public material.
+    top of the public materials, so only the error tells which of the two is wrong, or that they do
+    not fit together.
     """
     if public_materials is not None and isinstance(error, (MaterialLoadError, ProfileLoadError)):
         profile = None if profile is None else profile.absolute()
@@ -507,15 +516,14 @@ def error_message(
                 "The reason is below.",
             ).format(folder=_folder_name(public_materials))
         if (
-            public_is_empty
-            and profile is not None
+            profile is not None
             and error.path.is_relative_to(profile / MATERIALS_DIR)
+            and any(text in error.message for text in _BETWEEN_LAYERS)
         ):
             return QCoreApplication.translate(
                 "SolidificationDialog",
-                "The folder {folder}, chosen for the public materials, has no material files, and "
-                "the materials of the foundry profile cannot be used with it. Check both. The "
-                "reason is below.",
+                "The folder {folder}, chosen for the public materials, and the foundry profile do "
+                "not fit together. Check both. The reason is below.",
             ).format(folder=_folder_name(public_materials))
     if isinstance(error, ResultsNotSavedError):
         return QCoreApplication.translate(

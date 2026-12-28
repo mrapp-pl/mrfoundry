@@ -345,6 +345,58 @@ def test_a_broken_profile_is_still_a_message_about_the_profile(
 
 
 @pytest.mark.parametrize(
+    ("kind", "reason"),
+    [
+        ("incomplete", "'fictitious_sand' is not a material in the loaded layers"),
+        ("conflict", "differs from the public layer"),
+    ],
+)
+def test_materials_that_do_not_fit_the_profile_name_the_folder(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    choose: Callable[[Path | None], str],
+    bench: Any,
+    public: Path,
+    kind: str,
+    reason: str,
+) -> None:
+    if kind == "incomplete":
+        (public / f"{fake.SAND}.toml").unlink()
+    else:
+        text = (bench.profile / "materials" / f"{fake.ALLOY}.toml").read_text("utf-8")
+        assert '"cast_steel"' in text
+        (public / f"{fake.ALLOY}.toml").write_text(
+            text.replace('"cast_steel"', '"gray_iron"'), "utf-8"
+        )
+    choose(public)
+
+    _estimate(qapp, dialog)
+
+    assert (
+        "The folder public, chosen for the public materials, and the foundry profile do not "
+        in (dialog.message_label.text())
+    )
+    assert reason in dialog.details_text.toPlainText()
+
+
+def test_a_broken_material_of_the_profile_does_not_blame_an_empty_folder(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    choose: Callable[[Path | None], str],
+    bench: Any,
+) -> None:
+    (bench.profile / "materials" / f"{fake.ALLOY}.toml").write_text("id = \n", "utf-8")
+    (bench.folder / "empty").mkdir()
+    choose(bench.folder / "empty")
+
+    _estimate(qapp, dialog)
+
+    message = dialog.message_label.text()
+    assert message.startswith("The foundry profile cannot be used.")
+    assert "empty" not in message
+
+
+@pytest.mark.parametrize(
     ("path", "message", "profile", "is_public"),
     [
         ("work/profile/profile.toml", "x", "work/profile", False),
@@ -386,12 +438,12 @@ def test_an_empty_folder_is_enough_for_a_complete_profile_and_else_named(
     bench: Any,
     public: Path,
 ) -> None:
-    note = "The folder empty, chosen for the public materials, has no material files"
+    note = "The folder empty, chosen for the public materials, has no material files."
     empty = bench.folder / "empty"
     empty.mkdir()
     choose(empty)
     _estimate(qapp, dialog)
-    assert f"{note}, and the materials of the foundry profile" in dialog.message_label.text()
+    assert "The folder empty, chosen for the public materials, and" in dialog.message_label.text()
     assert "is not a material in the loaded layers" in dialog.details_text.toPlainText()
     for contact in (bench.profile / "materials").glob("contact_*.toml"):
         contact.rename(bench.folder / contact.name)
@@ -402,7 +454,9 @@ def test_an_empty_folder_is_enough_for_a_complete_profile_and_else_named(
     bench.write(helpers.INPUTS.replace("end_time_s = 1000.0\n", ""))
     _estimate(qapp, dialog)
     assert "because inputs are missing" in dialog.message_label.text()
-    assert "has no material files" not in dialog.details_text.toPlainText()
+    text = dialog.details_text.toPlainText()
+    assert "has no material files" not in text
+    assert "The public materials are those of the folder public." in text
 
     bench.write(helpers.INPUTS)
     for path in (*public.iterdir(), *bench.folder.glob("contact_*.toml")):

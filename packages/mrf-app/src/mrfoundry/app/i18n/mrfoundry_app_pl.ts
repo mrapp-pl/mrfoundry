@@ -4407,6 +4407,10 @@ wall [mm]</source>
         <translation>Folder {folder}, wybrany dla materiałów publicznych, nie zawiera plików materiałów.</translation>
     </message>
     <message>
+        <source>The public materials are those of the folder {folder}.</source>
+        <translation>Materiały publiczne pochodzą z folderu {folder}.</translation>
+    </message>
+    <message>
         <source>Time steps up to the end of the run: {count} of {step} s</source>
         <translation>Kroki czasowe do końca symulacji: {count} po {step} s</translation>
     </message>
@@ -4563,8 +4567,8 @@ wall [mm]</source>
         <translation>Folderu {folder} nie można użyć jako materiałów publicznych. Wybierz inny. Powód jest poniżej.</translation>
     </message>
     <message>
-        <source>The folder {folder}, chosen for the public materials, has no material files, and the materials of the foundry profile cannot be used with it. Check both. The reason is below.</source>
-        <translation>Folder {folder}, wybrany dla materiałów publicznych, nie zawiera plików materiałów, a materiałów z profilu odlewni nie można z nim użyć. Sprawdź oba foldery. Powód jest poniżej.</translation>
+        <source>The folder {folder}, chosen for the public materials, and the foundry profile do not fit together. Check both. The reason is below.</source>
+        <translation>Folder {folder}, wybrany dla materiałów publicznych, i profil odlewni nie pasują do siebie. Sprawdź oba foldery. Powód jest poniżej.</translation>
     </message>
     <message>
         <source>The foundry profile cannot be used. The reason is below.</source>
