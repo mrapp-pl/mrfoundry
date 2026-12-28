@@ -438,6 +438,39 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   there. For a refused placement, export it as one part instead of an assembly, or without a scaled
   or mirrored placement. For the other reasons, follow the table. Do not use the old project or its reports any more.
 
+### The STEP model of the project has another length unit today
+
+- **The dialog shows:** "The STEP model in the project gives another length unit or scale today than
+  the one stored in the project. An earlier version of mrFOUNDRY may have read the model in the
+  wrong size, or another program may have changed the project file. Any results stored in the
+  project may have been calculated in the wrong size: do not use them. Create a new project from the
+  STEP file, check the size of the model there and run the analysis again. See the details."
+- **Details:** `the project stores the casting model as 'mm' (scale to meters 0.001), but importing
+  it again gives 'in' (scale to meters 0.0254); the project file is inconsistent or the model was
+  changed, so it is not used in a different scale` (`StoredModelScaleError`, from
+  `mrf-workflow/src/mrfoundry/workflow/model_import.py`). The units and scales are those of your
+  project.
+- **Cause:** the program compares only the unit and its scale, so it cannot tell which of these it
+  is:
+  - An early version misread the length unit of a STEP file and stored millimeters. When the file
+    gives no uncertainty with its units, the casting was also read 1000 times too small, and so were
+    the lengths in the stored results.
+  - Another program changed the project file: the unit or scale stored in it, or the model.
+- **`mrf report` and `mrf export-step` do not notice it:** `mrf info`, `mrf analyze`, `mrf mesh` and
+  `mrf hot-spots` end with an error that gives the message above. `mrf report` prints the stored
+  numbers without reading the model again; at most it lists the warnings stored with the import.
+  `mrf export-step` writes the solid stored in the project and does not compare the scale of the
+  model. Do not use a report or a STEP file made from such a project.
+- **Projects in millimeters are not refused:** the early version also read a STEP file in
+  millimeters without an uncertainty 1000 times too small, but the stored unit is then right and the
+  project opens. The **Casting model** panel and `mrf info` show the size read today, not the one
+  the stored results were calculated in. If the import warnings in `mrf report` say that the file
+  declares no length unit, create a new project from the STEP file as below: the solid stored in the
+  old project has the wrong size too.
+- **What to do:** create a new project from the original STEP file (the project file is a ZIP
+  archive with a copy in its `input/` folder), compare the size in the **Casting model** panel with
+  the drawing, and run the analysis again. Do not use the old project or its reports any more.
+
 ### The project file is damaged
 
 - **The dialog shows:** "The file is damaged or is not a valid mrFOUNDRY project."
@@ -622,7 +655,7 @@ be stored" instead; see
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
-| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. Close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
+| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. If the dialog is "Analysis may not be stored", the process ended while the result was being stored: open the project again first, see [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project). Otherwise close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
@@ -754,6 +787,18 @@ finished, then close." See
 - **Cause:** the model was shown with **File > Open model...**, or it is the demo solid.
 - **What to do:** use **File > New project from model...** first.
 
+### Another program replaced the project file while the result was being stored
+
+- **The dialog shows:** "Analysis not stored": "The analysis finished, but another program replaced
+  the project file \<name> while the result was being stored. The analysis shown is not stored in the
+  project.\nRun the analysis again to store it." The Distance field panel says "Not stored: another
+  program replaced the project file."
+- **Cause:** another program (a second window or `mrf`) read the project file before the new result
+  was stored and wrote it afterwards, so the file does not hold the result
+  (`on_analysis_succeeded` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** the result is only on the screen, and neither **File > Save** nor **File > Save
+  as...** stores it. Close the other program or let it finish, then run **Analysis > Analyze** again.
+
 ### "No distance field" or "Cannot show analysis"
 
 "This analysis was stored without its distance field." means the analysis was made with `mrf
@@ -812,6 +857,8 @@ top, the parting plane, the alloy), save first.
 `mrf report` does not read the casting model again. For a project made by an earlier version from a
 STEP file that is refused today, it prints wrong numbers without a warning; see [The project holds a
 STEP model that is refused today](#the-project-holds-a-step-model-that-is-refused-today).
+It also prints the stored numbers when [the STEP model of the project has another length unit
+today](#the-step-model-of-the-project-has-another-length-unit-today).
 
 ## Hot spots (`mrf hot-spots`)
 
