@@ -318,13 +318,16 @@ def test_a_lost_wall_beside_an_inside_out_part_still_asks_for_a_finer_spacing() 
 
 
 def test_a_large_inside_out_part_does_not_hide_a_wall_missing_from_a_small_zone() -> None:
-    bar = _twisted_bar()
-    long_bar = SurfaceMesh.from_arrays(bar.vertices_m * np.array([8.0, 1.0, 1.0]), bar.faces)
+    # The bar runs through itself on the short middle part, and the long last part is inside out.
+    bar = _bar(((0.0, 0.0), (0.5, 0.0), (0.54, 0.0), (0.98, 0.0)))
+    corners = bar.vertices_m.copy()
+    corners[corners[:, 0] > 0.52, 1] *= -1.0
+    long_bar = SurfaceMesh.from_arrays(corners, bar.faces)
     block, fin = (
         SurfaceMesh.from_arrays(solid.vertices, solid.faces)
         for solid in (
             t0.boxes_union_mesh([((-0.06, -0.012, -0.012), (-0.036, 0.012, 0.012))]),
-            t0.boxes_union_mesh([((-0.055, 0.011, 0.0002), (-0.041, 0.026, 0.0007))]),
+            t0.boxes_union_mesh([((-0.055, 0.011, 0.0002), (-0.041, 0.022, 0.0007))]),
         )
     )
     mesh = _joined(long_bar, block, fin)
