@@ -22,9 +22,10 @@ rounding does: far from the origin, a recess in the cut face that is shallower t
 Cut faces beside the plane. A second leg or a riser of its own may be cut a hair off the plane of
 the first. Mirrored, it would leave a slit that cools the casting. So the model is refused when a
 face almost parallel to the plane comes closer to it than :data:`_NEAR_PLANE` of the bounding-box
-diagonal. Nothing sound is lost: no mold holds a gap or a wall of twice that. For the same reason a
-finely meshed round that touches the plane, and a slope that runs into the cut face almost in its
-plane, are refused.
+diagonal. This is a limit of the program: a real gap or wall at the plane that is thinner than
+twice that is refused too, 0.2 mm for a part of 200 mm and 2 mm for one of 2 m. For the same reason
+a finely meshed round that touches the plane, and a slope that runs into the cut face almost in its
+plane, are refused. The whole model can still be drawn then.
 
 What this cannot see:
 
@@ -151,7 +152,8 @@ def _mirrored(mesh: SurfaceMesh, side: ModelSide) -> SurfaceMesh:
     # Only corners of triangles count: a mesh can hold others.
     levels_m = vertices[faces, axis]
     plane_m = float(levels_m.max() if side.at_maximum else levels_m.min())
-    tolerance_m = _PLANE_ULPS32 * float(np.finfo(np.float32).eps) * float(np.abs(vertices).max())
+    largest_m = float(np.abs(vertices[faces]).max())
+    tolerance_m = _PLANE_ULPS32 * float(np.finfo(np.float32).eps) * largest_m
     in_plane = np.abs(vertices[:, axis] - plane_m) <= tolerance_m
     cut = in_plane[faces].all(axis=1)
     kept = faces[~cut]
@@ -214,5 +216,5 @@ def _check_flat(
             f"the model cannot be mirrored at the side {side}: a face almost parallel to the plane "
             f"of symmetry lies beside it, up to {farthest_m * 1e3:.3g} mm away. Either it is "
             "part of a cut that is not flat: cut the whole part exactly at one plane; or it bounds "
-            "a gap or a wall too thin to cast: draw the whole model"
+            "a gap or a wall too thin for this program to mirror: draw the whole model"
         )

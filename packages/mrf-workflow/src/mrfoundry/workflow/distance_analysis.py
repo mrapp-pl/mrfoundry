@@ -170,15 +170,21 @@ class CastingModelAnalysis:
         warnings: Warnings of the grid generation, of the analysis and of the modulus, in
             the form a project stores them (rule 11).
         modulus: The solidification modulus of the whole casting (ADR 0005, option 1).
-        surface_mesh: The mesh that was analyzed: the one given, or the whole model when it was
-            mirrored at a plane of symmetry.
     """
 
     analysis: DistanceAnalysis
     timings_s: Mapping[str, float]
     warnings: tuple[AnalysisWarning, ...]
     modulus: RegionModulus
-    surface_mesh: SurfaceMesh
+
+    @property
+    def surface_mesh(self) -> SurfaceMesh:
+        """The mesh that was analyzed, which the distance field holds: the one given, or the whole
+        model when it was mirrored at a plane of symmetry."""
+        mesh = self.analysis.field.surface_mesh
+        if mesh is None:
+            raise ValueError("the surface mesh was removed from the distance field")
+        return mesh
 
     @property
     def modulus_record(self) -> ModulusRecord:
@@ -257,7 +263,6 @@ def analyze_casting_model(
         timings_s=timings,
         warnings=tuple(_rule_warning(w) for w in (*analysis.warnings, *modulus.warnings)),
         modulus=modulus,
-        surface_mesh=mesh,
     )
 
 

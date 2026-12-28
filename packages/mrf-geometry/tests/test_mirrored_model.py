@@ -313,6 +313,19 @@ def test_a_corner_of_no_triangle_does_not_move_the_plane() -> None:
     assert np.unique(result.faces).size == len(result.vertices_m)
 
 
+def test_a_far_corner_of_no_triangle_does_not_close_a_recess() -> None:
+    """The rounding at 900 m counted for all corners, so a face 0.2 mm off the plane was taken for
+    a part of the cut and left out without an error."""
+    half = t0.boxes_union_mesh(
+        [((-0.1, 0.0, 0.0), (0.1, 0.06, 0.03)), ((-0.03, 2e-4, 0.03), (0.03, 0.03, 0.08))]
+    )
+    far = np.vstack([half.vertices, [[0.0, 900.0, 0.0]]])
+    faces = np.asarray(half.faces, dtype=np.int64)
+    expected = mirrored_model(SurfaceMesh(np.array(half.vertices), faces), [ModelSide.Y_MIN])
+    result = mirrored_model(SurfaceMesh(far, faces), [ModelSide.Y_MIN])
+    np.testing.assert_array_equal(result.triangles_m, expected.triangles_m)
+
+
 def test_a_model_in_the_plane_is_refused() -> None:
     sheet = np.array([(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, 0.0, 0.1)])
     mesh = SurfaceMesh(sheet, np.array([(0, 1, 2), (0, 2, 1)], dtype=np.int64))
