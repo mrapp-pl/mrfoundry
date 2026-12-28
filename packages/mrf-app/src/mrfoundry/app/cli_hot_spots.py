@@ -52,7 +52,7 @@ Every neck line says how much smaller and larger than the printed radius the tru
 because of the voxel grid (:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.
 neck_radius_uncertainty_m`), or that this is not known.
 
-With a field of an older version of the distance analysis, a ``convergence note:`` line after the
+With a field of a distance analysis before version 5, a ``convergence note:`` line after the
 results of the check says that it calculates new fields, and a ``padding note:`` line after the
 routes that the padding of the necks can be too small. Both are repeated on stderr after the
 warnings (:mod:`mrfoundry.app.analysis_version_text`).
@@ -205,9 +205,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         CONVERGENCE_NOTE,
         PADDING_NOTE,
         advises_padding,
+        measured_to_voxel_centers,
         newer_distance_analysis_warnings,
         old_distance_analysis_warnings,
-        outdated_analysis_version,
         without_unturned_triangles,
     )
     from mrfoundry.app.feeding_zone_rows import (
@@ -313,7 +313,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print("k = r / M is a number for comparison only, not a classification", file=out)
     print(f"warnings: {len(messages)}", file=out)
     print(f"total time: {result.total_time_s:.3f} s", file=out)
-    old_field = outdated_analysis_version(record) is not None
+    old_field = measured_to_voxel_centers(record)
     old_convergence = old_field and convergence is not None
     old_padding = old_field and routes is not None and advises_padding(routes)
     if convergence is not None:

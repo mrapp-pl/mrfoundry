@@ -72,7 +72,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
-from mrfoundry.app.analysis_version_text import advises_padding, outdated_analysis_version
+from mrfoundry.app.analysis_version_text import advises_padding, measured_to_voxel_centers
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     POSITION_SEPARATOR,
@@ -390,15 +390,17 @@ class FeedingZonePanel(QDockWidget):
 
         ``stored_warnings`` are those of the distance-field analysis ``analysis`` was
         computed from; they are listed before its own. ``record`` is the stored entry of that
-        analysis, or ``None`` when it is not in a project. When an older version made it, the
-        convergence check and the padding advice say what that means for them, and a volume check
+        analysis, or ``None`` when it is not in a project. When its field was
+        measured to the voxel centers
+        (:func:`~mrfoundry.app.analysis_version_text.measured_to_voxel_centers`), the convergence
+        check and the padding advice say what that means for them. A volume check
         of an older modulus method is not listed.
         The convergence check and the routes of the previous zones are dropped.
         """
         self._analysis = analysis
         modulus = None if record is None else record.modulus
         self._stored_warnings = tuple(without_old_volume_check(stored_warnings, modulus))
-        self._old_field = outdated_analysis_version(record) is not None
+        self._old_field = measured_to_voxel_centers(record)
         self._convergence = None
         self._routes = None
         self.zone_table.clearSelection()

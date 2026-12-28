@@ -17,7 +17,12 @@ import pytest
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION, MODULUS_VOLUME_DEVIATION_QUANTITY
 from mrfoundry.app import cli
-from mrfoundry.app.analysis_version_text import CONVERGENCE_NOTE, PADDING_NOTE
+from mrfoundry.app.analysis_version_text import (
+    CONVERGENCE_NOTE,
+    FIRST_SURFACE_DISTANCE_VERSION,
+    PADDING_NOTE,
+    measured_to_voxel_centers,
+)
 from mrfoundry.app.feeding_zone_extras_job import run_feeding_routes, run_hot_spot_convergence
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.model_readers import build_reader_registry
@@ -35,6 +40,10 @@ if TYPE_CHECKING:
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
 
 OLD = "4"
+SURFACE = "5"
+"""Older than the present version too, but already measured to the surface (issue #2855)."""
+GENERAL = f"(v{SURFACE}, current v{ANALYSIS_VERSION})"
+"""In the general notice of a field of version ``SURFACE``."""
 OLD_MODULUS = "6"
 VOLUME_MESSAGE = "the voxel volume differs by -11.1%"
 CONVERGENCE_TEXT = (
@@ -97,8 +106,23 @@ def old(current: Path) -> Path:
 
 
 @pytest.fixture(scope="module")
+def surface(current: Path) -> Path:
+    return _changed(current, "surface.mrcast", analysis=SURFACE)
+
+
+@pytest.fixture(scope="module")
 def newer(current: Path) -> Path:
     return _changed(current, "newer.mrcast", analysis=str(int(ANALYSIS_VERSION) + 1))
+
+
+def test_only_a_field_before_version_5_was_measured_to_voxel_centers(current: Path) -> None:
+    record = load_project(current).project.analyses[-1]
+    versions = {"1": True, OLD: True, SURFACE: False, ANALYSIS_VERSION: False, "99": False}
+    for version, expected in versions.items():
+        changed = record.model_copy(update={"version": version})
+        assert measured_to_voxel_centers(changed) == expected
+    assert not measured_to_voxel_centers(None)
+    assert str(FIRST_SURFACE_DISTANCE_VERSION) == SURFACE
 
 
 # -- the command line -------------------------------------------------------------------
@@ -135,6 +159,15 @@ def test_the_command_has_no_note_for_a_field_that_is_not_older(
     path = request.getfixturevalue(project)
     out, err = _hot_spots(path, capsys, "--riser-zone", "1", "--convergence")
     assert any("pad the necks" in line for line in err)
+    assert not [line for line in out + err if CONVERGENCE_NOTE in line or PADDING_NOTE in line]
+
+
+def test_the_command_has_only_the_general_notice_for_a_field_of_version_5(
+    surface: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, err = _hot_spots(surface, capsys, "--riser-zone", "1", "--convergence")
+    assert any("pad the necks" in line for line in err)
+    assert len([line for line in err if GENERAL in line]) == 1
     assert not [line for line in out + err if CONVERGENCE_NOTE in line or PADDING_NOTE in line]
 
 
@@ -227,6 +260,17 @@ def test_the_panel_has_no_note_for_a_field_that_is_not_older(
 
 
 @pytest.mark.gui
+def test_the_panel_has_only_the_general_notice_for_a_field_of_version_5(
+    zone_panel: Callable[..., "FeedingZonePanel"], surface: Path
+) -> None:
+    panel = zone_panel(surface)
+    assert GENERAL in panel.warnings_text()
+    assert panel.routes_warnings_label.text()  # the advice that the note would stand with
+    assert CONVERGENCE_TEXT not in panel.convergence_label.text()
+    assert PADDING_TEXT not in panel.routes_warnings_label.text()
+
+
+@pytest.mark.gui
 def test_a_new_result_in_the_same_panel_has_no_note(
     zone_panel: Callable[..., "FeedingZonePanel"], old: Path, current: Path
 ) -> None:
@@ -240,11 +284,25 @@ def test_a_new_result_in_the_same_panel_has_no_note(
 
 @pytest.mark.gui
 def test_the_notes_are_translated(
-    polish: None, zone_panel: Callable[..., "FeedingZonePanel"], old: Path
+    polish: None, zone_panel: Callable[..., "FeedingZonePanel"], old: Path, surface: Path
 ) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    convergence = "nie można porównywać z liczbami z zapisanego pola"
+    padding = "może być za małe"
     panel = zone_panel(old)
-    assert "nie można porównywać z liczbami z zapisanego pola" in panel.convergence_label.text()
-    assert "może być za małe" in panel.routes_warnings_label.text()
+    assert convergence in panel.convergence_label.text()
+    assert padding in panel.routes_warnings_label.text()
+
+    panel = zone_panel(surface)
+    assert convergence not in panel.convergence_label.text()
+    assert padding not in panel.routes_warnings_label.text()
+    panel.warning_text = FieldPanel().warning_message  # as the window sets it
+    panel.retranslate_ui()
+    general = "Pole odległości zapisała starsza wersja analizy odległości " + GENERAL.replace(
+        "current", "obecnie"
+    )
+    assert general in panel.warnings_text()
 
 
 @pytest.mark.gui
