@@ -22,6 +22,7 @@ pattern set by :mod:`mrfoundry.app.main_window_report`, :mod:`mrfoundry.app.main
 """
 
 import logging
+from collections.abc import Collection
 from dataclasses import replace
 from enum import Enum, auto
 from functools import partial
@@ -58,6 +59,12 @@ from mrfoundry.app.legend_labels import (
     legend_tick_actors_fitted,
     legend_tick_texts,
     legend_title_fitted,
+)
+from mrfoundry.app.main_window_settings import (
+    SettingChange,
+    changed_settings,
+    settings_changed_text,
+    tell_settings_changed,
 )
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.project_panel import DATE_FORMAT, format_analysis_time
@@ -194,6 +201,7 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
 
 
 def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
+    changes: tuple[SettingChange, ...] = ()
     if isinstance(result, ProjectAnalysis):
         analyses = result.loaded.project.analyses
         record = result.run.record
@@ -205,9 +213,10 @@ def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
         )
         window._show_analysis(shown, stored=False)
         shown_mold = (window.mold_orientation, window.parting_plane)
+        # The project was read back from the file, where another program (`mrf set-mold`) may
+        # have changed the settings since the window read or saved it.
+        changes = changed_settings(window._loaded_project, result.loaded)
         window._refresh_project(result.loaded)
-        # The project was read back from the file, where `mrf set-mold` may have changed the
-        # mold settings since it was opened.
         main_window_mold.show_refreshed_mold(window, shown_mold)
         window.project_panel.set_shown(None if overwritten else analyses.index(record))
     elif isinstance(result, CastingModelAnalysis):
@@ -215,23 +224,35 @@ def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
     # Last, so that the view is fitted to the mold settings of the file as well.
     main_window_camera.refit_untouched_view(window)
     if window._shown is not None and window._shown.overwritten:
-        _tell_analysis_overwritten(window)
+        _tell_analysis_overwritten(window, changes)
+    elif changes:
+        assert window._project_path is not None  # only a project has settings
+        tell_settings_changed(window, window._project_path, changes)
 
 
-def _tell_analysis_overwritten(window: "MainWindow") -> None:
-    """Say that another program replaced the project file, so the analysis is not in it."""
+def _tell_analysis_overwritten(window: "MainWindow", changes: Collection[SettingChange]) -> None:
+    """Say that another program replaced the project file, so the analysis is not in it.
+
+    The same message names ``changes``, the settings the window took over from that file.
+    """
     path = window._project_path
     assert path is not None  # only an analysis of a project is stored
     _log.warning("analysis: another program replaced %s, the new analysis is not in it", path.name)
+    text = QCoreApplication.translate(
+        "MainWindow",
+        "The analysis finished, but another program replaced the project file {name} while "
+        "the result was being stored. The analysis shown is not stored in the project.\n"
+        "Run the analysis again to store it.",
+    ).format(name=path.name)
+    if changes:
+        not_restored = QCoreApplication.translate(
+            "MainWindow", "Running the analysis again does not restore the earlier settings."
+        )
+        text = f"{text}\n\n{settings_changed_text(window, path, changes)}\n\n{not_restored}"
     box = QMessageBox(
         QMessageBox.Icon.Warning,
         QCoreApplication.translate("MainWindow", "Analysis not stored"),
-        QCoreApplication.translate(
-            "MainWindow",
-            "The analysis finished, but another program replaced the project file {name} while "
-            "the result was being stored. The analysis shown is not stored in the project.\n"
-            "Run the analysis again to store it.",
-        ).format(name=path.name),
+        text,
         QMessageBox.StandardButton.Ok,
         window,
     )
