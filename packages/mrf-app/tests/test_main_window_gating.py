@@ -39,6 +39,7 @@ from mrfoundry.app.gating_input_file import (
     read_gating_input_file,
     write_gating_input_file,
 )
+from mrfoundry.app.gating_rows import gating_rows
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
 from mrfoundry.app.main_window_gating import JOB_GATING, gating_error_text
@@ -125,11 +126,13 @@ class _Session:
         box = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [200.0, 100.0, 100.0]])
         box.export(self.model, file_type="stl")
         self.window: MainWindow
+        self.windows: list[MainWindow] = []
 
     def start(self, *, language: str = "en", view_3d: bool = False) -> MainWindow:
         self.window = create_main_window(
             self.app, self.settings, language=language, view_3d=view_3d
         )
+        self.windows.append(self.window)
         self.window.show()
         self.settle()
         view = self.window.plotter
@@ -187,11 +190,15 @@ def session(
 ) -> Iterator[_Session]:
     started = _Session(qapp, tmp_path)
     yield started
-    # Translators are installed application-wide: leave the next test in English.
-    started.window.set_language("en")
-    started.window.gating_input_panel.clear()
-    dialogs.answers = [QMessageBox.StandardButton.Discard]
-    dispose_window(qapp, started.window)
+    try:
+        started.window.gating_input_panel.clear()
+        dialogs.answers = [QMessageBox.StandardButton.Discard]
+        for window in reversed(started.windows):  # only the last one can have unsaved changes
+            dispose_window(qapp, window)
+    finally:
+        # Translators are installed application-wide: leave the next test in English.
+        for window in started.windows:
+            window._switcher.set_language("en")
 
 
 def _expected(session: _Session, inputs: GatingInputs, up: tuple[float, ...] = _Z_UP) -> object:
@@ -369,6 +376,24 @@ def test_the_panels_leave_a_usable_3d_view_at_the_default_size(
     _assert_usable_view(window)
     # A new project brings the Workflow steps panel back.
     session.new_project("second")
+    _assert_usable_view(window)
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_widest_ingate_table_leaves_a_usable_3d_view(session: _Session, language: str) -> None:
+    """A velocity above its limit is written in bold, and a point in the wrong unit is far away."""
+    window = session.start(language=language)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    limit = SourcedValue(0.01, ("FakeLimit2000",))
+    session.load(
+        ingates=(IngateInput((-123.4, 0.05, 0.0)), _INPUTS.ingates[1]),
+        velocity_limit=VelocityLimitInput(velocity_limit_m_per_s=limit, verified=True),
+    )
+    session.calculate()
+    result = window.gating_result_panel.result
+    assert result is not None
+    assert [row.exceeds_limit for row in gating_rows(result.value).ingates] == [True, True]
     _assert_usable_view(window)
 
 
@@ -1063,7 +1088,9 @@ def test_a_confirmed_mold_top_is_offered_for_saving(session: _Session, dialogs: 
     assert dialogs.questions[-1] == "The gating inputs have unsaved changes. Save them?"
 
 
-def test_a_mold_top_changed_in_the_file_asks_for_the_levels(session: _Session) -> None:
+def test_a_mold_top_changed_in_the_file_asks_for_the_levels(
+    session: _Session, dialogs: _Dialogs
+) -> None:
     window = session.start()
     session.new_project()
     assert window.save_current_project()
@@ -1075,6 +1102,8 @@ def test_a_mold_top_changed_in_the_file_asks_for_the_levels(session: _Session) -
     assert window.save_current_project()
     session.finish_job()
     _assert_waits(window)
+    [message] = dialogs.errors
+    assert "- now: mold top \N{MINUS SIGN}Z, no parting plane" in message
 
 
 def test_a_mold_top_changed_after_a_failed_calculation_is_said_in_the_result_panel(
@@ -1142,6 +1171,30 @@ def test_another_project_empties_both_panels(session: _Session) -> None:
     assert panel.metal_level.is_blank
 
 
+def test_the_inputs_never_replace_the_open_project_whatever_its_name(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    """A project that was renamed, so that its name does not tell that it is one."""
+    window = session.start()
+    session.new_project()
+    renamed = (session.folder / "box.mrcast").rename(session.folder / "box.zip")
+    link = session.folder / "link.toml"
+    try:
+        link.symlink_to(renamed)
+    except OSError:
+        pytest.skip("this system does not let the test create a symbolic link")
+    assert window.open_project(renamed)
+    session.finish_job()
+    assert window.project_path == renamed
+    session.load()
+    before = renamed.read_bytes()
+    for output in (link, renamed):
+        assert not window.gating_input_panel.save_file(output)
+        assert "The output file must differ from the project file." in dialogs.errors.pop()
+        assert renamed.read_bytes() == before
+    assert (dialogs.errors, dialogs.questions) == ([], [])
+
+
 def test_a_result_of_inputs_edited_meanwhile_is_not_shown(session: _Session) -> None:
     window = session.start()
     session.new_project()
@@ -1154,7 +1207,9 @@ def test_a_result_of_inputs_edited_meanwhile_is_not_shown(session: _Session) -> 
     assert window.gating_result_panel.note_label.text().startswith("The result was removed")
 
 
-def test_a_mold_top_changed_in_the_file_removes_the_result(session: _Session) -> None:
+def test_a_mold_top_changed_in_the_file_removes_the_result(
+    session: _Session, dialogs: _Dialogs
+) -> None:
     window = session.start()
     session.new_project()
     assert window.save_current_project()
@@ -1171,6 +1226,8 @@ def test_a_mold_top_changed_in_the_file_removes_the_result(session: _Session) ->
     assert orientation is not None
     assert orientation.axis == "-z"
     assert window.gating_result_panel.result is None
+    [message] = dialogs.errors
+    assert "- now: mold top \N{MINUS SIGN}Z, no parting plane" in message
 
 
 # -- errors ----------------------------------------------------------------------------
@@ -1458,6 +1515,7 @@ def test_shift_tab_brings_the_inputs_to_the_front(session: _Session) -> None:
     results.scroll_area.setFocus()
     for _ in range(3):
         QTest.keyClick(_focused(window), Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+        QTest.keyRelease(window, Qt.Key.Key_Shift)  # no modifier stays held
         assert panel.isAncestorOf(_focused(window))
         assert _is_in_front(panel)
 
@@ -2025,13 +2083,27 @@ def test_save_as_keeps_the_inputs_and_the_markers_of_the_same_model(
     assert not dialogs.questions
 
 
-def test_the_distance_to_the_casting_is_shown(session: _Session) -> None:
-    window = session.start()
+@pytest.mark.parametrize(
+    ("language", "distances"),
+    [
+        ("en", "Distances: ingate 1: 250 mm; ingate 2: 0.5 mm; ingate 3: 5000 mm."),
+        (
+            "pl",
+            "Odległości: wlew doprowadzający 1: 250 mm; wlew doprowadzający 2: 0,5 mm; "
+            "wlew doprowadzający 3: 5000 mm.",
+        ),
+    ],
+)
+def test_the_distance_to_the_casting_is_shown(
+    session: _Session, language: str, distances: str
+) -> None:
+    window = session.start(language=language)
     session.new_project()
-    session.load(ingates=(IngateInput((0.0, 0.05, 0.0)), IngateInput((5.2, 0.05, 0.0))))
+    # Points 0.25 m, 0.5 mm and 5 m beside the casting.
+    points = ((-0.25, 0.05, 0.0), (0.2005, 0.05, 0.0), (5.2, 0.05, 0.0))
+    session.load(ingates=tuple(IngateInput(point) for point in points))
     session.calculate()
-    note = window.gating_result_panel.note_label.text()
-    assert "ingate 1: 0 mm; ingate 2: 5000 mm" in note
+    assert distances in window.gating_result_panel.note_label.text()
 
 
 # -- unsaved inputs --------------------------------------------------------------------

@@ -30,7 +30,7 @@ from mrfoundry.analysis.modulus import (
     SHAPE_FACTORS,
     Shape,
 )
-from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VolumeFallback, VoxelGrid, generate_voxel_grid
@@ -903,6 +903,35 @@ def test_a_boss_on_a_thin_plate_warns_on_its_zone_and_once_on_the_analysis() -> 
         assert warning.value > 1.3 * zone.modulus_m
     # The modulus of the zone stays that of the whole zone.
     assert zone.modulus_m == result.moduli[0].modulus_m
+
+
+def _bosses(count: int) -> SurfaceMesh:
+    """``count`` bosses of 24 mm in a row on a plate of 6 mm."""
+    lefts = (0.01 + 0.05 * n for n in range(count))
+    bosses = (((x, 0.013, 0.0), (x + 0.024, 0.037, 0.024)) for x in lefts)
+    return _boxes(((0.0, 0.0, 0.0), (0.05 * count, 0.05, 0.006)), *bosses)
+
+
+@pytest.mark.parametrize("count", [4, 5])
+def test_more_than_four_zones_with_a_thick_part_give_the_casting_one_warning(count: int) -> None:
+    mesh = _bosses(count)
+    result = analyze_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.002)), mesh)
+    assert len(result.zones) == count
+    thick_m = []
+    for zone in result.zones:
+        (own,) = [w.value for w in zone.warnings if w.quantity == ZONE_BLOCK_MODULUS_QUANTITY]
+        assert own is not None
+        thick_m.append(own)
+    kinds = [w.quantity for w in result.warnings]
+    if count == 4:
+        assert kinds.count(ZONE_BLOCK_MODULUS_QUANTITY) == 4
+        assert ZONE_BLOCK_ZONES_QUANTITY not in kinds
+        return
+    assert ZONE_BLOCK_MODULUS_QUANTITY not in kinds
+    (warning,) = [w for w in result.warnings if w.quantity == ZONE_BLOCK_ZONES_QUANTITY]
+    pairs = zip(thick_m, result.zones, strict=True)
+    assert warning.value == pytest.approx(max(m / (z.modulus_m or 0.0) for m, z in pairs) - 1.0)
+    assert "the moduli of 5 zones (1, 2, 3, 4, 5)" in warning.message
 
 
 # Issue #2481: two cubes joined by a bar of 24 mm x 24 mm, all flush at y = 0 except the bar.

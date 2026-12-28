@@ -39,6 +39,7 @@ from mrfoundry.geometry.surface_mesh import (
     SurfaceMesh,
     check_surface_mesh,
 )
+from mrfoundry.geometry.triangle_orientation import orient_triangles
 
 __all__ = [
     "DEFAULT_ANGULAR_DEFLECTION_RAD",
@@ -91,7 +92,9 @@ class StepReader:
     The faces are tessellated and their equal vertices merged across the whole shape. Triangles
     that collapse to a line (at the pole of a sphere, for example) are then removed, and
     solids that touch along shared edges get their own vertices again, so that each solid is
-    checked for watertightness on its own (see :mod:`mrfoundry.geometry.mesh_cleanup`).
+    checked for watertightness on its own (see :mod:`mrfoundry.geometry.mesh_cleanup`). Before
+    that, triangles of a closed surface that face the other way than their neighbors are turned,
+    with a warning (see :mod:`mrfoundry.geometry.triangle_orientation`).
     """
 
     name = "step"
@@ -238,13 +241,15 @@ class StepReader:
                     "collapse to a line or a point (two or three equal corners); export the "
                     "model again"
                 )
-            mesh, separated = separate_touching_bodies(mesh)
+            oriented = orient_triangles(mesh)
+            mesh, separated = separate_touching_bodies(oriented.mesh)
         except ModelImportError:
             raise  # already names the file and the cause
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(
                 f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.name)}"
             ) from exc
+        found.extend(oriented.warnings())
         found.extend(
             check_surface_mesh(mesh, source_unit=unit.name, deflection_m=linear_deflection_m)
         )
@@ -259,6 +264,7 @@ class StepReader:
                 "angular_deflection_rad": self.angular_deflection_rad,
                 "relative_linear_deflection": self.relative_linear_deflection,
                 "collapsed_triangles_removed": collapsed,
+                "triangles_turned": oriented.triangles_turned,
                 "touching_body_edges_separated": separated,
             },
         )

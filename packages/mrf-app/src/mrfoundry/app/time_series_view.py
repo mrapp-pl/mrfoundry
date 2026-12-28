@@ -11,8 +11,9 @@ results computed in the same process).
 choice and a label with the current time. It draws the voxels inside the solid in the
 window's plotter (a ``QtInteractor``) with a color bar whose range is the range over all
 frames (:func:`series_value_range`), so a color means the same value in every frame.
-The title and the tick labels of the color bar are fitted to the width of the 3D view
-(:mod:`mrfoundry.app.legend_labels`) when the bar is drawn, when the view is resized or
+The title and the tick labels of the color bar are fitted to the 3D view
+(:mod:`mrfoundry.app.legend_labels`), and in a low view the bar moves up to make room for the
+labels below it, when the bar is drawn, when the view is resized or
 shown, and when the texts change, never for a frame.
 
 Values stay in SI units (rule 1): the time is shown in seconds and the values in the unit
@@ -46,6 +47,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.legend_labels import (
     LEGEND_LABEL_COUNT,
+    LEGEND_LABEL_GAP_PX,
     LEGEND_POSITION,
     LEGEND_SIZE,
     legend_label_format,
@@ -55,6 +57,7 @@ from mrfoundry.app.legend_labels import (
     legend_title_fitted,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.side_panel import SelectableLabel
 from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VoxelGrid
 
@@ -80,6 +83,8 @@ FRAMES_PER_SECOND_CHOICES: Final = (1, 2, 5, 10, 25)
 """Playback speeds offered in the speed box, in frames per second of wall-clock time."""
 DEFAULT_FRAMES_PER_SECOND: Final = 5
 """Playback speed chosen when the player opens."""
+_FIRST_FRAME_NUMBER: Final = 1
+"""Number of the first frame on the slider and in the line below it (counted from 1)."""
 _MS_PER_S: Final = 1000
 _VALUE_DIGITS: Final = 4
 """Fewest significant digits of the shown values (display only); the two ends of the color
@@ -91,6 +96,12 @@ frames never show the same time."""
 _MAX_DIGITS: Final = 17
 """Most significant digits ever shown: enough to tell any two different doubles apart."""
 _COLORMAP: Final = "viridis"
+_LABEL_MARGIN_PX: Final = 2
+"""Least space between the tick labels of the color bar and the bottom of the 3D view."""
+_HIGHEST_LEGEND_TOP: Final = 0.5
+"""Highest top of the color strip, as a fraction of the 3D view, that makes room for the labels.
+
+In a view so low that the strip would have to go higher, no tick is labeled."""
 _EN_DASH: Final = "\N{EN DASH}"
 
 
@@ -187,18 +198,25 @@ def series_value_range(source: TimeSeriesSource) -> tuple[float, float] | None:
 
     ``None`` when there is no such value (no frames, an empty mask, or only NaN).
     """
+    return _range_and_gaps(source)[0]
+
+
+def _range_and_gaps(source: TimeSeriesSource) -> tuple[tuple[float, float] | None, bool]:
+    """The range of :func:`series_value_range`, and whether a voxel of the solid is ever NaN."""
     mask = source.grid.mask
     low = np.inf
     high = -np.inf
+    gaps = False
     for index in range(source.frame_count):
         values = np.asarray(source.frame_values(index), dtype=np.float64)[mask]
+        gaps = gaps or bool(np.isnan(values).any())
         finite = values[np.isfinite(values)]
         if finite.size:
             low = min(low, float(finite.min()))
             high = max(high, float(finite.max()))
     if low > high:
-        return None
-    return low, high
+        return None, gaps
+    return (low, high), gaps
 
 
 def distinguishing_digits(values: Sequence[float], min_digits: int) -> int:
@@ -250,6 +268,13 @@ class TimeSeriesView(QWidget):
 
     ``plotter`` is the window's 3D view; without one (no usable OpenGL) only the controls
     work. Every user-visible string is set in :meth:`retranslate_ui`.
+
+    For screen readers, the value of the slider is the frame number that the window shows, and
+    its description is the line below it, which holds the time. While the frames are played, the
+    slider has no such description, because it would change with every frame, and :meth:`play`
+    takes the focus from the slider, whose value would be read out for every frame. A user who
+    puts the focus back on the slider while it plays gets the frame numbers, and the time again
+    after a pause.
     """
 
     frame_changed = Signal(int)
@@ -273,7 +298,7 @@ class TimeSeriesView(QWidget):
         self._cleared = False
         self._cells: pv.UnstructuredGrid | None = None
         self._cell_indices: NDArray[np.intp] | None = None
-        self._value_range = series_value_range(source)
+        self._value_range, self._has_gaps = _range_and_gaps(source)
         self._time_digits = distinguishing_digits(
             [source.frame_time_s(index) for index in range(source.frame_count)], _TIME_DIGITS
         )
@@ -283,15 +308,18 @@ class TimeSeriesView(QWidget):
 
         layout = QVBoxLayout(self)
         self.slider = QSlider(Qt.Orientation.Horizontal, self)
-        self.slider.setRange(0, max(0, source.frame_count - 1))
+        # The slider counts frames from 1, as the line below it does, so that a screen reader
+        # announces the frame the window shows; :attr:`frame_index` stays 0-based.
+        self.slider.setRange(_FIRST_FRAME_NUMBER, max(_FIRST_FRAME_NUMBER, source.frame_count))
         self.slider.setTracking(True)
         layout.addWidget(self.slider)
         self.time_label = QLabel(self)
         layout.addWidget(self.time_label)
 
         buttons = QHBoxLayout()
+        # Not checkable: its text says what it does next, and a check mark on "Pause" would
+        # read as "paused".
         self.play_button = QPushButton(self)
-        self.play_button.setCheckable(True)
         buttons.addWidget(self.play_button)
         self.speed_label = QLabel(self)
         buttons.addWidget(self.speed_label)
@@ -304,7 +332,7 @@ class TimeSeriesView(QWidget):
         buttons.addStretch(1)
         layout.addLayout(buttons)
 
-        self.range_label = QLabel(self)
+        self.range_label = SelectableLabel(self)
         self.range_label.setWordWrap(True)
         layout.addWidget(self.range_label)
 
@@ -326,7 +354,7 @@ class TimeSeriesView(QWidget):
             widget.setEnabled(has_frames)
 
         self.slider.valueChanged.connect(self._on_slider_changed)
-        self.play_button.toggled.connect(self._on_play_toggled)
+        self.play_button.clicked.connect(self._on_play_clicked)
         self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
         self.retranslate_ui()
         self._draw()
@@ -341,7 +369,7 @@ class TimeSeriesView(QWidget):
     @property
     def frame_index(self) -> int:
         """Index of the shown frame (0 without frames)."""
-        return self.slider.value()
+        return self.slider.value() - _FIRST_FRAME_NUMBER
 
     @property
     def is_playing(self) -> bool:
@@ -360,34 +388,33 @@ class TimeSeriesView(QWidget):
 
     def set_frame(self, index: int) -> None:
         """Show frame ``index`` (clamped to the frames there are)."""
-        self.slider.setValue(index)
+        self.slider.setValue(index + _FIRST_FRAME_NUMBER)
 
     def play(self) -> None:
         """Start playing from the shown frame; from the first one when at the last frame."""
         if self._source.frame_count < 2 or self._cleared:
-            self.play_button.setChecked(False)
             return
+        if self.slider.hasFocus():
+            self.play_button.setFocus()
         if self.frame_index >= self._source.frame_count - 1:
             self.set_frame(0)
         self.timer.start()
-        self._set_play_checked(True)
+        self._update_play_state()
 
     def pause(self) -> None:
         """Stop playing; the shown frame stays."""
         self.timer.stop()
-        self._set_play_checked(False)
+        self._update_play_state()
 
-    def _set_play_checked(self, checked: bool) -> None:
-        self.play_button.blockSignals(True)
-        self.play_button.setChecked(checked)
-        self.play_button.blockSignals(False)
+    def _update_play_state(self) -> None:
         self._update_play_text()
+        self._update_slider_description()
 
-    def _on_play_toggled(self, checked: bool) -> None:
-        if checked:
-            self.play()
-        else:
+    def _on_play_clicked(self) -> None:
+        if self.is_playing:
             self.pause()
+        else:
+            self.play()
 
     def _advance(self) -> None:
         last = self._source.frame_count - 1
@@ -430,7 +457,9 @@ class TimeSeriesView(QWidget):
                 cmap=_COLORMAP,
                 # Fixed over all frames, so a color means the same value in every frame.
                 clim=self._value_range,
-                nan_opacity=0.0,
+                # Only where it is needed: VTK draws a mesh with a transparent NaN color in its
+                # pass for translucent meshes, where the far side shines through the near one.
+                nan_opacity=0.0 if self._has_gaps else 1.0,
                 lighting=True,
                 render=False,
                 reset_camera=False,
@@ -477,13 +506,32 @@ class TimeSeriesView(QWidget):
             render_window.SetSize(*size)
         return True
 
+    def _legend_bottom(self, bar: Any, texts: Sequence[str]) -> float | None:
+        """Lower edge of the color bar, as a fraction of the view, with room for ``texts`` below.
+
+        It is that of ``LEGEND_POSITION``, or higher in a low view, because the labels hang a fixed
+        number of pixels below the bar. ``None`` when the view is too low for labels.
+        """
+        assert self._plotter is not None
+        renderer = self._plotter.renderer
+        text_height_px = 0.0
+        for label in legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE):
+            box = [0.0] * 4
+            label.GetBoundingBox(renderer, box)
+            text_height_px = max(text_height_px, -box[2])  # the text hangs below its position
+        needed_px = LEGEND_LABEL_GAP_PX + text_height_px + _LABEL_MARGIN_PX
+        bottom = max(LEGEND_POSITION[1], needed_px / max(1, renderer.GetSize()[1]))
+        return bottom if bottom + LEGEND_SIZE[1] <= _HIGHEST_LEGEND_TOP else None
+
     def _fit_legend(self) -> None:
         """Fit the color bar's title to the view and label its ticks in the UI language.
 
         VTK prints its own labels with a dot, so they are replaced by text actors, as the
         main window does for the distance field (:mod:`mrfoundry.app.legend_labels`). In a
         narrow view the title is wrapped or shortened, but keeps its unit, and fewer ticks
-        or none are labeled. A view that is not shown gets the whole title and all labels.
+        or none are labeled. In a low view the bar moves up, so that the labels below it are whole;
+        a view too low for that has no labels. A view that is not shown gets the whole title, all
+        labels and the bar at ``LEGEND_POSITION``.
         """
         self._remove_legend_labels()
         if self._plotter is None or self._bar_title is None or self._value_range is None:
@@ -495,23 +543,30 @@ class TimeSeriesView(QWidget):
         low, high = self._value_range
         number_format = legend_label_format(low, high)
         title = self.legend_title()
+        position = LEGEND_POSITION
+        texts = legend_tick_texts(
+            low, high, LEGEND_LABEL_COUNT, number_format, self.decimal_point()
+        )
         if self._measurable_view():
-            title = legend_title_fitted(bar, title, LEGEND_POSITION, LEGEND_SIZE, renderer)
-            labels = legend_tick_actors_fitted(
-                bar,
-                low,
-                high,
-                number_format,
-                self.decimal_point(),
-                LEGEND_POSITION,
-                LEGEND_SIZE,
-                renderer,
-            )
+            bottom = self._legend_bottom(bar, texts)
+            if bottom is not None:
+                position = (LEGEND_POSITION[0], bottom)
+            title = legend_title_fitted(bar, title, position, LEGEND_SIZE, renderer)
+            labels = []
+            if bottom is not None:
+                labels = legend_tick_actors_fitted(
+                    bar,
+                    low,
+                    high,
+                    number_format,
+                    self.decimal_point(),
+                    position,
+                    LEGEND_SIZE,
+                    renderer,
+                )
         else:
-            texts = legend_tick_texts(
-                low, high, LEGEND_LABEL_COUNT, number_format, self.decimal_point()
-            )
-            labels = legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE)
+            labels = legend_tick_actors(bar, texts, position, LEGEND_SIZE)
+        bar.SetPosition(*position)
         bar.SetTitle(title)
         for label in labels:
             renderer.add_actor(label, reset_camera=False, pickable=False, render=False)
@@ -537,7 +592,8 @@ class TimeSeriesView(QWidget):
     def shown_legend_labels(self) -> list[str]:
         """The tick labels drawn under the color bar.
 
-        The list is empty without a color bar, and when the view is too narrow for two labels.
+        The list is empty without a color bar, and when the view is too narrow for two labels
+        or too low for one.
         """
         return [str(label.GetInput()) for label in self._legend_label_actors]
 
@@ -607,7 +663,7 @@ class TimeSeriesView(QWidget):
             self._plotter.render()
 
     def _update_play_text(self) -> None:
-        if self.play_button.isChecked():
+        if self.is_playing:
             self.play_button.setText(self.tr("&Pause"))
             self.play_button.setToolTip(self.tr("Stop playing at the shown frame"))
         else:
@@ -616,6 +672,11 @@ class TimeSeriesView(QWidget):
 
     def _update_time(self) -> None:
         self.time_label.setText(self.time_text())
+        self._update_slider_description()
+
+    def _update_slider_description(self) -> None:
+        # Without a description, Qt gives screen readers the tool tip.
+        self.slider.setAccessibleDescription("" if self.is_playing else self.time_text())
 
     def time_text(self) -> str:
         """Return the text that describes the shown frame."""
@@ -623,7 +684,7 @@ class TimeSeriesView(QWidget):
         if count == 0:
             return self.tr("No frames to play.")
         return self.tr("Frame {index} of {count}, t = {time} s").format(
-            index=self.frame_index + 1,
+            index=self.frame_index + _FIRST_FRAME_NUMBER,
             count=count,
             time=self.number(self._source.frame_time_s(self.frame_index), self._time_digits),
         )

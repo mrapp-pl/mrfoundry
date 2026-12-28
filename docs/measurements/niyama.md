@@ -133,6 +133,9 @@ What follows from it:
   also on a fine grid. The end of freezing is such a corner. With the change c of dH/dT in the corner, the values were at
   most about 1 - 1/sqrt(c) too low where dH/dT falls, and about sqrt(c) - 1 too high where it rises: 53 % for
   c = 4.6 (measured 51 to 53 %), 37 % for c = 2.5 (measured 36 %), 38 % for c = 1.9 upwards (measured 36 %).
+- **So do not evaluate exactly at the end of freezing.** Against another [exact solution](freezing-reference.md) the
+  median there was 33 to 72 % too low, on coarse and fine grids alike. A point inside the freezing range, away from both
+  ends, avoids this on a grid that resolves the freezing zone. Which one is right still needs a source (TODO(source)).
 - **Just below a corner** the error is still there, because a cell needs several steps to settle to its new speed. For
   most of the corners measured here it fades within 0.3 to 0.5 temperature differences from cell to cell; the -24 % and
   -18 % above are the exceptions. A sharper change reaches further. This gives `LOOK_BACK_CELL_STEPS`. A change of

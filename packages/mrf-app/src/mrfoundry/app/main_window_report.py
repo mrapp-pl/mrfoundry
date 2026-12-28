@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from zipfile import BadZipFile
 
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
@@ -91,11 +91,13 @@ def report_output_path(
 def export_report_dialog(window: "MainWindow") -> bool:
     """Ask for an HTML or PDF file and write the report of the open project to it.
 
-    The report is rendered from the project file as saved (analyses are stored when they
-    finish, so the file matches the window). Edits that are not saved yet (mold top,
-    parting plane, alloy) would be missing from it, so with unsaved changes the user is asked
-    first: save and export, export the saved version, or cancel (see
-    :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
+    The report is rendered from the project file as saved. Analyses are stored when they
+    finish. When the window knows that another program overwrote the one shown
+    (``ShownAnalysis.overwritten``; a file replaced later is not noticed), the user is asked
+    first whether to go on without it (:func:`_ask_export_without_shown_analysis`). Edits
+    that are not saved yet (mold top, parting plane, alloy) would be missing too, so with
+    unsaved changes the user is asked next: save and export, export the saved version, or cancel
+    (see :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
     export starts once it has succeeded (``then`` of ``MainWindow.save_current_project``);
     when the save fails, its error dialog shows and nothing is exported. The file is
     asked for after that question, so a cancelled file dialog saves nothing. The format
@@ -107,6 +109,12 @@ def export_report_dialog(window: "MainWindow") -> bool:
     window.parting_plane_panel.commit_pending_input()
     path = window._project_path
     if path is None or window._loaded_project is None or window.is_busy:
+        return False
+    if (
+        window._shown is not None
+        and window._shown.overwritten
+        and not _ask_export_without_shown_analysis(window, path)
+    ):
         return False
     save_first = False
     if window._modified:
@@ -131,6 +139,40 @@ def export_report_dialog(window: "MainWindow") -> bool:
     return window.export_report(output)
 
 
+def ask_to_go_on(window: "MainWindow", title: str, text: str, go_on: str) -> bool:
+    """Warn with ``text`` and return whether the user chose the button ``go_on``.
+
+    Cancel is the default button and the answer of Esc.
+    """
+    box = QMessageBox(window)
+    box.setIcon(QMessageBox.Icon.Warning)
+    # A file name may contain "<": never read it as rich text.
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setWindowTitle(title)
+    box.setText(text)
+    go_on_button = box.addButton(go_on, QMessageBox.ButtonRole.AcceptRole)
+    cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setEscapeButton(cancel_button)
+    box.setDefaultButton(cancel_button)
+    box.exec()
+    return box.clickedButton() is go_on_button
+
+
+def _ask_export_without_shown_analysis(window: "MainWindow", path: Path) -> bool:
+    """Ask whether to export the report of ``path`` although it lacks the analysis shown."""
+    return ask_to_go_on(
+        window,
+        QCoreApplication.translate("MainWindow", "Analysis not in the report"),
+        QCoreApplication.translate(
+            "MainWindow",
+            "The analysis shown in the window is not stored in the project {name}, so the report "
+            "will not contain it. The report shows only the analyses stored in the project.\n"
+            "To get this analysis into the report, cancel and run it again first.",
+        ).format(name=path.name),
+        QCoreApplication.translate("MainWindow", "Export without this analysis"),
+    )
+
+
 def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool | None:
     """Ask what to do with the unsaved changes of ``path`` before a report export.
 
@@ -139,6 +181,8 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
     """
     box = QMessageBox(window)
     box.setIcon(QMessageBox.Icon.Question)
+    # A file name may contain "<": never read it as rich text.
+    box.setTextFormat(Qt.TextFormat.PlainText)
     box.setWindowTitle(QCoreApplication.translate("MainWindow", "Unsaved changes"))
     box.setText(
         QCoreApplication.translate(

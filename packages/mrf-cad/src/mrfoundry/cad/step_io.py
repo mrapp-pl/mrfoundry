@@ -46,8 +46,6 @@ from typing import Literal
 from OCP.APIHeaderSection import APIHeaderSection_MakeHeader
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
-from OCP.BRepGProp import BRepGProp
-from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
@@ -56,7 +54,7 @@ from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
-from mrfoundry.cad.solids import ShapeSignature, area_m2, is_valid, shape_signature, volume_m3
+from mrfoundry.cad.solids import ShapeSignature, center_and_inertia, is_valid, shape_signature
 from mrfoundry.cad.step_errors import (
     InvalidShapeError,
     StepError,
@@ -227,8 +225,8 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             left-handed frame (a mirror), or with an operator OCCT does not resolve (for
             example one written as a complex entity): OCCT would build the shape with the
             wrong size, orientation or position (#1335, #1866). :class:`StepReadTimeoutError`
-            when OCCT did not finish within ``timeout_s``, :class:`StepReadCrashError` when it
-            crashed.
+            when OCCT did not finish within ``timeout_s``, :class:`StepReadCrashError` when the
+            reader process could not start or crashed.
         ValueError: ``timeout_s`` is not a positive finite number (an ``int`` too large to
             convert to ``float`` included). Any positive finite limit is honored: a limit
             longer than one wait of the platform allows is waited for in several waits.
@@ -288,7 +286,7 @@ def read_step_with_unit(
             scales or whose axes form a left-handed frame (a mirror), which OCCT would build with
             the wrong size or orientation (#1335). :class:`StepReadTimeoutError` when OCCT did
             not finish within ``timeout_s``, :class:`StepReadCrashError` when the reader
-            process crashed. Each names the file.
+            process could not start or crashed. Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
             length unit, or ``timeout_s`` is not a positive finite number (an ``int`` too
             large to convert to ``float`` included). Any positive finite limit is honored: a
@@ -436,7 +434,8 @@ def write_step(
         NotADirectoryError: the parent of ``path`` exists but is not a directory, or
             ``path`` is a symbolic link whose target's parent is not a directory (the error
             names ``path``). Nothing is written.
-        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``), the status of the
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``) or a device, a named
+            pipe or a socket, which is never replaced (``errno.EINVAL``), the status of the
             file to replace cannot be read, or the temporary file cannot be created, written,
             given the mode of the replaced file, synced or moved into place (for example no
             permission or a full disk). The class and ``errno`` are those of the operating
@@ -625,19 +624,11 @@ def _mass_properties(
     """Center of mass, inertia matrix (row-major) and bounding-box diagonal.
 
     The first two are those of the volume of ``shape``, or of its faces with ``of_surface``.
+
+    See :func:`mrfoundry.cad.solids.center_and_inertia` for how they are integrated.
     """
-    properties = GProp_GProps()
-    if of_surface:
-        BRepGProp.SurfaceProperties_s(shape, properties)
-    else:
-        BRepGProp.VolumeProperties_s(shape, properties)
-    center = properties.CentreOfMass()
-    inertia = properties.MatrixOfInertia()
-    return (
-        (center.X(), center.Y(), center.Z()),
-        [inertia.Value(row, column) for row in (1, 2, 3) for column in (1, 2, 3)],
-        _bounding_box_diagonal_m(shape),
-    )
+    center, inertia = center_and_inertia(shape, of_surface=of_surface)
+    return center, inertia, _bounding_box_diagonal_m(shape)
 
 
 def _bounding_box_diagonal_m(shape: TopoDS_Shape) -> float:
@@ -673,13 +664,13 @@ def _no_volume_bound_m3(shape: TopoDS_Shape, signature: ShapeSignature) -> float
 
 
 def _placement_problems(
-    shape: TopoDS_Shape, restored: TopoDS_Shape, *, of_surface: bool
+    shape: TopoDS_Shape, restored: TopoDS_Shape, signature: ShapeSignature, *, of_surface: bool
 ) -> list[str]:
     """Differences in position and orientation: center of mass and inertia matrix.
 
-    With ``of_surface`` they are those of the faces, for a shape without volume: OCCT returns
-    a center of mass at the origin and a zero inertia matrix for a volume of zero, wherever
-    the shape is.
+    ``signature`` is that of ``shape``. With ``of_surface`` they are those of the faces, for a
+    shape without volume: OCCT returns a center of mass at the origin and a zero inertia matrix
+    for a volume of zero, wherever the shape is.
     """
     want_center, want_inertia, diagonal = _mass_properties(shape, of_surface=of_surface)
     got_center, got_inertia, _ = _mass_properties(restored, of_surface=of_surface)
@@ -691,7 +682,7 @@ def _placement_problems(
             f"center of mass moved by {format_significant(shift, 3)} m "
             f"(tolerance {format_significant(center_tolerance, 3)} m)"
         )
-    mass = area_m2(shape) if of_surface else abs(volume_m3(shape))
+    mass = signature.area_m2 if of_surface else abs(signature.volume_m3)
     inertia_tolerance = STEP_VERIFY_RTOL * mass * diagonal**2
     if any(
         abs(got - want) > inertia_tolerance
@@ -774,7 +765,9 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
                 f"expected {format_significant(want, 9)} {unit} "
                 f"(relative difference {format_significant(relative, 3)})"
             )
-    problems.extend(_placement_problems(shape, restored, of_surface=no_volume_bound_m3 is not None))
+    problems.extend(
+        _placement_problems(shape, restored, expected, of_surface=no_volume_bound_m3 is not None)
+    )
     if problems:
         raise StepVerificationError(
             "the STEP file written does not match the solid: "

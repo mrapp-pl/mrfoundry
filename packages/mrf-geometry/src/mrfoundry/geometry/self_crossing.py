@@ -461,7 +461,7 @@ def _measure(
     times = np.where(enclosed > 0, enclosed - 1, -enclosed)
     moment = np.add.reduceat(times * length**2, heads)
     count = len(noise_m)
-    with np.errstate(over="ignore"):  # a volume beyond the range of the numbers
+    with np.errstate(over="ignore"):  # volume times length, beyond the range of the numbers
         return np.array(
             [
                 np.bincount(shell_of_ray, value * area, minlength=count)

@@ -50,7 +50,7 @@ struct NewState {
 // Immutable after construction, so any number of threads can use one object at the same time.
 class ConductionStep {
 public:
-    // `material_ids` holds one value for each cell of the grid, in C order, and is copied.
+    // `material_ids` holds one value for each cell of the grid, in C order, and is not kept.
     // `contact_resistance` is a symmetric matrix over pairs of material IDs, `contact_size` rows
     // of `contact_size` values, infinite for ID 0. Throws std::invalid_argument for anything a
     // step could not compute with.
@@ -72,32 +72,43 @@ public:
                    std::int64_t threads) const;
 
 private:
-    // Work arrays of one thread: three planes of cells and a few rows.
+    // Work arrays of one thread: a few rows and three planes of cells, or up to seven where the
+    // three axes have different cell widths.
     struct Workspace {
-        std::vector<double> conductivity_here;
-        std::vector<double> conductivity_next;
+        std::vector<double> half_here;  // see half_resistances
+        std::vector<double> half_next;
         std::vector<double> x_heat;
-        std::vector<double> contact;
         std::vector<double> x_heat_upper;
         std::vector<double> y_heat_lower;
         std::vector<double> y_heat_upper;
         std::vector<double> z_heat;
         std::vector<double> heat_rate;
     };
+    // T(H) for low <= H < high: a segment of the curve, or the constant beyond one of its ends.
+    struct EnthalpyPiece {
+        double low;
+        double high;
+        double node;  // the enthalpy at s = 0
+        double linear;
+        double curvature;  // quadratic / linear
+        double left;       // the temperature at s = 0
+        double right;      // and at s = 1
+    };
+    // k(T) for low <= T < high: a segment of the table, or the constant beyond one of its ends.
+    struct ConductivityPiece {
+        double low;
+        double high;
+        double node;
+        double slope;
+        double value;  // the conductivity at the node
+    };
+    // The pieces of a curve are in rising order, each starts where the one before it ends.
     struct Material {
-        std::vector<double> node_temperature;
-        std::vector<double> node_enthalpy;
-        std::vector<double> linear;
-        std::vector<double> curvature;  // quadratic / linear
-        double lowest_enthalpy = 0.0;   // accepted, rounding included
-        double highest_enthalpy = 0.0;
-        std::vector<double> conductivity_temperature;
-        std::vector<double> conductivity;
-        std::vector<double> conductivity_slope;
+        std::vector<EnthalpyPiece> temperature;
+        std::vector<ConductivityPiece> conductivity;
     };
     struct FaceGroup {
-        double area;
-        double width;
+        std::size_t axis;
         double temperature;
         double resistance;
     };
@@ -105,23 +116,34 @@ private:
         std::size_t cell;
         std::size_t group;
     };
-    // A row of neighboring cells: the inputs of the heat through their faces.
+    // Neighboring cells of one material in a row, up to the cell before `end`.
+    struct Run {
+        std::size_t end;
+        std::uint8_t material_id;
+    };
+    // The inputs of the heat through the faces of a row of cells.
     struct CellRow {
-        const std::uint8_t* material_id;
-        const double* conductivity;
+        const Run* runs;
+        const double* half_resistance;
         const double* temperature;
     };
 
     void add_material(const MaterialCurves& curves);
+    void add_rows(const std::uint8_t* material_ids);
     void add_outer_faces(const std::vector<OuterFaceGroup>& groups);
     [[nodiscard]] Workspace make_workspace() const;
     [[nodiscard]] std::string where(std::size_t cell) const;
-    void plane_conductivity(std::size_t x, const double* temperature, double* result) const;
-    static double temperature_at(const Material& material, double enthalpy,
-                                 std::size_t& segment) noexcept;
-    void face_heat(const CellRow& lower, const CellRow& upper, std::size_t axis,
-                   std::size_t count, double* contact, double* heat) const;
-    std::size_t first_not_finite(const double* values, std::size_t begin, std::size_t end) const;
+    [[nodiscard]] std::uint8_t material_id_at(std::size_t cell) const;
+    [[nodiscard]] double contact(const Run& lower, const Run& upper) const {
+        return contact_resistance_[lower.material_id * contact_size_ + upper.material_id];
+    }
+    std::size_t first_not_finite(const double* values, std::size_t begin_row,
+                                 std::size_t end_row) const;
+    void half_resistances(std::size_t x, const double* temperature, double* result) const;
+    void heat_between_rows(const CellRow& lower, const CellRow& upper, std::size_t axis,
+                           double* heat) const;
+    void heat_within_row(const CellRow& row, double* heat) const;
+    std::size_t row_temperatures(std::size_t row, double* enthalpy, double* temperature) const;
     std::size_t advance_planes(std::size_t begin, std::size_t end, const OldState& before,
                                const NewState& after, double step_per_volume, Workspace& work,
                                double* plane_heat) const;
@@ -129,15 +151,17 @@ private:
     std::array<std::size_t, 3> shape_;
     std::size_t plane_cells_;
     std::size_t cells_;
-    std::vector<std::uint8_t> material_ids_;
+    std::vector<Run> runs_;                   // of all rows along z, one row after the other
+    std::vector<std::size_t> row_first_run_;  // of each row, and the end
     double volume_;
     std::array<double, 3> area_;
-    std::array<double, 3> half_width_;
-    std::array<Material, 256> materials_;  // by material ID; without points if not given
+    std::vector<double> half_widths_;      // the different ones of the three axes
+    std::array<std::size_t, 3> width_of_;  // the index of each axis in half_widths_
+    std::array<Material, 256> materials_;  // by material ID; without pieces if not given
     std::vector<double> contact_resistance_;
     std::size_t contact_size_;
     std::vector<FaceGroup> face_groups_;
-    std::vector<OuterFace> outer_faces_;        // by cell, then by group
+    std::vector<OuterFace> outer_faces_;         // by cell, then by group
     std::vector<std::size_t> plane_first_face_;  // of each x, and the end
 };
 

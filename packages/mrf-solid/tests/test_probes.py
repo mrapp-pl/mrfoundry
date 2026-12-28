@@ -15,7 +15,13 @@ from numpy.typing import NDArray
 
 from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry, MaterialTable
 from mrfoundry.solid import Thermocouple
-from mrfoundry.solid.probes import Probe, locate_probe
+from mrfoundry.solid.probes import (
+    THERMOCOUPLE_CONTACT_QUANTITY,
+    THERMOCOUPLE_NEAR_CONTACT_QUANTITY,
+    Probe,
+    locate_probe,
+    placement_warnings,
+)
 
 METAL, RISER, SAND, CHILL = 1, 2, 3, 4
 TABLE = MaterialTable(
@@ -160,3 +166,77 @@ def test_a_point_on_an_open_surface_lies_in_the_metal() -> None:
         assert probe.other_materials == ()
         with pytest.raises(ValueError, match="not in the domain"):
             at(row(*ids), 2.0 - 1.5 * ids.index(METAL))
+
+
+def named(grid: MaterialDomain, *points: tuple[float, float, float]) -> dict[str, list[bool]]:
+    """For each warning, which of the points it names."""
+    probes = [
+        locate_probe(
+            Thermocouple(f"point {n}", (round(x * H, 10), round(y * H, 10), round(z * H, 10))),
+            grid,
+        )
+        for n, (x, y, z) in enumerate(points)
+    ]
+    return {
+        warning.quantity: [f"'point {n}'" in warning.message for n in range(len(points))]
+        for warning in placement_warnings(probes)
+    }
+
+
+@pytest.mark.parametrize("ids", [(METAL, METAL, SAND, SAND), (SAND, SAND, METAL, METAL)])
+def test_a_point_too_near_to_a_contact_to_interpolate_gives_a_warning(ids: tuple[int, ...]) -> None:
+    # The contact is at x = 2, the next centers at 1.5 and 2.5.
+    x = [1.4, 1.5, 1.6, 1.9, 2.0, 2.1, 2.4, 2.5, 2.6]
+    found = named(row(*ids), *((a, 1.5, 1.5) for a in x))
+    assert found == {
+        THERMOCOUPLE_CONTACT_QUANTITY: [a == 2.0 for a in x],
+        THERMOCOUPLE_NEAR_CONTACT_QUANTITY: [1.5 < a < 2.5 and a != 2.0 for a in x],
+    }
+
+
+def test_the_warnings_name_every_point_with_its_material() -> None:
+    grid = row(METAL, METAL, SAND, SAND)
+    places = {"p": 1.9, "q": 2.0, "r": 2.1, "s": 2.2}
+    probes = [locate_probe(Thermocouple(n, (x * H, 0.015, 0.015)), grid) for n, x in places.items()]
+    probes.append(locate_probe(Thermocouple("t", (0.02, 0.012, 0.012)), grid))
+    on_contact, near = placement_warnings(probes)
+    shows = "shows fictitious_alloy, not fictitious_sand"
+    assert f": 'q' {shows}; 't' {shows}. " in on_contact.message
+    listed = ": 'p' in fictitious_alloy; 'r' in fictitious_sand; 's' in fictitious_sand. "
+    assert listed in near.message
+    assert "In the sand beside the metal this can be hundreds of kelvin too low" in near.message
+    # The test below checks that this advice is enough.
+    assert "use voxels smaller than the distance to the other material or the open" in near.message
+    assert "Do not compare these curves with measurements" in near.message
+    assert "at least one voxel from the contact" in on_contact.message
+
+
+def test_the_advice_of_the_warnings_is_enough_beside_an_edge_and_a_corner() -> None:
+    # Metal beyond x = y (= z) = 2. Along the diagonal the centers around a point reach farther.
+    rng = np.random.default_rng(2558)
+    for axes in (2, 3):
+        ids = np.full((4, 4, 4), SAND)
+        ids[(slice(2, None),) * axes] = METAL
+        grid = domain(ids)
+        for _ in range(300):
+            away = rng.uniform(0.0, 1.0, size=axes)
+            away *= rng.uniform(1.001, 1.2) / np.linalg.norm(away)  # cells to the edge or corner
+            if away.max() < 1.5:
+                point = [2.0 - a for a in away] + [1.7] * (3 - axes)
+                assert at(grid, *point).interpolated
+
+
+def test_a_point_diagonal_to_another_material_or_near_an_open_surface_is_named() -> None:
+    ids = np.full((3, 3, 3), SAND)
+    ids[2, 2, :] = METAL
+    near = THERMOCOUPLE_NEAR_CONTACT_QUANTITY
+    assert named(domain(ids), (1.8, 1.8, 1.5), (1.8, 1.2, 1.5)) == {near: [True, False]}
+    # ID 0 is outside the domain, as above an open riser. On its face there is no other material.
+    assert named(row(METAL, METAL, 0), (1.8, 1.5, 1.5), (2.0, 1.5, 1.5), (1.2, 1.5, 1.5)) == {
+        near: [True, True, False]
+    }
+
+
+def test_points_inside_one_material_or_at_a_side_of_the_box_give_no_warning() -> None:
+    assert named(row(METAL, RISER, RISER), (0.0, 1.5, 1.5), (1.0, 1.5, 1.5), (2.9, 1.5, 1.5)) == {}
+    assert placement_warnings([]) == []

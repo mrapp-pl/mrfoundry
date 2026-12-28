@@ -23,8 +23,9 @@ import json
 import math
 import os
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Context, Decimal
 from importlib import metadata
 from pathlib import Path, PurePosixPath
@@ -47,6 +48,7 @@ from mrfoundry.project import (
     CastingModelRef,
     LoadedProject,
     ModulusRecord,
+    ProvenanceStep,
     load_project_bytes,
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
@@ -107,9 +109,26 @@ _PRINT_CSS = "body{margin:0;padding:0}\nth,td{padding:.25em .6em}\n"
 _FOR_PRINT: ContextVar[bool] = ContextVar("mrf_report_for_print", default=False)
 
 # The modulus method version of the program that renders the report, or ``None`` when the caller
-# gave none (the report then has no "older method" note). Set by ``render_html``.
+# gave none (the report then has no note about another version). Set by ``render_html``.
 _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_modulus_version", default=None
+)
+
+# The version of the distance analysis of that program, or ``None`` (then no note), as above.
+_CURRENT_ANALYSIS_VERSION: ContextVar[str | None] = ContextVar(
+    "mrf_report_current_analysis_version", default=None
+)
+
+# Tells whether an analysis was stored before the import turned wrongly facing triangles, or
+# ``None`` (then no note). The versions of the voxel grid are known to the caller, not here.
+_PREDATES_TRIANGLE_REPAIR: ContextVar[Callable[[AnalysisRecord], bool] | None] = ContextVar(
+    "mrf_report_predates_triangle_repair", default=None
+)
+
+# The number in the report of the analysis that the notes about an older one name, or ``None``
+# (then they ask for a new one). Which analysis is current is known to the caller, not here.
+_CURRENT_ANALYSIS_NUMBER: ContextVar[int | None] = ContextVar(
+    "mrf_report_current_analysis_number", default=None
 )
 
 # SHA-256 (hex) of each archive member already hashed in the current ``render_html`` call, keyed
@@ -126,10 +145,14 @@ def render_project_file(
     *,
     for_print: bool = False,
     current_modulus_version: str | None = None,
+    current_analysis_version: str | None = None,
+    predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
+    current_analysis_number: int | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print`` and ``current_modulus_version`` are passed to :func:`render_html`.
+    ``for_print``, the two current versions, ``predates_triangle_repair`` and
+    ``current_analysis_number`` are passed to :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
     the same bytes, so a file replaced during the call cannot make them disagree.
@@ -152,6 +175,9 @@ def render_project_file(
         project_sha256=hashlib.sha256(content).hexdigest(),
         for_print=for_print,
         current_modulus_version=current_modulus_version,
+        current_analysis_version=current_analysis_version,
+        predates_triangle_repair=predates_triangle_repair,
+        current_analysis_number=current_analysis_number,
     )
 
 
@@ -161,6 +187,9 @@ def render_html(
     project_sha256: str,
     for_print: bool = False,
     current_modulus_version: str | None = None,
+    current_analysis_version: str | None = None,
+    predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
+    current_analysis_number: int | None = None,
 ) -> str:
     """Return the HTML report of ``loaded``.
 
@@ -173,17 +202,36 @@ def render_html(
     padding and label widths. The default output (``False``) is unchanged.
 
     ``current_modulus_version`` is the modulus method version of the calling program. A stored
-    modulus with an older version gets a note to run the analysis again; the report package
-    does not depend on the analysis package, so the caller passes the version. ``None`` (the
-    default) adds no note.
+    modulus with an older version gets a note to run the analysis again, one with a newer version a
+    note to update the program; the report package does not depend on the analysis package, so the
+    caller passes the version. ``None`` (the default) adds no note. ``current_analysis_version`` is
+    the same for the version of the distance analysis.
+
+    ``predates_triangle_repair`` tells whether an analysis was stored before the import turned
+    triangles that face the wrong way, on a model that has some; such an analysis gets a note to
+    run it again. ``None`` (the default) adds no note.
+
+    ``current_analysis_number`` is the number in the report of an analysis that is current. The
+    notes about an older one then name it instead of asking to run the analysis again. ``None`` (the
+    default) names none.
+
+    The two versions and ``predates_triangle_repair`` also tell which analyses an older program
+    ran; those do not replace the import warnings of the import step. What is ``None`` is not
+    checked.
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
+    analysis_token = _CURRENT_ANALYSIS_VERSION.set(current_analysis_version)
+    repair_token = _PREDATES_TRIANGLE_REPAIR.set(predates_triangle_repair)
+    number_token = _CURRENT_ANALYSIS_NUMBER.set(current_analysis_number)
     digests_token = _MEMBER_DIGESTS.set({})
     try:
         return _render(loaded, project_sha256)
     finally:
         _MEMBER_DIGESTS.reset(digests_token)
+        _CURRENT_ANALYSIS_NUMBER.reset(number_token)
+        _PREDATES_TRIANGLE_REPAIR.reset(repair_token)
+        _CURRENT_ANALYSIS_VERSION.reset(analysis_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
 
@@ -246,7 +294,10 @@ def _summary_section(loaded: LoadedProject) -> str:
         ("Warnings in all analyses", _exact(total)),
     ]
     # Only when there is something to count, so a clean project reads as before.
-    if import_codes := _import_warning_codes(loaded):
+    if newer := _newer_import_warnings(loaded):
+        count = _exact(len(newer.kept_codes) + len(newer.warnings))
+        rows.append(("Import warnings", f"{count} (read again by analysis {newer.number})"))
+    elif import_codes := _import_warning_codes(loaded):
         rows.append(("Import warnings", _exact(len(import_codes))))
     if mismatches := sum(_model_hash_mismatch(r, loaded) is not None for r in project.analyses):
         rows.append(("Analyses with a different model hash", _exact(mismatches)))
@@ -275,9 +326,8 @@ def _import_section(loaded: LoadedProject) -> str:
     ]
     rows.extend((_cad_label(name), _cad_file(loaded, name)) for name in loaded.cad_files)
     out = ["<h2>Model import</h2>", _table(rows)]
-    if import_codes := _import_warning_codes(loaded):
-        items = [_import_warning_item(code) for code in import_codes]
-        out.append(_notice_block("Import warnings", items))
+    if import_block := _import_warnings_block(loaded):
+        out.append(import_block)
     steps = loaded.provenance.steps
     if steps:
         out.append(
@@ -297,9 +347,93 @@ def _import_section(loaded: LoadedProject) -> str:
     return "\n".join(out)
 
 
+def _newer_note(method: str, stored: str, current: str) -> str:
+    """The note for a result that a later version of the program stored (HTML).
+
+    It does not advise to run the analysis again: that would only add a result of an older
+    method.
+    """
+    return (
+        f"computed with a newer version of mrFOUNDRY ({method} v{_e(stored)}, the program that "
+        f"made this report has v{_e(current)}); update mrFOUNDRY"
+    )
+
+
+def _new_analysis_advice() -> str:
+    """What to do about a result of an older program: use the current analysis or make one."""
+    number = _CURRENT_ANALYSIS_NUMBER.get()
+    return "run the analysis again" if number is None else f"analysis {number} is current"
+
+
+def _triangle_repair_note(record: AnalysisRecord) -> list[tuple[str, str]]:
+    predates = _PREDATES_TRIANGLE_REPAIR.get()
+    if predates is None or not predates(record):
+        return []
+    first, asking = (
+        ("run the analysis again first, and", "the new analysis")
+        if _CURRENT_ANALYSIS_NUMBER.get() is None
+        else (f"{_new_analysis_advice()};", "that one")
+    )
+    return [
+        (
+            "Analysis note",
+            "stored before the program turned triangles that face the wrong way at import; the "
+            f"modulus, the hot spots and the necks can be wrong; {first} repair the orientation in "
+            f"CAD only if {asking} still asks for it",
+        )
+    ]
+
+
+def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
+    current = _CURRENT_ANALYSIS_VERSION.get()
+    if current is None:
+        return []
+    if record.is_newer_than(current):
+        return [("Analysis note", _newer_note("distance analysis", record.version, current))]
+    if not record.is_older_than(current):
+        return []
+    return [
+        (
+            "Analysis note",
+            f"computed with an older distance analysis (v{_e(record.version)}, current "
+            f"v{_e(current)}); {_new_analysis_advice()}",
+        )
+    ]
+
+
+def _assumed_unit_note(record: AnalysisRecord) -> list[tuple[str, str]]:
+    """The note for an old analysis of a STEP model that may have been read in the wrong size.
+
+    Early versions read some STEP files 1000 times too small, and stored that the unit was assumed
+    and the size implausible. The report does not read the model, so it says "may". When a current
+    analysis is named, no other advice is needed.
+    """
+    codes = {w.code for w in record.warnings if w.quantity == _IMPORT_QUANTITY}
+    if (
+        _CURRENT_ANALYSIS_NUMBER.get() is not None
+        or PurePosixPath(record.input_model.path).suffix.lower() not in _STEP_SUFFIXES
+        or not codes >= {_UNIT_UNKNOWN_CODE, _IMPLAUSIBLE_SIZE_CODE}
+        or not _by_an_older_program(record)
+    ):
+        return []
+    return [
+        (
+            "Analysis note",
+            "the length unit of the STEP file was assumed and the model size was implausible (see "
+            "the warnings), so an older program may have read the model in the wrong size; do not "
+            "use the results before you have compared the size that the program shows for the "
+            "model today with the drawing; if the program refuses the model, the analysis cannot "
+            "be run again: create a new project from the STEP file",
+        )
+    ]
+
+
 def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject) -> str:
     rows = [
         ("Analysis", f"{_e(record.name)} v{_e(record.version)}"),
+        *_assumed_unit_note(record),
+        *_analysis_note(record),
+        *_triangle_repair_note(record),
         ("Run at (UTC)", _e(record.created_at.isoformat())),
         ("Input model", f"<code>{_e(record.input_model.path)}</code>"),
         ("Input model SHA-256", f"<code>{_e(record.input_model.sha256)}</code>"),
@@ -347,7 +481,7 @@ _WARNINGS_CELL = f"{_WARNINGS_FRAME};padding:8px 16px"
 
 
 def _warnings_block(warnings: Iterable[AnalysisWarning], *, none_text: str = "No warnings.") -> str:
-    """The warnings in full, or ``none_text`` when there are none."""
+    """The warnings (:func:`_warning_message`), or ``none_text`` when there are none."""
     items = list(warnings)
     if not items:
         return f'<p class="ok">{_e(none_text)}</p>'
@@ -359,11 +493,24 @@ def _warnings_block(warnings: Iterable[AnalysisWarning], *, none_text: str = "No
         f"<h3>Warnings ({len(items)})</h3><ul>"
     ]
     lines.extend(
-        f"<li><strong>{_e(w.code)}</strong>: {_e(w.message)}{_warning_values(w)}</li>"
+        f"<li><strong>{_e(w.code)}</strong>: {_e(_warning_message(w))}{_warning_values(w)}</li>"
         for w in items
     )
     lines.append("</ul></td></tr></table>")
     return "".join(lines)
+
+
+def _warning_message(warning: AnalysisWarning) -> str:
+    """The stored message, or the sentence of the report when its advice was corrected since.
+
+    The analysis keeps the text of the version that ran it. An import warning without the
+    corrected advice (:data:`_CORRECTED_IMPORT_ADVICE`) would contradict the import section, so
+    it gets the sentence of that section. Every other text stays: it has the figures of the model.
+    """
+    advice = _CORRECTED_IMPORT_ADVICE.get(warning.code)
+    if warning.quantity != _IMPORT_QUANTITY or advice is None or advice in warning.message:
+        return warning.message
+    return _IMPORT_WARNING_SENTENCES[warning.code]
 
 
 def _warning_values(warning: AnalysisWarning) -> str:
@@ -428,26 +575,139 @@ def _warning_digits(warning: AnalysisWarning) -> int:
     return _ROUND_TRIP_DIGITS
 
 
-def _notice_block(title: str, items: list[str]) -> str:
-    """A framed block like the analysis warnings (same frame, for browser and PDF)."""
+def _notice_block(title: str, items: list[str], *, note: str = "") -> str:
+    """A framed block like the analysis warnings (same frame, for browser and PDF).
+
+    ``note`` is HTML that follows the list.
+    """
     return (
         f'<table class="warnings" style="{_WARNINGS_FRAME}">'
         f'<tr><td style="{_WARNINGS_CELL}">'
-        f"<h3>{_e(title)} ({len(items)})</h3><ul>{''.join(items)}</ul></td></tr></table>"
+        f"<h3>{_e(title)} ({len(items)})</h3><ul>{''.join(items)}</ul>{note}</td></tr></table>"
     )
+
+
+def _import_step(loaded: LoadedProject) -> ProvenanceStep | None:
+    """The last stored import step."""
+    return next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
+
+
+def _import_parameter(loaded: LoadedProject, name: str) -> str | int | float | bool | None:
+    """A parameter of the stored import step, ``None`` without it."""
+    step = _import_step(loaded)
+    return None if step is None else step.parameters.get(name)
 
 
 def _import_warning_codes(loaded: LoadedProject) -> list[str]:
     """Warning codes the stored import step recorded (empty: none, or no import step)."""
-    step = next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
-    raw = None if step is None else step.parameters.get("warnings")
+    raw = _import_parameter(loaded, "warnings")
     return [c for c in raw.split(",") if c] if isinstance(raw, str) else []
 
 
-def _import_warning_item(code: str) -> str:
+@dataclass(frozen=True)
+class _NewerImportWarnings:
+    """The import warnings of an analysis that differ from those of the older import step."""
+
+    number: int  # of the analysis in the report
+    record: AnalysisRecord
+    kept_codes: list[str]  # of the import step, see _IMPORT_STEP_ONLY_CODES
+    warnings: list[AnalysisWarning]
+
+
+def _by_an_older_program(record: AnalysisRecord) -> bool:
+    """Whether an older program than the one that renders the report ran the analysis.
+
+    It is told by the versions of the distance analysis and of the modulus method, each only when
+    the caller gave the current one, and by triangles that the program did not turn yet. An
+    analysis without a modulus was stored before the modulus was computed.
+    """
+    analysis, modulus = _CURRENT_ANALYSIS_VERSION.get(), _CURRENT_MODULUS_VERSION.get()
+    if analysis is not None and record.is_older_than(analysis):
+        return True
+    if modulus is not None and (record.modulus is None or record.modulus.is_older_than(modulus)):
+        return True
+    predates = _PREDATES_TRIANGLE_REPAIR.get()
+    return predates is not None and predates(record)
+
+
+def _newer_import_warnings(loaded: LoadedProject) -> _NewerImportWarnings | None:
+    """The import warnings of the newest analysis, when they replace those of the import step.
+
+    An analysis reads the stored model again and stores the warnings of that read; the import
+    step keeps those of the version that imported the model. ``None`` when the codes are the same,
+    and when no analysis of the stored model (same SHA-256) is newer than the import step. An
+    analysis by an older program does not count, also when it ran after the import: it may not
+    know every warning that the import gave.
+    """
+    step = _import_step(loaded)
+    reference = loaded.project.casting_model
+    if step is None or reference is None:
+        return None
+    newer = [
+        (record.created_at, number, record)
+        for number, record in enumerate(loaded.project.analyses, start=1)
+        if record.created_at > step.timestamp and not _by_an_older_program(record)
+    ]
+    # The model is hashed only when there is an analysis to compare it with.
+    digest = _member_sha256(loaded, reference.path) if newer else None
+    same_model = [entry for entry in newer if entry[2].input_model.sha256 == digest]
+    if not same_model:
+        return None
+    _, number, record = max(same_model, key=lambda entry: entry[:2])
+    warnings = [w for w in record.warnings if w.quantity == _IMPORT_QUANTITY]
+    codes = [w.code for w in warnings]
+    stored = _import_warning_codes(loaded)
+    kept = [c for c in stored if c in _IMPORT_STEP_ONLY_CODES and c not in codes]
+    if sorted(kept + codes) == sorted(stored):
+        return None
+    return _NewerImportWarnings(number, record, kept, warnings)
+
+
+def _import_warnings_block(loaded: LoadedProject) -> str:
+    """The box "Import warnings", or an empty text when there is nothing to show."""
+    codes = _import_warning_codes(loaded)
+    newer = _newer_import_warnings(loaded)
+    if newer is None:
+        items = [_import_warning_item(code, loaded) for code in codes]
+        return _notice_block("Import warnings", items) if items else ""
+    source = (
+        f"Analysis {newer.number} ({_e(newer.record.created_at.isoformat())}) is newer than the "
+        "import and read the stored model again."
+    )
+    recorded = f"The import step recorded: {_e(', '.join(codes) or 'no warning')}."
+    items = [_import_warning_item(code, loaded) for code in newer.kept_codes]
+    items.extend(
+        # The stored text about the unit names the unit of the repeated read as the requested one.
+        _import_warning_item(w.code, loaded)
+        if w.code == _UNIT_UNKNOWN_CODE
+        else f"<li><strong>{_e(w.code)}</strong>: {_e(_warning_message(w))}</li>"
+        for w in newer.warnings
+    )
+    if not items:
+        return (
+            f"<p><strong>Import warnings</strong>: none. {source} It found no import warning. "
+            f"{recorded}</p>"
+        )
+    found = "warning above is" if len(newer.warnings) == 1 else "warnings above are"
+    if not newer.warnings:
+        source += " It found no import warning; the warning above is about the import itself."
+    elif newer.kept_codes:
+        source += (
+            f" The other {found} from that analysis; {_e(', '.join(newer.kept_codes))} is "
+            "about the import itself."
+        )
+    else:
+        source += f" The {found} from that analysis."
+    return _notice_block("Import warnings", items, note=f'<p class="note">{source} {recorded}</p>')
+
+
+def _import_warning_item(code: str, loaded: LoadedProject) -> str:
     """One stored import warning code, with its sentence when the code is known."""
     sentence = _IMPORT_WARNING_SENTENCES.get(code)
     tail = "" if sentence is None else f": {_e(sentence)}"
+    turned = _import_parameter(loaded, "reader_triangles_turned")
+    if code == "triangles_turned" and turned is not None:
+        tail += f" Triangles turned: {_e(str(turned))}."
     return f"<li><strong>{_e(code)}</strong>{tail}</li>"
 
 
@@ -478,6 +738,14 @@ def _model_hash_block(record: AnalysisRecord, loaded: LoadedProject) -> str:
 
 _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
+# Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
+_IMPORT_QUANTITY = "import"
+# mrfoundry.geometry.surface_mesh.ImportWarningCode; a test in mrf-app keeps them equal.
+_UNIT_UNKNOWN_CODE = "unit_unknown"
+_IMPLAUSIBLE_SIZE_CODE = "implausible_size"
+# Import warning codes about the request at the import, not about the model. An analysis reads the
+# model in the unit the project stores, so it never gives them, and they stay true.
+_IMPORT_STEP_ONLY_CODES: Final = frozenset({"unit_ignored"})
 # One English sentence per mrfoundry.geometry.surface_mesh.ImportWarningCode value, the
 # English source texts of mrfoundry.app.model_panel.ModelPanel.message_for_code (the report
 # depends on neither package); a test in mrf-app keeps the two equal. A stored code that is
@@ -491,8 +759,15 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "overlaps between them were not checked."
         ),
         "inconsistent_winding": (
-            "Neighboring triangles have opposite orientation; the volume is unreliable. If "
+            "Neighboring triangles have opposite orientation; the volume is unreliable. Where "
+            "bodies overlap, the voxel grid is empty; repair the orientation in CAD. If "
             "the model has several separate bodies, overlaps between them were not checked."
+        ),
+        "triangles_turned": (
+            "Some triangles of the surface faced the other way than their neighbors and were "
+            "turned at import. Each closed part of the surface now faces the way most of its "
+            "area does in the file. If a repaired part contains, lies in or crosses another "
+            "one, check that a cavity was not taken for metal, or metal for a cavity."
         ),
         "inverted": (
             "The surface, or one of the separate bodies of the model, is closed but its "
@@ -528,6 +803,13 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
         ),
     }
 )
+# Import warning codes whose advice was corrected, each with words that every text since then has
+# and no text before it. Add a code here when the advice of its message in mrf-geometry or mrf-cad
+# is corrected; a test in mrf-app checks the words against the message of today.
+_CORRECTED_IMPORT_ADVICE: Final[Mapping[str, str]] = MappingProxyType(
+    # Up to #2561 the text advised to merge the bodies, which deletes a void.
+    {"overlapping_shells": "do not merge it"}
+)
 # Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
 # report does not depend on mrf-mesh); a test in mrf-app keeps it equal to the three mesh
 # quantity constants.
@@ -539,6 +821,13 @@ _UNRESOLVED_SOLID_QUANTITIES = frozenset(
 # mrf-analysis); a test in mrf-app keeps them equal.
 _FIRST_EXACT_VOLUME_VERSION = "8"
 _VOLUME_COUNTED_QUANTITY_PREFIX = "modulus_volume_counted_"
+# Mirrors mrfoundry.mesh.near_bodies.NEAR_BODIES_QUANTITY; a test in mrf-app keeps it equal.
+_NEAR_BODIES_QUANTITY = "near_body_pairs"
+# The first modulus method version whose every analysis counts the overlap of bodies on the grid
+# once in the reference volume (issue #1941). Version 4 was in use before and after that change.
+_FIRST_UNION_REFERENCE_VERSION = "5"
+# mrfoundry.geometry.surface_mesh.ImportWarningCode.OVERLAPPING_SHELLS
+_OVERLAPPING_SHELLS_CODE = "overlapping_shells"
 _Row = tuple[str, str, str, str]
 
 
@@ -588,14 +877,17 @@ def _assumptions_section(loaded: LoadedProject) -> str:
 def _unit_origin_row(loaded: LoadedProject) -> _Row:
     """Where the model's length unit comes from, read from the stored import step."""
     what = "Where the unit comes from"
-    step = next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
+    step = _import_step(loaded)
     if step is None:
         return ("Model", what, _NOT_RECORDED, f"provenance step '{_IMPORT_STEP}' (absent)")
     reader = step.parameters.get("reader")
     requested = step.parameters.get("requested_unit")
-    raw = step.parameters.get("warnings")
-    codes = {c for c in raw.split(",") if c} if isinstance(raw, str) else set()
+    codes = set(_import_warning_codes(loaded))
     fields = "import step: reader, requested_unit, warnings"
+    # The same warnings as the box "Import warnings", so the two never disagree.
+    if newer := _newer_import_warnings(loaded):
+        codes = {*newer.kept_codes, *(w.code for w in newer.warnings)}
+        fields += f"; analysis {newer.number}: warnings"
     if reader == "stl" and requested is not None and step.parameters.get("unit_assumed") is True:
         text = (
             f"{_e(requested)}, assumed: an STL file has no unit, and mrf import ran without --unit"
@@ -1134,9 +1426,12 @@ def _wall_not_determined(record: AnalysisRecord) -> bool:
     an older record still stores a value and an uncertainty. The analysis table, the
     Assumptions section and the Sources table all use this one check.
     """
-    return record.thinnest_wall_source == "estimated" and any(
-        w.quantity in _UNRESOLVED_SOLID_QUANTITIES for w in record.warnings
-    )
+    if record.thinnest_wall_source != "estimated":
+        return False
+    quantities = {w.quantity for w in record.warnings}
+    if record.thinnest_wall_m is None and _NEAR_BODIES_QUANTITY in quantities:
+        return True
+    return bool(quantities & _UNRESOLVED_SOLID_QUANTITIES)
 
 
 # Mirrors mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY (the report does not depend on
@@ -1207,14 +1502,41 @@ def _area(area_m2: float) -> str:
     return _scaled(area_m2, m2_to_cm2(area_m2), "m2", "cm2")
 
 
+def _volume_is_counted(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> bool:
+    """Whether the volume was counted in whole voxels: always before the first exact version."""
+    prefix = _VOLUME_COUNTED_QUANTITY_PREFIX
+    return modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION) or any(
+        (w.quantity or "").startswith(prefix) for w in warnings
+    )
+
+
 def _modulus_volume_method(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> str:
     """Whether the stored volume is exact or counted in whole voxels, with where the reason is."""
     if modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION):
         return "counted in whole voxels"
-    prefix = _VOLUME_COUNTED_QUANTITY_PREFIX
-    if any((w.quantity or "").startswith(prefix) for w in warnings):
+    if _volume_is_counted(modulus, warnings):
         return "counted in whole voxels (the warnings give the reason)"
     return "exact, from the part of every voxel that is metal"
+
+
+def _reference_volume(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> str:
+    """The stored reference volume, marked where its overlap was counted on the voxel grid.
+
+    That is so for a counted volume of bodies that overlap. A record that does not tell it, of
+    method version 4 or older, is shown without a mark.
+    """
+    if modulus.reference_volume_m3 is None:
+        return "not stored"
+    text = _volume(modulus.reference_volume_m3)
+    if modulus.is_older_than(_FIRST_UNION_REFERENCE_VERSION):
+        return text
+    stored = tuple(warnings)
+    overlapping = any(w.code == _OVERLAPPING_SHELLS_CODE for w in stored)
+    # The text does not name V: without a voxel in the casting there is none, but the overlap was
+    # still looked for on the grid.
+    if overlapping and _volume_is_counted(modulus, stored):
+        text += " (estimated on the voxel grid, because bodies overlap)"
+    return text
 
 
 def _modulus_rows(
@@ -1223,7 +1545,6 @@ def _modulus_rows(
     """Rows of the stored solidification modulus; every value is as stored, not recomputed."""
     if modulus is None:
         return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
-    reference = modulus.reference_volume_m3
     current = _CURRENT_MODULUS_VERSION.get()
     note: list[tuple[str, str]] = []
     if current is not None and modulus.is_older_than(current):
@@ -1231,9 +1552,11 @@ def _modulus_rows(
             (
                 "Modulus note",
                 f"computed with an older modulus method (v{_e(modulus.version)}, current "
-                f"v{_e(current)}); run the analysis again",
+                f"v{_e(current)}); {_new_analysis_advice()}",
             )
         )
+    elif current is not None and modulus.is_newer_than(current):
+        note.append(("Modulus note", _newer_note("modulus method", modulus.version, current)))
     # Without a voxel in the casting there is no volume, so no method that gave it.
     volume_method: list[tuple[str, str]] = []
     if modulus.volume_m3 > 0.0:
@@ -1250,7 +1573,7 @@ def _modulus_rows(
         ("Modulus cooling area A", _area(modulus.cooling_area_m2)),
         ("Modulus contact area", _area(modulus.contact_area_m2)),
         ("Modulus unattributed area", _area(modulus.unattributed_area_m2)),
-        ("Model volume (reference)", "not stored" if reference is None else _volume(reference)),
+        ("Model volume (reference)", _reference_volume(modulus, warnings)),
     ]
 
 

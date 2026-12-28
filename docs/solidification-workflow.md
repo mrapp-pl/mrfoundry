@@ -1,6 +1,6 @@
 # Solidification of a casting in its mold
 
-`mrfoundry.workflow.run_solidification` simulates how a casting freezes. It takes a project or a surface mesh, the other bodies with their roles, the materials and the process inputs, and returns the freezing times, every warning and the provenance. The method is that of ADR 0014. There is no command and no window for it yet, and the results have not been compared with measured castings. For a complete example that you can copy, see [solidification-from-python.md](solidification-from-python.md).
+`mrfoundry.workflow.run_solidification` simulates how a casting freezes. It takes a project or a surface mesh, the other bodies with their roles, the materials and the process inputs, and returns the freezing times, every warning and the provenance. The method is that of ADR 0014. The command [`mrf solidify`](cli.md#mrf-solidify) runs it with an input file, and so does [the app](desktop-app.md#solidification-simulation). The results have not been compared with measured castings. For a complete example in Python that you can copy, see [solidification-from-python.md](solidification-from-python.md).
 
 ```python
 run = run_solidification(
@@ -18,13 +18,14 @@ run = run_solidification(
     registry=readers,
     resolver=profile_resolver,
     limits=RunLimits(max_memory_bytes=..., max_duration_s=...),
+    observers=...,  # see "Niyama value, liquid regions and hot spots"
     check_cancelled=...,
     report_progress=...,
     stop_requested=...,
 )
 ```
 
-`prepare_solidification` takes the same arguments except `report_progress` and `stop_requested`, stops before the run and gives the estimate. The `run()` of its result starts the run and takes those two. Give it `check_cancelled` and `report_stage` again: it does not remember them.
+`prepare_solidification` takes the same arguments except `report_progress` and `stop_requested`, stops before the run and gives the estimate and the `warnings` that are known by then. The `run()` of its result starts the run and takes those two. Give it `check_cancelled` and `report_stage` again: it does not remember them.
 
 ## Inputs
 
@@ -81,7 +82,7 @@ inputs = SolidificationInputs(
 | Figure | How it is found |
 | --- | --- |
 | Time steps | from the step limit and the end time; an upper bound with `stop_when_solid` |
-| Memory | from the number of cells, metal cells, output times, time steps and thermocouples, measured for each time step of the solver; one of the caller counts as the NumPy step. The process can take about 15 % more, because the system does not get freed memory back at once |
+| Memory | from the number of cells, metal cells, metal bodies, output times, time steps, thermocouples and observers, measured for each time step of the solver; one of the caller counts as the NumPy step. The process can take about 15 % more, because the system does not get freed memory back at once |
 | Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs, and an upper bound with `stop_when_solid` |
 
 A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. With `stop_when_solid`, steps and duration are those up to the end time, so an end time far above the real freezing time can refuse a run that would be short: give one not far above the time you expect. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
@@ -106,6 +107,42 @@ run_solidification(..., update_step=partial(NativeUpdateStep, threads=4))
 
 `NumpyUpdateStep`, the reference in plain NumPy, gives the same temperatures and times bit for bit and takes about three times as long.
 
+## Niyama value, liquid regions and hot spots
+
+Observers calculate them during the run:
+
+```python
+niyama = Niyama(EvaluationTemperature(temperature_k=..., source="..."))
+regions = LiquidRegions()
+run = run_solidification(..., observers=[niyama, regions])
+niyama.result.niyama_sqrt_k_sqrt_s_per_m
+regions.result.isolated_regions
+check = check_hot_spots(hot_spots, run.result, [regions.result])
+run.warnings  # of the workflow, the solver and both observers
+check.warnings  # of the comparison, only here
+```
+
+- Read the results of an observer only after the run has returned. A run that is stopped has them up to that time, with a warning. If the run raises an error, do not use the observers: they may be empty, hold an earlier run, or hold this one. The only exception is `ObserverFailedError`, see below.
+- The memory of the observers is part of the estimate and counts for `RunLimits`. So `prepare_solidification` takes the observers, and `PreparedSolidification.run` uses those. `Niyama` counts 37 bytes for each voxel of the domain, sand included, and 56 more for each metal voxel. `LiquidRegions` counts 25 bytes for each voxel of the box around the metal and one for each voxel of the domain; it can need more when a large part of the metal becomes solid between two of its labelings (`every_steps`), or when the metal is in very many small separate parts. In two runs of the first kind the estimate was only 0.87 and 0.78 of the real peak: a plate of one voxel that froze all at once, and a cube labeled only at the start and the end (`every_steps=10**6`). So do not set `max_memory_bytes` close to the memory of the computer. The estimated duration is that of a run without observers.
+- An observer of your own needs a method `memory_bytes(domain)` that returns the most memory it holds at one time, as a whole number. Without the method there is a `TypeError` before the grid is made.
+- Measured until all metal was solid, with fictitious materials, the native step with 2 threads for the memory and 1 for the time. The estimate is that for the steps of the run; the real one also counts the curves up to the end time. It is too high because the solver and the observers do not need their most at the same time.
+
+  | Casting | Voxels (metal) | Observers | Peak memory of the arrays | Estimate | More time |
+  | --- | --- | --- | --- | --- | --- |
+  | Block of 200 x 200 x 100 mm, one region | 516,096 (256,000) | none | 45.0 MB | 45.6 MB | – |
+  | Block of 200 x 200 x 100 mm, one region | 516,096 (256,000) | `LiquidRegions` | 45.1 MB | 52.5 MB | 13 % |
+  | Block of 200 x 200 x 100 mm, one region | 516,096 (256,000) | `Niyama` | 70.5 MB | 79.0 MB | 18 % |
+  | Block of 200 x 200 x 100 mm, one region | 516,096 (256,000) | both | 70.5 MB | 86.0 MB | not measured |
+  | Plate with 25 lumps, 27 regions | 604,800 (162,400) | none | 48.6 MB | 49.3 MB | – |
+  | Plate with 25 lumps, 27 regions | 604,800 (162,400) | `LiquidRegions` | 48.7 MB | 55.4 MB | 17 % |
+  | Plate with 25 lumps, 27 regions | 604,800 (162,400) | `Niyama` | 75.1 MB | 80.8 MB | 16 % |
+  | Plate with 25 lumps, 27 regions | 604,800 (162,400) | both | 75.1 MB | 86.9 MB | not measured |
+
+  In a cube of 100 mm with much more sand around it (373,248 voxels, 64,000 of them metal) each observer took only a few percent more time.
+- An observer that cannot work with the run, for example an evaluation temperature that no cell cools through, ends it with an error when the preparation is done.
+- An observer that raises an error at the start or during the steps ends the run without a result; the error names the observer and the time in the run. One that raises after the last step, or returns a report that cannot be used, does not cost the result: `ObserverFailedError` has the finished run in `run`, with a warning, and it can be saved as always. The observers that it does not name in `observers` have their results.
+- `save_solidification_run` saves the warnings and the settings of the observers, but not their results. `check_hot_spots` also takes the loaded run, with the regions still in memory.
+
 ## Warnings
 
 A result outside a range of validity is never silent (rule 11). This table lists the warnings of ADR 0014 that apply to the results of this function. The tests named without a file are in `packages/mrf-workflow/tests/test_solidification_workflow.py` and check that the warning reaches the result of the workflow.
@@ -115,7 +152,10 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Material table does not cover the temperatures of the run | `mrfoundry.solid`: an error, not a warning, so there is no result | – | `test_a_table_that_does_not_cover_the_run_is_an_error` |
 | Grid too coarse for the heated layer of the mold when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_mold_layer_voxels` | `test_a_thin_heated_layer_reaches_the_result` |
 | Grid too coarse for the metal next to a chill when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_metal_layer_voxels` | in the solver: `test_the_layer_of_the_metal_counts_next_to_a_chill` in `packages/mrf-solid/tests/test_solidification_solver.py` |
+| Grid too coarse for the freezing zone, so that the time between liquidus and solidus of a cell is too long | `mrfoundry.solid.local_time_check` | `freezing_zone_voxels` | `test_a_thin_freezing_zone_reaches_the_result` |
 | Grid coarser than the thinnest wall allows | `mrfoundry.mesh.resolution` | `voxels_across_thinnest_wall` | `test_a_coarse_grid_reaches_the_result` |
+| Thermocouple on the contact of two materials | `mrfoundry.solid.probes` | `thermocouple_on_contact` | `test_thermocouples_at_the_surface_of_the_casting_reach_the_result` |
+| Thermocouple too near to another material to interpolate: it shows its voxel, in the sand up to hundreds of kelvin too low | `mrfoundry.solid.probes` | `thermocouple_near_contact` | `test_thermocouples_at_the_surface_of_the_casting_reach_the_result` |
 | Outer sides of the mold box warm up or cool before the metal is solid | `mrfoundry.solid.solver` | `outer_mold_temperature_rise_k` | `test_a_small_mold_box_reaches_the_result` |
 | Heat passes through a side of the mold box that is held at a temperature or cooled by convection before the metal is solid | `mrfoundry.solid.solver` | `outer_mold_heat_share` | `test_a_near_side_at_the_mold_temperature_reaches_the_result` |
 | Staircase area ratio of the metal surface | `mrfoundry.mesh.material_domain` | `voxel_interface_area_ratio` | `test_the_staircase_area_reaches_the_result` |
@@ -127,6 +167,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
 | Symmetry plane in the mold, so it does not cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_in_the_mold_gives_a_warning` |
+| An observer failed after the last step, so its results are missing | `mrfoundry.workflow.solidification` | `solidification_observer_failed` | `test_an_observer_that_fails_after_the_last_step_does_not_lose_the_run` |
 | Only other metal reaches a side without sand, not the casting | `mrfoundry.workflow.solidification` | `casting_not_at_symmetry_plane` | `test_an_uncut_runner_through_the_plane_gives_a_warning` |
 | A body, a chill, a sleeve or a separate part ends one or two layers of sand voxels before a cut side | `mrfoundry.mesh.material_domain` | `cut_face_gap` | `test_a_riser_that_just_misses_the_plane_gives_a_warning` |
 | A body is too thin for a voxel at a cut side | `mrfoundry.mesh.material_domain` | `thin_end_at_cut_side` | `test_an_end_that_is_too_thin_for_the_grid_gives_a_warning` in `packages/mrf-mesh/tests/test_material_domain.py` |
@@ -141,6 +182,39 @@ A result outside a range of validity is never silent (rule 11). This table lists
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, a run that the caller stopped, values without a source or of low confidence, and materials of the run that a draft profile holds or changes.
 
 `save_solidification_run(run, "results.h5")` saves the result with all these warnings and the sources of the two temperatures. `save_solidification_result(run.result, ...)` would leave them out; see [solidification-results-format.md](solidification-results-format.md).
+
+## The time of each riser
+
+`run.regions` gives one time for all risers together, that of the last one. `run.bodies` gives the time of each metal body, so it shows a small riser that is solid long before the others:
+
+```python
+for body in run.bodies:
+    print(body.name, body.category, body.volume_m3, body.last_solidification_time_s)
+```
+
+- The casting comes first, then the other metal bodies in the order of the inputs. Chills, sleeves and cores are not in the list.
+- The volume is that of the voxels the body keeps. A voxel where two bodies overlap belongs to one of them only, so the volume can be smaller than that of the drawn body.
+- The time is `None` when part of the body was not solid at the end of the run, or when it has no voxel (`volume_m3` is 0; the run warns about it).
+- Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own.
+
+`compare_risers_with_casting` tells which was solid first, each riser or the last voxel of the casting:
+
+```python
+for riser in compare_risers_with_casting(run.bodies, run.result.end_time_s):
+    print(riser.describe())
+# Riser 'small': solid 2.74 s before the last voxel of the casting (riser 2.52 s, casting 5.26 s).
+print(RISER_COMPARISON_LIMITS)
+```
+
+`order` is `before`, `after`, `same` or `unknown`, and `solid_after_casting_s` is the difference in seconds, negative when the riser was solid first. If only one of the two was solid at the end of the run, that one was first: the order is known, the difference is `None`, and `describe()` says how large it is at least, unless the time is that of the end of the run. The order is unknown when neither was solid, or when one has no voxel. If the run ended before all metal was solid, a body that was solid can still have melted again later.
+
+It is not a verdict:
+
+- It compares with the whole casting, not with the part that the riser is meant to feed. A small riser on a thin part can be solid before a thick part that belongs to another riser, and still do its work.
+- A small difference can come from the voxel grid alone, and so can its sign, because a riser and the casting get a little more or less volume in voxels than they are drawn with. Repeat the run with a smaller voxel.
+- It does not cover the riser necks, the feeding distance or centerline porosity. A riser that is solid after the casting can still fail to feed it, for example because its neck froze early.
+
+The comparison is not in the results file, because it follows from the times there: `compare_risers_with_casting([BodyTimes(**body) for body in result.workflow_provenance["bodies"]], result.end_time_s)`. Check first that both are there: `bodies` is `None` when the result comes from a file of format version 3, and `workflow_provenance` is `None` for a file of version 2 or one written by `save_solidification_result`.
 
 ## Limits of the model
 

@@ -27,7 +27,7 @@ from mrfoundry.project import (
     load_project,
     save_project,
 )
-from mrfoundry.report import render_html
+from mrfoundry.report import render_html, render_project_file
 
 REPORT_DOC = Path(__file__).resolve().parents[3] / "docs" / "report.md"
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
@@ -109,13 +109,49 @@ def _sample_report(tmp_path: Path, *, modulus_m: float = 0.007, for_print: bool 
     }
     path = tmp_path / "sample.mrcast"
     save_project(project, path, files, provenance=provenance)
-    # A newer modulus version than the stored one, so the "Modulus note" row is rendered.
+    # Newer versions than the stored ones, so the "Analysis note" and "Modulus note" rows are
+    # rendered.
     return render_html(
         load_project(path),
         project_sha256=hashlib.sha256(b"").hexdigest(),
         for_print=for_print,
         current_modulus_version="2",
+        current_analysis_version="99",
     )
+
+
+def test_the_analysis_note_needs_the_current_version(tmp_path: Path) -> None:
+    _sample_report(tmp_path)
+    path = tmp_path / "sample.mrcast"
+    assert "Analysis note" in render_project_file(path, current_analysis_version="99")
+    assert "Analysis note" not in render_project_file(path)  # nothing is left of the last call
+
+
+def test_the_note_about_turned_triangles_needs_the_check_of_the_caller(tmp_path: Path) -> None:
+    _sample_report(tmp_path)
+    path = tmp_path / "sample.mrcast"
+    note = "stored before the program turned triangles that face the wrong way at import"
+    assert note in render_project_file(path, predates_triangle_repair=lambda record: True)
+    assert note not in render_project_file(path, predates_triangle_repair=lambda record: False)
+    assert note not in render_project_file(path)
+
+
+def test_the_notes_name_the_current_analysis_that_the_caller_gives(tmp_path: Path) -> None:
+    _sample_report(tmp_path)
+
+    def notes(number: int | None) -> tuple[int, int]:
+        report = render_project_file(
+            tmp_path / "sample.mrcast",
+            current_modulus_version="2",
+            current_analysis_version="99",
+            predates_triangle_repair=lambda record: True,
+            current_analysis_number=number,
+        )
+        return report.count("run the analysis again"), report.count("; analysis 7 is current")
+
+    assert notes(None) == (3, 0)
+    assert notes(7) == (0, 3)
+    assert notes(None) == (3, 0)  # nothing is left of the last call
 
 
 def _titles(report: str) -> set[str]:

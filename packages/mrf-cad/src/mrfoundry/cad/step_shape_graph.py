@@ -24,7 +24,7 @@ from OCP.StepRepr import (
 from OCP.StepShape import StepShape_ShapeDefinitionRepresentation, StepShape_ShapeRepresentation
 
 from mrfoundry.cad.step_dropped_solids import _SOLID_NAMES, _SOLID_TYPES
-from mrfoundry.cad.step_entities import _instance_references, _step_name, _type_names
+from mrfoundry.cad.step_entities import _checked_references, _step_name, _type_names
 
 # The STEP names of representations that hold no part of a product, even when a
 # ``SHAPE_REPRESENTATION_RELATIONSHIP`` ties them to its shape: drawings and construction geometry.
@@ -64,6 +64,10 @@ class _ShapeGraph:
     ``entities`` and ``built`` are the result of
     :func:`~mrfoundry.cad.step_dropped_solids._transfer_results`. No step searches the file or a
     list of items again for each entity, so the time grows with the size of the file.
+
+    Raises:
+        StepError: the text of the file does not have the entities of the model
+            (:func:`~mrfoundry.cad.step_entities._checked_references`).
     """
 
     def __init__(self, entities: list[object], built: set[int], file_path: Path) -> None:
@@ -75,14 +79,16 @@ class _ShapeGraph:
             for index, entity in enumerate(entities, 1)
             if isinstance(entity, StepData_UndefinedEntity)
         }
-        references = _instance_references(file_path.read_bytes())
-        self._references: list[list[int]] = [[] for _ in range(len(entities) + 1)]
-        # The k-th entity instance in the file is entity k of the model, as in
-        # :func:`~mrfoundry.cad.step_damage._shape_reference_cycle`.
-        if len(references) == len(entities):
-            position = {name: index for index, name in enumerate(references, 1)}
-            for index, names in enumerate(references.values(), 1):
-                self._references[index] = [position[name] for name in names if name in position]
+        # The k-th entity instance in the file is entity k of the model.
+        references = _checked_references(file_path, len(entities))
+        position = {name: index for index, name in enumerate(references, 1)}
+        self._references: list[list[int]] = [
+            [],  # entities are counted from 1
+            *(
+                [position[name] for name in names if name in position]
+                for names in references.values()
+            ),
+        ]
         self._representations = self._of_kind(StepRepr_Representation) | {
             index
             for index, names in self._names.items()

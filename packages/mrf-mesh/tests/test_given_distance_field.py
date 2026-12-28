@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import VoxelGrid, estimate_thinnest_wall, generate_voxel_grid
-from mrfoundry.mesh.resolution import _distance_field
+from mrfoundry.mesh.resolution import _distance_field as _float32_field
 
 H = 0.001
 INSIDE = (4, 4, 2)
@@ -37,6 +37,10 @@ def _box() -> VoxelGrid:
 def _padded_box() -> VoxelGrid:
     """The box of :func:`_box` with one empty layer of voxels around it."""
     return _grid(np.pad(np.ones((8, 8, 4), dtype=bool), 1))
+
+
+def _distance_field(grid: VoxelGrid) -> NDArray[np.float64]:
+    return _float32_field(grid).astype(np.float64)
 
 
 def _with(field: NDArray[np.float64], voxel: tuple[int, int, int], value: float) -> Any:

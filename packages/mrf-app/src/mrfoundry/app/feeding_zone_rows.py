@@ -4,8 +4,9 @@
 :class:`~mrfoundry.workflow.FeedingZoneAnalysis` into rows of text, and :func:`neck_rows`
 does the same for its necks (:class:`~mrfoundry.analysis.hot_spots.ZoneConnection`). The
 module has no Qt, no ``tr()`` and no state: the column headers and every sentence around
-the numbers are translated by the panel that shows the table. :func:`without_repeated_wall`
-picks the stored warnings that the panel and the ``mrf hot-spots`` command list with a result.
+the numbers are translated by the panel that shows the table. :func:`without_old_volume_check` and
+:func:`without_repeated_wall` pick the stored warnings that the panel and the ``mrf hot-spots``
+command list with a result.
 
 Units (rule 1): the result is in SI; the lengths (position, inscribed radius, prominence,
 modulus, neck radius) are shown in millimeters, the volume in cubic centimeters and the
@@ -41,10 +42,19 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Final
 
-from mrfoundry.analysis.hot_spots import ZoneConnection
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    UNDECIDED_VOLUME_FRACTION,
+    ZoneConnection,
+    zone_list_text,
+)
+from mrfoundry.analysis.modulus import MODULUS_VOLUME_DEVIATION_QUANTITY
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
+from mrfoundry.app.modulus_text import outdated_modulus_version
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.app.wall_text import voxel_count_below
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
@@ -54,7 +64,7 @@ from mrfoundry.core.units import (
     m_to_mm,
 )
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
-from mrfoundry.project import AnalysisWarning
+from mrfoundry.project import AnalysisWarning, ModulusRecord
 from mrfoundry.workflow import FeedingZone
 
 __all__ = [
@@ -66,6 +76,7 @@ __all__ = [
     "length_mm_text",
     "neck_rows",
     "position_mm_texts",
+    "without_old_volume_check",
     "without_repeated_wall",
     "zone_row",
     "zone_rows",
@@ -108,6 +119,11 @@ class ZoneRow:
         shape_factor: ``k = r / M`` without a unit, :data:`MISSING` without a modulus. A
             number for comparison, not a classification.
         warning_count: Number of warnings of the zone.
+        thick_part_modulus_mm: Modulus of the thick part of the zone when the zone warns about
+            it, else ``None``. Not a cell of the table.
+        undecided_percent: Share of the volume that could as well belong to other zones when the
+            zone warns about it, else ``None``. Not a cell of the table.
+        undecided_with: Those other zones, else empty. Not a cell of the table.
     """
 
     zone: str
@@ -120,6 +136,9 @@ class ZoneRow:
     contact_area_cm2: str
     shape_factor: str
     warning_count: str
+    thick_part_modulus_mm: str | None = None
+    undecided_percent: str | None = None
+    undecided_with: str = ""
 
     def cells(self) -> tuple[str, ...]:
         """The cells in column order: zone, position (one cell), r, prominence, V, M,
@@ -215,6 +234,14 @@ def position_mm_texts(
     return text(0), text(1), text(2)
 
 
+def undecided_percent_text(share: float, decimal_point: str = C_DECIMAL_POINT) -> str:
+    """The undecided ``share`` of a zone that warns about it, in percent: never the limit itself."""
+    text, _limit = outside_limit_texts(
+        share * 100.0, UNDECIDED_VOLUME_FRACTION * 100.0, side="above", value_spec=".0f"
+    )
+    return localize_number(text, decimal_point)
+
+
 def zone_row(
     zone: FeedingZone,
     spacing_m: tuple[float, float, float],
@@ -226,6 +253,9 @@ def zone_row(
 
     ``spacing_m`` is the voxel spacing of the grid of the analysis (:func:`position_mm_texts`).
     """
+    warned = {warning.quantity: warning.value for warning in zone.warnings}
+    thick_part_m = warned.get(ZONE_BLOCK_MODULUS_QUANTITY)
+    undecided = warned.get(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY)
     return ZoneRow(
         zone=str(zone.zone),
         position_mm=position_mm_texts(zone.position_m, spacing_m, decimal_point, missing),
@@ -237,6 +267,13 @@ def zone_row(
         contact_area_cm2=_number(zone.contact_area_m2, m2_to_cm2, decimal_point, missing),
         shape_factor=_number(zone.shape_factor, _plain, decimal_point, missing),
         warning_count=str(len(zone.warnings)),
+        thick_part_modulus_mm=None
+        if thick_part_m is None
+        else length_mm_text(thick_part_m, decimal_point, missing),
+        undecided_percent=None
+        if undecided is None
+        else undecided_percent_text(undecided, decimal_point),
+        undecided_with=zone_list_text(zone.undecided_with),
     )
 
 
@@ -272,6 +309,21 @@ def _wall_count_key(warning: AnalysisWarning) -> tuple[str | None, float | None]
     if warning.value is None:
         return None, warning.valid_min
     return voxel_count_below(warning.value, warning.valid_min), warning.valid_min
+
+
+def without_old_volume_check(
+    stored: Iterable[AnalysisWarning], modulus: ModulusRecord | None
+) -> list[AnalysisWarning]:
+    """``stored`` without the check of the voxel volume by an older modulus method.
+
+    ``stored`` and ``modulus`` belong to one stored analysis. The warning gives the error of that
+    modulus, which is not among the results of the hot spot step. The step checks the volume of
+    its own moduli with the current method and warns itself when it is off, so the old warning
+    would give an error that these moduli do not have.
+    """
+    if outdated_modulus_version(modulus) is None:
+        return list(stored)
+    return [w for w in stored if w.quantity != MODULUS_VOLUME_DEVIATION_QUANTITY]
 
 
 def without_repeated_wall(

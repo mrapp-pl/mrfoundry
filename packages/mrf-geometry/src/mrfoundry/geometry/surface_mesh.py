@@ -59,7 +59,11 @@ class ImportWarningCode(StrEnum):
     NOT_WATERTIGHT = "not_watertight"
     """The surface has holes or non-manifold edges, so it does not enclose a volume."""
     INCONSISTENT_WINDING = "inconsistent_winding"
-    """Neighboring triangles have opposite orientation."""
+    """Neighboring triangles have opposite orientation, and the import could not repair it
+    (:mod:`mrfoundry.geometry.triangle_orientation`)."""
+    TRIANGLES_TURNED = "triangles_turned"
+    """Triangles that faced the other way than their neighbors were turned at import
+    (:mod:`mrfoundry.geometry.triangle_orientation`)."""
     INVERTED = "inverted"
     """The surface, or one of its separate bodies, is closed but its normals point inwards
     (negative volume)."""
@@ -141,6 +145,10 @@ class SurfaceMesh:
         source_unit: str | None = None,
     ) -> SurfaceMesh:
         """Build a surface mesh from coordinates in meters and triangle indices.
+
+        The triangles are taken with the orientation they have. The file readers turn single
+        triangles that face the other way than their neighbors; for arrays from another source
+        call :func:`mrfoundry.geometry.triangle_orientation.orient_triangles` on the result.
 
         Args:
             vertices_m: Vertex coordinates in meters, shape ``(n, 3)``.
@@ -316,7 +324,9 @@ def check_surface_mesh(
         found.append(
             ImportWarning(
                 ImportWarningCode.INCONSISTENT_WINDING,
-                "neighboring triangles have opposite orientation; the volume is unreliable"
+                "neighboring triangles have opposite orientation and were not turned; the "
+                "volume is unreliable, and where bodies overlap, the voxel grid is empty, "
+                "whatever its spacing; repair the orientation in CAD"
                 f"{_overlap_not_checked_note(mesh)}",
             )
         )
