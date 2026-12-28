@@ -23,6 +23,8 @@ on:
       - "packages/*/LICENSE"
       # Build hook that `uv sync` runs for mrf-app.
       - "packages/mrf-app/hatch_build.py"
+      # Writes the made-up profile of the solidify check.
+      - "packages/mrf-app/tests/fictitious_solidification.py"
       - "packages/mrf-native/CMakeLists.txt"
       - "pyproject.toml"
       - "uv.lock"
@@ -63,6 +65,8 @@ on:
       - "packages/*/LICENSE"
       # Build hook that `uv sync` runs for mrf-app.
       - "packages/mrf-app/hatch_build.py"
+      # Writes the made-up profile of the solidify check.
+      - "packages/mrf-app/tests/fictitious_solidification.py"
       - "packages/mrf-native/CMakeLists.txt"
       - "pyproject.toml"
       - "uv.lock"
@@ -373,6 +377,10 @@ jobs:
           # The compiled module of mrf-native must be in the bundle and run (#1713).
           $native = Select-String -Path $Log -Pattern 'native module: _native\.\S+\.pyd, C\+\+ [0-9]+$'
           if (-not $native) { throw "$Name smoke test: no native module line in the log" }
+          $solid = Select-String -Path $Log -Pattern 'solidification: [0-9]+ cells, .* bytes read back'
+          if (-not $solid) { throw "$Name smoke test: no solidification line in the log" }
+          $order = Select-String -Path $Log -Pattern 'HDF5 load order: h5py before VTK and VTK before h5py both work'
+          if (-not $order) { throw "$Name smoke test: no HDF5 load order line in the log" }
           $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
           if (-not $report) { throw "$Name smoke test: no report line in the log" }
           # The window runs its analysis in a child process, which is this executable again.
@@ -841,7 +849,7 @@ jobs:
           }
           Write-Host "installed STEP import and export-step check passed (AP214 and AP242)"
 
-      - name: "[installer checks] installed mrf.exe: main CLI flow (analyze, run, info, set-mold, hot-spots, report)"
+      - name: "[installer checks] installed mrf.exe: main CLI flow (analyze, run, info, set-mold, hot-spots, report, solidify)"
         run: |
           # mrf.exe has its own PYZ archive and the --smoke-test run drives mrfoundry.exe, so the
           # CLI modules mrf imports lazily (hot-spots, and the PDF report with PySide6) only run
@@ -879,7 +887,16 @@ jobs:
           $head = [Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min(5, $bytes.Length))
           Write-Host "PDF report: $($bytes.Length) bytes, header '$head'"
           if ($head -ne '%PDF-') { throw "the PDF report does not start with %PDF-" }
-          Write-Host "installed main CLI flow check passed (analyze, run, info, set-mold, hot-spots, report HTML and PDF)"
+          # The results file needs h5py in the archive of mrf.exe. Cube and materials are made up.
+          uv run --no-sync python -c "import sys; from pathlib import Path; import trimesh; sys.path.insert(0, 'packages/mrf-app/tests'); from fictitious_solidification import INPUTS, write_profile; work = Path(sys.argv[1]); trimesh.creation.box(extents=(20, 20, 20)).export(work / 'cube.stl'); write_profile(work / 'profile'); (work / 'solidify.toml').write_text(INPUTS, 'utf-8'); (work / 'public').mkdir()" $work
+          if ($LASTEXITCODE -ne 0) { throw "could not generate the inputs of the solidification" }
+          $profileArgs = '--profile', "$work\profile", '--public-materials', "$work\public"
+          Invoke-Mrf import "$work\cube.stl" -o "$work\cube.mrcast" --unit mm
+          Invoke-Mrf set-alloy "$work\cube.mrcast" --alloy fictitious_alloy @profileArgs
+          Invoke-Mrf solidify "$work\cube.mrcast" --inputs "$work\solidify.toml" @profileArgs -o "$work\cube.h5" --yes
+          uv run --no-sync python -c "import sys; from mrfoundry.solid import load_solidification_result; result = load_solidification_result(sys.argv[1]); print('results file read back:', result.domain.shape, 'cells')" "$work\cube.h5"
+          if ($LASTEXITCODE -ne 0) { throw "the results file of mrf solidify cannot be read" }
+          Write-Host "installed main CLI flow check passed (analyze, run, info, set-mold, hot-spots, report HTML and PDF, solidify)"
 
       - name: "[installer checks] upgrade removes stale files from _internal and licenses"
         run: |

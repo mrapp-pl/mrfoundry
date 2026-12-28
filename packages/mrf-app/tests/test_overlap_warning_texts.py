@@ -1,14 +1,17 @@
 """What the app says about turned triangles and overlapping bodies (issues #2562, #2643)."""
 
+import importlib
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.analysis.fill_profile import FILL_VOLUME_QUANTITY
+from mrfoundry.analysis.fill_profile import FILL_VOLUME_QUANTITY, fill_volume_profile
 from mrfoundry.analysis.modulus import MODULUS_REFERENCE_VOLUME_QUANTITY
-from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import analyze_casting_model
 
@@ -17,21 +20,27 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.gui
 
+_TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
+if _TESTS_DIRECTORY not in sys.path:
+    sys.path.append(_TESTS_DIRECTORY)
+models = importlib.import_module("self_crossing_models")
+
 _ORIENTATION = (
     "The solidification modulus cannot be checked: the triangles of the surface mesh are not "
     "consistently oriented, so the volume of the model is not known and the voxel volume has no "
     "reference volume. Repair the model."
 )
 _OVERLAP = (
-    "The solidification modulus cannot be checked: the bodies of the model overlap, and the voxel "
-    "grid counts more overlap than the bodies have volume, so the voxel volume has no reference "
+    "The solidification modulus cannot be checked: parts of the model overlap, and the voxel "
+    "grid counts more overlap than the parts have volume, so the voxel volume has no reference "
     "volume. Repair the model or give a finer voxel spacing."
 )
 _FILL_VOLUME = (
-    "Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective "
-    "head computed from them, are not those of the casting. If a body inside another one is meant "
-    "as a void, its normals must point into the void; do not merge it. Merge the other bodies in "
-    "CAD if they form one casting."
+    "Parts or voids of the model overlap or are turned inside out, so the volumes of the fill "
+    "profile, and an effective head computed from them, are not those of the casting. If a part "
+    "inside the metal is meant as a void, its normals must point into the void; do not merge it. "
+    "Join the other parts that overlap into one solid in CAD if they form one casting, or repair a "
+    "part that is turned inside out."
 )
 
 
@@ -84,6 +93,26 @@ def test_a_reference_volume_of_zero_is_an_overlap(qapp: "QApplication") -> None:
         code="out_of_range", message="x", quantity=MODULUS_REFERENCE_VOLUME_QUANTITY, value=0.0
     )
     assert _shown(warning) == _OVERLAP
+
+
+def test_one_body_that_runs_through_itself_is_not_called_several_bodies(
+    qapp: "QApplication",
+) -> None:
+    """Issue #2563: one closed body gives both warnings, so the texts speak of its parts."""
+    from mrfoundry.app.feeding_zone_panel import analysis_warning
+
+    ring = models.square_bar(models.wound_ring_path_mm(turns=4))
+    mesh = SurfaceMesh.from_arrays(ring.vertices * 1e-3, ring.faces)
+    codes = [w.code for w in check_surface_mesh(mesh, source_unit="mm")]
+    assert codes == [ImportWarningCode.SELF_CROSSING]
+    modulus = _reference_warning(mesh.vertices_m, mesh.faces, 0.04)
+    profile = fill_volume_profile(mesh, (0.0, 0.0, 1.0), gate_level_m=0.0)
+    (warning,) = (w for w in profile.warnings if w.quantity == FILL_VOLUME_QUANTITY)
+    fill = _shown(analysis_warning(warning))
+    assert (modulus, fill) == (_OVERLAP, _FILL_VOLUME)
+    for text in (modulus, fill):
+        assert "bodies" not in text.lower()
+        assert "body" not in text.lower()
 
 
 _CASES = [
