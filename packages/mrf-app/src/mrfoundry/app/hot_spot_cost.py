@@ -11,10 +11,10 @@ the texts share are defined here once: :data:`BYTES_PER_GIB` for that conversion
 :data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`) for the counts at h/2.
 
 Every figure comes from ``docs/measurements/hot-spots.md``, section "Box and metal (2026-12-25)",
-except the memory of the window (below): software measurements of one Linux computer on fictitious
-shapes, 3 runs each, no castings. They are **indicative**: another PC, or a busy one, can need
-more. The memory figures are peaks polled every 5 ms (window: 10 ms), so they are lower bounds of
-the true peak; nothing here is a prediction or a limit.
+except the memory and the times of the window (below): software measurements of one Linux
+computer on fictitious shapes, 3 runs each, no castings. They are **indicative**: another PC, or a
+busy one, can need more. The memory figures are peaks polled every 5 ms (window: 10 ms), so they
+are lower bounds of the true peak; nothing here is a prediction or a limit.
 
 * **Memory:** cells of the box times one figure plus voxels in the metal times another
   (:data:`MEMORY_BYTES_PER_CELL`, :data:`MEMORY_BYTES_PER_INSIDE_VOXEL`; for the check
@@ -42,6 +42,11 @@ the true peak; nothing here is a prediction or a limit.
   rows from 1.0e6 voxels at h, on four threads and on one, because the user can choose the
   number of threads; they have at most 8 332 triangles, and the plate with 1 290 432 took
   longer, 46.5 s at 6.4e5 voxels at h. No time is given below the limits.
+* **Time of the window:** with ``in_child_process`` the range is that of the window, from the click
+  to the shown result: :data:`WINDOW_TIME_RANGE_AT_WARNING_S` and
+  :data:`CONVERGENCE_WINDOW_TIME_RANGE_S`, by the same two rules. The start of the child and the way
+  of the data to it and back are in them. Each range comes from the rows of one computer
+  (section "Times of the window (2026-12-28)" of the page).
 * **Measured sizes:** :data:`MEASURED_VOXELS_RANGE` goes from the smallest row to the smallest of
   the largest rows of block, tilted plate and tilted cylinder; :data:`MEASURED_MAX_CELLS` is the
   largest box of all rows. Outside them ``outside_measured_range`` is True and the figures are
@@ -74,6 +79,7 @@ __all__ = [
     "CONVERGENCE_WINDOW_MEMORY_BYTES",
     "CONVERGENCE_WINDOW_MEMORY_BYTES_PER_CELL",
     "CONVERGENCE_WINDOW_MEMORY_BYTES_PER_INSIDE_VOXEL",
+    "CONVERGENCE_WINDOW_TIME_RANGE_S",
     "MEASURED_MAX_CELLS",
     "MEASURED_VOXELS_RANGE",
     "MEMORY_BYTES_PER_CELL",
@@ -85,6 +91,7 @@ __all__ = [
     "WINDOW_MEMORY_BYTES",
     "WINDOW_MEMORY_BYTES_PER_CELL",
     "WINDOW_MEMORY_BYTES_PER_INSIDE_VOXEL",
+    "WINDOW_TIME_RANGE_AT_WARNING_S",
     "HotSpotCost",
     "convergence_check_cost",
     "hot_spot_step_cost",
@@ -141,6 +148,12 @@ WINDOW_MEMORY_BYTES_PER_INSIDE_VOXEL: int = 19
 CONVERGENCE_WINDOW_MEMORY_BYTES: int = 149 * 1024**2
 CONVERGENCE_WINDOW_MEMORY_BYTES_PER_CELL: int = 338
 CONVERGENCE_WINDOW_MEMORY_BYTES_PER_INSIDE_VOXEL: int = 461
+# From the click to the shown result: the same page, section "Times of the window (2026-12-28)".
+# (min, max) of the medians at or above a limit: block 5 069 638 voxels, plate with 1 290 432
+# triangles.
+WINDOW_TIME_RANGE_AT_WARNING_S: tuple[float, float] = (3.57, 91.82)
+# Still the range of one process: the measurement of the check in the window is running.
+CONVERGENCE_WINDOW_TIME_RANGE_S: tuple[float, float] = CONVERGENCE_TIME_RANGE_S
 
 
 @dataclass(frozen=True)
@@ -186,8 +199,9 @@ class _Memory:
 class _Figures:
     """The measured figures of one step (hot spot step or convergence check)."""
 
-    time_range_s: tuple[float, float]
-    # The job in the process that asks, and in a child of the window (the sum of both).
+    # The job in the process that asks, and in a child of the window (memory: the sum of both).
+    one_process_time_range_s: tuple[float, float]
+    window_time_range_s: tuple[float, float]
     one_process: _Memory
     window_and_child: _Memory
     measured_voxels_range: tuple[int, int]
@@ -197,7 +211,8 @@ class _Figures:
 
 
 _STEP = _Figures(
-    time_range_s=TIME_RANGE_AT_WARNING_S,
+    one_process_time_range_s=TIME_RANGE_AT_WARNING_S,
+    window_time_range_s=WINDOW_TIME_RANGE_AT_WARNING_S,
     one_process=_Memory(
         fixed_bytes=0,
         bytes_per_cell=MEMORY_BYTES_PER_CELL,
@@ -214,7 +229,8 @@ _STEP = _Figures(
     block_only_max_cells=BLOCK_ONLY_MAX_CELLS,
 )
 _CONVERGENCE = _Figures(
-    time_range_s=CONVERGENCE_TIME_RANGE_S,
+    one_process_time_range_s=CONVERGENCE_TIME_RANGE_S,
+    window_time_range_s=CONVERGENCE_WINDOW_TIME_RANGE_S,
     one_process=_Memory(
         fixed_bytes=0,
         bytes_per_cell=CONVERGENCE_MEMORY_BYTES_PER_CELL,
@@ -255,10 +271,13 @@ def _cost(
     many_cells = cells >= warning_cells
     low, high = figures.measured_voxels_range
     memory = figures.window_and_child if in_child_process else figures.one_process
+    time_range_s = (
+        figures.window_time_range_s if in_child_process else figures.one_process_time_range_s
+    )
     return HotSpotCost(
         inside_voxels=inside_voxels,
         cells=cells,
-        time_range_s=figures.time_range_s if many_inside_voxels or many_cells else None,
+        time_range_s=time_range_s if many_inside_voxels or many_cells else None,
         memory_estimate_bytes=(
             memory.fixed_bytes
             + cells * memory.bytes_per_cell
@@ -289,8 +308,9 @@ def hot_spot_step_cost(
     ``inside_voxels`` is the number of voxels in the metal and ``cells`` the number of cells of
     the whole box (``VoxelGrid.cell_count``), which holds them; the step needs memory for both.
     ``cells`` has no default: without it a thin or turned casting gets far too low an estimate.
-    ``in_child_process`` gives the memory of the window and its child process together, which is
-    how the window runs the step; without it the memory is that of one process.
+    ``in_child_process`` gives the time in the window and the memory of the window and its child
+    process together, which is how the window runs the step; without it both are those of one
+    process.
     Raises ``ValueError`` for a negative count, fewer cells than voxels in the metal, or a
     limit that is not positive.
     """
