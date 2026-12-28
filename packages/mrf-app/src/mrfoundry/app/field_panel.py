@@ -56,6 +56,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
@@ -1224,6 +1225,16 @@ class FieldPanel(QDockWidget):
                 "The solidification modulus may be too large: up to {share} % of its cooling "
                 "surface has no voxel of the casting nearby and is not counted, so the modulus "
                 "can be up to {share} % lower. Give a finer voxel spacing."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if (
+            warning.quantity == MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "Up to {share} % of the cooling surface of the solidification modulus has no "
+                "metal on either side and is not counted, whatever the voxel spacing: a part of "
+                "the model is turned inside out, or voids overlap. The modulus is wrong where a "
+                "part is turned inside out. Repair that part in CAD."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if (
             warning.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY

@@ -1459,6 +1459,10 @@
         <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
+        <source>Up to {share} % of the cooling surface of the solidification modulus has no metal on either side and is not counted, whatever the voxel spacing: a part of the model is turned inside out, or voids overlap. The modulus is wrong where a part is turned inside out. Repair that part in CAD.</source>
+        <translation>Do {share} % powierzchni oddawania ciepła modułu krzepnięcia nie ma metalu po żadnej stronie i nie jest liczone, niezależnie od rozmiaru woksela: część modelu jest wywrócona na drugą stronę albo pustki nachodzą na siebie. Moduł jest błędny tam, gdzie część jest wywrócona na drugą stronę. Popraw tę część w programie CAD.</translation>
+    </message>
+    <message>
         <source>The solidification modulus is unreliable: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted. The triangles of the model are not consistently oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, and the modulus can be too large or too small. Repair the orientation in CAD.</source>
         <translation>Moduł krzepnięcia jest niewiarygodny: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone. Trójkąty modelu nie mają zgodnej orientacji, więc tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela, a moduł może być za duży albo za mały. Popraw orientację w programie CAD.</translation>
     </message>

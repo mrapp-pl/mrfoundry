@@ -316,7 +316,9 @@ column):
   instead of 16 s with 870,000, with up to twice the memory. With many long, narrow triangles it
   takes far longer still: 25 s with 15,000 triangles. A part can also be turned inside out, for
   example a sweep that twists over; its volume is then subtracted, and the analysis leaves that part
-  out, so the modulus is wrong. A finer voxel spacing does not bring it back. Join the parts into
+  out, so the modulus is wrong. A finer voxel spacing does not bring it back, and the automatic
+  spacing does not try. A warning then says how much of the cooling surface has no metal on either
+  side. Join the parts into
   one solid in CAD (a Boolean union, not only a common file), or repair the twisted part, and import
   the model again. The command line says how much volume counts wrongly. A crossing is not reported
   when it is smaller than 0.1 % of the volume of the body and also thinner than 0.5 % of its

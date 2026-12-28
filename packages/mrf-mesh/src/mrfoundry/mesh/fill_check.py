@@ -20,7 +20,9 @@ was filled from:
   discretization error of the volume. Where the solid near a surface point contains a flat
   wall of at least ``3 sqrt(3) / 2`` voxels (about 2.6), one of the 27 voxel centers lies
   inside it whatever the orientation, so a resolved wall never counts; a section thinner
-  than a voxel counts unless it is within about one voxel of a resolved one.
+  than a voxel counts unless it is within about one voxel of a resolved one. A face with no
+  metal on either side does not count, because no grid has an inside voxel next to it: that of
+  a part that is turned inside out, or of one void inside another (issue #2751).
 * **Gap.** The mirror of the surface measure: the share of the surface area with no voxel
   *outside* the solid in the same neighborhood (issue #239). A gap that closed on the grid
   leaves its faces with material on every side. In front of a flat face there is a
@@ -452,7 +454,10 @@ class _NeighborhoodFlags:
 
 
 def _neighborhood_flags(
-    grid: VoxelGrid, points: NDArray[np.float64], boundary: _Boundary
+    grid: VoxelGrid,
+    points: NDArray[np.float64],
+    boundary: _Boundary,
+    material: _Boundary | None = None,
 ) -> _NeighborhoodFlags:
     """The samples counted by the surface and the gap measure of the module docstring."""
     spacing = np.asarray(grid.spacing_m)
@@ -474,7 +479,12 @@ def _neighborhood_flags(
     candidates = np.flatnonzero(~outside[inverse])
     closed = np.zeros(len(points), dtype=bool)
     closed[candidates[boundary.of(candidates)]] = True
-    return _NeighborhoodFlags(without_inside=~inside[inverse], without_outside=closed)
+    lost = ~inside[inverse]
+    if material is not None:
+        # Likewise only the points without an inside voxel nearby are tested for metal.
+        candidates = np.flatnonzero(lost)
+        lost[candidates] = material.of(candidates)
+    return _NeighborhoodFlags(without_inside=lost, without_outside=closed)
 
 
 @dataclass(frozen=True)
@@ -718,6 +728,7 @@ def check_fill(
     voxel_volume_m3: float | None = None,
     inward_normals: NDArray[np.float64] | None = None,
     on_boundary: BoundaryTest | None = None,
+    has_material: BoundaryTest | None = None,
     thin_section_m: float | None = None,
 ) -> FillCheck:
     """Compare a voxel grid with the closed surface mesh it was filled from.
@@ -737,6 +748,9 @@ def check_fill(
             measure is then not taken).
         on_boundary: Which surface points lie on the boundary of the material; ``None``
             when every point does (no overlapping bodies).
+        has_material: Which surface points have material on at least one side
+            (:meth:`~mrfoundry.geometry.shells.MaterialBoundary.has_material`); the others are
+            left out of the surface measure. ``None`` when every point has.
         thin_section_m: Thickness below which a section has fewer voxels across it than
             required; ``None`` to leave the thin-section measure out.
 
@@ -749,7 +763,8 @@ def check_fill(
         raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
     samples = _Samples.of(triangles_m, grid.spacing_m)
     boundary = _Boundary(samples.points, samples.index, on_boundary)
-    shares = _neighborhood_flags(grid, samples.points, boundary).shares()
+    material = _Boundary(samples.points, samples.index, has_material)
+    shares = _neighborhood_flags(grid, samples.points, boundary, material).shares()
     thin: _ThinSections | None = None
     if thin_section_m is not None and inward_normals is not None:
         thin = _thin_sections(
@@ -913,6 +928,7 @@ def locate_fill_check(
     *,
     inward_normals: NDArray[np.float64] | None = None,
     on_boundary: BoundaryTest | None = None,
+    has_material: BoundaryTest | None = None,
     thin_section_m: float | None = None,
 ) -> LocatedFillCheck:
     """The surface, gap and thin-section measures of :func:`check_fill`, per triangle.
@@ -922,6 +938,7 @@ def locate_fill_check(
         triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
         inward_normals: As in :func:`check_fill`.
         on_boundary: As in :func:`check_fill`.
+        has_material: As in :func:`check_fill`.
         thin_section_m: As in :func:`check_fill`.
 
     Returns:
@@ -933,7 +950,8 @@ def locate_fill_check(
     triangles = len(triangles_m)
     samples = _Samples.of(triangles_m, grid.spacing_m)
     boundary = _Boundary(samples.points, samples.index, on_boundary)
-    flags = _neighborhood_flags(grid, samples.points, boundary)
+    material = _Boundary(samples.points, samples.index, has_material)
+    flags = _neighborhood_flags(grid, samples.points, boundary, material)
     index = samples.index
     queried: NDArray[np.int64] | None = None
     hits: NDArray[np.int64] | None = None

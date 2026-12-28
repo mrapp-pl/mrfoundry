@@ -742,6 +742,7 @@ class _FillSource:
     mesh_volume_m3: float | None
     inward_normals: NDArray[np.float64] | None
     on_boundary: BoundaryTest | None
+    has_material: BoundaryTest | None
     structure: ShellStructure
 
     @cached_property
@@ -768,13 +769,15 @@ class _FillSource:
             lengths[lengths == 0.0] = 1.0  # a triangle without area carries no sample
             inward = -weights[:, None] * normals / lengths[:, None]
         on_boundary: BoundaryTest | None = None
+        has_material: BoundaryTest | None = None
         if weights is None:
             on_boundary = ParitySurface(surface_mesh)
         else:
             crossed = crossed_shells(surface_mesh, structure)
             if len(structure.shells) > 1 or crossed.any():
-                on_boundary = MaterialBoundary(surface_mesh, structure, self_crossing=crossed)
-        return cls(triangles, weights, volume, inward, on_boundary, structure)
+                boundary = MaterialBoundary(surface_mesh, structure, self_crossing=crossed)
+                on_boundary, has_material = boundary, boundary.has_material
+        return cls(triangles, weights, volume, inward, on_boundary, has_material, structure)
 
     def fill(self, layout: GridLayout, largest_coordinate_m: float = 0.0) -> MaterialFill:
         return fill_material(
@@ -808,6 +811,7 @@ class _FillSource:
             voxel_volume_m3=filled.stacked_volume_m3,
             inward_normals=self.inward_normals,
             on_boundary=self.on_boundary,
+            has_material=self.has_material,
             thin_section_m=thin_section_m,
         )
 
@@ -827,6 +831,7 @@ class _FillSource:
             self.triangles_m,
             inward_normals=self.inward_normals,
             on_boundary=self.on_boundary,
+            has_material=self.has_material,
             thin_section_m=thin_section_m,
         )
 

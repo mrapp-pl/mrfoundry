@@ -505,15 +505,7 @@ class MaterialBoundary:
         weights = self._weights
         if weights is None or len(points) == 0:
             return np.ones(len(points), dtype=bool)
-        diagonal = self._diagonal_m
-        triangles = self._mesh.vertices_m[self._mesh.faces[face_index]]
-        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-        lengths = np.linalg.norm(normals, axis=1)
-        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
-        # A ray that crosses a triangle against its normal adds its weight to the material
-        # count, so the material lies behind the normal times the weight.
-        away = weights[face_index][:, None] * normals / lengths[:, None]
-        off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
+        off = self._away_from_material(points, face_index, weights)
         count = self._material_count(off)
         boundary: NDArray[np.bool_] = count <= 0
         # The other side of the triangle can lie in the void too: in a part that crosses this one,
@@ -524,6 +516,44 @@ class MaterialBoundary:
             behind = 2.0 * points[doubtful] - off[doubtful]
             boundary[doubtful] = self._material_count(behind) > 0
         return boundary
+
+    def has_material(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """Whether there is material just off the triangle of each point, on either side.
+
+        There is none at a part that is turned inside out, and none where a face of one void lies
+        in another void: no voxel grid, however fine, has metal next to such a face (issue #2751).
+        The arguments and errors are those of a call of the object. Always true where that test
+        takes every point for a point of the boundary without looking.
+        """
+        points = np.asarray(points_m, dtype=np.float64)
+        _require_finite(points, "points")
+        weights = self._weights
+        found = np.ones(len(points), dtype=bool)
+        if weights is None or len(points) == 0:
+            return found
+        off = self._away_from_material(points, face_index, weights)
+        empty = np.flatnonzero(self._material_count(2.0 * points - off) <= 0)
+        found[empty] = self._material_count(off[empty]) > 0
+        return found
+
+    def _away_from_material(
+        self,
+        points: NDArray[np.float64],
+        face_index: NDArray[np.int64],
+        weights: NDArray[np.int8],
+    ) -> NDArray[np.float64]:
+        """The points moved off their triangles, to the side away from the material."""
+        triangles = self._mesh.vertices_m[self._mesh.faces[face_index]]
+        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
+        # A ray that crosses a triangle against its normal adds its weight to the material
+        # count, so the material lies behind the normal times the weight.
+        away = weights[face_index][:, None] * normals / lengths[:, None]
+        off: NDArray[np.float64] = points + _INSIDE_OFFSET_FRACTION * self._diagonal_m * away
+        return off
 
     def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
         count = np.zeros(len(points), dtype=np.int64)

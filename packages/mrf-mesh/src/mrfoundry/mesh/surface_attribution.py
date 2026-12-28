@@ -129,6 +129,7 @@ import itertools
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Final
 
 import numpy as np
@@ -140,6 +141,7 @@ from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.shells import (
+    MaterialBoundary,
     ShellRole,
     ShellStructure,
     find_shells,
@@ -272,6 +274,9 @@ class SurfaceAttribution:
         area_by_label_m2: Cooling area of each label that owns part of the surface.
         unattributed_area_m2: Casting surface area with no labeled voxel among the 27
             voxels around it.
+        unattributed_without_metal_m2: The part of it with no metal on either side: the faces of
+            a part that is turned inside out, and of one void inside another. No voxel grid,
+            however fine, has metal there.
         total_area_m2: Area of the surface mesh (the sum of all the above and the
             internal area).
         internal_area_m2: Area of the surface mesh that is not on the boundary of the
@@ -294,6 +299,7 @@ class SurfaceAttribution:
     internal_area_m2: float = 0.0
     border_width_voxels: float = 1.0
     bodies_known: bool = True
+    unattributed_without_metal_m2: float = 0.0
 
     @property
     def casting_area_m2(self) -> float:
@@ -793,6 +799,17 @@ class _Bodies:
             np.concatenate([outer.face_index[kept], alone]),
         )
 
+    @cached_property
+    def _boundary(self) -> MaterialBoundary:
+        return MaterialBoundary(self.mesh, self.structure, self_crossing=self.crossed)
+
+    def without_metal(
+        self, points: NDArray[np.float64], faces: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """Whether each point, on the given triangles of the rebuilt mesh, has no metal on either
+        side."""
+        return ~self._boundary.has_material(points, faces)
+
     def second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
     ) -> NDArray[np.bool_]:
@@ -1083,6 +1100,9 @@ def _together(areas: Sequence[SurfaceAttribution]) -> SurfaceAttribution:
         internal_area_m2=math.fsum(area.internal_area_m2 for area in areas),
         border_width_voxels=max(area.border_width_voxels for area in areas),
         bodies_known=all(area.bodies_known for area in areas),
+        unattributed_without_metal_m2=math.fsum(
+            area.unattributed_without_metal_m2 for area in areas
+        ),
     )
 
 
@@ -1113,30 +1133,35 @@ def _attribute(
     # A running sum per owner. Each area is added in the order of the samples, so the sums do
     # not depend on where the blocks begin.
     sums: list[dict[int, float]] = [{} for _ in label_arrays]
+    without_metal = [0.0] * len(label_arrays)
     for block in samples.blocks(_CHUNK):
         points = block.points
         if bodies is None or face_index is None:
             counted = None
         else:
-            counted = ~bodies.second_copy(points, face_index[block.face])
-            points = points[counted]
+            faces = face_index[block.face]
+            counted = ~bodies.second_copy(points, faces)
+            points, faces, weights = points[counted], faces[counted], block.weights[counted]
         cells = _SampleCells.of(points, origin, spacing, shape)
         ranges = _label_ranges_around(label_arrays, cells.cells, shape)
-        for labels, around, area in zip(label_arrays, ranges, sums, strict=True):
+        for k, (labels, around, area) in enumerate(zip(label_arrays, ranges, sums, strict=True)):
             owner = _owners(labels, around, points, cells, origin, spacing, shape)
-            if counted is not None:
+            if counted is not None and bodies is not None:
+                lost = np.flatnonzero(owner == 0)
+                bare = lost[bodies.without_metal(points[lost], faces[lost])]
+                without_metal[k] += float(weights[bare].sum())
                 own = owner
                 owner = np.full(len(counted), _INTERNAL, dtype=np.int64)
                 owner[counted] = own
             owners, position = np.unique(owner, return_inverse=True)
-            partial = np.array([area.get(k, 0.0) for k in owners.tolist()])
+            partial = np.array([area.get(label, 0.0) for label in owners.tolist()])
             np.add.at(partial, position.ravel(), block.weights)
             area.update(zip(owners.tolist(), partial.tolist(), strict=True))
     for area in sums:
         area[_INTERNAL] = area.get(_INTERNAL, 0.0) + cut_away
     return tuple(
-        _attribution(grid, labels, area, samples, edge, total_area, bodies, bodies_known)
-        for labels, area in zip(label_arrays, sums, strict=True)
+        _attribution(grid, labels, area, bare_m2, samples, edge, total_area, bodies, bodies_known)
+        for labels, area, bare_m2 in zip(label_arrays, sums, without_metal, strict=True)
     )
 
 
@@ -1144,6 +1169,7 @@ def _attribution(
     grid: VoxelGrid,
     label_array: NDArray[np.integer[Any]],
     sums: dict[int, float],
+    without_metal_m2: float,
     samples: _SurfaceSamples,
     edge: float,
     total_area: float,
@@ -1165,6 +1191,7 @@ def _attribution(
         internal_area_m2=internal_area,
         border_width_voxels=border_width,
         bodies_known=bodies_known,
+        unattributed_without_metal_m2=min(without_metal_m2, unattributed),
     )
 
 

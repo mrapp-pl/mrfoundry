@@ -115,6 +115,9 @@ Warnings (rule 11)
   bodies overlap, whatever its spacing. ``V`` then misses metal as well, so the modulus can be
   too large or too small; the warning says so and asks to repair the orientation, not for a
   finer spacing (:data:`MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY`, issue #2571).
+  Where a part is turned inside out, or one void lies in another, there is no metal on either side
+  of the surface. When the rest of ``U`` is within the tolerance, the warning says that instead of
+  asking for a finer spacing (:data:`MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY`, issue #2751).
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
@@ -251,6 +254,7 @@ __all__ = [
     "MODULUS_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY",
+    "MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY",
     "MODULUS_VOLUME_COUNTED_QUANTITIES",
     "MODULUS_VOLUME_DEVIATION_QUANTITY",
     "MODULUS_VOLUME_DEVIATION_RTOL",
@@ -332,6 +336,11 @@ MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY: Final = (
 """Quantity of the same warning, with the same value, for a model whose triangles are not
 consistently oriented. It has its own name because the advice differs, so that a stored warning
 tells which one holds without its text."""
+
+MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: Final = "modulus_unattributed_surface_without_metal"
+"""Quantity of the same warning, with the same value, when the missing surface has no metal on
+either side (a part that is turned inside out, or voids that overlap), apart from a share within
+the tolerance. A finer grid does not change it."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
@@ -762,6 +771,26 @@ def _unattributed_surface_warning(
                 f"{allowed} and is not counted; the triangles of the model are not consistently "
                 "oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, "
                 "and the modulus can be too large or too small; repair the orientation in CAD"
+            ),
+        )
+    recoverable = unattributed - attribution.unattributed_without_metal_m2
+    cooling = attribution.casting_area_m2 if modulus_m is None else cooling_area_m2 + unattributed
+    if recoverable <= UNRESOLVED_SURFACE_TOLERANCE * cooling:
+        surface = (
+            f"{share_text} of the casting surface"
+            if modulus_m is None
+            else f"up to {share_text} of the cooling surface of region {region}"
+        )
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+            value=share,
+            valid_range=valid_range,
+            message=(
+                f"{surface} has no voxel of a region within one voxel {allowed} and is not "
+                "counted, because there is no metal on either side of it, whatever the voxel "
+                "spacing: a part of the model is turned inside out, or voids overlap; the modulus "
+                "is wrong where a part is turned inside out: repair that part in CAD"
             ),
         )
     if modulus_m is None:
