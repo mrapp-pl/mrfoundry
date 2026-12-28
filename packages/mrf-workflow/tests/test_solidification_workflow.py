@@ -1204,9 +1204,9 @@ def test_a_gap_in_the_casting_model_and_gaps_to_other_bodies_give_one_warning_ea
     )
     run = run_solidification(casting, inputs(bodies=(chill, riser), sand_thickness_m=0.04))
 
-    joined = [w for w in run.warnings if w.quantity == "joined_body_pairs"]
+    joined = [w for w in run.warnings if w.quantity == "near_body_pairs"]
     assert [w.value for w in joined] == [1.0]
-    assert "separate bodies of the casting model (1 pair)" in joined[0].message
+    assert "nearly touch, 1 pair (1 joined by the grid, 0 kept apart)" in joined[0].message
     gaps = [w for w in run.warnings if "domain_body_gap" in str(w.quantity)]
     assert sum(w.value or 0.0 for w in gaps) == 2.0
     text = " ".join(w.message for w in gaps)
@@ -1695,6 +1695,13 @@ def test_the_duration_is_the_median_step_times_the_steps(monkeypatch: pytest.Mon
     estimate = prepare_solidification(CUBE.mesh, inputs(), update_step=Slow).estimate
     # The first step takes 100 s and the others 2 s; there are 12 steps.
     assert estimate.duration_s == 24.0
+
+
+def test_the_warnings_known_before_the_run_are_the_first_ones_of_the_result() -> None:
+    given = inputs(pour_temperature_k=SourcedValue(1000.0, ()))
+    prepared = prepare_solidification(CUBE.mesh, given)
+    assert any("given without a source" in warning.message for warning in prepared.warnings)
+    assert prepared.run().warnings[: len(prepared.warnings)] == prepared.warnings
 
 
 def test_the_curves_count_in_the_memory() -> None:

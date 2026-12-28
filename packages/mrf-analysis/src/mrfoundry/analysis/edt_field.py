@@ -14,9 +14,8 @@ depends on the input (:attr:`DistanceField.reference`):
   grid, next. Such gaps are mostly not in the casting but between the facets of two bodies that
   touch on a curved face, and measured to the surface mesh they would cut the metal apart (a
   riser saddled on a cylinder would seem to hang on by a neck of radius 0). The grid
-  joins the bodies there, and so does this field. A real gap this narrow is joined as well; the
-  fill check of the grid generator warns when gaps are closed on more than its tolerance of the
-  surface.
+  joins the bodies there, and so does this field. A real gap this narrow can be joined as well; the
+  grid generator warns about every such pair of bodies (:mod:`mrfoundry.mesh.near_bodies`).
 * **A bare voxel grid** has no surface. Its field is the distance to the center of the nearest
   voxel outside the solid, everything beyond the grid border counting as outside, from the
   Euclidean distance transform (EDT) of the ``edt`` package. It depends on where the grid lies:
@@ -49,6 +48,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.analysis._checks import thread_count
 from mrfoundry.geometry.material_surface import material_surface
+from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid
 from mrfoundry.mesh.resolution import (
@@ -62,6 +62,7 @@ from mrfoundry.mesh.surface_distance import require_mesh_in_grid, surface_distan
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.material_surface import MaterialSurface
+    from mrfoundry.geometry.shells import ShellStructure
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
@@ -74,6 +75,7 @@ __all__ = [
     "DistanceReference",
     "distance_field_m",
     "exact_field_surface",
+    "gap_within_a_body",
 ]
 
 EDT_ROUNDING_EPS_OFFSET = 1.0
@@ -213,15 +215,40 @@ def exact_field_surface(
     """
     structure = find_shells(surface_mesh)
     surface = material_surface(surface_mesh, structure)
-    near = shells_face_across_gap(
+    near = _face_across_gap(grid, surface_mesh, structure, surface, None, parallel)
+    return None if near else surface
+
+
+def gap_within_a_body(grid: VoxelGrid, surface_mesh: SurfaceMesh, *, parallel: int = 1) -> bool:
+    """Whether shells of one body, which touch or overlap, face each other across less than a voxel
+    diagonal: a sharp notch, or slits between the facets of curved faces.
+
+    Such a gap alone is reason enough for :func:`exact_field_surface` to give ``None``. The gaps
+    between separate bodies are left out. The arguments are those of that function.
+    """
+    structure = find_shells(surface_mesh)
+    surface = material_surface(surface_mesh, structure)
+    body_of_face = separate_bodies(surface_mesh, structure)
+    return _face_across_gap(grid, surface_mesh, structure, surface, body_of_face, parallel)
+
+
+def _face_across_gap(
+    grid: VoxelGrid,
+    surface_mesh: SurfaceMesh,
+    structure: ShellStructure,
+    surface: MaterialSurface,
+    body_of_face: NDArray[np.int64] | None,
+    parallel: int,
+) -> bool:
+    return shells_face_across_gap(
         surface_mesh,
         structure,
         surface,
         width_m=math.hypot(*grid.spacing_m),
         sample_step_m=min(grid.spacing_m),
+        body_of_face=body_of_face,
         threads=parallel,
     )
-    return None if near else surface
 
 
 def distance_field_m(grid: VoxelGrid | GeneratedVoxelGrid, *, parallel: int = 1) -> DistanceField:
