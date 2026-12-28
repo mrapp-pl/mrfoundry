@@ -39,7 +39,12 @@ def note_how_the_process_ends(report: ProgressReport, exit_file: str, freed_file
     holder = ModuleType("held_until_the_end")
     vars(holder)["held"] = _WritesWhenFreed(freed_file)
     sys.modules[holder.__name__] = holder
-    atexit.register(lambda: open(exit_file, "x").close())
+
+    def make_exit_file() -> None:
+        time.sleep(0.5)  # so a parent that does not wait for the exit functions ends them first
+        open(exit_file, "x").close()
+
+    atexit.register(make_exit_file)
 
 
 def report_then_sleep(report: ProgressReport) -> None:
