@@ -596,6 +596,7 @@ def test_a_job_that_ends_during_the_question_keeps_its_result(
     dialog.cancel()
 
     assert not dialog._is_canceling  # the answer was about the job that has ended
+    assert "Too late" not in dialog.message_label.text()
     assert bench.results.exists()
     _end(qapp, dialog)
     assert dialog.can_start
