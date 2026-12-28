@@ -66,12 +66,11 @@ from mrfoundry.app.analysis_version_text import (
     OTHER_SIZE_QUANTITY,
     UNTURNED_TRIANGLES_QUANTITY,
     OtherSize,
+    listed_warnings,
     newer_analysis_version,
     outdated_analysis_version,
     predates_triangle_repair,
     turned_since_stored,
-    without_past_import_warnings,
-    without_unturned_triangles,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
@@ -819,11 +818,9 @@ class FieldPanel(QDockWidget):
             return ""
         if not self._result.warnings:
             return self.tr("No warnings.")
-        warnings = without_unturned_triangles(
-            self._result.warnings, self._result.record, self._import_warnings
+        warnings = listed_warnings(
+            self._result.warnings, self._result.record, self._import_warnings, self._other_size
         )
-        if self._other_size is not None:
-            warnings = without_past_import_warnings(warnings, self._import_warnings)
         if not warnings:
             return ""
         lines = [self.tr("Warnings:")]

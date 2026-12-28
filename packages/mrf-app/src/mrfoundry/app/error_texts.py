@@ -265,6 +265,15 @@ def _describe_step_error(error: BaseException) -> str | None:
             "The exported STEP file failed the read-back check, so it was discarded and "
             "an existing file was kept.",
         )
+    if isinstance(error, step_export.StoredSolidSizeError):
+        # Before #352 a STEP file could be read 1000 times too small, and so was its solid.
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The solid stored in the project does not have the size of its STEP model. An "
+            "earlier version of mrFOUNDRY may have stored it in the wrong size, or another "
+            "program may have changed the project file. Create a new project from the STEP file, "
+            "check the size of the model there and export the solid again. See the details.",
+        )
     if isinstance(error, step_export.StepError):
         return QCoreApplication.translate(
             "ErrorTexts", "The STEP solid could not be read or written."

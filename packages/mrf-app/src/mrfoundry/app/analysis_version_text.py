@@ -67,6 +67,7 @@ __all__ = [
     "OtherSize",
     "advises_padding",
     "analyzed_in_another_size",
+    "listed_warnings",
     "measured_to_voxel_centers",
     "newer_analysis_version",
     "newer_distance_analysis_warnings",
@@ -256,6 +257,23 @@ def without_past_import_warnings(
     """
     codes = {warning.code.value for warning in current}
     return tuple(w for w in stored if w.quantity != _IMPORT_QUANTITY or w.code in codes)
+
+
+def listed_warnings(
+    stored: Iterable[AnalysisWarning],
+    record: AnalysisRecord | None,
+    current: Iterable[ImportWarning],
+    other_size: OtherSize | None,
+) -> tuple[AnalysisWarning, ...]:
+    """The ``stored`` warnings that the window lists and counts for ``record``.
+
+    Without those that a notice about the analysis makes needless
+    (:func:`without_unturned_triangles` and, with ``other_size``,
+    :func:`without_past_import_warnings`).
+    """
+    found = tuple(current)
+    warnings = without_unturned_triangles(stored, record, found)
+    return warnings if other_size is None else without_past_import_warnings(warnings, found)
 
 
 def without_other_size_results(result: FeedingZoneAnalysis) -> FeedingZoneAnalysis:

@@ -423,6 +423,8 @@ def test_the_panels_say_it_and_ask_once_for_a_new_analysis(
         assert sum(AGAIN in line.lower() for line in lines) == 1
     # both stored import warnings are about the model in the wrong size
     assert window.field_panel.warnings_text() == ""
+    assert window.project_panel.row_texts(0)[4] == "0"
+    assert "0 warnings" in window.status_text() or "warnings: 0" in window.status_text().lower()
     zones = window.feeding_zone_panel.warnings_text().splitlines()
     assert zones == ["Warnings:", f"• {PANEL_NOTE} Run the analysis again."]
     table = window.feeding_zone_panel.zone_table

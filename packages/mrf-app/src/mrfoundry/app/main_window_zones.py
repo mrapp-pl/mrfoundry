@@ -36,11 +36,10 @@ from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app.analysis_version_text import (
     analyzed_in_another_size,
+    listed_warnings,
     old_distance_analysis_warnings,
     other_size_warnings,
     without_other_size_results,
-    without_past_import_warnings,
-    without_unturned_triangles,
 )
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.feeding_zone_extras_job import (
@@ -124,11 +123,12 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     window._analysis_failure = None
     old_version = old_distance_analysis_warnings(shown.record)
     imported = window._import_result
-    current = () if imported is None else imported.warnings
-    stored = without_unturned_triangles(shown.warnings, shown.record, current)
-    if (size := analyzed_in_another_size(shown.record, imported)) is not None:
+    size = analyzed_in_another_size(shown.record, imported)
+    stored = listed_warnings(
+        shown.warnings, shown.record, () if imported is None else imported.warnings, size
+    )
+    if size is not None:
         old_version = other_size_warnings(size, shown.record)
-        stored = without_past_import_warnings(stored, current)
         result = without_other_size_results(result)
     window.feeding_zone_panel.set_analysis(result, (*old_version, *stored), shown.record)
     window.feeding_zone_panel.show()
