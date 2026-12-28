@@ -11,7 +11,7 @@ from scipy.spatial.transform import Rotation
 from mrfoundry.analysis.modulus import casting_modulus
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import StlReader
-from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh import generate_voxel_grid, surface_attribution
 
 
 def _read_stl(
@@ -53,7 +53,8 @@ def test_two_touching_cubes_have_the_modulus_of_one_casting(
 
 
 @pytest.mark.parametrize(
-    ("distance_mm", "angle_deg"), [(0.0, 3.0), (10000.0, 3.0), (30000.0, 39.0)]
+    ("distance_mm", "angle_deg"),
+    [(0.0, 3.0), (300.0, 15.0), (1000.0, 63.0), (3000.0, 3.0), (10000.0, 3.0), (30000.0, 39.0)],
 )
 def test_a_shared_curved_surface_counts_once(
     tmp_path: Path, distance_mm: float, angle_deg: float
@@ -75,3 +76,20 @@ def test_a_shared_curved_surface_counts_once(
     end_mm2 = sections * radius_mm**2 * math.sin(half_angle) * math.cos(half_angle)
     exact_m2 = (side_mm2 + 2.0 * end_mm2) * 1e-6
     assert modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=2e-3)
+
+
+@pytest.mark.parametrize(
+    ("distance_m", "radius"), [(0.0, 1e-3), (0.15, 1e-3), (1.0, 2.75e-3), (10.0, 1e-2), (1e3, 1e-2)]
+)
+def test_the_search_for_shared_surface_widens_only_far_from_the_origin(
+    distance_m: float, radius: float
+) -> None:
+    # A wider search takes longer, so a model near the origin keeps the narrow one.
+    box = trimesh.creation.box(bounds=[[distance_m] * 3, [distance_m + 0.1] * 3])
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+
+    found = surface_attribution._coplanar_search_radius(mesh)
+
+    if radius == 1e-3:
+        assert found == radius
+    assert found == pytest.approx(radius, rel=0.15)
