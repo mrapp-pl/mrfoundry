@@ -399,7 +399,7 @@ route neither is more than half a voxel diagonal, and a finer grid lowers this l
 
 This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
-the check finds no difference. `mrf hot-spots` can
+the check finds no difference. The app and `mrf hot-spots` can
 [compare the routes](#compare-the-routes-at-h-and-h2) as well.
 
 When the distances were not measured to the surface (see [the shape
@@ -442,16 +442,20 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   hot spot can be a little thicker, and a very short neck a little thinner, than reported. N lies
   between half a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for
   the route in the table. When two routes have necks of nearly the same radius, the grid can also
-  change which one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone`
-  compares the routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). This
-  last sentence is left out when the distances were not measured to the surface (see [the shape
+  change which one is chosen, and N does not cover that; the app and `mrf hot-spots --convergence
+  --riser-zone` compare the routes with those on a finer grid
+  ([below](#compare-the-routes-at-h-and-h2)). This last sentence is left out when the distances
+  were not measured to the surface (see [the shape
   factor](#the-shape-factor-k-is-a-number-for-comparison-only)), because no such limit is known
   then.
 
 ### Compare the routes at h and h/2
 
 `mrf hot-spots` with both `--convergence` and `--riser-zone` finds the routes on the grid at `h / 2`
-as well and compares them zone by zone. The app does not do this yet. A warning is given when
+as well and compares them zone by zone. The app does the same when the panel holds both a
+convergence check and feeding routes ([in the app](#in-the-desktop-app)). The verdict, the
+routes, the deficits, the limits and the zones with a warning are the same in both. A warning is
+given when
 
 - **a zone is fed on one grid and unfed on the other.** Give the zone a riser of its own.
 - **the largest deficit of a zone changes by more than the grid error allows.** This can happen when
@@ -465,9 +469,10 @@ can still change the route. Then plan for at least the larger deficit.
 
 When the route goes through the same zones on both grids, the change may be as large as the errors
 of both grids together. When it goes through other zones, the larger deficit must not exceed the
-smaller one by more than the grid error of the smaller one allows. The `route limit:` line gives the
-limit in both cases. Within it, another route is shown, but it is no warning: where several zones
-meet around a point, the position of the grid decides which of them touch.
+smaller one by more than the grid error of the smaller one allows. The `route limit:` line, or the
+column "Limit (mm)" in the app, gives the limit in both cases. Within it, another route is shown, but
+it is no warning: where several zones meet around a point, the position of the grid decides which of
+them touch.
 
 When a riser zone has no counterpart at `h / 2`, no route is compared, and a warning says so. Any
 other zone that exists on one grid only is listed, and the result is then `not fully checked`. When
@@ -603,6 +608,36 @@ threshold (never more than a whole diagonal) when the distances were not measure
 surface. The grid cannot tell then which zone is thicker. The warnings below the table and those
 of `mrf hot-spots` name that difference. An unfed zone shows an em dash in the last five columns.
 
+**Comparing the routes at h and h/2.** When the panel holds both a convergence check and feeding
+routes, it also [compares the routes at h and h/2](#compare-the-routes-at-h-and-h2) below them.
+There is no button of its own: whichever of the two you run second makes the comparison, in the
+background. It shows:
+
+- "Feeding routes at h and h/2 for the riser zones ...", the zones that exist on one grid only ("Zones
+  at h without a counterpart at h/2: ...", "Zones at h/2 without a counterpart at h: ...") and the
+  result. That is "Result: every zone is fed on both grids or on none, and no largest deficit changes
+  by more than its limit.", "Result: the feeding depends on the grid (zones: ...).", "Result: the
+  routes were not compared, because ...", "Result: not fully checked. ..." or, with a riser on every
+  zone, "Result: every zone carries a riser, so there is no route to compare.";
+- a table with one row for each compared zone and the columns (Polish headers in parentheses) Zone
+  (Strefa), "Zone at h/2" (Strefa przy h/2), "Route at h" (Droga przy h), "Route at h/2" (Droga przy
+  h/2), "Deficit at h (mm)" (Niedobór przy h (mm)), "Deficit at h/2 (mm)" (Niedobór przy h/2 (mm)),
+  "Limit (mm)" (Granica (mm)) and Result (Wynik): "agrees", "differs" or "not checked". Both routes
+  have the zone numbers at `h`; a zone that exists at `h / 2` only is written "[\<zone> at h/2]"
+  with its number there. A route is "unfed" when no riser reaches the zone on that grid;
+- the warnings; one about a single zone has that zone in front. When the larger deficit comes from
+  another hot spot on the way, the app adds: "The larger deficit comes from hot spot N on the way,
+  so a riser there can be an alternative." The warning of `mrf hot-spots` also names the cause of a
+  changed route when the grids show it.
+
+Choosing other rows in the zone table removes the routes and the comparison, because both are for
+the riser zones chosen before; click **Feeding routes** again for the new ones. The same happens
+when you choose other rows while the routes are being found: that result is not shown. The
+convergence check does not depend on the risers and stays. New zones or a new analysis remove all
+three. When the zones come from a distance field of an older analysis version, the deficits here
+come from the new fields of the check, so they can differ from those in the route table, and the
+panel says so.
+
 **A question before a large convergence check.** The check at h/2 builds a grid with about
 eight times as many cells (the cube of the refinement factor, 2). The app asks first when the grid
 at h has at least 625 000 voxels in the metal or at least 2.5 x 10^6 cells in the box around the
@@ -641,8 +676,8 @@ apart. Choosing a row of the table highlights its sphere; with several rows chos
 the row you clicked or moved to last. The check box switches the markers on
 and off. The markers do not show the extent of a zone, only its hot spot.
 
-**What it does not do.** The results of the step, the convergence check and the feeding routes
-live in memory. It disappears when you analyze again, open
+**What it does not do.** The results of the step, the convergence check, the feeding routes and their
+comparison live in memory. They disappear when you analyze again, open
 another project or close the project, and nothing is written to the `.mrcast` file. If the step
 fails, a dialog "Hot spots failed" (Polish: "Szukanie gorących węzłów nie powiodło się") shows
 "The hot spots could not be found:" and the reason.
