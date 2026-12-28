@@ -38,8 +38,11 @@ from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app.analysis_version_text import (
+    analyzed_in_another_size,
+    listed_warnings,
     old_distance_analysis_warnings,
-    without_unturned_triangles,
+    other_size_warnings,
+    without_other_size_results,
 )
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.feeding_zone_extras_job import (
@@ -128,9 +131,13 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     window._analysis_failure = None
     old_version = old_distance_analysis_warnings(shown.record)
     imported = window._import_result
-    stored = without_unturned_triangles(
-        shown.warnings, shown.record, () if imported is None else imported.warnings
+    size = analyzed_in_another_size(shown.record, imported)
+    stored = listed_warnings(
+        shown.warnings, shown.record, () if imported is None else imported.warnings, size
     )
+    if size is not None:
+        old_version = other_size_warnings(size, shown.record)
+        result = without_other_size_results(result)
     window.feeding_zone_panel.set_analysis(result, (*old_version, *stored), shown.record)
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
@@ -143,6 +150,17 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
         )
 
 
+def _other_size_reason(window: "MainWindow") -> str:
+    """The notice when the analysis shown is of the model in another size, or ``""``.
+
+    Its voxel grid can lie outside the model, and then no hot spots can be found.
+    """
+    panel = window.field_panel
+    if panel.other_size is None:
+        return ""
+    return " ".join(filter(None, (panel.other_size_text(), panel.current_analysis_text())))
+
+
 def _on_hot_spots_failed(window: "MainWindow", error: BaseException) -> None:
     log_error(_log, "finding hot spots", error)
     show_error_dialog(
@@ -150,7 +168,7 @@ def _on_hot_spots_failed(window: "MainWindow", error: BaseException) -> None:
         QCoreApplication.translate("MainWindow", "Hot spots failed"),
         QCoreApplication.translate(
             "MainWindow", "The hot spots could not be found:\n{reason}"
-        ).format(reason=describe_error(error)),
+        ).format(reason=_other_size_reason(window) or describe_error(error)),
         error,
     )
 
@@ -162,12 +180,20 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
     (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`, measured for the check
     itself from the counts at h). When the panel holds feeding routes, they are compared with
     those at h/2 as well. Nothing is stored. Returns ``False`` when there are no
-    zones, a job runs or the user declines.
+    zones, a job runs or the user declines, and with a message when the analysis was calculated
+    with the model in another size.
     """
     window.parting_plane_panel.commit_pending_input()
     shown, mesh = window._shown, window._surface_mesh
     analysis = window.feeding_zone_panel.analysis
     if window.is_busy or shown is None or mesh is None or analysis is None:
+        return False
+    if window.field_panel.other_size is not None:  # the check would build a grid of the model
+        QMessageBox.warning(
+            window,
+            QCoreApplication.translate("MainWindow", "Convergence check failed"),
+            _other_size_reason(window),
+        )
         return False
     panel = window.feeding_zone_panel
     cost = convergence_check_cost(

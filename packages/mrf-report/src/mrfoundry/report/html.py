@@ -401,9 +401,37 @@ def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     ]
 
 
+def _assumed_unit_note(record: AnalysisRecord) -> list[tuple[str, str]]:
+    """The note for an old analysis of a STEP model that may have been read in the wrong size.
+
+    Early versions read some STEP files 1000 times too small, and stored that the unit was assumed
+    and the size implausible. The report does not read the model, so it says "may". When a current
+    analysis is named, no other advice is needed.
+    """
+    codes = {w.code for w in record.warnings if w.quantity == _IMPORT_QUANTITY}
+    if (
+        _CURRENT_ANALYSIS_NUMBER.get() is not None
+        or PurePosixPath(record.input_model.path).suffix.lower() not in _STEP_SUFFIXES
+        or not codes >= {_UNIT_UNKNOWN_CODE, _IMPLAUSIBLE_SIZE_CODE}
+        or not _by_an_older_program(record)
+    ):
+        return []
+    return [
+        (
+            "Analysis note",
+            "the length unit of the STEP file was assumed and the model size was implausible (see "
+            "the warnings), so an older program may have read the model in the wrong size; do not "
+            "use the results before you have compared the size that the program shows for the "
+            "model today with the drawing; if the program refuses the model, the analysis cannot "
+            "be run again: create a new project from the STEP file",
+        )
+    ]
+
+
 def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject) -> str:
     rows = [
         ("Analysis", f"{_e(record.name)} v{_e(record.version)}"),
+        *_assumed_unit_note(record),
         *_analysis_note(record),
         *_triangle_repair_note(record),
         ("Run at (UTC)", _e(record.created_at.isoformat())),
@@ -712,7 +740,9 @@ _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
-_UNIT_UNKNOWN_CODE = "unit_unknown"  # mrfoundry.geometry.surface_mesh.ImportWarningCode
+# mrfoundry.geometry.surface_mesh.ImportWarningCode; a test in mrf-app keeps them equal.
+_UNIT_UNKNOWN_CODE = "unit_unknown"
+_IMPLAUSIBLE_SIZE_CODE = "implausible_size"
 # Import warning codes about the request at the import, not about the model. An analysis reads the
 # model in the unit the project stores, so it never gives them, and they stay true.
 _IMPORT_STEP_ONLY_CODES: Final = frozenset({"unit_ignored"})

@@ -1259,6 +1259,14 @@
         <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
     </message>
     <message>
+        <source>Calculated with the model in another size: the voxel grid measures {grid} mm, the model as it is read today {model} mm. Do not use the results. Run the analysis again.</source>
+        <translation>Obliczono dla modelu w innym rozmiarze: siatka wokseli ma wymiary {grid} mm, a model wczytany dzisiaj {model} mm. Nie używaj tych wyników. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Calculated with the model in another size: the voxel grid measures {grid} mm, the model as it is read today {model} mm. Do not use the results.</source>
+        <translation>Obliczono dla modelu w innym rozmiarze: siatka wokseli ma wymiary {grid} mm, a model wczytany dzisiaj {model} mm. Nie używaj tych wyników.</translation>
+    </message>
+    <message>
         <source>An additional calculation of the solidification simulation failed after its last step, so its results and warnings are missing. The times and temperatures of the simulation itself are not affected.</source>
         <translation>Dodatkowe obliczenie symulacji krzepnięcia nie powiodło się po jej ostatnim kroku, więc brakuje jego wyników i ostrzeżeń. Nie ma to wpływu na czasy i temperatury samej symulacji.</translation>
     </message>

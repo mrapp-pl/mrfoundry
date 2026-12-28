@@ -18,14 +18,19 @@ import hashlib
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
 from mrfoundry.app.analysis_version_text import (
+    analyzed_in_another_size,
     newer_analysis_version,
     old_distance_analysis_warnings,
 )
 from mrfoundry.app.model_readers import STEP_SUFFIXES
 from mrfoundry.app.modulus_text import current_modulus_version, newer_modulus_version
 from mrfoundry.project import CastingModelRef, LoadedProject, ModulusRecord
+
+if TYPE_CHECKING:
+    from mrfoundry.workflow import ImportResult
 
 
 class WorkflowStep(IntEnum):
@@ -151,12 +156,15 @@ def current_analyses(loaded: LoadedProject) -> tuple[int, ...]:
     return tuple(index for index, sha256 in hashes.items() if sha256 == digest)
 
 
-def current_field_analysis(loaded: LoadedProject) -> int | None:
+def current_field_analysis(
+    loaded: LoadedProject, imported: "ImportResult | None" = None
+) -> int | None:
     """The index of the analysis to use instead of an older one, or ``None``.
 
     The last of the :func:`current_analyses` that stored its distance field. One whose field would
     get a notice of its own, because another version of the distance analysis stored it, is no way
-    out and does not count.
+    out and does not count. With ``imported``, the model as it is read now, neither does one that
+    was calculated in another size.
     """
     for index in reversed(current_analyses(loaded)):
         record = loaded.project.analyses[index]
@@ -164,6 +172,7 @@ def current_field_analysis(loaded: LoadedProject) -> int | None:
             record.results_file is not None
             and not old_distance_analysis_warnings(record)
             and newer_analysis_version(record) is None
+            and analyzed_in_another_size(record, imported) is None
         ):
             return index
     return None

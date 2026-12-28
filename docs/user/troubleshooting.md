@@ -464,8 +464,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   nor a STEP file that an earlier version exported from it.
 - **Projects in millimeters are not refused:** the early version also read a STEP file in
   millimeters without an uncertainty 1000 times too small, but the stored unit is then right and the
-  project opens. The **Casting model** panel and `mrf info` show the size read today, not the one
-  the stored results were calculated in. If the import warnings in `mrf report` say that the file
+  project opens. The **Casting model** panel and `mrf info` show the size read today. The stored
+  analyses get a notice that they were calculated in another size ([Old analyses](#old-analyses));
+  a new analysis has the right size. If the import warnings in `mrf report` say that the file
   declares no length unit, create a new project from the STEP file as below: the solid stored in the
   old project may have the wrong size too, and a new analysis does not correct it. **File > Export
   STEP...** and `mrf export-step` refuse a solid of the wrong size.
@@ -626,8 +627,8 @@ saved before the mold top and parting plane existed shows them as "not set" (`mr
 top: not set`).
 
 A warning sign (⚠) after a modulus in the Project panel means that the modulus should not be used.
-The tooltip of the modulus gives the reason, which is an older modulus method, triangles that face
-the wrong way, or both; the notes below explain them. It also says what to do: run the analysis
+The tooltip of the modulus gives the reason, which is a model in another size, an older modulus method,
+triangles that face the wrong way, or more than one of them; the notes below explain them. It also says what to do: run the analysis
 again, or show the current analysis that the project already holds.
 
 The notes below ask for a new analysis only when the project holds no current one with a distance
@@ -635,6 +636,17 @@ field. Otherwise they end differently and name it: "The analysis in row 1 of the
 (2026-12-28 10:00) is current: show that one instead." Click that row. The notes of `mrf info` and the report
 then say `analysis 1 is current`, and the warning of `mrf hot-spots` ends with
 `analysis 1 is current; use --analysis 1`. No new analysis is needed then.
+
+The note "Calculated with the model in another size: the voxel grid measures 0.1016 × 0.2032 × 0.3048
+mm, the model as it is read today 101.6 × 203.2 × 304.8 mm. Do not use the results. Run the analysis
+again." (the same first warning in the Feeding zones panel, `mrf info` and `mrf hot-spots`): an early
+version of the program read some STEP files 1000 times too small, and the analysis was calculated in
+that size. When the hot spots cannot be found in it, the error gives the same text. All its lengths, areas, volumes and moduli are wrong. Compare the size read today with the
+drawing and run **Analysis > Analyze** again (or `mrf analyze`). A finer voxel spacing does not help,
+and **Check convergence (h/2)** does not run for such an analysis. A new analysis does not correct the
+STEP solid stored in the project: to export it, create a new project from the STEP file. The report
+does not read the model, so it only says that the model may have been read in the wrong size, when the
+stored warnings say that the unit of the STEP file was assumed and the size is implausible.
 
 The note "Computed with an older modulus method (v3, current v4); run the analysis again": the
 analysis was computed with an earlier version of the modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current

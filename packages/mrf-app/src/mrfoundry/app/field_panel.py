@@ -12,7 +12,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from typing import Final
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
@@ -63,11 +63,14 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     OLD_DISTANCE_ANALYSIS_QUANTITY,
+    OTHER_SIZE_QUANTITY,
     UNTURNED_TRIANGLES_QUANTITY,
+    OtherSize,
+    listed_warnings,
+    newer_analysis_version,
     outdated_analysis_version,
     predates_triangle_repair,
     turned_since_stored,
-    without_unturned_triangles,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import (
@@ -294,6 +297,33 @@ def format_spacing_mm(spacing_m: Sequence[float], *, decimal_point: str = C_DECI
     return _TIMES.join(texts)
 
 
+def format_other_size(
+    size: OtherSize, *, advise: bool, decimal_point: str = C_DECIMAL_POINT
+) -> str:
+    """The notice about an analysis of the model in another size.
+
+    With ``advise`` it ends with the advice to run the analysis again.
+    """
+    grid, model = (
+        _TIMES.join(format_mm(side_m, decimal_point=decimal_point) for side_m in sides)
+        for sides in (size.grid_m, size.model_m)
+    )
+    text = (
+        QCoreApplication.translate(
+            "FieldPanel",
+            "Calculated with the model in another size: the voxel grid measures {grid} mm, the "
+            "model as it is read today {model} mm. Do not use the results. Run the analysis again.",
+        )
+        if advise
+        else QCoreApplication.translate(
+            "FieldPanel",
+            "Calculated with the model in another size: the voxel grid measures {grid} mm, the "
+            "model as it is read today {model} mm. Do not use the results.",
+        )
+    )
+    return text.format(grid=grid, model=model)
+
+
 def format_spacing_range_mm(
     spacing_m: Sequence[float], *, decimal_point: str = C_DECIMAL_POINT
 ) -> str:
@@ -336,6 +366,7 @@ class FieldPanel(QDockWidget):
         self._result: ShownAnalysis | None = None
         self._import_warnings: tuple[ImportWarning, ...] = ()
         self._surface_turned = False
+        self._other_size: OtherSize | None = None
         self._current_analysis: tuple[int, str] | None = None
         self.import_warning_text: Callable[[str], str | None] | None = None
         """Translates the code of an import warning (set by the window), or ``None``."""
@@ -402,19 +433,28 @@ class FieldPanel(QDockWidget):
         import_warnings: Iterable[ImportWarning] = (),
         *,
         surface_turned: bool = False,
+        other_size: OtherSize | None = None,
     ) -> None:
         """Show the controls for ``result`` (or clear them), starting at the middle layer.
 
         ``import_warnings`` are those of reading the model now. They tell whether the import turns
         triangles that it did not turn when an older version stored ``result``. ``surface_turned``
         says that this is why the surface is not the one of the stored grid
-        (:func:`~mrfoundry.app.analysis_version_text.surface_turned_since_stored`).
+        (:func:`~mrfoundry.app.analysis_version_text.surface_turned_since_stored`). ``other_size``
+        is given when ``result`` was calculated with the model in another size
+        (:func:`~mrfoundry.app.analysis_version_text.analyzed_in_another_size`).
         """
         self._result = result
         self._import_warnings = tuple(import_warnings)
         self._surface_turned = surface_turned
+        self._other_size = other_size
         self._reset_slider()
         self.retranslate_ui()
+
+    @property
+    def other_size(self) -> OtherSize | None:
+        """The two sizes when the analysis shown was calculated with the model in another size."""
+        return self._other_size
 
     def set_current_analysis(self, row: int | None, date: str = "") -> bool:
         """Name the analysis to show instead of an older one; return whether it changed.
@@ -551,7 +591,12 @@ class FieldPanel(QDockWidget):
         )
         unturned = predates_triangle_repair(analysis.record)
         instead = self.current_analysis_text()
-        notice = self._old_analysis_text(analysis.record, named=bool(instead))
+        size_notice = self.other_size_text()
+        if size_notice:
+            lines.append(size_notice)
+        # One line asks for a new analysis: the one about the size, when there is one.
+        asked = bool(instead or size_notice)
+        notice = self._old_analysis_text(analysis.record, named=asked)
         if notice:
             lines.append(notice)
         lines.append(self.modulus_text(analysis))
@@ -559,7 +604,7 @@ class FieldPanel(QDockWidget):
         if stored is not None:
             # The line about the triangles asks for the new analysis; no line asks for one when
             # another analysis is current.
-            if unturned or instead:
+            if unturned or asked:
                 text = self.tr(
                     "Computed with an older modulus method (v{stored}, current v{current})."
                 )
@@ -569,7 +614,7 @@ class FieldPanel(QDockWidget):
                     "run the analysis again."
                 )
             lines.append(text.format(stored=stored, current=current_modulus_version()))
-        if instead and (notice or stored is not None):
+        if instead and (size_notice or notice or stored is not None):
             lines.append(instead)
         lines += self.volume_texts(analysis)
         lines.append(self.comparison_text(analysis))
@@ -595,6 +640,20 @@ class FieldPanel(QDockWidget):
             "The analysis in row {row} of the Project panel ({date}) is current: show that one "
             "instead."
         ).format(row=row, date=date)
+
+    def other_size_text(self) -> str:
+        """Return the notice about an analysis of the model in another size, or ``""``.
+
+        It asks for a new analysis unless a current one is named or a newer program stored this one.
+        """
+        if self._result is None or self._other_size is None:
+            return ""
+        newer = newer_analysis_version(self._result.record) is not None
+        return format_other_size(
+            self._other_size,
+            advise=self._current_analysis is None and not newer,
+            decimal_point=self.decimal_point(),
+        )
 
     def _names_current_analysis(self) -> bool:
         """Whether a notice about the older analysis shown names the current one."""
@@ -698,7 +757,8 @@ class FieldPanel(QDockWidget):
                 )
             return lines
         lines = [self.tr("Volume V: counted in whole voxels")]
-        if texts.volume_deviation_percent is not None:
+        # In another size the volume was compared with that of the model in that size.
+        if texts.volume_deviation_percent is not None and self._other_size is None:
             lines.append(
                 self.tr(
                     "Voxel volume vs model volume: {deviation} % (the modulus carries this error; "
@@ -758,8 +818,8 @@ class FieldPanel(QDockWidget):
             return ""
         if not self._result.warnings:
             return self.tr("No warnings.")
-        warnings = without_unturned_triangles(
-            self._result.warnings, self._result.record, self._import_warnings
+        warnings = listed_warnings(
+            self._result.warnings, self._result.record, self._import_warnings, self._other_size
         )
         if not warnings:
             return ""
@@ -960,6 +1020,8 @@ class FieldPanel(QDockWidget):
         """Return a translated message for a known warning, or its English message."""
         if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
             return self.import_warning_text(warning.code) or warning.message
+        if warning.quantity == OTHER_SIZE_QUANTITY and self._other_size is not None:
+            return " ".join(filter(None, (self.other_size_text(), self.current_analysis_text())))
         if warning.quantity in (OLD_DISTANCE_ANALYSIS_QUANTITY, UNTURNED_TRIANGLES_QUANTITY):
             instead = self.current_analysis_text()
             if instead:
