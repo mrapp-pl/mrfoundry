@@ -114,7 +114,7 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     # status bar, updated when the job finishes, must not start with that failure any more.
     window._analysis_failed = False
     old_version = old_distance_analysis_warnings(shown.record)
-    window.feeding_zone_panel.set_analysis(result, (*old_version, *shown.warnings))
+    window.feeding_zone_panel.set_analysis(result, (*old_version, *shown.warnings), shown.record)
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
         window._zone_markers.clear()
