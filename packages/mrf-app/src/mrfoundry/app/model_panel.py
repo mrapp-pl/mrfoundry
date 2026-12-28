@@ -183,8 +183,8 @@ class ModelPanel(QDockWidget):
         """Describe ``result`` (or nothing) and list its import warnings.
 
         ``loaded`` is the project that holds the model, if any. Its import step says whether the
-        length unit was assumed; ``result`` cannot, because the model of a project is read again
-        with the unit stored in the project.
+        length unit was assumed; ``result`` cannot, because its own step does not record that for
+        an STL file of a project, and a save can take over a newer import step.
         """
         self._result = result
         self._numbers = None  # read again for the new result; do not keep the old mesh
