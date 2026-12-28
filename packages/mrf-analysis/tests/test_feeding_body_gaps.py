@@ -13,7 +13,14 @@ from collections.abc import Collection
 import numpy as np
 import pytest
 
-from mrfoundry.analysis.body_gaps import RouteGap, kept_apart_neighbors
+from mrfoundry.analysis.body_gaps import (
+    _UNKNOWN,
+    RouteGap,
+    _body_of,
+    _body_of_box,
+    kept_apart_neighbors,
+    mesh_bodies,
+)
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.feeding import (
     FEEDING_ACROSS_GAP_QUANTITY,
@@ -335,6 +342,24 @@ def test_bodies_that_a_third_one_joins_can_have_their_neck_at_an_edge_of_voxels(
     assert route.gaps
     assert [w.quantity for w in route.warnings] == [FEEDING_ACROSS_GAP_QUANTITY]
     _assert_same_numbers(feeding, _without_gaps(analysis, (large,)))
+
+
+def test_a_voxel_in_the_box_of_one_body_only_lies_in_that_body() -> None:
+    """The nearest triangle, which the boxes save, gives the same body. The third body reaches into
+    the box of the dumbbell, so there the search is still needed."""
+    field = _analyze(
+        DUMBBELL,
+        (((0.0, 0.0, -0.0302), (0.1, 0.1, -0.0002)),),
+        (((0.13, 0.02, 0.0602), (0.17, 0.08, 0.1202)),),
+    ).field
+    body_of_face = mesh_bodies(field)
+    assert body_of_face is not None
+    solid = np.argwhere(field.grid.mask)
+    boxed = _body_of_box(field, body_of_face)[tuple(solid.T)]
+    known = boxed != _UNKNOWN
+    np.testing.assert_array_equal(boxed[known], _body_of(field, body_of_face, solid[known]))
+    assert set(np.unique(boxed[known])) == {0, 1, 2}
+    assert not known.all()
 
 
 def test_the_zones_named_are_those_at_the_gap() -> None:

@@ -74,6 +74,12 @@ necks of :mod:`.hot_spots`."""
 _VOXELS_AT_ONCE: Final = 1_000_000
 """Voxels whose bodies are looked up at once: a software limit on memory use."""
 
+_UNKNOWN: Final = -2
+"""Marks a voxel whose body :func:`_body_of_box` leaves open."""
+
+_IN_NO_BOX: Final = -3
+"""Marks a voxel in no bounding box so far, inside that function."""
+
 
 @dataclass(frozen=True)
 class RouteGap:
@@ -181,6 +187,37 @@ def _body_of(
     return body
 
 
+def _body_of_box(field: DistanceField, body_of_face: NDArray[np.int64]) -> NDArray[np.int32]:
+    """The only body whose bounding box holds the center of each voxel, else :data:`_UNKNOWN`.
+
+    A voxel of the solid lies in that body, and no surface point of a body that touches it nowhere
+    is nearer than its own. This saves the search for the nearest triangle, most of the time where
+    many bodies stand on one.
+    """
+    mesh = field.surface_mesh
+    assert mesh is not None  # it gave body_of_face
+    count = int(body_of_face.max()) + 1
+    corners_m = mesh.vertices_m[mesh.faces]
+    low_m, high_m = np.full((count, 3), np.inf), np.full((count, 3), -np.inf)
+    np.minimum.at(low_m, body_of_face, corners_m.min(axis=1))
+    np.maximum.at(high_m, body_of_face, corners_m.max(axis=1))
+    centers_m = [field.grid.centers_m(axis) for axis in range(3)]
+    body = np.full(field.grid.shape, _IN_NO_BOX, dtype=np.int32)
+    for one in range(count):
+        part = body[
+            tuple(
+                slice(
+                    int(np.searchsorted(centers, low_m[one, axis], side="left")),
+                    int(np.searchsorted(centers, high_m[one, axis], side="right")),
+                )
+                for axis, centers in enumerate(centers_m)
+            )
+        ]
+        part[...] = np.where(part == _IN_NO_BOX, one, _UNKNOWN)
+    body[body == _IN_NO_BOX] = _UNKNOWN
+    return body
+
+
 def body_of_cells(
     field: DistanceField, body_of_face: NDArray[np.int64], cells: Sequence[Cell]
 ) -> list[int]:
@@ -235,9 +272,10 @@ def find_contacts(
     known = {pair.bodies for pair in pairs if pair.joined}
     if not known:
         return None
-    solid = np.argwhere(field.grid.mask)
-    body = np.full(field.grid.shape, -1, dtype=np.int32)
-    body[tuple(solid.T)] = _body_of(field, body_of_face, solid)
+    body = _body_of_box(field, body_of_face)
+    body[~field.grid.mask] = -1
+    unknown = np.argwhere(body == _UNKNOWN)
+    body[tuple(unknown.T)] = _body_of(field, body_of_face, unknown)
     first, second = [np.empty((0, 3), dtype=np.int64)], [np.empty((0, 3), dtype=np.int64)]
     count = int(body_of_face.max()) + 1
     keys = np.array([low * count + high for low, high in known], dtype=np.int64)
@@ -276,24 +314,33 @@ def _pieces(
 
 
 def _crossings(
-    field: DistanceField, contacts: Contacts, wide: NDArray[np.bool_], start: Cell, end: Cell
+    field: DistanceField,
+    contacts: Contacts,
+    links: NDArray[np.int64],
+    box: tuple[slice, ...],
+    wide: NDArray[np.bool_],
+    start: Cell,
+    end: Cell,
 ) -> list[int]:
     """The links on the way through ``wide`` between two of its voxels with the fewest of them, in
-    order; empty when there is a way without one. The two hang together in ``wide``."""
-    links = np.flatnonzero(wide[tuple(contacts.first.T)] & wide[tuple(contacts.second.T)])
-    ends = [part[links] for part in (contacts.first, contacts.second)]
-    wanted = {int(contacts.body[start]), int(contacts.body[end])}
+    order; empty when there is a way without one. ``wide`` is a part ``box`` of the grid in which
+    the two voxels hang together, and ``links`` are the links between its voxels."""
+    low = np.array([part.start for part in box], dtype=np.int64)
+    ends = [part[links] - low for part in (contacts.first, contacts.second)]
+    body = contacts.body[box]
+    first, last = (tuple((np.array(cell) - low).tolist()) for cell in (start, end))
+    wanted = {int(body[first]), int(body[last])}
     for part in ends:
-        wanted.update(np.unique(contacts.body[tuple(part.T)]).tolist())
-    pieces = _pieces(contacts.body, wide, wanted)
+        wanted.update(np.unique(body[tuple(part.T)]).tolist())
+    pieces = _pieces(body, wide, wanted)
 
     def piece(cell: Sequence[int]) -> tuple[int, int]:
-        one = int(contacts.body[tuple(cell)])
-        box, label = pieces[one]
-        return one, int(label[tuple(c - part.start for c, part in zip(cell, box, strict=True))])
+        one = int(body[tuple(cell)])
+        around, label = pieces[one]
+        return one, int(label[tuple(c - part.start for c, part in zip(cell, around, strict=True))])
 
-    goal = piece(end)
-    came: dict[tuple[int, int], tuple[tuple[int, int], int] | None] = {piece(start): None}
+    goal = piece(last)
+    came: dict[tuple[int, int], tuple[tuple[int, int], int] | None] = {piece(first): None}
     if goal in came:
         return []
     between: dict[tuple[int, int], dict[tuple[int, int], list[int]]] = {}
@@ -318,6 +365,13 @@ def _crossings(
     return way[::-1]
 
 
+def _around(one: tuple[slice, ...], other: tuple[slice, ...]) -> tuple[slice, ...]:
+    """The box around two boxes."""
+    return tuple(
+        slice(min(a.start, b.start), max(a.stop, b.stop)) for a, b in zip(one, other, strict=True)
+    )
+
+
 def route_gaps(
     field: DistanceField,
     zones: NDArray[np.integer[Any]],
@@ -338,6 +392,10 @@ def route_gaps(
         ways: For every fed zone the voxels of the two hot spots and the radius of the neck
             between them.
     """
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
+    boxes = ndimage.find_objects(zones)
+    whole = tuple(slice(0, size) for size in zones.shape)
     gap_of = {pair.bodies: pair.gap_m for pair in pairs}
     found: dict[int, tuple[RouteGap, ...]] = {}
     link_zones = [zones[tuple(part.T)] for part in (contacts.first, contacts.second)]
@@ -345,16 +403,21 @@ def route_gaps(
         # The two zones alone hang together at this radius: it is that of the neck between them. So
         # without a contact among their voxels there is a way through metal, and the grid need not
         # be searched.
-        within = np.isin(link_zones, (far, parent[far])).all(axis=0)
-        if not (within & (contacts.width_m >= radius_m)).any():
+        wide_enough = contacts.width_m >= radius_m
+        within = np.flatnonzero(np.isin(link_zones, (far, parent[far])).all(axis=0) & wide_enough)
+        if not len(within):
             continue
+        box = _around(boxes[far - 1], boxes[parent[far] - 1])
+        wide = field.values_m[box] >= radius_m
+        wide &= (zones[box] == far) | (zones[box] == parent[far])
+        links = _crossings(field, contacts, within, box, wide, start, end)
+        if links and contacts.body[start] == contacts.body[end]:
+            # A way through a third zone can be just as wide and stay in the one body.
+            wide = field.values_m >= radius_m
+            every = np.flatnonzero(wide_enough)
+            if not _crossings(field, contacts, every, whole, wide, start, end):
+                continue
         gaps = []
-        wide = field.values_m >= radius_m
-        links = _crossings(field, contacts, wide, start, end)
-        if links:
-            # A way through a third zone can be just as wide, but the route takes the two zones.
-            wide &= (zones == far) | (zones == parent[far])
-            links = _crossings(field, contacts, wide, start, end)
         for link in links:
             sides = {int(zones[tuple(part[link])]) for part in (contacts.first, contacts.second)}
             bodies = contacts.bodies_of(link)
