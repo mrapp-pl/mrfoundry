@@ -13,6 +13,7 @@ import pytest
 
 from mrfoundry.assistant import tool_loop, tools
 from mrfoundry.assistant.answer_references import resolve_answer
+from mrfoundry.assistant.answer_text import text_findings
 from mrfoundry.assistant.call_log import (
     CallLog,
     LoggedData,
