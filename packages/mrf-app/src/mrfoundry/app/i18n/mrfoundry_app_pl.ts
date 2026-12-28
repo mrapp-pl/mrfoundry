@@ -1055,6 +1055,10 @@
         <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli. Uruchom analizę ponownie dla tego modelu.</translation>
     </message>
     <message>
+        <source>The surface mesh is not the one the voxel grid was made from.</source>
+        <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli.</translation>
+    </message>
+    <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
         <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
     </message>
@@ -4290,8 +4294,20 @@ wall [mm]</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}).</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}).</translation>
+    </message>
+    <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong. Run the analysis again.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny.</translation>
+    </message>
+    <message>
+        <source>The analysis in row {row} of the Project panel ({date}) is current: show that one instead.</source>
+        <translation>Analiza w wierszu {row} panelu Projekt ({date}) jest aktualna: wyświetl ją zamiast tej.</translation>
     </message>
     <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>

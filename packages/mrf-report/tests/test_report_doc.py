@@ -136,6 +136,24 @@ def test_the_note_about_turned_triangles_needs_the_check_of_the_caller(tmp_path:
     assert note not in render_project_file(path)
 
 
+def test_the_notes_name_the_current_analysis_that_the_caller_gives(tmp_path: Path) -> None:
+    _sample_report(tmp_path)
+
+    def notes(number: int | None) -> tuple[int, int]:
+        report = render_project_file(
+            tmp_path / "sample.mrcast",
+            current_modulus_version="2",
+            current_analysis_version="99",
+            predates_triangle_repair=lambda record: True,
+            current_analysis_number=number,
+        )
+        return report.count("run the analysis again"), report.count("; analysis 7 is current")
+
+    assert notes(None) == (3, 0)
+    assert notes(7) == (0, 3)
+    assert notes(None) == (3, 0)  # nothing is left of the last call
+
+
 def _titles(report: str) -> set[str]:
     report = _GRID_TABLE.sub(r"\1", report)
     raw = [h or s for h, s in _HEADING.findall(report)]
