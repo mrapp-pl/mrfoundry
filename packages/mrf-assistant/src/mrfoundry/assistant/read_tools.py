@@ -562,11 +562,10 @@ def _without_other_advice(
     )
 
 
-def _hot_spots(
-    inputs: AnalysisInput,
-    context: ToolContext,
-    check_grid: Callable[[VoxelGrid], None] | None = None,
-) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, float | None, tuple[LoggedWarning, ...]]:
+def _analysis_of_the_model(
+    inputs: AnalysisInput, context: ToolContext
+) -> tuple[int, AnalysisRecord]:
+    """The number and the record of the analysis, if it is one of the model as it is read today."""
     number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
     imported = context.imported
     analyzed = record.input_model
@@ -584,6 +583,16 @@ def _hot_spots(
             f"analysis {number} was calculated with the casting model in another size than the one "
             f"it is read in today; {_stored_values_advice(number, record, context)}"
         )
+    return number, record
+
+
+def _hot_spots(
+    inputs: AnalysisInput,
+    context: ToolContext,
+    check_grid: Callable[[VoxelGrid], None] | None = None,
+) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, float | None, tuple[LoggedWarning, ...]]:
+    number, record = _analysis_of_the_model(inputs, context)
+    imported = context.imported
     field = load_distance_field(context.loaded, record)
     if check_grid is not None:  # before the slow part
         check_grid(field.grid)
@@ -1064,7 +1073,8 @@ def _routes(result: FeedingZoneAnalysis, risers: SelectedRisers) -> FeedingAnaly
 
 def _feeding_routes(inputs: AnalysisInput, context: ToolContext) -> ToolResult[FeedingRoutes]:
     _model_reference(context)
-    number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
+    # The model first: selecting zones of an analysis that is refused would be useless work.
+    number, record = _analysis_of_the_model(inputs, context)
     risers = _risers_of(number, record, context)  # before the slow part
     _, _, result, shortfall_m, warnings = _hot_spots(inputs, context)
     feeding = _routes(result, risers)

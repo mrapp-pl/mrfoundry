@@ -8,6 +8,9 @@ Since version 17 of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) t
 single triangles that face the wrong way; before, the overlap of two bodies of such a model was
 empty in the grid (issue #2752). Only an analysis with the import warning about such triangles is
 concerned.
+
+An analysis of the same model file can also have been calculated in another size
+(:func:`grid_of_another_size`). None of its values are of use then.
 """
 
 from __future__ import annotations

@@ -394,6 +394,16 @@ def test_an_analysis_in_another_size_gives_no_values(
     assert called.error.message.endswith("; run the analysis again")
 
 
+def test_no_risers_are_asked_for_in_another_size(current: ToolContext) -> None:
+    record = _record(current)
+    x, y, z = (edge * 0.001 for edge in record.spacing_m)
+    context = _with_analyses(current, record.model_copy(update={"spacing_m": (x, y, z)}))
+    assert context.risers is None
+    called = execute(read_only_registry(), CallLog(), context, "feeding_routes", {})
+    assert called.error is not None
+    assert "in another size" in called.error.message
+
+
 def test_an_analysis_in_another_size_names_the_current_one(current: ToolContext) -> None:
     record = _record(current)
     x, y, z = (edge * 0.001 for edge in record.spacing_m)
