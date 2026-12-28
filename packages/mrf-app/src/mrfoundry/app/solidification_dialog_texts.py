@@ -26,6 +26,8 @@ from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.solidification_input_file import SolidificationInputFileError
 from mrfoundry.app.solidification_job import (
     InputsChangedError,
+    ProjectMissingError,
+    ResultsFolderMissingError,
     ResultsNotSavedError,
     SolidificationOutcome,
 )
@@ -570,6 +572,18 @@ def _reason(error: BaseException, decimal_point: str) -> str:
             "SolidificationDialog",
             "{file} was changed after the estimate. Estimate again before you start.",
         ).format(file=error.path.name)
+    if isinstance(error, ProjectMissingError):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The project {file} was not found. It may have been moved, renamed or deleted. Put "
+            "the file back, or open the project from its new place, then estimate again.",
+        ).format(file=Path(error.filename).name)
+    if isinstance(error, ResultsFolderMissingError):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The folder {folder}, chosen for the results file, was not found. Create the folder "
+            "or choose another results file, then start the simulation.",
+        ).format(folder=_folder_name(Path(error.filename)))
     if isinstance(error, SolidificationInputFileError):
         return QCoreApplication.translate(
             "SolidificationDialog", "The input file cannot be used. The reason is below."

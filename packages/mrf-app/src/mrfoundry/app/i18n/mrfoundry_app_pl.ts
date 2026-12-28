@@ -4599,6 +4599,14 @@ wall [mm]</source>
         <translation>{file}: zawartość zmieniła się po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
+        <source>The project {file} was not found. It may have been moved, renamed or deleted. Put the file back, or open the project from its new place, then estimate again.</source>
+        <translation>Nie znaleziono projektu {file}. Plik mógł zostać przeniesiony, usunięty albo mógł zmienić nazwę. Przywróć plik albo otwórz projekt z nowego miejsca, a potem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The folder {folder}, chosen for the results file, was not found. Create the folder or choose another results file, then start the simulation.</source>
+        <translation>Nie znaleziono folderu {folder}, wybranego dla pliku wyników. Utwórz ten folder albo wybierz inny plik wyników, a potem rozpocznij symulację.</translation>
+    </message>
+    <message>
         <source>The input file cannot be used. The reason is below.</source>
         <translation>Nie można użyć pliku danych. Powód jest poniżej.</translation>
     </message>

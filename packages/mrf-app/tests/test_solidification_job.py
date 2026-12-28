@@ -5,6 +5,7 @@ point is held there (``solidification_job_helpers.py``), so no test depends on t
 machine.
 """
 
+import errno
 import importlib
 import multiprocessing
 import os
@@ -33,6 +34,8 @@ from mrfoundry.app.solidification_input_file import (
 from mrfoundry.app.solidification_job import (
     STAGE_BODY_IMPORT,
     InputsChangedError,
+    ProjectMissingError,
+    ResultsFolderMissingError,
     ResultsNotSavedError,
     SolidificationEstimate,
     SolidificationRequest,
@@ -678,7 +681,7 @@ def test_a_failed_save_does_not_lose_the_texts_and_the_warnings(
         ("other.mrcast", "suffix of a project"),
         ("profile/r.h5", "folder with materials"),
         ("missing/r.h5", "output folder not found"),
-        ("profile", "is a folder"),
+        ("profile", "results file cannot be a folder"),
     ],
 )
 def test_a_place_for_the_file_that_cannot_be_used_is_refused(
@@ -694,6 +697,84 @@ def test_a_place_for_the_file_that_cannot_be_used_is_refused(
     # Only the input file names the models of the bodies, so that place is refused later.
     assert stages == ([STAGE_BODY_IMPORT] if name == "riser.stl" else [])
     assert bench.snapshot() == before
+
+
+def test_a_missing_results_folder_is_named(bench: Bench) -> None:
+    results = bench.folder / "gone" / "r.h5"
+
+    with pytest.raises(ResultsFolderMissingError) as caught:
+        solidification_run_job(bench.estimated, results)(_no_stage)
+
+    assert caught.value.filename == str(results.parent)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+def test_the_missing_folder_of_a_linked_results_file_is_named(bench: Bench) -> None:
+    gone = bench.folder / "gone"
+    bench.results.symlink_to(gone / "r.h5")
+
+    with pytest.raises(ResultsFolderMissingError) as caught:
+        solidification_run_job(bench.estimated, bench.results)(_no_stage)
+
+    assert caught.value.filename == str(gone)
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_results_folder_that_goes_during_the_run_is_named(bench: Bench, overwrite: bool) -> None:
+    folder = bench.folder / "results"
+    folder.mkdir()
+    job = solidification_run_job(bench.estimated, folder / "r.h5", overwrite=overwrite)
+
+    def remove(stage: str) -> None:
+        if stage == helpers.HELD:
+            folder.rmdir()
+            bench.release.touch()
+
+    job._args = (job._job, helpers.SIMULATED, str(bench.release), *job._args)
+    job._job = helpers.hold
+    with pytest.raises(ResultsNotSavedError) as caught:
+        job(remove)
+
+    assert type(caught.value.error) is ResultsFolderMissingError
+    assert caught.value.error.filename == str(folder)
+    assert ".mrf-" not in f"{caught.value} {caught.value.error}"
+    assert caught.value.outcome.rows.solid_after is not None
+
+
+def test_an_error_in_the_temporary_folder_does_not_name_it(tmp_path: Path) -> None:
+    class Report:
+        def temporary_path(self, path: str) -> None:
+            pass
+
+    report: Any = Report()
+    place = tmp_path / "place"
+    place.mkdir()
+    with (
+        pytest.raises(PermissionError) as denied,
+        solidification_job._work_folder(report, place) as work,
+    ):
+        raise PermissionError(errno.EACCES, f"cannot save {str(work)!r}", str(work / "r.h5"))
+    with (
+        pytest.raises(OSError, match="the temporary folder") as only_text,
+        solidification_job._work_folder(report, place) as work,
+    ):
+        raise OSError(f"cannot save {work / 'r.h5'}")
+
+    assert denied.value.filename == str(place)
+    assert denied.value.strerror == "cannot save the temporary folder"
+    assert ".mrf-" not in f"{denied.value} {only_text.value}"
+    assert list(place.iterdir()) == []
+
+
+def test_a_missing_project_is_named(bench: Bench) -> None:
+    bench.project.unlink()
+
+    with pytest.raises(ProjectMissingError) as of_estimate:
+        solidification_estimate_job(bench.request)(_no_stage)
+    with pytest.raises(ProjectMissingError) as of_run:
+        solidification_run_job(bench.estimated, bench.results)(_no_stage)
+
+    assert of_estimate.value.filename == of_run.value.filename == str(bench.project)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
