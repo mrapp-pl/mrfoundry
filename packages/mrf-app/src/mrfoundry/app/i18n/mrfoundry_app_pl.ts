@@ -4600,7 +4600,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>The project {file} was not found. It may have been moved, renamed or deleted. Put the file back, or open the project from its new place, then estimate again.</source>
-        <translation>Nie znaleziono projektu {file}. Plik mógł zostać przeniesiony, usunięty albo mógł zmienić nazwę. Przywróć plik albo otwórz projekt z nowego miejsca, a potem oszacuj ponownie.</translation>
+        <translation>Nie znaleziono projektu {file}. Plik mógł zostać przeniesiony lub usunięty albo dostać inną nazwę. Przywróć plik albo otwórz projekt z nowego miejsca, a potem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>The folder {folder}, chosen for the results file, was not found. Create the folder or choose another results file, then start the simulation.</source>

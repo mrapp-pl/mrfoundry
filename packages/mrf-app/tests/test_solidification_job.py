@@ -682,6 +682,7 @@ def test_a_failed_save_does_not_lose_the_texts_and_the_warnings(
         ("profile/r.h5", "folder with materials"),
         ("missing/r.h5", "output folder not found"),
         ("profile", "results file cannot be a folder"),
+        ("in.toml/r.h5", "cannot be in what is not a folder"),
     ],
 )
 def test_a_place_for_the_file_that_cannot_be_used_is_refused(
@@ -717,6 +718,29 @@ def test_the_missing_folder_of_a_linked_results_file_is_named(bench: Bench) -> N
         solidification_run_job(bench.estimated, bench.results)(_no_stage)
 
     assert caught.value.filename == str(gone)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+def test_a_missing_folder_that_is_a_link_has_the_name_that_was_chosen(tmp_path: Path) -> None:
+    chosen = tmp_path / "chosen"
+    chosen.symlink_to(tmp_path / "gone")
+
+    missing = solidification_job._missing_folder(chosen / "r.h5")
+
+    assert missing is not None
+    assert missing.filename == str(chosen)
+
+
+def test_a_failed_save_keeps_the_outcome_when_the_folder_cannot_be_checked(bench: Bench) -> None:
+    job = bench.run_job()
+    job._args = (job._job, *job._args)
+    job._job = helpers.lose_the_network_in_the_save
+
+    with pytest.raises(ResultsNotSavedError) as caught:
+        job(_no_stage)
+
+    assert caught.value.outcome.rows.solid_after is not None
+    assert "network name" in str(caught.value.error)
 
 
 @pytest.mark.parametrize("overwrite", [False, True])
@@ -761,7 +785,7 @@ def test_an_error_in_the_temporary_folder_does_not_name_it(tmp_path: Path) -> No
         raise OSError(f"cannot save {work / 'r.h5'}")
 
     assert denied.value.filename == str(place)
-    assert denied.value.strerror == "cannot save the temporary folder"
+    assert denied.value.strerror == "cannot save 'the temporary folder'"
     assert ".mrf-" not in f"{denied.value} {only_text.value}"
     assert list(place.iterdir()) == []
 

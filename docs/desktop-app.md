@@ -402,7 +402,7 @@ project: the result is only in the results file." [Solidification simulation](us
   window says so. If the results file cannot be written,
   the summary and the warnings are still shown.
 - **Missing files.** If the folder for the results file does not exist, before the start or at the end of
-  the run, the window says "The folder \<folder>, chosen for the results file, was not found. Create the
+  the run, where the summary is still shown, the window says "The folder \<folder>, chosen for the results file, was not found. Create the
   folder or choose another results file, then start the simulation." If the project file is gone, it says
   "The project \<file> was not found. It may have been moved, renamed or deleted. Put the file back, or
   open the project from its new place, then estimate again."

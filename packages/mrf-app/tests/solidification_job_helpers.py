@@ -108,6 +108,20 @@ def fail_in_the_save(report: JobReport, job: Callable[..., Any], kind: str, *arg
     return job(report, *args)
 
 
+def lose_the_network_in_the_save(report: JobReport, job: Callable[..., Any], *args: Any) -> Any:
+    """Fail the save, after which no path can be resolved, as on Windows without the network."""
+
+    def lost(*_args: object, **_kwargs: object) -> Any:
+        raise OSError(errno.EINVAL, "The specified network name is no longer available")
+
+    def save(*_args: object) -> None:
+        setattr(os.path, "realpath", lost)  # noqa: B010 - mypy refuses the assignment
+        lost()
+
+    setattr(solidification_job, "save_solidification_run", save)  # noqa: B010
+    return job(report, *args)
+
+
 def with_value(
     report: JobReport, job: Callable[..., Any], name: str, value: object, *args: Any
 ) -> Any:

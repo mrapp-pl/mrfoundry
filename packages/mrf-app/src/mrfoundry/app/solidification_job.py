@@ -509,6 +509,8 @@ def _require_results_place(
     missing = _missing_folder(results)
     if missing is not None:
         raise missing
+    if not path_is_dir(target.parent):
+        raise ValueError(f"the results file cannot be in what is not a folder: {results}")
     if path_exists(target):
         if not path_is_file(target):  # a device: writing would replace it by a file
             raise ValueError(f"the results file cannot replace what is not a file: {results}")
@@ -525,12 +527,17 @@ def _require_results_place(
 
 
 def _missing_folder(results: Path) -> ResultsFolderMissingError | None:
-    """The error for a results file whose folder, or that of the file it links to, is gone."""
-    folder = Path(os.path.realpath(results)).parent
+    """The error for a results file whose folder, or that of the file it links to, is gone.
+
+    It names the folder that the user chose, and another one only when the file is a link to it.
+    """
+    folder = results.parent
     try:
-        if path_is_dir(folder):
-            return None
-    except OSError:  # not known; what is done next says why
+        if path_exists(folder):
+            folder = Path(os.path.realpath(results)).parent  # raises for some network errors
+            if path_exists(folder):
+                return None
+    except OSError:  # not known; the other error says why
         return None
     return ResultsFolderMissingError(errno.ENOENT, "output folder not found", str(folder))
 
@@ -600,7 +607,7 @@ def _work_folder(report: JobReport, parent: Path) -> Iterator[Path]:
             shutil.rmtree(folder, ignore_errors=True)
     except OSError as error:
         reason = error.strerror or str(error)  # some errors have only a text
-        for name in (repr(str(folder)), str(folder)):  # a quoted path doubles each backslash
+        for name in (repr(str(folder))[1:-1], str(folder)):  # a quoted path doubles backslashes
             reason = reason.replace(name, "the temporary folder")
         if error.errno is None:
             raise OSError(f"{reason}: {parent}") from error
