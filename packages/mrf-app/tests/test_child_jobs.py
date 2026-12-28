@@ -39,10 +39,12 @@ from mrfoundry.app.background_jobs import JobWorker, create_project
 from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_HOT_SPOT_CONVERGENCE,
+    run_compared_feeding_routes,
     run_hot_spot_convergence,
 )
 from mrfoundry.app.feeding_zone_job import (
     analyze_shown_feeding_zones,
+    compared_convergence_job,
     hot_spot_convergence_job,
     shown_feeding_zones_job,
 )
@@ -273,6 +275,21 @@ def test_the_convergence_check_is_the_same(shown: ShownAnalysis) -> None:
     )
 
     _assert_same(thread, child)
+
+
+def test_the_comparison_of_the_routes_is_the_same(shown: ShownAnalysis) -> None:
+    zones = analyze_shown_feeding_zones(shown, DUMBBELL, None, _no_stage).hot_spots
+    convergence = run_hot_spot_convergence(shown, DUMBBELL, None, _no_stage)
+    routes, thread = run_compared_feeding_routes(zones, (1,), convergence, _no_stage)
+
+    checked, child = compared_convergence_job(shown, DUMBBELL, None, routes)(_no_stage)
+
+    assert thread.agrees is True
+    assert child.to_provenance() == thread.to_provenance()
+    _assert_same(checked.comparison, convergence.comparison)
+    # The distances of the grid at h/2 are in the memory of the window once.
+    assert child.fine is not None
+    assert child.fine.analysis.field.values_m is checked.fine.field.values_m
 
 
 def test_the_child_loads_neither_qt_nor_the_3d_view_nor_occt() -> None:

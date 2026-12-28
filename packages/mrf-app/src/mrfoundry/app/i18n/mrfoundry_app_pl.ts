@@ -452,6 +452,10 @@
         <translation>Niedobory pochodzą ze starego pola odległości, więc pogrubienie przewężeń (naddatek technologiczny) może być za małe.</translation>
     </message>
     <message>
+        <source>Feeding routes at h and h/2</source>
+        <translation>Drogi zasilania przy h i h/2</translation>
+    </message>
+    <message>
         <source>Zone {zone}, worst neck between zones {far} and {near}, position {position} mm</source>
         <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
     </message>
@@ -494,6 +498,50 @@
     <message>
         <source>Zones without a riser: {count}. Unfed zones: {unfed}.</source>
         <translation>Strefy bez nadlewu: {count}. Strefy niezasilane: {unfed}.</translation>
+    </message>
+    <message>
+        <source>Feeding routes at h and h/2 for the riser zones {zones}: the routes are found again on the grid with half the voxel spacing and compared zone by zone.</source>
+        <translation>Drogi zasilania przy h i h/2 dla stref z nadlewem {zones}: drogi są wyznaczane ponownie na siatce o połowę mniejszym rozmiarze woksela i porównywane strefa po strefie.</translation>
+    </message>
+    <message>
+        <source>Zones at h without a counterpart at h/2: {zones}.</source>
+        <translation>Strefy przy h bez odpowiednika przy h/2: {zones}.</translation>
+    </message>
+    <message>
+        <source>Zones at h/2 without a counterpart at h: {zones}.</source>
+        <translation>Strefy przy h/2 bez odpowiednika przy h: {zones}.</translation>
+    </message>
+    <message>
+        <source>Result: the feeding depends on the grid (zones: {zones}).</source>
+        <translation>Wynik: zasilanie zależy od siatki (strefy: {zones}).</translation>
+    </message>
+    <message>
+        <source>Result: the routes were not compared, because the hot spots of these riser zones have no counterpart at h/2: {zones}.</source>
+        <translation>Wynik: dróg nie porównano, bo gorące węzły tych stref z nadlewem nie mają odpowiednika przy h/2: {zones}.</translation>
+    </message>
+    <message>
+        <source>Result: the routes were not compared, because the check finds other hot spots at h than those shown.</source>
+        <translation>Wynik: dróg nie porównano, bo sprawdzenie znajduje przy h inne gorące węzły niż pokazane.</translation>
+    </message>
+    <message>
+        <source>Result: not fully checked. A zone has no counterpart on the other grid, or the limit for the change of its deficit is not known.</source>
+        <translation>Wynik: nie sprawdzono wszystkiego. Któraś strefa nie ma odpowiednika na drugiej siatce albo granica zmiany jej niedoboru nie jest znana.</translation>
+    </message>
+    <message>
+        <source>Result: every zone carries a riser, so there is no route to compare.</source>
+        <translation>Wynik: na każdej strefie stoi nadlew, więc nie ma drogi do porównania.</translation>
+    </message>
+    <message>
+        <source>Result: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
+        <translation>Wynik: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>
+        <translation>Większy niedobór pochodzi od gorącego węzła {zone} po drodze, więc nadlew w tym miejscu może być innym rozwiązaniem.</translation>
+    </message>
+    <message>
+        <source>[{zone} at h/2]</source>
+        <translation>[{zone} przy h/2]</translation>
     </message>
     <message>
         <source>Find hot spots</source>
@@ -714,6 +762,74 @@
     <message>
         <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when there is none, or when it is too small for the grid to tell</source>
         <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy takiej różnicy nie ma albo jest za mała, żeby siatka mogła ją rozstrzygnąć</translation>
+    </message>
+    <message>
+        <source>Zone at h/2</source>
+        <translation>Strefa przy h/2</translation>
+    </message>
+    <message>
+        <source>The number of the same zone on the grid with half the voxel spacing</source>
+        <translation>Numer tej samej strefy na siatce o połowę mniejszym rozmiarze woksela</translation>
+    </message>
+    <message>
+        <source>Route at h</source>
+        <translation>Droga przy h</translation>
+    </message>
+    <message>
+        <source>Route at h/2</source>
+        <translation>Droga przy h/2</translation>
+    </message>
+    <message>
+        <source>The route on the finer grid, with the zone numbers at h</source>
+        <translation>Droga na drobniejszej siatce, z numerami stref przy h</translation>
+    </message>
+    <message>
+        <source>Deficit at h (mm)</source>
+        <translation>Niedobór przy h (mm)</translation>
+    </message>
+    <message>
+        <source>The largest deficit of the route at h; empty for an unfed zone</source>
+        <translation>Największy niedobór na drodze przy h; puste dla strefy niezasilanej</translation>
+    </message>
+    <message>
+        <source>Deficit at h/2 (mm)</source>
+        <translation>Niedobór przy h/2 (mm)</translation>
+    </message>
+    <message>
+        <source>The largest deficit of the route at h/2; empty for an unfed zone</source>
+        <translation>Największy niedobór na drodze przy h/2; puste dla strefy niezasilanej</translation>
+    </message>
+    <message>
+        <source>Limit (mm)</source>
+        <translation>Granica (mm)</translation>
+    </message>
+    <message>
+        <source>The largest change of the deficit that the grids explain; empty when it is not known or the zone is unfed on a grid</source>
+        <translation>Największa zmiana niedoboru, którą tłumaczą siatki; puste, gdy nie jest znana albo strefa na którejś siatce nie jest zasilana</translation>
+    </message>
+    <message>
+        <source>Result</source>
+        <translation>Wynik</translation>
+    </message>
+    <message>
+        <source>Whether the two grids agree on the feeding of the zone</source>
+        <translation>Czy obie siatki są zgodne co do zasilania strefy</translation>
+    </message>
+    <message>
+        <source>agrees</source>
+        <translation>zgodne</translation>
+    </message>
+    <message>
+        <source>differs</source>
+        <translation>różne</translation>
+    </message>
+    <message>
+        <source>not checked</source>
+        <translation>nie sprawdzono</translation>
+    </message>
+    <message>
+        <source>unfed</source>
+        <translation>niezasilana</translation>
     </message>
     <message>
         <source>Uncertainty not known: the distances were not measured to the surface</source>
