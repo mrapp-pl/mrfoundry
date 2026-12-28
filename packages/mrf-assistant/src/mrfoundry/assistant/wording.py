@@ -52,7 +52,7 @@ class ClaimWords:
     to deny a warning or to make it small."""
     permitted_when_unknown: str
     """The words of the other lists that a disclaimer may have, such as ``correct`` after
-    "whether"."""
+    "whether". What the group ``kept`` matches stays in the text."""
     verdicts: str
     """The start of an answer that is a verdict by itself: ``yes``, ``go ahead``."""
     yes: str

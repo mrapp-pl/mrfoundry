@@ -535,11 +535,16 @@ class _Resolver:
         return [self._segment(reference, before, after)]
 
     def has_warnings(self) -> bool:
-        """Whether the answer shows a warning: of a value in it, or of a call for the question."""
-        return bool(self.warnings) or any(
-            record.output is None
-            or self._call_warnings(view := self._view(record.call_id))
-            or self._all_range_warnings(view)
+        """Whether the program shows a warning with the answer.
+
+        That is a warning of a value in it, one of any call for the question, or a tool that gave
+        no result. A failure that a later call made good is not shown, and neither is a comparison
+        that was refused.
+        """
+        worked = {record.tool_name for record in self._current if record.output is not None}
+        return any(self.warnings.values()) or any(
+            record.warnings
+            or (record.tool_name not in worked and record.tool_name != COMPARE_VALUES)
             for record in self._current
         )
 

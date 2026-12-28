@@ -455,10 +455,10 @@ ENGLISH: Final = Wording(
         ),
         permitted_when_unknown=(
             r"(?:freezing|solidification) times?|(?:not|\w+n't) mean(?: that)?|"
-            r"(?<=whether )(?:(?!not |no |never |\w+n't )\w+ ){0,5}(?:correct\w*|valid|"
+            r"(?<=whether )(?P<kept>(?:(?!not |no |never |\w+n't )\w+ ){0,5})(?:correct\w*|valid|"
             r"reliabl[ey])(?: or \W?(?:incorrect|unreliable|wrong))?|outside what|(?:says?|"
             "tells? you) nothing(?= (?:about|on) (?:when|whether|how))|"
-            r"nothing(?= (?:\w+ ){0,3}(?:says|shows|tells) (?:what|which|when|whether))"
+            r"nothing(?= (?:\w+ ){0,3}(?:says|shows|tells) (?:which|when|whether))"
         ),
         verdicts=(
             r"yes|yeah|yep|sure|of course|certainly|absolutely|definitely|indeed|no(?=\W*\Z|"

@@ -131,7 +131,7 @@ INVENTED = Wording(
         asking="es",
         stating="ke",
         pointer="vidi atentu",
-        permitted_when_unknown="bona",
+        permitted_when_unknown="(?P<kept>)bona",
         verdicts="ja",
         yes="ja",
         questions_about_freezing="friga",
@@ -1313,6 +1313,22 @@ def test_the_model_may_only_point_to_warnings_that_the_answer_has() -> None:
     for record, is_accepted in ((warned, True), (failed, True), (fine, False)):
         resolved = resolve_answer(pointer, log=_log(record), wording=ENGLISH)
         assert resolved.is_accepted is is_accepted
+
+
+def test_a_warning_that_is_not_shown_permits_no_pointer() -> None:
+    error = ToolError(type="ToolRefusedError", message="no")
+    refused = _record(tool="compare_values", error=error)
+    failed = _record(error=error)
+    worked = _record(2, data={})
+    limits = ValidityRange(min=0.0, max=0.05, unit="m")
+    spec = NumberSpec(path="/modulus_m", unit="m", origin="computed", valid_range=limits)
+    outside = _record(data={"modulus_m": 0.06}, specs=(spec,))
+    pointer = "Please read the warnings below."
+    for log in (_log(refused), _log(failed, worked), _log(outside)):
+        assert not resolve_answer(pointer, log=log, wording=ENGLISH).is_accepted
+    # With the value itself the program tells its warning.
+    answer = f"[[call-1:/modulus_m]]\n\n{pointer}"
+    assert resolve_answer(answer, log=_log(outside), wording=ENGLISH).is_accepted
 
 
 def test_a_yes_belongs_to_the_last_question() -> None:

@@ -14,7 +14,8 @@ words of them are permitted in a disclaimer, such as "correct". :func:`without_p
 takes these and the pointers out before the lists are used.
 
 It does not understand a sentence: a claim in other words ("the hub is the last one standing") gets
-through, and an honest sentence in unusual words is rejected. ``tests/claims`` has sentences of
+through, so does a remark after a pointer that plays the warnings down ("They are obsolete."), and
+an honest sentence in unusual words is rejected. ``tests/claims`` has sentences of
 both kinds to count how often.
 """
 
@@ -58,7 +59,8 @@ class _ClaimPatterns:
         self.disclaimers = _whole(words.disclaimers)
         self.open_questions = _whole(words.open_questions)
         self.pointer = re.compile(
-            rf"(?:(?<=[.!?\x00])\s+|\A\s*)(?:{words.pointer})\s*(?=[.!]|\Z)", re.IGNORECASE
+            rf"(?:(?<=[.!?])\s+|(?<=\x00)\n|\A\s*)(?:{words.pointer})\s*(?=[.!]|\Z)",
+            re.IGNORECASE,
         )
         self.permitted_when_unknown = _whole(words.permitted_when_unknown)
         self.questions_about_freezing = _whole(words.questions_about_freezing)
@@ -125,14 +127,13 @@ def without_permitted_words(text: str, wording: Wording, *, has_warnings: bool) 
     Without a warning in the answer (``has_warnings``) a pointer would invent one, so it stays.
     """
     patterns = _patterns(wording)
-    # A line break ends no sentence: "there are no\nwarnings". An empty line does.
-    text = _plain(re.sub(r"(?<=\S)[^\S\n]*\n[^\S\n]*(?=[^\s|#-])", " ", text))
+    text = _plain(text)
     if has_warnings:
         text = patterns.pointer.sub(" ", text)
 
     def of_clause(match: re.Match[str]) -> str:
         if patterns.disclaimers.search(patterns.contracted.sub(patterns.full_form, match[0])):
-            return patterns.permitted_when_unknown.sub(" ", match[0])
+            return patterns.permitted_when_unknown.sub(lambda m: f"{m['kept'] or ''} ", match[0])
         return match[0]
 
     return _SENTENCE_RE.sub(lambda one: patterns.clause.sub(of_clause, one[0]), text)
