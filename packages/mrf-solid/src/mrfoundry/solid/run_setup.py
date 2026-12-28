@@ -499,13 +499,16 @@ def _warn_if_never_solid(
     else:
         below = f"the solidus of {alloy.id} ({solidus_k:.10g} K; its liquidus: {liquidus_k:.10g} K)"
         cannot = "become fully solid"
-    mold = "" if mold_k is None else f"the mold starts at {mold_k:.10g} K, and "
+    mold, check = "", "Give"
+    if mold_k is not None:
+        mold = f"the mold starts at {mold_k:.10g} K, and "
+        check = "Check the mold temperature, or give"
     notes.warn(
         WarningCode.OUT_OF_RANGE,
         COLDEST_TEMPERATURE_QUANTITY,
         f"the metal cannot {cannot}, however long the run is: {mold}nothing in the run, the outer "
-        f"sides included, is colder than {coldest_k:.10g} K, which is not below {below}. Check the "
-        "mold temperature, or give an outer side a condition with a lower temperature",
+        f"sides included, is colder than {coldest_k:.10g} K, which is not below {below}. "
+        f"{check} an outer side a condition with a lower temperature",
         coldest_k,
     )
 

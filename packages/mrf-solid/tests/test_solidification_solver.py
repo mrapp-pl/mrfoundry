@@ -618,7 +618,7 @@ def test_metal_without_a_mold_does_not_name_a_mold_temperature() -> None:
         outer=held(),
     )
     [warning] = [w for w in result.warnings if w.quantity == COLDEST_TEMPERATURE_QUANTITY]
-    assert "mold starts" not in warning.message
+    assert "mold" not in warning.message
     assert warning.value == POUR_K
 
 

@@ -1753,6 +1753,15 @@ def test_the_warnings_about_the_inputs_are_known_before_the_run() -> None:
     } <= {w.quantity for w in prepared.warnings}
 
 
+def test_a_thermocouple_in_a_doubtful_place_is_known_before_the_run() -> None:
+    given = inputs(thermocouples=[Thermocouple("a", (0.02, 0.001, 0.001))])
+    prepared = prepare_solidification(CUBE.mesh, given)
+    [warning] = [w for w in prepared.warnings if w.quantity == "thermocouple_on_contact"]
+    run = prepared.run()
+    assert run.warnings.count(warning) == 1
+    assert run.warnings[: len(prepared.warnings)] == prepared.warnings
+
+
 def test_a_mold_too_hot_to_freeze_the_metal_is_known_before_the_run() -> None:
     hot = SourcedValue(900.0, ("FakeMold2000",))
     prepared = prepare_solidification(CUBE.mesh, inputs(mold_temperature_k=hot))

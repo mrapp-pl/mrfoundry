@@ -281,7 +281,7 @@ def simulate_solidification(
         problem=setup.problem,
         metal_table=setup.metal_table,
         metal_cells=run.metal_cells,
-        input_warnings=setup.warnings,
+        input_warnings=(*setup.warnings, *placement_warnings(probes)),
     )
     for observer in observers:
         observer.start(observed)
@@ -290,7 +290,7 @@ def simulate_solidification(
     finished = [observer.finish() for observer in observers]
     reports = dict(zip(observer_names, finished, strict=True))
 
-    warnings = [*_domain_warnings(domain), *setup.warnings, *placement_warnings(probes)]
+    warnings = [*_domain_warnings(domain), *observed.input_warnings]
     warnings += _box_warnings(run, initial, _heat_per_cooling_area_j_per_m2(grid, setup))
     warnings += _stopped_warnings(run)
     if run.is_solid:
