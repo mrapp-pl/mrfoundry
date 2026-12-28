@@ -774,7 +774,8 @@ indicative time and memory, and says the figures come from one computer only. Th
 meaning of the window's text: "the whole check took about L to H s on the measurement computer for
 shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles can take
 longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside
-voxels. For an analysis
+voxels. It is for this command, which runs the check in its own process; the window gives a higher
+one, because it needs a child process for the check. For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
 lines can differ from those in the zone table, because the check measures them again, to the surface
 (unless two bodies face each other across less than one voxel diagonal). The convergence check
@@ -858,33 +859,35 @@ joins and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
-the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
-should be run again. A warning in the same place says so for an analysis from before mrFOUNDRY
-turned triangles that face the wrong way at import, when the model has such triangles; the modulus
-can then be wrong too. The stored warnings that come from such triangles, with their advice to repair
-the model, are left out when reading the model again turns the triangles: the new analysis is enough.
-When it cannot turn them, they stay. For a field from before version 5 of the distance analysis,
-which measured to the voxel centers, two notes come after the results, and again on stderr after
-the warnings. The `convergence note:` says that the convergence check
-calculates its own fields at h and h/2 with the current version, so its numbers cannot be compared
-with those of the stored field. The `padding note:`, where a warning advises to pad the necks, says
-that the padding can be too small. When a later version
-of the program stored the field, the first warning says that instead and advises to update
-mrFOUNDRY. Then come the warnings stored with the chosen analysis, which `mrf analyze` printed too
-(for example a gap closed on the grid or an unlikely length unit), then those of reading the model
-again, then those of the hot spots and of the two checks. A warning with the same text is printed once. A stored import
-warning whose text is outdated is left out when reading the model again gives the same warning in
-today's words. A stored warning about the voxel volume is
-left out when an older modulus method gave it: the command checks the volumes of its own moduli with
-the current method. When more than four
-zones warn about their thick part, one warning stands for all of them; it names the first eight
-zones and the largest value, and each `zone` line has the value of its zone. The same holds for
-undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot
-step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
-the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
-zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing
-of the example is for speed: both the analysis run before it and `mrf hot-spots` itself warn that
-only about 2 voxels cross the thinnest wall, so use a finer `--spacing-mm` for real work.
+the shape factors, the zones and their moduli, the necks, the routes and the padding advice taken
+from it can be wrong, and `mrf analyze` should be run again. For an analysis from before mrFOUNDRY
+turned triangles that face the wrong way at import, the same warning gives that as a second cause
+when the model has such triangles; the modulus of the casting can then be wrong too. When the
+volumes of the zones are counted in whole voxels because of that, the `volumes:` line and the
+warning about it give the reason: `the triangles were turned after the analysis was stored`. The
+stored warnings that come from such triangles, with their advice to repair the model, are left out
+when reading the model again turns the triangles: the new analysis is enough. When it cannot turn
+them, they stay. For a field from before version 5 of the distance analysis, which measured to the
+voxel centers, two notes come after the results, and again on stderr after the warnings. The
+`convergence note:` says that the convergence check calculates its own fields at h and h/2 with the
+current version, so its numbers cannot be compared with those of the stored field. The `padding
+note:`, where a warning advises to pad the necks, says that the padding can be too small. When a
+later version of the program stored the field, the first warning says that instead and advises to
+update mrFOUNDRY. Then come the warnings stored with the chosen analysis, which `mrf analyze`
+printed too (for example a gap closed on the grid or an unlikely length unit), then those of reading
+the model again, then those of the hot spots and of the two checks. A warning with the same text is
+printed once. A stored import warning whose text is outdated is left out when reading the model
+again gives the same warning in today's words. A stored warning about the voxel volume is left out
+when an older modulus method gave it: the command checks the volumes of its own moduli with the
+current method. When more than four zones warn about their thick part, one warning stands for all of
+them; it names the first eight zones and the largest value, and each `zone` line has the value of
+its zone. The same holds for undecided metal. Too few voxels across the thinnest wall are also
+reported once: when the hot spot step finds the same as the analysis, only its own warning is
+printed. The `warnings:` line counts the printed warnings, while the number at the end of a `zone`
+line counts only the warnings of that zone, so it can be 0 when there are warnings about the whole
+casting or its grid. The coarse spacing of the example is for speed: both the analysis run before it
+and `mrf hot-spots` itself warn that only about 2 voxels cross the thinnest wall, so use a finer
+`--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
 command line, 130 interrupted with Ctrl-C.
@@ -1604,6 +1607,13 @@ model), the model under `input/` is read first. A model that is refused today st
 it, and the solid stored then lacks that part, which the checks of the solid cannot notice. Export
 the model again from CAD and make a new project from it. This costs one more STEP parse per export.
 
+The solid must also have the size of the model as it is read today: volume and area within the same
+relative tolerance of 1e-6 (only the area for a model without a solid). Both are measured on the
+exact solids, not on the surface mesh. A solid of another size stops the command (exit code 1), and
+nothing is written: an earlier version could read some STEP files 1000 times too small and store a solid of
+that size, which `mrf analyze` does not replace. Create a new project from the STEP file. A solid with
+another name than the model is not compared.
+
 ```text
 $ mrf export-step --help
 usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
@@ -1616,8 +1626,9 @@ the solid (validity, numbers of solids, shells and faces, volume, area, center
 of mass, inertia); on a mismatch nothing is written. A project imported from
 an STL file has no solid, nor has a STEP import whose solid could not be
 stored (mrf import warns then). The STEP model the solid was made from is read
-first; if it is refused, nothing is written. AP242 is written as AP242DIS, the
-Draft International Standard version of AP242.
+first; if it is refused or the solid has another size, nothing is written.
+AP242 is written as AP242DIS, the Draft International Standard version of
+AP242.
 
 positional arguments:
   project               the .mrcast project file

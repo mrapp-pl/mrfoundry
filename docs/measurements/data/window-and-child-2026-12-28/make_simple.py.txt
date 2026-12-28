@@ -1,0 +1,24 @@
+"""block and tilted_plate of tools/bench_hot_spots.py, and housing_turned, as STL files in mm.
+
+Usage, from the root of the repository: uv run python make_simple.py.txt <housing_turned.npz> <folder>
+
+``housing_turned.npz`` comes from make_models.py.txt of ../cost-box-and-metal-2026-12-25.
+"""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import numpy as np
+import trimesh
+
+spec = importlib.util.spec_from_file_location("bench", "tools/bench_hot_spots.py")
+bench = importlib.util.module_from_spec(spec)
+sys.modules["bench"] = bench
+spec.loader.exec_module(bench)
+folder = Path(sys.argv[2])
+for name in ("block", "tilted_plate"):
+    mesh = bench.make_mesh_mm(name)
+    trimesh.Trimesh(mesh.vertices, mesh.faces).export(folder / f"{name}.stl")
+housing = np.load(sys.argv[1])
+trimesh.Trimesh(housing["vertices_m"] * 1000, housing["faces"]).export(folder / "housing_turned.stl")

@@ -6,6 +6,7 @@ the overlap of the two invented boxes is empty in the grid.
 """
 
 import json
+import re
 import time
 import zipfile
 from collections.abc import Callable, Iterator
@@ -20,7 +21,6 @@ from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.app import cli
 from mrfoundry.app.analysis_version_text import (
     FIRST_TRIANGLE_REPAIR_GRID_VERSION,
-    OLD_DISTANCE_ANALYSIS_QUANTITY,
     UNTURNED_TRIANGLES_QUANTITY,
     old_distance_analysis_warnings,
     predates_triangle_repair,
@@ -148,11 +148,10 @@ def test_only_an_old_grid_of_a_surface_with_turned_triangles_is_reported(
     assert predates_triangle_repair(record)
     (warning,) = old_distance_analysis_warnings(record)
     assert warning.quantity == UNTURNED_TRIANGLES_QUANTITY
-    both = old_distance_analysis_warnings(record.model_copy(update={"version": "4"}))
-    assert [w.quantity for w in both] == [
-        OLD_DISTANCE_ANALYSIS_QUANTITY,
-        UNTURNED_TRIANGLES_QUANTITY,
-    ]
+    assert "the feeding zones and their moduli" in warning.message
+    # One notice names both causes (issue #2862).
+    (both,) = old_distance_analysis_warnings(record.model_copy(update={"version": "4"}))
+    assert (both.quantity, both.value) == (UNTURNED_TRIANGLES_QUANTITY, 4.0)
 
     assert record.modulus is not None
     new = _record(repeated)
@@ -429,6 +428,70 @@ def test_the_window_leaves_out_the_same_warnings(
     assert len(field.splitlines()) == 1 + len(_record(unrepaired).warnings)
     assert _asks_for_a_repair(field)
     assert _asks_for_a_repair(zones)
+
+
+def _warning_counts(window: "MainWindow", row: int) -> tuple[int, int, int]:
+    """The warnings that the Distance field panel lists, and the counts of the other two places."""
+    listed = sum(line.startswith("• ") for line in window.field_panel.warnings_text().splitlines())
+    in_status_bar = re.search(r"warnings: (\d+)\.", window.statusBar().currentMessage())
+    assert in_status_bar is not None
+    return listed, int(in_status_bar[1]), int(window.project_panel.row_texts(row)[4])
+
+
+@pytest.mark.gui
+def test_the_status_bar_and_the_project_panel_count_the_listed_warnings(
+    open_window: Callable[[Path], "MainWindow"],
+    old: Path,
+    sound: Path,
+    unrepaired: Path,
+    repeated: Path,
+) -> None:
+    """Issue #2861: the two counts still had the warnings that the panel leaves out."""
+    from mrfoundry.app.main_window_analysis import AnalysisFailure
+
+    window = open_window(old)
+    assert len(_record(old).warnings) > 1
+    assert _warning_counts(window, 0) == (1, 1, 1)
+
+    # The sentence about an earlier analysis, after a later one that failed (issue #2848).
+    window._analysis_failure = AnalysisFailure.NOT_FINISHED
+    window.statusBar().showMessage(window.status_text())
+    assert "The window shows the earlier stored analysis" in window.statusBar().currentMessage()
+    assert _warning_counts(window, 0) == (1, 1, 1)
+
+    # Listing the project again, as after a save, keeps the number.
+    assert window._loaded_project is not None
+    window._refresh_project(window._loaded_project)
+    assert _warning_counts(window, 0) == (1, 1, 1)
+
+    # Every row has its own number, not only the analysis shown.
+    window = open_window(repeated)
+    assert _warning_counts(window, 0) == (1, 1, 1)
+    new = len(_record(repeated).warnings)
+    assert window.project_panel.row_texts(1)[4] == str(new)
+    assert window.show_stored_analysis(1)
+    assert _warning_counts(window, 1) == (new, new, new)
+
+    # Without the notice, or when the import cannot turn the triangles, all of them count.
+    for project in (sound, unrepaired):
+        stored = len(_record(project).warnings)
+        assert _warning_counts(open_window(project), 0) == (stored, stored, stored)
+
+
+@pytest.mark.gui
+def test_the_project_panel_counts_for_the_model_opened_last(
+    qapp: "QApplication", open_window: Callable[[Path], "MainWindow"], old: Path, unrepaired: Path
+) -> None:
+    """The import warnings of the project before must not change the numbers of the next one."""
+    window = open_window(old)
+    for project, count in ((unrepaired, len(_record(unrepaired).warnings)), (old, 1)):
+        assert window.open_project(project)
+        deadline = time.monotonic() + 120.0
+        while window.is_busy:
+            assert time.monotonic() < deadline, "the background job did not finish"
+            qapp.processEvents()
+            time.sleep(0.001)
+        assert window.project_panel.row_texts(0)[4] == str(count)
 
 
 @pytest.mark.gui

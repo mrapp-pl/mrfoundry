@@ -1,0 +1,37 @@
+"""Invented models: plate with bosses, tilted. Not a real casting."""
+import math, sys
+from pathlib import Path
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
+from mrfoundry.cad import fuse_solids
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopAbs import TopAbs_SOLID
+from OCP.TopoDS import TopoDS, TopoDS_Solid
+from mrfoundry.cad import write_step, tessellate
+import trimesh
+def part(lx,ly,t,nx,ny,r,h):
+    base=BRepPrimAPI_MakeBox(gp_Pnt(0,0,0),lx,ly,t).Shape()
+    tools=[]
+    for i in range(nx):
+        for j in range(ny):
+            f=0.75+0.5*((i*7+j*3)%10)/10
+            c=gp_Pnt(lx*(i+.5)/nx, ly*(j+.5)/ny, 0)
+            tools.append(BRepPrimAPI_MakeCylinder(gp_Ax2(c,gp_Dir(0,0,1)),r*f,t+h*f).Shape())
+    s=TopoDS.Solid(base) if not isinstance(base,TopoDS_Solid) else base
+    for c in tools: s=fuse_solids(s,c)
+    for ax,deg in ((gp_Dir(1,0,0),17),(gp_Dir(0,1,0),11)):
+        tr=gp_Trsf(); tr.SetRotation(gp_Ax1(gp_Pnt(0,0,0),ax),math.radians(deg))
+        s=BRepBuilderAPI_Transform(s,tr,True).Shape()
+    return TopoDS.Solid(TopExp_Explorer(s,TopAbs_SOLID).Current())
+P={"usual":((.40,.30,.02,4,3,.024,.04),60000),"large":((.70,.50,.025,10,8,.018,.05),600000)}
+for n,(a,tri) in P.items():
+    s=part(*a); write_step(s,Path(f"m/{n}.step"))
+    r=tessellate(s,2e-5,0.05); m=getattr(r,"mesh",r)
+    v=getattr(m,"vertices_m",getattr(m,"vertices",None)); f=m.faces
+    if v is None or f is None: print([x for x in dir(r) if x[0]!="_"]); sys.exit()
+    t=trimesh.Trimesh(v*1000,f); t.merge_vertices(); 
+    if len(t.faces)<tri:
+        while len(t.faces)<tri: t=t.subdivide()
+    t.export(f"m/{n}.stl"); print(n,len(t.faces),t.is_watertight,t.volume/1e3,"cm3")

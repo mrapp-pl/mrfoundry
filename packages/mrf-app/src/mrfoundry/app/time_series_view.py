@@ -11,8 +11,9 @@ results computed in the same process).
 choice and a label with the current time. It draws the voxels inside the solid in the
 window's plotter (a ``QtInteractor``) with a color bar whose range is the range over all
 frames (:func:`series_value_range`), so a color means the same value in every frame.
-The title and the tick labels of the color bar are fitted to the width of the 3D view
-(:mod:`mrfoundry.app.legend_labels`) when the bar is drawn, when the view is resized or
+The title and the tick labels of the color bar are fitted to the 3D view
+(:mod:`mrfoundry.app.legend_labels`), and in a low view the bar moves up to make room for the
+labels below it, when the bar is drawn, when the view is resized or
 shown, and when the texts change, never for a frame.
 
 Values stay in SI units (rule 1): the time is shown in seconds and the values in the unit
@@ -46,6 +47,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.legend_labels import (
     LEGEND_LABEL_COUNT,
+    LEGEND_LABEL_GAP_PX,
     LEGEND_POSITION,
     LEGEND_SIZE,
     legend_label_format,
@@ -91,6 +93,12 @@ frames never show the same time."""
 _MAX_DIGITS: Final = 17
 """Most significant digits ever shown: enough to tell any two different doubles apart."""
 _COLORMAP: Final = "viridis"
+_LABEL_MARGIN_PX: Final = 2
+"""Least space between the tick labels of the color bar and the bottom of the 3D view."""
+_HIGHEST_LEGEND_TOP: Final = 0.5
+"""Highest top of the color strip, as a fraction of the 3D view, that makes room for the labels.
+
+In a view so low that the strip would have to go higher, no tick is labeled."""
 _EN_DASH: Final = "\N{EN DASH}"
 
 
@@ -486,13 +494,32 @@ class TimeSeriesView(QWidget):
             render_window.SetSize(*size)
         return True
 
+    def _legend_bottom(self, bar: Any, texts: Sequence[str]) -> float | None:
+        """Lower edge of the color bar, as a fraction of the view, with room for ``texts`` below.
+
+        It is that of ``LEGEND_POSITION``, or higher in a low view, because the labels hang a fixed
+        number of pixels below the bar. ``None`` when the view is too low for labels.
+        """
+        assert self._plotter is not None
+        renderer = self._plotter.renderer
+        text_height_px = 0.0
+        for label in legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE):
+            box = [0.0] * 4
+            label.GetBoundingBox(renderer, box)
+            text_height_px = max(text_height_px, -box[2])  # the text hangs below its position
+        needed_px = LEGEND_LABEL_GAP_PX + text_height_px + _LABEL_MARGIN_PX
+        bottom = max(LEGEND_POSITION[1], needed_px / max(1, renderer.GetSize()[1]))
+        return bottom if bottom + LEGEND_SIZE[1] <= _HIGHEST_LEGEND_TOP else None
+
     def _fit_legend(self) -> None:
         """Fit the color bar's title to the view and label its ticks in the UI language.
 
         VTK prints its own labels with a dot, so they are replaced by text actors, as the
         main window does for the distance field (:mod:`mrfoundry.app.legend_labels`). In a
         narrow view the title is wrapped or shortened, but keeps its unit, and fewer ticks
-        or none are labeled. A view that is not shown gets the whole title and all labels.
+        or none are labeled. In a low view the bar moves up, so that the labels below it are whole;
+        a view too low for that has no labels. A view that is not shown gets the whole title, all
+        labels and the bar at ``LEGEND_POSITION``.
         """
         self._remove_legend_labels()
         if self._plotter is None or self._bar_title is None or self._value_range is None:
@@ -504,23 +531,30 @@ class TimeSeriesView(QWidget):
         low, high = self._value_range
         number_format = legend_label_format(low, high)
         title = self.legend_title()
+        position = LEGEND_POSITION
+        texts = legend_tick_texts(
+            low, high, LEGEND_LABEL_COUNT, number_format, self.decimal_point()
+        )
         if self._measurable_view():
-            title = legend_title_fitted(bar, title, LEGEND_POSITION, LEGEND_SIZE, renderer)
-            labels = legend_tick_actors_fitted(
-                bar,
-                low,
-                high,
-                number_format,
-                self.decimal_point(),
-                LEGEND_POSITION,
-                LEGEND_SIZE,
-                renderer,
-            )
+            bottom = self._legend_bottom(bar, texts)
+            if bottom is not None:
+                position = (LEGEND_POSITION[0], bottom)
+            title = legend_title_fitted(bar, title, position, LEGEND_SIZE, renderer)
+            labels = []
+            if bottom is not None:
+                labels = legend_tick_actors_fitted(
+                    bar,
+                    low,
+                    high,
+                    number_format,
+                    self.decimal_point(),
+                    position,
+                    LEGEND_SIZE,
+                    renderer,
+                )
         else:
-            texts = legend_tick_texts(
-                low, high, LEGEND_LABEL_COUNT, number_format, self.decimal_point()
-            )
-            labels = legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE)
+            labels = legend_tick_actors(bar, texts, position, LEGEND_SIZE)
+        bar.SetPosition(*position)
         bar.SetTitle(title)
         for label in labels:
             renderer.add_actor(label, reset_camera=False, pickable=False, render=False)
@@ -546,7 +580,8 @@ class TimeSeriesView(QWidget):
     def shown_legend_labels(self) -> list[str]:
         """The tick labels drawn under the color bar.
 
-        The list is empty without a color bar, and when the view is too narrow for two labels.
+        The list is empty without a color bar, and when the view is too narrow for two labels
+        or too low for one.
         """
         return [str(label.GetInput()) for label in self._legend_label_actors]
 
