@@ -1122,9 +1122,9 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                     f"{prefix}: {gap_text} of its surface has no "
                     f"voxel outside the solid within one voxel, apart from gaps between separate "
                     f"bodies (at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so gaps "
-                    "narrower than a voxel are closed on the grid, which joins the metal on both sides; give a "
-                    "finer voxel spacing; bodies that touch on a curved face can leave such gaps "
-                    "between them: merge them in CAD"
+                    "narrower than a voxel are closed on the grid, which joins the metal on both "
+                    "sides; give a finer voxel spacing; bodies that touch on a curved face can "
+                    "leave such gaps between them: merge them in CAD"
                 ),
             )
         )
