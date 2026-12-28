@@ -81,7 +81,7 @@ from mrfoundry.geometry.surface_mesh import (
 from mrfoundry.mesh import MAX_CELLS, CellLimitError, VoxelGrid
 from mrfoundry.mesh import fill_check as mesh_fill_check
 from mrfoundry.mesh import generate as mesh_generate
-from mrfoundry.mesh import joined_bodies as mesh_joined_bodies
+from mrfoundry.mesh import near_bodies as mesh_near_bodies
 from mrfoundry.mesh import resolution as mesh_resolution
 from mrfoundry.mesh import surface_attribution as mesh_surface_attribution
 from mrfoundry.project import (
@@ -181,7 +181,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         analysis_zone_block,
         mesh_fill_check,
         mesh_generate,
-        mesh_joined_bodies,
+        mesh_near_bodies,
         mesh_resolution,
         mesh_surface_attribution,
         rules_gating,
@@ -457,6 +457,14 @@ def _select_analysis(
     return requested, analyses[requested - 1]
 
 
+def _new_analysis_advice(number: int, context: ToolContext) -> str:
+    """What to do when the values of analysis ``number`` are not to be used."""
+    current = context.current_analysis_number
+    if current is None or current == number:
+        return "run the analysis again"
+    return f"use the current analysis {current}"
+
+
 def _hot_spots(
     inputs: AnalysisInput,
     context: ToolContext,
@@ -471,7 +479,7 @@ def _hot_spots(
     ):
         raise ToolRefusedError(
             f"analysis {number} was made with another casting model or length unit than the one "
-            "in the project; run the analysis again"
+            f"in the project; {_new_analysis_advice(number, context)}"
         )
     field = load_distance_field(context.loaded, record)
     if check_grid is not None:  # before the slow part
@@ -494,7 +502,7 @@ def _hot_spots(
         _max_radius_shortfall_m(field),
         (
             *_older_analysis_warnings(number, last),
-            *_old_distance_analysis_warnings(record),
+            *_old_distance_analysis_warnings(record, _new_analysis_advice(number, context)),
             *warnings,
         ),
     )
@@ -521,7 +529,9 @@ def _older_analysis_warnings(number: int, last: int) -> tuple[LoggedWarning, ...
     )
 
 
-def _old_distance_analysis_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
+def _old_distance_analysis_warnings(
+    record: AnalysisRecord, advice: str
+) -> tuple[LoggedWarning, ...]:
     if not record.is_older_than(ANALYSIS_VERSION):
         return ()
     return (
@@ -530,7 +540,7 @@ def _old_distance_analysis_warnings(record: AnalysisRecord) -> tuple[LoggedWarni
             message=(
                 "the distance field was stored by an older version of the distance analysis: the "
                 "hot spot radii, the shape factors, the feeding zones, the necks, the feeding "
-                "routes and the padding taken from it can be wrong; run the analysis again"
+                f"routes and the padding taken from it can be wrong; {advice}"
             ),
         ),
     )
@@ -561,6 +571,7 @@ def _modulus_and_hot_spots(
     inputs: AnalysisInput, context: ToolContext
 ) -> ToolResult[ModulusAndHotSpots]:
     number, record, result, shortfall_m, warnings = _hot_spots(inputs, context)
+    advice = _new_analysis_advice(number, context)
     origins = _argument_origins(inputs)
     if record.thinnest_wall_source == "given" and record.thinnest_wall_m is not None:
         origins["/thinnest_wall_m"] = "entered"
@@ -590,15 +601,15 @@ def _modulus_and_hot_spots(
             ),
         ),
         warnings=(
-            *_old_modulus_warnings(record),
-            *_inconsistent_modulus_warnings(record),
+            *_old_modulus_warnings(record, advice),
+            *_inconsistent_modulus_warnings(record, advice),
             *warnings,  # the stored ones last
         ),
         origins=origins,
     )
 
 
-def _old_modulus_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
+def _old_modulus_warnings(record: AnalysisRecord, advice: str) -> tuple[LoggedWarning, ...]:
     modulus = record.modulus
     if modulus is None or not modulus.is_older_than(MODULUS_METHOD_VERSION):
         return ()
@@ -606,14 +617,16 @@ def _old_modulus_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
         LoggedWarning(
             code=OLD_MODULUS_METHOD_CODE,
             message=(
-                "the modulus of the casting was stored by an older version of the method; run "
-                "the analysis again to get the present one"
+                "the modulus of the casting was stored by an older version of the method; "
+                f"{advice} to get the present one"
             ),
         ),
     )
 
 
-def _inconsistent_modulus_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
+def _inconsistent_modulus_warnings(
+    record: AnalysisRecord, advice: str
+) -> tuple[LoggedWarning, ...]:
     """Find a modulus that was changed in the project file. The tool does not calculate it."""
     modulus = record.modulus
     if (
@@ -627,7 +640,7 @@ def _inconsistent_modulus_warnings(record: AnalysisRecord) -> tuple[LoggedWarnin
             code=INCONSISTENT_MODULUS_CODE,
             message=(
                 "the stored modulus of the casting is not its stored volume divided by its "
-                "stored cooling area; run the analysis again"
+                f"stored cooling area; {advice}"
             ),
         ),
     )
@@ -1098,6 +1111,7 @@ def _other_values_warnings(
     stored: HotSpotAnalysis,
     checked: HotSpotAnalysis,
     modulus: RegionModulus,
+    advice: str,
 ) -> tuple[LoggedWarning, ...]:
     """Find a check that does not repeat the stored analysis, e.g. one of an older version."""
 
@@ -1118,7 +1132,7 @@ def _other_values_warnings(
             code=OTHER_VALUES_CODE,
             message=(
                 "the grid check does not get the values of the stored analysis at the same voxel "
-                "spacing, so its zones can have other numbers; run the analysis again"
+                f"spacing, so its zones can have other numbers; {advice}"
             ),
         ),
     )
@@ -1264,7 +1278,9 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
     routes = None if feeding is None else compare_feeding_routes(feeding, check.comparison)
 
     of_fine = [*check.study.fine.warnings, *check.fine.warnings]
-    own_warnings += _other_values_warnings(record, result.hot_spots, check.coarse, coarse)
+    own_warnings += _other_values_warnings(
+        record, result.hot_spots, check.coarse, coarse, _new_analysis_advice(number, context)
+    )
     new = [
         *own_warnings,
         *(

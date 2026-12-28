@@ -243,6 +243,7 @@ def test_dragging_the_line_of_another_panel_is_no_choice(sessions: _Sessions) ->
     before = window.parting_plane_panel.height()
     _drag_line_below(sessions, window.workflow_steps_panel, -_DRAG_PX)
     assert window.parting_plane_panel.height() < before
+    assert not _stored_height_keys(sessions)
     sessions.quit(window)
 
     window = sessions.start()
@@ -308,13 +309,25 @@ def test_a_click_that_moves_nothing_stores_no_height(sessions: _Sessions) -> Non
 
 @pytest.mark.parametrize("stored", ["high", "0", "-5", "", ["1", "2"]])
 def test_an_unusable_stored_height_is_ignored(sessions: _Sessions, stored: object) -> None:
+    """Also the usable heights of the other two panels: the three only make sense together."""
+    window = sessions.start()
+    sessions.open_project(window)
+    without_choice = _heights_px(window)
+    project = window.project_panel
+    # There is room for the other height of the Workflow steps panel stored below.
+    assert project.height() - project.minimumSizeHint().height() >= _DRAG_PX
+    sessions.quit(window)
+    sessions.settings_file.unlink()
+
+    other_height_px = without_choice[1] + _DRAG_PX
     settings = QSettings(str(sessions.settings_file), QSettings.Format.IniFormat)
     for name in ("projectPanel", "workflowStepsPanel"):
-        settings.setValue(f"{PANEL_HEIGHT_SETTINGS_PREFIX}{name}", 200)
+        settings.setValue(f"{PANEL_HEIGHT_SETTINGS_PREFIX}{name}", other_height_px)
     settings.setValue(f"{PANEL_HEIGHT_SETTINGS_PREFIX}partingPlanePanel", stored)
     settings.sync()
     window = sessions.start()
     sessions.open_project(window)
+    assert _heights_px(window) == without_choice
     _assert_all_content_visible(window)
 
 

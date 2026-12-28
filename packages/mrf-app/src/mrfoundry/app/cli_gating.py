@@ -32,11 +32,12 @@ are marked ``(not used)``, and the exit code is still 0.
 
 ``--json`` also writes the result to a file: every value in SI with its unit, the inputs, the
 warnings and the source keys (:func:`gating_json`). It also names the project, the model file with
-its SHA-256, the build commit and the app version, as the page of ``--html`` does: the file is the
-only record of which model it belongs to. The file is written before anything is printed,
-through a temporary file as the other outputs of ``mrf``; an existing one is replaced only with
-``--force``, and the project and the input file never. A name that ends in ``.mrcast``, or a link to
-such a file, is refused also with ``--force``: the file could replace another project.
+its SHA-256 and the length unit it was read in, the build commit and the app version, as the page of
+``--html`` does: the file is the only record of which model it belongs to. The file is written
+before anything is printed, through a temporary file as the other outputs of ``mrf``; an existing
+one is replaced only with ``--force``, and the project and the input file never. A name that ends in
+``.mrcast``, or a link to such a file, is refused also with ``--force``: the file could replace
+another project.
 
 ``--html`` writes the same result as one self-contained page
 (:func:`mrfoundry.report.gating_page.render_gating_page`) by the same rules. ``--pdf`` writes the
@@ -72,6 +73,7 @@ from typing import TYPE_CHECKING, Final, TextIO
 from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
 from mrfoundry.app.cli_project_edit import _mold_top_text
+from mrfoundry.app.model_unit import unit_was_assumed
 from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT
@@ -88,7 +90,10 @@ from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, 
 from mrfoundry.report.gating_words import (
     CHOKE_ELEMENT_WORDS,
     FILTER_CRITERION_WORDS,
+    HEAD_METHOD_WORDS,
     MASS_BASIS_WORDS,
+    MOLD_CLASS_WORDS,
+    SYSTEM_TYPE_WORDS,
 )
 
 if TYPE_CHECKING:
@@ -324,14 +329,13 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         ) from exc
 
     rows = gating_rows(result.value, missing=MISSING_ASCII)
-    snap_distances_m = [ingate.snapped.snap_distance_m for ingate in result.value.ingates]
     # Every text is made before the first one is printed, so an error leaves no partial output.
     mold_top_text = _mold_top_text(mold_top)
     import_warnings = [warning.message for warning in imported.warnings]
+    unit_assumed = unit_was_assumed(loaded, imported)
     lines = gating_lines(
         rows,
         inputs=inputs,
-        snap_distances_m=snap_distances_m,
         mold_top_text=mold_top_text,
         gate_level_source=gate_level_source,
         source_keys=result.source_keys,
@@ -345,6 +349,9 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         project_name=loaded.project.name,
         model_path=reference.path,
         model_sha256=imported.sha256,
+        model_length_unit=imported.source_unit,
+        model_scale_to_m=imported.scale_to_m,
+        model_unit_assumed=unit_assumed,
         mold_top=mold_top_text,
         gate_level_source=_GATE_LEVEL_SOURCES[gate_level_source],
         build_commit=versions[BUILD_COMMIT_KEY],
@@ -358,10 +365,12 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             project_name=loaded.project.name,
             model_path=reference.path,
             model_sha256=imported.sha256,
+            model_length_unit=imported.source_unit,
+            model_scale_to_m=imported.scale_to_m,
+            model_unit_assumed=unit_assumed,
             build_commit=versions[BUILD_COMMIT_KEY],
             app_version=versions[APP_VERSION_KEY],
             inputs=inputs,
-            snap_distances_m=snap_distances_m,
             gate_level_source=gate_level_source,
             mold_top=mold_top.up,
             source_keys=result.source_keys,
@@ -482,7 +491,6 @@ def gating_lines(
     rows: GatingRows,
     *,
     inputs: GatingInputs,
-    snap_distances_m: Sequence[float],
     mold_top_text: str,
     gate_level_source: str,
     source_keys: Iterable[str],
@@ -490,8 +498,7 @@ def gating_lines(
 ) -> list[str]:
     """The printed lines of a result, one per row, without its warnings (only counted).
 
-    ``inputs`` are those the result was calculated with. ``snap_distances_m`` has the distance every
-    ingate point was moved, in the order of the ingates.
+    ``inputs`` are those the result was calculated with.
     """
     lines = [
         f"model: {NOT_VALIDATED}",
@@ -511,10 +518,7 @@ def gating_lines(
         left_out=[ingate.left_out for ingate in rows.ingates],
     )
     lines += [f"{_label(row)}: {_shown(row.cell)}" for row in rows.rows]
-    lines += [
-        f"ingate {ingate.number}: {_ingate_text(ingate, distance_m)}"
-        for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
-    ]
+    lines += [f"ingate {ingate.number}: {_ingate_text(ingate)}" for ingate in rows.ingates]
     if rows.missing_sizing is not None:
         lines.append(
             "not calculated: pour time, flow, choke, areas, ingate velocities and filters "
@@ -535,9 +539,8 @@ def _shown(cell: GatingCell) -> str:
     return f"{cell.text} {cell.unit}".rstrip()
 
 
-def _ingate_text(ingate: IngateRow, snap_distance_m: float) -> str:
-    moved_mm = m_to_mm(display_zero(snap_distance_m, LENGTH_ZERO_BELOW_M))
-    parts = [f"moved {format_significant(moved_mm, 4)} mm to the casting surface"]
+def _ingate_text(ingate: IngateRow) -> str:
+    parts = [f"moved {_shown(ingate.snap_distance)} to the casting surface"]
     parts += [
         f"{name} {_shown(cell)}"
         for name, cell in (
@@ -568,7 +571,7 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[
     head_method = (
         "effective-head method not stated"
         if mu.effective_head_method is None
-        else f"effective-head method {mu.effective_head_method}"
+        else f"determined with the effective head {HEAD_METHOD_WORDS[mu.effective_head_method]}"
     )
     mu_range = "" if mu.valid_range is None else f", valid range {mu.valid_range.format_bounds()}"
     verified = "verified" if limit.verified else "not verified"
@@ -576,11 +579,11 @@ def _input_lines(inputs: GatingInputs, *, sizing_used: bool, left_out: Sequence[
         ("liquid density", _number(inputs.density_liquid_kg_per_m3.value, _DENSITY_UNIT)),
         ("loss coefficient mu", f"{_number(mu.value)}{mu_range}, {head_method}"),
         ("gravity g", _number(inputs.gravity_m_per_s2.value, _GRAVITY_UNIT)),
-        ("mold class", str(inputs.mold_class)),
+        ("mold class", MOLD_CLASS_WORDS[inputs.mold_class]),
         (
             "gating ratio",
             f"{' : '.join(_number(part) for part in ratio.ratio)} "
-            f"(sprue bottom : runner : ingates), {ratio.system_type}",
+            f"(sprue bottom : runner : ingates), {SYSTEM_TYPE_WORDS[ratio.system_type]}",
         ),
     ]
     for_velocities = [
@@ -681,10 +684,12 @@ def gating_json(
     project_name: str,
     model_path: str,
     model_sha256: str,
+    model_length_unit: str,
+    model_scale_to_m: float,
+    model_unit_assumed: bool,
     build_commit: str,
     app_version: str,
     inputs: GatingInputs,
-    snap_distances_m: Sequence[float],
     gate_level_source: str,
     mold_top: Iterable[float],
     source_keys: Iterable[str],
@@ -698,12 +703,19 @@ def gating_json(
     ``valid_range`` of a warning, ``null`` is an open end. ``snap_distance`` is the distance the
     point of an ingate was moved to the casting surface. ``inputs`` has the inputs that are
     not in ``values`` (:func:`_json_inputs`). ``casting_model`` is the file the calculation was made
-    with: its path in the project and the SHA-256 of its content. ``program`` is the program that
-    calculated.
+    with: its path in the project, the SHA-256 of its content, the length unit it was read in,
+    whether the import assumed that unit, and the length of one such unit. ``program`` is the
+    program that calculated.
     """
     document = {
         "project_name": project_name,
-        "casting_model": {"path": model_path, "sha256": model_sha256},
+        "casting_model": {
+            "path": model_path,
+            "sha256": model_sha256,
+            "length_unit": model_length_unit,
+            "length_unit_assumed": model_unit_assumed,
+            "scale_to_meters": {"value": model_scale_to_m, "unit": "m"},
+        },
         "program": {"build_commit": build_commit, "app_version": app_version},
         "model": NOT_VALIDATED,
         "validated_against_measured_pours": False,
@@ -732,7 +744,7 @@ def gating_json(
         "ingates": [
             {
                 "number": ingate.number,
-                "snap_distance": {"value": _finite_or_none(distance_m), "unit": "m"},
+                "snap_distance": _json_cell(ingate.snap_distance),
                 "level_above_gate": _json_cell(ingate.level_above_gate),
                 "area": _json_cell(ingate.area),
                 "flow": _json_cell(ingate.flow),
@@ -741,7 +753,7 @@ def gating_json(
                 "exceeds_limit": ingate.exceeds_limit,
                 "left_out": ingate.left_out,
             }
-            for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
+            for ingate in rows.ingates
         ],
         "import_warnings": list(import_warnings),
         "warnings": [_json_warning(warning) for warning in warnings],

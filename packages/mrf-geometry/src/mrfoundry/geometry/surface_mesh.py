@@ -59,7 +59,11 @@ class ImportWarningCode(StrEnum):
     NOT_WATERTIGHT = "not_watertight"
     """The surface has holes or non-manifold edges, so it does not enclose a volume."""
     INCONSISTENT_WINDING = "inconsistent_winding"
-    """Neighboring triangles have opposite orientation."""
+    """Neighboring triangles have opposite orientation, and the import could not repair it
+    (:mod:`mrfoundry.geometry.triangle_orientation`)."""
+    TRIANGLES_TURNED = "triangles_turned"
+    """Triangles that faced the other way than their neighbors were turned at import
+    (:mod:`mrfoundry.geometry.triangle_orientation`)."""
     INVERTED = "inverted"
     """The surface, or one of its separate bodies, is closed but its normals point inwards
     (negative volume)."""
@@ -141,6 +145,10 @@ class SurfaceMesh:
         source_unit: str | None = None,
     ) -> SurfaceMesh:
         """Build a surface mesh from coordinates in meters and triangle indices.
+
+        The triangles are taken with the orientation they have. The file readers turn single
+        triangles that face the other way than their neighbors; for arrays from another source
+        call :func:`mrfoundry.geometry.triangle_orientation.orient_triangles` on the result.
 
         Args:
             vertices_m: Vertex coordinates in meters, shape ``(n, 3)``.
@@ -316,7 +324,9 @@ def check_surface_mesh(
         found.append(
             ImportWarning(
                 ImportWarningCode.INCONSISTENT_WINDING,
-                "neighboring triangles have opposite orientation; the volume is unreliable"
+                "neighboring triangles have opposite orientation and were not turned; the "
+                "volume is unreliable, and where bodies overlap, the voxel grid is empty, "
+                "whatever its spacing; repair the orientation in CAD"
                 f"{_overlap_not_checked_note(mesh)}",
             )
         )
@@ -330,7 +340,7 @@ def check_surface_mesh(
             found.append(inverted)
         overlapping = overlapping_shells(mesh, structure)
         if deflection_m is None:
-            deflection_m = _recorded_deflection_m(mesh)
+            deflection_m = recorded_deflection_m(mesh)
         crossing = _self_crossing_warning(mesh, structure, overlapping, deflection_m)
         if crossing is not None:
             found.append(crossing)
@@ -393,7 +403,7 @@ def _overlap_not_checked_note(mesh: SurfaceMesh) -> str:
     )
 
 
-def _recorded_deflection_m(mesh: SurfaceMesh) -> float:
+def recorded_deflection_m(mesh: SurfaceMesh) -> float:
     """The deflection a STEP file was tessellated with, from the import step; 0 without one."""
     if mesh.provenance is None:
         return 0.0
@@ -454,12 +464,14 @@ def _self_crossing_warning(
         ),
     )
     counted = [text.format(f"{volume_m3:.3g}") for text, volume_m3 in parts if volume_m3 > 0.0]
+    # What is enclosed twice is metal once in the analysis, and the faces in it do not cool.
+    inside_out = any(crossing.inside_out_volume_m3 > 0.0 for crossing in crossings)
+    wrong_modulus = ", so the modulus is wrong there" if inside_out else ""
     return ImportWarning(
         ImportWarningCode.SELF_CROSSING,
         f"{subject}; the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) "
-        f"{' and '.join(counted)}, and faces inside the metal can count as cooling surface, so "
-        "the modulus can be wrong there; join the parts that run through each other into one "
-        "solid in CAD, or repair the part that is turned inside out",
+        f"{' and '.join(counted)}{wrong_modulus}; join the parts that run through each other into "
+        "one solid in CAD, or repair the part that is turned inside out",
     )
 
 

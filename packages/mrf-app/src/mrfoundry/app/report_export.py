@@ -16,6 +16,7 @@ import stat
 from pathlib import Path
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.app.analysis_version_text import predates_triangle_repair
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.modulus_text import current_modulus_version
 from mrfoundry.app.path_checks import path_exists, path_is_file
@@ -23,7 +24,6 @@ from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project import LoadedProject, load_project_bytes
 from mrfoundry.project.archive import existing_regular_file, keep_owner_and_mode
-from mrfoundry.report import render_html
 
 __all__ = [
     "REPORT_FORMATS",
@@ -197,12 +197,19 @@ def read_project_once(project: Path) -> tuple[LoadedProject, str]:
 
 def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: str) -> str:
     """Return the report HTML of an already loaded project (the bytes of ``render_report_html``)."""
+    # Here, because the child processes of the window import this module and write no report.
+    from mrfoundry.app.workflow_status import current_field_analysis
+    from mrfoundry.report import render_html
+
+    current = current_field_analysis(loaded)
     return render_html(
         loaded,
         project_sha256=project_sha256,
         for_print=fmt == "pdf",
         current_modulus_version=current_modulus_version(),
         current_analysis_version=ANALYSIS_VERSION,
+        predates_triangle_repair=predates_triangle_repair,
+        current_analysis_number=None if current is None else current + 1,
     )
 
 
