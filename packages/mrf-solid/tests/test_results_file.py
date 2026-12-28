@@ -6,6 +6,7 @@ be copied into data/materials.
 
 import errno
 import hashlib
+import io
 import json
 import math
 import os
@@ -549,9 +550,11 @@ def test_the_axis_order_needs_no_second_copy_of_the_run(tmp_path: Path) -> None:
     finally:
         tracemalloc.stop()
     assert_same(loaded, given)
-    # One field, and less than half of one for the masks of the checks and for h5py.
-    assert saving < 1.5 * field_bytes
-    assert loading - before < run_bytes + 1.5 * field_bytes
+    # One field, less than half of one for the masks of the checks and for h5py, and the buffer of
+    # the open file. Its size is that of Python (8 KiB in 3.13, 128 KiB in 3.14), not of the run.
+    extra_bytes = 1.5 * field_bytes + io.DEFAULT_BUFFER_SIZE
+    assert saving < extra_bytes
+    assert loading - before < run_bytes + extra_bytes
 
 
 def test_every_name_in_the_file_holds_what_it_says(saved: Path) -> None:
