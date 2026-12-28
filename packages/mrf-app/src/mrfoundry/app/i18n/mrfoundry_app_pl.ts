@@ -3825,6 +3825,30 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>A solidification simulation is running. Stop or cancel it in its window, then close.</source>
         <translation>Trwa symulacja krzepnięcia. Zatrzymaj ją lub anuluj w jej oknie, a potem zamknij program.</translation>
     </message>
+    <message>
+        <source>&amp;Open solidification results...</source>
+        <translation>Otwórz &amp;wyniki symulacji krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Play the results file of a solidification simulation in a window of its own; no project is needed</source>
+        <translation>Odtwórz plik wyników symulacji krzepnięcia w osobnym oknie; projekt nie jest potrzebny</translation>
+    </message>
+    <message>
+        <source>Reading a results file of a solidification simulation...</source>
+        <translation>Wczytywanie pliku wyników symulacji krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished.</source>
+        <translation>Poczekaj, aż zakończy się bieżąca operacja.</translation>
+    </message>
+    <message>
+        <source>Open solidification results</source>
+        <translation>Otwórz wyniki symulacji krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Results files (*.h5);;All files (*)</source>
+        <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
