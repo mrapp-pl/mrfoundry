@@ -13,7 +13,7 @@ holds when the gaps are real, and ``V/(A - G)``, which is close to the right one
 touch there and the slits are narrower than a voxel. ``G`` is the cooling surface in the gaps
 between two bodies that the grid closes (:func:`mrfoundry.mesh.shell_gaps.closed_gap_area_m2`, which
 says what counts; a slot in one body does not). On the necks above, at 5, 2.5 and 1.25 mm voxels,
-``A - G`` is within 0.1 % of the exact area and ``V/(A - G)`` within 0.5 % of the exact modulus;
+``A - G`` is within 0.1 % of the exact area and ``V/(A - G)`` within 0.6 % of the exact modulus;
 what is left is the volume, counted in voxels for these models, and it can reach 2 % where the
 voxels do not divide the casting.
 
@@ -21,7 +21,8 @@ The second value is no bound. It is too large when some of the gaps are real and
 and too small when the slits are wider than a voxel in places, because only gaps that the grid can
 close count. A neck of 35 mm radius with 16 facets has slits up to 0.67 mm deep: at 0.22 mm voxels
 the two values are 11.1 and 11.8 mm, the exact modulus 13.5 mm. So the warning says that wider parts
-still count, and advises to join the bodies. A slit wider than a voxel everywhere has no warning.
+still count, and advises to join the bodies. Slits wider than a voxel in most places give no
+warning.
 
 Two ways to draw the neck give the right modulus without a warning, measured on the same models:
 one body, and a neck that overlaps the casting, because there is no hole for it or because it is
