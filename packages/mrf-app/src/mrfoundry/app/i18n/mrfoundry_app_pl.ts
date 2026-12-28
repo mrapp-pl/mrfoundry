@@ -823,8 +823,16 @@
         <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}), zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Computed with an older distance analysis (v{stored}, current v{current}), before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong.</source>
+        <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}), zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne.</translation>
+    </message>
+    <message>
         <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}), before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the radii of the hot spots, the shape factors, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
         <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}), zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, promienie gorących węzłów, współczynniki kształtu, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}), before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the radii of the hot spots, the shape factors, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}), zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, promienie gorących węzłów, współczynniki kształtu, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne.</translation>
     </message>
     <message>
         <source>The triangles of the model were turned after the analysis was stored.</source>
@@ -835,16 +843,36 @@
         <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>The analysis in row {row} of the Project panel ({date}) is current: show that one instead.</source>
+        <translation>Analiza w wierszu {row} panelu Projekt ({date}) jest aktualna: wyświetl ją zamiast tej.</translation>
+    </message>
+    <message>
+        <source>Computed with an older distance analysis (v{stored}, current v{current}).</source>
+        <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}).</translation>
+    </message>
+    <message>
         <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones and their moduli, the necks, the feeding routes and the padding advice taken from it can be wrong. Run the analysis again.</source>
         <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones and their moduli, the necks, the feeding routes and the padding advice taken from it can be wrong.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne.</translation>
     </message>
     <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis again.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne.</translation>
+    </message>
+    <message>
         <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
         <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong.</source>
+        <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne.</translation>
     </message>
     <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
@@ -949,6 +977,10 @@
     <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. The triangles that faced the wrong way can be the cause, so run the analysis again first. If the new analysis gives this warning too, give a finer voxel spacing or the thinnest wall thickness.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Przyczyną mogą być trójkąty o złej orientacji, więc najpierw uruchom analizę ponownie. Jeśli nowa analiza też poda to ostrzeżenie, podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. The triangles that faced the wrong way can be the cause. If the current analysis gives this warning too, give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Przyczyną mogą być trójkąty o złej orientacji. Jeśli aktualna analiza też poda to ostrzeżenie, podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. If another warning says that the triangles are not consistently oriented, repair that first: a finer voxel spacing does not fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: give a finer voxel spacing or the thinnest wall thickness.</source>

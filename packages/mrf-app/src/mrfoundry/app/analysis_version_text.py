@@ -234,7 +234,7 @@ def with_turned_surface_reason(warnings: Iterable[AnalysisWarning]) -> tuple[Ana
 
     The step cannot tell a turned surface from another model, so its warning that the volume is
     counted in whole voxels gives another model as the reason and asks for a new analysis. Here it
-    gives the triangles; :func:`old_distance_analysis_warnings` asks for the analysis.
+    gives the triangles; :func:`old_distance_analysis_warnings` says what to do.
     """
     quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
     return tuple(
@@ -245,7 +245,9 @@ def with_turned_surface_reason(warnings: Iterable[AnalysisWarning]) -> tuple[Ana
     )
 
 
-def old_distance_analysis_warnings(record: AnalysisRecord | None) -> tuple[AnalysisWarning, ...]:
+def old_distance_analysis_warnings(
+    record: AnalysisRecord | None, current_number: int | None = None
+) -> tuple[AnalysisWarning, ...]:
     """The warning for what is taken from the distance field of an older ``record``, or nothing.
 
     There are two causes: an older version of the analysis and a grid from before the import turned
@@ -253,6 +255,10 @@ def old_distance_analysis_warnings(record: AnalysisRecord | None) -> tuple[Analy
     both, because one new analysis is enough: its quantity is :data:`UNTURNED_TRIANGLES_QUANTITY`,
     with the versions as in the warning about the version alone. The warning is made when the
     results are shown and is never stored.
+
+    ``current_number`` is the number, as ``mrf info`` lists it, of an analysis of the same project
+    that is current (:func:`~mrfoundry.app.workflow_status.current_field_analysis`). The message
+    then names it instead of asking for a new analysis (issue #2775).
     """
     stored = outdated_analysis_version(record)
     unturned = predates_triangle_repair(record)
@@ -279,10 +285,15 @@ def old_distance_analysis_warnings(record: AnalysisRecord | None) -> tuple[Analy
             "triangles: the modulus, the hot spot radii, the shape factors, the feeding zones and "
             "their moduli, the necks, the feeding routes and the padding advice can be wrong"
         )
+    advice = (
+        "run the analysis again (mrf analyze)"
+        if current_number is None
+        else f"analysis {current_number} is current; use --analysis {current_number}"
+    )
     return (
         AnalysisWarning(
             code="stored_before_triangle_repair" if unturned else "old_distance_analysis",
-            message=f"{message}; run the analysis again (mrf analyze)",
+            message=f"{message}; {advice}",
             quantity=UNTURNED_TRIANGLES_QUANTITY if unturned else OLD_DISTANCE_ANALYSIS_QUANTITY,
             value=None if stored is None else float(int(stored)),
             valid_min=None if stored is None else float(int(ANALYSIS_VERSION)),
