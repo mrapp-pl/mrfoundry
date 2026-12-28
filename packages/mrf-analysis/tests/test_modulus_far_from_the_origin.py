@@ -78,18 +78,37 @@ def test_a_shared_curved_surface_counts_once(
     assert modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=2e-3)
 
 
+@pytest.mark.parametrize("distance_mm", [0.0, 1000.0, 3000.0, 5000.0, 10000.0, 30000.0])
 @pytest.mark.parametrize(
-    ("distance_m", "radius"), [(0.0, 1e-3), (0.15, 1e-3), (1.0, 2.75e-3), (10.0, 1e-2), (1e3, 1e-2)]
+    ("sections", "turned_deg"), [((96, 96), 1.3), ((48, 48), 3.7), ((96, 72), 0)]
 )
-def test_the_search_for_shared_surface_widens_only_far_from_the_origin(
-    distance_m: float, radius: float
+def test_shared_curved_surfaces_with_other_facets_count_once(
+    tmp_path: Path, sections: tuple[int, int], turned_deg: float, distance_mm: float
 ) -> None:
+    # Where the tolerance is larger than the gap between the facets, both surfaces are kept, tilted
+    # against each other by the angle of a facet. Both counted: 28 % too much area at 5 m.
+    cylinders = [
+        trimesh.creation.cylinder(radius=5.0, height=20.0, sections=count) for count in sections
+    ]
+    turn = np.eye(4)
+    turn[:3, :3] = Rotation.from_euler("z", turned_deg, degrees=True).as_matrix()
+    cylinders[1].apply_transform(turn)
+    cylinders[1].apply_translation([0.0, 0.0, 10.0])
+    mesh = _read_stl(tmp_path, cylinders, distance_mm, 3.0)
+
+    modulus = casting_modulus(generate_voxel_grid(mesh, 0.7e-3).grid, mesh)
+
+    # The smooth cylinder of 30 mm; its facets take off up to 0.2 %.
+    exact_m2 = 2.0 * math.pi * 5.0 * (30.0 + 5.0) * 1e-6
+    assert modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=6e-3)
+
+
+def test_the_search_for_shared_surface_widens_only_far_from_the_origin() -> None:
     # A wider search takes longer, so a model near the origin keeps the narrow one.
-    box = trimesh.creation.box(bounds=[[distance_m] * 3, [distance_m + 0.1] * 3])
-    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+    def extra_tilt(distance_m: float) -> float:
+        box = trimesh.creation.box(bounds=[[distance_m] * 3, [distance_m + 0.1] * 3])
+        mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+        return float(surface_attribution._extra_tilt_rad(mesh).max())
 
-    found = surface_attribution._coplanar_search_radius(mesh)
-
-    if radius == 1e-3:
-        assert found == radius
-    assert found == pytest.approx(radius, rel=0.15)
+    assert extra_tilt(0.0) == extra_tilt(0.15) == 0.0
+    assert 0.0 < extra_tilt(1.0) < extra_tilt(10.0) < 1e-3

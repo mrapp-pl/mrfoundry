@@ -315,8 +315,9 @@ def _void_shells(
     ]
     diagonal = mesh.diagonal_m
     voids: set[int] = set()
+    contact_m = mesh.contact_tolerance_m
     for k in np.flatnonzero(inwards).tolist():
-        points = _test_points(triangles[members[k]], volumes[k], mesh.contact_tolerance_m)
+        points = _test_points(triangles[members[k]], volumes[k], contact_m)
         inside = np.zeros(len(points), dtype=bool)
         for body in bodies:
             inside |= _enclosures(points, body, diagonal) > 0
@@ -613,6 +614,7 @@ def covered_by_own_shell(
     diagonal = mesh.diagonal_m
     covered = np.zeros(len(points_m), dtype=bool)
     shell_of_point = structure.face_shell[face_index]
+    contact_m = mesh.contact_tolerance_m
     for k in np.unique(shell_of_point).tolist():
         shell = structure.shells[k]
         own = np.flatnonzero(shell_of_point == k)
@@ -621,7 +623,7 @@ def covered_by_own_shell(
         lengths = np.linalg.norm(normals, axis=1)
         lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
         away = math.copysign(1.0, shell.volume_m3) * normals / lengths[:, None]
-        off = points_m[own] + mesh.contact_tolerance_m * away
+        off = points_m[own] + contact_m * away
         faces = mesh.faces[shell.face_indices]
         geometry = _ShellGeometry(mesh.vertices_m, faces, mesh.vertices_m[faces], shell.volume_m3)
         covered[own] = _enclosures(off, geometry, diagonal) > 0
