@@ -211,6 +211,8 @@ print(RISER_COMPARISON_LIMITS)
 
 `order` is `before`, `after`, `same` or `unknown`, and `solid_after_casting_s` is the difference in seconds, negative when the riser was solid first. If only one of the two was solid at the end of the run, that one was first: the order is known, the difference is `None`, and `describe()` says how large it is at least, unless the time is that of the end of the run. The order is unknown when neither was solid, or when one has no voxel. If the run ended before all metal was solid, a body that was solid can still have melted again later.
 
+`describe_early()` gives a line for the table of results when the riser was solid before the casting, and `None` for any other riser: `riser 'small' was solid after 2.521 s, before the casting (5.257 s): from then on it feeds nothing`. It is an observation of the calculated times, without a threshold. `mrf solidify` prints it in a line `note on body ...:`.
+
 It is not a verdict:
 
 - It compares with the whole casting, not with the part that the riser is meant to feed. A small riser on a thin part can be solid before a thick part that belongs to another riser, and still do its work.
