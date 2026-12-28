@@ -30,12 +30,14 @@ from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
 __all__ = [
     "CONVERGENCE_NOTE",
+    "FIRST_SURFACE_DISTANCE_VERSION",
     "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
     "NEWER_DISTANCE_ANALYSIS_QUANTITY",
     "OLD_DISTANCE_ANALYSIS_QUANTITY",
     "PADDING_NOTE",
     "UNTURNED_TRIANGLES_QUANTITY",
     "advises_padding",
+    "measured_to_voxel_centers",
     "newer_analysis_version",
     "newer_distance_analysis_warnings",
     "old_distance_analysis_warnings",
@@ -56,13 +58,18 @@ CONVERGENCE_NOTE: Final = (
     "the check calculates new distance fields with the current version, so its numbers cannot be "
     "compared with those of the stored field"
 )
-"""Shown with the convergence check of a field of an older version; the general warning
-(:func:`old_distance_analysis_warnings`) does not know of the check."""
+"""Shown with the convergence check of a field that was :func:`measured_to_voxel_centers`; the
+general warning (:func:`old_distance_analysis_warnings`) does not know of the check."""
 PADDING_NOTE: Final = (
     "the deficits come from the old distance field, so the padding of the necks can be too small"
 )
-"""Shown with the advice to pad necks (:func:`advises_padding`) from a field of an older version."""
+"""Shown with the advice to pad necks (:func:`advises_padding`) from a field that was
+:func:`measured_to_voxel_centers`."""
 
+FIRST_SURFACE_DISTANCE_VERSION: Final = 5
+"""The first version of the distance analysis
+(:data:`~mrfoundry.analysis.distance_analysis.ANALYSIS_VERSION`) that measured to the surface of the
+casting and not to the voxel centers outside it."""
 FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 17
 """The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
 from a surface with the triangles turned at import."""
@@ -76,6 +83,15 @@ def outdated_analysis_version(record: AnalysisRecord | None) -> str | None:
     if record is None or not record.is_older_than(ANALYSIS_VERSION):
         return None
     return record.version
+
+
+def measured_to_voxel_centers(record: AnalysisRecord | None) -> bool:
+    """Whether the stored field is of a version before :data:`FIRST_SURFACE_DISTANCE_VERSION`.
+
+    The radii of such a field can be wrong for any casting. A field of version 5 differs from one of
+    version 6 only where a body or a cavity runs through itself; the general warning covers it.
+    """
+    return record is not None and record.is_older_than(str(FIRST_SURFACE_DISTANCE_VERSION))
 
 
 def advises_padding(routes: FeedingAnalysis) -> bool:
