@@ -248,7 +248,7 @@ def test_a_runner_that_cannot_be_closed_does_not_stop_the_exit_handler(
         # The first, because the order of the set of runners is not known.
         closed.append(process)
         if len(closed) == 1:
-            raise OSError("cannot end it")
+            raise RuntimeError("cannot end it")
         close(process)
 
     monkeypatch.setattr(SolverProcess, "close", fail_the_first)
@@ -778,9 +778,12 @@ def test_the_priority_option_is_honored(
     lowered: list[bool] = []
     monkeypatch.setattr(solver_process, "_lower_priority", lambda: lowered.append(True))
     here, there = multiprocessing.Pipe(duplex=False)
+    child_end: Any = there  # ``Any`` for mypy on Windows, as in the test of the closed parent end
     # In a thread: the job runner ignores SIGINT only in a main thread.
     ended = _start_thread(
-        lambda: solver_process._run_job(there, jobs.count_to, (1,), below_normal_priority, there)
+        lambda: solver_process._run_job(
+            child_end, jobs.count_to, (1,), below_normal_priority, child_end
+        )
     )
     assert ended.wait(CANCEL_LIMIT_S)
     messages = [here.recv(), _received_result(here)]
@@ -819,8 +822,11 @@ def test_a_failed_priority_change_is_sent_to_the_parent_as_a_warning(
 
     monkeypatch.setattr(solver_process, "_lower_priority", fail)
     here, there = multiprocessing.Pipe(duplex=False)
+    child_end: Any = there  # ``Any`` for mypy on Windows, as in the test of the closed parent end
     # In a thread: the job runner ignores SIGINT only in a main thread.
-    ended = _start_thread(lambda: solver_process._run_job(there, jobs.count_to, (0,), True, there))
+    ended = _start_thread(
+        lambda: solver_process._run_job(child_end, jobs.count_to, (0,), True, child_end)
+    )
     assert ended.wait(CANCEL_LIMIT_S)
     messages = [here.recv(), _received_result(here)]
     here.close()
