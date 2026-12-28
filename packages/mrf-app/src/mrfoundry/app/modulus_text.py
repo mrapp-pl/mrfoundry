@@ -52,7 +52,9 @@ __all__ = [
     "comparison_mm",
     "current_modulus_version",
     "deviation_percent",
+    "has_volume",
     "modulus_texts",
+    "newer_modulus_version",
     "outdated_modulus_version",
     "volume_count_reason",
     "volume_is_counted",
@@ -168,6 +170,11 @@ def volume_count_reason(warnings: Iterable[AnalysisWarning]) -> VolumeFallback |
     return None
 
 
+def has_volume(record: ModulusRecord) -> bool:
+    """Whether any voxel lies in the casting; without one there is no volume to describe."""
+    return record.volume_m3 > 0.0
+
+
 def volume_is_counted(record: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> bool:
     """Whether the volume of a stored modulus was counted in whole voxels.
 
@@ -228,6 +235,17 @@ def outdated_modulus_version(record: ModulusRecord | None) -> str | None:
     analysis again. ``None`` for a current record and for an analysis without a modulus.
     """
     if record is None or not record.is_older_than(MODULUS_METHOD_VERSION):
+        return None
+    return record.version
+
+
+def newer_modulus_version(record: ModulusRecord | None) -> str | None:
+    """The stored method version when it is newer than the current one, else ``None``.
+
+    A later version of the program stored such a modulus. It is shown with a notice to update the
+    program: running the analysis again here would only add a result of an older method.
+    """
+    if record is None or not record.is_newer_than(MODULUS_METHOD_VERSION):
         return None
     return record.version
 

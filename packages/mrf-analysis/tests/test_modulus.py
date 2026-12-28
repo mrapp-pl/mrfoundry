@@ -29,6 +29,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -548,12 +549,50 @@ def test_a_counted_volume_gives_no_interval_and_says_why() -> None:
         assert counted.code is WarningCode.LOW_CONFIDENCE
         assert counted.quantity == MODULUS_VOLUME_COUNTED_QUANTITIES[reason]
         assert "counted in whole voxels" in counted.message
+        assert "lies between" not in surface.message
+        if reason is VolumeFallback.UNKNOWN_ORIENTATION:
+            assert surface.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY
+            continue
         assert surface.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
         assert "may be too large" in surface.message
-        assert "lies between" not in surface.message
     undetermined = count_volume(grid, grid.mask, VolumeFallback.UNDETERMINED_CELLS)
     warnings = casting_modulus(grid, mesh, volumes=undetermined).warnings
     assert "join the bodies into one in the CAD program" in warnings[0].message
+
+
+def test_an_unknown_orientation_asks_for_a_repair_and_not_for_a_finer_spacing() -> None:
+    # Issue #2571: the overlap of the bodies is empty at any spacing, and the modulus was called
+    # too large although the missing metal makes it too small (8.0 instead of 12.4 mm at 4 mm).
+    # A block with a riser that reaches its bottom, half the triangles of the block reversed.
+    parts = [
+        t0.boxes_union_mesh([(lower, upper)])
+        for lower, upper in (
+            ((0.0, 0.0, 0.0), (0.12, 0.08, 0.04)),
+            ((0.03, 0.01, 0.0), (0.09, 0.07, 0.12)),
+        )
+    ]
+    vertices = np.vstack([part.vertices for part in parts])
+    faces = np.vstack([parts[0].faces, parts[1].faces + len(parts[0].vertices)])
+    clean = SurfaceMesh.from_arrays(vertices, faces)
+    faces[: len(parts[0].faces) // 2] = faces[: len(parts[0].faces) // 2, ::-1]
+    mesh = SurfaceMesh.from_arrays(vertices, faces)
+    result = casting_modulus(generate_voxel_grid(mesh, 0.004).grid, mesh)
+    assert result.volume_fallback is VolumeFallback.UNKNOWN_ORIENTATION
+    quantities = [w.quantity for w in result.warnings]
+    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY not in quantities
+    (warning,) = (
+        w
+        for w in result.warnings
+        if w.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY
+    )
+    assert "repair the orientation in CAD" in warning.message
+    assert "the modulus can be too large or too small" in warning.message
+    assert "may be too large" not in warning.message
+    assert "finer voxel spacing" not in warning.message
+    exact = casting_modulus(generate_voxel_grid(clean, 0.004).grid, clean)
+    assert exact.modulus_m is not None
+    assert result.modulus_m is not None
+    assert result.modulus_m < exact.modulus_m
 
 
 def test_the_unattributed_surface_is_judged_for_every_region_by_itself() -> None:

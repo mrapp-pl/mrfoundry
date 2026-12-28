@@ -22,6 +22,7 @@ from mrfoundry.cad import (
     is_valid,
     make_t0_solid,
     shape_signature,
+    t0_solids,
     volume_m3,
     write_step,
 )
@@ -321,3 +322,14 @@ def test_junction_has_the_faces_and_volume_of_its_box_union(solid: t0.T0Solid) -
     assert is_valid(shape)
     assert shape_signature(shape).faces == JUNCTION_FACES[solid.name]
     assert volume_m3(shape) == pytest.approx(solid.volume_m3, rel=STEP_VERIFY_RTOL)
+
+
+def test_an_invalid_junction_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No junction is known that OCCT builds invalid with the right faces and volume.
+    monkeypatch.setattr(t0_solids, "is_valid", lambda _solid: False)
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"^T0 l_junction is not a valid solid: the smallest distance between box faces is ",
+    ):
+        make_t0_solid(t0.l_junction(WALL_M, SIZE_M, SIZE_M))

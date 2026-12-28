@@ -147,6 +147,23 @@ def test_a_link_loop_raises_eloop_naming_the_output(
     assert {p.name: os.readlink(p) for p in links.iterdir()} == before
 
 
+def test_a_folder_that_is_a_link_loop_is_said_to_be_unusable(dirs: tuple[Path, Path]) -> None:
+    _, links = dirs
+    folder = links / "loop"
+    _symlink("loop", folder)
+    output = folder / "report.html"
+
+    with pytest.raises(OSError, match="cannot be used") as caught:
+        write_report_bytes(output, b"new")
+
+    assert caught.value.errno == errno.ELOOP
+    assert caught.value.filename == str(output)
+    assert caught.value.strerror == (
+        "cannot write the report: its folder "
+        f"{str(folder)!r} cannot be used: {os.strerror(errno.ELOOP)}"
+    )
+
+
 def test_a_link_to_the_project_file_is_still_refused(dirs: tuple[Path, Path]) -> None:
     real, links = dirs
     project = real / "p.mrcast"

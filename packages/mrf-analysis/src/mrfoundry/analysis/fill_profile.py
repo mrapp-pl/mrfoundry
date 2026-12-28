@@ -32,13 +32,13 @@ surface it is the volume of the facets.
 Voids, separate bodies and overlaps
 -----------------------------------
 
-The surface must be watertight and consistently oriented, and none of its bodies may face
-inwards (:func:`~mrfoundry.geometry.surface_mesh.check_surface_mesh`); otherwise volumes would
-be subtracted without notice, so the function raises. A void inside a body is subtracted: no
-metal goes there. Separate bodies are added, and a gap between them holds no volume. Bodies
-that overlap (or lie inside one another) count more than once where they do, and the result
-carries a ``low_confidence`` warning; merge them in CAD. A void that reaches out of its body
-can make the volume fall with the level, which no casting does, and raises too.
+The surface must be watertight and consistently oriented, and none of its bodies may face inwards
+(:func:`~mrfoundry.geometry.surface_mesh.check_surface_mesh`); otherwise volumes would be subtracted
+without notice, so the function raises. A void inside a body is subtracted: no metal goes there.
+Separate bodies are added, and a gap between them holds no volume. Bodies that overlap (or lie
+inside one another) count more than once where they do, as does a body that runs through itself, and
+the result carries a ``low_confidence`` warning; merge them in CAD. A void that reaches out of its
+body can make the volume fall with the level, which no casting does, and raises too.
 
 Levels
 ------
@@ -231,7 +231,8 @@ __all__ = [
 ]
 
 FILL_VOLUME_QUANTITY: Final = "cumulative_volumes_m3"
-"""Quantity of the warning that overlapping bodies count more than once in the profile."""
+"""Quantity of the warning that bodies that overlap or run through themselves count more than once
+in the profile."""
 
 FILL_HEAD_ERROR_QUANTITY: Final = "effective_head_error_bound"
 """Quantity of the warning that the levels do not resolve the shape of the casting."""
@@ -303,14 +304,16 @@ def _layer_count(value: object) -> int:
 
 
 def _overlap_warnings(mesh: SurfaceMesh) -> tuple[RuleWarning, ...]:
-    """Return the warning about overlapping bodies; raise when the volume has no meaning."""
+    """Return the warnings about bodies that overlap or run through themselves; raise when the
+    volume has no meaning."""
     problems = [
         warning
         for warning in check_surface_mesh(mesh, source_unit=mesh.source_unit or "m")
         if warning.code is ImportWarningCode.NOT_WATERTIGHT
         or warning.code in VOLUME_UNRELIABLE_CODES
     ]
-    fatal = [w for w in problems if w.code is not ImportWarningCode.OVERLAPPING_SHELLS]
+    counted_twice = (ImportWarningCode.OVERLAPPING_SHELLS, ImportWarningCode.SELF_CROSSING)
+    fatal = [w for w in problems if w.code not in counted_twice]
     if fatal:
         details = "; ".join(warning.message for warning in fatal)
         raise ValueError(f"the surface mesh does not enclose the casting volume: {details}")
@@ -320,8 +323,8 @@ def _overlap_warnings(mesh: SurfaceMesh) -> tuple[RuleWarning, ...]:
             quantity=FILL_VOLUME_QUANTITY,
             message=(
                 "the fill volume profile adds the bodies and subtracts the voids one by one, so "
-                "where they overlap its volumes, and an effective head from them, are not those "
-                f"of the casting: {warning.message}"
+                "where they overlap or run through themselves its volumes, and an effective head "
+                f"from them, are not those of the casting: {warning.message}"
             ),
         )
         for warning in problems
@@ -405,7 +408,8 @@ def _leveled(volumes: NDArray[np.float64]) -> NDArray[np.float64]:
     if np.max(leveled - volumes) > _ROUNDING_FRACTION * volumes[-1]:
         raise ValueError(
             "the volume below a level falls as the level rises, so the surface mesh does not "
-            "bound a casting: a void reaches out of its body; repair the model in CAD"
+            "bound a casting: a void reaches out of its body, or a part is turned "
+            "inside out; repair the model in CAD"
         )
     return leveled
 
@@ -703,12 +707,13 @@ def fill_volume_profile(
             profile can have more levels than that, up to :data:`MAX_LAYER_COUNT` + 2.
 
     Returns:
-        :class:`FillVolumeProfile` in ``"m3"``, the unit of the volumes. When bodies of the
-        mesh overlap, a ``low_confidence`` warning on :data:`FILL_VOLUME_QUANTITY` says that
-        their overlap counts more than once. When the levels do not resolve flat or nearly
-        flat parts, a ``low_confidence`` warning on :data:`FILL_HEAD_ERROR_QUANTITY` holds the
-        bound on the relative error of the effective head: that at the given metal level, or the
-        largest of a series of metal levels when none is given or it fills nothing.
+        :class:`FillVolumeProfile` in ``"m3"``, the unit of the volumes. When bodies of the mesh
+        overlap or run through themselves, a ``low_confidence`` warning on
+        :data:`FILL_VOLUME_QUANTITY` says that the overlap counts more than once. When the levels do
+        not resolve flat or nearly flat parts, a ``low_confidence`` warning on
+        :data:`FILL_HEAD_ERROR_QUANTITY` holds the bound on the relative error of the effective
+        head: that at the given metal level, or the largest of a series of metal levels when none is
+        given or it fills nothing.
 
     Raises:
         ValueError: The surface is open, inconsistently oriented or has a body that faces

@@ -22,7 +22,8 @@ from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.project_panel import ProjectPanel
 from mrfoundry.app.side_panel import BREAK_OPPORTUNITY, WrapAnywhereLabel, break_long_words
 from mrfoundry.app.touching_faces import TouchingFaces
-from mrfoundry.project import Project
+from mrfoundry.project import Project, ProvenanceStep
+from mrfoundry.workflow import IMPORT_STEP_NAME
 
 pytestmark = pytest.mark.gui
 
@@ -45,7 +46,12 @@ def _import_result(name: str) -> Any:
         faces=np.zeros((12, 3), dtype=int),
     )
     return SimpleNamespace(
-        mesh=mesh, source_path=Path(name), reader="stl", source_unit="mm", warnings=[]
+        mesh=mesh,
+        source_path=Path(name),
+        reader="stl",
+        source_unit="mm",
+        warnings=[],
+        provenance=ProvenanceStep(name=IMPORT_STEP_NAME, timestamp=datetime.now(UTC)),
     )
 
 
@@ -258,6 +264,7 @@ def test_text_copied_from_the_label_has_no_break_opportunities(qapp: QApplicatio
     label.setFocus()
     label.select_all()
     QTest.keyClick(label, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(label, Qt.Key.Key_Shift)  # no modifier stays held
     assert QGuiApplication.clipboard().text() == text
     label.deleteLater()
 
@@ -269,6 +276,7 @@ def test_several_copied_lines_have_no_break_opportunities(model_panel: ModelPane
     label.setFocus()
     label.select_all()
     QTest.keyClick(label, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(label, Qt.Key.Key_Shift)  # no modifier stays held
     assert QGuiApplication.clipboard().text() == model_panel.info_text()
 
 
@@ -376,6 +384,7 @@ def test_ctrl_c_without_a_selection_leaves_the_clipboard_alone(qapp: QApplicatio
     label.setFocus()
     QGuiApplication.clipboard().setText("before")
     QTest.keyClick(label, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(label, Qt.Key.Key_Shift)  # no modifier stays held
     assert QGuiApplication.clipboard().text() == "before"
     label.deleteLater()
 

@@ -1,12 +1,23 @@
 # The solidification results file format
 
-Reference for the file that holds the result of one solidification run, as implemented in `packages/mrf-solid/src/mrfoundry/solid/results_file.py`, **format version 2** (`RESULTS_FORMAT_VERSION`). If code and document disagree, the code wins. Terms are in [GLOSSARY.md](GLOSSARY.md); the method behind the numbers is ADR 0014.
+Reference for the file that holds the result of one solidification run, as implemented in `packages/mrf-solid/src/mrfoundry/solid/results_file.py`, **format version 4** (`RESULTS_FORMAT_VERSION`). If code and document disagree, the code wins. Terms are in [GLOSSARY.md](GLOSSARY.md); the method behind the numbers is ADR 0014.
 
 ```python
 from mrfoundry.solid import load_solidification_result, save_solidification_result
 
 save_solidification_result(result, "results.h5")
 result = load_solidification_result("results.h5")
+```
+
+This saves what the solver knows. For a run of the [workflow](solidification-workflow.md) use `save_solidification_run`, which adds the warnings and the provenance of the workflow; `load_solidification_result` reads both files:
+
+```python
+from mrfoundry.workflow import save_solidification_run
+
+save_solidification_run(run, "results.h5")
+result = load_solidification_result("results.h5")
+result.warnings  # all warnings of the run
+result.workflow_provenance["pour_temperature"]["source_keys"]
 ```
 
 Every field of `SolidificationResult` comes back unchanged, floats bit for bit, with NaN and an infinite step limit included. The only exception is a NaN inside a warning, which comes back as the standard NaN.
@@ -20,9 +31,13 @@ Attributes of the root group:
 | Attribute | Type | Value |
 |---|---|---|
 | `format` | text of fixed length | `mrfoundry-solidification-results` |
-| `format_version` | integer | `2` |
+| `format_version` | integer | `4` |
 
 These two attributes keep their name, type and place in every later version, so an older mrFOUNDRY can always tell that a file is newer.
+
+**Versions.** Version 4 added the name `bodies` to `workflow_provenance_json` and changed nothing else. Version 3 is still read: its `bodies` comes back as `None`, which means that the times of the bodies are not known.
+
+Version 3 added the optional dataset `workflow_provenance_json` and changed nothing else. It needed a new number because the reader of version 2 refuses every dataset it does not know: it would have called such a file damaged, while now it says that the file is newer. Version 2 is still read; a file of version 2 that holds the new dataset is refused. New files always have version 4.
 
 Version 1 had the arrays of the grid in the order `(nx, ny, nz)` and no attribute `axes`. No release wrote it, so there is no reader for it: loading such a file fails with a message that says to run the simulation again.
 
@@ -64,6 +79,7 @@ Scalar datasets with one text of fixed length, UTF-8, strict JSON: no `NaN` or `
 | `run_json` | Everything that is neither an array, a warning nor the provenance; see below. |
 | `warnings_json` | A list of the warnings (`mrfoundry.core.validity.RuleWarning`), each with `code` (a value of `WarningCode` in the same module), `message`, `quantity`, `value` (or `null`) and `valid_range` (`null`, or `min`, `max` and `unit`). A non-finite number is the text `"Infinity"`, `"-Infinity"` or `"NaN"`. |
 | `provenance_json` | `SolidificationResult.provenance`: the solver, the resolved materials, the initial and outer conditions and the settings of the run. |
+| `workflow_provenance_json` | `SolidificationResult.workflow_provenance`: what the workflow knew and the solver does not; see below. Missing in a file saved with `save_solidification_result` from a result of the solver. |
 
 The names in `run_json`:
 
@@ -73,11 +89,26 @@ The names in `run_json`:
 - `time_step`: `time_step_s`, `limit_s` (a number, or the text `"Infinity"` when no heat can flow), `safety_factor`, `limiting_material` (or `null`) and `step_count`.
 - `end_time_s`, `remelted_cells`, `assumptions` and `source_keys`.
 
+The names in `workflow_provenance_json`, all of them required:
+
+- `workflow`: `name` and `version` of the workflow.
+- `model_sha256`: SHA-256 of the model file, the same as in the `.mrcast` project of the run. It is the link to the model and the project. `null` for a run from a surface mesh.
+- `casting_surface_sha256`: SHA-256 of the surface of the casting: its vertices in m (float64), then its triangles (int64), both little-endian.
+- `pour_temperature` and `mold_temperature`: `value_k`, `source_keys` (empty without a source) and `origin`: `caller` (the inputs of the run), `project_override` (a value set for the project), `profile` (the foundry profile) or `public` (the public data).
+- `estimate`: `cells`, `metal_cells`, `memory_bytes`, `time_step_s`, `time_steps` and `limiting_material`, as estimated before the run. The last three can be `null`. The estimated duration is left out: it is measured on the machine, and two equal runs should give equal files.
+- `bodies`: when each metal body froze, such as one of several risers: a list with one object per body, the casting first, or `null` when it is not known, because the result was loaded from a file of version 3. The names of an object:
+  - `name` and `category` (`casting`, `riser` or `gating`) of the body.
+  - `volume_m3`: volume of the cells that the body keeps. A cell where bodies overlap counts only for the body that got it. `0` for a body without a cell.
+  - `last_solidification_time_s`: when its last cell became fully solid; `null` when part of it was not solid at the end, or when it has no cell.
+  - `unfinished_volume_m3`: volume of its cells that were not fully solid at the end.
+
+**Warnings of a workflow run.** `save_solidification_run` writes all warnings of the run to `warnings_json`, in the order of `SolidificationRun.warnings`. A warning of the import has a code that is not a `WarningCode`. It gets the code `low_confidence`, and its own code goes into the quantity, for example `import.not_watertight`. If its message names the model file, the file says "the model file" instead.
+
 ## 4. Writing
 
 - `save_solidification_result` first checks that the result is one the solver could have returned (section 5, last row but one). It raises `ValueError` if not, so whatever is saved can be loaded.
 - The file is written to a temporary file `.<name>.*.tmp` in the same folder, synced and moved into place with `os.replace`. If anything fails, a full disk included, the temporary file is removed and an existing file stays as it was.
-- Symbolic links, file mode and owner follow the rules of `.mrcast` files ([mrcast-format.md](mrcast-format.md), section 1).
+- Symbolic links, file mode and owner follow the rules of `.mrcast` files ([mrcast-format.md](mrcast-format.md), section 1). A device, a named pipe or a socket is never replaced (section 6 there).
 - The same result gives the same bytes with the same version of the HDF5 library: no time stamp is stored.
 
 ## 5. Reading: how problems are reported
@@ -109,7 +140,7 @@ Limits, both software safety limits and not physical constants:
 - `DEFAULT_MAX_RESULTS_BYTES`, 8 GiB for all datasets. Everything that is read stays in memory, and a load needs memory for one more field while it turns the axes. It holds four output states with a solid fraction on the largest grid that `mrf-mesh` builds by default (1e8 cells). Pass `max_uncompressed_bytes` for more; saving has the same limit, so that a file which was saved also opens with the default. A file saved with a raised limit needs the raised limit to load as well.
 - `MAX_JSON_BYTES`, 16 MiB per document, because parsed JSON can take tens of times the memory of its text. The documents grow with the materials, the thermocouples, the warnings and the requested output times (they are in the provenance): a run with a million irregular output times gives 18 MB and is refused when it is saved. This limit cannot be raised.
 
-What the checks do not cover: whether the values are plausible (a temperature of 1e9 K or a solid fraction of 2 loads), whether the freezing times agree with the solid fraction of the output states, and whether the provenance agrees with the rest of the file. It is returned as it is. Also, the structures of the file are parsed by the HDF5 library itself, so its own defects remain a risk for a file made to attack it. A SHA-256 finds damage; it does not prove who wrote the file.
+What the checks do not cover: whether the values are plausible (a temperature of 1e9 K or a solid fraction of 2 loads), whether the freezing times agree with the solid fraction of the output states, and whether the provenance and the times in `bodies` agree with the rest of the file. Both are returned as they are. An object of `bodies` is checked in itself only: its unfinished volume is not larger than its volume, and it has a time exactly when it has a volume and all of it is solid. Also, the structures of the file are parsed by the HDF5 library itself, so its own defects remain a risk for a file made to attack it. A SHA-256 finds damage; it does not prove who wrote the file.
 
 ## 6. Opening it in a viewer
 
@@ -125,5 +156,11 @@ What the checks do not cover: whether the values are plausible (a temperature of
 
 ## 7. Not in the file
 
+- **Which body each cell belongs to.** `bodies` gives the time of each riser, but the fields do not say which cells are its own: risers of one material share a material ID.
 - **The results of observers**, such as the regions of `LiquidRegions` and the fields of `Niyama`. The warnings and the provenance in the file still name them. The caller has to store the results.
-- No link to a `.mrcast` project; how a project refers to a results file is not defined yet.
+- **The warnings and the provenance of the workflow, if the file was saved with `save_solidification_result(run.result, ...)`.** Such a file can look clean although the run said that its result is not reliable. Use `save_solidification_run`.
+- The rest of `SolidificationRun`: the times of the regions, the wall-clock times, the estimated duration, and from its provenance the time of the run, the tool versions, the profile, the grid, the limits, the sand thickness and the hashes of the other bodies.
+- The name of the project and the name and path of the model file. A file that is passed on should not give them away.
+- How a `.mrcast` project refers to a results file is not defined yet.
+
+**Names that are in the file.** The id of the foundry profile can be in the file, in source keys (`profile:<id>@...`) and in warnings, and it can name the foundry. It stays because it is the link to the source of a value. The names of the bodies are there too, in `bodies` of `workflow_provenance`, and they can be in warnings and in the provenance of the solver. Before you pass a file on, look for both in `warnings`, `provenance` and `workflow_provenance` of the loaded result.

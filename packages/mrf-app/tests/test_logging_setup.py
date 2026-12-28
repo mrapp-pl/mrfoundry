@@ -21,6 +21,7 @@ from mrfoundry.app.logging_setup import (
     configure_file_logging,
     current_log_file,
     install_excepthooks,
+    log_file_write_error,
 )
 from mrfoundry.app.main import setup_logging
 
@@ -551,6 +552,77 @@ def test_a_log_file_that_cannot_be_opened_again_gives_one_line(
     assert text.endswith("mrfoundry.demo: after\n")
 
 
+def test_the_write_error_is_known_while_records_are_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert log_file_write_error() is None  # no log file is configured
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    logger = logging.getLogger("mrfoundry.demo")
+    logger.warning("before")
+    assert log_file_write_error() is None
+    disk.free = 0
+    logger.warning("lost 1")
+    for _ in range(2):  # asking neither counts as a lost record nor ends the loss
+        assert log_file_write_error() == os.strerror(errno.ENOSPC)
+    logger.warning("lost 2")
+    disk.free = None
+    # Right also before the next record; the note is written once.
+    assert log_file_write_error() is None
+    logger.warning("after")
+    text = path.read_text(encoding="utf-8")
+    assert text.count("log record(s) lost here") == 1
+    assert "2 log record(s) lost here" in text
+    assert "lost 1" not in text
+    assert text.index("before") < text.index("lost here") < text.index("after")
+
+
+def test_the_write_error_is_the_newest_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    disk.free = 0
+    logging.getLogger("mrfoundry.demo").warning("lost")
+
+    def no_access(handler: logging.FileHandler) -> io.TextIOWrapper:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), handler.baseFilename)
+
+    monkeypatch.setattr(logging.FileHandler, "_open", no_access)
+    assert log_file_write_error() == os.strerror(errno.EACCES)
+
+
+@pytest.mark.gui
+def test_about_says_that_the_log_file_cannot_be_written_until_it_can(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    qapp: "QApplication",
+    dispose_window: "Callable[[QApplication, MainWindow], None]",
+) -> None:
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = create_main_window(qapp, settings, language="en", view_3d=False)
+    reason = os.strerror(errno.ENOSPC)
+    try:
+        disk.free = 0
+        logging.getLogger("mrfoundry.demo").warning("lost")
+        assert window.about_text().endswith(
+            f"\n\nThe log file {path} cannot be written: {reason}. Messages are being lost."
+        )
+        assert "Log file:" not in window.about_text()
+        window.set_language("pl")
+        assert window.about_text().endswith(
+            f"\n\nNie można zapisać pliku dziennika {path}: {reason}. Komunikaty są tracone."
+        )
+        disk.free = None
+        assert window.about_text().endswith(f"\n\nPlik dziennika: {path}")
+        window.set_language("en")
+        assert window.about_text().endswith(f"\n\nLog file: {path}")
+    finally:
+        window.set_language("en")
+        dispose_window(qapp, window)
+
+
 class _RaisesOSError:
     def __str__(self) -> str:
         raise OSError("not an error of the log file")
@@ -583,3 +655,25 @@ def test_an_error_in_the_log_call_is_still_reported_with_its_traceback(
     text = path.read_text("utf-8")
     assert text.endswith("mrfoundry.demo: after\n")
     assert "lost here" not in text
+
+
+def test_a_file_name_that_is_not_utf8_is_logged_with_an_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # pytest's own handler on the root logger is not under test here.
+    monkeypatch.setattr(logging.getLogger(ROOT_LOGGER_NAME), "propagate", False)
+    path = configure_file_logging(tmp_path)
+    logger = logging.getLogger("mrfoundry.demo")
+    name = b"gear\xff.mrcast".decode("utf-8", "surrogateescape")  # as Python reads it on Linux
+    logger.error("project %s: failed", name)
+    try:
+        raise ValueError(f"cannot read {name}")
+    except ValueError:
+        logger.exception("the technical reason")
+    logger.error("project %s: failed", "gięcie.mrcast")
+    assert capsys.readouterr().err == ""
+    text = path.read_text("utf-8")
+    assert "mrfoundry.demo: project gear\\udcff.mrcast: failed\n" in text
+    assert "Traceback (most recent call last)" in text
+    assert "ValueError: cannot read gear\\udcff.mrcast\n" in text
+    assert text.endswith("mrfoundry.demo: project gięcie.mrcast: failed\n")

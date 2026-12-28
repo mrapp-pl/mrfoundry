@@ -17,7 +17,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import ValidityRange, WarningCode
 from mrfoundry.rules.riser import (
     CHVORINOV_EXPONENT_QUANTITY,
     FEED_EFFICIENCY_QUANTITY,
@@ -686,6 +686,8 @@ def test_feed_volume_insufficient_warns() -> None:
     assert codes(result) == {(WarningCode.OUT_OF_RANGE, FEED_VOLUME_RATIO_QUANTITY)}
     (warning,) = result.warnings
     assert warning.value == pytest.approx(6e-5 / 6.5e-5, rel=1e-14)
+    # The volumes balance at a ratio of 1; anything above is enough.
+    assert warning.valid_range == ValidityRange(min=1.0, max=math.inf, unit="1")
     assert "at least" in warning.message
 
 

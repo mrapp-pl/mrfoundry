@@ -41,7 +41,8 @@ still depends on what is open, so each panel stays hidden until it has something
    the file manager does the same as this entry with that file
    ([Drag and drop](../desktop-app.md#drag-and-drop)). If you opened a model with **Open
    model...** after all, **File > Save as...** creates a project from it; an analysis you ran
-   before that is not stored in the new project, so run **Analyze** again.
+   before that is not stored in the new project, so run **Analyze** again. The app asks before it
+   clears the results ("Analysis results will be lost").
 2. For an STL file the app asks "Length unit of the coordinates in \<file name>:" in a dialog
    titled "STL unit". An STL file has no unit, so a wrong answer scales the whole model (by 1000
    for millimeters read as meters) ([STL unit question](../desktop-app.md#stl-unit-question)). A
@@ -53,6 +54,11 @@ still depends on what is open, so each panel stays hidden until it has something
    [the size](troubleshooting.md#the-model-is-1000-times-too-large-or-too-small),
    [not watertight](troubleshooting.md#the-surface-is-not-watertight),
    [the other warnings](troubleshooting.md#other-import-warnings).
+
+   Use the model of the whole casting, not a half cut at a plane of symmetry. The analysis takes
+   the cut face for casting surface, so the modulus of the casting comes out too small and a hot spot
+   can be lost, and no warning says so
+   ([why](hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model)).
 5. The "Workflow steps" panel (on the left by default) lists the eleven steps of the casting engineer's
    workflow with the state of each in the open project: "Done", "Not set", "Not available yet" or "Not
    tracked", and for some steps a reason, such as "No alloy is set in the project." It is read
@@ -113,7 +119,9 @@ the surface of the casting; these distances together are the *distance field*.
    [`mrf analyze`](../cli.md#mrf-analyze).
 2. The status bar follows the stages. While the job runs, the actions that would conflict are
    disabled ([Analysis](../desktop-app.md#analysis),
-   [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). With a project
+   [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). To stop the
+   analysis, press **Cancel** in the status bar or choose **Analysis > Cancel the running
+   operation** ([Canceling a job](../desktop-app.md#canceling-a-job)). With a project
    open the result is stored in the project file at once.
 3. When it ends the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
    \<count>."
@@ -129,9 +137,9 @@ The numbers a first session needs:
 
 - "Voxel spacing": the edge lengths of one voxel along x, y and z.
 - "Thinnest wall": the thickness of the thinnest wall, marked "(estimate)" when the app estimated
-  it (with its uncertainty after ±) or "(given)" when you entered it. "not found" or "not
-  determined (part of the solid is not resolved)" means that the voxel grid gives no reliable
-  figure.
+  it (with its uncertainty after ±, unless the estimate is fewer than four voxels across) or
+  "(given)" when you entered it. "not found" or "not determined (part of the solid is not
+  resolved)" means that the voxel grid gives no reliable figure.
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning.
 - "Maximum distance": the largest distance from a voxel center inside the casting to its surface. It

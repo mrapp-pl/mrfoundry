@@ -6,6 +6,7 @@ model with the cross-sections in closed form. That checks the mathematics, not t
 there are no measured pours to compare with.
 """
 
+import functools
 import itertools
 import math
 from collections.abc import Callable
@@ -16,6 +17,7 @@ from numpy.typing import NDArray
 from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
+from mrfoundry.analysis import fill_profile
 from mrfoundry.analysis.fill_profile import (
     DEFAULT_LAYER_COUNT,
     FILL_HEAD_ERROR_QUANTITY,
@@ -235,6 +237,30 @@ def test_overlapping_bodies_count_more_than_once_and_warn() -> None:
     assert warning.code is WarningCode.LOW_CONFIDENCE
     assert warning.quantity == FILL_VOLUME_QUANTITY
     assert "2 of the 2 closed shells" in warning.message
+
+
+def test_a_body_that_runs_through_itself_counts_twice_and_warns() -> None:
+    # A square bar whose last arm passes through the first: 580 mm along the middle line, of
+    # which a cube of 20 mm counts twice.
+    path = np.array([(0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (0.1, 0.1), (0.1, -0.08)])
+    sides = np.array([(0, 1), (-1, 1), (-1, -1), (1, -1), (1, 0)]) * 0.01
+    corners = np.array(
+        [
+            (*(point + u * side), z)
+            for point, side in zip(path, sides, strict=True)
+            for u, z in ((-1, -0.01), (1, -0.01), (1, 0.01), (-1, 0.01))
+        ]
+    )
+    faces = [(0, 2, 1), (0, 3, 2), (16, 17, 18), (16, 18, 19)]
+    for k in range(16):
+        after = k + 1 if k % 4 < 3 else k - 3
+        faces += [(k, after, after + 4), (k, after + 4, k + 4)]
+    mesh = SurfaceMesh.from_arrays(corners, np.array(faces))
+    result = fill_volume_profile(mesh, UP_Z, gate_level_m=-0.01)
+    assert result.value.cumulative_volumes_m3[-1] == pytest.approx(0.58 * 0.02**2)
+    (warning,) = result.warnings
+    assert warning.quantity == FILL_VOLUME_QUANTITY
+    assert "the surface runs through itself" in warning.message
 
 
 def test_a_body_inside_a_body_is_an_overlap_not_a_void() -> None:
@@ -967,6 +993,9 @@ def test_the_bound_at_the_metal_level_is_an_upper_bound(
     # No room for more levels and no limit, so the warning always shows the bound.
     monkeypatch.setattr("mrfoundry.analysis.fill_profile._MAX_LEVELS", layers + 3)
     monkeypatch.setattr("mrfoundry.analysis.fill_profile._HEAD_ERROR_LIMIT", 1e-15)
+    # The check of the mesh does not depend on the metal level: once for the mesh is enough.
+    checked_once = functools.cache(fill_profile._overlap_warnings)
+    monkeypatch.setattr(fill_profile, "_overlap_warnings", checked_once)
     mesh = SOLIDS[solid]()
     height = float(mesh.vertices_m[:, 2].max())
     gate = gate_share * height

@@ -12,9 +12,11 @@ mesh area. Overlapping bodies are known from the import warning ``OVERLAPPING_SH
 bodies that touch on flat faces are found by
 :func:`~mrfoundry.app.touching_faces.check_touching_faces` (its docstring states what it
 misses). When that check stops at its work limit, the area is withheld too, with a note that
-says so. The panel does not show the area of the material boundary instead: a triangle that a
-neighboring body covers only in part would have to be split along the contact, which the
-modulus does per voxel, with the voxel grid, and the panel has no grid.
+says so. One closed body that runs through itself (import warning ``SELF_CROSSING``) also has
+triangles inside the metal; its area is withheld with a reason of its own. The panel does not
+show the area of the material boundary instead: a triangle that a neighboring body covers only
+in part would have to be split along the contact, which the modulus does per voxel, with the
+voxel grid, and the panel has no grid.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
+from mrfoundry.app.model_unit import model_import_warnings, unit_was_assumed
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import (
     SelectableLabel,
@@ -46,6 +49,7 @@ from mrfoundry.geometry import (
     ImportWarning,
     ImportWarningCode,
 )
+from mrfoundry.project import LoadedProject, Project, Provenance
 from mrfoundry.workflow import ImportResult
 
 __all__ = [
@@ -80,6 +84,7 @@ def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
 class _MeshNumbers:
     """The mesh quantities the panel shows, read once per imported result.
 
+    ``extent_m`` goes through all vertices at every read.
     ``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` cost seconds for a large
     mesh unless a job computed them on the worker thread (``precompute_properties``), and so
     does the touching-face test (:mod:`mrfoundry.app.touching_faces`).
@@ -88,11 +93,15 @@ class _MeshNumbers:
     ``area_m2`` is ``None`` when separate bodies touch or overlap (module docstring), so the
     mesh area would count surface inside the material, and when the touching-face test stopped
     at its work limit (``touching_check_stopped``), so the mesh area may count such surface.
+    It is also ``None`` when the surface runs through itself. ``runs_through_itself`` is set only
+    when that is the reason to give: when separate bodies overlap too, the overlap is named.
     """
 
+    extent_m: tuple[float, float, float]
     is_watertight: bool
     area_m2: float | None
     touching_check_stopped: bool
+    runs_through_itself: bool
     volume_m3: float | None
 
     @classmethod
@@ -100,20 +109,35 @@ class _MeshNumbers:
         """Read the quantities of ``result.mesh`` once each."""
         mesh = result.mesh
         is_watertight = mesh.is_watertight
-        volume_reliable = is_watertight and not any(
-            w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings
-        )
-        overlapping = any(w.code is ImportWarningCode.OVERLAPPING_SHELLS for w in result.warnings)
+        codes = {w.code for w in result.warnings}
+        overlapping = ImportWarningCode.OVERLAPPING_SHELLS in codes
+        self_crossing = ImportWarningCode.SELF_CROSSING in codes
         touching = TouchingFaces.NOT_FOUND
         if is_watertight and not warnings_settle_the_area(result):
             touching = kept_touching_faces(mesh)
-        area_reliable = not overlapping and touching is TouchingFaces.NOT_FOUND
+        area_reliable = (
+            not overlapping and not self_crossing and touching is TouchingFaces.NOT_FOUND
+        )
+        volume_reliable = is_watertight and codes.isdisjoint(VOLUME_UNRELIABLE_CODES)
+        x_m, y_m, z_m = (float(edge_m) for edge_m in mesh.extent_m)
         return cls(
+            extent_m=(x_m, y_m, z_m),
             is_watertight=is_watertight,
             area_m2=mesh.area_m2 if area_reliable else None,
             touching_check_stopped=touching is TouchingFaces.STOPPED,
+            runs_through_itself=self_crossing and not overlapping,
             volume_m3=mesh.volume_m3 if volume_reliable else None,
         )
+
+
+def _project_of(result: ImportResult) -> LoadedProject:
+    """The project that File > Save as would make of ``result``, with its import step only.
+
+    So a model without a project gets the same texts as the project made from it.
+    """
+    step = result.provenance
+    project = Project(name="-", created_at=step.timestamp, modified_at=step.timestamp)
+    return LoadedProject(project=project, provenance=Provenance(steps=[step]))
 
 
 class ModelPanel(QDockWidget):
@@ -129,6 +153,9 @@ class ModelPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._result: ImportResult | None = None
+        self._unit_assumed = False
+        self._warnings: list[ImportWarning] = []
+        """The import warnings of the model; see :meth:`_read_unit_origin`."""
         self._numbers: tuple[ImportResult, _MeshNumbers] | None = None
         """The quantities of ``_numbers[0].mesh``; see :meth:`_mesh_numbers`."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -152,11 +179,33 @@ class ModelPanel(QDockWidget):
         self.scroll_area = set_scrollable_body(self, body)
         self.retranslate_ui()
 
-    def set_result(self, result: ImportResult | None) -> None:
-        """Describe ``result`` (or nothing) and list its import warnings."""
+    def set_result(self, result: ImportResult | None, loaded: LoadedProject | None = None) -> None:
+        """Describe ``result`` (or nothing) and list its import warnings.
+
+        ``loaded`` is the project that holds the model, if any. Its import step says whether the
+        length unit was assumed; ``result`` cannot, because its own step does not record that for
+        an STL file of a project, and a save can take over a newer import step.
+        """
         self._result = result
         self._numbers = None  # read again for the new result; do not keep the old mesh
+        self._read_unit_origin(loaded)
         self.retranslate_ui()
+
+    def set_project(self, loaded: LoadedProject) -> None:
+        """Read the origin of the unit again from ``loaded``, which holds the same model."""
+        self._read_unit_origin(loaded)
+        self.retranslate_ui()
+
+    def _read_unit_origin(self, loaded: LoadedProject | None) -> None:
+        """Set whether the unit was assumed, and the warnings that say so."""
+        result = self._result
+        if result is None:
+            self._unit_assumed, self._warnings = False, []
+            return
+        if loaded is None:
+            loaded = _project_of(result)
+        self._unit_assumed = unit_was_assumed(loaded, result)
+        self._warnings = model_import_warnings(loaded, result)
 
     def _mesh_numbers(self) -> _MeshNumbers | None:
         """Return the quantities of the current result, read once per result object."""
@@ -180,11 +229,7 @@ class ModelPanel(QDockWidget):
         self.info_label.set_full_text(self.info_text())
         self.warnings_label.setText(self.warnings_text())
         # The technical (English) details of every warning, for a support request.
-        details = (
-            "\n".join(warning.message for warning in self._result.warnings)
-            if self._result is not None
-            else ""
-        )
+        details = "\n".join(warning.message for warning in self._warnings)
         self.warnings_label.setToolTip(plain_tool_tip(details))
         fit_width_to_body(self.scroll_area)
 
@@ -195,16 +240,16 @@ class ModelPanel(QDockWidget):
         if result is None or numbers is None:
             return self.tr("No casting model imported. Use File > Open model.")
         mesh = result.mesh
-        extent_m = mesh.extent_m
+        x_m, y_m, z_m = numbers.extent_m
         point = self.decimal_point()
         lines = [
             self.tr("File: {name}").format(name=result.source_path.name),
             self.tr("Format: {reader}").format(reader=result.reader.upper()),
-            self.tr("Length unit of the file: {unit}").format(unit=result.source_unit),
+            self.unit_line(result),
             self.tr("Size: {x} × {y} × {z} mm").format(  # noqa: RUF001
-                x=format_mm(float(extent_m[0]), decimal_point=point),
-                y=format_mm(float(extent_m[1]), decimal_point=point),
-                z=format_mm(float(extent_m[2]), decimal_point=point),
+                x=format_mm(x_m, decimal_point=point),
+                y=format_mm(y_m, decimal_point=point),
+                z=format_mm(z_m, decimal_point=point),
             ),
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
             self.tr("Watertight: yes") if numbers.is_watertight else self.tr("Watertight: no"),
@@ -215,18 +260,34 @@ class ModelPanel(QDockWidget):
         ]
         return "\n".join(lines)
 
+    def unit_line(self, result: ImportResult) -> str:
+        """Return the length unit of the import.
+
+        An assumed unit is marked with the words of the gating page and is not called the unit of
+        the file, because the file gives none.
+        """
+        text = (
+            self.tr("Length unit: {unit}, assumed")
+            if self._unit_assumed
+            else self.tr("Length unit of the file: {unit}")
+        )
+        return text.format(unit=result.source_unit)
+
     def area_line(self) -> str:
         """Return the surface area in cm², or a note that says why it is withheld.
 
         The area of a model whose separate bodies touch or overlap is withheld: the mesh
         area counts the faces inside the material (module docstring). It is withheld with its
-        own note when the check for touching bodies stopped before it had an answer.
+        own note when the check for touching bodies stopped before it had an answer, and when
+        the surface of one body runs through itself.
         """
         numbers = self._mesh_numbers()
         if numbers is not None and numbers.touching_check_stopped:
             return self.tr(
                 "Surface area: not available (could not check whether separate bodies touch)"
             )
+        if numbers is not None and numbers.runs_through_itself:
+            return self.tr("Surface area: not available (the surface runs through itself)")
         if numbers is None or numbers.area_m2 is None:
             return self.tr("Surface area: not available (separate bodies touch or overlap)")
         return self.tr("Surface area: {area} cm²").format(
@@ -239,9 +300,9 @@ class ModelPanel(QDockWidget):
         The volume comes from the mesh; it is meaningful only for a watertight surface with
         consistently oriented, outward normals and no overlapping bodies. The import checks
         (``check_surface_mesh``) report the other cases as warnings, which are used here:
-        the volume is withheld after an inconsistent orientation, inverted normals or
-        overlapping bodies, because the signed mesh volume is then wrong. The quantities are
-        read once per result (:meth:`_mesh_numbers`).
+        the volume is withheld after an inconsistent orientation, inverted normals,
+        overlapping bodies or a surface that runs through itself, because the signed mesh volume
+        is then wrong. The quantities are read once per result (:meth:`_mesh_numbers`).
         """
         numbers = self._mesh_numbers()
         if numbers is None or not numbers.is_watertight:
@@ -257,15 +318,20 @@ class ModelPanel(QDockWidget):
         """Return the import warnings, or a note that there are none."""
         if self._result is None:
             return ""
-        if not self._result.warnings:
+        if not self._warnings:
             return self.tr("No import warnings.")
         lines = [self.tr("Import warnings:")]
-        lines += [f"• {self.warning_message(warning)}" for warning in self._result.warnings]
+        lines += [f"• {self.warning_message(warning)}" for warning in self._warnings]
         return "\n".join(lines)
 
     def warning_message(self, warning: ImportWarning) -> str:
         """Return a translated message for an import warning."""
-        return self.message_for_code(warning.code.value) or warning.message
+        message = self.message_for_code(warning.code.value) or warning.message
+        if warning.code is ImportWarningCode.TRIANGLES_TURNED and self._result is not None:
+            count = self._result.provenance.parameters.get("reader_triangles_turned")
+            if count is not None:
+                message += " " + self.tr("Triangles turned: {count}.").format(count=count)
+        return message
 
     def message_for_code(self, code: str) -> str | None:
         """Return the translated message of an import warning code, or ``None`` if unknown.
@@ -286,8 +352,15 @@ class ModelPanel(QDockWidget):
                 "overlaps between them were not checked."
             ),
             ImportWarningCode.INCONSISTENT_WINDING: self.tr(
-                "Neighboring triangles have opposite orientation; the volume is unreliable. If "
+                "Neighboring triangles have opposite orientation; the volume is unreliable. Where "
+                "bodies overlap, the voxel grid is empty; repair the orientation in CAD. If "
                 "the model has several separate bodies, overlaps between them were not checked."
+            ),
+            ImportWarningCode.TRIANGLES_TURNED: self.tr(
+                "Some triangles of the surface faced the other way than their neighbors and were "
+                "turned at import. Each closed part of the surface now faces the way most of its "
+                "area does in the file. If a repaired part contains, lies in or crosses another "
+                "one, check that a cavity was not taken for metal, or metal for a cavity."
             ),
             ImportWarningCode.INVERTED: self.tr(
                 "The surface, or one of the separate bodies of the model, is closed but its "
@@ -299,6 +372,13 @@ class ModelPanel(QDockWidget):
                 "volume of the surface is not that of the union. If a body inside another one is "
                 "meant as a void, its normals must point into the void, or it is filled with "
                 "metal; do not merge it. Merge the other bodies in CAD if they form one casting."
+            ),
+            ImportWarningCode.SELF_CROSSING: self.tr(
+                "The surface of the model runs through itself, so its volume is wrong: it counts "
+                "places more than once or inside out. The analysis counts metal that is there "
+                "twice only once, but the modulus is wrong where a part is turned inside out. Join "
+                "the parts that run through each other into one solid in CAD, or repair the part "
+                "that is turned inside out."
             ),
             ImportWarningCode.UNIT_IGNORED: self.tr(
                 "The file declares its own length unit; the chosen unit was ignored."

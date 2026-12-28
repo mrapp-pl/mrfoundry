@@ -55,6 +55,15 @@ INPUTS = GatingInputs(
 )
 """Fictitious inputs."""
 
+IDENTITY = {
+    "model_path": "input/fictitious.stl",
+    "model_sha256": "0123456789abcdef" * 4,
+    "model_length_unit": "mm",
+    "build_commit": "89abcdef01" * 4,
+    "app_version": "1.2.3",
+}
+"""A fictitious model file and program, without the scale, which is a number."""
+
 
 @pytest.fixture(scope="module")
 def result() -> Result[GatingCalculation]:
@@ -64,16 +73,24 @@ def result() -> Result[GatingCalculation]:
 
 
 def _page(result: Result[GatingCalculation], text: str = "Fictitious", **kwargs: object) -> str:
+    identity = {name: str(kwargs.get(name, value)) for name, value in IDENTITY.items()}
     warnings = kwargs.get("import_warnings", ())
     assert isinstance(warnings, tuple)
+    scale_to_m = kwargs.get("model_scale_to_m", 0.001)
+    assert isinstance(scale_to_m, float)
     for_print = kwargs.get("for_print", False)
     assert isinstance(for_print, bool)
+    unit_assumed = kwargs.get("model_unit_assumed", False)
+    assert isinstance(unit_assumed, bool)
     return render_gating_page(
         INPUTS,
         result,
         project_name=text,
         mold_top=text,
         gate_level_source=text,
+        **identity,
+        model_scale_to_m=scale_to_m,
+        model_unit_assumed=unit_assumed,
         import_warnings=warnings,
         for_print=for_print,
     )
@@ -88,10 +105,76 @@ def test_the_page_is_a_complete_document_with_the_section_and_the_report_styles(
     assert "<title>Fictitious - mrFOUNDRY gating calculation</title>" in page
     assert "<h1>Fictitious</h1>" in page
     assert f"<style>{_CSS}{_SCREEN_CSS}{_BROWSER_PRINT_CSS}</style>" in page
-    assert page.count(render_gating_section(INPUTS, result)) == 1
+    assert page.count(render_gating_section(INPUTS, result, mold_top_shown=True)) == 1
     assert "not validated against measured pours" in page
     assert "The calculation is not stored in the project" in page
     assert page == _page(result)
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_the_page_names_the_model_file_and_the_program_in_the_words_of_the_report(
+    result: Result[GatingCalculation], for_print: bool
+) -> None:
+    page = _page(result, for_print=for_print)
+    for label, value in (
+        ("Model file", "<code>input/fictitious.stl</code>"),
+        ("Model file SHA-256", f"<code>{'0123456789abcdef' * 4}</code>"),
+        ("Build commit", f"<code>{'89abcdef01' * 4}</code>"),
+        ("App version (mrf-app)", "1.2.3"),
+    ):
+        row = rf"<tr><th[^>]*>{re.escape(label)}</th><td>{re.escape(value)}</td></tr>"
+        assert len(re.findall(row, page)) == 1, label
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_the_page_names_the_mold_top_and_does_not_say_that_it_is_not_shown(
+    result: Result[GatingCalculation], for_print: bool
+) -> None:
+    page = _page(result, "+z", for_print=for_print)
+    assert "Mold top of the project</th><td>+z (" in page
+    assert "Levels are heights along the mold-top direction in model coordinates" in page
+    assert "not shown here" not in page
+    assert "not shown here" in render_gating_section(INPUTS, result)
+
+
+def test_two_models_with_the_same_file_name_give_different_pages(
+    result: Result[GatingCalculation],
+) -> None:
+    assert _page(result) != _page(result, model_sha256="f" * 64)
+
+
+@pytest.mark.parametrize(
+    ("unit", "scale_to_m", "shown", "exact"),
+    [
+        ("mm", 0.001, "0.001 m", "0.001 m"),
+        ("cm", 0.01, "0.01 m", "0.01 m"),
+        ("in", 0.0254, "0.0254 m", "0.0254 m"),
+        ("0.3 m", 0.1 * 3, "0.3 m", "0.30000000000000004 m"),  # a STEP file can declare any unit
+    ],
+)
+def test_the_page_gives_the_length_unit_in_the_words_of_the_report(
+    result: Result[GatingCalculation], unit: str, scale_to_m: float, shown: str, exact: str
+) -> None:
+    """The words of the row "Input length unit" of an analysis in the project report."""
+    span = f'<span data-si="{exact}" title="{exact}">{shown}</span>'
+    text = shown if shown == exact else f"{shown} ({exact})"
+    for for_print, scale in ((False, span), (True, text)):
+        page = _page(
+            result, model_length_unit=unit, model_scale_to_m=scale_to_m, for_print=for_print
+        )
+        (cell,) = re.findall(r"<th[^>]*>Input length unit</th><td>(.*?)</td>", page)
+        assert cell == f"{unit} (scale to meters {scale} per original unit)"
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_the_page_says_that_the_length_unit_was_assumed(
+    result: Result[GatingCalculation], for_print: bool
+) -> None:
+    given = _page(result, for_print=for_print)
+    assumed = _page(result, for_print=for_print, model_unit_assumed=True)
+    assert "assumed (scale" not in given
+    assert assumed.count("<td>mm, assumed (scale to meters ") == 1
+    assert assumed.replace("<td>mm, assumed (scale", "<td>mm (scale") == given
 
 
 def test_the_page_loads_nothing(result: Result[GatingCalculation]) -> None:
@@ -125,10 +208,11 @@ def test_no_warnings_of_the_calculation_does_not_contradict_an_import_warning(
 
 
 def test_hostile_text_is_escaped(result: Result[GatingCalculation]) -> None:
-    page = _page(result, HOSTILE, import_warnings=(HOSTILE,))
+    identity = dict.fromkeys(IDENTITY, HOSTILE)
+    page = _page(result, HOSTILE, import_warnings=(HOSTILE,), **identity)
     assert not re.search(r"<(script|img)", page)
-    # Title, heading, three rows of the project table and the warning.
-    assert page.count(html.escape(HOSTILE) + PDF) == 6
+    # Title, heading, six rows of the project table, the warning and two rows of the versions.
+    assert page.count(html.escape(HOSTILE) + PDF) == 11
     assert page.count(RLO) == page.count(PDF)
     assert page.count("</title>") == page.count("</h1>") == 1
 
@@ -176,7 +260,15 @@ def test_the_print_flag_is_reset_after_an_error(result: Result[GatingCalculation
     other = dataclasses.replace(INPUTS, gating_mass_kg=6.0)
     with pytest.raises(ValueError, match="gating_mass_kg differs"):
         render_gating_page(
-            other, result, project_name="", mold_top="", gate_level_source="", for_print=True
+            other,
+            result,
+            project_name="",
+            mold_top="",
+            gate_level_source="",
+            **IDENTITY,
+            model_scale_to_m=0.001,
+            model_unit_assumed=False,
+            for_print=True,
         )
     assert not _FOR_PRINT.get()
 
@@ -217,7 +309,15 @@ def test_several_values_of_a_cell_are_on_separate_lines_only_for_print() -> None
     result = calculate_gating(box, (0.0, 0.0, 1.0), inputs, layer_count=50)
     screen, page = (
         render_gating_page(
-            inputs, result, project_name="", mold_top="", gate_level_source="", for_print=for_print
+            inputs,
+            result,
+            project_name="",
+            mold_top="",
+            gate_level_source="",
+            **IDENTITY,
+            model_scale_to_m=0.001,
+            model_unit_assumed=False,
+            for_print=for_print,
         )
         for for_print in (False, True)
     )

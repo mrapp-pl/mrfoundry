@@ -1,11 +1,10 @@
 """A look at every step of a run (ADR 0014).
 
 Some results need every step and not only the output times: the gradient at the moment a cell
-freezes, or the time at which the liquid falls apart into separate regions. A
-:class:`StepObserver` computes one of them. It is passed to
-:func:`mrfoundry.solid.simulate_solidification` in ``observers`` and sees each step after it is
-taken. It must not change the run: the states are read-only, and nothing else it is given may be
-written to either.
+freezes, or the time at which the liquid falls apart into separate regions. A :class:`StepObserver`
+computes one of them. It is passed in ``observers`` to ``mrfoundry.workflow.run_solidification`` or
+:func:`mrfoundry.solid.simulate_solidification` and sees each step after it is taken. It must not
+change the run: the states are read-only, and nothing else it is given may be written to either.
 
 The calls
 ---------
@@ -14,14 +13,20 @@ The calls
    observer that cannot work with these inputs raises a ``ValueError`` here.
 2. ``observe`` after every step, in order, the last step included.
 3. ``finish`` once, when the run has ended and is about to return its result. A run also ends
-   when it reaches ``end_time_s`` with metal that is not solid yet. What the observer then does
-   not know must be NaN or absent, and ``finish`` must return a warning that says so (rule 11).
+   when it reaches ``end_time_s``, or when its caller stops it, with metal that is not solid yet.
+   What the observer then does not know must be NaN or absent, and ``finish`` must return a
+   warning that says so (rule 11).
 
 An error raised by an observer ends the run and reaches the caller as it is. ``finish`` is not
 called when the steps end with an error, whoever raised it, so an observer without a call of
 ``finish`` holds nothing that may be used. When ``finish`` itself raises, the observers before it
 have already finished. An observer hears nothing of a run that is refused before ``start``, and
 then still holds what it had. So use an observer only after its run has returned a result.
+
+``mrfoundry.workflow.run_solidification`` differs in two points. An observer needs one more method,
+``memory_bytes(domain)``, for the estimate of the run (``mrfoundry.workflow.EstimatedObserver``).
+And when ``finish`` raises or its report cannot be used, the other observers still finish, and the
+``ObserverFailedError`` that reaches the caller carries the finished run.
 
 One observer object can serve one run after the other: ``start`` begins anew.
 """
@@ -70,7 +75,8 @@ class ObservedStep:
     """One step that was just taken.
 
     The arrays of both states are read-only and hold these values only until ``observe``
-    returns: the run uses their memory again. An observer copies what it keeps.
+    returns: the run uses their memory again. An observer copies what it keeps. Only the state
+    ``new`` of the last step holds its values until the ``finish`` of the observer returns.
     Values outside the domain have no meaning.
 
     Attributes:

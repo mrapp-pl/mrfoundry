@@ -21,9 +21,10 @@ from mrfoundry.app.gating_profile_offers import (
     Offer,
     gating_offers,
     known_masses_kg,
+    mold_types,
 )
 from mrfoundry.app.gating_profile_values import LeftOutReason
-from mrfoundry.core.profile import Profile, load_profile
+from mrfoundry.core.profile import MassRange, Profile, load_profile
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 
@@ -129,6 +130,73 @@ def test_a_value_for_a_mold_type_is_named_and_not_offered(foundry_a: Profile) ->
         assert gating_offers(foundry_a, known).loss_coefficient.for_mold_type == ()
 
 
+def test_a_value_for_the_chosen_mold_type_is_offered_with_its_warnings(foundry_a: Profile) -> None:
+    known = dataclasses.replace(_KNOWN, mold_type="a_green_sand", gross_poured_mass_kg=90.0)
+    offer = gating_offers(foundry_a, known).loss_coefficient
+    (calibrated,) = offer.candidates
+    assert calibrated.id.endswith("#a_loss_coefficient_steel_green_sand_filtered")
+    assert calibrated.value.value == 0.122
+    # 90 kg is outside the masses that the value was calibrated for, 50 to 80 kg.
+    assert any("mass_kg" in w.message and "90" in w.message for w in calibrated.warnings)
+    assert offer.for_mold_type == ()
+
+
+_MOLD_TYPES = "".join(
+    f'[[records]]\nkind = "mold"\nid = "{name}"\nmold_class = "{mold}"\n'
+    f'material_id = "made_up"\n{ORIGIN}'
+    for name, mold in (("sand_1", "sand"), ("sand_2", "sand"), ("die", "permanent"))
+)
+
+
+def _for_mold_type(entry_id: str, mold_type: str) -> str:
+    return f'entry_id = "{entry_id}"\napplies_to = {{ mold_type = "{mold_type}" }}'
+
+
+def test_a_value_for_another_mold_type_stays_out_and_is_named(
+    written: Callable[[str], Profile],
+) -> None:
+    profile = written(
+        _MOLD_TYPES
+        + "".join(
+            _parameter("made_up_speed", value, "m/s", _for_mold_type(f"for_{name}", name))
+            for name, value in (("sand_1", 0.1), ("sand_2", 0.2), ("die", 0.3))
+        )
+    )
+
+    def velocity(**changes: Any) -> tuple[list[str], tuple[str, ...]]:
+        offer = gating_offers(
+            profile, dataclasses.replace(_FOR_ANY_ALLOY, **changes)
+        ).velocity_limit
+        return _entries(offer), offer.for_mold_type
+
+    assert velocity() == ([], ("for_sand_1", "for_sand_2"))
+    assert velocity(mold_type="sand_1") == (["for_sand_1"], ("for_sand_2",))
+    assert velocity(mold_type="sand_2") == (["for_sand_2"], ("for_sand_1",))
+    # A mold type can be chosen before the kind of mold; then every other one could be too.
+    assert velocity(mold=None, mold_type="sand_1") == (["for_sand_1"], ("for_sand_2", "for_die"))
+
+
+def test_a_value_that_also_states_the_kind_of_mold_is_named(
+    written: Callable[[str], Profile],
+) -> None:
+    extra = 'applies_to = { mold = "sand", mold_type = "sand_2" }'
+    profile = written(_MOLD_TYPES + _parameter("made_up_speed", 0.2, "m/s", extra))
+    for mold_type in (None, "sand_1", "die"):
+        known = dataclasses.replace(_FOR_ANY_ALLOY, mold=None, mold_type=mold_type)
+        assert gating_offers(profile, known).velocity_limit.for_mold_type == ("made_up_speed",)
+
+
+def test_the_mold_types_are_those_of_the_kind_of_mold(
+    written: Callable[[str], Profile], foundry_a: Profile
+) -> None:
+    assert [record.id for record in mold_types(foundry_a, "sand")] == ["a_green_sand"]
+    assert mold_types(foundry_a, "permanent") == ()
+    profile = written(_MOLD_TYPES)
+    assert [record.id for record in mold_types(profile, "sand")] == ["sand_1", "sand_2"]
+    assert [record.id for record in mold_types(profile, "permanent")] == ["die"]
+    assert [record.id for record in mold_types(profile, None)] == ["sand_1", "sand_2", "die"]
+
+
 def test_foundry_b_offers_its_own_values_with_the_draft_warning(foundry_b: Profile) -> None:
     known = dataclasses.replace(_KNOWN, alloy_id="fictitious_steel_b")
     offers = gating_offers(foundry_b, known)
@@ -200,6 +268,58 @@ def test_the_loss_coefficient_is_looked_up_for_the_gross_poured_mass(
         ("light", LeftOutReason.MISSING_MASS),
         ("heavy", LeftOutReason.MISSING_MASS),
     ]
+    assert [item.mass_basis for item in offer.left_out] == ["gross_poured"] * 2
+    assert [item.mass_range_kg for item in offer.left_out] == [
+        MassRange(min=0.0, max=50.0),
+        MassRange(min=50.0, max=100.0),
+    ]
+
+
+def test_a_range_that_does_not_name_its_mass_is_left_out_once_or_offered(
+    written: Callable[[str], Profile],
+) -> None:
+    extra = "applies_to = { mass_range_kg = { min = 0.0, max = 50.0 } }"
+    profile = written(_parameter("made_up_speed", 1.0, "m/s", extra))
+    (item,) = gating_offers(profile, KnownInputs()).velocity_limit.left_out
+    assert (item.entry_id, item.mass_basis) == ("made_up_speed", None)
+    # It holds for the casting mass, so it is offered and not also said to be left out.
+    offer = gating_offers(profile, KnownInputs(casting_mass_kg=20.0)).velocity_limit
+    assert _entries(offer) == ["made_up_speed"]
+    assert offer.left_out == ()
+    # The casting mass is outside, but the gross poured mass may be the one that is meant.
+    (item,) = gating_offers(profile, KnownInputs(casting_mass_kg=60.0)).velocity_limit.left_out
+    assert item.reason is LeftOutReason.MISSING_MASS
+
+
+def test_a_velocity_that_another_one_replaces_is_still_named_as_left_out(
+    written: Callable[[str], Profile],
+) -> None:
+    gross = 'mass_basis = "gross_poured"\ninput_domain = { mass_kg = { min = 0.0, max = 90.0 } }'
+    ranged = "applies_to = { mass_range_kg = { min = 0.0, max = 50.0 } }"
+    profile = written(
+        _parameter("made_up_speed", 1.0, "m/s", f'entry_id = "gross"\n{gross}')
+        + _parameter("made_up_speed", 2.0, "m/s", f'entry_id = "ranged"\n{ranged}')
+    )
+    offer = gating_offers(profile, KnownInputs(casting_mass_kg=20.0)).velocity_limit
+    assert _entries(offer) == ["gross"]
+    assert [item.entry_id for item in offer.left_out] == ["ranged"]
+
+
+def test_a_chart_that_does_not_name_its_mass_has_that_of_its_method(
+    written: Callable[[str], Profile],
+) -> None:
+    profile = written(
+        '[[records]]\nkind = "pour_time_method"\nid = "m"\nmethod = "chart"\n'
+        'start_event = "FICTITIOUS start"\nstop_event = "FICTITIOUS stop"\n'
+        f'table = "chart"\nmass_basis = "casting"\n{ORIGIN}'
+        '[[tables]]\nid = "chart"\nx_quantity = "mass_kg"\nx = [1.0, 90.0]\ny = [2.0, 3.0]\n'
+        f'y_unit = "s"\napplies_to = {{ mass_range_kg = {{ min = 0.0, max = 50.0 }} }}\n{ORIGIN}'
+    )
+    (item,) = gating_offers(profile, KnownInputs()).pour_time.left_out
+    assert (item.entry_id, item.mass_basis) == ("chart", "casting")
+    offer = gating_offers(profile, KnownInputs(casting_mass_kg=20.0)).pour_time
+    assert _entries(offer) == ["m/chart"]
+    assert offer.left_out == ()
 
 
 def test_the_loss_coefficient_is_checked_against_the_head_of_the_calculation(
@@ -285,13 +405,17 @@ def test_a_mass_is_not_known_while_a_part_of_it_is_missing() -> None:
         "riser_volumes_m3": (0.001,),
         "gating_mass_kg": 0.0,
     }
-    assert known_masses_kg(**values) == (14.0, 21.0)
+
+    def masses(**changes: Any) -> tuple[float | None, float | None]:
+        return known_masses_kg(**(values | changes))
+
+    assert masses() == (14.0, 21.0)
     for name in ("casting_volume_m3", "density_solid_kg_per_m3"):
-        assert known_masses_kg(**(values | {name: None})) == (None, None)
-    assert known_masses_kg(**(values | {"gating_mass_kg": None})) == (14.0, None)
-    assert known_masses_kg(**(values | {"riser_volumes_m3": (0.001, None)})) == (14.0, None)
-    assert known_masses_kg(**(values | {"density_solid_kg_per_m3": 1e-320})) == (None, None)
-    assert known_masses_kg(**(values | {"riser_volumes_m3": (1e308,)})) == (14.0, None)
+        assert masses(**{name: None}) == (None, None)
+    assert masses(gating_mass_kg=None) == (14.0, None)
+    assert masses(riser_volumes_m3=(0.001, None)) == (14.0, None)
+    assert masses(density_solid_kg_per_m3=1e-320) == (None, None)
+    assert masses(riser_volumes_m3=(1e308,)) == (14.0, None)
     assert known_masses_kg(
         casting_volume_m3=1.0,
         density_solid_kg_per_m3=1.0,

@@ -127,19 +127,20 @@ def add_grid_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def print_progress(message: str, err: TextIO | None) -> None:
+def print_progress(message: str, err: TextIO | None, *, end: str = "\n") -> None:
     """Print ``message`` on stderr at once, if stderr is a terminal.
 
     Logs and scripts that capture stderr get no progress lines. The terminal is checked for
     every line, because it can go away during a long run. A line that cannot be written is
     dropped: unlike a warning, it carries no result, so it does not stop the command.
-    ``err`` is ``None`` when ``mrf`` runs without a console (``pythonw``).
+    ``err`` is ``None`` when ``mrf`` runs without a console (``pythonw``). ``end`` is that of
+    :func:`print`.
     """
     if err is None:
         return
     try:
         if err.isatty():
-            print(message, file=err, flush=True)
+            print(message, end=end, file=err, flush=True)
     except (OSError, ValueError):  # a closed or broken stderr
         with contextlib.suppress(OSError, ValueError):  # no file descriptor: nothing to drop
             _drop_unwritten(err)
@@ -187,9 +188,15 @@ def _run_analysis_step(args: argparse.Namespace, err: TextIO | None) -> tuple[Pa
 
     Each stage is named on ``err`` when it starts (:func:`print_progress`).
     """
-    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_readers
     from mrfoundry.mesh.errors import CellLimitError
-    from mrfoundry.workflow import run_distance_analysis
+    from mrfoundry.workflow import STAGE_MODEL_IMPORT, run_distance_analysis
+
+    def report_stage(stage: str) -> None:
+        if stage != STAGE_MODEL_IMPORT:
+            # The model is read, and the command reads no other: free the memory of the reader.
+            close_idle_step_readers()
+        print_progress(_stage_text(stage), err)
 
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there), as in cli_hot_spots.run_hot_spots.
@@ -206,7 +213,7 @@ def _run_analysis_step(args: argparse.Namespace, err: TextIO | None) -> tuple[Pa
             registry=build_reader_registry(),
             thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
             parallel=analysis_threads(),
-            report_stage=lambda stage: print_progress(_stage_text(stage), err),
+            report_stage=report_stage,
         )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
@@ -233,7 +240,7 @@ def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"ran {project}", file=out)
     _print_analysis(record, out, "")
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
-    _print_analysis_notes(record, err)
+    _print_analysis_notes(record, err, args)
     return EXIT_OK
 
 
@@ -246,16 +253,38 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     print(f"timings: {timings}", file=out)
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
-    _print_analysis_notes(record, err)
+    _print_analysis_notes(record, err, args)
     return EXIT_OK
 
 
-def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
-    """Print the warnings of an analysis and, for an unreliable estimate, the hint."""
+def _spacing_given(args: argparse.Namespace | None) -> bool:
+    """Whether the command line sets the grid with ``--spacing-mm``."""
+    return args is not None and args.spacing_mm is not None
+
+
+def _print_analysis_notes(
+    record: AnalysisRecord, err: TextIO, args: argparse.Namespace | None = None
+) -> None:
+    """Print the warnings of an analysis and the hint that names the options to use.
+
+    ``args`` is the command line, ``None`` for one without grid options. With ``--spacing-mm``
+    the grid comes from that value alone, so a thinnest wall helps only instead of it. The
+    exception is a section next to a thicker one that has enough voxels: a finer spacing often
+    does not remove that warning, and the thickness of the section does next to ``--spacing-mm``.
+    """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
-    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.mesh.fill_check import (
+        SURFACE_ORIENTATION_QUANTITY,
+        THIN_SECTION_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+    )
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
-    from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+    from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
+    from mrfoundry.mesh.resolution import (
+        HIDDEN_SECTION_QUANTITY,
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+    )
 
     # Warnings about an unreliable thinnest-wall estimate, answered by the hint.
     estimate_quantities = {
@@ -263,34 +292,90 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
         HIDDEN_SECTION_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
     }
+    # Warnings that a finer spacing answers; some of them come without a hint of their own.
+    coarse_grid_quantities = {
+        WALL_ESTIMATE_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        THIN_SECTION_QUANTITY,
+    }
+    finer_spacing_or_wall_instead = (
+        "give a finer voxel spacing with --spacing-mm, or replace --spacing-mm with the "
+        "thinnest wall in --thinnest-wall-mm"
+    )
 
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
-    if UNRESOLVED_GAP_QUANTITY in quantities:
+    if SURFACE_ORIENTATION_QUANTITY in quantities:
+        print(
+            "hint: repair the orientation of the triangles in CAD first; no voxel spacing fills "
+            "the overlap of bodies without it",
+            file=err,
+        )
+    elif UNRESOLVED_GAP_QUANTITY in quantities:
         print(
             "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
             "spacing with --spacing-mm (the thinnest wall does not change this)",
             file=err,
         )
     elif quantities & UNRESOLVED_SOLID_QUANTITIES:
+        spacing_given = _spacing_given(args)
+        wall_given = record.thinnest_wall_source == "given"
+        if spacing_given and wall_given:
+            remedy = "give a finer voxel spacing with --spacing-mm"
+        elif spacing_given:
+            remedy = finer_spacing_or_wall_instead
+        elif wall_given:
+            remedy = (
+                "give a finer voxel spacing with --spacing-mm or a smaller thinnest wall with "
+                "--thinnest-wall-mm"
+            )
+        else:
+            remedy = (
+                "give a finer voxel spacing with --spacing-mm or the thinnest wall with "
+                "--thinnest-wall-mm"
+            )
+        print(f"hint: part of the solid is missing from the voxel grid; {remedy}", file=err)
+    elif (
+        NEAR_BODIES_QUANTITY in quantities
+        and record.thinnest_wall_source == "estimated"
+        and record.thinnest_wall_m is None
+    ):
         print(
-            "hint: part of the solid is missing from the voxel grid; give a finer voxel "
-            "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
+            "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
+            "them in CAD; otherwise give a voxel spacing smaller than the narrowest gap with "
+            "--spacing-mm (the thinnest wall does not change this)",
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
-        print(
-            "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
-            "--spacing-mm",
-            file=err,
-        )
+        if not _spacing_given(args):
+            remedy = (
+                "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+                "--spacing-mm"
+            )
+        elif not quantities & coarse_grid_quantities:
+            # Only HIDDEN_SECTION_QUANTITY is left.
+            remedy = (
+                "if the section next to a thicker one matters, keep --spacing-mm and add the "
+                "thickness of that section with --thinnest-wall-mm"
+            )
+        else:
+            remedy = finer_spacing_or_wall_instead
+        print(f"hint: {remedy}", file=err)
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+    from mrfoundry.app.analysis_version_text import (
+        newer_analysis_version,
+        outdated_analysis_version,
+        predates_triangle_repair,
+    )
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
+        newer_modulus_version,
         outdated_modulus_version,
     )
     from mrfoundry.app.wall_text import (
@@ -300,6 +385,27 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     )
 
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
+    stored_analysis = outdated_analysis_version(record)
+    if stored_analysis is not None:
+        print(
+            f"{indent}analysis note: computed with an older distance analysis (v{stored_analysis}, "
+            f"current v{ANALYSIS_VERSION}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    if predates_triangle_repair(record):
+        print(
+            f"{indent}analysis note: stored before the program turned triangles that face the "
+            "wrong way at import; the modulus, the hot spots and the necks can be wrong; run the "
+            "analysis again (mrf analyze)",
+            file=out,
+        )
+    newer_analysis = newer_analysis_version(record)
+    if newer_analysis is not None:
+        print(
+            f"{indent}analysis note: computed with a newer version of mrFOUNDRY (distance analysis "
+            f"v{newer_analysis}, this program v{ANALYSIS_VERSION}); update mrFOUNDRY",
+            file=out,
+        )
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
     print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
     # One number when the three edges print the same, otherwise the three joined by " x ".
@@ -339,6 +445,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
             f"current v{current_modulus_version()}); run the analysis again (mrf analyze)",
             file=out,
         )
+    newer_modulus = newer_modulus_version(record.modulus)
+    if newer_modulus is not None:
+        print(
+            f"{indent}modulus note: computed with a newer version of mrFOUNDRY (modulus method "
+            f"v{newer_modulus}, this program v{current_modulus_version()}); update mrFOUNDRY",
+            file=out,
+        )
     _print_modulus_volume(record, out, indent)
     comparison = ", ".join(
         f"r/{k} = {value} mm ({shape})" for shape, k, value in comparison_mm(record.max_distance_m)
@@ -374,10 +487,18 @@ def volume_method_text(counted: bool, reason: VolumeFallback | None) -> str:
 
 
 def _print_modulus_volume(record: AnalysisRecord, out: TextIO, indent: str) -> None:
-    """How the volume was taken and what error the modulus can have from it."""
-    from mrfoundry.app.modulus_text import modulus_texts, volume_count_reason, volume_is_counted
+    """How the volume was taken and what error the modulus can have from it.
 
-    if record.modulus is None:
+    Nothing without a modulus record or without a voxel in the casting.
+    """
+    from mrfoundry.app.modulus_text import (
+        has_volume,
+        modulus_texts,
+        volume_count_reason,
+        volume_is_counted,
+    )
+
+    if record.modulus is None or not has_volume(record.modulus):
         return
     counted = volume_is_counted(record.modulus, record.warnings)
     text = volume_method_text(counted, volume_count_reason(record.warnings))

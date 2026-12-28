@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -89,7 +90,7 @@ _DIFFERENT_REFERENCES = RuleWarning(
         "the distance fields at h and h/2 are not measured the same way: separate bodies lie "
         "less than one voxel diagonal apart on one of the two grids only, so part of the "
         "difference between the grids comes from that and not from the voxel size; use a voxel "
-        "spacing at which neither grid warns about such a gap"
+        "spacing at which neither grid warns that the distances can be too large"
     ),
 )
 
@@ -316,6 +317,7 @@ def convergence_study(
     reference_volume_m3: float | None = None,
     min_voxels_across_wall: float | None = None,
     parallel: int = 1,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> ConvergenceStudy:
     """Run the distance-field analysis at spacing h and h/2 and compare the results.
 
@@ -333,6 +335,7 @@ def convergence_study(
             :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field`).
         parallel: Number of threads of the exact distance to the surface, at least 1. The
             distance transform does not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        check_cancelled: Called before each of the two grids; raises to stop.
 
     Returns:
         The study with both analyses (their timings include the grid generation).
@@ -356,7 +359,11 @@ def convergence_study(
     # Checked here as well, so that a bad thread count fails before any grid is generated.
     thread_count(parallel)
 
+    if check_cancelled is not None:
+        check_cancelled()
     coarse = _analyze(surface_mesh, coarse_spacing, alignment, min_voxels_across_wall, parallel)
+    if check_cancelled is not None:
+        check_cancelled()
     fine = _analyze(surface_mesh, fine_spacing, alignment, min_voxels_across_wall, parallel)
 
     def quantity(

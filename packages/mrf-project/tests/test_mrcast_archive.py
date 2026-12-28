@@ -1000,3 +1000,45 @@ def test_validate_cad_file_name_rejects_other_paths(name: str) -> None:
 def test_validate_cad_file_name_rejects_unsafe_paths(name: str) -> None:
     with pytest.raises(UnsafeArchiveError):
         validate_cad_file_name(name)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+@pytest.mark.parametrize("through_link", [False, True])
+def test_save_refuses_to_replace_a_file_that_is_not_regular(
+    tmp_path: Path, project: Project, files: dict[str, bytes], through_link: bool
+) -> None:
+    # Issue #2574. The pipe stands for a device: never try this with a real one, because a save
+    # that replaces it breaks the machine.
+    folder = tmp_path / "target"
+    folder.mkdir()
+    pipe = folder / "bracket.mrcast"
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    path = pipe
+    if through_link:
+        path = tmp_path / "link.mrcast"
+        path.symlink_to(pipe)
+    with pytest.raises(OSError, match=r"cannot save the project: .*not a regular file") as caught:
+        save_project(project, path, files)
+    assert caught.value.errno == errno.EINVAL
+    assert caught.value.filename == str(path)
+    assert pipe.is_fifo()
+    assert list(folder.iterdir()) == [pipe]
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_a_device_is_not_a_file_to_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    # Windows has devices such as NUL but no FIFO, so the status is simulated.
+    device = tmp_path / "device"
+    device.write_bytes(b"")
+    status = list(os.stat(device))
+    status[stat.ST_MODE] = stat.S_IFCHR | 0o666
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "platform", platform)
+        patch.setattr(os, "stat", lambda _path: os.stat_result(status))
+        with pytest.raises(OSError, match="not a regular file") as caught:
+            archive.existing_regular_file(device)
+    assert caught.value.errno == errno.EINVAL
+    assert caught.value.filename == str(device)

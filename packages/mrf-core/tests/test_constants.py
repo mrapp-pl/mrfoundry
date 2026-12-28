@@ -28,7 +28,7 @@ from mrfoundry.core.constants import (
     load_constants,
     load_constants_file,
 )
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import ValidityRange, WarningCode
 
 GOOD_ENTRY = """
 [[constants]]
@@ -107,7 +107,10 @@ def test_todo_source_loads_but_is_flagged(tmp_path: Path) -> None:
     assert constant.source_keys == ()
     result = constant.as_result()
     assert result.value == 3.0
-    assert [warning.code for warning in result.warnings] == [WarningCode.MISSING_SOURCE]
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.MISSING_SOURCE
+    assert (warning.quantity, warning.value) == ("fixture_density_kg_per_m3", 3.0)
+    assert warning.valid_range == ValidityRange(min=1.0, max=5.0, unit="kg/m3")
 
 
 @pytest.mark.parametrize(
@@ -121,7 +124,11 @@ def test_todo_source_loads_but_is_flagged(tmp_path: Path) -> None:
         ({"source": 'source = { bibtex_key = "Fixture2000" }'}, "page"),
         ({"source": 'source = { bibtex_key = "Fixture2000", page = "" }'}, "page"),
         ({"source": 'source = { bibtex_key = "Fixture2000", page = "  " }'}, "page"),
+        # A float would lose digits (page 1.10 would read 1.1) and a bool is not a page.
+        ({"source": 'source = { bibtex_key = "Fixture2000", page = 1.10 }'}, "page"),
+        ({"source": 'source = { bibtex_key = "Fixture2000", page = true }'}, "page"),
         ({"source": 'source = { page = "12" }'}, "bibtex_key"),
+        ({"source": 'source = { bibtex_key = "Fixture 2000", page = "12" }'}, "bibtex_key"),
         ({"source": 'source = { bibtex_key = "TODO(source)", page = "12" }'}, "bibtex_key"),
         (
             {"source": 'source = { bibtex_key = "Fixture2000", page = "TODO(source)" }'},
@@ -136,6 +143,7 @@ def test_todo_source_loads_but_is_flagged(tmp_path: Path) -> None:
         ({"unit": 'unit = "s"'}, "differs from unit"),
         ({"valid_range": 'valid_range = { min = 0.0, max = 1.0, unit = "mm" }'}, "SI unit"),
         ({"valid_range": 'valid_range = { min = 0.0, max = 0.1, unit = "m" }'}, "outside"),
+        ({"valid_range": 'valid_range = { min = 0.6, max = 1.0, unit = "m" }'}, "outside"),
         ({"valid_range": 'valid_range = { min = 1.0, max = 0.0, unit = "m" }'}, "greater"),
         ({"valid_range": 'valid_range = { min = 0.0, unit = "m" }'}, "max"),
         # Finding 5 of #247: TOML booleans and strings were coerced to range bounds.
@@ -150,6 +158,14 @@ def test_todo_source_loads_but_is_flagged(tmp_path: Path) -> None:
         ({"value": 'value = "0.5"'}, "number"),
         ({"value": "value = true"}, "number"),
         ({"value": "value = nan"}, "finite"),
+        # Infinity lies inside an open range, so only the finiteness check can reject it.
+        (
+            {
+                "value": "value = inf",
+                "valid_range": 'valid_range = { min = 0.0, max = inf, unit = "m" }',
+            },
+            "finite",
+        ),
         ({"confidence": 'confidence = "certain"'}, "confidence"),
         ({"id": 'id = "Bad-Id"'}, "id"),
         ({"description": 'description = " "'}, "description"),

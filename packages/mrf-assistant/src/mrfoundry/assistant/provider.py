@@ -100,6 +100,9 @@ class ToolMessage:
     """The replies to all requests of the turn before, in the same order."""
 
     replies: tuple[ToolReply, ...]
+    log_length: int
+    """Length of the call log before the first of these requests. For the program, not for the
+    model: a call that was interrupted has no id in its reply."""
 
 
 Message = UserMessage | ProgramMessage | AssistantMessage | ToolMessage

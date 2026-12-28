@@ -6,7 +6,7 @@ OpenGL; the import path is the same with the view.
 """
 
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -27,7 +27,11 @@ _POLL_INTERVAL_S = 0.001
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -35,7 +39,10 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     main_window = create_main_window(qapp, settings, language="en", view_3d=False)
     yield main_window
-    main_window.close()
+    try:
+        dispose_window(qapp, main_window)
+    finally:
+        main_window._switcher.set_language("en")
 
 
 def _step_file(path: Path) -> Path:
@@ -240,7 +247,8 @@ def test_model_panel_withholds_the_volume_of_an_inconsistently_oriented_surface(
     from mrfoundry.project import AnalysisWarning
 
     block = trimesh.creation.box(extents=[1e3 * size_m for size_m in BOX_M])
-    block.faces[0] = block.faces[0][::-1]  # one triangle with the opposite winding
+    # Half of the area with the opposite winding: the import repairs only a clear minority.
+    block.faces[:6] = block.faces[:6, ::-1]
     path = tmp_path / "flipped.stl"
     block.export(path, file_type="stl")
     _open_through_the_dialog(window, monkeypatch, path)
@@ -256,6 +264,21 @@ def test_model_panel_withholds_the_volume_of_an_inconsistently_oriented_surface(
     text = window.model_panel.info_text()
     assert "Volume: not available (see the import warnings)" in text
     assert "cm³" not in text
+
+
+def test_model_panel_gives_the_number_of_triangles_turned_at_import(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import trimesh
+
+    block = trimesh.creation.box(extents=[1e3 * size_m for size_m in BOX_M])
+    block.faces[:2] = block.faces[:2, ::-1]
+    path = tmp_path / "turned.stl"
+    block.export(path, file_type="stl")
+    _open_through_the_dialog(window, monkeypatch, path)
+
+    assert "Triangles turned: 2." in window.model_panel.warnings_text()
+    assert "Volume: not available" not in window.model_panel.info_text()
 
 
 def test_model_panel_withholds_the_volume_of_a_model_with_an_inverted_body(

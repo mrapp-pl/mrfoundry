@@ -138,6 +138,7 @@ def _click(view: "View3D", at: "QPoint", modifier: str = "NoModifier") -> None:
     from PySide6.QtTest import QTest
 
     QTest.mouseClick(view, Qt.MouseButton.LeftButton, getattr(Qt.KeyboardModifier, modifier), at)
+    QTest.keyRelease(view, Qt.Key.Key_Shift)  # no modifier stays held
 
 
 def _press(view: "View3D", at: "QPoint") -> None:
@@ -521,10 +522,26 @@ def test_a_lost_release_ends_the_drag(
     view: "View3D", picker: "IngatePicker", corner_m: Vector
 ) -> None:
     _place_points(view, corner_m)
-    points = picker.points_m
-    _press(view, _pixel(view, np.array(points[1])))
-    _move(view, _pixel(view, _place(corner_m, (0.2, 1.0, 0.7))), held=False)
-    assert picker.points_m == points
+    sent: list[object] = []
+    picker.points_changed.connect(lambda: sent.append("changed"))
+    picker.point_placed.connect(lambda *placed: sent.append(placed))
+    target = _place(corner_m, (0.2, 1.0, 0.7))
+    _press(view, _pixel(view, np.array(picker.points_m[1])))
+    _move(view, _pixel(view, target))
+    moved = picker.points_m
+    _assert_near(view, moved[1], target)
+    assert not sent, "the drag has not ended"
+
+    # The button went up elsewhere, so the view only sees a move without it.
+    elsewhere = _pixel(view, _place(corner_m, (0.7, 1.0, 0.6)))
+    _move(view, elsewhere, held=False)
+    assert picker.points_m == moved
+    assert sent == ["changed", (2, moved[1])]
+
+    # A button pressed elsewhere does not go on with the drag.
+    _move(view, elsewhere)
+    assert picker.points_m == moved
+    assert len(sent) == 2, "the end of the drag is sent once"
 
 
 def test_the_camera_and_the_zoom_to_a_point_work_as_before(

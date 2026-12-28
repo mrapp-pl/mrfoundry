@@ -1,11 +1,11 @@
-"""Tests for the digits of positions in model coordinates."""
+"""Tests for the digits of positions in model coordinates and of a value next to its limit."""
 
 import math
 
 import pytest
 
 from mrfoundry.core.units import format_significant
-from mrfoundry.report.digits import level_digits
+from mrfoundry.report.digits import level_digits, pair_digits
 
 
 @pytest.mark.parametrize(
@@ -37,3 +37,24 @@ def test_level_digits_tell_levels_one_step_of_the_height_apart() -> None:
     assert texts[0] != texts[1]
     # Closer than a step, two levels may read the same.
     assert level_digits((1000.21, 1000.22), 100.0) == (5, 5)
+
+
+@pytest.mark.parametrize(
+    ("value", "limit", "min_digits", "digits"),
+    [
+        (1.000004, 1.0, 6, 7),
+        (1.000004, 1.0, 4, 7),
+        (1.0, 1.000004, 6, 7),
+        (0.5, 1.0, 6, 6),
+        (1.0, 1.0, 6, 6),
+        (1.23456789, 1.23456789, 4, 4),
+        (math.nextafter(1.0, 2.0), 1.0, 6, 17),
+        (math.nextafter(0.3, 1.0), 0.3, 6, 17),
+    ],
+)
+def test_pair_digits_tell_a_value_from_its_limit(
+    value: float, limit: float, min_digits: int, digits: int
+) -> None:
+    assert pair_digits(value, limit, min_digits=min_digits) == digits
+    texts = [format_significant(number, digits) for number in (value, limit)]
+    assert (texts[0] == texts[1]) is (value == limit)

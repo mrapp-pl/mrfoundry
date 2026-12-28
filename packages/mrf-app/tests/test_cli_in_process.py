@@ -69,6 +69,31 @@ def test_import_without_a_unit_assumes_mm_and_says_so(
     assert "source unit: mm" in captured.out
 
 
+@pytest.mark.parametrize(
+    ("unit_arguments", "source_unit"),
+    [([], "mm, assumed"), (["--unit", "mm"], "mm"), (["--unit", "in"], "in")],
+)
+def test_info_says_that_the_unit_of_an_stl_was_assumed(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    unit_arguments: list[str],
+    source_unit: str,
+) -> None:
+    stl = _block_stl(tmp_path / "block.stl")
+    project = tmp_path / "out.mrcast"
+    assert cli.main(["import", str(stl), *unit_arguments, "-o", str(project)]) == cli.EXIT_OK
+    capsys.readouterr()
+
+    assert cli.main(["info", str(project)]) == cli.EXIT_OK
+
+    lines = capsys.readouterr().out.splitlines()
+    assert [line for line in lines if line.startswith("source unit:")] == [
+        f"source unit: {source_unit}"
+    ]
+    parameters = load_project(project).provenance.steps[0].parameters
+    assert parameters.get("unit_assumed", False) is (not unit_arguments)
+
+
 def test_import_withholds_the_volume_of_a_model_with_an_inverted_body(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

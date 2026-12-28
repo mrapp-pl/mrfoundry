@@ -28,7 +28,7 @@ from mrfoundry.core.materials import (
     missing_metadata,
 )
 from mrfoundry.core.units import is_si_unit
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import ValidityRange, WarningCode
 
 # Fictitious alloy: the numbers only exercise the format.
 ALLOY = """
@@ -125,6 +125,45 @@ def test_catalog_units_are_si_and_suffixes_match() -> None:
             assert name.endswith("_k")
 
 
+POSITIVE_PROPERTIES = {
+    "liquidus_temperature_k",
+    "solidus_temperature_k",
+    "melting_temperature_k",
+    "density_solid_kg_per_m3",
+    "density_liquid_kg_per_m3",
+    "density_kg_per_m3",
+    "specific_heat_j_per_kg_k",
+    "latent_heat_j_per_kg",
+    "thermal_conductivity_w_per_m_k",
+    "liquid_dynamic_viscosity_pa_s",
+    "heat_transfer_coefficient_w_per_m2_k",
+}
+FRACTION_PROPERTIES = {
+    "composition",
+    "solid_fraction",
+    "critical_liquid_fraction",
+    "moisture_mass_fraction",
+    "binder_mass_fraction",
+}
+SIGNED_PROPERTIES = {"enthalpy_j_per_kg"}
+"""Zero at the reference temperature and negative below it (the catalog says so)."""
+
+
+def test_a_property_rejects_what_its_quantity_cannot_be() -> None:
+    # A density or a temperature of 0 or below and a fraction in percent are not physical.
+    checked = POSITIVE_PROPERTIES | FRACTION_PROPERTIES | SIGNED_PROPERTIES
+    probes = (-1.0, 0.0, 1.0, 5.0)
+    accepted = {
+        name: tuple(value for value in probes if PROPERTY_CATALOG[name].domain.contains(value))
+        for name in checked
+    }
+    assert accepted == {
+        **dict.fromkeys(POSITIVE_PROPERTIES, (1.0, 5.0)),
+        **dict.fromkeys(FRACTION_PROPERTIES, (0.0, 1.0)),
+        **dict.fromkeys(SIGNED_PROPERTIES, probes),
+    }
+
+
 def test_fixture_loads(tmp_path: Path) -> None:
     material = load_material_file(write(tmp_path, "a.toml", ALLOY))
     assert material.id == "example_fictitious_alloy"
@@ -159,7 +198,7 @@ def test_table_interpolates_and_never_extrapolates(tmp_path: Path) -> None:
     prop = "thermal_conductivity_w_per_m_k"
 
     at_point = alloy.at_temperature(prop, 700.0)
-    assert at_point.value == 30.0
+    assert (at_point.value, at_point.unit) == (30.0, "W/(m*K)")
     between = alloy.at_temperature(prop, 900.0)
     assert between.value == pytest.approx(25.0)
     # The table has no source yet: every value from it says so.
@@ -231,6 +270,30 @@ def test_ceilings_cover_every_origin() -> None:
         ('family = "cast_steel"\n', "", "an alloy needs a family"),
         ('family = "cast_steel"', 'family = "bronze"', "family"),
         ('thermal_model = "cp_latent"\n', "", "need thermal_model"),
+        ("at_temperature_k = 1000.0", "at_temperature_k = 0.0", "a finite temperature above 0 K"),
+        ("at_temperature_k = 1000.0", "at_temperature_k = -5.0", "a finite temperature above 0 K"),
+        ("at_temperature_k = 1000.0", "at_temperature_k = inf", "a finite temperature above 0 K"),
+        ("temperature_k = [300.0,", "temperature_k = [0.0,", "temperature_k must be above 0 K"),
+        ("temperature_k = [300.0,", "temperature_k = [-5.0,", "temperature_k must be above 0 K"),
+        ("values = [10.0, 30.0, 20.0]", "values = [10.0, true, 20.0]", "point must be a number"),
+        ("values = [10.0, 30.0, 20.0]", 'values = [10.0, "30", 20.0]', "point must be a number"),
+        ('max = 1100.0, unit = "K"', 'max = 1100.0, unit = "s"', "'s' differs from unit 'K'"),
+        (
+            'element = "C"',
+            'element = "C"\nat_temperature_k = 1000.0',
+            "composition does not take the qualifier 'at_temperature_k'",
+        ),
+        (
+            'property = "composition"\nelement = "C"',
+            'property = "solid_fraction"\nbasis = "mass"',
+            "solid_fraction is a table over temperature",
+        ),
+        (
+            'property = "thermal_conductivity_w_per_m_k"\nunit = "W/(m*K)"',
+            'property = "latent_heat_j_per_kg"\nunit = "J/kg"',
+            "latent_heat_j_per_kg is a scalar",
+        ),
+        ('family = "cast_steel"', 'family = "cast_steel"\nbinder = "x"', "binder applies only to"),
         (
             'description = "Fictitious alloy',
             'colour = "red"\ndescription = "Fictitious alloy',
@@ -354,11 +417,10 @@ valid_range = { min = 0.0, max = 1.0, unit = "1" }
         load_material_file(write(tmp_path, "a.toml", ALLOY + entry))
 
 
-def test_calphad_values_for_graphitic_irons_are_low_confidence(tmp_path: Path) -> None:
-    text = """
-id = "example_fictitious_iron"
+CALPHAD_ALLOY = """
+id = "example_fictitious_calphad_alloy"
 kind = "alloy"
-family = "ductile_iron"
+family = "{family}"
 description = "Fictitious."
 
 [[properties]]
@@ -376,9 +438,34 @@ license = "fictitious"
 composition_reference = "fixture"
 valid_range = {{ min = 900.0, max = 1100.0, unit = "K" }}
 """
+
+
+@pytest.mark.parametrize("family", ["gray_iron", "ductile_iron"])
+def test_calphad_values_for_graphitic_irons_are_low_confidence(tmp_path: Path, family: str) -> None:
+    def calphad(confidence: str) -> str:
+        return CALPHAD_ALLOY.format(family=family, confidence=confidence)
+
     with pytest.raises(MaterialLoadError, match="low confidence"):
-        load_material_file(write(tmp_path, "a.toml", text.format(confidence="medium")))
-    load_material_file(write(tmp_path, "b.toml", text.format(confidence="low")))
+        load_material_file(write(tmp_path, "a.toml", calphad("medium")))
+    load_material_file(write(tmp_path, "b.toml", calphad("low")))
+
+    # The limit is for CALPHAD only: a published value keeps its confidence.
+    published = replace(
+        calphad("medium"),
+        'origin = "calphad"',
+        'origin = "literature"\nsource = { bibtex_key = "Fixture2000", page = "1" }',
+    )
+    iron = load_material_file(write(tmp_path, "c.toml", published))
+    assert iron.properties[0].confidence is Confidence.MEDIUM
+
+
+def test_calphad_values_for_a_steel_are_at_most_medium_confidence(tmp_path: Path) -> None:
+    # cast_steel is not a graphitic iron, so only the ceiling of the CALPHAD origin applies.
+    medium = CALPHAD_ALLOY.format(family="cast_steel", confidence="medium")
+    load_material_file(write(tmp_path, "a.toml", medium))
+    high = CALPHAD_ALLOY.format(family="cast_steel", confidence="high")
+    with pytest.raises(MaterialLoadError, match="above the ceiling 'medium' for origin 'calphad'"):
+        load_material_file(write(tmp_path, "b.toml", high))
 
 
 def test_property_must_apply_to_the_kind(tmp_path: Path) -> None:
@@ -460,6 +547,7 @@ def test_user_layer_overrides_per_property(tmp_path: Path) -> None:
     liquidus = alloy.find("liquidus_temperature_k")
     assert liquidus is not None
     assert liquidus.layer is Layer.USER
+    assert liquidus.path == user / ALLOY_FILE
     assert liquidus.overridden is not None
     assert liquidus.overridden.origin is Origin.LITERATURE
     assert alloy.scalar("liquidus_temperature_k").value == 990.0
@@ -720,7 +808,7 @@ def test_scalar_of_either_form_ignores_any_valid_temperature(tmp_path: Path) -> 
     # test_scalar_of_either_form_rejects_an_impossible_temperature.
     for temperature_k in (1.0, 700.0, 1.0e6):
         result = pair.at_temperature(prop, temperature_k)
-        assert result.value == 100.0
+        assert (result.value, result.unit) == (100.0, "W/(m2*K)")
         assert WarningCode.OUT_OF_RANGE not in [w.code for w in result.warnings]
 
 
@@ -777,6 +865,7 @@ def test_toml_local_date_is_accepted(tmp_path: Path) -> None:
     ("old", "new", "message"),
     [
         ("value = 0.002", "value = 1.5", "composition must be from 0 to 1, not 1.5"),
+        ("value = 0.002", "value = 1.001", "composition must be from 0 to 1, not 1.001"),
         ("values = [1.0, 0.0]", "values = [1.2, 0.0]", "solid_fraction must be from 0 to 1"),
         (
             "values = [10.0, 30.0, 20.0]",
@@ -794,6 +883,32 @@ def test_values_outside_their_domain_are_rejected(
     text = replace(replace(ALLOY, fraction_range, wide_range), old, new)
     with pytest.raises(MaterialLoadError, match=message):
         load_material_file(write(tmp_path, "a.toml", text))
+
+
+def test_a_positive_value_below_one_is_accepted(tmp_path: Path) -> None:
+    # A viscosity in Pa*s is well below 1: the domain starts at 0, not at 1.
+    viscosity = replace(LIQUIDUS, "liquidus_temperature_k", "liquid_dynamic_viscosity_pa_s")
+    viscosity = replace(viscosity, "value = 1000.0", "value = 0.005").replace('"K"', '"Pa*s"')
+    viscosity = replace(viscosity, "min = 900.0, max = 1100.0", "min = 0.001, max = 0.01")
+    material = load_material_file(write(tmp_path, "a.toml", ALLOY + viscosity))
+    assert material.properties[-1].value == 0.005
+
+
+HEADER = """
+id = "example_fictitious_alloy"
+kind = "alloy"
+family = "cast_steel"
+description = "Fictitious."
+{model}
+"""
+
+
+def test_an_infinite_value_is_rejected_even_in_an_open_range(tmp_path: Path) -> None:
+    # Infinity lies inside [900, inf] and above 0, so only the finiteness check can reject it.
+    text = replace(LIQUIDUS, "value = 1000.0", "value = inf")
+    text = replace(text, "max = 1100.0", "max = inf")
+    with pytest.raises(MaterialLoadError, match="value must be finite"):
+        load_material_file(write(tmp_path, "a.toml", HEADER.format(model="") + text))
 
 
 def test_solidus_above_liquidus_is_rejected(tmp_path: Path) -> None:
@@ -851,6 +966,62 @@ def test_enthalpy_reference_may_be_any_point_of_the_table(tmp_path: Path) -> Non
     table = enthalpy_table("300.0, 700.0, 1800.0", "-5.0e5, 0.0, 1.0e6")
     text = enthalpy_alloy(description="P.", reference=700.0, table=table)
     assert load_material_file(write(tmp_path, ENTHALPY_FILE, text)).reference_temperature_k == 700
+
+
+def test_the_reference_is_checked_in_the_enthalpy_table_among_other_tables(tmp_path: Path) -> None:
+    # A conductivity table before the enthalpy table: it is not 0 at the reference and need not.
+    conductivity = ALLOY[ALLOY.index("[[tables]]") : ALLOY.index('[[tables]]\nproperty = "solid')]
+    good = conductivity + ENTHALPY_TABLE.format(start=300.0)
+    text = enthalpy_alloy(description="P.", reference=300.0, table=good)
+    assert len(load_material_file(write(tmp_path, ENTHALPY_FILE, text)).tables) == 2
+
+
+@pytest.mark.parametrize("reference", ["0.0", "-5.0", "inf", "nan"])
+def test_reference_temperature_must_be_finite_and_above_absolute_zero(
+    tmp_path: Path, reference: str
+) -> None:
+    # Without an enthalpy table there is no point that the reference would have to match.
+    text = ENTHALPY_ALLOY.format(description="P.", reference=reference, table=LIQUIDUS)
+    with pytest.raises(MaterialLoadError, match="must be a finite temperature above 0 K"):
+        load_material_file(write(tmp_path, ENTHALPY_FILE, text))
+
+
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        ("", "thermal properties need thermal_model"),
+        ('thermal_model = "cp_latent"', "'cp_latent' does not take an enthalpy table"),
+    ],
+)
+def test_an_enthalpy_table_needs_the_enthalpy_model(
+    tmp_path: Path, model: str, message: str
+) -> None:
+    text = HEADER.format(model=model) + ENTHALPY_TABLE.format(start=300.0)
+    with pytest.raises(MaterialLoadError, match=message):
+        load_material_file(write(tmp_path, "a.toml", text))
+
+
+def test_a_latent_heat_belongs_to_the_cp_latent_model(tmp_path: Path) -> None:
+    latent = replace(LIQUIDUS, "liquidus_temperature_k", "latent_heat_j_per_kg")
+    latent = replace(latent, 'unit = "K"', 'unit = "J/kg"')
+    latent = replace(latent, 'max = 1100.0, unit = "K"', 'max = 1100.0, unit = "J/kg"')
+    with pytest.raises(MaterialLoadError, match="thermal properties need thermal_model"):
+        load_material_file(write(tmp_path, "a.toml", HEADER.format(model="") + latent))
+    # Next to an enthalpy table it would be counted twice.
+    table = ENTHALPY_TABLE.format(start=300.0) + latent
+    text = enthalpy_alloy(description="P.", reference=300.0, table=table)
+    with pytest.raises(MaterialLoadError, match="not both"):
+        load_material_file(write(tmp_path, ENTHALPY_FILE, text))
+
+
+def test_the_enthalpy_model_takes_no_specific_heat(tmp_path: Path) -> None:
+    text = replace(
+        USER_SPECIFIC_HEAT,
+        'thermal_model = "cp_latent"',
+        'thermal_model = "enthalpy"\nreference_temperature_k = 300.0',
+    )
+    with pytest.raises(MaterialLoadError, match="'enthalpy' does not take specific heat"):
+        load_material_file(write(tmp_path, "a.toml", text))
 
 
 def test_user_enthalpy_table_must_be_zero_at_the_merged_reference(tmp_path: Path) -> None:
@@ -1119,6 +1290,7 @@ def test_mold_may_have_a_specific_heat_table(tmp_path: Path) -> None:
     ("field", "message"),
     [
         ('thermal_model = "cp_latent"', "thermal_model applies only to an alloy"),
+        ('family = "cast_steel"', "a mold material has no family"),
         (
             "reference_temperature_k = 300.0",
             "required for, and only for, thermal_model 'enthalpy'",
@@ -1192,6 +1364,9 @@ def test_scalar_of_either_form_rejects_an_impossible_temperature(
     assert WarningCode.LOW_CONFIDENCE in codes  # the entry's provenance warnings stay
     assert result.warnings[0].quantity == f"example_fictitious_interface.{prop}"
     assert "above 0 K" in result.warnings[0].message
+    reported_k = result.warnings[0].value
+    assert reported_k is not None
+    assert reported_k == temperature_k or (math.isnan(reported_k) and math.isnan(temperature_k))
     assert result.source_keys == ("Fixture2000",)
 
 
@@ -1303,6 +1478,11 @@ def test_user_layer_may_not_change_the_moisture_or_binder_fraction(
     with pytest.raises(MaterialLoadError, match=f"{prop} = 0.\\d+ differs") as caught:
         load_materials(public, user)
     assert "needs its own id" in str(caught.value)
+    # The user value comes first, the public one in parentheses.
+    user_value, public_value = (0.2, 0.1) if prop == "moisture_mass_fraction" else (0.08, 0.05)
+    assert f"{prop} = {user_value} differs from the public layer ({public_value}, " in str(
+        caught.value
+    )
 
     # Repeating the public value unchanged is not a change.
     write(user, MOLD_FILE, mold(description="User.", binder=None) + binder_line)
@@ -1390,6 +1570,8 @@ def test_composition_above_one_gives_a_warning_with_the_sum(tmp_path: Path) -> N
     assert sums[0].value == pytest.approx(2.7)
     assert sums[0].quantity == "example_fictitious_alloy.composition"
     assert "2.7" in sums[0].message
+    # Mass fractions sum to at most 1, in the dimensionless unit.
+    assert sums[0].valid_range == ValidityRange(min=0.0, max=1.0, unit="1")
     warning = composition_sum_warning(alloy.material)
     assert warning is not None
     assert warning.value == pytest.approx(2.7)
