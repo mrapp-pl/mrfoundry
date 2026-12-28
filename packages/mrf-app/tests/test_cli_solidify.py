@@ -5,6 +5,7 @@ Every value is FICTITIOUS (``fictitious_solidification.py``).
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import io
 import os
@@ -13,6 +14,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -950,6 +952,16 @@ def _read_until(terminal: int, text: bytes) -> bytes:
     return found
 
 
+def _read_to_end(terminal: int) -> bytes:
+    """What the program still writes to the terminal until it ends."""
+    found = b""
+    # At the end Linux raises an error and macOS gives nothing.
+    with contextlib.suppress(OSError):
+        while more := os.read(terminal, 4096):
+            found += more
+    return found
+
+
 def test_an_adiabatic_open_top_needs_no_other_value(bench: Bench) -> None:
     bench.write(
         "mold_above_open_top_m = 0\n"
@@ -1269,12 +1281,15 @@ def test_the_curves_of_thermocouples_count_in_the_size(
 # --- a stdout without a reader ------------------------------------------------------------
 
 
-def _process(bench: Bench, *args: str | Path, shell: str) -> subprocess.CompletedProcess[str]:
+def _process(
+    bench: Bench, *args: str | Path, shell: str, stdout: int = subprocess.PIPE
+) -> subprocess.CompletedProcess[str]:
     """``mrf solidify`` in a shell; ``shell`` follows the command."""
     command = [sys.executable, "-m", "mrfoundry.app.cli", *bench.argv(*args)]
     return subprocess.run(
         ["bash", "-c", f'"$@" {shell}', "bash", *command],
-        capture_output=True,
+        stdout=stdout,
+        stderr=subprocess.PIPE,
         text=True,
         timeout=PROCESS_TIMEOUT_S,
         check=False,
@@ -1282,9 +1297,15 @@ def _process(bench: Bench, *args: str | Path, shell: str) -> subprocess.Complete
 
 
 @posix_only
-@pytest.mark.parametrize("shell", ["| true", ">&-"], ids=["no reader", "closed"])
+@pytest.mark.parametrize("shell", ["", ">&-"], ids=["no reader", "closed"])
 def test_the_results_file_is_written_without_a_stdout(bench: Bench, shell: str) -> None:
-    done = _process(bench, "-o", bench.results, "--yes", shell=shell)
+    # The reader is gone before the command starts; that of ``| true`` ends at any time.
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        done = _process(bench, "-o", bench.results, "--yes", shell=shell, stdout=writer)
+    finally:
+        os.close(writer)
     assert done.returncode == 0, done.stderr
     assert "error: " not in done.stderr
     # What stdout could not take is on stderr.
@@ -1320,11 +1341,49 @@ def test_a_failed_save_is_reported_without_a_reader(
 
 
 @posix_only
-@pytest.mark.parametrize("shell", ["| head -3", ">&-"], ids=["reader leaves", "closed"])
-def test_without_a_file_the_result_is_not_lost_either(bench: Bench, shell: str) -> None:
-    done = _process(bench, "--no-file", "--yes", shell=shell)
+def test_without_a_file_the_result_is_not_lost_either(bench: Bench) -> None:
+    done = _process(bench, "--no-file", "--yes", shell=">&-")
     assert "note: stdout cannot be written; the result follows here" in done.stderr
     assert "all metal solid after: " in done.stderr
+
+
+@posix_only
+def test_without_a_file_the_result_is_not_lost_when_the_reader_leaves(bench: Bench) -> None:
+    """As in ``mrf solidify ... | head -3``; the question holds the run until the reader is gone."""
+    if sys.platform == "win32":  # skipped there; mypy must not look for os functions it lacks
+        return
+    ours, theirs = os.openpty()
+    process: subprocess.Popen[bytes] | None = None
+    limit: threading.Timer | None = None
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "mrfoundry.app.cli", *bench.argv("--no-file")],
+            stdin=theirs,
+            stdout=subprocess.PIPE,
+            stderr=theirs,
+            start_new_session=True,
+        )
+        limit = threading.Timer(PROCESS_TIMEOUT_S, process.kill)  # ends every read below
+        limit.start()
+        os.close(theirs)
+        _read_until(ours, b"start the run? [y/N] ")
+        assert process.stdout is not None
+        read = [process.stdout.readline() for _ in range(3)]
+        process.stdout.close()
+        os.write(ours, b"y\n")
+        shown = _read_to_end(ours).decode()
+        code = process.wait(PROCESS_TIMEOUT_S)
+    finally:
+        if limit is not None:
+            limit.cancel()
+        if process is not None and process.poll() is None:
+            process.kill()  # a failed or interrupted test must not leave the run behind
+            process.wait()
+        os.close(ours)
+    assert code == cli.EXIT_OK, shown
+    assert all(read)  # stdout had a reader before the run
+    assert "note: stdout cannot be written; the result follows here" in shown
+    assert "all metal solid after: " in shown
 
 
 class _BrokenFromResult(_Gone):

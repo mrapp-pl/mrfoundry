@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs, main_window_analysis, main_window_mold
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
+from mrfoundry.app.main_window_analysis import FAILURES_ABOUT_THE_FILE
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.project_file_name import project_output_path
@@ -356,7 +357,11 @@ def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
 
     Its analyses are listed, keeping the selection. When the file holds the shown analysis again
     after another program had overwritten it, the window no longer says that it is not stored.
+    What the status bar said about the file after an analysis that ended with an error is not
+    repeated either: ``loaded`` is newer.
     """
+    if window._analysis_failure in FAILURES_ABOUT_THE_FILE:
+        window._analysis_failure = None
     window._loaded_project = loaded
     window._saved_project = loaded
     window.project_panel.set_project(loaded.project, window._project_path)
