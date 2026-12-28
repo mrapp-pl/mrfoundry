@@ -76,6 +76,7 @@ from mrfoundry.geometry.shells import (
     self_crossing_shells,
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
+from mrfoundry.geometry.turned_boxes import near_pairs_of_one_shell
 
 __all__ = ["CONTACT_FRACTION", "MaterialSurface", "material_surface"]
 
@@ -273,7 +274,12 @@ def _cuts(
                 | (shell_boxes[j, 0] > shell_boxes[i, 1] + contact_m)
             ):
                 continue
-            for a, b in _box_pairs(boxes[mine], boxes[others], contact_m):
+            pairs = (
+                near_pairs_of_one_shell(triangles[mine], normals[mine], contact_m)
+                if i == j
+                else _box_pairs(boxes[mine], boxes[others], contact_m)
+            )
+            for a, b in pairs:
                 target = mine[a]
                 keep = ~flat[target]
                 target, other = target[keep], others[b[keep]]

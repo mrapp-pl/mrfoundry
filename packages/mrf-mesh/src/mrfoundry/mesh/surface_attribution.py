@@ -125,7 +125,6 @@ named and marked as such.
 
 from __future__ import annotations
 
-import itertools
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -146,6 +145,7 @@ from mrfoundry.geometry.shells import (
     self_crossing_shells,
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
+from mrfoundry.geometry.turned_boxes import near_pairs_of_one_shell
 from mrfoundry.mesh.body_parts import body_parts, divides_the_casting
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
@@ -859,10 +859,14 @@ def _coplanar_partners(
     most ``_CHUNK`` pairs at a time.
 
     A shell that crosses itself can hold both copies. There the partners are also the earlier
-    triangles of the shell itself. Of these, any triangle has one nearly in its plane, itself, so
-    the trees hold the planes beside the centroids. Without them, every pair of the long triangles
-    of a bar is a pair to test. A pair is lost where rounding tilts a plane by more than twice
-    :data:`_COPLANAR_SEARCH_RADIUS`; then both copies count.
+    triangles of the shell itself. Of these, any triangle has one nearly in its plane, itself, and
+    the centroids of the long triangles of a bar lie closer than their radii, so these pairs come
+    from the boxes of the triangles in a frame along the bar
+    (:func:`~mrfoundry.geometry.turned_boxes.near_pairs_of_one_shell`, issue #2711). A pair is lost
+    where rounding tilts a plane by more than twice :data:`_COPLANAR_SEARCH_RADIUS`; then both
+    copies count.
+
+    A partner that no point of the triangle can lie on is left out (:func:`_reaches`).
     """
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
@@ -891,36 +895,46 @@ def _coplanar_partners(
         selected: NDArray[np.int64] = candidate_faces[first:last]
         return selected
 
+    def add(face: NDArray[np.int64], partner: NDArray[np.int64]) -> None:
+        # The quick test first: it leaves few of the pairs.
+        meet = np.all((low[face] <= high[partner]) & (low[partner] <= high[face]), axis=1)
+        face, partner = face[meet], partner[meet]
+        relative = corners[face] - corners[partner, :1]
+        offsets = np.einsum("ikj,ij->ik", relative, normals[partner])
+        # Rounding the corners tilts the normal of a narrow triangle: over the
+        # length of a long triangle, far more than ``coincident``.
+        slack = coincident + _COPLANAR_SEARCH_RADIUS * np.linalg.norm(relative, axis=2)
+        keep = (np.einsum("ij,ij->i", away[face], away[partner]) > 0.0) & np.all(
+            np.abs(offsets) <= slack, axis=1
+        )
+        face, partner = face[keep], partner[keep]
+        keep = _reaches(corners[face], corners[partner], normals[partner], coincident)
+        found.append((face[keep], partner[keep]))
+
     found: list[tuple[NDArray[np.int64], NDArray[np.int64]]] = []
-    for k, j in np.argwhere(np.tril(meeting, -1) | np.diag(self_crossing)).tolist():
-        if k == j:
-            own = other = with_area[face_shell[with_area] == k]
-        else:
-            own, other = near_faces(k, j), near_faces(j, k)
+    for k in np.flatnonzero(self_crossing).tolist():
+        own = with_area[face_shell[with_area] == k]
+        if not len(own):
+            continue
+        for row, other_row in near_pairs_of_one_shell(corners[own], normals[own], 2.0 * coincident):
+            face, partner = own[row], own[other_row]
+            earlier = partner < face
+            face, partner = face[earlier], partner[earlier]
+            tilt = np.abs(planes[face] - planes[partner]).max(axis=1)
+            near = tilt <= 2.0 * _COPLANAR_SEARCH_RADIUS
+            add(face[near], partner[near])
+    for k, j in np.argwhere(np.tril(meeting, -1)).tolist():
+        own, other = near_faces(k, j), near_faces(j, k)
         if not len(own) or not len(other):
             continue
         # Size classes of the partners: radii within a factor of two.
         size_class = np.floor(np.log2(radii[other]))
-        searches = [(own, size) for size in np.unique(size_class)]
-        if k == j:
-            searches = [
-                (own[size_class == own_size], size)
-                for own_size, (_, size) in itertools.product(np.unique(size_class), searches)
-            ]
-        for own, size in searches:
+        for size in np.unique(size_class):
             members = other[size_class == size]
             reach = radii[own] + radii[members].max() + coincident
-            places = centroids
-            if k == j:
-                # One radius for all of them, and planes as near as in _near_plane_candidates.
-                reach[:] = reach.max()
-                scale = reach[0] / (2.0 * _COPLANAR_SEARCH_RADIUS)
-                places = np.column_stack([centroids, planes * scale])
-            norm = 2.0 if k != j else np.inf
-            tree = cKDTree(places[members])
+            tree = cKDTree(centroids[members])
             counts = np.asarray(
-                tree.query_ball_point(places[own], reach, p=norm, return_length=True),
-                dtype=np.int64,
+                tree.query_ball_point(centroids[own], reach, return_length=True), dtype=np.int64
             )
             hit = counts > 0
             faces, reach, counts = own[hit], reach[hit], counts[hit]
@@ -931,28 +945,42 @@ def _coplanar_partners(
                 stop = max(
                     int(np.searchsorted(cumulative, before + _CHUNK, side="right")), start + 1
                 )
-                near = tree.query_ball_point(places[faces[start:stop]], reach[start:stop], p=norm)
-                face = np.repeat(faces[start:stop], counts[start:stop])
-                partner = members[np.concatenate([np.asarray(n, dtype=np.int64) for n in near])]
-                relative = corners[face] - corners[partner, :1]
-                offsets = np.einsum("ikj,ij->ik", relative, normals[partner])
-                # Rounding the corners tilts the normal of a narrow triangle: over the
-                # length of a long triangle, far more than ``coincident``.
-                slack = coincident + _COPLANAR_SEARCH_RADIUS * np.linalg.norm(relative, axis=2)
-                keep = (
-                    (np.einsum("ij,ij->i", away[face], away[partner]) > 0.0)
-                    & np.all(np.abs(offsets) <= slack, axis=1)
-                    & np.all((low[face] <= high[partner]) & (low[partner] <= high[face]), axis=1)
-                    & ((k != j) | (partner < face))
+                near_members = tree.query_ball_point(
+                    centroids[faces[start:stop]], reach[start:stop]
                 )
-                found.append((face[keep], partner[keep]))
+                add(
+                    np.repeat(faces[start:stop], counts[start:stop]),
+                    members[np.concatenate([np.asarray(n, dtype=np.int64) for n in near_members])],
+                )
                 start = stop
     faces = np.concatenate([f for f, _ in found]) if found else np.zeros(0, dtype=np.int64)
     partners = np.concatenate([p for _, p in found]) if found else np.zeros(0, dtype=np.int64)
-    order = np.lexsort((partners, faces))
+    # Sorted, and each pair once: the search within one shell can find it twice.
+    pairs = np.unique(faces * count + partners)
+    faces, partners = pairs // count, pairs % count
     start_of = np.zeros(count + 1, dtype=np.int64)
     np.cumsum(np.bincount(faces, minlength=count), out=start_of[1:])
-    return start_of, partners[order]
+    return start_of, partners
+
+
+def _reaches(
+    corners: NDArray[np.float64],
+    partners: NDArray[np.float64],
+    normals: NDArray[np.float64],
+    coincident: float,
+) -> NDArray[np.bool_]:
+    """Whether a point of each triangle can lie on its partner by the test of
+    :meth:`_Bodies.second_copy`: False when the whole triangle lies beyond a side of the partner.
+
+    Twice the distance of that test leaves room for the rounding of the points.
+    """
+    reaches = np.ones(len(corners), dtype=bool)
+    for edge in range(3):
+        inward = np.cross(normals, partners[:, (edge + 1) % 3] - partners[:, edge])
+        inward /= np.linalg.norm(inward, axis=1)[:, None]
+        height = np.einsum("ikj,ij->ik", corners - partners[:, edge, None], inward)
+        reaches &= height.max(axis=1) >= -2.0 * coincident
+    return reaches
 
 
 def _near_plane_candidates(
