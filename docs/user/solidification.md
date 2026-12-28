@@ -22,7 +22,7 @@ Terms follow the [glossary](../GLOSSARY.md).
    separate files in the same coordinates.
 2. A [foundry profile](../foundry-profile.md) with the thermal data of the alloy, of the sand and of
    every chill, sleeve or core, and with the heat transfer coefficient between the metal and each of
-   them.
+   them. [Material files](../foundry-profile.md#material-files) lists what to write, with an example.
 3. The temperature of the metal when the mold is full, and the temperature of the mold.
 
 ## Step 1: make the project
@@ -71,6 +71,26 @@ open_top = false            # true when its top is open to the air
   gating system have the alloy of the casting.
 - With `open_top = true` the program also needs the condition of the open surface in a block
   `[outer.open_metal]`, and the height of the mold above it; see [All keys](#all-keys).
+- **When the mold ends level with the open top**, or only a little above it, also give the condition of
+  the upper side of the mold: `[outer.sides.z_max]` when up is +z. Without it that side gives off no
+  heat. The calculated times are then too long, so the riser looks better than it is. Write
+  `mold_above_open_top_m` above the first `[[bodies]]`, 0 when they are level or else the height in
+  meters, and these blocks at the end of the file:
+
+  ```toml
+  [outer.open_metal]            # the open top of the riser
+  kind = "convection"
+  heat_transfer_coefficient_w_per_m2_k = ...
+  environment_temperature_k = ...
+  source = "..."
+
+  [outer.sides.z_max]           # the upper side of the mold
+  kind = "convection"
+  heat_transfer_coefficient_w_per_m2_k = ...
+  environment_temperature_k = ...
+  source = "..."
+  ```
+
 - `end_time_s` only has to be long enough: the run stops as soon as all metal is solid. Do not make it
   a hundred times too long, because the estimated duration grows with it.
 - Leave out `source_keys` when you have no source. The run then warns that the value has none.
@@ -222,5 +242,5 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 | `... would have ... cells` | The voxels are too small, the sand thickness was written in mm, or a body or the casting has the wrong unit. |
 | `the domain cuts off ... cells` | A chill, a sleeve or a core is thicker than the sand. `sand_thickness_m` is measured from the metal: make it larger than the thickest of them. |
 | `body '...' has no cell in the domain` | The body lies outside the mold: its `unit` is wrong, or it has other coordinates than the casting. |
-| `the outer mold cells warmed by up to ... K` | The sand around the metal is too thin: give a larger `sand_thickness_m`. |
+| `the outer mold cells warmed by up to ... K` | There are two reasons. With an open top, check first that the upper side of the mold has its condition ([step 2](#step-2-write-the-input-file)): a larger `sand_thickness_m` does not help there, because `mold_above_open_top_m` replaces it on that side. Otherwise the sand around the metal is too thin: give a larger `sand_thickness_m`. |
 | `all metal solid after: not reached` | The run ended first: give a larger `end_time_s`. |
