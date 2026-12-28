@@ -500,44 +500,64 @@
         <translation>Znajdź gorące węzły</translation>
     </message>
     <message>
-        <source>The solid has {count} voxels.</source>
-        <translation>Liczba wokseli bryły: {count}.</translation>
+        <source>The grid is large: it has {inside} voxels in the metal and {cells} cells in the box around the solid.</source>
+        <translation>Siatka jest duża: liczba wokseli w metalu wynosi {inside}, a liczba komórek prostopadłościanu wokół bryły {cells}.</translation>
     </message>
     <message>
-        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
-        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s.</translation>
+        <source>The grid is large: the box around the solid has {cells} cells, {inside} of them in the metal.</source>
+        <translation>Siatka jest duża: liczba komórek prostopadłościanu wokół bryły wynosi {cells}, z czego {inside} w metalu.</translation>
+    </message>
+    <message>
+        <source>The grid is large: it has {inside} voxels in the metal.</source>
+        <translation>Siatka jest duża: liczba wokseli w metalu wynosi {inside}.</translation>
+    </message>
+    <message>
+        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids large enough for this question.</source>
+        <translation>Szukanie gorących węzłów trwało na komputerze pomiarowym około {low} do {high} s dla siatek na tyle dużych, że pojawia się to pytanie.</translation>
+    </message>
+    <message>
+        <source>The longest time comes from a shape with very many triangles: a model with many triangles takes longer.</source>
+        <translation>Najdłuższy czas dotyczy kształtu z bardzo dużą liczbą trójkątów: model z wieloma trójkątami wymaga więcej czasu.</translation>
+    </message>
+    <message>
+        <source>The memory estimate is about {memory} GiB, from the cells of the box and the voxels in the metal.</source>
+        <translation>Szacunek pamięci to około {memory} GiB, na podstawie liczby komórek prostopadłościanu i wokseli w metalu.</translation>
     </message>
     <message>
         <source>Check convergence (h/2)</source>
         <translation>Sprawdź zbieżność (h/2)</translation>
     </message>
     <message>
+        <source>At h/2 the solid has about {inside} voxels and the box around it about {cells} cells: {factor} times as many as at h, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 liczba wokseli bryły wynosi około {inside}, a liczba komórek prostopadłościanu wokół niej około {cells}: {factor} razy więcej niż przy h, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
+        <source>At h/2 the box around the solid has about {count} cells: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 liczba komórek prostopadłościanu wokół bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
         <source>At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
         <translation>Przy h/2 liczba wokseli bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
-        <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
-        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla 1 miliona wokseli przy h i więcej; dla mniejszej liczby wokseli krócej.</translation>
+        <source>The whole check took about {low} to {high} s on the measurement computer for shapes with few triangles and 1 million voxels or more in the metal at h.</source>
+        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla kształtów z małą liczbą trójkątów i co najmniej 1 milionem wokseli w metalu przy h.</translation>
     </message>
     <message>
-        <source>The measured shapes have few triangles; a model with many triangles takes longer.</source>
-        <translation>Kształty użyte w pomiarze mają mało trójkątów; model z wieloma trójkątami wymaga więcej czasu.</translation>
+        <source>A model with many triangles can take longer, even with fewer voxels.</source>
+        <translation>Model z wieloma trójkątami może wymagać więcej czasu, nawet przy mniejszej liczbie wokseli.</translation>
     </message>
     <message>
-        <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
-        <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
-    </message>
-    <message>
-        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h, for 1 million voxels and more).</source>
-        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h, dla 1 miliona wokseli i więcej).</translation>
+        <source>The memory estimate for the whole check is about {memory} GiB, from the cells of the box and the voxels in the metal at h.</source>
+        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB, na podstawie liczby komórek prostopadłościanu i wokseli w metalu przy h.</translation>
     </message>
     <message>
         <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>
         <translation>Rozmiary takie jak ten zmierzono tylko na zwykłym bloku; kształty z wieloma maksimami potrzebują więcej czasu i pamięci.</translation>
     </message>
     <message>
-        <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
-        <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
+        <source>The grid is outside the measured sizes, so these figures are an extrapolation.</source>
+        <translation>Siatka wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
     </message>
     <message>
         <source>The figures come from one computer only and are a rough guide. Continue?</source>
@@ -905,6 +925,10 @@
     <message>
         <source>Part of the solid is not resolved by the voxel grid: the voxel volume differs from the volume of the model by {deviation} %, so walls thinner than a voxel may be missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: objętość wokseli różni się od objętości modelu o {deviation} %, więc może brakować ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. The triangles that faced the wrong way can be the cause, so run the analysis again first. If the new analysis gives this warning too, give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Przyczyną mogą być trójkąty o złej orientacji, więc najpierw uruchom analizę ponownie. Jeśli nowa analiza też poda to ostrzeżenie, podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. If another warning says that the triangles are not consistently oriented, repair that first: a finer voxel spacing does not fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: give a finer voxel spacing or the thinnest wall thickness.</source>
@@ -3605,6 +3629,22 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>Too late to cancel: the result is being saved or is ready.</source>
         <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
     </message>
+    <message>
+        <source>Solidi&amp;fication simulation...</source>
+        <translation>Symulacja &amp;krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Simulate how the casting of the open project freezes, with the inputs of a file; nothing is stored in the project</source>
+        <translation>Symuluj krzepnięcie odlewu z otwartego projektu na podstawie pliku danych; w projekcie nic nie jest zapisywane</translation>
+    </message>
+    <message>
+        <source>The solidification simulation is calculating in its own window.</source>
+        <translation>Symulacja krzepnięcia trwa w osobnym oknie.</translation>
+    </message>
+    <message>
+        <source>A solidification simulation is running. Stop or cancel it in its window, then close.</source>
+        <translation>Trwa symulacja krzepnięcia. Zatrzymaj ją lub anuluj w jej oknie, a potem zamknij program.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -4105,6 +4145,489 @@ wall [mm]</source>
     </message>
 </context>
 <context>
+    <name>SolidificationDialog</name>
+    <message>
+        <source>Choose the input file</source>
+        <translation>Wybierz plik danych</translation>
+    </message>
+    <message>
+        <source>Input files (*.toml);;All files (*)</source>
+        <translation>Pliki danych (*.toml);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Choose the foundry profile</source>
+        <translation>Wybierz profil odlewni</translation>
+    </message>
+    <message>
+        <source>Choose the results file</source>
+        <translation>Wybierz plik wyników</translation>
+    </message>
+    <message>
+        <source>Results files (*.h5);;All files (*)</source>
+        <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Cancel the simulation</source>
+        <translation>Anuluj symulację</translation>
+    </message>
+    <message>
+        <source>The simulation ends without a result, and no results file is written. Cancel it?</source>
+        <translation>Symulacja zakończy się bez wyniku, a plik wyników nie powstanie. Anulować ją?</translation>
+    </message>
+    <message>
+        <source>This installation has no public materials, on which a foundry profile builds, so this window cannot calculate. The command mrf solidify can, with the option --public-materials.</source>
+        <translation>Ta instalacja nie ma materiałów publicznych, na których opiera się profil odlewni, więc to okno nie może liczyć. Może to zrobić polecenie mrf solidify z opcją --public-materials.</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>Najpierw otwórz lub utwórz projekt.</translation>
+    </message>
+    <message>
+        <source>The project has unsaved changes. The simulation reads the file, so save the project first.</source>
+        <translation>Projekt ma niezapisane zmiany. Symulacja czyta plik, więc najpierw zapisz projekt.</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished.</source>
+        <translation>Poczekaj, aż zakończy się bieżąca operacja.</translation>
+    </message>
+    <message>
+        <source>Canceled. No results file was written.</source>
+        <translation>Anulowano. Nie zapisano pliku wyników.</translation>
+    </message>
+    <message>
+        <source>The estimate was canceled.</source>
+        <translation>Anulowano szacowanie.</translation>
+    </message>
+    <message>
+        <source>Choose the input file, then estimate the run.</source>
+        <translation>Wybierz plik danych, a potem oszacuj obliczenia.</translation>
+    </message>
+    <message>
+        <source>Estimate the run first. Nothing is simulated yet.</source>
+        <translation>Najpierw oszacuj obliczenia. Szacowanie nie uruchamia symulacji.</translation>
+    </message>
+    <message>
+        <source>The run cannot start, because inputs are missing.</source>
+        <translation>Symulacji nie można rozpocząć, ponieważ brakuje danych.</translation>
+    </message>
+    <message>
+        <source>Check the estimate, the warnings and the values, then start.</source>
+        <translation>Sprawdź oszacowanie, ostrzeżenia i wartości, a potem rozpocznij symulację.</translation>
+    </message>
+    <message>
+        <source>Canceling...</source>
+        <translation>Anulowanie...</translation>
+    </message>
+    <message>
+        <source>Stopping after the current time step. The result is kept.</source>
+        <translation>Zatrzymywanie po bieżącym kroku czasowym. Wynik zostanie zachowany.</translation>
+    </message>
+    <message>
+        <source>Starting...</source>
+        <translation>Uruchamianie...</translation>
+    </message>
+    <message>
+        <source>The model is prepared again for the run. {stage}</source>
+        <translation>Model jest ponownie przygotowywany do symulacji. {stage}</translation>
+    </message>
+    <message>
+        <source>Too late to cancel: the result is being saved or is ready.</source>
+        <translation>Za późno na anulowanie: wynik jest zapisywany albo jest już gotowy.</translation>
+    </message>
+    <message>
+        <source>Stop or cancel the calculation before you close this window.</source>
+        <translation>Zatrzymaj lub anuluj obliczenia, zanim zamkniesz to okno.</translation>
+    </message>
+    <message>
+        <source>The results file {file} was written.</source>
+        <translation>Zapisano plik wyników {file}.</translation>
+    </message>
+    <message>
+        <source>Another program made {file} during the run, and that file was kept.</source>
+        <translation>W trakcie obliczeń inny program utworzył plik {file} i ten plik pozostał bez zmian.</translation>
+    </message>
+    <message>
+        <source>Solidification simulation</source>
+        <translation>Symulacja krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: the result is only in the results file.</source>
+        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: wynik jest tylko w pliku wyników.</translation>
+    </message>
+    <message>
+        <source>Project:</source>
+        <translation>Projekt:</translation>
+    </message>
+    <message>
+        <source>Input file:</source>
+        <translation>Plik danych:</translation>
+    </message>
+    <message>
+        <source>Foundry profile:</source>
+        <translation>Profil odlewni:</translation>
+    </message>
+    <message>
+        <source>Results file:</source>
+        <translation>Plik wyników:</translation>
+    </message>
+    <message>
+        <source>not chosen</source>
+        <translation>nie wybrano</translation>
+    </message>
+    <message>
+        <source>Choose &amp;input file...</source>
+        <translation>Wybierz plik &amp;danych...</translation>
+    </message>
+    <message>
+        <source>Choose &amp;profile...</source>
+        <translation>Wybierz &amp;profil...</translation>
+    </message>
+    <message>
+        <source>Choose &amp;results file...</source>
+        <translation>Wybierz plik &amp;wyników...</translation>
+    </message>
+    <message>
+        <source>&amp;Estimate</source>
+        <translation>&amp;Oszacuj</translation>
+    </message>
+    <message>
+        <source>&amp;Start simulation</source>
+        <translation>&amp;Rozpocznij symulację</translation>
+    </message>
+    <message>
+        <source>&amp;View results</source>
+        <translation>Pokaż wy&amp;niki</translation>
+    </message>
+    <message>
+        <source>Stop and &amp;keep the result so far</source>
+        <translation>&amp;Zatrzymaj i zachowaj dotychczasowy wynik</translation>
+    </message>
+    <message>
+        <source>&amp;Cancel without a result</source>
+        <translation>&amp;Anuluj bez wyniku</translation>
+    </message>
+    <message>
+        <source>Progress of the simulation</source>
+        <translation>Postęp symulacji</translation>
+    </message>
+    <message>
+        <source>Estimate, warnings and result</source>
+        <translation>Oszacowanie, ostrzeżenia i wynik</translation>
+    </message>
+    <message>
+        <source>Writing the results file...</source>
+        <translation>Zapisywanie pliku wyników...</translation>
+    </message>
+    <message>
+        <source>Missing inputs, in English ({count}):</source>
+        <translation>Brakujące dane, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>Write the inputs into the input file and the material data into the foundry profile, then estimate again. No value has a default.</source>
+        <translation>Wpisz dane do pliku danych, a dane materiałowe do profilu odlewni, i oszacuj ponownie. Żadna wartość nie jest przyjmowana domyślnie.</translation>
+    </message>
+    <message>
+        <source>Estimate:</source>
+        <translation>Oszacowanie:</translation>
+    </message>
+    <message>
+        <source>The memory is that of the simulation only. The program needs several hundred MB more.</source>
+        <translation>To pamięć samej symulacji. Program potrzebuje kilkuset MB więcej.</translation>
+    </message>
+    <message>
+        <source>Material values:</source>
+        <translation>Wartości materiałowe:</translation>
+    </message>
+    <message>
+        <source>Material &gt; Alloy sets it in the project.</source>
+        <translation>W projekcie ustawia go menu Materiał &gt; Stop.</translation>
+    </message>
+    <message>
+        <source>Orientation &gt; Mold top sets it in the project.</source>
+        <translation>W projekcie ustawia go menu Orientacja &gt; Góra formy.</translation>
+    </message>
+    <message>
+        <source>It is the table [outer.open_metal] of the input file, with the keys {keys}.</source>
+        <translation>To tabela [outer.open_metal] pliku danych z kluczami {keys}.</translation>
+    </message>
+    <message>
+        <source>There are no warnings.</source>
+        <translation>Brak ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>Warnings, in English ({count}):</source>
+        <translation>Ostrzeżenia, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>Pouring temperature</source>
+        <translation>Temperatura zalewania</translation>
+    </message>
+    <message>
+        <source>Mold temperature</source>
+        <translation>Temperatura formy</translation>
+    </message>
+    <message>
+        <source>{sizes} mm (minimum / maximum side)</source>
+        <translation>{sizes} mm (strona minimum / maksimum)</translation>
+    </message>
+    <message>
+        <source>{size} mm on every side</source>
+        <translation>{size} mm z każdej strony</translation>
+    </message>
+    <message>
+        <source>Sand thickness</source>
+        <translation>Grubość masy</translation>
+    </message>
+    <message>
+        <source>Mold above the open top</source>
+        <translation>Forma nad otwartą górną powierzchnią</translation>
+    </message>
+    <message>
+        <source>{time}, or when all metal is solid</source>
+        <translation>{time} albo gdy cały metal zakrzepnie</translation>
+    </message>
+    <message>
+        <source>End of the run</source>
+        <translation>Koniec symulacji</translation>
+    </message>
+    <message>
+        <source>Voxel size</source>
+        <translation>Rozmiar woksela</translation>
+    </message>
+    <message>
+        <source>The top of the casting is open.</source>
+        <translation>Górna powierzchnia odlewu jest otwarta.</translation>
+    </message>
+    <message>
+        <source>Open metal surface</source>
+        <translation>Otwarta powierzchnia metalu</translation>
+    </message>
+    <message>
+        <source>unit {unit}</source>
+        <translation>jednostka {unit}</translation>
+    </message>
+    <message>
+        <source>open top</source>
+        <translation>otwarta górna powierzchnia</translation>
+    </message>
+    <message>
+        <source>Body {name}</source>
+        <translation>Bryła {name}</translation>
+    </message>
+    <message>
+        <source>Thermocouple {name}</source>
+        <translation>Termopara {name}</translation>
+    </message>
+    <message>
+        <source>sources: {keys}</source>
+        <translation>źródła: {keys}</translation>
+    </message>
+    <message>
+        <source>no source</source>
+        <translation>brak źródła</translation>
+    </message>
+    <message>
+        <source>No foundry profile is chosen.</source>
+        <translation>Nie wybrano profilu odlewni.</translation>
+    </message>
+    <message>
+        <source>Time steps up to the end of the run: {count} of {step} s</source>
+        <translation>Kroki czasowe do końca symulacji: {count} po {step} s</translation>
+    </message>
+    <message>
+        <source>More warnings can come with the result.</source>
+        <translation>Razem z wynikiem mogą pojawić się kolejne ostrzeżenia.</translation>
+    </message>
+    <message>
+        <source>Casting in voxels</source>
+        <translation>Odlew w wokselach</translation>
+    </message>
+    <message>
+        <source>Inputs:</source>
+        <translation>Dane:</translation>
+    </message>
+    <message>
+        <source>{value}, from the foundry profile</source>
+        <translation>{value}, z profilu odlewni</translation>
+    </message>
+    <message>
+        <source>{coefficient} W/(m2*K), environment {temperature}, {source}</source>
+        <translation>{coefficient} W/(m2*K), otoczenie {temperature}, {source}</translation>
+    </message>
+    <message>
+        <source>plane of symmetry</source>
+        <translation>płaszczyzna symetrii</translation>
+    </message>
+    <message>
+        <source>no heat passes</source>
+        <translation>brak przepływu ciepła</translation>
+    </message>
+    <message>
+        <source>Side {name}</source>
+        <translation>Strona {name}</translation>
+    </message>
+    <message>
+        <source>alloy</source>
+        <translation>stop</translation>
+    </message>
+    <message>
+        <source>sand</source>
+        <translation>masa formierska</translation>
+    </message>
+    <message>
+        <source>riser</source>
+        <translation>nadlew</translation>
+    </message>
+    <message>
+        <source>gating system</source>
+        <translation>układ wlewowy</translation>
+    </message>
+    <message>
+        <source>chill</source>
+        <translation>ochładzalnik</translation>
+    </message>
+    <message>
+        <source>sleeve</source>
+        <translation>otulina</translation>
+    </message>
+    <message>
+        <source>core</source>
+        <translation>rdzeń</translation>
+    </message>
+    <message>
+        <source>Contact of the alloy with {name}: {values}</source>
+        <translation>Styk stopu z {name}: {values}</translation>
+    </message>
+    <message>
+        <source>{low} to {high}</source>
+        <translation>{low} do {high}</translation>
+    </message>
+    <message>
+        <source>{range} by volume</source>
+        <translation>{range} objętościowo</translation>
+    </message>
+    <message>
+        <source>{range} by mass</source>
+        <translation>{range} masowo</translation>
+    </message>
+    <message>
+        <source>{values} from {low} to {high}</source>
+        <translation>{values} od {low} do {high}</translation>
+    </message>
+    <message>
+        <source>{value} (only checked)</source>
+        <translation>{value} (tylko sprawdzane)</translation>
+    </message>
+    <message>
+        <source>solid density</source>
+        <translation>gęstość fazy stałej</translation>
+    </message>
+    <message>
+        <source>liquid density</source>
+        <translation>gęstość fazy ciekłej</translation>
+    </message>
+    <message>
+        <source>liquidus</source>
+        <translation>likwidus</translation>
+    </message>
+    <message>
+        <source>solidus</source>
+        <translation>solidus</translation>
+    </message>
+    <message>
+        <source>melting temperature</source>
+        <translation>temperatura topnienia</translation>
+    </message>
+    <message>
+        <source>solid fraction</source>
+        <translation>udział fazy stałej</translation>
+    </message>
+    <message>
+        <source>latent heat</source>
+        <translation>ciepło utajone</translation>
+    </message>
+    <message>
+        <source>enthalpy</source>
+        <translation>entalpia</translation>
+    </message>
+    <message>
+        <source>specific heat</source>
+        <translation>ciepło właściwe</translation>
+    </message>
+    <message>
+        <source>thermal conductivity</source>
+        <translation>przewodność cieplna</translation>
+    </message>
+    <message>
+        <source>heat transfer coefficient</source>
+        <translation>współczynnik wymiany ciepła</translation>
+    </message>
+    <message>
+        <source>Result:</source>
+        <translation>Wynik:</translation>
+    </message>
+    <message>
+        <source>The simulation has ended, but its results file was not written, so only the summary below is left. {reason}</source>
+        <translation>Symulacja się zakończyła, ale pliku wyników nie zapisano, więc zostało tylko podsumowanie poniżej. {reason}</translation>
+    </message>
+    <message>
+        <source>This came while the results file was being written. {file} can be missing, or it can still be the earlier file that was to be replaced: check its time before you use it.</source>
+        <translation>Stało się to podczas zapisywania pliku wyników. Pliku {file} może nie być albo może to być nadal wcześniejszy plik, który miał zostać zastąpiony: przed użyciem sprawdź jego czas zapisu.</translation>
+    </message>
+    <message>
+        <source>{file} was changed after the estimate. Estimate again before you start.</source>
+        <translation>{file}: zawartość zmieniła się po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The input file cannot be used. The reason is below.</source>
+        <translation>Nie można użyć pliku danych. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The foundry profile cannot be used. The reason is below.</source>
+        <translation>Nie można użyć profilu odlewni. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The results file would need up to {size} MB, more than the largest one, {limit} MB. Give fewer output_times_s or thermocouples, a shorter end_time_s or a larger spacing_m in the input file.</source>
+        <translation>Plik wyników zająłby do {size} MB, a największy dozwolony ma {limit} MB. Podaj w pliku danych mniej wartości output_times_s lub termopar, krótszy end_time_s albo większy spacing_m.</translation>
+    </message>
+    <message>
+        <source>There is not enough free disk space for the results file.</source>
+        <translation>Na dysku jest za mało wolnego miejsca na plik wyników.</translation>
+    </message>
+    <message>
+        <source>This installation cannot write results files, because a component is missing.</source>
+        <translation>Ta instalacja nie może zapisywać plików wyników, ponieważ brakuje w niej składnika.</translation>
+    </message>
+    <message>
+        <source>The grid would have too many voxels. Check the unit of every body and of the casting, and spacing_m and sand_thickness_m, both in meters, in the input file.</source>
+        <translation>Siatka miałaby za dużo wokseli. Sprawdź jednostkę każdej bryły i odlewu oraz spacing_m i sand_thickness_m w pliku danych, oba w metrach.</translation>
+    </message>
+    <message>
+        <source>The results file cannot be written there. Choose another one. The reason is below.</source>
+        <translation>Pliku wyników nie można tam zapisać. Wybierz inny. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The simulation cannot use these inputs. The reason is below.</source>
+        <translation>Symulacja nie może użyć tych danych. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>Temperatures in the input file are in K, not in °C.</source>
+        <translation>Temperatury w pliku danych są w K, a nie w °C.</translation>
+    </message>
+    <message>
+        <source>Details, in English:</source>
+        <translation>Szczegóły, po angielsku:</translation>
+    </message>
+</context>
+<context>
     <name>SolidificationResultsWindow</name>
     <message>
         <source>Open results file</source>
@@ -4213,6 +4736,10 @@ wall [mm]</source>
 </context>
 <context>
     <name>SolidificationTexts</name>
+    <message>
+        <source>Reading the models of the other bodies...</source>
+        <translation>Wczytywanie modeli pozostałych brył...</translation>
+    </message>
     <message>
         <source>Reading the casting model...</source>
         <translation>Wczytywanie modelu odlewu...</translation>
