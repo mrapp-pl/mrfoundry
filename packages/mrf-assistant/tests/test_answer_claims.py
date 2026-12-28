@@ -131,6 +131,9 @@ def _problems(text: str) -> set[TextProblem]:
         # What stands before a permitted word is still read.
         ("I cannot tell whether twelve risers are correct.", TextProblem.NUMBER),
         ("I cannot say whether the larger modulus is reliable.", TextProblem.JUDGMENT),
+        ("I cannot tell whether it is as correct as that of the riser.", TextProblem.JUDGMENT),
+        ("The riser is larger__than the hub.", TextProblem.JUDGMENT),
+        ("The length is a__meter.", TextProblem.UNIT),
         ("Watertight: yes\nThe casting is here.", TextProblem.IMITATION),
         ("Do not\n\nread the warnings below.", TextProblem.WARNING),
         ("There is no need to: read the warnings below.", TextProblem.WARNING),

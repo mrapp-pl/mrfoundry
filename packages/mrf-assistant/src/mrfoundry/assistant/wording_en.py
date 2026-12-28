@@ -455,9 +455,9 @@ ENGLISH: Final = Wording(
         ),
         permitted_when_unknown=(
             r"(?:freezing|solidification) times?|(?:not|\w+n't) mean(?: that)?|"
-            r"(?<=whether )(?P<kept>(?:(?!not |no |never |\w+n't )\w+ ){0,5})(?:correct\w*|valid|"
-            r"reliabl[ey])(?: or \W?(?:incorrect|unreliable|wrong))?|outside what|(?:says?|"
-            "tells? you) nothing(?= (?:about|on) (?:when|whether|how))|"
+            r"(?<=whether )(?P<kept>(?:(?!as |not |no |never |\w+n't )\w+ ){0,5})"
+            r"(?:correct\w*|valid|reliabl[ey])(?: or \W?(?:incorrect|unreliable|wrong))?|outside what|"
+            "(?:says?|tells? you) nothing(?= (?:about|on) (?:when|whether|how))|"
             r"nothing(?= (?:\w+ ){0,3}(?:says|shows|tells) (?:which|when|whether))"
         ),
         verdicts=(

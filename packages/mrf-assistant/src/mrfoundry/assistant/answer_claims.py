@@ -87,7 +87,7 @@ def _plain(text: str) -> str:
 
     A hyphen between spaces becomes a dash. Underscores around a word are markup: "_no_" is "no".
     """
-    text = re.sub(r"(?<![^\W_])_+|_+(?![^\W_])", "", text)
+    text = re.sub(r"(?<!\w)_+|_+(?!\w)", "", text)
     text = re.sub(r"[^\S\n]+", " ", text.replace("\u2019", "'"))
     text = re.sub(r"\n[\n ]*", "\n", text)
     return re.sub(r"(?<=\S) - ", " \u2013 ", text)
