@@ -284,6 +284,12 @@ The analysis runs in the background, so the window stays responsive, and it
 When it ends, the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
 \<count>." To keep results, use File > New project from model first.
 
+With a project open, the app reads the project file again when the analysis ends. If another program
+changed the mold top, the parting plane, the alloy or the project name in the file since the app
+last read or saved it, the window takes over the values of the file, and "Project settings changed"
+names each such setting with its value before and now. See
+[Saving and the .mrcast file](#saving-and-the-mrcast-file).
+
 If the analysis itself goes wrong, the title of the dialog says what happened to the result:
 
 - **"Analysis failed":** the calculation did not finish, so there is no result. The dialog gives
@@ -303,10 +309,38 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   result is there; the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
+- **"Analysis not stored"** (with a project only): another program (a second window or `mrf`)
+  replaced the project file while the app stored the result, so the new analysis is not in it. The
+  result stays on the screen, and the status bar and the Distance field panel say that it is not
+  stored. File > Save does not store it either: run the analysis again. The app reads the file back
+  once, right after storing the result, so it does not notice a program that replaces the file
+  later; in that case the window still holds the analysis, and File > Save adds it back. If the
+  file also has other settings than the window had, the same dialog names them with their values
+  before and now; a new analysis does not restore the earlier ones.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
   as it is. Reopen the project, then analyze again.
+
+After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
+status bar then says what happened to the new analysis:
+
+- "The analysis failed." after "Analysis failed",
+- "The analysis finished, but it was not stored." after "Analysis could not be stored",
+- "The new analysis is stored in the project, but it is not shown." after "Cannot show analysis",
+- "The analysis finished, but it is not known whether it was stored." after "Analysis may not be
+  stored",
+- "No new analysis: the project file now holds another casting model." after "Analysis not run".
+
+If an earlier result is still on the screen, the status bar goes on with "The window shows the
+earlier analysis: voxel spacing \<spacing> mm, warnings: \<count>.", or "The window shows the earlier
+stored analysis of \<date>: ..." if it was opened from the list of stored analyses. If another
+program had overwritten that result, "The earlier analysis is not stored in the project: another
+program replaced the file." follows.
+
+Showing an analysis, or finding hot spots, a convergence check or feeding routes that succeed, ends
+the message about the new analysis. So does File > Save or File > Save as, except after "Analysis
+failed" and "Analysis could not be stored".
 
 ### Computation settings
 
@@ -328,14 +362,52 @@ menu item is disabled while the app works.
 
 **Analysis > Find hot spots** finds the hot spots (prominent local maxima of the distance field)
 and splits the casting into feeding zones. It needs an analysis to be shown and is disabled while
-the app works. From 5 x 10^6 inside voxels the app first asks "Find hot spots" with Yes and No
-(No is the default), quoting the measured time and memory. The step
+the app works. From 5 x 10^6 voxels in the metal, or from 2 x 10^7 cells in the box around the
+solid, the app first asks "Find hot spots" with Yes and No (No is the default). The question names
+the size that caused it, a measured time range and a memory estimate. The step
 [can be canceled](#canceling-a-job) while it runs. The result opens in the **Feeding
 zones** panel; see [Feeding zones](#feeding-zones). The results are held in memory only: they
 are not stored in the project and disappear when the analysis changes or the project is closed.
 The method, the warnings and how to read the table are explained in
 [user/hot-spots-and-feeding-zones.md](user/hot-spots-and-feeding-zones.md); `mrf hot-spots`
 prints the same zones (see [cli.md](cli.md)).
+
+### Solidification simulation
+
+**Analysis > Solidification simulation** opens a window that simulates how the casting of the open
+project freezes, as `mrf solidify` does. It needs a project and can stay open beside the main window.
+It says: "Simulation of the heat flow, not compared with measured castings. Nothing is stored in the
+project: the result is only in the results file." [Solidification simulation](user/solidification.md) explains the input file and the result.
+
+- **Files.** "Choose input file..." takes the TOML file with the inputs. The window has no fields and
+  no default values for them. The foundry profile is that of **File > Foundry profile**, until you press
+  "Choose profile..."; that choice holds for this window only. "Choose results file..." takes the file
+  to write; the app adds `.h5` to a name without a suffix.
+- **Estimate** reads the files and calculates nothing yet. The window then shows the voxels, the memory and
+  the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
+  values of the materials. More warnings can come with the result. The memory is that of the simulation
+  only: the program needs several hundred MB more.
+  When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"
+  and the run cannot start.
+- **Start simulation** starts the run of this estimate. It asks for the results file if none is chosen,
+  and before it replaces one. If the project, the input file, a model or the profile was changed since
+  the estimate, the run does not start and the window says "\<file> was changed after the estimate.
+  Estimate again before you start."
+- **During the run** the window shows the stage and, once the simulation has begun, the progress. "Stop
+  and keep the result so far" ends the run after the current time step and writes the file. "Cancel
+  without a result" writes nothing, and asks first once the simulation has begun.
+- **After the run** the window shows the summary and all warnings, and "View results" plays the file in a
+  window of its own. If another program made a file with the chosen name during the run, that file is
+  kept and the result gets a number in its name, unless you had agreed to replace a file of that name; the
+  window says so. If the results file cannot be written,
+  the summary and the warnings are still shown.
+
+An estimate fits only the saved project: with unsaved changes the window says "The project has unsaved
+changes. The simulation reads the file, so save the project first." The warnings, the missing inputs and
+the reasons of errors are in English, as the command prints them.
+
+The installed program has no public materials, on which a foundry profile builds. The window says so
+there and does not calculate; `mrf solidify` does, with `--public-materials`.
 
 ## Mold top and parting plane
 
@@ -543,21 +615,24 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
-  \<A> cm²)": V is the volume of the casting in cm³
-  (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A
-  is the cooling area, the surface area of the casting in cm²: the surface of the model without the
-  faces where its separate bodies touch or overlap. It is "undefined" when the region touches no casting
-  surface or no voxel lies inside the solid, and "not computed" for analyses stored before the
-  modulus was added. A modulus computed with an older modulus method version is marked with a
-  warning sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say
-  "Computed with an older modulus method (v3, current v4); run the analysis again." When the whole
-  analysis was stored by an older version, the panel also says "Computed with an older distance
-  analysis (v5, current v6); run the analysis again." An analysis from before mrFOUNDRY turned
-  triangles that face the wrong way at import, of a model that has such triangles, gets "Stored
-  before the program turned triangles that face the wrong way at import; the modulus, the hot spots
-  and the necks can be wrong. Run the analysis again." Use the model of the whole casting:
-  [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
-  and no warning says so.
+  \<A> cm²)": V is the volume of the casting in cm³ (see [How the volume is
+  taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A is the cooling area,
+  the surface area of the casting in cm²: the surface of the model without the faces where its
+  separate bodies touch or overlap. It is "undefined" when the region touches no casting surface or
+  no voxel lies inside the solid, and "not computed" for analyses stored before the modulus was
+  added. A modulus computed with an older modulus method version is marked with a warning sign (⚠)
+  in the **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an
+  older modulus method (v3, current v4); run the analysis again." When the whole analysis was stored
+  by an older version, the panel also says "Computed with an older distance analysis (v5, current
+  v6); run the analysis again." An analysis from before mrFOUNDRY turned triangles that face the
+  wrong way at import, of a model that has such triangles, gets one line for both instead: "Computed
+  with an older distance analysis (v5, current v6), before the program turned triangles that face
+  the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis
+  again." The line about the modulus method then does not ask for it once more. The modulus of such an
+  analysis has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
+  wrong. Use the model of the whole casting: [the modulus of a half model is too
+  small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
+  says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the
@@ -569,7 +644,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
   (sphere), in mm. It is a comparison with ideal shapes, not the modulus.
 - **Computed in**: the computing time in seconds.
-- "Stored in the project." or "Not saved: no project is open."
+- "Stored in the project.", "Not saved: no project is open." or "Not stored: another program
+  replaced the project file."
 
 Numbers of the modulus, V and A are shown with four significant digits.
 
@@ -623,8 +699,9 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   a result line. The result is that every hot spot has a counterpart on the other grid
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
-  that the hot spots depend on the grid, or that only the necks do. When the estimated voxel
-  count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first. The
+  that the hot spots depend on the grid, or that only the necks do. From 625 000 voxels in
+  the metal or 2.5 x 10^6 cells in the box around the solid, both at h, a question "Check
+  convergence (h/2)" asks first. The
   check [can be canceled](#canceling-a-job) while it runs.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
@@ -702,7 +779,9 @@ status bar and in the project list.
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
-- The import warnings stored with an analysis appear in the Distance field panel too.
+- The import warnings stored with an analysis appear in the Distance field panel too. For an analysis
+  from before mrFOUNDRY turned triangles that face the wrong way, the warnings caused by such triangles
+  are left out when the import turns them now: running the analysis again is enough.
 
 ## Saving and the .mrcast file
 
@@ -722,7 +801,10 @@ together with the parting plane (one setting, because the plane is measured alon
 the alloy and the project name. **Save** compares the window and the file with the project as the
 window last read or wrote it:
 
-- A setting changed only in the file is kept, and the window shows it after the save.
+- A setting changed only in the file is kept, and the window shows it after the save. The dialog
+  "Project settings changed" names each such setting with its value before and now. To go back to
+  an earlier mold top, parting plane or alloy, set it again and save. (The window cannot clear a
+  mold top or an alloy, so the dialog leaves this advice out if the earlier value was "not set".)
 - A setting changed only in the window is saved.
 - If both changed the same setting to different values, nothing is written yet. The dialog
   "Project file changed" names each such setting with its value in the window and in the file.
@@ -844,7 +926,8 @@ ask before they replace an existing file. The system dialog asks about the name 
 app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting
 file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
 replace it?" (preselected answer: No). Declining writes nothing. A name that was not changed gets no
-second question, except for the gating inputs in the cases below.
+second question, except for the gating inputs in the cases below. The results file of a solidification
+simulation is different: the same dialog "Replace file" asks once, when you press "Start simulation".
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
 another program made to the file shown in the panel after it was loaded or saved there, and when
@@ -865,12 +948,16 @@ STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the 
 panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
 Feeding zones panel) are disabled, and files dropped on the window are refused.
 
+The [solidification simulation](#solidification-simulation) counts as such a job, for its estimate and its
+run. It shows its progress in its own window, and the status bar of the main window says "The
+solidification simulation is calculating in its own window."
+
 ### Canceling a job
 
 The analysis (with and without a project), Find hot spots and Check convergence (h/2) can be
-canceled while they run; the other jobs cannot. The button **Cancel** next to the progress bar and
-the menu entry **Analysis > Cancel the running operation** do this. Both are there only while such a
-job runs. With the keyboard, open the Analysis menu and choose the entry, or move to the button with
+canceled while they run; the other jobs cannot. (A solidification simulation is canceled in its own
+window.) The button **Cancel** next to the progress bar and the menu entry **Analysis > Cancel the
+running operation** do this. Both are there only while such a job runs. With the keyboard, open the Analysis menu and choose the entry, or move to the button with
 the Tab key and press the space bar.
 
 The status bar then says "Canceling..." and, a moment later, which job was canceled, for example
@@ -886,7 +973,9 @@ ready."
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for
-every job, a save included: close the window again after it has finished.
+every job, a save included: close the window again after it has finished. During a solidification
+simulation it says "A solidification simulation is running. Stop or cancel it in its window, then close."
+The window of the simulation does not close during its job either.
 
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
 changes": Save writes the project and closes the window once the save has succeeded (if it

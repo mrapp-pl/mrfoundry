@@ -534,9 +534,8 @@ reason. The words are fixed identifiers, not translated:
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
-  stored, but each ran on another model than the project's, has no modulus of the current
-  or a newer method version, or has the `analysis note:` about triangles that face the wrong
-  way), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
+  stored, but each ran on another model than the project's or has no modulus of the current
+  or a newer method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
   calculation is not stored in the project), `yield_not_stored` (step 9: the yield belongs to
   the gating calculation, for the gating mass and the riser volumes entered there, and is not
   stored either), `model_not_step` (step 10: the casting model
@@ -768,12 +767,15 @@ only is no disagreement while a way as wide exists on the other. `(joined on one
 that there is no way at all on the other grid; that counts as not converged. The limit is the
 largest change with which both grids allow the same true radius, so a change within it does not show
 that a radius is accurate. A neck without a known uncertainty is listed with `no limit known, not
-checked`; it does not change the verdict, but gives a warning. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
-stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
-memory, and says the figures come from one computer only. The time part has the meaning of the
-window's text: "the whole check took about L to H s on the measurement computer for 1 million
-voxels at h and more; fewer voxels took less; the measured shapes have few triangles; a model with
-many triangles takes longer". For an analysis
+checked`; it does not change the verdict, but gives a warning. From 625 000 inside
+voxels or 2.5 million cells in the box around the solid, both at h, where the window asks before the
+check, a `note:` on stderr gives the size that caused it, estimated at h/2 (eight times as many), the
+indicative time and memory, and says the figures come from one computer only. The time part has the
+meaning of the window's text: "the whole check took about L to H s on the measurement computer for
+shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles can take
+longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside
+voxels. It is for this command, which runs the check in its own process; the window gives a higher
+one, because it needs a child process for the check. For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
 lines can differ from those in the zone table, because the check measures them again, to the surface
 (unless two bodies face each other across less than one voxel diagonal). The convergence check
@@ -857,25 +859,35 @@ joins and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
-the shape factors, the zones, the necks and the routes found in it can be wrong, and `mrf analyze`
-should be run again. A warning in the same place says so for an analysis from before mrFOUNDRY
-turned triangles that face the wrong way at import, when the model has such triangles; the modulus
-can then be wrong too. The convergence check calculates its own fields at h and h/2 with the current
-version, so its numbers can differ from those of the stored field above them. When a later version
-of the program stored the field, the first warning says that instead and advises to update
-mrFOUNDRY. Then come the warnings stored with the chosen analysis, which `mrf analyze` printed too
-(for example a gap closed on the grid or an unlikely length unit), then those of reading the model
-again, then those of the hot spots and of the two checks. A warning with the same text is printed once. A stored import
-warning whose text is outdated is left out when reading the model again gives the same warning in
-today's words. When more than four
-zones warn about their thick part, one warning stands for all of them; it names the first eight
-zones and the largest value, and each `zone` line has the value of its zone. The same holds for
-undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot
-step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
-the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
-zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing
-of the example is for speed: both the analysis run before it and `mrf hot-spots` itself warn that
-only about 2 voxels cross the thinnest wall, so use a finer `--spacing-mm` for real work.
+the shape factors, the zones and their moduli, the necks, the routes and the padding advice taken
+from it can be wrong, and `mrf analyze` should be run again. For an analysis from before mrFOUNDRY
+turned triangles that face the wrong way at import, the same warning gives that as a second cause
+when the model has such triangles; the modulus of the casting can then be wrong too. When the
+volumes of the zones are counted in whole voxels because of that, the `volumes:` line and the
+warning about it give the reason: `the triangles were turned after the analysis was stored`. The
+stored warnings that come from such triangles, with their advice to repair the model, are left out
+when reading the model again turns the triangles: the new analysis is enough. When it cannot turn
+them, they stay. For a field from before version 5 of the distance analysis, which measured to the
+voxel centers, two notes come after the results, and again on stderr after the warnings. The
+`convergence note:` says that the convergence check calculates its own fields at h and h/2 with the
+current version, so its numbers cannot be compared with those of the stored field. The `padding
+note:`, where a warning advises to pad the necks, says that the padding can be too small. When a
+later version of the program stored the field, the first warning says that instead and advises to
+update mrFOUNDRY. Then come the warnings stored with the chosen analysis, which `mrf analyze`
+printed too (for example a gap closed on the grid or an unlikely length unit), then those of reading
+the model again, then those of the hot spots and of the two checks. A warning with the same text is
+printed once. A stored import warning whose text is outdated is left out when reading the model
+again gives the same warning in today's words. A stored warning about the voxel volume is left out
+when an older modulus method gave it: the command checks the volumes of its own moduli with the
+current method. When more than four zones warn about their thick part, one warning stands for all of
+them; it names the first eight zones and the largest value, and each `zone` line has the value of
+its zone. The same holds for undecided metal. Too few voxels across the thinnest wall are also
+reported once: when the hot spot step finds the same as the analysis, only its own warning is
+printed. The `warnings:` line counts the printed warnings, while the number at the end of a `zone`
+line counts only the warnings of that zone, so it can be 0 when there are warnings about the whole
+casting or its grid. The coarse spacing of the example is for speed: both the analysis run before it
+and `mrf hot-spots` itself warn that only about 2 voxels cross the thinnest wall, so use a finer
+`--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
 command line, 130 interrupted with Ctrl-C.
@@ -1445,6 +1457,9 @@ input mold temperature: 300 K (26.85 degC), source keys: FakeMold2000
 input sand: fictitious_sand, 20 mm on every side
 input end time: 1000 s, or when all metal is solid
 input body riser 1: riser, 20 x 20 x 20 mm, riser.stl
+material fictitious_alloy: alloy, solid density 1000 kg/m3, melting temperature 800 K (526.85 degC), latent heat 50000 J/kg, specific heat 100 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 10 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
+material fictitious_sand: sand, solid density 1000 kg/m3, specific heat 1000 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 1 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
+contact fictitious_alloy with fictitious_sand: heat transfer coefficient 1000 W/(m2*K)
 casting size in voxels: 40 x 40 x 40 mm
 voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
@@ -1477,6 +1492,13 @@ wrote cube.h5
   program already finds wrong or doubtful is a `warning:` at this point. The time steps and the duration
   are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file
   has `stop_when_solid = false`. `--estimate-only` stops after these lines.
+- **`material ...:` and `contact ...:`** show, before the run, the values of the foundry profile that the
+  run calculates with: one line for the alloy, the sand and the material of every other body, then one
+  for each of them that touches the metal. A table is shortened to its lowest and highest value and its
+  range of temperatures, and the table of the solid fraction to the temperatures at which the metal
+  is just solid and just liquid. A wrong point inside a table can therefore stay hidden. With such a table the
+  run uses the liquidus and the solidus `only for checks`. The profile accepts only SI units, but not every wrong number is noticed: a
+  latent heat entered in kJ/kg gives a plausible time. Compare these lines with your data sheets.
 - **The question.** On a terminal `mrf solidify` asks `start the run? [y/N]`; the answer no ends it
   with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
   `--estimate-only` the command ends with exit code 2 before it reads a file. `--max-minutes` and
@@ -1516,9 +1538,9 @@ wrote cube.h5
   not its place, so the command cannot protect the original of that file from `--force`. A folder that cannot
   be written and too little disk space are an `error:` before the run. When writing fails all the same,
   the summary is still printed, followed by an `error:`.
-- **The installed program** cannot write the results file yet, because it does not contain h5py
-  ([#2435](https://github.com/mrapp-pl/mrfoundry/issues/2435)). `-o` is then refused before the run;
-  `--no-file` prints the summary. In a checkout, `uv sync --all-packages` installs h5py.
+- **h5py** writes the results file. The installed program contains it, and in a checkout
+  `uv sync --all-packages` installs it. Without h5py `-o` is refused before the run, and `--no-file`
+  still prints the summary.
 
 ### `mrf report`
 

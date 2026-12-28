@@ -45,6 +45,7 @@ from mrfoundry.cad.step_io import (
     verify_step_file,
     write_step,
 )
+from mrfoundry.cad.step_read_process import close_idle_step_readers
 from mrfoundry.cad.step_reader import StepReader, register_step_reader
 from mrfoundry.cad.t0_solids import T0_SOLID_NAMES, make_t0_solid
 from mrfoundry.cad.tessellation import Tessellation, TessellationError, tessellate
@@ -70,6 +71,7 @@ __all__ = [
     "add_cad_solid",
     "area_m2",
     "casting_model_to_cad",
+    "close_idle_step_readers",
     "fuse_solids",
     "fuse_with_casting",
     "is_closed_solid",

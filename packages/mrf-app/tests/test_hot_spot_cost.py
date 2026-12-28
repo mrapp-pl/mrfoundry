@@ -1,8 +1,11 @@
 """Indicative cost of the hot spot step and of the convergence check
-(docs/measurements/hot-spots.md, section "Box and metal (2026-12-25)")."""
+(docs/measurements/hot-spots.md, sections "Box and metal (2026-12-25)" and "The window and its
+child process (2026-12-28)")."""
 
 import inspect
 import math
+from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -89,6 +92,43 @@ CONVERGENCE_ROWS: list[Row] = [
     ("plate_80_bosses", 304_076, 2_949_408, 12.04, 703.1),
     ("plate_80_bosses", 1_009_206, 9_650_330, 41.38, 2197.4),
 ]
+# Section "The window and its child process (2026-12-28)": model, voxels in the metal, cells of the
+# box, largest memory in MiB that the window and its child process added together in 3 runs.
+WindowRow = tuple[str, int, int, float]
+WINDOW_STEP_ROWS: list[WindowRow] = [
+    ("tiny", 6_175, 8_505, 148.7),
+    ("block_5e6", 5_069_638, 5_256_240, 392.6),
+    ("block_3e7", 30_233_088, 30_843_512, 1600.0),
+    ("plate_5e6", 5_062_423, 22_069_308, 795.8),
+    ("plate_1e7", 10_076_709, 43_746_801, 1342.8),
+    ("housing_42e6", 1_578_820, 42_549_834, 1244.5),
+    ("housing_81e6", 3_020_222, 81_120_360, 2285.9),
+    ("large_step", 4_971_628, 46_957_680, 1307.6),
+    ("large_stl", 4_985_214, 46_957_680, 1486.1),
+    ("large_bodies", 4_984_236, 46_957_680, 1682.5),
+]
+# The same for the check: counts at h.
+WINDOW_CONVERGENCE_ROWS: list[WindowRow] = [
+    ("tiny", 6_175, 8_505, 140.4),
+    ("block_625k", 635_460, 682_682, 589.0),
+    ("block_1e6", 1_029_000, 1_093_968, 794.7),
+    ("block_3e6_h", 3_000_000, 3_131_808, 1819.4),
+    ("plate_1e6", 1_022_183, 4_524_760, 1571.7),
+    ("housing_8e6", 305_706, 8_344_314, 2698.1),
+    ("usual_stl", 1_011_040, 8_273_265, 2741.2),
+    ("usual_bodies", 1_010_964, 8_273_265, 2660.8),
+    ("large_step_1e6", 1_017_165, 9_726_600, 3074.8),
+]
+# The figures of issue #2892, another session on the same kind of machine: 3 runs, check 5.
+ISSUE_STEP_ROWS: list[WindowRow] = [
+    ("80 bosses, STEP", 4_971_628, 46_957_680, 1319),
+    ("80 bosses, STL", 4_985_214, 46_957_680, 1487),
+    ("81 bodies, STL", 4_984_236, 46_957_680, 1682),
+]
+ISSUE_CONVERGENCE_ROWS: list[WindowRow] = [
+    ("12 bosses, STL", 1_011_040, 8_273_265, 2688),
+    ("13 bodies, STL", 1_010_964, 8_273_265, 2669),
+]
 SHAPES_OF_EVERY_SIZE = ("block", "tilted_plate", "tilted_cylinder")
 
 
@@ -119,6 +159,42 @@ def test_the_margin_covers_the_repeated_runs(voxels: int, cells: int, peak_mib: 
     # The runs of the check that went above the fit without its 10 % (``repeat_*.json``).
     estimate = convergence_check_cost(voxels, cells_at_h=cells).memory_estimate_bytes
     assert 1.05 * peak_mib * MIB <= estimate
+
+
+@pytest.mark.parametrize("row", WINDOW_STEP_ROWS + ISSUE_STEP_ROWS, ids=lambda row: row[0])
+def test_the_window_estimate_of_the_step_covers_window_and_child(row: WindowRow) -> None:
+    _model, voxels, cells, peak_mib = row
+    cost = hot_spot_step_cost(voxels, cells=cells, in_child_process=True)
+    assert peak_mib * MIB <= cost.memory_estimate_bytes <= 1.45 * peak_mib * MIB
+
+
+@pytest.mark.parametrize(
+    "row", WINDOW_CONVERGENCE_ROWS + ISSUE_CONVERGENCE_ROWS, ids=lambda row: row[0]
+)
+def test_the_window_estimate_of_the_check_covers_window_and_child(row: WindowRow) -> None:
+    _model, voxels, cells, peak_mib = row
+    cost = convergence_check_cost(voxels, cells_at_h=cells, in_child_process=True)
+    assert peak_mib * MIB <= cost.memory_estimate_bytes <= 1.4 * peak_mib * MIB
+
+
+def test_one_process_and_the_window_with_its_child_have_different_estimates() -> None:
+    """Issue #2892: the figures of one process are below what the window and its child add.
+
+    The command runs the check in its own process and keeps those figures.
+    """
+    for _model, voxels, cells, peak_mib in ISSUE_STEP_ROWS:
+        one = hot_spot_step_cost(voxels, cells=cells)
+        window = hot_spot_step_cost(voxels, cells=cells, in_child_process=True)
+        assert one.memory_estimate_bytes == cells * 18 + voxels * 42
+        assert one.memory_estimate_bytes < peak_mib * MIB <= window.memory_estimate_bytes
+        # Only the memory depends on the process.
+        assert replace(window, memory_estimate_bytes=one.memory_estimate_bytes) == one
+    for _model, voxels, cells, peak_mib in ISSUE_CONVERGENCE_ROWS:
+        one = convergence_check_cost(voxels, cells_at_h=cells)
+        window = convergence_check_cost(voxels, cells_at_h=cells, in_child_process=True)
+        assert one.memory_estimate_bytes == cells * 250 + voxels * 543
+        assert one.memory_estimate_bytes < peak_mib * MIB <= window.memory_estimate_bytes
+        assert replace(window, memory_estimate_bytes=one.memory_estimate_bytes) == one
 
 
 def test_the_thin_housing_is_asked_about_and_gets_the_memory_of_its_box() -> None:
@@ -169,7 +245,7 @@ def test_step_time_range_is_that_of_the_rows_from_a_limit_on() -> None:
 def test_convergence_time_range_is_that_of_the_rows_from_1e6_at_h() -> None:
     times = [seconds for _shape, voxels, _cells, seconds, _peak in CONVERGENCE_ROWS if voxels > 1e6]
     assert (min(times), max(times)) == CONVERGENCE_TIME_RANGE_S
-    # The texts say "fewer voxels took less"; only the plate with 1 290 432 triangles did not.
+    # The texts say that many triangles take longer, even with fewer voxels: this is that shape.
     longer = {
         shape
         for shape, voxels, _cells, seconds, _peak in CONVERGENCE_ROWS
@@ -206,6 +282,22 @@ def test_the_limits_of_the_check_are_those_of_the_step_at_h_over_2() -> None:
     assert (WARNING_VOXELS, WARNING_CELLS) == (5_000_000, 20_000_000)
     assert CONVERGENCE_WARNING_VOXELS * REFINEMENT_VOXEL_FACTOR == WARNING_VOXELS
     assert CONVERGENCE_WARNING_CELLS * REFINEMENT_VOXEL_FACTOR == WARNING_CELLS
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "metal", "box"),
+    [
+        (WARNING_VOXELS, WARNING_CELLS - 1, True, False),
+        (WARNING_VOXELS - 1, WARNING_CELLS, False, True),
+        (WARNING_VOXELS, WARNING_CELLS, True, True),
+        (WARNING_VOXELS - 1, WARNING_CELLS - 1, False, False),
+    ],
+)
+def test_the_cost_says_which_size_reached_its_limit(
+    voxels: int, cells: int, metal: bool, box: bool
+) -> None:
+    cost = hot_spot_step_cost(voxels, cells=cells)
+    assert (cost.many_inside_voxels, cost.many_cells) == (metal, box)
 
 
 @pytest.mark.parametrize(
@@ -297,7 +389,7 @@ def test_the_limits_are_parameters() -> None:
         (10, 10, {"warning_cells": -1}),
     ],
 )
-def test_bad_arguments_are_rejected(voxels: int, cells: int, limits: dict[str, int]) -> None:
+def test_bad_arguments_are_rejected(voxels: int, cells: int, limits: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="must be"):
         hot_spot_step_cost(voxels, cells=cells, **limits)
     with pytest.raises(ValueError, match="must be"):

@@ -298,8 +298,13 @@ field (`mrfoundry.mesh`, `mrfoundry.analysis`) and logs the grid shape, the larg
 and the time; and it writes a small STEP solid with `mrfoundry.cad` to a temporary directory
 and reads it back, directly and through the app's model import path
 (`mrfoundry.workflow.import_casting_model`; this checks that OCP is in the bundle and works
-there). It writes a timestamped log and exits with 0 on success or 1 on failure. The CI job also
-requires the analysis and the STEP round trip lines in the log of every bundled run. A
+there). It also simulates the solidification of a small cube with made-up materials, writes the
+results file and reads it back (`solidification:` in the log; this checks that h5py is in the bundle).
+The bundle holds two HDF5 libraries, `_internal\h5py\hdf5.dll` of h5py and one of VTK in
+`_internal\vtk.libs`; two child processes use both, one with h5py loaded first and one with VTK first
+(`HDF5 load order:`). It writes a timestamped log and exits with 0 on success or 1 on failure. The CI job also
+requires the lines of the analysis, the STEP round trip and the solidification in the log of every
+bundled run, and it runs `mrf solidify` with the installed `mrf.exe`. A
 watchdog ends a run that hangs (for example in a graphics driver) after 120 s. The GUI
 executable has no console, so the log goes to the file.
 
@@ -314,6 +319,14 @@ The smoke test also renders the HTML and PDF report. A Qt platform without nativ
 (`QT_QPA_PLATFORM=offscreen` or `minimal`) may have no fonts; there the PDF is skipped and the
 log says `report: HTML N bytes, PDF skipped (no fonts on the <platform> platform)` while the
 HTML report is still checked. On a native platform missing fonts fail the run.
+
+The smoke test also analyzes a small STEP project in a child process, as the window does; in the
+bundle the child is the same executable, started again. The result must be stored in the project
+file. It then starts a second analysis and cancels it: the project file must stay unchanged, and
+neither analysis may leave a temporary file. The run fails when the child does not start or when
+both analyses together take longer than 60 s. The log line is
+`child process: analysis stored in N s, second analysis canceled in N s, project file unchanged, no temporary file left`;
+the CI job requires it in the log of every bundled run.
 
 CI runs the smoke test four ways: on the bundle without `QT_OPENGL` (two starts), on the bundle
 with `QT_OPENGL=software`, on the bundle with a current Mesa llvmpipe (`opengl32.dll` from

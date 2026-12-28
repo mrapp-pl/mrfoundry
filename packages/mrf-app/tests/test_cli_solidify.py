@@ -5,6 +5,7 @@ Every value is FICTITIOUS (``fictitious_solidification.py``).
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import io
 import os
@@ -13,6 +14,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -277,6 +279,181 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
     # The warning about the warm outer sides, in the words of the input file, not of Python.
     assert 'give that side as a condition of kind "symmetry_plane"' in err
     assert "SymmetryPlane" not in err
+
+
+# --- the values of the materials ----------------------------------------------------------
+
+TABLE_RANGE = "from 200 to 2500 K (-73.15 to 2226.85 degC)"
+CONTACT = f"contact {fake.ALLOY} with"
+
+
+def _material_lines(stdout: str) -> list[str]:
+    return [line for line in stdout.splitlines() if line.startswith(("material ", "contact "))]
+
+
+def _change(bench: Bench, material: str, old: str, new: str) -> None:
+    path = bench.profile / "materials" / f"{material}.toml"
+    text = path.read_text("utf-8")
+    assert text.count(old) == 1
+    path.write_text(text.replace(old, new), "utf-8")
+
+
+def _table_text(name: str, unit: str, points: dict[float, float], more: str = "") -> str:
+    metadata: str = fake._ENTRY.format(confidence="medium")
+    return (
+        f'[[tables]]\nproperty = "{name}"\nunit = "{unit}"\n{more}'
+        f"temperature_k = {list(points)}\nvalues = {list(points.values())}{metadata}"
+    )
+
+
+def _write_alloy(bench: Bench, model: str, *entries: str) -> None:
+    """Replace the alloy of the profile; every value is fictitious."""
+    (bench.profile / "materials" / f"{fake.ALLOY}.toml").write_text(
+        f'# FICTITIOUS\nid = "{fake.ALLOY}"\ndescription = "FICTITIOUS material of a test."\n'
+        f'kind = "alloy"\nfamily = "cast_steel"\n{model}\n' + "\n".join(entries),
+        "utf-8",
+    )
+
+
+def test_the_values_of_every_material_are_shown_before_the_run(bench: Bench) -> None:
+    bench.write(INPUTS + RISER + CHILL)
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    assert _material_lines(out) == [
+        f"material {fake.ALLOY}: alloy, solid density 1000 kg/m3, "
+        "melting temperature 800 K (526.85 degC), latent heat 50000 J/kg, "
+        f"specific heat 100 J/(kg*K) {TABLE_RANGE}, thermal conductivity 10 W/(m*K) {TABLE_RANGE}",
+        f"material {fake.SAND}: sand, solid density 1000 kg/m3, "
+        f"specific heat 1000 J/(kg*K) {TABLE_RANGE}, thermal conductivity 1 W/(m*K) {TABLE_RANGE}",
+        f"material {fake.CHILL}: chill, solid density 1000 kg/m3, "
+        f"specific heat 1000 J/(kg*K) {TABLE_RANGE}, thermal conductivity 50 W/(m*K) {TABLE_RANGE}",
+        f"{CONTACT} {fake.SAND}: heat transfer coefficient 1000 W/(m2*K)",
+        f"{CONTACT} {fake.CHILL}: heat transfer coefficient 1000 W/(m2*K)",
+    ]
+    code, whole, err = bench.solidify("--no-file", "--yes")
+    assert code == cli.EXIT_OK, err
+    assert _material_lines(whole) == _material_lines(out)
+    assert whole.index("contact ") < whole.index("result: ")
+
+
+@pytest.mark.parametrize(
+    ("material", "old", "new", "shown"),
+    [
+        (fake.ALLOY, "value = 50000.0", "value = 50.0", "latent heat 50 J/kg"),
+        (fake.ALLOY, "value = 800.0", "value = 526.85", "temperature 526.85 K (253.7 degC)"),
+        (fake.ALLOY, "value = 1000.0", "value = 1.0", "solid density 1 kg/m3"),
+        (fake.SAND, "[1.0, 1.0]", "[0.5, 2.0]", "thermal conductivity 0.5 to 2 W/(m*K) from 200"),
+        (f"contact_{fake.SAND}", "value = 1000.0", "value = 1.5", "coefficient 1.5 W/(m2*K)"),
+    ],
+)
+def test_a_wrong_number_of_the_profile_is_shown(
+    bench: Bench, material: str, old: str, new: str, shown: str
+) -> None:
+    before = bench.solidify("--estimate-only")[1]
+    assert shown not in before
+    _change(bench, material, old, new)
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    (changed,) = set(_material_lines(out)) - set(_material_lines(before))
+    assert shown in changed
+
+
+def test_a_material_of_two_bodies_has_one_line(bench: Bench) -> None:
+    bench.write(INPUTS + CHILL.replace(fake.CHILL, fake.SAND))
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    alloy, sand, contact = _material_lines(out)
+    assert alloy.startswith(f"material {fake.ALLOY}: alloy, ")
+    assert sand.startswith(f"material {fake.SAND}: sand, chill, solid density ")
+    assert contact.startswith(f"{CONTACT} {fake.SAND}: ")
+
+
+def test_a_core_comes_after_the_sand_under_its_own_role(bench: Bench) -> None:
+    core = CHILL.replace('"chill 1"', '"core 1"').replace('role = "chill"', 'role = "core"')
+    second = core.replace("core 1", "core 2").replace("chill.stl", "second.stl")
+    trimesh.creation.box(bounds=((10, 10, -10), (30, 30, 0))).export(bench.folder / "second.stl")
+    bench.write(INPUTS + core + second)
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    # The id of the core comes before that of the sand in the alphabet.
+    assert [line.split(", solid")[0] for line in _material_lines(out)[:3]] == [
+        f"material {fake.ALLOY}: alloy",
+        f"material {fake.SAND}: sand",
+        f"material {fake.CHILL}: core",
+    ]
+
+
+def test_a_chill_that_does_not_touch_the_metal_has_no_contact_line(bench: Bench) -> None:
+    trimesh.creation.box(bounds=((45, 10, 10), (55, 30, 30))).export(bench.folder / "chill.stl")
+    bench.write(INPUTS + CHILL)
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    labels = [line.split(": ")[0] for line in _material_lines(out)]
+    assert labels == [
+        f"material {fake.ALLOY}",
+        f"material {fake.SAND}",
+        f"material {fake.CHILL}",
+        f"{CONTACT} {fake.SAND}",
+    ]
+
+
+@pytest.mark.parametrize("basis", ["mass", "volume"])
+def test_a_solid_fraction_table_shows_where_the_metal_freezes(bench: Bench, basis: str) -> None:
+    melting = fake._property("melting_temperature_k", 800.0)
+    liquid = fake._property("density_solid_kg_per_m3", 900.0).replace("_solid_", "_liquid_")
+    _write_alloy(
+        bench,
+        'thermal_model = "cp_latent"',
+        fake._property("density_solid_kg_per_m3", 1000.0),
+        liquid,
+        melting.replace("melting", "liquidus"),
+        melting.replace("melting", "solidus").replace("800.0", "500.0"),
+        fake._property("latent_heat_j_per_kg", 5.0e4),
+        _table_text(
+            "solid_fraction",
+            "1",
+            {200.0: 1.0, 700.0: 1.0, 750.0: 0.4, 800.0: 0.0, 2500.0: 0.0},
+            f'basis = "{basis}"\n',
+        ),
+        _table_text(
+            "specific_heat_j_per_kg_k", "J/(kg*K)", {200.0: 90.0, 900.0: 130.0, 2500.0: 110.0}
+        ),
+        fake._table("thermal_conductivity_w_per_m_k", 10.0),
+    )
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    alloy = _material_lines(out)[0]
+    assert f"solid fraction 1 to 0 by {basis} from 700 to 800 K (426.85 to 526.85 degC)" in alloy
+    assert f"specific heat 90 to 130 J/(kg*K) {TABLE_RANGE}" in alloy
+    # The run freezes the metal by the table; the solidus of 500 K does not change its time.
+    assert "liquidus 800 K (526.85 degC) only for checks, " in alloy
+    assert "solidus 500 K (226.85 degC) only for checks, " in alloy
+    # The run uses the liquid density only to convert a fraction by volume.
+    assert ("liquid density 900 kg/m3" in alloy) == (basis == "volume")
+
+
+def test_an_alloy_with_an_enthalpy_table_shows_its_liquidus_and_solidus(bench: Bench) -> None:
+    melting = fake._property("melting_temperature_k", 800.0)
+    _write_alloy(
+        bench,
+        'thermal_model = "enthalpy"\nreference_temperature_k = 200.0',
+        fake._property("density_solid_kg_per_m3", 1000.0),
+        melting.replace("melting", "liquidus"),
+        melting.replace("melting", "solidus").replace("800.0", "700.0"),
+        _table_text(
+            "enthalpy_j_per_kg",
+            "J/kg",
+            {200.0: 0.0, 700.0: 5.0e4, 800.0: 1.1e5, 2500.0: 2.8e5},
+        ),
+        fake._table("thermal_conductivity_w_per_m_k", 10.0),
+    )
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    assert _material_lines(out)[0] == (
+        f"material {fake.ALLOY}: alloy, solid density 1000 kg/m3, liquidus 800 K (526.85 degC), "
+        f"solidus 700 K (426.85 degC), enthalpy 0 to 280000 J/kg {TABLE_RANGE}, "
+        f"thermal conductivity 10 W/(m*K) {TABLE_RANGE}"
+    )
 
 
 THERMOCOUPLES = """
@@ -775,6 +952,16 @@ def _read_until(terminal: int, text: bytes) -> bytes:
     return found
 
 
+def _read_to_end(terminal: int) -> bytes:
+    """What the program still writes to the terminal until it ends."""
+    found = b""
+    # At the end Linux raises an error and macOS gives nothing.
+    with contextlib.suppress(OSError):
+        while more := os.read(terminal, 4096):
+            found += more
+    return found
+
+
 def test_an_adiabatic_open_top_needs_no_other_value(bench: Bench) -> None:
     bench.write(
         "mold_above_open_top_m = 0\n"
@@ -1094,12 +1281,15 @@ def test_the_curves_of_thermocouples_count_in_the_size(
 # --- a stdout without a reader ------------------------------------------------------------
 
 
-def _process(bench: Bench, *args: str | Path, shell: str) -> subprocess.CompletedProcess[str]:
+def _process(
+    bench: Bench, *args: str | Path, shell: str, stdout: int = subprocess.PIPE
+) -> subprocess.CompletedProcess[str]:
     """``mrf solidify`` in a shell; ``shell`` follows the command."""
     command = [sys.executable, "-m", "mrfoundry.app.cli", *bench.argv(*args)]
     return subprocess.run(
         ["bash", "-c", f'"$@" {shell}', "bash", *command],
-        capture_output=True,
+        stdout=stdout,
+        stderr=subprocess.PIPE,
         text=True,
         timeout=PROCESS_TIMEOUT_S,
         check=False,
@@ -1107,9 +1297,15 @@ def _process(bench: Bench, *args: str | Path, shell: str) -> subprocess.Complete
 
 
 @posix_only
-@pytest.mark.parametrize("shell", ["| true", ">&-"], ids=["no reader", "closed"])
+@pytest.mark.parametrize("shell", ["", ">&-"], ids=["no reader", "closed"])
 def test_the_results_file_is_written_without_a_stdout(bench: Bench, shell: str) -> None:
-    done = _process(bench, "-o", bench.results, "--yes", shell=shell)
+    # The reader is gone before the command starts; that of ``| true`` ends at any time.
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        done = _process(bench, "-o", bench.results, "--yes", shell=shell, stdout=writer)
+    finally:
+        os.close(writer)
     assert done.returncode == 0, done.stderr
     assert "error: " not in done.stderr
     # What stdout could not take is on stderr.
@@ -1145,11 +1341,49 @@ def test_a_failed_save_is_reported_without_a_reader(
 
 
 @posix_only
-@pytest.mark.parametrize("shell", ["| head -3", ">&-"], ids=["reader leaves", "closed"])
-def test_without_a_file_the_result_is_not_lost_either(bench: Bench, shell: str) -> None:
-    done = _process(bench, "--no-file", "--yes", shell=shell)
+def test_without_a_file_the_result_is_not_lost_either(bench: Bench) -> None:
+    done = _process(bench, "--no-file", "--yes", shell=">&-")
     assert "note: stdout cannot be written; the result follows here" in done.stderr
     assert "all metal solid after: " in done.stderr
+
+
+@posix_only
+def test_without_a_file_the_result_is_not_lost_when_the_reader_leaves(bench: Bench) -> None:
+    """As in ``mrf solidify ... | head -3``; the question holds the run until the reader is gone."""
+    if sys.platform == "win32":  # skipped there; mypy must not look for os functions it lacks
+        return
+    ours, theirs = os.openpty()
+    process: subprocess.Popen[bytes] | None = None
+    limit: threading.Timer | None = None
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "mrfoundry.app.cli", *bench.argv("--no-file")],
+            stdin=theirs,
+            stdout=subprocess.PIPE,
+            stderr=theirs,
+            start_new_session=True,
+        )
+        limit = threading.Timer(PROCESS_TIMEOUT_S, process.kill)  # ends every read below
+        limit.start()
+        os.close(theirs)
+        _read_until(ours, b"start the run? [y/N] ")
+        assert process.stdout is not None
+        read = [process.stdout.readline() for _ in range(3)]
+        process.stdout.close()
+        os.write(ours, b"y\n")
+        shown = _read_to_end(ours).decode()
+        code = process.wait(PROCESS_TIMEOUT_S)
+    finally:
+        if limit is not None:
+            limit.cancel()
+        if process is not None and process.poll() is None:
+            process.kill()  # a failed or interrupted test must not leave the run behind
+            process.wait()
+        os.close(ours)
+    assert code == cli.EXIT_OK, shown
+    assert all(read)  # stdout had a reader before the run
+    assert "note: stdout cannot be written; the result follows here" in shown
+    assert "all metal solid after: " in shown
 
 
 class _BrokenFromResult(_Gone):

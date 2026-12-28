@@ -78,7 +78,11 @@ def set_language(qapp: "QApplication") -> Iterator[Callable[[str], None]]:
 
 
 @pytest.fixture
-def open_dialog(qapp: "QApplication", set_language: Callable[[str], None]) -> Iterator[OpenDialog]:
+def open_dialog(
+    qapp: "QApplication",
+    set_language: Callable[[str], None],
+    dispose_window: Callable[["QApplication", "QWidget"], None],
+) -> Iterator[OpenDialog]:
     """Build and show a dialog that takes its decimal separator from the current language."""
     from mrfoundry.app.compute_settings_dialog import ComputeSettingsDialog
     from mrfoundry.app.languages import language_decimal_point
@@ -101,9 +105,7 @@ def open_dialog(qapp: "QApplication", set_language: Callable[[str], None]) -> It
 
     yield make
     for dialog in dialogs:
-        dialog.close()
-        dialog.deleteLater()
-    qapp.processEvents()
+        dispose_window(qapp, dialog)
 
 
 def _accepted(dialog: "ComputeSettingsDialog") -> bool:
@@ -343,7 +345,9 @@ def test_memory_above_the_total_warns_and_is_accepted(open_dialog: OpenDialog) -
     assert dialog.compute_settings.memory_mode == CustomBudget(sys.maxsize)
 
 
-def test_a_hidden_memory_group_keeps_the_memory_mode(qapp: "QApplication") -> None:
+def test_a_hidden_memory_group_keeps_the_memory_mode(
+    qapp: "QApplication", dispose_window: Callable[["QApplication", "QWidget"], None]
+) -> None:
     from mrfoundry.app.compute_settings_dialog import ComputeSettingsDialog
 
     initial = ComputeSettings(threads=2, memory_mode=CustomBudget(2 * _TOTAL_BYTES + 1))
@@ -357,10 +361,12 @@ def test_a_hidden_memory_group_keeps_the_memory_mode(qapp: "QApplication") -> No
         assert _accepted(dialog)
         assert dialog.compute_settings == ComputeSettings(None, initial.memory_mode)
     finally:
-        dialog.deleteLater()
+        dispose_window(qapp, dialog)
 
 
-def test_the_available_threads_can_be_fewer_than_the_cores(qapp: "QApplication") -> None:
+def test_the_available_threads_can_be_fewer_than_the_cores(
+    qapp: "QApplication", dispose_window: Callable[["QApplication", "QWidget"], None]
+) -> None:
     from mrfoundry.app.compute_settings_dialog import ComputeSettingsDialog
 
     initial = ComputeSettings(threads=_CORES)
@@ -369,7 +375,7 @@ def test_the_available_threads_can_be_fewer_than_the_cores(qapp: "QApplication")
         assert dialog.threads_edit.text() == "4"
         assert f"({_CORES})" in dialog.threads_warning_label.text()
     finally:
-        dialog.deleteLater()
+        dispose_window(qapp, dialog)
 
 
 def test_a_stored_memory_above_the_total_warns_at_once(open_dialog: OpenDialog) -> None:

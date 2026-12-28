@@ -1,0 +1,14 @@
+"""Invented: a plate with risers as separate closed bodies in one STL: half stand on the face (touch), half are sunk (overlap)."""
+import math, trimesh, numpy as np
+from pathlib import Path
+def part(lx,ly,t,nx,ny,r,h,sec):
+    b=trimesh.creation.box((lx,ly,t)); b.apply_translation((lx/2,ly/2,t/2)); out=[b]
+    for i in range(nx):
+        for j in range(ny):
+            f=0.75+0.5*((i*7+j*3)%10)/10; sunk=0.4*t if (i+j)%2 else 0.0; H=h*f+sunk
+            c=trimesh.creation.cylinder(r*f,H,sections=sec); c.apply_translation((lx*(i+.5)/nx,ly*(j+.5)/ny,t-sunk+H/2)); out.append(c)
+    m=trimesh.util.concatenate(out)
+    for ax,d in (((1,0,0),17),((0,1,0),11)): m.apply_transform(trimesh.transformations.rotation_matrix(math.radians(d),ax))
+    return m
+for n,a in {"bsmall":(.12,.08,.02,2,1,.016,.03,64),"busual":(.40,.30,.02,4,3,.024,.04,128),"blarge":(.70,.50,.025,10,8,.018,.05,96)}.items():
+    m=part(*a); m.apply_scale(1000); m.export(Path("m")/f"{n}.stl"); print(n,len(m.faces),m.body_count)
