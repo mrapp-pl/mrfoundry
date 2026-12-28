@@ -264,8 +264,8 @@ change written between that second read and the end of the save is still lost.
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
 line that names the options to use follows them, for the first of these cases that applies:
 
-- a gap narrower than a voxel within one body is closed on the grid (only a finer `--spacing-mm`
-  helps),
+- a gap narrower than a voxel within one body is closed on the grid (a finer `--spacing-mm` if
+  it is real; if separate bodies touch there, join them in CAD),
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
   `--thinnest-wall-mm`; a smaller one if it was given),
 - separate bodies nearly touch and the estimated thinnest wall could not be determined (close the
