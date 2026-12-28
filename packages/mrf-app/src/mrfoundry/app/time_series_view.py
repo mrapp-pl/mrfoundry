@@ -272,7 +272,9 @@ class TimeSeriesView(QWidget):
     For screen readers, the value of the slider is the frame number that the window shows, and
     its description is the line below it, which holds the time. While the frames are played, the
     slider has no such description, because it would change with every frame, and :meth:`play`
-    takes the focus from the slider, whose value would be read out for every frame.
+    takes the focus from the slider, whose value would be read out for every frame. A user who
+    puts the focus back on the slider while it plays gets the frame numbers, and the time again
+    after a pause.
     """
 
     frame_changed = Signal(int)
@@ -392,10 +394,10 @@ class TimeSeriesView(QWidget):
         """Start playing from the shown frame; from the first one when at the last frame."""
         if self._source.frame_count < 2 or self._cleared:
             return
-        if self.frame_index >= self._source.frame_count - 1:
-            self.set_frame(0)
         if self.slider.hasFocus():
             self.play_button.setFocus()
+        if self.frame_index >= self._source.frame_count - 1:
+            self.set_frame(0)
         self.timer.start()
         self._update_play_state()
 
@@ -682,7 +684,7 @@ class TimeSeriesView(QWidget):
         if count == 0:
             return self.tr("No frames to play.")
         return self.tr("Frame {index} of {count}, t = {time} s").format(
-            index=self.frame_index + 1,
+            index=self.frame_index + _FIRST_FRAME_NUMBER,
             count=count,
             time=self.number(self._source.frame_time_s(self.frame_index), self._time_digits),
         )

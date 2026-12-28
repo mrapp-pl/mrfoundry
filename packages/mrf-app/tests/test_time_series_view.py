@@ -470,8 +470,14 @@ def test_playing_takes_the_focus_from_the_slider(
 ) -> None:
     view = shown_player
     # The value of a slider with the focus would be read out for every frame.
+    # That includes the step from the last frame back to the first.
+    view.set_frame(4)
     view.slider.setFocus()
+    focused: list[bool] = []
+    view.frame_changed.connect(lambda _index: focused.append(view.slider.hasFocus()))
     view.play()
+    assert view.frame_index == 0
+    assert focused == [False]
     assert view.play_button.hasFocus()
     view.pause()
     # The focus of another control stays.
