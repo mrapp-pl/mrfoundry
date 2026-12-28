@@ -171,7 +171,7 @@ def test_export_report_replaces_an_existing_report(
     output = tmp_path / "report.html"
     output.write_text("old", encoding="utf-8")
     stages = _Stages()
-    assert export_report(opened.path, opened.loaded, output, stages) == output
+    assert export_report(opened.path, opened.loaded, output, stages).output == output
     assert stages.names == [STAGE_PROJECT_FILE]
     assert output.read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
 
@@ -210,11 +210,13 @@ def test_report_jobs_accept_a_project_file_with_added_analyses(
         opened.path, opened.loaded, registry_source, AUTOMATIC, _Stages()
     )
     output = tmp_path / "report.html"
-    assert export_report(opened.path, opened.loaded, output, _Stages()) == output
+    written = export_report(opened.path, opened.loaded, output, _Stages())
+    assert written.output == output
+    assert len(written.loaded.project.analyses) == 1  # the project of the file
     assert output.is_file()
-    _, source = render_report_pdf_source(
+    source = render_report_pdf_source(
         opened.path, opened.loaded, tmp_path / "report.pdf", _Stages()
-    )
+    ).html
     assert source.lstrip().lower().startswith("<!doctype html")
 
 
@@ -233,7 +235,7 @@ def test_report_jobs_write_the_bytes_of_the_command_line_report(
     export_report(opened.path, opened.loaded, output, _Stages())
     assert output.read_bytes() == expected.read_bytes()  # includes the project SHA-256
     pdf = tmp_path / "report.pdf"
-    _, source = render_report_pdf_source(opened.path, opened.loaded, pdf, _Stages())
+    source = render_report_pdf_source(opened.path, opened.loaded, pdf, _Stages()).html
     assert source == render_report_html(opened.path, pdf, overwrite=True, fmt="pdf")
 
 

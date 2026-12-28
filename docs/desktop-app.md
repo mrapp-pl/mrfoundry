@@ -883,8 +883,8 @@ While an analysis is shown that another program overwrote right after it was sto
 stored"), the app first says in "Analysis not in the report" that the report will not contain it
 and shows only the analyses stored in the project. **Export without this analysis** goes on;
 **Cancel** (the default button, also Esc) writes nothing, so that you can run the analysis again.
-The app does not notice a program that replaces the file later, and then does not ask: the report
-lacks the analyses that program dropped. **File > Save** before the export adds them back.
+The app notices a program that replaces the file later only when it reads the file for the report,
+so it does not ask then, but says afterwards that the report lacks the analysis shown (see below).
 
 Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report.
 With unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
@@ -897,10 +897,19 @@ shows and nothing is exported.
 
 The report is rendered from the project file as it is on disk when the export runs, not from the
 copy the window holds. Analyses that another program added to the same casting model since the
-project was opened are therefore part of the report. If another program replaced the
-project file with another casting model since the project was opened, the export is refused
-with "The project file was replaced by another program. Reopen it, then export again." and
-nothing is written.
+project was opened are therefore part of the report, and so are settings it changed. When the report
+then has another mold top, parting plane, alloy or project name than the window, or lacks the
+analysis shown, the report is written and the dialog "Report differs from the window" says so. It
+names each such setting with its value in the window and in the file, which is the one in the
+report. The window keeps what it shows, and the project file is not changed. **File > Save** takes
+over the settings changed only in the file (see [Save](#saving-and-the-mrcast-file)) and adds the
+analysis back; after that, export the report again. The dialog leaves out the unsaved changes you
+chose not to save with "Export saved version", and an analysis that "Analysis not in the report"
+already named.
+
+If another program replaced the project file with another casting model since the project was
+opened, the export is refused with "The project file was replaced by another program. Reopen it,
+then export again." and nothing is written.
 
 The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
