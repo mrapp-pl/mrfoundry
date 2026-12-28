@@ -805,14 +805,20 @@ def _way_limit_m(
     coarse: DistanceField, fine: DistanceField, coarse_way_m: float, fine_way_m: float
 ) -> float | None:
     """Largest change of the widest way with which both grids can be right (module docstring,
-    "Neck convergence")."""
-    larger, smaller = sorted(((coarse_way_m, coarse), (fine_way_m, fine)), key=lambda x: -x[0])
-    below_m, _ = _neck_uncertainties_m(larger[1], larger[0], larger[0])
-    _, above_m = _neck_uncertainties_m(smaller[1], smaller[0], smaller[0])
-    if below_m is None or above_m is None:
+    "Neck convergence"). A change within the rounding error has no direction and gets the smaller of
+    the limits for the two directions (issue #2954)."""
+    coarse_below_m, coarse_above_m = _neck_uncertainties_m(coarse, coarse_way_m, coarse_way_m)
+    fine_below_m, fine_above_m = _neck_uncertainties_m(fine, fine_way_m, fine_way_m)
+    if coarse_below_m is None or coarse_above_m is None:
         return None
-    rounding_m = math.fsum(field.rounding_rtol(way) * way for way, field in (larger, smaller))
-    return below_m + above_m + rounding_m
+    if fine_below_m is None or fine_above_m is None:
+        return None
+    falls_m, rises_m = coarse_below_m + fine_above_m, fine_below_m + coarse_above_m
+    rounding_m = coarse.rounding_rtol(coarse_way_m) * coarse_way_m
+    rounding_m += fine.rounding_rtol(fine_way_m) * fine_way_m
+    if abs(fine_way_m - coarse_way_m) <= rounding_m:
+        return min(falls_m, rises_m) + rounding_m
+    return (rises_m if fine_way_m > coarse_way_m else falls_m) + rounding_m
 
 
 def _neck_warning(neck: NeckComparison) -> RuleWarning | None:

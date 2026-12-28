@@ -851,7 +851,7 @@ route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm
 unfed zones: none
 route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm
-route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit 11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2
+route limit: zone 2: change of the max deficit up to 5.591 mm, true deficit 11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2
 route result: converged: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit
 ```
 

@@ -756,11 +756,33 @@ def test_both_checks_compare_the_routes(dumbbell: Path, capsys: pytest.CaptureFi
     assert captured.out.splitlines()[-4:] == [
         "unfed zones: none",
         "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm",
-        "route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit "
+        "route limit: zone 2: change of the max deficit up to 5.591 mm, true deficit "
         "11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2",
         "route result: converged: every zone is fed on both grids or on none, and no largest "
         "deficit changes by more than its limit",
     ]
+
+
+def test_the_route_limit_does_not_depend_on_the_unit_of_the_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #2954: the deficits are equal at h and h/2 up to the last digits.
+    boxes_mm = [
+        ((0, 0, 0), (40, 40, 40)),
+        ((40, 15, 15), (80, 25, 25)),
+        ((80, 0, 0), (120, 40, 40)),
+    ]
+    for unit, scale in (("m", 1e-3), ("mm", 1.0)):
+        mesh = boxes_union_mesh(boxes_mm)
+        mesh.vertices = np.asarray(mesh.vertices) * scale
+        stl, project = tmp_path / f"{unit}.stl", tmp_path / f"{unit}.mrcast"
+        mesh.export(stl, file_type="stl")
+        assert cli.main(["import", str(stl), "--unit", unit, "-o", str(project)]) == cli.EXIT_OK
+        assert cli.main(["analyze", str(project), "--spacing-mm", "4"]) == cli.EXIT_OK
+        capsys.readouterr()
+        args = ["hot-spots", str(project), "--convergence", "--riser-zone", "1"]
+        assert cli.main(args) == cli.EXIT_OK
+        assert "zone 2: change of the max deficit up to 5.591 mm" in capsys.readouterr().out
 
 
 def test_with_a_riser_on_every_zone_there_is_no_route_to_compare(

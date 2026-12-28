@@ -30,7 +30,9 @@ What counts as a difference
     limit is ``max_deficit_error_m`` of the smaller deficit: how much more the grid with that
     deficit says can be needed at most. Beyond it, the other grid contradicts that statement.
 
-  The rounding error of the radii is added to both.
+  The rounding error of the radii is added to both. A change within that error has no direction, so
+  the smaller of the limits for the two directions is given: it holds whichever way the deficit
+  goes, and does not depend on the last digits of the coordinates (issue #2954).
 * **The route itself**, that is its zones and the riser zone it ends at, is reported, but a change
   is no difference by itself. Where zones meet around a point, the position of the grid decides
   which of them touch, and a route can gain or lose a zone without a change of the padding that is
@@ -401,6 +403,16 @@ def _route_warning(route: RouteComparison) -> RuleWarning | None:
     )
 
 
+def _change_limit_m(larger: FeedingRoute, smaller: FeedingRoute, same_route: bool) -> float | None:
+    """The deficit limit between these two routes without the rounding error (module docstring);
+    ``None`` without bounds."""
+    larger_range_m = _deficit_range_m(larger)
+    if larger_range_m is None or smaller.max_deficit_error_m is None:
+        return None
+    down_m = larger.max_deficit_m - larger_range_m[0] if same_route else 0.0
+    return smaller.max_deficit_error_m + down_m
+
+
 def _compare_route(
     coarse: FeedingAnalysis,
     fine: FeedingAnalysis,
@@ -417,20 +429,15 @@ def _compare_route(
     )
     if route.deficit_change_m is None:  # unfed on a grid
         return replace(route, warning=_route_warning(route))
-    larger, smaller = coarse_route, fine_route
-    if route.deficit_change_m > 0.0:
-        larger, smaller = smaller, larger
-    larger_range_m = _deficit_range_m(larger)
-    if larger_range_m is not None and smaller.max_deficit_error_m is not None:
-        limit_m = math.fsum(
-            (
-                smaller.max_deficit_error_m,
-                larger.max_deficit_m - larger_range_m[0] if route.same_route else 0.0,
-                _rounding_m(coarse.analysis, coarse_route),
-                _rounding_m(fine.analysis, fine_route),
-            )
-        )
-        route = replace(route, limit_m=limit_m)
+    rounding_m = _rounding_m(coarse.analysis, coarse_route) + _rounding_m(fine.analysis, fine_route)
+    falls = _change_limit_m(coarse_route, fine_route, route.same_route)
+    rises = _change_limit_m(fine_route, coarse_route, route.same_route)
+    if falls is not None and rises is not None:
+        if abs(route.deficit_change_m) <= rounding_m:
+            limit_m = min(falls, rises)
+        else:
+            limit_m = rises if route.deficit_change_m > 0.0 else falls
+        route = replace(route, limit_m=limit_m + rounding_m)
     if route.agrees is False and not route.same_route:
         route = replace(route, cause=_cause(coarse.analysis, fine.analysis, route, to_fine))
     return replace(route, warning=_route_warning(route))

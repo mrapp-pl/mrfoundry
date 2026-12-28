@@ -21,6 +21,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
     NECK_RADIUS_UNCHECKED_QUANTITY,
     NECK_UNMATCHED_QUANTITY,
     HotSpotComparison,
+    _way_limit_m,
     compare_hot_spots,
 )
 from mrfoundry.analysis.hot_spots import (
@@ -223,6 +224,22 @@ def test_the_change_of_a_radius_is_within_the_limit_of_the_two_bounds(kind: str)
     assert match.converged
     assert comparison.agrees
     assert not comparison.warnings
+
+
+def test_equal_radii_get_the_smaller_limit_whatever_the_rounding() -> None:
+    """Issue #2954: a change within the rounding error has no direction."""
+    comparison = _compare(_necked("bar", 0.01))
+    coarse, fine = comparison.coarse.field, comparison.fine.field
+    way_m = 0.01
+    beyond_m = 3.0 * coarse.rounding_rtol(way_m) * way_m
+    falls_m = _way_limit_m(coarse, fine, way_m, way_m - beyond_m)
+    rises_m = _way_limit_m(coarse, fine, way_m, way_m + beyond_m)
+    assert falls_m is not None
+    assert rises_m is not None
+    assert abs(falls_m - rises_m) > 1e-4
+    for change_m in (-0.1 * beyond_m, 0.0, 0.1 * beyond_m):
+        limit_m = _way_limit_m(coarse, fine, way_m, way_m + change_m)
+        assert limit_m == pytest.approx(min(falls_m, rises_m), abs=1e-6)
 
 
 @pytest.mark.parametrize("sign", [-1.0, 1.0])
