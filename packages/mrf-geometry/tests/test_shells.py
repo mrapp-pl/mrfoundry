@@ -1519,3 +1519,11 @@ def test_the_shells_of_a_mesh_that_can_change_are_not_kept(
     mesh.vertices_m.setflags(write=True)
     mesh.vertices_m[:] *= 2.0
     assert find_shells(mesh).shells[0].volume_m3 == pytest.approx(8.0 * before)
+
+
+def test_kept_shells_are_not_used_once_the_mesh_can_change() -> None:
+    mesh = _mesh(_box_100mm())
+    before = find_shells(mesh).shells[0].volume_m3
+    mesh.vertices_m.setflags(write=True)
+    mesh.vertices_m[:] *= 2.0
+    assert find_shells(mesh).shells[0].volume_m3 == pytest.approx(8.0 * before)

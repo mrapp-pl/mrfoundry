@@ -236,6 +236,15 @@ class ShellStructure:
 _KNOWN: WeakKeyDictionary[SurfaceMesh, ShellStructure] = WeakKeyDictionary()
 
 
+def _known_shells(mesh: SurfaceMesh) -> ShellStructure | None:
+    """The kept shells of a mesh, unless its arrays can be written to: they may have changed."""
+    return _KNOWN.get(mesh) if _is_read_only(mesh) else None
+
+
+def _is_read_only(mesh: SurfaceMesh) -> bool:
+    return not (mesh.vertices_m.flags.writeable or mesh.faces.flags.writeable)
+
+
 def count_shells(mesh: SurfaceMesh) -> int:
     """Number of shells: sets of triangles connected across shared edges.
 
@@ -243,7 +252,7 @@ def count_shells(mesh: SurfaceMesh) -> int:
     suits a surface that is not watertight, with any number of open shells. A triangle
     collapsed to a point has no edge to share and counts as a shell of its own.
     """
-    known = _KNOWN.get(mesh)
+    known = _known_shells(mesh)
     if known is not None:
         return len(known.shells)
     return int(_edge_connected_components(mesh.faces).max()) + 1
@@ -263,11 +272,11 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
     Raises:
         ValueError: The coordinates are so large that the test points overflow.
     """
-    known = _KNOWN.get(mesh)
+    known = _known_shells(mesh)
     if known is None:
         known = _find_shells(mesh)
         # The arrays of an unpickled or copied mesh can be written to, and its shells then change.
-        if not (mesh.vertices_m.flags.writeable or mesh.faces.flags.writeable):
+        if _is_read_only(mesh):
             _KNOWN[mesh] = known
     return known
 
