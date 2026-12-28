@@ -11,12 +11,13 @@ An analysis of a newer version was stored by a later version of the program (iss
 it again here would only add a result of an older method, so the user is asked to update the
 program.
 
-An analysis of version 5 or older can also come from an older voxel grid. Since version 17 of the
-grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) the import turns single triangles that face the
-wrong way; before, the overlap of two bodies of such a model was empty in the grid
-(issue #2752). Only an analysis with the import warning about such triangles is concerned. Its
-stored warnings that come from those triangles advise to repair the model, which is needless when
-the import turns them today: :func:`without_unturned_triangles` leaves them out (issue #2774).
+An analysis can also come from an older voxel grid. Since version 17 of the grid
+(:data:`~mrfoundry.mesh.GENERATOR_VERSION`), and since version 20 where bodies share an edge, the
+import turns single triangles that face the wrong way; before, the overlap of two bodies of such a
+model was empty in the grid (issue #2752). Only an analysis with the import warning about such
+triangles is concerned. Its stored warnings that come from those triangles advise to repair the
+model, which is needless when the import turns them today: :func:`without_unturned_triangles` leaves
+them out (issue #2774).
 
 An analysis can also have been calculated in another size (issue #2907): early versions read some
 STEP files in millimeters 1000 times too small. :func:`analyzed_in_another_size` compares the voxel
@@ -113,9 +114,11 @@ FIRST_SURFACE_DISTANCE_VERSION: Final = 5
 """The first version of the distance analysis
 (:data:`~mrfoundry.analysis.distance_analysis.ANALYSIS_VERSION`) that measured to the surface of the
 casting and not to the voxel centers outside it."""
-FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 17
+FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 20
 """The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
-from a surface with the triangles turned at import."""
+from a surface with the triangles turned at import, also where bodies share an edge (issue #2560;
+version 17 did not turn those). A grid of version 17 to 19 whose triangles still cannot be turned is
+reported as well: a new analysis gives it the same result and ends the notice."""
 
 TURNED_SURFACE_REASON: Final = "the triangles were turned after the analysis was stored"
 """Why the volumes are counted in whole voxels when :func:`surface_turned_since_stored`."""
@@ -138,9 +141,10 @@ _ORIENTATION_QUANTITIES: Final = frozenset(
     }
 )
 """Quantities of the warnings that come from triangles facing both ways, as programs from before
-:data:`FIRST_TRIANGLE_REPAIR_GRID_VERSION` stored them. An open surface and shared
-edges also give :data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import
-turns no triangle of such a surface."""
+:data:`FIRST_TRIANGLE_REPAIR_GRID_VERSION` stored them. An open surface, and
+bodies that share all edges around a face, also give
+:data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import turns no
+triangle of such a surface."""
 
 _SIZE_MARGIN_VOXELS: Final = 1.0
 """How many voxels a model may miss the possible sizes of a grid by (:func:`_fits_axis`). It leaves

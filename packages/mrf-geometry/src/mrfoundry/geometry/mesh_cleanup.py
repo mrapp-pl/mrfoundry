@@ -237,7 +237,8 @@ def _pair_by_surface(
         uses: The uses of the edges with more than two uses.
         edge_of_use: Edge of every triangle side.
         forward: Whether each of ``uses`` runs from the lower to the upper vertex index: partners
-            run in opposite directions. ``None`` when the directions are not reliable.
+            run in opposite directions. ``None`` when the directions are not reliable: then two
+            partners can be any two of the four uses of one group, which stay one body anyway.
         sound: Whether the edge of a triangle side has at most two uses, one flag per side.
 
     Returns:
@@ -264,10 +265,6 @@ def _pair_by_surface(
     alike = (edge[first] == edge[second]) & (group[first] == group[second])
     if forward is not None:
         alike &= ~forward[order[first]] & forward[order[second]]
-    else:  # not a group with four or more uses at one edge
-        third = np.minimum(second + 1, len(order) - 1)
-        more = (third > second) & (edge[third] == edge[first]) & (group[third] == group[first])
-        alike &= ~more
     good = np.zeros(len(order), dtype=bool)
     good[first[alike]] = good[second[alike]] = True
     whole = np.repeat(np.logical_and.reduceat(good, starts), sizes)

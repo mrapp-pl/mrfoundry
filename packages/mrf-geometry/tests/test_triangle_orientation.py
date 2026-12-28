@@ -510,3 +510,23 @@ def test_the_import_says_what_an_orientation_it_cannot_repair_does(tmp_path: Pat
     assert warning.code is ImportWarningCode.INCONSISTENT_WINDING
     assert "where bodies overlap, the voxel grid is empty, whatever its spacing" in warning.message
     assert "repair the orientation in CAD" in warning.message
+
+
+@pytest.mark.parametrize("inverted", [False, True])
+def test_the_stl_import_turns_triangles_of_bodies_that_share_an_edge(
+    tmp_path: Path, inverted: bool
+) -> None:
+    second = SHARED_EDGE.copy()
+    void = _inward(_box([0.0, 0.0, 0.01], [0.04, 0.04, 0.03]))
+    parts = [BLOCK, _inward(second) if inverted else second, void]
+    clean = _joined(*parts)
+    expected = _read(tmp_path, clean)
+
+    result = _read(tmp_path, _flipped(clean, [13]))
+
+    assert result.mesh.is_watertight
+    assert result.warnings[0].code == ImportWarningCode.TRIANGLES_TURNED
+    assert "1 of the 36 triangles" in result.warnings[0].message
+    assert [w.code for w in result.warnings[1:]] == [w.code for w in expected.warnings]
+    roles = [shell.role for shell in find_shells(result.mesh).shells]
+    assert roles == [shell.role for shell in find_shells(expected.mesh).shells]

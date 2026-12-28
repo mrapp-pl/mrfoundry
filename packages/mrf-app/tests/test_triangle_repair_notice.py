@@ -169,8 +169,11 @@ def test_only_an_old_grid_of_a_surface_with_turned_triangles_is_reported(
     [
         ("1", True),
         ("16", True),
-        ("17", False),
-        ("18", False),
+        # Turned at import, but not yet where bodies share an edge (issue #2560).
+        ("17", True),
+        (str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1), True),
+        (str(FIRST_TRIANGLE_REPAIR_GRID_VERSION), False),
+        (str(FIRST_TRIANGLE_REPAIR_GRID_VERSION + 1), False),
         ("x", False),
         ("9" * 5000, False),
         (16, False),

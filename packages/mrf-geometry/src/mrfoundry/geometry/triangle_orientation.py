@@ -46,8 +46,8 @@ uncertain by the sum of that over its triangles.
 
 **Bodies that share an edge** have an edge with four triangles. They are repaired when the rest of
 the surface tells the bodies apart whichever way the triangles face
-(:func:`~mrfoundry.geometry.mesh_cleanup.separate_by_surface`, issue #2560): then there is one
-solution, and each body is oriented by itself.
+(:func:`~mrfoundry.geometry.mesh_cleanup.separate_by_surface`, issue #2560): then there is one way
+to split it into bodies, and the rules above orient each of them.
 
 **Not repaired.** The surface is returned as it is, with no triangle turned, when it is open, when
 bodies share an edge in another way (such as the whole outline of a contact face: the two faces in
