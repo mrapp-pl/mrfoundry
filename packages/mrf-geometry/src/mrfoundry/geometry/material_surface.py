@@ -60,7 +60,7 @@ them.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Final
 from weakref import WeakKeyDictionary
@@ -464,15 +464,43 @@ def _cross(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64
     return np.array([ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx])
 
 
+def _fused(a: float, b: float, c: float, d: float) -> float:
+    """``a * b + c * d`` with one rounding of ``a * b`` and the sum."""
+    return math.fma(a, b, c * d)
+
+
+def _plain(a: float, b: float, c: float, d: float) -> float:
+    """``a * b + c * d`` with a rounding after every operation."""
+    return a * b + c * d
+
+
+def _rounding_of(
+    product: Callable[[NDArray[np.float64], NDArray[np.float64]], float],
+) -> Callable[[float, float, float, float], float]:
+    """Which of :func:`_fused` and :func:`_plain` a product of NumPy with 2 terms computes.
+
+    It depends on the processor: the library behind NumPy has a version of each product for every
+    family of them. The two forms round these numbers differently.
+    """
+    x, y = 1.1 * 2.0**-27, 1.0 + 2.0**-27
+    fused = product(np.array([y, x]), np.array([y, x])) == _fused(y, y, x, x)
+    return _fused if fused else _plain
+
+
+# The rounding of the length of a vector (``numpy.linalg.norm``, a dot product with the second
+# component fused) and of points times a vector (a matrix product, with the first one fused).
+_DOT: Final = _rounding_of(lambda a, b: float(np.dot(a[::-1].copy(), b[::-1].copy())))
+_PRODUCT: Final = _rounding_of(lambda a, b: float((np.stack([a, a, a]) @ b)[0]))
+
+
 def _split_few(
     corners: list[_Corner], segments: list[_Segment], tolerance_m: float
 ) -> list[NDArray[np.float64]]:
     """The loop of :func:`_split` for a piece with few segments, with plain numbers.
 
     Nearly every piece has only a few segments, and a NumPy call on so few numbers costs many times
-    the arithmetic. The operations and their order are those of the array version, so the pieces are
-    the same: a product with a unit vector is one fused multiply-add, as the matrix product of NumPy
-    computes it on a processor that has that instruction.
+    the arithmetic. The operations, their order and their rounding (:data:`_DOT` and
+    :data:`_PRODUCT`) are those of the array version, so the pieces are the same.
     """
     done: list[NDArray[np.float64]] = []
     todo = [(corners, segments)]
@@ -483,10 +511,10 @@ def _split_few(
             (start_u, start_v), (end_u, end_v) = inside[first]
             first += 1
             u, v = end_u - start_u, end_v - start_v
-            length = math.sqrt(math.fma(v, v, u * u))
+            length = math.sqrt(_DOT(v, v, u, u))
             across_u, across_v = -(v / length), u / length
             side = [
-                math.fma(corner[0] - start_u, across_u, (corner[1] - start_v) * across_v)
+                _PRODUCT(corner[0] - start_u, across_u, corner[1] - start_v, across_v)
                 for corner in polygon
             ]
             if min(side) >= -tolerance_m or max(side) <= tolerance_m:
@@ -494,8 +522,8 @@ def _split_few(
             rest = inside[first:]
             ends = [
                 (
-                    math.fma(a_u - start_u, across_u, (a_v - start_v) * across_v),
-                    math.fma(b_u - start_u, across_u, (b_v - start_v) * across_v),
+                    _PRODUCT(a_u - start_u, across_u, a_v - start_v, across_v),
+                    _PRODUCT(b_u - start_u, across_u, b_v - start_v, across_v),
                 )
                 for (a_u, a_v), (b_u, b_v) in rest
             ]
@@ -617,12 +645,16 @@ def _clip_few_to_convex(
     before_u, before_v = polygon[-1]
     for u, v in polygon:
         edge_u, edge_v = u - before_u, v - before_v
-        length = math.sqrt(math.fma(edge_v, edge_v, edge_u * edge_u))
+        length = math.sqrt(_DOT(edge_v, edge_v, edge_u, edge_u))
+        if length == 0.0:
+            # Two corners of a needle fell on one point: the array version divides 0 by 0 here,
+            # and no comparison with the result keeps a segment.
+            return np.empty((0, 2, 2))
         inward_u, inward_v = -edge_v / length, edge_u / length
         side = [
             (
-                math.fma(a_u - before_u, inward_u, (a_v - before_v) * inward_v),
-                math.fma(b_u - before_u, inward_u, (b_v - before_v) * inward_v),
+                _PRODUCT(a_u - before_u, inward_u, a_v - before_v, inward_v),
+                _PRODUCT(b_u - before_u, inward_u, b_v - before_v, inward_v),
             )
             for (a_u, a_v), (b_u, b_v) in kept
         ]

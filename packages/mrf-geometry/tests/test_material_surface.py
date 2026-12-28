@@ -338,11 +338,18 @@ def test_splitting_with_plain_numbers_is_the_array_version(seed: int) -> None:
         expected_clipped = _half_segments(
             expected_clipped, (expected_clipped - triangle[k - 1]) @ inward, SPLIT_TOLERANCE
         )
-    np.testing.assert_allclose(clipped, expected_clipped, rtol=0.0, atol=ROUNDING)
+    np.testing.assert_array_equal(clipped, expected_clipped)
     # Any values can be carried along as the position in space.
     corners = np.hstack([triangle, rng.normal(size=(3, 3))])
     pieces = _split_few(corners.tolist(), clipped.tolist(), SPLIT_TOLERANCE)
     expected = _split_with_arrays(corners, clipped, SPLIT_TOLERANCE)
     assert [len(piece) for piece in pieces] == [len(piece) for piece in expected]
     for piece, other in zip(pieces, expected, strict=True):
-        np.testing.assert_allclose(piece, other, rtol=0.0, atol=ROUNDING)
+        np.testing.assert_array_equal(piece, other)
+
+
+def test_two_corners_on_one_point_leave_no_segment() -> None:
+    # A needle with corners about one rounding step apart: they can fall on one point of its plane.
+    needle = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
+    clipped = _clip_to_convex(np.array([[[0.2, -0.1], [0.8, 0.1]]]), needle, SPLIT_TOLERANCE)
+    assert clipped.shape == (0, 2, 2)
