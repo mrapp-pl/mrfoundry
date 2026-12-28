@@ -319,10 +319,14 @@ def _print_analysis_notes(
         remedy = (
             f"{FINER_NOT_POSSIBLE} for this model"
             if at_cell_limit
-            else "give a finer voxel spacing with --spacing-mm (the thinnest wall does not change "
-            "this)"
+            else "if it is real, give a finer voxel spacing with --spacing-mm (the thinnest wall "
+            "does not change this)"
         )
-        print(f"hint: a gap narrower than a voxel is closed on the voxel grid; {remedy}", file=err)
+        print(
+            f"hint: a gap narrower than a voxel is closed on the voxel grid; {remedy}; if "
+            "separate bodies touch there, join them in the CAD program",
+            file=err,
+        )
     elif quantities & UNRESOLVED_SOLID_QUANTITIES:
         spacing_given = _spacing_given(args)
         wall_given = record.thinnest_wall_source == "given"

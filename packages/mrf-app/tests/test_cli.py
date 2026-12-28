@@ -603,7 +603,7 @@ def test_no_hint_advises_a_finer_spacing_when_the_cell_limit_set_the_grid(
     for quantity in (UNRESOLVED_GAP_QUANTITY, UNRESOLVED_SURFACE_QUANTITY, NEAR_BODIES_QUANTITY):
         assert "--spacing-mm" in hint(quantity)
         at_limit = hint(CELL_LIMIT_QUANTITY, quantity)
-        assert at_limit.endswith(limit)
+        assert limit in at_limit
         assert "--spacing-mm" not in at_limit
 
 

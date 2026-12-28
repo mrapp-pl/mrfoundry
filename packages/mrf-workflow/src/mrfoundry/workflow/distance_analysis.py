@@ -59,6 +59,7 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.analysis.closed_gaps import closed_gap_warning
 from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_NAME,
     ANALYSIS_VERSION,
@@ -81,9 +82,11 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.generate import finer_spacing_possible
+from mrfoundry.mesh.shell_gaps import closed_gap_area_m2
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
@@ -239,8 +242,19 @@ def analyze_casting_model(
         volumes=volumes,
         finer_possible=finer_spacing_possible(generated.warnings),
     )
-    if reference_warnings:
-        modulus = replace(modulus, warnings=(*modulus.warnings, *reference_warnings))
+    more_warnings = list(reference_warnings)
+    # The field is measured to voxel centers only where parts of one body, which touch or overlap,
+    # face each other across less than a voxel diagonal. Without that none of them has a gap
+    # narrower than a voxel. Bodies that touch nowhere have the warning of the grid about them.
+    if analysis.field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER:
+        gap_area_m2 = closed_gap_area_m2(
+            generated.grid, mesh, body_of_face=separate_bodies(mesh), threads=parallel
+        )
+        gap_warning = closed_gap_warning(modulus, gap_area_m2)
+        if gap_warning is not None:
+            more_warnings.append(gap_warning)
+    if more_warnings:
+        modulus = replace(modulus, warnings=(*modulus.warnings, *more_warnings))
     timings = {**analysis.timings_s, STAGE_MODULUS: time.perf_counter() - start}
     return CastingModelAnalysis(
         analysis=analysis,
