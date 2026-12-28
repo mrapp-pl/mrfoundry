@@ -262,7 +262,7 @@ class SurfaceMesh:
         """Length of the bounding-box diagonal."""
         return float(np.linalg.norm(self.extent_m))
 
-    @cached_property
+    @property
     def contact_tolerance_m(self) -> float:
         """Distance below which two surfaces count as touching (:func:`contact_tolerance_m`)."""
         return contact_tolerance_m(self.vertices_m)
