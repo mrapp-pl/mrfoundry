@@ -101,7 +101,7 @@ def _slot_is_open(grid: VoxelGrid, slot_m: float) -> bool:
     free_end = x > BACK_WALL_M
     if not in_slot.any():
         return False
-    return not grid.mask[np.ix_(free_end, np.arange(grid.shape[1]), in_slot)].any()
+    return not grid.mask[free_end][:, :, in_slot].any()
 
 
 def _back_wall_warning_only(generated: GeneratedVoxelGrid) -> None:

@@ -534,9 +534,9 @@ def test_the_warnings_of_the_choke_are_not_repeated_for_the_literature_choke() -
     ("method", "message"),
     [
         ("fill_profile", None),
-        ("two_heights", "was calibrated with effective_head_method 'two_heights', but"),
-        ("other", "effective_head_method 'other', which does not say which method it is"),
-        (None, "states no effective_head_method"),
+        ("two_heights", "with the effective head from two heights, not with the effective head"),
+        ("other", "obtained by another method, without saying which one"),
+        (None, "does not say how the effective head that it was determined with"),
     ],
 )
 def test_a_loss_coefficient_of_another_head_method_gives_a_warning(
@@ -569,6 +569,10 @@ def test_a_loss_coefficient_of_another_head_method_gives_a_warning(
     warning = _warning(result, LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY)
     assert warning.code is WarningCode.OUT_OF_RANGE
     assert message in warning.message
+    assert "the effective head from the real shape, which sizes the choke" in warning.message
+    # In words, like the inputs beside it (#2778).
+    for identifier in ("effective_head_method", "two_heights", "fill_profile"):
+        assert identifier not in warning.message
 
 
 def test_a_loss_coefficient_input_without_a_method_states_none() -> None:

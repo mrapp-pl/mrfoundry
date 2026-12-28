@@ -723,8 +723,8 @@ def test_the_position_does_not_change_when_the_grid_moves(shape: str) -> None:
         mask = np.ones((8, 10, 12), dtype=bool)
     rng = np.random.default_rng(2195)
     positions = set()
-    for origin in [np.zeros(3), *rng.uniform(-0.5, 0.5, (30, 3))]:
-        grid = VoxelGrid(mask=mask, origin_m=tuple(origin.tolist()), spacing_m=(H, H, H))
+    for x, y, z in [np.zeros(3), *rng.uniform(-0.5, 0.5, (30, 3))]:
+        grid = VoxelGrid(mask=mask, origin_m=(float(x), float(y), float(z)), spacing_m=(H, H, H))
         spot = find_hot_spots(distance_field_m(grid)).hot_spots[0]
         positions.add(spot.index)
     assert positions == {(4, 4, 3) if shape == "frame" else (3, 4, 5)}
