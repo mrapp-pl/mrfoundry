@@ -98,16 +98,17 @@ riser flush with a side of the casting it reaches into), both copies lie on the 
 the material, but the metal cools through that surface once. Only the copy of the shell
 that comes first in the rebuilt mesh counts; the other copy is internal surface. A sample
 point is such a second copy when it lies on the cut surface of an earlier shell whose material is
-on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal. That is some
-way above the offset of the material test of :func:`material_surface`, which leaves out the copies
-that lie deeper, so of two bodies one copy counts at any distance (issue #2684). Only the cut
-surface is looked at, so of many copies next to each other the first that is not inside another
-one always counts. Voids that overlap are not covered: farther apart than this, the surface of each
-counts (issue #2685). The triangles of earlier shells in the same plane as a triangle are found
-once, from the triangles, allowing for the tilt that rounding gives the normal of a long, narrow
-triangle (:data:`_COPLANAR_SEARCH_RADIUS`). Example: the riser of the example above reaching 50 mm
-into the cube, its four sides flush with
-those of the cube: ``A`` is again 800 cm2, not the 1000 cm2 of both outer surfaces.
+on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal across the
+surface (and :data:`_BESIDE_FRACTION` along it). The first is some way above the offset of the
+material test of :func:`material_surface`, which leaves out the copies that lie deeper, so of two
+bodies one copy counts at any distance (issue #2684). Only the cut surface is looked at, so of many
+copies next to each other the first that is not inside another one always counts. Voids that
+overlap are not covered: farther apart than this, the surface of each counts (issue #2685). The
+triangles of earlier shells in the same plane as a triangle are found once, from the triangles,
+allowing for the tilt that rounding gives the normal of a long, narrow triangle
+(:data:`_COPLANAR_SEARCH_RADIUS`). Example: the riser of the example above reaching 50 mm into the
+cube, its four sides flush with those of the cube: ``A`` is again 800 cm2, not the 1000 cm2 of both
+outer surfaces.
 
 Memory
 ------
@@ -219,6 +220,11 @@ _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
 # plate or gap is not that thin (3 micrometers for a casting of 0.3 m). A numerical tolerance, not a
 # physical constant.
 _COINCIDENT_FRACTION: Final = 10.0 * CONTACT_FRACTION
+# How far beyond an edge of that triangle, along its plane, the point may lie, as a fraction of the
+# bounding-box diagonal. It only bridges the rounding between neighboring pieces (about 6e-8 of a
+# coordinate in an STL file), and must stay small: the side of a body beside a contact continues the
+# side of the other body, and is no copy of it. A numerical tolerance, not a physical constant.
+_BESIDE_FRACTION: Final = 0.5 * CONTACT_FRACTION
 # Radius of the search for triangles of other shells in the same plane as a triangle, in the
 # space of the unit normal and the distance of the plane from the center of the bounding box
 # (as a fraction of its diagonal), and the tilt, in radians, by which the planes of two
@@ -692,7 +698,9 @@ class _Bodies:
     the same side whose boxes meet its own (:func:`_coplanar_partners`). In a self-crossing
     shell, also its own earlier triangles."""
     coincident: float
-    """Distance within which a point lies on a triangle of another shell."""
+    """Distance from the plane within which a point lies on a triangle of another shell."""
+    beside: float
+    """Distance beyond an edge, along the plane, within which it still does."""
 
     @classmethod
     def of(
@@ -773,6 +781,7 @@ class _Bodies:
             partner_start,
             partners,
             coincident,
+            _BESIDE_FRACTION * mesh.diagonal_m,
         )
         return bodies, True
 
@@ -820,7 +829,7 @@ class _Bodies:
                 side = corners[:, (edge + 1) % 3] - corners[:, edge]
                 inward = np.cross(normal, side)
                 inward /= np.linalg.norm(inward, axis=1)[:, None]
-                hit &= np.einsum("ij,ij->i", relative[:, edge], inward) >= -self.coincident
+                hit &= np.einsum("ij,ij->i", relative[:, edge], inward) >= -self.beside
             result[point[hit]] = True
             start = stop
         return result
