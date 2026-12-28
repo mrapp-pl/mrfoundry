@@ -534,11 +534,9 @@ def test_every_page_renders_all_its_headings(viewer: "HelpViewer", page: str) ->
         if block.blockFormat().headingLevel() > 0:
             headings.append(block.text())
         block = block.next()
-    source_headings = [
-        line
-        for line in (_REPO_GUIDE / page).read_text(encoding="utf-8").splitlines()
-        if line.startswith("#")
-    ]
+    # Every second part is a code block, where ``#`` starts a comment.
+    prose = (_REPO_GUIDE / page).read_text(encoding="utf-8").split("```")[::2]
+    source_headings = [line for part in prose for line in part.splitlines() if line.startswith("#")]
     assert len(headings) == len(source_headings)
     assert all(text.strip() for text in headings), headings
     assert "\\<" not in viewer.browser.toPlainText()
