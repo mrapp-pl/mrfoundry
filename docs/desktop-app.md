@@ -406,8 +406,15 @@ An estimate fits only the saved project: with unsaved changes the window says "T
 changes. The simulation reads the file, so save the project first." The warnings, the missing inputs and
 the reasons of errors are in English, as the command prints them.
 
-The installed program has no public materials, on which a foundry profile builds. The window says so
-there and does not calculate; `mrf solidify` does, with `--public-materials`.
+The installed program has no public materials, on which a foundry profile builds. There the window has
+one more row, "Public materials:", and calculates only after you have chosen their folder with "Choose
+public materials...", as with the option `--public-materials` of `mrf solidify`. The app suggests no
+folder, and the choice holds for this window only. An empty folder is enough when the profile has every
+material of the run. A folder that cannot be used gives "The folder \<name> cannot be used as the public
+materials. Choose another one. The reason is below." When a material of the profile needs a public one
+that the folder does not have, or contradicts it, the window says that the two do not fit together. A
+change in the folder after the estimate is not noticed: press **Estimate** again. The alloy of the project has to be set with
+[`mrf set-alloy`](user/solidification.md#step-1-make-the-project) there, because **Material > Alloy** has no alloys to offer.
 
 ## Mold top and parting plane
 

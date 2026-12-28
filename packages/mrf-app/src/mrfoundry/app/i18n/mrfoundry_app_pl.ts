@@ -4151,6 +4151,10 @@ wall [mm]</source>
         <translation>Wybierz profil odlewni</translation>
     </message>
     <message>
+        <source>Choose the folder of the public materials</source>
+        <translation>Wybierz folder materiałów publicznych</translation>
+    </message>
+    <message>
         <source>Choose the results file</source>
         <translation>Wybierz plik wyników</translation>
     </message>
@@ -4175,8 +4179,8 @@ wall [mm]</source>
         <translation>Symulacja zakończy się bez wyniku, a plik wyników nie powstanie. Anulować ją?</translation>
     </message>
     <message>
-        <source>This installation has no public materials, on which a foundry profile builds, so this window cannot calculate. The command mrf solidify can, with the option --public-materials.</source>
-        <translation>Ta instalacja nie ma materiałów publicznych, na których opiera się profil odlewni, więc to okno nie może liczyć. Może to zrobić polecenie mrf solidify z opcją --public-materials.</translation>
+        <source>This installation has no public materials, on which a foundry profile builds. Choose their folder first. An empty folder is enough when the profile has every material of the run.</source>
+        <translation>Ta instalacja nie ma materiałów publicznych, na których opiera się profil odlewni. Najpierw wybierz ich folder. Wystarczy pusty folder, jeśli profil ma wszystkie materiały potrzebne do obliczeń.</translation>
     </message>
     <message>
         <source>Open or create a project first.</source>
@@ -4267,6 +4271,10 @@ wall [mm]</source>
         <translation>Profil odlewni:</translation>
     </message>
     <message>
+        <source>Public materials:</source>
+        <translation>Materiały publiczne:</translation>
+    </message>
+    <message>
         <source>Results file:</source>
         <translation>Plik wyników:</translation>
     </message>
@@ -4281,6 +4289,10 @@ wall [mm]</source>
     <message>
         <source>Choose &amp;profile...</source>
         <translation>Wybierz &amp;profil...</translation>
+    </message>
+    <message>
+        <source>Choose public &amp;materials...</source>
+        <translation>Wybierz &amp;materiały publiczne...</translation>
     </message>
     <message>
         <source>Choose &amp;results file...</source>
@@ -4337,6 +4349,10 @@ wall [mm]</source>
     <message>
         <source>Material values:</source>
         <translation>Wartości materiałowe:</translation>
+    </message>
+    <message>
+        <source>The command mrf set-alloy sets it in the project, with the option --public-materials.</source>
+        <translation>W projekcie ustawia go polecenie mrf set-alloy z opcją --public-materials.</translation>
     </message>
     <message>
         <source>Material &gt; Alloy sets it in the project.</source>
@@ -4429,6 +4445,14 @@ wall [mm]</source>
     <message>
         <source>No foundry profile is chosen.</source>
         <translation>Nie wybrano profilu odlewni.</translation>
+    </message>
+    <message>
+        <source>The folder {folder}, chosen for the public materials, has no material files.</source>
+        <translation>Folder {folder}, wybrany dla materiałów publicznych, nie zawiera plików materiałów.</translation>
+    </message>
+    <message>
+        <source>The public materials are those of the folder {folder}.</source>
+        <translation>Materiały publiczne pochodzą z folderu {folder}.</translation>
     </message>
     <message>
         <source>Time steps up to the end of the run: {count} of {step} s</source>
@@ -4581,6 +4605,14 @@ wall [mm]</source>
     <message>
         <source>The input file cannot be used. The reason is below.</source>
         <translation>Nie można użyć pliku danych. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The folder {folder} cannot be used as the public materials. Choose another one. The reason is below.</source>
+        <translation>Folderu {folder} nie można użyć jako materiałów publicznych. Wybierz inny. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The folder {folder}, chosen for the public materials, and the foundry profile do not fit together. Check both. The reason is below.</source>
+        <translation>Folder {folder}, wybrany dla materiałów publicznych, i profil odlewni nie pasują do siebie. Sprawdź oba foldery. Powód jest poniżej.</translation>
     </message>
     <message>
         <source>The foundry profile cannot be used. The reason is below.</source>
