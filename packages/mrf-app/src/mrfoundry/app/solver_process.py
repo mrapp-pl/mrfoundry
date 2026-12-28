@@ -48,9 +48,10 @@ from collections import deque
 from collections.abc import Callable
 from multiprocessing.connection import Connection, wait
 from multiprocessing.reduction import ForkingPickler
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal
+
+from mrfoundry.core.current_folder import FolderForStart
 
 __all__ = [
     "PROCESS_NAME",
@@ -63,7 +64,6 @@ __all__ = [
     "RemoteTraceback",
     "SolverProcess",
     "SolverProcessError",
-    "absolute_path",
     "run_in_child_process",
 ]
 
@@ -109,10 +109,6 @@ _WINDOWS_EXIT_CODE_MASK: Final = 0xFFFFFFFF
 
 _WINDOWS_LARGEST_PLAIN_EXIT_CODE: Final = 0xFFFF
 """Exit codes above this are NTSTATUS values of a crash, not a program's own exit code."""
-
-_FALLBACK_FOLDER: Final = os.sep
-"""The current folder of a child whose parent's one was deleted. It always exists (POSIX), and only
-an administrator can put a file there that the child would import or take for another one."""
 
 _KIND_PROGRESS: Final = "progress"
 _KIND_RESULT: Final = "result"
@@ -418,7 +414,7 @@ def _child_main(
     still run: the one of :mod:`multiprocessing` ends the STEP reader, others remove temporary
     files. Nothing else is cleaned up, so a job must end its threads and close its files before it
     returns: a thread still running is stopped, and its work is lost. ``_folder`` is what arrives
-    of the :class:`_FolderForStart`.
+    of the :class:`~mrfoundry.core.current_folder.FolderForStart`.
     """
     _run_job(connection, job, args, below_normal_priority, go_ahead)
     atexit._run_exitfuncs()
@@ -505,76 +501,6 @@ def _end_live_processes() -> None:
             _log.exception("a child process could not be ended at exit")
 
 
-_CURRENT_FOLDER_LOCK = threading.Lock()
-
-
-class _FolderForStart:
-    """Gives this program a current folder for the first moment of a child's start.
-
-    ``spawn`` asks for the current folder to pass it to the child, and fails when that was deleted
-    (#2802). :data:`_FALLBACK_FOLDER` then takes its place, for all threads of the program. This
-    ends when the object is pickled, so it must be the first argument of the child: ``spawn`` has
-    asked by then, and what follows (the other arguments, on POSIX the new process too) can take
-    seconds. The program goes back to the deleted folder, where a relative path names no file;
-    in any other folder it could name a wrong one. The child gets ``None`` for this object.
-    """
-
-    def __init__(self) -> None:
-        self._active = False
-        self._deleted: int | None = None  # a descriptor of the deleted folder
-
-    def __enter__(self) -> _FolderForStart:
-        _CURRENT_FOLDER_LOCK.acquire()
-        self._active = True
-        try:
-            self._leave_a_deleted_folder()
-        except BaseException:
-            self._end()
-            raise
-        return self
-
-    def __exit__(self, *exc_info: object) -> None:
-        self._end()  # for a start that failed before the pickling
-
-    def __reduce__(self) -> tuple[Any, ...]:
-        self._end()
-        return type(None), ()
-
-    def _leave_a_deleted_folder(self) -> None:
-        # Windows does not delete the current folder of a program, and has no ``fchdir``.
-        if sys.platform == "win32":
-            return
-        try:
-            os.getcwd()
-        except FileNotFoundError:
-            # ``O_PATH`` (Linux) needs no permission to read the folder.
-            self._deleted = os.open(".", getattr(os, "O_PATH", os.O_RDONLY))
-            os.chdir(_FALLBACK_FOLDER)
-
-    def _end(self) -> None:
-        if not self._active:
-            return
-        self._active = False
-        try:
-            if sys.platform != "win32" and self._deleted is not None:
-                try:
-                    os.fchdir(self._deleted)
-                finally:
-                    os.close(self._deleted)
-        finally:
-            _CURRENT_FOLDER_LOCK.release()
-
-
-def absolute_path(path: Path) -> Path:
-    """``path.absolute()``, but never against the folder that a start uses for a moment.
-
-    Raises:
-        FileNotFoundError: ``path`` is relative and the current folder was deleted.
-    """
-    with _CURRENT_FOLDER_LOCK:
-        return path.absolute()
-
-
 class SolverProcess[R]:
     """One job running in a child process.
 
@@ -585,7 +511,7 @@ class SolverProcess[R]:
     ends when the program exits, and by itself when the parent process dies.
 
     The child has the current folder of this program, or another one if that was deleted. A path
-    in ``args`` must therefore be absolute (:func:`absolute_path`).
+    in ``args`` must therefore be absolute (:func:`mrfoundry.core.current_folder.absolute_path`).
 
     Args:
         job: a picklable function defined at module level, ``job(report, *args) -> R``.
@@ -621,7 +547,7 @@ class SolverProcess[R]:
         self._connection = here
         self._go_ahead = go_ahead_here
         try:
-            with _FolderForStart() as folder:
+            with FolderForStart() as folder:
                 self._process = _SPAWN_CONTEXT.Process(
                     target=_child_main,
                     args=(folder, there, job, args, below_normal_priority, go_ahead_there),

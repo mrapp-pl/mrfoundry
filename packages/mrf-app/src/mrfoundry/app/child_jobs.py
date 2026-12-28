@@ -40,8 +40,8 @@ from mrfoundry.app.solver_process import (
     JobOutOfMemoryError,
     JobReport,
     SolverProcess,
-    absolute_path,
 )
+from mrfoundry.core.current_folder import absolute_path
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (

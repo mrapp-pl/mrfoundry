@@ -33,6 +33,7 @@ from mrfoundry.app.solver_process import (
     SolverProcess,
     run_in_child_process,
 )
+from mrfoundry.core import current_folder
 
 CANCEL_LIMIT_S = 10.0
 """The bound on how long a cancel may take to end the child (generous for a slow CI)."""
@@ -116,7 +117,7 @@ def _assert_in_the_deleted_folder() -> None:
     """The program is still there, where a relative path names no file."""
     with pytest.raises(FileNotFoundError):
         os.getcwd()
-    assert not solver_process._CURRENT_FOLDER_LOCK.locked()
+    assert not current_folder._CURRENT_FOLDER_LOCK.locked()
 
 
 @pytest.mark.usefixtures("deleted_folder")
@@ -164,28 +165,7 @@ def test_no_child_is_started_when_the_program_cannot_go_back(
         SolverProcess(jobs.sleep_quietly)
 
     assert _solver_children() == []
-    assert not solver_process._CURRENT_FOLDER_LOCK.locked()
-
-
-@pytest.mark.usefixtures("deleted_folder")
-def test_a_path_is_not_made_absolute_in_the_folder_of_a_start() -> None:
-    outcome: list[Any] = []
-
-    def make_absolute() -> None:
-        try:
-            outcome.append(solver_process.absolute_path(Path("part.mrcast")))
-        except FileNotFoundError as error:
-            outcome.append(error)
-
-    thread = threading.Thread(target=make_absolute)
-    with solver_process._FolderForStart():
-        assert os.getcwd() == os.sep
-        thread.start()
-        thread.join(0.2)
-        assert outcome == []  # it waits
-    thread.join()
-
-    assert isinstance(outcome[0], FileNotFoundError)
+    assert not current_folder._CURRENT_FOLDER_LOCK.locked()
 
 
 def test_progress_may_be_ignored() -> None:
