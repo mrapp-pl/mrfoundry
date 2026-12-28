@@ -327,6 +327,7 @@ class FieldPanel(QDockWidget):
         )
         self._result: ShownAnalysis | None = None
         self._import_warnings: tuple[ImportWarning, ...] = ()
+        self._surface_turned = False
         self.import_warning_text: Callable[[str], str | None] | None = None
         """Translates the code of an import warning (set by the window), or ``None``."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -387,15 +388,22 @@ class FieldPanel(QDockWidget):
         return self._result
 
     def set_result(
-        self, result: ShownAnalysis | None, import_warnings: Iterable[ImportWarning] = ()
+        self,
+        result: ShownAnalysis | None,
+        import_warnings: Iterable[ImportWarning] = (),
+        *,
+        surface_turned: bool = False,
     ) -> None:
         """Show the controls for ``result`` (or clear them), starting at the middle layer.
 
         ``import_warnings`` are those of reading the model now. They tell whether the import turns
-        triangles that it did not turn when an older version stored ``result``.
+        triangles that it did not turn when an older version stored ``result``. ``surface_turned``
+        says that this is why the surface is not the one of the stored grid
+        (:func:`~mrfoundry.app.analysis_version_text.surface_turned_since_stored`).
         """
         self._result = result
         self._import_warnings = tuple(import_warnings)
+        self._surface_turned = surface_turned
         self._reset_slider()
         self.retranslate_ui()
 
@@ -513,14 +521,23 @@ class FieldPanel(QDockWidget):
             )
         )
         stored_analysis = outdated_analysis_version(analysis.record)
-        if stored_analysis is not None:
+        unturned = predates_triangle_repair(analysis.record)
+        if stored_analysis is not None and unturned:
+            lines.append(
+                self.tr(
+                    "Computed with an older distance analysis (v{stored}, current v{current}), "
+                    "before the program turned triangles that face the wrong way at import; the "
+                    "modulus, the hot spots and the necks can be wrong. Run the analysis again."
+                ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
+            )
+        elif stored_analysis is not None:
             lines.append(
                 self.tr(
                     "Computed with an older distance analysis (v{stored}, current v{current}); "
                     "run the analysis again."
                 ).format(stored=stored_analysis, current=ANALYSIS_VERSION)
             )
-        if predates_triangle_repair(analysis.record):
+        elif unturned:
             lines.append(
                 self.tr(
                     "Stored before the program turned triangles that face the wrong way at import; "
@@ -530,12 +547,16 @@ class FieldPanel(QDockWidget):
         lines.append(self.modulus_text(analysis))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
-            lines.append(
-                self.tr(
+            if unturned:  # the line about the triangles asks for the new analysis
+                text = self.tr(
+                    "Computed with an older modulus method (v{stored}, current v{current})."
+                )
+            else:
+                text = self.tr(
                     "Computed with an older modulus method (v{stored}, current v{current}); "
                     "run the analysis again."
-                ).format(stored=stored, current=current_modulus_version())
-            )
+                )
+            lines.append(text.format(stored=stored, current=current_modulus_version()))
         lines += self.volume_texts(analysis)
         lines.append(self.comparison_text(analysis))
         lines.append(
@@ -684,6 +705,12 @@ class FieldPanel(QDockWidget):
             "The volume of the solidification modulus is counted in whole voxels, so the modulus "
             "of a feeding zone can be several percent too large or too small."
         )
+        if reason is VolumeFallback.OTHER_SOLID and self._surface_turned:
+            # The notice about the old analysis asks for a new one.
+            second = self.tr(
+                "The triangles of the model were turned after the analysis was stored."
+            )
+            return f"{first} {second}"
         advice = {
             VolumeFallback.UNDETERMINED_CELLS: self.tr(
                 "The surfaces of two bodies of the model pass through the same voxel, and how "
@@ -757,16 +784,28 @@ class FieldPanel(QDockWidget):
         ):
             return self.tr(
                 "The distance field was stored by an older distance analysis (v{stored}, current "
-                "v{current}): the radii of the hot spots, the shape factors, the feeding zones, "
-                "the necks, the feeding routes and the padding advice taken from it can be wrong. "
-                "Run the analysis again."
+                "v{current}): the radii of the hot spots, the shape factors, the feeding zones "
+                "and their moduli, the necks, the feeding routes and the padding advice taken from "
+                "it can be wrong. Run the analysis again."
+            ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
+        if (
+            warning.quantity == UNTURNED_TRIANGLES_QUANTITY
+            and warning.value is not None
+            and warning.valid_min is not None
+        ):
+            return self.tr(
+                "The distance field was stored by an older distance analysis (v{stored}, current "
+                "v{current}), before mrFOUNDRY turned triangles that face the wrong way at import, "
+                "and the model has such triangles: the modulus, the radii of the hot spots, the "
+                "shape factors, the feeding zones and their moduli, the necks, the feeding routes "
+                "and the padding advice can be wrong. Run the analysis again."
             ).format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
         if warning.quantity == UNTURNED_TRIANGLES_QUANTITY:
             return self.tr(
                 "The analysis was stored before mrFOUNDRY turned triangles that face the wrong way "
                 "at import, and the model has such triangles: the modulus, the hot spots, the "
-                "feeding zones, the necks, the feeding routes and the padding advice can be wrong. "
-                "Run the analysis again."
+                "feeding zones and their moduli, the necks, the feeding routes and the padding "
+                "advice can be wrong. Run the analysis again."
             )
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
             minimum = warning.valid_min

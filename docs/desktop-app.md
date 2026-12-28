@@ -538,21 +538,23 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
-  \<A> cm²)": V is the volume of the casting in cm³
-  (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A
-  is the cooling area, the surface area of the casting in cm²: the surface of the model without the
-  faces where its separate bodies touch or overlap. It is "undefined" when the region touches no casting
-  surface or no voxel lies inside the solid, and "not computed" for analyses stored before the
-  modulus was added. A modulus computed with an older modulus method version is marked with a
-  warning sign (⚠) in the **Modulus [mm]** column; its tooltip and the Distance field panel say
-  "Computed with an older modulus method (v3, current v4); run the analysis again." When the whole
-  analysis was stored by an older version, the panel also says "Computed with an older distance
-  analysis (v5, current v6); run the analysis again." An analysis from before mrFOUNDRY turned
-  triangles that face the wrong way at import, of a model that has such triangles, gets "Stored
-  before the program turned triangles that face the wrong way at import; the modulus, the hot spots
-  and the necks can be wrong. Run the analysis again." Use the model of the whole casting:
-  [the modulus of a half model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model),
-  and no warning says so.
+  \<A> cm²)": V is the volume of the casting in cm³ (see [How the volume is
+  taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A is the cooling area,
+  the surface area of the casting in cm²: the surface of the model without the faces where its
+  separate bodies touch or overlap. It is "undefined" when the region touches no casting surface or
+  no voxel lies inside the solid, and "not computed" for analyses stored before the modulus was
+  added. A modulus computed with an older modulus method version is marked with a warning sign (⚠)
+  in the **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an
+  older modulus method (v3, current v4); run the analysis again." When the whole analysis was stored
+  by an older version, the panel also says "Computed with an older distance analysis (v5, current
+  v6); run the analysis again." An analysis from before mrFOUNDRY turned triangles that face the
+  wrong way at import, of a model that has such triangles, gets one line for both instead: "Computed
+  with an older distance analysis (v5, current v6), before the program turned triangles that face
+  the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis
+  again." The line about the modulus method then does not ask for it once more. Use the model of the
+  whole casting: [the modulus of a half model is too
+  small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
+  says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the
