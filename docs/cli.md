@@ -736,7 +736,8 @@ another model, the warning that the volumes are counted in whole voxels then giv
 and does not ask for a new analysis either. An analysis calculated with the model in another size
 gets one first warning with both sizes, as in `mrf info`, instead of the one about its version. The
 warnings that only follow from the size, and the stored import warnings that reading the model today
-does not give, are left out. `--convergence` then prints the results at h and ends with an error
+does not give, are left out. When the voxel grid in the other size lies outside the model, no hot
+spots can be found: the command ends with the same text as an error. `--convergence` otherwise prints the results at h and ends with an error
 (exit code 1), because the check needs a grid of the model. When the last analysis of the
 project stored no field, a line on stderr before the warnings says which one is used, and how to get
 the hot spots of a new one, unless a current one is named or a newer version of mrFOUNDRY stored the

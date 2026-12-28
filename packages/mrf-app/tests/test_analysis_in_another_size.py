@@ -61,8 +61,12 @@ UNIT_TEXT = "box.stl declares no length unit; millimeters were assumed"
 Edit = Callable[[dict[str, Any]], None]
 
 
-def _box(target: Path, factor: float) -> Path:
-    trimesh.creation.box([side * factor for side in SIDES_MM]).export(target)
+def _box(target: Path, factor: float, start_mm: float | None = None) -> Path:
+    """The box around the origin, or with its lowest corner at ``start_mm`` on each axis."""
+    box = trimesh.creation.box([side * factor for side in SIDES_MM])
+    if start_mm is not None:
+        box.apply_translation([(start_mm + side / 2.0) * factor for side in SIDES_MM])
+    box.export(target)
     return target
 
 
@@ -95,15 +99,28 @@ def _rewrite(source: Path, target: Path, model: bytes, *edits: Edit) -> Path:
     return target
 
 
-@pytest.fixture(scope="module")
-def tiny(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The box 1000 times too small, with one analysis."""
-    folder = tmp_path_factory.mktemp("tiny")
+def _analyzed_too_small(folder: Path, start_mm: float | None = None) -> Path:
     project = folder / "box.mrcast"
-    stl = str(_box(folder / "box.stl", 0.001))
+    stl = str(_box(folder / "box.stl", 0.001, start_mm))
     assert cli.main(["import", stl, "-o", str(project), "--unit", "mm"]) == cli.EXIT_OK
     assert cli.main(["analyze", str(project), "--spacing-mm", "0.005"]) == cli.EXIT_OK
     return project
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The box 1000 times too small, with one analysis."""
+    return _analyzed_too_small(tmp_path_factory.mktemp("tiny"))
+
+
+@pytest.fixture
+def moved(tmp_path: Path) -> Path:
+    """An old analysis of a box away from the origin: its grid lies outside the model."""
+    folder = tmp_path / "moved"
+    folder.mkdir()
+    project = _analyzed_too_small(folder, 100.0)
+    model = _box(folder / "right.stl", 1.0, 100.0).read_bytes()
+    return _rewrite(project, folder / "old.mrcast", model, _old)
 
 
 @pytest.fixture
@@ -186,6 +203,51 @@ def test_a_grid_of_the_right_size_gets_no_notice(
         # one voxel larger than the model says only that the model is smaller
         if factor < 1.0 or min(layout.shape) - 2 * padding > 3:
             assert analyzed_in_another_size(wrong, imported) is not None, factor
+
+
+def test_one_axis_is_enough_and_a_margin_of_one_voxel_is_left(make: Make) -> None:
+    record, imported = _read(make(_old))
+    edge = SIDES_MM[2] * 1e-3 / 6.0
+    cells = [round(side * 1e-3 / edge) for side in SIDES_MM]
+
+    def differs(x: int) -> bool:
+        grid = record.grid | {"shape": [x + 2, cells[1] + 2, cells[2] + 2], "padding_voxels": 1}
+        changed = record.model_copy(update={"grid": grid, "spacing_m": (edge, edge * 1.01, edge)})
+        return analyzed_in_another_size(changed, imported) is not None
+
+    assert [differs(cells[0] + more) for more in (-2, -1, 0, 2, 4)] == [
+        True, False, False, False, True
+    ]  # fmt: skip
+
+
+def test_hot_spots_of_a_grid_outside_the_model_give_the_size_as_the_reason(
+    moved: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _out, err = _run(capsys, "hot-spots", str(moved), code=cli.EXIT_ERROR)
+    assert err == [f"error: the analysis was {NOTE}; {AGAIN} (mrf analyze)"]
+    assert cli.main(["analyze", str(moved), "--spacing-mm", "5"]) == cli.EXIT_OK
+    _out, err = _run(capsys, "hot-spots", str(moved), "--analysis", "1", code=cli.EXIT_ERROR)
+    assert err == [f"error: the analysis was {NOTE}; analysis 2 is current; use --analysis 2"]
+
+
+@pytest.fixture
+def two_wrong(tiny: Path, tmp_path: Path) -> Path:
+    """An old analysis and one of this version, both in the wrong size."""
+    twice = tmp_path / "twice.mrcast"
+    twice.write_bytes(tiny.read_bytes())
+    assert cli.main(["analyze", str(twice), "--spacing-mm", "0.005"]) == cli.EXIT_OK
+    model = _box(tmp_path / "box.stl", 1.0).read_bytes()
+    return _rewrite(twice, tmp_path / "two.mrcast", model, _old, _present)
+
+
+def test_an_analysis_in_the_wrong_size_is_never_named_as_current(
+    two_wrong: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, _err = _run(capsys, "info", str(two_wrong))
+    assert len(_notes(out)) == 4
+    assert all(note.endswith(f"; {AGAIN} (mrf analyze)") for note in _notes(out))
+    _out, err = _run(capsys, "hot-spots", str(two_wrong), "--analysis", "1")
+    assert err == [f"warning: the analysis was {NOTE}; {AGAIN} (mrf analyze)"]
 
 
 def _notes(lines: list[str]) -> list[str]:
@@ -463,6 +525,46 @@ def test_the_panels_name_the_current_analysis(
     assert "another size" not in window.field_panel.info_text()
     assert window.feeding_zone_panel.warnings_text() == "No warnings."
     assert len(_tool_tip(window, 1)) == 1
+
+
+@pytest.mark.gui
+def test_the_window_never_names_an_analysis_in_the_wrong_size(
+    qapp: "QApplication", open_window: OpenWindow, two_wrong: Path
+) -> None:
+    window = open_window(two_wrong)
+    _show_hot_spots(qapp, window, 0)
+    for text in ("\n".join(_tool_tip(window, 0)), window.field_panel.info_text()):
+        assert f"{PANEL_NOTE} Run the analysis again." in text
+        assert "is current: show that one" not in text
+
+
+@pytest.mark.gui
+def test_the_panels_ask_for_no_older_result_next_to_a_newer_version(
+    open_window: OpenWindow, make: Make
+) -> None:
+    window = open_window(make(_newer))
+    assert window.show_stored_analysis(0)
+    for lines in (_tool_tip(window, 0), window.field_panel.info_text().splitlines()):
+        assert PANEL_NOTE in lines
+        assert not any(AGAIN in line.lower() for line in lines)
+
+
+@pytest.mark.gui
+def test_the_window_gives_the_size_as_the_reason_when_no_hot_spots_are_found(
+    qapp: "QApplication",
+    open_window: OpenWindow,
+    moved: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.app import main_window_zones
+
+    shown: list[str] = []
+    monkeypatch.setattr(
+        main_window_zones, "show_error_dialog", lambda _w, _title, text, _error: shown.append(text)
+    )
+    window = open_window(moved)
+    _show_hot_spots(qapp, window, 0)
+    assert shown == [f"The hot spots could not be found:\n{PANEL_NOTE} Run the analysis again."]
 
 
 @pytest.mark.gui

@@ -142,6 +142,17 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
         )
 
 
+def _other_size_reason(window: "MainWindow") -> str:
+    """The notice when the analysis shown is of the model in another size, or ``""``.
+
+    Its voxel grid can lie outside the model, and then no hot spots can be found.
+    """
+    panel = window.field_panel
+    if panel.other_size is None:
+        return ""
+    return " ".join(filter(None, (panel.other_size_text(), panel.current_analysis_text())))
+
+
 def _on_hot_spots_failed(window: "MainWindow", error: BaseException) -> None:
     log_error(_log, "finding hot spots", error)
     show_error_dialog(
@@ -149,7 +160,7 @@ def _on_hot_spots_failed(window: "MainWindow", error: BaseException) -> None:
         QCoreApplication.translate("MainWindow", "Hot spots failed"),
         QCoreApplication.translate(
             "MainWindow", "The hot spots could not be found:\n{reason}"
-        ).format(reason=describe_error(error)),
+        ).format(reason=_other_size_reason(window) or describe_error(error)),
         error,
     )
 
@@ -172,15 +183,7 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
         QMessageBox.warning(
             window,
             QCoreApplication.translate("MainWindow", "Convergence check failed"),
-            " ".join(
-                filter(
-                    None,
-                    (
-                        window.field_panel.other_size_text(),
-                        window.field_panel.current_analysis_text(),
-                    ),
-                )
-            ),
+            _other_size_reason(window),
         )
         return False
     panel = window.feeding_zone_panel

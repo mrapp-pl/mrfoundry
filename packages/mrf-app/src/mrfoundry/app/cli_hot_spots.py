@@ -30,7 +30,8 @@ such an analysis are counted in whole voxels because of the triangles, and not b
 another one (:func:`~mrfoundry.app.analysis_version_text.with_turned_surface_reason`). An analysis
 of the model in another size gets one first warning for this and for its version, and the warnings
 that only follow from the size are left out, with the advice of a finer voxel spacing
-(:func:`~mrfoundry.app.analysis_version_text.without_other_size_results`). The
+(:func:`~mrfoundry.app.analysis_version_text.without_other_size_results`). When its grid lies
+outside the model, no hot spots can be found, and the error gives the same text. The
 ``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
 zone.
 
@@ -258,10 +259,18 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     imported = import_casting_model_from_project(loaded, build_reader_registry())
     mesh = imported.mesh
     prominence_mm: float | None = args.min_prominence_mm
-    result = analyze_hot_spots(
-        field, mesh, min_prominence_m=None if prominence_mm is None else mm_to_m(prominence_mm)
-    )
     other_size = analyzed_in_another_size(record, imported)
+    try:
+        result = analyze_hot_spots(
+            field, mesh, min_prominence_m=None if prominence_mm is None else mm_to_m(prominence_mm)
+        )
+    except ValueError as error:
+        if other_size is None:
+            raise
+        # A grid of another size can lie outside the model; the size is the reason to give.
+        index = current_field_analysis(loaded, imported)
+        reason = other_size_warnings(other_size, record, None if index is None else index + 1)
+        raise ValueError(reason[0].message) from error
     if other_size is not None:
         result = without_other_size_results(result)
     riser_zones: list[int] = args.riser_zone or []

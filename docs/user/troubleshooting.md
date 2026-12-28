@@ -639,7 +639,7 @@ The note "Calculated with the model in another size: the voxel grid measures 0.1
 mm, the model as it is read today 101.6 × 203.2 × 304.8 mm. Do not use the results. Run the analysis
 again." (the same first warning in the Feeding zones panel, `mrf info` and `mrf hot-spots`): an early
 version of the program read some STEP files 1000 times too small, and the analysis was calculated in
-that size. All its lengths, areas, volumes and moduli are wrong. Compare the size read today with the
+that size. When the hot spots cannot be found in it, the error gives the same text. All its lengths, areas, volumes and moduli are wrong. Compare the size read today with the
 drawing and run **Analysis > Analyze** again (or `mrf analyze`). A finer voxel spacing does not help,
 and **Check convergence (h/2)** does not run for such an analysis. A new analysis does not correct the
 STEP solid stored in the project: to export it, create a new project from the STEP file. The report
