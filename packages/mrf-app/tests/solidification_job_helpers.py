@@ -13,17 +13,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from mrfoundry.app import solidification_job
+from mrfoundry.app import solidification_input_file, solidification_job
 from mrfoundry.app.solver_process import JobReport
 from mrfoundry.solid.results_file import ResultsFileTooLargeError
-from mrfoundry.workflow import RunProgress, save_solidification_run
+from mrfoundry.workflow import RunProgress, import_casting_model, save_solidification_run
 
 HELD = "held"
 """The stage that a held job reports."""
 
-UNPACKED, PROGRESS, SIMULATED, WRITTEN = "unpacked", "progress", "simulated", "written"
-"""Points besides the stages: the folder for the casting model is made, the first progress, before
-the go-ahead, before the file is moved."""
+READING_BODY, UNPACKED = "reading body", "unpacked"
+PROGRESS, SIMULATED, WRITTEN = "progress", "simulated", "written"
+"""Points besides the stages: a model of a body is about to be read, the folder for the casting
+model is made, the first progress, before the go-ahead, before the file is moved."""
 
 _HOLD_LIMIT_S = 600.0
 
@@ -64,6 +65,10 @@ def hold(report: JobReport, job: Callable[..., Any], point: str, release: str, *
         save_solidification_run(run, path)
         holding.at(WRITTEN)
 
+    def hold_and_read_model(*args: Any, **kwargs: Any) -> Any:
+        holding.at(READING_BODY)
+        return import_casting_model(*args, **kwargs)
+
     make_folder = tempfile.mkdtemp
 
     def make_folder_and_hold(*args: Any, **kwargs: Any) -> str:
@@ -72,6 +77,7 @@ def hold(report: JobReport, job: Callable[..., Any], point: str, release: str, *
         return folder
 
     setattr(solidification_job, "save_solidification_run", save_and_hold)  # noqa: B010
+    setattr(solidification_input_file, "import_casting_model", hold_and_read_model)  # noqa: B010
     setattr(tempfile, "mkdtemp", make_folder_and_hold)  # noqa: B010
     return job(holding, *args)
 
