@@ -31,6 +31,7 @@ from mrfoundry.app.solidification_input_file import (
     read_solidification_input_file,
 )
 from mrfoundry.app.solidification_job import (
+    STAGE_BODY_IMPORT,
     InputsChangedError,
     ResultsNotSavedError,
     SolidificationEstimate,
@@ -40,6 +41,7 @@ from mrfoundry.app.solidification_job import (
     solidification_run_job,
 )
 from mrfoundry.app.solidification_rows import solidification_rows
+from mrfoundry.app.solidification_texts import stage_text
 from mrfoundry.app.solver_process import (
     PROCESS_NAME,
     JobCancelledError,
@@ -72,6 +74,7 @@ helpers = importlib.import_module("solidification_job_helpers")
 
 EDGE_MM = 40.0
 PREPARATION = [
+    STAGE_BODY_IMPORT,
     STAGE_MODEL_IMPORT,
     STAGE_GRID_GENERATION,
     STAGE_MATERIAL_DOMAIN,
@@ -308,6 +311,44 @@ def test_a_canceled_estimate_leaves_nothing(bench: Bench, stage: str) -> None:
 
     assert answers == [True]
     assert bench.snapshot() == before
+
+
+@pytest.mark.parametrize("which", ["estimate", "run"])
+def test_the_stage_is_reported_before_the_model_of_a_body_is_read(bench: Bench, which: str) -> None:
+    before = bench.snapshot()
+    real: ChildJob[Any] = (
+        solidification_estimate_job(bench.request) if which == "estimate" else bench.run_job()
+    )
+    job = bench.held(real, helpers.READING_BODY)
+    stages: list[str] = []
+
+    def note(stage: str) -> None:
+        stages.append(stage)
+        if stage == helpers.HELD:
+            assert job.cancel()
+
+    with pytest.raises(JobCancelledError):
+        job(note)
+
+    assert stages == [STAGE_BODY_IMPORT, helpers.HELD]
+    assert bench.snapshot() == before
+    assert bench.folders() == ["profile"]
+
+
+def test_without_bodies_there_is_no_stage_for_them(bench: Bench) -> None:
+    bench.write(fake.INPUTS)
+    stages: list[str] = []
+
+    estimate = solidification_estimate_job(bench.request)(stages.append)
+    assert stages == PREPARATION[1:]
+
+    stages.clear()
+    solidification_run_job(estimate, bench.results)(stages.append)
+    assert stages == [*PREPARATION[1:], STAGE_SOLIDIFICATION, STAGE_RESULTS_FILE]
+
+
+def test_the_stage_of_the_bodies_has_a_text_of_its_own() -> None:
+    assert stage_text(STAGE_BODY_IMPORT) == "Reading the models of the other bodies..."
 
 
 def test_the_paths_are_those_of_the_moment_of_the_request(
@@ -650,7 +691,8 @@ def test_a_place_for_the_file_that_cannot_be_used_is_refused(
     with pytest.raises((ValueError, OSError), match=error):
         job(stages.append)
 
-    assert stages == []
+    # Only the input file names the models of the bodies, so that place is refused later.
+    assert stages == ([STAGE_BODY_IMPORT] if name == "riser.stl" else [])
     assert bench.snapshot() == before
 
 
@@ -773,7 +815,7 @@ def test_the_run_gets_the_threads_of_the_request(
     )
     request = replace(bench.request, threads=3)
     report: Any = None
-    solidification_job._prepare(request, solidification_job._read(request), report)
+    solidification_job._prepare(request, solidification_job._read(request, _no_stage), report)
 
     assert given["update_step"].keywords == {"threads": 3}
 
@@ -804,7 +846,7 @@ def test_a_run_with_other_inputs_than_those_of_the_estimate_is_refused(
 
     assert caught.value.path == getattr(bench, changed)
     assert str(caught.value.path) in str(caught.value)
-    assert stages == []
+    assert stages == [STAGE_BODY_IMPORT]  # the files are compared once all are read
     assert not bench.results.exists()
 
 
@@ -818,4 +860,4 @@ def test_a_file_that_changes_while_it_is_read_is_refused(
 
     monkeypatch.setattr(solidification_job, "read_solidification_input_file", read_and_change)
     with pytest.raises(InputsChangedError):
-        solidification_job._read(bench.request)
+        solidification_job._read(bench.request, _no_stage)
