@@ -862,7 +862,8 @@ def _coplanar_partners(
     triangles of the shell itself. Of these, any triangle has one nearly in its plane, itself, and
     the centroids of the long triangles of a bar lie closer than their radii, so these pairs come
     from the boxes of the triangles in a frame along the bar
-    (:func:`~mrfoundry.geometry.turned_boxes.near_pairs_of_one_shell`, issue #2711). A pair is lost
+    (:func:`~mrfoundry.geometry.turned_boxes.near_pairs_of_one_shell`, issue #2711), in the chunks
+    of that search. A pair is lost
     where rounding tilts a plane by more than twice :data:`_COPLANAR_SEARCH_RADIUS`; then both
     copies count.
 
@@ -916,7 +917,9 @@ def _coplanar_partners(
         own = with_area[face_shell[with_area] == k]
         if not len(own):
             continue
-        for row, other_row in near_pairs_of_one_shell(corners[own], normals[own], 2.0 * coincident):
+        # Boxes along the axes, each larger by ``coincident``, meet up to 2 * sqrt(3) times that
+        # distance. A little more finds every such pair in the turned frame too.
+        for row, other_row in near_pairs_of_one_shell(corners[own], normals[own], 4.0 * coincident):
             face, partner = own[row], own[other_row]
             earlier = partner < face
             face, partner = face[earlier], partner[earlier]

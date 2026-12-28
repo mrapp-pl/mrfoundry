@@ -3,7 +3,8 @@
 The boxes of long, narrow triangles along the axes of a model are nearly empty when the part is
 turned against the axes, and those of neighbors overlap: the pairs of boxes that meet then grow with
 the square of the triangles (issue #2711). In a frame along the faces of the part they are tight.
-The boxes only choose which pairs of triangles are tested, so the frame changes no result.
+The boxes only choose which pairs of triangles are tested: every pair closer than the distance asked
+for is found in any frame, and which farther pairs come too depends on the frame.
 """
 
 from __future__ import annotations
