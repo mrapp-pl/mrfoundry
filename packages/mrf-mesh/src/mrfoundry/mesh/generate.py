@@ -274,7 +274,7 @@ from mrfoundry.mesh.resolution import (
     wall_resolution_check,
 )
 from mrfoundry.mesh.surface_distance import require_mesh_in_grid
-from mrfoundry.mesh.voxel_grid import VoxelGrid
+from mrfoundry.mesh.voxel_grid import GRID_CHECKS_VERSION, VoxelGrid
 from mrfoundry.mesh.voxelization import MaterialFill, fill_material, require_watertight
 
 __all__ = [
@@ -478,6 +478,7 @@ class GeneratedVoxelGrid:
         """JSON-serializable grid parameters plus how the grid was generated."""
         provenance = self.grid.to_provenance()
         provenance["generation"] = {
+            "checks_version": GRID_CHECKS_VERSION,
             "spacing_mode": self.spacing_mode,
             "requested_spacing_m": list(self.requested_spacing_m),
             "min_voxels_across_wall": self.min_voxels_across_wall,

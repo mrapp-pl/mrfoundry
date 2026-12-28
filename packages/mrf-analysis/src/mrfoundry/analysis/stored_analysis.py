@@ -21,12 +21,14 @@ from mrfoundry.analysis.modulus import (
     VolumeFallback,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
+from mrfoundry.mesh import GRID_CHECKS_VERSION
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
 __all__ = [
     "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
     "IMPORT_QUANTITY",
+    "predates_grid_checks",
     "predates_triangle_repair",
     "turned_since_stored",
     "without_unturned_triangles",
@@ -53,8 +55,13 @@ turns no triangle of such a surface."""
 
 def _grid_version(record: AnalysisRecord) -> int | None:
     """The version of the stored voxel grid, or ``None`` when it cannot be compared."""
-    generator = record.grid.get("generator")
-    version = generator.get("version") if isinstance(generator, dict) else None
+    return _whole_number(record, "generator", "version")
+
+
+def _whole_number(record: AnalysisRecord, entry: str, key: str) -> int | None:
+    """A version in the stored description of the grid, or ``None`` when it is no whole number."""
+    stored = record.grid.get(entry)
+    version = stored.get(key) if isinstance(stored, dict) else None
     if not (isinstance(version, str) and version.isascii() and version.isdigit()):
         return None
     try:
@@ -81,6 +88,19 @@ def predates_triangle_repair(record: AnalysisRecord | None) -> bool:
             for warning in record.warnings
         )
     )
+
+
+def predates_grid_checks(record: AnalysisRecord | None) -> bool:
+    """Whether a check of the voxel grid was added or finds more since ``record`` was stored.
+
+    The warnings of the grid are stored with the analysis and not found again, so one can be
+    missing. The grid and the numbers are the same (issue #2678). An analysis without a readable
+    version of the checks (:data:`~mrfoundry.mesh.GRID_CHECKS_VERSION`) counts as an older one.
+    """
+    if record is None:
+        return False
+    version = _whole_number(record, "generation", "checks_version")
+    return version is None or version < int(GRID_CHECKS_VERSION)
 
 
 def turned_since_stored(record: AnalysisRecord | None, current: Iterable[ImportWarning]) -> bool:

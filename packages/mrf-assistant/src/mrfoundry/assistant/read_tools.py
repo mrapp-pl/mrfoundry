@@ -44,6 +44,7 @@ from mrfoundry.analysis.hot_spots import (
 from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION, RegionModulus, casting_modulus
 from mrfoundry.analysis.stored_analysis import (
     IMPORT_QUANTITY,
+    predates_grid_checks,
     predates_triangle_repair,
     without_unturned_triangles,
 )
@@ -118,6 +119,7 @@ __all__ = [
     "CASTING_MASS",
     "FEEDING_ROUTES",
     "FEEDING_ZONES",
+    "FEWER_GRID_CHECKS_CODE",
     "GATING_CALCULATION",
     "GRID_CHECK",
     "INCONSISTENT_MODULUS_CODE",
@@ -146,6 +148,9 @@ UNTURNED_TRIANGLES_CODE: Final = "stored_before_triangle_repair"
 """Code of the warning that an analysis was stored before the import turned triangles that face the
 wrong way, and the model has such triangles."""
 
+FEWER_GRID_CHECKS_CODE: Final = "stored_before_a_grid_check"
+"""Code of the warning that an analysis was stored before a check of the voxel grid was added."""
+
 NEWER_DISTANCE_ANALYSIS_CODE: Final = "newer_distance_analysis"
 """Code of the warning that a stored distance field comes from a newer version of the analysis."""
 
@@ -167,7 +172,7 @@ ROUTES_NOT_CHECKED_CODE: Final = "feeding_routes_not_checked"
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
     | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
-    | {OLD_DISTANCE_ANALYSIS_CODE, UNTURNED_TRIANGLES_CODE}
+    | {OLD_DISTANCE_ANALYSIS_CODE, UNTURNED_TRIANGLES_CODE, FEWER_GRID_CHECKS_CODE}
     | {NEWER_DISTANCE_ANALYSIS_CODE, NEWER_MODULUS_METHOD_CODE}
     | {OTHER_VALUES_CODE, ROUTES_NOT_CHECKED_CODE}
     | {UNKNOWN_ERROR_CODE, EVEN_FLOW_CODE}
@@ -579,10 +584,11 @@ def _older_analysis_warnings(number: int, last: int) -> tuple[LoggedWarning, ...
 
 
 def _analysis_version_warnings(record: AnalysisRecord, advice: str) -> tuple[LoggedWarning, ...]:
-    """Say that another version of the program made the distance field, and what to do.
+    """Say that another version of the program made the analysis, and what to do.
 
-    One new analysis is enough for both reasons why it can be too old, so they never give two
-    warnings. ``advice`` is that of :func:`_stored_values_advice`.
+    One new analysis is enough for all reasons why it can be too old, so they never give two
+    warnings: the first one that is true is the most serious. ``advice`` is that of
+    :func:`_stored_values_advice`.
     """
     if record.is_newer_than(ANALYSIS_VERSION):
         return (
@@ -615,6 +621,16 @@ def _analysis_version_warnings(record: AnalysisRecord, advice: str) -> tuple[Log
                     "the distance field was stored by an older version of the distance analysis: "
                     "the hot spot radii, the shape factors, the feeding zones, the necks, the "
                     f"feeding routes and the padding taken from it can be wrong; {advice}"
+                ),
+            ),
+        )
+    if predates_grid_checks(record):
+        return (
+            LoggedWarning(
+                code=FEWER_GRID_CHECKS_CODE,
+                message=(
+                    "the analysis was stored before a check of the voxel grid was added, so a "
+                    f"warning can be missing; this does not change the values; {advice}"
                 ),
             ),
         )
@@ -1385,7 +1401,8 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
         *map(logged_warning, () if feeding is None else feeding.warnings),
         *map(logged_warning, () if routes is None else routes.warnings),
         *(() if routes is None else _inversion_warnings(routes)),
-        *stored_warnings,  # the stored ones last
+        # The stored ones last. The grids were made and checked again here, so none is missing.
+        *(one for one in stored_warnings if one.code != FEWER_GRID_CHECKS_CODE),
     ]
     comparison = check.comparison
     coarse_count, fine_count = len(check.coarse.hot_spots), len(check.fine.hot_spots)
