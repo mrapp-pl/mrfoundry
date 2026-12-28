@@ -23,6 +23,7 @@ pattern set by :mod:`mrfoundry.app.main_window_report`, :mod:`mrfoundry.app.main
 
 import logging
 from dataclasses import replace
+from enum import Enum, auto
 from functools import partial
 from typing import TYPE_CHECKING, Final
 from zipfile import BadZipFile
@@ -78,6 +79,30 @@ _log = logging.getLogger(__name__)
 
 JOB_ANALYSIS: Final = "analysis"
 """Analysis > Analyze: the distance-field analysis."""
+
+
+class AnalysisFailure(Enum):
+    """What happened to an analysis that ended with an error (one per dialog title)."""
+
+    NOT_FINISHED = auto()
+    """The calculation did not finish."""
+    NOT_STORED = auto()
+    """The calculation finished; its result did not get into the project file and is lost."""
+    MAYBE_STORED = auto()
+    """The calculation finished; whether its result is in the project file is not known."""
+    STORED_NOT_SHOWN = auto()
+    """The result is in the project file, but the project could not be read back."""
+    PROJECT_REPLACED = auto()
+    """The project file holds another casting model, found before or after the calculation."""
+
+
+FAILURES_ABOUT_THE_FILE: Final = (
+    AnalysisFailure.MAYBE_STORED,
+    AnalysisFailure.STORED_NOT_SHOWN,
+    AnalysisFailure.PROJECT_REPLACED,
+)
+"""The failures that say what the project file holds, which can change with the next save."""
+
 
 # Distance-field display.
 _MM_PER_M = m_to_mm(1.0)
@@ -153,7 +178,7 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
     else:
         job = model_analysis_job(window._surface_mesh, resolution, threads=threads)
         first_stage = STAGE_GRID_GENERATION
-    window._analysis_failed = False
+    window._analysis_failure = None
     return window._start_job(
         JOB_ANALYSIS,
         job,
@@ -275,12 +300,13 @@ def restore_analysis_selection(window: "MainWindow") -> None:
 
 
 def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -> None:
-    window._analysis_failed = False
+    window._analysis_failure = None
     window._clear_feeding_zones()
     window._shown = shown
     window._shown_is_stored = stored
     newly_shown = window.field_panel.isHidden()
-    window.field_panel.set_result(shown)
+    imported = window._import_result
+    window.field_panel.set_result(shown, () if imported is None else imported.warnings)
     window.field_panel.show()
     if newly_shown:
         window._fit_field_panel_height()
@@ -327,13 +353,32 @@ def _panel_sharing_the_column(window: "MainWindow") -> QDockWidget | None:
     return None
 
 
+def _analysis_failure(window: "MainWindow", error: BaseException) -> AnalysisFailure:
+    """Return what ``error``, raised by the analysis job that just ended, means for its result."""
+    if isinstance(error, AnalysisTooLargeToStoreError):
+        return AnalysisFailure.NOT_STORED
+    if isinstance(error, ProjectReplacedError):
+        return AnalysisFailure.PROJECT_REPLACED
+    if window._project_path is None:
+        return AnalysisFailure.NOT_FINISHED
+    # Whether the analysis is in the project file: the job reads the project back after it.
+    if window._worker is not None and window._worker.stored is True:
+        return AnalysisFailure.STORED_NOT_SHOWN
+    # At this stage the distance field is already computed.
+    if window._job_stage != STAGE_RESULTS_FILE:
+        return AnalysisFailure.NOT_FINISHED
+    if isinstance(error, (SolverProcessError, MemoryError)):
+        # The process ended or ran out of memory while it saved, perhaps after the save.
+        return AnalysisFailure.MAYBE_STORED
+    return AnalysisFailure.NOT_STORED
+
+
 def on_analysis_failed(
     window: "MainWindow", error: BaseException, *, automatic_spacing: bool
 ) -> None:
-    # Whether the analysis is in the project file: the job reads the project back after it.
-    stored = window._worker is not None and window._worker.stored is True
     log_error(_log, "analysis", error)
-    window._analysis_failed = True
+    failure = _analysis_failure(window, error)
+    window._analysis_failure = failure
     window.statusBar().showMessage(window.status_text())
     if isinstance(error, AnalysisTooLargeToStoreError):
         size_text, limit_text = (
@@ -353,7 +398,7 @@ def on_analysis_failed(
             ).format(size=size_text, limit=limit_text),
         )
         return
-    if isinstance(error, ProjectReplacedError):
+    if failure is AnalysisFailure.PROJECT_REPLACED:
         show_error_dialog(
             window,
             QCoreApplication.translate("MainWindow", "Analysis not run"),
@@ -365,13 +410,11 @@ def on_analysis_failed(
             error,
         )
         return
-    # At this stage the distance field is already computed, and only an analysis of a project
-    # (which has a path) reaches it.
-    storing = stored or window._job_stage == STAGE_RESULTS_FILE
-    if storing and window._project_path is not None:
+    if failure is not AnalysisFailure.NOT_FINISHED:
+        assert window._project_path is not None  # only an analysis of a project is stored
         name = window._project_path.name
         reason = describe_error(error)
-        if stored:
+        if failure is AnalysisFailure.STORED_NOT_SHOWN:
             show_error_dialog(
                 window,
                 QCoreApplication.translate("MainWindow", "Cannot show analysis"),
@@ -384,8 +427,7 @@ def on_analysis_failed(
                 error,
             )
             return
-        if isinstance(error, (SolverProcessError, MemoryError)):
-            # The process ended or ran out of memory while it saved, perhaps after the save.
+        if failure is AnalysisFailure.MAYBE_STORED:
             show_error_dialog(
                 window,
                 QCoreApplication.translate("MainWindow", "Analysis may not be stored"),
@@ -425,7 +467,7 @@ def on_slice_changed(window: "MainWindow", _axis: int, _index: int) -> None:
 
 
 def clear_field(window: "MainWindow") -> None:
-    window._analysis_failed = False
+    window._analysis_failure = None
     window._clear_feeding_zones()
     window._shown = None
     window._shown_is_stored = False

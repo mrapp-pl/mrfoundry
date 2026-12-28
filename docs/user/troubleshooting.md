@@ -627,7 +627,8 @@ in the tooltip of a modulus with a warning sign (⚠), or a warning about it wit
 triangles of the model face the other way than their neighbors, and an earlier version of the program left the overlap of two bodies of such a model
 empty in the voxel grid. The modulus, the hot spots and the necks can then be wrong, for example a
 modulus that is too small. Run **Analysis > Analyze** again (or `mrf analyze`): the import now turns
-such triangles where it can. Follow the advice of the stored warnings to repair the orientation in
+such triangles where it can. When it can, the desktop app and `mrf hot-spots` leave out the stored
+advice to repair the orientation in CAD; the report still shows it. Follow the advice of the stored warnings to repair the orientation in
 CAD only when the new analysis gives it too: then the import could not turn them, and the results
 stay unreliable.
 
@@ -656,7 +657,7 @@ be stored" instead; see
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
-| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. Close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
+| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. If the dialog is "Analysis may not be stored", the process ended while the result was being stored: open the project again first, see [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project). Otherwise close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
@@ -788,6 +789,18 @@ finished, then close." See
 - **Cause:** the model was shown with **File > Open model...**, or it is the demo solid.
 - **What to do:** use **File > New project from model...** first.
 
+### Another program replaced the project file while the result was being stored
+
+- **The dialog shows:** "Analysis not stored": "The analysis finished, but another program replaced
+  the project file \<name> while the result was being stored. The analysis shown is not stored in the
+  project.\nRun the analysis again to store it." The Distance field panel says "Not stored: another
+  program replaced the project file."
+- **Cause:** another program (a second window or `mrf`) read the project file before the new result
+  was stored and wrote it afterwards, so the file does not hold the result
+  (`on_analysis_succeeded` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** the result is only on the screen, and neither **File > Save** nor **File > Save
+  as...** stores it. Close the other program or let it finish, then run **Analysis > Analyze** again.
+
 ### "No distance field" or "Cannot show analysis"
 
 "This analysis was stored without its distance field." means the analysis was made with `mrf
@@ -901,10 +914,12 @@ number but not a zone label gives one `error:` line without the usage text, also
 
 ### It takes long, or runs out of memory
 
-- **Cause:** the time grows with the number of inside voxels, and faster than that when the field
-  has many small spurious maxima (a tilted plate, for example). On the measured models the step
-  alone took 1.09 s at 1.0 x 10^6 inside voxels up to 10.37 s at 5.0 x 10^6 (tilted plate), on a
-  loaded development PC. Memory is about 37 to 88 bytes per inside voxel. Sources and more rows:
+- **Cause:** the time and the memory grow with the voxels in the metal and with the cells of the
+  whole box around the solid, so a thin or turned casting needs more than its metal suggests. Many
+  triangles add time. On the measured shapes the step alone took 0.65 s (block, 1.0 x 10^6 voxels in
+  the metal) to 30 s (thin turned housing, 8.1 x 10^7 cells in the box), and 82 s for a plate with
+  1 290 432 triangles, on one Linux computer. The memory estimate of the app is 18 bytes per cell of
+  the box plus 42 bytes per voxel in the metal. Sources and more rows:
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones). The command
   prints no progress, and `total time:` in its output covers the step only.
 - **What to do:** wait; or analyze again with a coarser `--spacing-mm` (fewer voxels) and run
@@ -912,8 +927,8 @@ number but not a zone label gives one `error:` line without the usage text, also
   analysis warns when fewer voxels cross the thinnest wall than it needs. If the computer runs
   out of memory, the command ends with `error:` and exit code 1, because the command catches
   `MemoryError` (`cli.py`, `_main`); the text after `error:` is Python's and is not quoted here.
-- **Not measured:** models above 1.0 x 10^7 inside voxels (plain block) or 5.0 x 10^6 (tilted
-  shapes), and the time of the whole command including loading the project.
+- **Not measured:** models above 3.0 x 10^7 voxels in the metal (plain block) or 1.0 x 10^7 (other
+  shapes), boxes above 8.1 x 10^7 cells, and the time of the whole command including loading the project.
 - **Not changed by the command:** it stores nothing, so the project file is the same after an
   error.
 
@@ -993,7 +1008,8 @@ available only when the project holds a STEP solid.
   (`mrf-app/src/mrfoundry/app/main_window_zones.py`, `_convergence_failure_reason`). Any other
   reason is one of the usual short sentences (`error_texts.py`, `describe_error`), for example
   "Not enough memory. Try a coarser resolution or close other programs."
-- **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 inside voxels. Answer
+- **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 voxels in the
+  metal or 2 x 10^7 cells in the box around the solid, and names the size that caused it. Answer
   No (the default) to analyze again with a coarser spacing, or Yes to wait. The figures are a
   rough guide from one computer; see
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones).
