@@ -1379,7 +1379,7 @@ $ mrf solidify --help
 usage: mrf solidify [-h] --inputs FILE [--profile DIR]
                     [--public-materials DIR] (-o RESULTS | --no-file |
                     --estimate-only) [--yes] [--max-minutes N]
-                    [--max-memory-mb N] [--threads N] [--force]
+                    [--max-memory-mb N] [--threads N] [--force] [--xdmf]
                     project
 
 Simulate how the casting of the project freezes in its mold, with the inputs
@@ -1410,7 +1410,10 @@ options:
   --threads N           processor threads of the run (default: 1); more do not
                         change the result and are faster only on an idle
                         computer
-  --force               overwrite the results file if it exists
+  --force               overwrite the results file, and the file of --xdmf, if
+                        it exists
+  --xdmf                also write RESULTS.xdmf, the file to open in ParaView;
+                        needs -o and a name that ends in .h5
 ```
 
 The input file is in SI units: meters, seconds and **kelvin**. The user guide has
@@ -1490,7 +1493,10 @@ wrote cube.h5
 - **The question.** On a terminal `mrf solidify` asks `start the run? [y/N]`; the answer no ends it
   with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
   `--estimate-only` the command ends with exit code 2 before it reads a file. `--max-minutes` and
-  `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`.
+  `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`. The lines
+  before the run come first, then the `error:`, because a wrong input or material value can be the
+  reason. When the memory alone is above its limit, the time steps and the duration are not known and
+  their lines are left out.
 - **`result:`** is the first line after the run. It says `INCOMPLETE` when not all metal was solid at
   `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed
@@ -1521,11 +1527,22 @@ wrote cube.h5
   [solidification-results-format.md](solidification-results-format.md). It holds every
   warning of the run. An existing file is
   replaced only with `--force`, and the project, the input file, the models of the bodies, the files of
-  the profile and anything that is not a regular file never. A file that another program makes under
+  the profile and anything that is not a regular file never. A symbolic link that ends in a loop
+  is an `error:` before the run, also with `--force`. A file that another program makes under
   the same name during the run is kept, and the result gets a number in its name. The project has a copy of the casting's model but
   not its place, so the command cannot protect the original of that file from `--force`. A folder that cannot
   be written and too little disk space are an `error:` before the run. When writing fails all the same,
   the summary is still printed, followed by an `error:`.
+- **`--xdmf`** also writes `RESULTS.xdmf`, for example `cube.h5.xdmf`, a small file with which ParaView
+  opens the results file; the user guide says [how](user/solidification.md#see-the-fields-in-paraview).
+  It is next to the results file that was really written: with a number in its name when that has
+  one, and in the folder of the file when `-o` is a symbolic link. It needs `-o` (otherwise exit code 2). The
+  name of the results file has to end in `.h5` and may have only the letters A to Z and a to z, digits,
+  spaces and `_ . ( ) + -`, no space at the start, because viewers show wrong values with some others.
+  Another name is an `error:` before the run, and so is a folder with a backslash on Linux and macOS. An older `RESULTS.xdmf` of mrFOUNDRY is replaced. A file of another program is
+  replaced only with `--force`, and an input of the run, a folder or a link never. When only this file
+  cannot be written, the results file stays and the command ends with an `error:`. A run without `--xdmf`
+  that replaces a results file prints a `note:` when an older `RESULTS.xdmf` no longer fits it.
 - **h5py** writes the results file. The installed program contains it, and in a checkout
   `uv sync --all-packages` installs it. Without h5py `-o` is refused before the run, and `--no-file`
   still prints the summary.

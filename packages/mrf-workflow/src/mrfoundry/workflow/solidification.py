@@ -575,12 +575,21 @@ class RunRefusedError(ValueError):
     Attributes:
         estimate: the estimate.
         exceeded: one line for each limit it is above.
+        domain: the domain of casting and mold.
+        warnings: what is known before the run, as in :attr:`PreparedSolidification.warnings`.
     """
 
     def __init__(
-        self, estimate: RunEstimate, exceeded: Sequence[str], settings: RunSettings
+        self,
+        estimate: RunEstimate,
+        exceeded: Sequence[str],
+        settings: RunSettings,
+        domain: GeneratedMaterialDomain,
+        warnings: Sequence[AnalysisWarning],
     ) -> None:
         self.estimate = estimate
+        self.domain = domain
+        self.warnings = tuple(warnings)
         self.exceeded = tuple(exceeded)
         super().__init__(
             f"the solidification run was not started: {'; '.join(exceeded)}. "
@@ -1094,16 +1103,20 @@ def prepare_solidification(
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
 
+    warnings = _unique(
+        [
+            *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
+            *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
+            *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
+            *(_rule_warning(w) for w in _mold_height_warnings(domain)),
+        ]
+    )
     stages.start(STAGE_RUN_ESTIMATE)
-    estimate = _estimate(domain, inputs, given, limits, update_step, observers, check_cancelled)
+    estimate = _estimate(
+        domain, inputs, given, limits, update_step, observers, check_cancelled, warnings
+    )
     stages.stop()
 
-    warnings = [
-        *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
-        *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
-        *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
-        *(_rule_warning(w) for w in _mold_height_warnings(domain)),
-    ]
     return PreparedSolidification(
         domain=domain,
         estimate=estimate,
@@ -1113,7 +1126,7 @@ def prepare_solidification(
         _mold=given.mold,
         _update_step=update_step,
         _observers=observers,
-        _warnings=_unique(warnings),
+        _warnings=warnings,
         _provenance=_provenance(
             created_at,
             project,
@@ -1780,8 +1793,9 @@ def _estimate(
     update_step: UpdateStepFactory,
     observers: Sequence[EstimatedObserver],
     check_cancelled: CancelCheck | None,
+    warnings: Sequence[AnalysisWarning],
 ) -> RunEstimate:
-    """Estimate the run and refuse it above a limit."""
+    """Estimate the run and refuse it above a limit, with the ``warnings`` known before it."""
     cells = domain.domain.cell_count
     metal_cells = sum(domain.domain.cells_of(n) for n in domain.domain.table.metal_ids)
     # The state at the end is stored after the last step, when the memory of the step is free.
@@ -1795,7 +1809,7 @@ def _estimate(
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
     # The trial takes the memory of the run, so this comes first.
-    _refuse_above(estimate, limits, inputs.settings)
+    _refuse_above(estimate, limits, inputs.settings, domain, warnings)
 
     trial = _Trial(update_step, check_cancelled)
     try:
@@ -1816,7 +1830,7 @@ def _estimate(
         limiting_material=None if limiting is None else domain.domain.table[limiting].material,
         duration_s=steps * trial.seconds_per_step(),
     )
-    _refuse_above(estimate, limits, inputs.settings)
+    _refuse_above(estimate, limits, inputs.settings, domain, warnings)
     return estimate
 
 
@@ -1843,7 +1857,13 @@ def _step_count(end_time_s: float, time_step_s: float) -> int:
     return steps
 
 
-def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSettings) -> None:
+def _refuse_above(
+    estimate: RunEstimate,
+    limits: RunLimits,
+    settings: RunSettings,
+    domain: GeneratedMaterialDomain,
+    warnings: Sequence[AnalysisWarning],
+) -> None:
     exceeded: list[str] = []
     # The run may stop long before its end time; how long it takes until then is not known.
     about = "at most about" if settings.stop_when_solid else "about"
@@ -1872,7 +1892,7 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSetting
             f"{longest:.6g} s"
         )
     if exceeded:
-        raise RunRefusedError(estimate, exceeded, settings)
+        raise RunRefusedError(estimate, exceeded, settings, domain, warnings)
 
 
 # --- the result -----------------------------------------------------------------------------
