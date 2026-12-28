@@ -158,7 +158,7 @@ def test_a_canceled_analysis_leaves_the_project_file_and_the_shown_result(
 
     assert not _offers_cancel(window)
     with monkeypatch.context() as patch:
-        # The child imports the real job, so only the analysis started here is held.
+        # Only for this analysis: the one at the end of the test runs to its end.
         held = helpers.analyze_and_hold_at_the_distance_field
         patch.setattr(child_jobs, "_analyze_and_store_job", held)
         assert _analyze(window)
