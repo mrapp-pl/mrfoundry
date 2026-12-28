@@ -12,6 +12,7 @@ concerned.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Final
 
@@ -58,7 +59,7 @@ _ORIENTATION_QUANTITIES: Final = frozenset(
 edges also give :data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import
 turns no triangle of such a surface."""
 
-_OLD_CASTING_NAME: Final = f"region {CASTING_REGION} "
+_OLD_CASTING_NAME: Final = re.compile(rf"\bregion {CASTING_REGION}\b")
 """What the warnings of the modulus of the casting called it before issue #2641."""
 
 _CASTING_NAME_QUANTITIES: Final = frozenset(
@@ -140,9 +141,7 @@ def with_casting_named(stored: Iterable[AnalysisWarning]) -> tuple[AnalysisWarni
     with one zone would be listed twice. A stored analysis has only the modulus of the casting.
     """
     return tuple(
-        w.model_copy(
-            update={"message": w.message.replace(_OLD_CASTING_NAME, f"{CASTING_NAME} ", 1)}
-        )
+        w.model_copy(update={"message": _OLD_CASTING_NAME.sub(CASTING_NAME, w.message, count=1)})
         if w.quantity in _CASTING_NAME_QUANTITIES
         else w
         for w in stored
