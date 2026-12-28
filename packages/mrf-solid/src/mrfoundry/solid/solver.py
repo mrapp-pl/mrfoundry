@@ -281,6 +281,7 @@ def simulate_solidification(
         problem=setup.problem,
         metal_table=setup.metal_table,
         metal_cells=run.metal_cells,
+        input_warnings=setup.warnings,
     )
     for observer in observers:
         observer.start(observed)
