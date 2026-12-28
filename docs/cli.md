@@ -718,6 +718,20 @@ stored analyses, the command stops with an error. `--min-prominence-mm X` is the
 maximum of the distance field needs to count as a hot spot; it must be 0 or more and finite.
 The default is one voxel diagonal, and the value used is printed.
 
+Without `--analysis` the command keeps to the last analysis with a field, also when an older version
+of the program stored it and an earlier analysis is current: the number of the analysis used never
+changes without a word. The first warning then names the current one instead of asking for a new
+analysis, for example `...; analysis 1 is current; use --analysis 1`. Current means the same as in
+step 6 of `mrf info` ([workflow-steps.md](user/workflow-steps.md#the-workflow-steps-panel)); the
+analysis named also has a distance field of the present version. When the last analysis of the
+project stored no field, a line on stderr before the warnings says which one is used, and how to get
+the hot spots of a new one, unless a current one is named or a newer version of mrFOUNDRY stored the
+one used:
+
+```text
+note: analysis 2, the last one, stored no distance field (it was run with --no-field), so analysis 1 is used; for the hot spots of a new analysis, run 'mrf analyze' without --no-field
+```
+
 The example is a 120 x 40 x 40 mm dumbbell (two 40 mm cubes joined by a 10 mm bar, made with the
 T0 generator `boxes_union_mesh`), imported in meters and analyzed with a coarse spacing:
 
@@ -860,7 +874,8 @@ joins and the neck radius.
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
 the shape factors, the zones and their moduli, the necks, the routes and the padding advice taken
-from it can be wrong, and `mrf analyze` should be run again. For an analysis from before mrFOUNDRY
+from it can be wrong, and `mrf analyze` should be run again, or the current analysis of the project
+used, which the warning then names. For an analysis from before mrFOUNDRY
 turned triangles that face the wrong way at import, the same warning gives that as a second cause
 when the model has such triangles; the modulus of the casting can then be wrong too. When the
 volumes of the zones are counted in whole voxels because of that, the `volumes:` line and the

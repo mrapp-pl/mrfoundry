@@ -168,7 +168,7 @@ def test_an_installation_without_public_materials_says_so(
     _set_state(dialog, bench)
     dialog.set_inputs(bench.inputs)
 
-    assert "--public-materials" in dialog.message_label.text()
+    assert "Choose their folder first." in dialog.message_label.text()
     assert not dialog.estimate_button.isEnabled()
     dispose_window(qapp, dialog)
 

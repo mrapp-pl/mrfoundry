@@ -39,8 +39,8 @@ from mrfoundry.app.solidification_preview import (
 )
 from mrfoundry.app.solidification_rows import estimate_rows
 from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts
-from mrfoundry.core.materials import MaterialLoadError
-from mrfoundry.core.profile import ProfileLoadError, ProfileResolutionError
+from mrfoundry.core.materials import UNLOADED_PATH_MESSAGE, MaterialLoadError
+from mrfoundry.core.profile import MATERIALS_DIR, ProfileLoadError, ProfileResolutionError
 from mrfoundry.core.units import format_significant, k_to_degc, m_to_mm
 from mrfoundry.geometry.model_readers import ModelImportError
 from mrfoundry.mesh import CellLimitError, OpenSurfaceError
@@ -73,6 +73,11 @@ _RESULTS_PLACE = "the results file "
 the class of the error does not tell them from inputs that cannot be used."""
 
 
+_BETWEEN_LAYERS = ("in the loaded layers", "the public layer")
+"""In the message of an error in a material of the profile that is about the public materials too:
+a contact names a material that neither has, or a value must agree with the public one."""
+
+
 def run_stage_text(stage: str) -> str:
     """The text of a stage of the estimate or the run, also of the one that writes the file."""
     if stage == STAGE_RESULTS_FILE:
@@ -83,16 +88,26 @@ def run_stage_text(stage: str) -> str:
 # --- before the run -------------------------------------------------------------------------
 
 
-def preview_lines(preview: SolidificationPreview, decimal_point: str) -> list[str]:
-    """What is missing, the estimate, the warnings, the inputs and the materials, in that order."""
+def preview_lines(
+    preview: SolidificationPreview, decimal_point: str, *, public_is_empty: bool = False
+) -> list[str]:
+    """What is missing, the estimate, the warnings, the inputs and the materials, in that order.
+
+    ``public_is_empty`` tells that the chosen folder of the public materials has no material file.
+    That can be right, so it is only said when inputs are missing.
+    """
     estimate = preview.estimate
+    public = estimate.request.public_materials
     lines: list[str] = []
     if estimate.missing:
         lines += [
             QCoreApplication.translate(
                 "SolidificationDialog", "Missing inputs, in English ({count}):"
             ).format(count=len(estimate.missing)),
-            *(_BULLET + _missing_text(line) for line in estimate.missing),
+            *(
+                _BULLET + _missing_text(line, public_chosen=public is not None)
+                for line in estimate.missing
+            ),
             QCoreApplication.translate(
                 "SolidificationDialog",
                 "Write the inputs into the input file and the material data into the foundry "
@@ -103,6 +118,18 @@ def preview_lines(preview: SolidificationPreview, decimal_point: str) -> list[st
             lines.append(
                 QCoreApplication.translate("SolidificationDialog", "No foundry profile is chosen.")
             )
+        if public is not None:
+            text = (
+                QCoreApplication.translate(
+                    "SolidificationDialog",
+                    "The folder {folder}, chosen for the public materials, has no material files.",
+                )
+                if public_is_empty
+                else QCoreApplication.translate(
+                    "SolidificationDialog", "The public materials are those of the folder {folder}."
+                )
+            )
+            lines.append(text.format(folder=_folder_name(public)))
         lines.append("")
     if estimate.estimate is not None:
         rows = estimate_rows(estimate.estimate, decimal_point)
@@ -149,10 +176,19 @@ def preview_lines(preview: SolidificationPreview, decimal_point: str) -> list[st
     return lines
 
 
-def _missing_text(line: str) -> str:
+def _folder_name(folder: Path) -> str:
+    return folder.name or str(folder)  # the root of a disk has no name
+
+
+def _missing_text(line: str, *, public_chosen: bool) -> str:
     """A missing input, and where the window or the file takes it when its text does not say so."""
     line = _in_file_words(line)
-    if line.startswith("alloy_id:"):
+    if line.startswith("alloy_id:") and public_chosen:  # the menu has no alloys there
+        remedy = QCoreApplication.translate(
+            "SolidificationDialog",
+            "The command mrf set-alloy sets it in the project, with the option --public-materials.",
+        )
+    elif line.startswith("alloy_id:"):
         remedy = QCoreApplication.translate(
             "SolidificationDialog", "Material > Alloy sets it in the project."
         )
@@ -456,13 +492,39 @@ def outcome_lines(outcome: SolidificationOutcome) -> list[str]:
 
 
 def error_message(
-    error: BaseException, decimal_point: str, *, unsure_file: Path | None = None
+    error: BaseException,
+    decimal_point: str,
+    *,
+    unsure_file: Path | None = None,
+    public_materials: Path | None = None,
+    profile: Path | None = None,
 ) -> str:
     """Why an estimate or a run gave no result, in the current language.
 
     ``unsure_file`` is the results file of a run that may have been written although the run
-    failed: the save was allowed, and what became of it is not known.
+    failed: the save was allowed, and what became of it is not known. ``public_materials`` is the
+    folder that was chosen for them and ``profile`` that of the foundry profile: a profile loads on
+    top of the public materials, so only the error tells which of the two is wrong, or that they do
+    not fit together.
     """
+    if public_materials is not None and isinstance(error, (MaterialLoadError, ProfileLoadError)):
+        profile = None if profile is None else profile.absolute()
+        if _is_about_public_materials(error, public_materials.absolute(), profile):
+            return QCoreApplication.translate(
+                "SolidificationDialog",
+                "The folder {folder} cannot be used as the public materials. Choose another one. "
+                "The reason is below.",
+            ).format(folder=_folder_name(public_materials))
+        if (
+            profile is not None
+            and error.path.is_relative_to(profile / MATERIALS_DIR)
+            and any(text in error.message for text in _BETWEEN_LAYERS)
+        ):
+            return QCoreApplication.translate(
+                "SolidificationDialog",
+                "The folder {folder}, chosen for the public materials, and the foundry profile do "
+                "not fit together. Check both. The reason is below.",
+            ).format(folder=_folder_name(public_materials))
     if isinstance(error, ResultsNotSavedError):
         return QCoreApplication.translate(
             "SolidificationDialog",
@@ -483,6 +545,23 @@ def error_message(
             )
         )
     return text
+
+
+def _is_about_public_materials(
+    error: MaterialLoadError | ProfileLoadError, public: Path, profile: Path | None
+) -> bool:
+    """Whether ``error`` is about a path in ``public`` and not about one of the profile."""
+    path = error.path
+    if not path.is_relative_to(public):
+        return False
+    if path.parent == public and error.message == UNLOADED_PATH_MESSAGE:
+        return True  # a folder in it that should not be there, which can be the profile
+    # A profile inside the folder has its own errors.
+    return (
+        profile is None
+        or profile == public
+        or not (profile.is_relative_to(public) and path.is_relative_to(profile))
+    )
 
 
 def _reason(error: BaseException, decimal_point: str) -> str:
