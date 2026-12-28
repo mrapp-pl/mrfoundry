@@ -804,7 +804,6 @@ def _ridges(
     is_edge: EdgeTest | None = None,
     is_section: SectionTest | None = None,
 ) -> _Ridges:
-
     """Smallest ridge value and thinnest-wall estimate (see the module docstring).
 
     Candidates are the local maxima in the 3 x 3 x 3 neighborhood. A candidate with value
@@ -1011,9 +1010,6 @@ def estimate_thinnest_wall(
         return None
     field: _Field = _distance_field(grid) if given is None else given
     ridges = _ridges(field, grid, is_edge, is_section)
-
-    field: _Field = _distance_field(grid) if given is None else given
-    ridges = _ridges(field, grid, is_edge)
     return WallEstimate(
         max_distance_m=ridges.ridge_m,
         spacing_m=grid.max_spacing_m,
