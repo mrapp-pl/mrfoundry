@@ -24,7 +24,7 @@ This module does not import Qt, so the ``mrf`` command can use it.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.feeding import FEEDING_HEUVERS_DEFICIT_QUANTITY, FeedingAnalysis
@@ -37,6 +37,9 @@ from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
+if TYPE_CHECKING:
+    from mrfoundry.workflow import ImportResult
+
 __all__ = [
     "CONVERGENCE_NOTE",
     "FIRST_SURFACE_DISTANCE_VERSION",
@@ -44,6 +47,7 @@ __all__ = [
     "NEWER_DISTANCE_ANALYSIS_QUANTITY",
     "OLD_DISTANCE_ANALYSIS_QUANTITY",
     "PADDING_NOTE",
+    "TURNED_SURFACE_REASON",
     "UNTURNED_TRIANGLES_QUANTITY",
     "advises_padding",
     "measured_to_voxel_centers",
@@ -52,7 +56,9 @@ __all__ = [
     "old_distance_analysis_warnings",
     "outdated_analysis_version",
     "predates_triangle_repair",
+    "surface_turned_since_stored",
     "turned_since_stored",
+    "with_turned_surface_reason",
     "without_unturned_triangles",
 ]
 
@@ -62,8 +68,9 @@ NEWER_DISTANCE_ANALYSIS_QUANTITY: Final = "newer_distance_analysis_version"
 """Quantity of the warning about a newer version. It has no value: the number of a version that
 this program does not know can be too large for one."""
 UNTURNED_TRIANGLES_QUANTITY: Final = "stored_before_triangle_repair"
-"""Quantity of the warning about a grid of a surface whose triangles were not turned yet. It has no
-value."""
+"""Quantity of the warning about a grid of a surface whose triangles were not turned yet. Its value
+and range are those of :data:`OLD_DISTANCE_ANALYSIS_QUANTITY` when the version of the analysis is
+older too, and it has none otherwise."""
 
 CONVERGENCE_NOTE: Final = (
     "the check calculates new distance fields with the current version, so its numbers cannot be "
@@ -84,6 +91,13 @@ casting and not to the voxel centers outside it."""
 FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 17
 """The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
 from a surface with the triangles turned at import."""
+
+TURNED_SURFACE_REASON: Final = "the triangles were turned after the analysis was stored"
+"""Why the volumes are counted in whole voxels when :func:`surface_turned_since_stored`."""
+_TURNED_SURFACE_MESSAGE: Final = (
+    "the volume V of the modulus V/A is counted in whole voxels, so the modulus of a feeding zone "
+    f"can be several percent too large or too small: {TURNED_SURFACE_REASON}"
+)
 
 _IMPORT_QUANTITY: Final = "import"
 """Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
@@ -196,50 +210,83 @@ def _is_about_orientation(warning: AnalysisWarning) -> bool:
     return warning.quantity in _ORIENTATION_QUANTITIES
 
 
-def old_distance_analysis_warnings(record: AnalysisRecord | None) -> tuple[AnalysisWarning, ...]:
-    """The warnings for what is taken from the distance field of an older ``record``.
+def surface_turned_since_stored(
+    record: AnalysisRecord | None, imported: ImportResult | None
+) -> bool:
+    """Whether the surface no longer fits the stored grid because its triangles were turned.
 
-    One for an older version of the analysis and one for a grid from before the import turned
-    triangles (:func:`predates_triangle_repair`). They are made when the results are shown and are
-    never stored.
+    Unlike :func:`turned_since_stored` it also asks that ``imported``, the model as it is read now,
+    is the file that was analyzed, in the same unit. Another model can have turned triangles too,
+    but they are not why its surface does not fit the grid.
     """
-    return (*_old_version_warnings(record), *_unturned_triangles_warnings(record))
-
-
-def _unturned_triangles_warnings(record: AnalysisRecord | None) -> tuple[AnalysisWarning, ...]:
-    if not predates_triangle_repair(record):
-        return ()
+    if record is None or imported is None:
+        return False
+    analyzed = record.input_model
     return (
-        AnalysisWarning(
-            code="stored_before_triangle_repair",
-            message=(
-                "the analysis was stored before mrFOUNDRY turned triangles that face the wrong way "
-                "at import, and the model has such triangles: the modulus, the hot spots, the "
-                "feeding zones, the necks, the feeding routes and the padding advice can be wrong; "
-                "run the analysis again (mrf analyze)"
-            ),
-            quantity=UNTURNED_TRIANGLES_QUANTITY,
-        ),
+        analyzed.sha256 == imported.sha256
+        and analyzed.scale_to_m == imported.scale_to_m
+        and turned_since_stored(record, imported.warnings)
     )
 
 
-def _old_version_warnings(record: AnalysisRecord | None) -> tuple[AnalysisWarning, ...]:
+def with_turned_surface_reason(warnings: Iterable[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
+    """``warnings`` of the hot spot step, for a :func:`surface_turned_since_stored`.
+
+    The step cannot tell a turned surface from another model, so its warning that the volume is
+    counted in whole voxels gives another model as the reason and asks for a new analysis. Here it
+    gives the triangles; :func:`old_distance_analysis_warnings` asks for the analysis.
+    """
+    quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
+    return tuple(
+        warning.model_copy(update={"message": _TURNED_SURFACE_MESSAGE})
+        if warning.quantity == quantity
+        else warning
+        for warning in warnings
+    )
+
+
+def old_distance_analysis_warnings(record: AnalysisRecord | None) -> tuple[AnalysisWarning, ...]:
+    """The warning for what is taken from the distance field of an older ``record``, or nothing.
+
+    There are two causes: an older version of the analysis and a grid from before the import turned
+    triangles (:func:`predates_triangle_repair`). A record with both gets one warning that names
+    both, because one new analysis is enough: its quantity is :data:`UNTURNED_TRIANGLES_QUANTITY`,
+    with the versions as in the warning about the version alone. The warning is made when the
+    results are shown and is never stored.
+    """
     stored = outdated_analysis_version(record)
-    if stored is None:
+    unturned = predates_triangle_repair(record)
+    if stored is None and not unturned:
         return ()
+    versions = f"(v{stored}, current v{ANALYSIS_VERSION})"
+    if not unturned:
+        message = (
+            f"the distance field was stored by an older distance analysis {versions}: the hot spot "
+            "radii, the shape factors, the feeding zones and their moduli, the necks, the feeding "
+            "routes and the padding advice taken from it can be wrong"
+        )
+    elif stored is None:
+        message = (
+            "the analysis was stored before mrFOUNDRY turned triangles that face the wrong way at "
+            "import, and the model has such triangles: the modulus, the hot spots, the feeding "
+            "zones and their moduli, the necks, the feeding routes and the padding advice can be "
+            "wrong"
+        )
+    else:
+        message = (
+            f"the distance field was stored by an older distance analysis {versions}, before "
+            "mrFOUNDRY turned triangles that face the wrong way at import, and the model has such "
+            "triangles: the modulus, the hot spot radii, the shape factors, the feeding zones and "
+            "their moduli, the necks, the feeding routes and the padding advice can be wrong"
+        )
     return (
         AnalysisWarning(
-            code="old_distance_analysis",
-            message=(
-                f"the distance field was stored by an older distance analysis (v{stored}, current "
-                f"v{ANALYSIS_VERSION}): the hot spot radii, the shape factors, the feeding zones, "
-                "the necks, the feeding routes and the padding advice taken from it can be wrong; "
-                "run the analysis again (mrf analyze)"
-            ),
-            quantity=OLD_DISTANCE_ANALYSIS_QUANTITY,
-            value=float(int(stored)),
-            valid_min=float(int(ANALYSIS_VERSION)),
-            unit="1",
+            code="stored_before_triangle_repair" if unturned else "old_distance_analysis",
+            message=f"{message}; run the analysis again (mrf analyze)",
+            quantity=UNTURNED_TRIANGLES_QUANTITY if unturned else OLD_DISTANCE_ANALYSIS_QUANTITY,
+            value=None if stored is None else float(int(stored)),
+            valid_min=None if stored is None else float(int(ANALYSIS_VERSION)),
+            unit=None if stored is None else "1",
         ),
     )
 

@@ -39,6 +39,7 @@ from mrfoundry.app.analysis_resolution import (
     AnalysisResolutionDialog,
     last_resolution,
 )
+from mrfoundry.app.analysis_version_text import surface_turned_since_stored
 from mrfoundry.app.analysis_worker import (
     ProjectAnalysis,
     model_analysis_job,
@@ -327,7 +328,11 @@ def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -
     window._shown_is_stored = stored
     newly_shown = window.field_panel.isHidden()
     imported = window._import_result
-    window.field_panel.set_result(shown, () if imported is None else imported.warnings)
+    window.field_panel.set_result(
+        shown,
+        () if imported is None else imported.warnings,
+        surface_turned=surface_turned_since_stored(shown.record, imported),
+    )
     window.field_panel.show()
     if newly_shown:
         window._fit_field_panel_height()
