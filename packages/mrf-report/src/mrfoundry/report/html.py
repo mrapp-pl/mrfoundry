@@ -23,7 +23,7 @@ import json
 import math
 import os
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from decimal import ROUND_HALF_UP, Context, Decimal
 from importlib import metadata
@@ -117,6 +117,12 @@ _CURRENT_ANALYSIS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_analysis_version", default=None
 )
 
+# Tells whether an analysis was stored before the import turned wrongly facing triangles, or
+# ``None`` (then no note). The versions of the voxel grid are known to the caller, not here.
+_PREDATES_TRIANGLE_REPAIR: ContextVar[Callable[[AnalysisRecord], bool] | None] = ContextVar(
+    "mrf_report_predates_triangle_repair", default=None
+)
+
 # SHA-256 (hex) of each archive member already hashed in the current ``render_html`` call, keyed
 # by member name. Several analyses usually refer to the same (often large) model file, and the
 # summary, each analysis section and the hash table all show its hash; the cache hashes every
@@ -132,10 +138,12 @@ def render_project_file(
     for_print: bool = False,
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
+    predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print`` and the two current versions are passed to :func:`render_html`.
+    ``for_print``, the two current versions and ``predates_triangle_repair`` are passed to
+    :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
     the same bytes, so a file replaced during the call cannot make them disagree.
@@ -159,6 +167,7 @@ def render_project_file(
         for_print=for_print,
         current_modulus_version=current_modulus_version,
         current_analysis_version=current_analysis_version,
+        predates_triangle_repair=predates_triangle_repair,
     )
 
 
@@ -169,6 +178,7 @@ def render_html(
     for_print: bool = False,
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
+    predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
 ) -> str:
     """Return the HTML report of ``loaded``.
 
@@ -185,15 +195,21 @@ def render_html(
     note to update the program; the report package does not depend on the analysis package, so the
     caller passes the version. ``None`` (the default) adds no note. ``current_analysis_version`` is
     the same for the version of the distance analysis.
+
+    ``predates_triangle_repair`` tells whether an analysis was stored before the import turned
+    triangles that face the wrong way, on a model that has some; such an analysis gets a note to
+    run it again. ``None`` (the default) adds no note.
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
     analysis_token = _CURRENT_ANALYSIS_VERSION.set(current_analysis_version)
+    repair_token = _PREDATES_TRIANGLE_REPAIR.set(predates_triangle_repair)
     digests_token = _MEMBER_DIGESTS.set({})
     try:
         return _render(loaded, project_sha256)
     finally:
         _MEMBER_DIGESTS.reset(digests_token)
+        _PREDATES_TRIANGLE_REPAIR.reset(repair_token)
         _CURRENT_ANALYSIS_VERSION.reset(analysis_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
@@ -320,6 +336,19 @@ def _newer_note(method: str, stored: str, current: str) -> str:
     )
 
 
+def _triangle_repair_note(record: AnalysisRecord) -> list[tuple[str, str]]:
+    predates = _PREDATES_TRIANGLE_REPAIR.get()
+    if predates is None or not predates(record):
+        return []
+    return [
+        (
+            "Analysis note",
+            "stored before the program turned triangles that face the wrong way at import; the "
+            "modulus, the hot spots and the necks can be wrong; run the analysis again",
+        )
+    ]
+
+
 def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     current = _CURRENT_ANALYSIS_VERSION.get()
     if current is None:
@@ -341,6 +370,7 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
     rows = [
         ("Analysis", f"{_e(record.name)} v{_e(record.version)}"),
         *_analysis_note(record),
+        *_triangle_repair_note(record),
         ("Run at (UTC)", _e(record.created_at.isoformat())),
         ("Input model", f"<code>{_e(record.input_model.path)}</code>"),
         ("Input model SHA-256", f"<code>{_e(record.input_model.sha256)}</code>"),
