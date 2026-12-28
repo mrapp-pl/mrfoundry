@@ -99,6 +99,7 @@ __all__ = [
     "FEEDING_GAP_ON_ONE_GRID_QUANTITY",
     "FEEDING_ROUTES_UNCHECKED_QUANTITY",
     "FeedingRouteComparison",
+    "Grid",
     "OneGridContact",
     "OneGridZone",
     "RouteChange",
