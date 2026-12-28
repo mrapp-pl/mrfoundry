@@ -8,7 +8,9 @@ for display only (rule 1).
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Sequence
+from typing import Final
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
@@ -48,6 +50,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
 )
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
@@ -55,11 +58,12 @@ from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
 )
-from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     OLD_DISTANCE_ANALYSIS_QUANTITY,
     outdated_analysis_version,
@@ -99,6 +103,7 @@ from mrfoundry.core.units import (
     m_to_mm,
 )
 from mrfoundry.mesh.fill_check import (
+    SURFACE_ORIENTATION_QUANTITY,
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
@@ -124,6 +129,7 @@ from mrfoundry.mesh.material_domain import (
     WHOLE_BODY_QUANTITY,
 )
 from mrfoundry.mesh.near_bodies import (
+    JOINED_BODIES_QUANTITY,
     NEAR_BODIES_QUANTITY,
     NearBodiesText,
     read_near_bodies_message,
@@ -163,6 +169,7 @@ from mrfoundry.workflow.hot_spot_check import (
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
+    OBSERVER_FAILED_QUANTITY,
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
@@ -301,6 +308,14 @@ def format_spacing_range_mm(
     if smallest == largest:
         return smallest
     return f"{smallest}{_EN_DASH}{largest}"
+
+
+_SECTION_SHARE: Final = re.compile(
+    r"\((?P<share>[\d.]+)% of the surface lies on sections thinner than "
+    r"(?P<thickness>[-+\d.e]+) m, at most (?P<limit>[\d.]+)% is tolerated\)"
+)
+"""The part of the hidden-section warning that says how much of the surface is concerned
+(:attr:`mrfoundry.mesh.fill_check.SectionShare.limit_text`)."""
 
 
 class FieldPanel(QDockWidget):
@@ -713,11 +728,17 @@ class FieldPanel(QDockWidget):
             parts.extend(self._near_bodies_details(read, count))
         parts.append(
             self.tr(
-                "If the bodies belong together, such as a riser and its casting, merge them in "
-                "CAD. If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
-                "the grid then keeps the bodies apart."
+                "If bodies belong together, such as a riser and its casting, close the gap and "
+                "merge them in CAD."
             )
         )
+        if read is None or read.joined or read.diagonal_mm is not None:
+            parts.append(
+                self.tr(
+                    "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
+                    "the grid then keeps the bodies apart."
+                )
+            )
         return " ".join(parts)
 
     def _near_bodies_details(self, read: NearBodiesText, count: int) -> list[str]:
@@ -755,6 +776,24 @@ class FieldPanel(QDockWidget):
                 ).format(diagonal=self.number(read.diagonal_mm))
             )
         return parts
+
+    def _section_share_text(self, message: str) -> str:
+        """How much of the surface a thinner section concerns, with a leading space.
+
+        The warning has no field for it, so it is read from the English message. Empty where
+        the message does not say it, as in projects stored by an older version.
+        """
+        found = _SECTION_SHARE.search(message)
+        if found is None:
+            return ""
+        return " " + self.tr(
+            "{share} % of the surface lies on sections thinner than {thickness} mm; at most "
+            "{limit} % is tolerated."
+        ).format(
+            share=self.number(found["share"]),
+            thickness=self.mm(float(found["thickness"])),
+            limit=self.number(found["limit"]),
+        )
 
     def warning_message(self, warning: AnalysisWarning) -> str:
         """Return a translated message for a known warning, or its English message."""
@@ -815,6 +854,26 @@ class FieldPanel(QDockWidget):
                 "grid was refined. Give the thinnest wall thickness or the voxel spacing "
                 "explicitly."
             )
+        if (
+            warning.quantity == SURFACE_ORIENTATION_QUANTITY
+            and self._result is not None
+            and self._result.thinnest_wall_source != "given"
+        ):
+            # A given thinnest wall leaves the thin-section check out on any model.
+            return self.tr(
+                "The voxel volume was not checked against the model: the triangles of the surface "
+                "mesh are not consistently oriented, so the volume of the model is not known. "
+                "Where bodies overlap, the voxel grid is empty, whatever its spacing. Thin "
+                "sections were not checked either, so thin parts can be missing from the grid and "
+                "an estimated thinnest wall can be too large. Repair the orientation in CAD."
+            )
+        if warning.quantity == SURFACE_ORIENTATION_QUANTITY:
+            return self.tr(
+                "The voxel volume was not checked against the model: the triangles of the surface "
+                "mesh are not consistently oriented, so the volume of the model is not known. "
+                "Where bodies overlap, the voxel grid is empty, whatever its spacing. Repair the "
+                "orientation in CAD."
+            )
         if warning.quantity == VOLUME_DEVIATION_QUANTITY and warning.value is not None:
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: the voxel volume differs "
@@ -824,8 +883,10 @@ class FieldPanel(QDockWidget):
         if warning.quantity == UNRESOLVED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
-                "has no voxel inside the solid nearby, so walls thinner than a voxel are "
-                "missing. Give a finer voxel spacing or the thinnest wall thickness."
+                "has no voxel inside the solid nearby. If another warning says that the triangles "
+                "are not consistently oriented, repair that first: a finer voxel spacing does not "
+                "fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: "
+                "give a finer voxel spacing or the thinnest wall thickness."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == UNRESOLVED_GAP_QUANTITY and warning.value is not None:
             return self.tr(
@@ -835,7 +896,10 @@ class FieldPanel(QDockWidget):
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == BODY_GAP_QUANTITY and warning.valid_min is not None:
             return self._body_gap_text(warning.message, self.mm(warning.valid_min))
-        if warning.quantity == NEAR_BODIES_QUANTITY and warning.value is not None:
+        if (
+            warning.quantity in (NEAR_BODIES_QUANTITY, JOINED_BODIES_QUANTITY)
+            and warning.value is not None
+        ):
             return self._near_bodies_text(warning.message, round(warning.value))
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
             return self.tr(
@@ -857,7 +921,7 @@ class FieldPanel(QDockWidget):
                 "A section of about {thickness} mm next to a thicker one is not counted as a "
                 "wall, so the thinnest-wall estimate may be too large. If that section "
                 "matters, give the thinnest wall thickness explicitly."
-            ).format(thickness=self.mm(warning.value))
+            ).format(thickness=self.mm(warning.value)) + self._section_share_text(warning.message)
         if warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(
@@ -875,17 +939,35 @@ class FieldPanel(QDockWidget):
                 "Repair the model."
             )
         if warning.quantity == MODULUS_REFERENCE_VOLUME_QUANTITY:
+            # Only the overlap gives a (not positive) reference volume; inconsistently oriented
+            # triangles give none.
+            if warning.value is None:
+                return self.tr(
+                    "The solidification modulus cannot be checked: the triangles of the surface "
+                    "mesh are not consistently oriented, so the volume of the model is not known "
+                    "and the voxel volume has no reference volume. Repair the model."
+                )
             return self.tr(
-                "The solidification modulus cannot be checked: it is not known how much the "
-                "bodies of the model overlap, or the voxel grid counts more overlap than the "
-                "bodies have volume, so the voxel volume has no reference volume. Repair the "
-                "model or give a finer voxel spacing."
+                "The solidification modulus cannot be checked: the bodies of the model overlap, "
+                "and the voxel grid counts more overlap than the bodies have volume, so the voxel "
+                "volume has no reference volume. Repair the model or give a finer voxel spacing."
             )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "The solidification modulus may be too large: up to {share} % of its cooling "
                 "surface has no voxel of the casting nearby and is not counted, so the modulus "
                 "can be up to {share} % lower. Give a finer voxel spacing."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if (
+            warning.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "The solidification modulus is unreliable: up to {share} % of its cooling surface "
+                "has no voxel of the casting nearby and is not counted. The triangles of the "
+                "model are not consistently oriented, so the voxel grid is empty where bodies "
+                "overlap, whatever its spacing, and the modulus can be too large or too small. "
+                "Repair the orientation in CAD."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         counted = volume_count_reason((warning,))
         if counted is not None:
@@ -917,6 +999,12 @@ class FieldPanel(QDockWidget):
                 "the mold, the metal freezes sooner in the calculation than in reality. Give the "
                 "real height of the mold above the open top."
             ).format(height=self.mm(warning.value))
+        if warning.quantity == OBSERVER_FAILED_QUANTITY:
+            return self.tr(
+                "An additional calculation of the solidification simulation failed after its last "
+                "step, so its results and warnings are missing. The times and temperatures of the "
+                "simulation itself are not affected."
+            )
         if warning.quantity == UNCUT_CASTING_QUANTITY:
             return self.tr(
                 "On a side with a sand thickness of 0 only other metal reaches the symmetry plane, "
@@ -928,7 +1016,8 @@ class FieldPanel(QDockWidget):
                 "The bodies of the surface mesh cannot be told apart. Where they touch or "
                 "overlap, faces inside the casting count as casting surface, so the cooling "
                 "area can be too large and the solidification modulus too small. Join the "
-                "bodies into one in the CAD program, or repair the orientation of the triangles."
+                "bodies into one in the CAD program, or close the surface and repair the "
+                "orientation of the triangles."
             )
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(
@@ -970,6 +1059,23 @@ class FieldPanel(QDockWidget):
                 "the grid cannot tell to which one it is joined best. Equal parts of the casting "
                 "can get different zones, so do not rely on the volume and the modulus of these "
                 "zones. A finer voxel spacing may not change that."
+            ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
+        if warning.quantity == ZONE_BLOCK_ZONES_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The moduli of many feeding zones include their thinner parts (walls, bars or a "
+                "taper): the thick part alone has a modulus up to {percent} % higher. A riser "
+                "sized from the modulus of the zone can freeze before the thick part, so use the "
+                "modulus of the thick part for the riser. That is usually on the safe side and can "
+                "make the riser larger than needed, much larger where walls join the thick part "
+                "on several sides. The volume to feed stays that of the whole zone. The last "
+                "column of the zone table shows the text for each zone when you point at it."
+            ).format(percent=self.number(f"{warning.value * 100.0:.0f}"))
+        if warning.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Up to {share} % of the volume of many feeding zones could as well belong to other "
+                "zones: the grid cannot tell to which one it is joined best. Equal parts of the "
+                "casting can get different zones, so do not rely on the volume and the modulus of "
+                "these zones. A finer voxel spacing may not change that."
             ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
         if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
             return self.tr(
@@ -1192,8 +1298,9 @@ class FieldPanel(QDockWidget):
         if warning.quantity == FILL_VOLUME_QUANTITY:
             return self.tr(
                 "Bodies or voids of the model overlap, so the volumes of the fill profile, and an "
-                "effective head computed from them, are not those of the casting. Merge the "
-                "bodies in CAD if they form one casting."
+                "effective head computed from them, are not those of the casting. If a body inside "
+                "another one is meant as a void, its normals must point into the void; do not "
+                "merge it. Merge the other bodies in CAD if they form one casting."
             )
         if warning.quantity == FILL_HEAD_ERROR_QUANTITY and warning.value is not None:
             return self.tr(

@@ -974,6 +974,20 @@ _EXPECTED_CHOKE: Final = {
     SystemType.PRESSURIZED: GatingElement.INGATE,
 }
 
+_ELEMENT_WORDS: Final = {
+    GatingElement.SPRUE_BOTTOM: "sprue bottom",
+    GatingElement.RUNNER: "runner",
+    GatingElement.INGATE: "ingates",
+}
+"""The elements as words of a message."""
+
+_SYSTEM_WORDS: Final = {
+    SystemType.UNPRESSURIZED: "an unpressurized",
+    SystemType.PRESSURIZED: "a pressurized",
+    SystemType.NATURALLY_PRESSURIZED: "a naturally pressurized",
+}
+"""The system types as words of a message, with their article."""
+
 
 def _ratio(ratio: GatingRatio | tuple[float, float, float]) -> GatingRatio:
     if isinstance(ratio, (str, *_BINARY_TYPES)) or len(ratio) != 3:
@@ -1035,8 +1049,8 @@ def choke_location(
     label = f"{parts.sprue_bottom}:{parts.runner}:{parts.ingate}"
     if choke is not expected:
         raise ValueError(
-            f"the gating ratio {label} chokes at the {choke.value}, but a {system.value} "
-            f"system chokes at the {expected.value}"
+            f"the gating ratio {label} chokes at the {_ELEMENT_WORDS[choke]}, but "
+            f"{_SYSTEM_WORDS[system]} system chokes at the {_ELEMENT_WORDS[expected]}"
         )
     if system is SystemType.UNPRESSURIZED and not (
         parts.runner > parts.sprue_bottom and parts.ingate > parts.sprue_bottom

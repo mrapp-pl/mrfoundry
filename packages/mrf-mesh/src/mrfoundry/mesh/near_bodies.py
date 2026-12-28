@@ -83,6 +83,7 @@ if TYPE_CHECKING:
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
+    "JOINED_BODIES_QUANTITY",
     "MAX_LISTED_PAIRS",
     "NEAR_BODIES_QUANTITY",
     "NEAR_GAP_VOXELS",
@@ -97,6 +98,10 @@ __all__ = [
 
 NEAR_BODIES_QUANTITY: Final = "near_body_pairs"
 """Quantity of the warning that separate bodies nearly touch; its value is the number of pairs."""
+
+JOINED_BODIES_QUANTITY: Final = "joined_body_pairs"
+"""Quantity of the warning about joined bodies alone, in analyses stored by earlier versions.
+:func:`read_near_bodies_message` reads its message too."""
 
 NEAR_GAP_VOXELS: Final = 2.0
 """Bodies closer than this many of the largest voxel edge nearly touch. A numerical parameter, tied
@@ -137,6 +142,12 @@ _LISTED_PAIR: Final = re.compile(
     rf"({_THROUGH_ANOTHER}|{_JOINED}|{_KEPT_APART})"
 )
 """A pair as :func:`near_bodies_warning` writes it."""
+
+_OLD_LISTED_PAIR: Final = re.compile(
+    r"([0-9.]+) mm apart, joined at \((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\) mm"
+)
+_OLD_COUNT: Final = re.compile(r"joins separate bodies of the casting model \(([0-9]+) pairs?\)")
+"""The pairs and their number in a warning about :data:`JOINED_BODIES_QUANTITY`."""
 
 _COUNTS: Final = re.compile(rf"\(([0-9]+) {_JOINED}, ([0-9]+) {_KEPT_APART}\)")
 _DIAGONAL: Final = re.compile(r"one voxel diagonal \(([0-9.]+) mm\)")
@@ -596,13 +607,23 @@ def near_bodies_warning(
         )
     if joined < len(pairs):
         follows.append("bodies kept apart do not feed each other")
+    advice = [
+        "if bodies belong together, such as a riser and its casting, close the gap and merge them "
+        "in CAD"
+    ]
     diagonal_m = math.hypot(*spacing_m)
     # The measured gap can be too wide by this much, and the field looks at the true one.
-    if listed[0].gap_m * (1.0 - _GAP_TOLERANCE) < diagonal_m:
+    distances_affected = listed[0].gap_m * (1.0 - _GAP_TOLERANCE) < diagonal_m
+    if distances_affected:
         follows.append(
             "where two bodies face each other across less than one voxel diagonal "
             f"({format_significant(m_to_mm(diagonal_m), _DIAGONAL_DIGITS)} mm), the distances in "
             "the whole casting can be too large by up to about that, and by more next to the gap"
+        )
+    if joined or distances_affected:
+        advice.append(
+            "if the gaps are meant, voxel edges smaller than the narrowest one keep the bodies "
+            f"apart (now up to {format_significant(m_to_mm(max(spacing_m)))} mm)"
         )
     pairs_text = "1 pair" if len(pairs) == 1 else f"{len(pairs)} pairs"
     return RuleWarning(
@@ -613,10 +634,7 @@ def near_bodies_warning(
         message=(
             f"separate bodies of the casting model nearly touch, {pairs_text} "
             f"({joined} {_JOINED}, {len(pairs) - joined} {_KEPT_APART}): {'; '.join(texts)}; "
-            f"{'; '.join(follows)}; bodies that belong together, such as a riser and its casting, "
-            "should be merged in CAD; if the gaps are meant, voxel edges smaller than the "
-            "narrowest one keep the bodies apart (now up to "
-            f"{format_significant(m_to_mm(max(spacing_m)))} mm)"
+            f"{'; '.join(follows)}; {'; '.join(advice)}"
         ),
     )
 
@@ -651,8 +669,20 @@ class NearBodiesText:
 def read_near_bodies_message(message: str) -> NearBodiesText | None:
     """Read a message of :func:`near_bodies_warning`; ``None`` for any other text.
 
-    A stored warning keeps only its message and one value.
+    A stored warning keeps only its message and one value. The message of earlier versions, which
+    named only bodies that the grid joins (:data:`JOINED_BODIES_QUANTITY`), is read as well.
     """
+    old_count = _OLD_COUNT.search(message)
+    if old_count is not None:
+        return NearBodiesText(
+            joined=int(old_count[1]),
+            kept_apart=0,
+            listed=tuple(
+                ListedPair(gap, (x, y, z), joined=True)
+                for gap, x, y, z in _OLD_LISTED_PAIR.findall(message)
+            ),
+            diagonal_mm=None,
+        )
     counts = _COUNTS.search(message)
     if counts is None:
         return None

@@ -11,10 +11,13 @@ runs :func:`mrfoundry.workflow.analyze_hot_spots` (ADR 0011, geometric method). 
 zones to stdout and the warnings to stderr, like ``mrf analyze``. Nothing is stored in the
 project: the ``.mrcast`` schema has no place for zones yet.
 
-The warnings are those stored with the chosen analysis (its grid and its import), those of
+The first warning says when an older or a newer version of the distance analysis stored the field.
+Then come those stored with the chosen analysis (its grid and its import), those of
 reading the model now, and those of the hot spot step and of the two checks below, in this
 order. A warning with the same text as an earlier one is left out, and so is the stored one on
-too few voxels across the thinnest wall when the hot spot step reports the same wall. The
+too few voxels across the thinnest wall when the hot spot step reports the same wall. A stored
+import warning is also left out when reading the model now gives one with the same code in other
+words: an older version can have stored advice that has been corrected since. The
 ``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
 zone.
 
@@ -69,7 +72,7 @@ from mrfoundry.app.cli_analysis import volume_method_text
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.core.units import mm_to_m
-from mrfoundry.project import AnalysisRecord, load_project
+from mrfoundry.project import AnalysisRecord, AnalysisWarning, load_project
 
 if TYPE_CHECKING:
     # Imported in the functions that run the command: they load trimesh and SciPy, which
@@ -81,15 +84,18 @@ if TYPE_CHECKING:
         HotSpotConvergence,
         NeckComparison,
     )
-    from mrfoundry.analysis.hot_spots import ZoneConnection
+    from mrfoundry.analysis.hot_spots import HotSpotAnalysis, ZoneConnection
     from mrfoundry.app.feeding_zone_rows import ZoneRow
     from mrfoundry.app.hot_spot_cost import HotSpotCost
+    from mrfoundry.geometry.surface_mesh import ImportWarning
     from mrfoundry.mesh.errors import CellLimitError
 
 __all__ = ["add_hot_spots_parser", "run_hot_spots"]
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
+_IMPORT_QUANTITY: Final = "import"
+"""Quantity of the import warnings that a stored analysis carries (``mrfoundry.workflow``)."""
 
 
 class _HasMessage(Protocol):
@@ -187,7 +193,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
-    from mrfoundry.app.analysis_version_text import old_distance_analysis_warnings
+    from mrfoundry.app.analysis_version_text import (
+        newer_distance_analysis_warnings,
+        old_distance_analysis_warnings,
+    )
     from mrfoundry.app.feeding_zone_rows import (
         MISSING_ASCII,
         neck_rows,
@@ -236,7 +245,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         from mrfoundry.app.field_analysis import ShownAnalysis
 
         shown = ShownAnalysis.from_record(record, field)
-        _print_convergence_cost(convergence_check_cost(shown.inside_count), err)
+        cost = convergence_check_cost(shown.inside_count, cells_at_h=field.grid.cell_count)
+        _print_convergence_cost(cost, err)
         try:
             convergence = run_hot_spot_convergence(
                 shown,
@@ -255,7 +265,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
     messages = _distinct_messages(
         old_distance_analysis_warnings(record),
-        without_repeated_wall(record.warnings, result.warnings),
+        newer_distance_analysis_warnings(record),
+        _without_reworded_import(
+            without_repeated_wall(record.warnings, result.warnings), imported.warnings
+        ),
         imported.warnings,
         result.warnings,
         convergence.warnings if convergence is not None else (),
@@ -384,6 +397,8 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
             f"r = {_mm(spot.inscribed_radius_m)} mm",
             file=out,
         )
+    for line in _undecided_lines(result.fine):
+        print(line, file=out)
     for neck in comparison.necks:
         print(_neck_comparison_line(neck), file=out)
     # the same numbers and the same rule as the feeding zone panel (HotSpotComparison.agrees)
@@ -411,6 +426,28 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
             if not agree
         ]
         print(f"result: not converged: the {' and '.join(subjects)} depend on the grid", file=out)
+
+
+def _undecided_lines(fine: HotSpotAnalysis) -> list[str]:
+    """The undecided share of each zone at h/2 when one warning stands for all of them.
+
+    The list of zones has only those at h."""
+    from mrfoundry.analysis.hot_spots import (
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+        zone_list_text,
+    )
+    from mrfoundry.app.feeding_zone_rows import undecided_percent_text
+
+    if all(warning.quantity != HOT_SPOT_UNDECIDED_ZONES_QUANTITY for warning in fine.warnings):
+        return []
+    return [
+        f"undecided: zone {spot.zone} at h/2: {undecided_percent_text(warning.value)} % of V "
+        f"(could be in: {zone_list_text(spot.undecided_with)})"
+        for spot in fine.hot_spots
+        for warning in spot.warnings
+        if warning.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY and warning.value is not None
+    ]
 
 
 def _necks_verdict(comparison: HotSpotComparison) -> str:
@@ -550,6 +587,28 @@ def _route_comparison_lines(route: RouteComparison) -> list[str]:
     ]
 
 
+def _without_reworded_import(
+    stored: Iterable[AnalysisWarning], current: Iterable[ImportWarning]
+) -> list[AnalysisWarning]:
+    """``stored`` without the import warnings that ``current`` gives again in other words.
+
+    ``current`` are the warnings of reading the model now. The code tells which finding a stored
+    import warning is about, because its text is that of the version that stored it. One with a
+    text of ``current`` stays, so that :func:`_distinct_messages` keeps it in its place, and so
+    does one whose code does not come again. Two findings with one code are not told apart.
+    """
+    found = tuple(current)
+    codes = {warning.code.value for warning in found}
+    texts = {warning.message for warning in found}
+    return [
+        warning
+        for warning in stored
+        if warning.quantity != _IMPORT_QUANTITY
+        or warning.code not in codes
+        or warning.message in texts
+    ]
+
+
 def _distinct_messages(*sources: Iterable[_HasMessage]) -> list[str]:
     """The texts of the warnings of ``sources`` in their order, each text once."""
     return list(dict.fromkeys(warning.message for source in sources for warning in source))
@@ -601,10 +660,19 @@ def _select_analysis(
 
 def _zone_line(row: ZoneRow) -> str:
     position = _POSITION_SEPARATOR.join(row.position_mm)
+    # Values of the warnings of this zone: the list of warnings can have one text for many zones.
+    thick_part = (
+        f"M thick part = {row.thick_part_modulus_mm} mm, " if row.thick_part_modulus_mm else ""
+    )
+    undecided = (
+        f"V undecided = {row.undecided_percent} % (could be in: {row.undecided_with}), "
+        if row.undecided_percent
+        else ""
+    )
     return (
         f"zone {row.zone}: position ({position}) mm, r = {row.inscribed_radius_mm} mm, "
         f"prominence {_with_unit(row.prominence_mm, 'mm')}, V = {row.volume_cm3} cm3, "
-        f"M = {_with_unit(row.modulus_mm, 'mm')}, "
+        f"M = {_with_unit(row.modulus_mm, 'mm')}, {thick_part}{undecided}"
         f"A cooling = {row.cooling_area_cm2} cm2, "
         f"A contact = {row.contact_area_cm2} cm2, k = {row.shape_factor}, "
         f"warnings: {row.warning_count}"

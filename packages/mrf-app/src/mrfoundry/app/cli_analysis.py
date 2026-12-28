@@ -261,19 +261,36 @@ def _print_analysis_notes(
     """Print the warnings of an analysis and the hint that names the options to use.
 
     ``args`` is the command line, ``None`` for one without grid options. With ``--spacing-mm``
-    the grid comes from that value alone, so a thinnest wall helps only instead of it.
+    the grid comes from that value alone, so a thinnest wall helps only instead of it. The
+    exception is a section next to a thicker one that has enough voxels: a finer spacing often
+    does not remove that warning, and the thickness of the section does next to ``--spacing-mm``.
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
-    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.mesh.fill_check import (
+        SURFACE_ORIENTATION_QUANTITY,
+        THIN_SECTION_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+    )
     from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
     from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
-    from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+    from mrfoundry.mesh.resolution import (
+        HIDDEN_SECTION_QUANTITY,
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+    )
 
     # Warnings about an unreliable thinnest-wall estimate, answered by the hint.
     estimate_quantities = {
         WALL_ESTIMATE_QUANTITY,
         HIDDEN_SECTION_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
+    }
+    # Warnings that a finer spacing answers; some of them come without a hint of their own.
+    coarse_grid_quantities = {
+        WALL_ESTIMATE_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        THIN_SECTION_QUANTITY,
     }
     finer_spacing_or_wall_instead = (
         "give a finer voxel spacing with --spacing-mm, or replace --spacing-mm with the "
@@ -283,7 +300,13 @@ def _print_analysis_notes(
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
-    if UNRESOLVED_GAP_QUANTITY in quantities:
+    if SURFACE_ORIENTATION_QUANTITY in quantities:
+        print(
+            "hint: repair the orientation of the triangles in CAD first; no voxel spacing fills "
+            "the overlap of bodies without it",
+            file=err,
+        )
+    elif UNRESOLVED_GAP_QUANTITY in quantities:
         print(
             "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
             "spacing with --spacing-mm (the thinnest wall does not change this)",
@@ -313,27 +336,38 @@ def _print_analysis_notes(
         and record.thinnest_wall_m is None
     ):
         print(
-            "hint: separate bodies nearly touch; merge them in CAD if they belong together, or "
-            "give a voxel spacing smaller than the narrowest gap with --spacing-mm (the thinnest "
-            "wall does not change this)",
+            "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
+            "them in CAD; otherwise give a voxel spacing smaller than the narrowest gap with "
+            "--spacing-mm (the thinnest wall does not change this)",
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
-        remedy = (
-            finer_spacing_or_wall_instead
-            if _spacing_given(args)
-            else "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
-            "--spacing-mm"
-        )
+        if not _spacing_given(args):
+            remedy = (
+                "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+                "--spacing-mm"
+            )
+        elif not quantities & coarse_grid_quantities:
+            # Only HIDDEN_SECTION_QUANTITY is left.
+            remedy = (
+                "if the section next to a thicker one matters, keep --spacing-mm and add the "
+                "thickness of that section with --thinnest-wall-mm"
+            )
+        else:
+            remedy = finer_spacing_or_wall_instead
         print(f"hint: {remedy}", file=err)
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
-    from mrfoundry.app.analysis_version_text import outdated_analysis_version
+    from mrfoundry.app.analysis_version_text import (
+        newer_analysis_version,
+        outdated_analysis_version,
+    )
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
+        newer_modulus_version,
         outdated_modulus_version,
     )
     from mrfoundry.app.wall_text import (
@@ -348,6 +382,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}analysis note: computed with an older distance analysis (v{stored_analysis}, "
             f"current v{ANALYSIS_VERSION}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    newer_analysis = newer_analysis_version(record)
+    if newer_analysis is not None:
+        print(
+            f"{indent}analysis note: computed with a newer version of mrFOUNDRY (distance analysis "
+            f"v{newer_analysis}, this program v{ANALYSIS_VERSION}); update mrFOUNDRY",
             file=out,
         )
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
@@ -387,6 +428,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}modulus note: computed with an older modulus method (v{stored_version}, "
             f"current v{current_modulus_version()}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    newer_modulus = newer_modulus_version(record.modulus)
+    if newer_modulus is not None:
+        print(
+            f"{indent}modulus note: computed with a newer version of mrFOUNDRY (modulus method "
+            f"v{newer_modulus}, this program v{current_modulus_version()}); update mrFOUNDRY",
             file=out,
         )
     _print_modulus_volume(record, out, indent)

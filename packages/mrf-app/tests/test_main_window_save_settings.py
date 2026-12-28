@@ -5,6 +5,7 @@ and the user is asked before a value of the file is replaced. The 3D view need n
 these tests: they read its actors.
 """
 
+import dataclasses
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -444,3 +445,40 @@ def test_heights_that_look_the_same_are_told_apart_in_the_question(
     [text] = question.texts
     assert "in this window: mold top +Z, parting plane at 12.34 mm" in text
     assert "in the file: mold top +Z, parting plane at 12.344 mm" in text
+
+
+def test_a_setting_that_the_file_no_longer_has_is_named_as_not_set(
+    window: "MainWindow", project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question = _Question(monkeypatch)
+    _set_alloy_in_file(project, _STEEL_A)
+    _open(window, project)
+    # Importing the model again leaves a file without an alloy and without a mold top.
+    stl = project.with_suffix(".stl")
+    _mrf("import", str(stl), "--unit", "m", "-o", str(project), "--force")
+    _set_alloy(window, _STEEL_B)
+    assert window.set_parting_plane(0.015)
+    _save(window)
+    [text] = question.texts
+    assert (
+        "Mold top and parting plane\n"
+        "- in this window: mold top +Z, parting plane at 15 mm\n"
+        "- in the file: not set\n\n"
+        f"Alloy\n- in this window: {_STEEL_B}\n- in the file: not set\n\n"
+    ) in text
+
+
+def test_a_project_name_changed_on_both_sides_is_named_in_the_question(
+    window: "MainWindow", project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question = _Question(monkeypatch)
+    stl = project.with_suffix(".stl")
+    _mrf("import", str(stl), "--unit", "m", "-o", str(project), "--force", "--name", "Bracket")
+    # No menu of the window changes the name today, so the project it holds is replaced.
+    loaded = window.loaded_project
+    assert loaded is not None
+    renamed = loaded.project.model_copy(update={"name": "Lever"})
+    window._loaded_project = dataclasses.replace(loaded, project=renamed)
+    _save(window)
+    [text] = question.texts
+    assert "Project name\n- in this window: Lever\n- in the file: Bracket\n\n" in text
