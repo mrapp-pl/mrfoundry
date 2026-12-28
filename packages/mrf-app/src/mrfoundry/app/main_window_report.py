@@ -96,8 +96,8 @@ def export_report_dialog(window: "MainWindow") -> bool:
     (``ShownAnalysis.overwritten``; a file replaced later is not noticed), the user is asked
     first whether to go on without it (:func:`_ask_export_without_shown_analysis`). Edits
     that are not saved yet (mold top, parting plane, alloy) would be missing too, so with
-    unsaved changes the user is asked next: save and export, export the saved version, or cancel (see
-    :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
+    unsaved changes the user is asked next: save and export, export the saved version, or cancel
+    (see :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
     export starts once it has succeeded (``then`` of ``MainWindow.save_current_project``);
     when the save fails, its error dialog shows and nothing is exported. The file is
     asked for after that question, so a cancelled file dialog saves nothing. The format
