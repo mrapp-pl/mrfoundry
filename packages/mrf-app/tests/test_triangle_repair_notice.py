@@ -39,6 +39,8 @@ if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
 
 OLD_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
+OLD_MODULUS = "9"
+"""The newest modulus method that a version of the program had together with ``OLD_GRID``."""
 SPACING = ["--spacing-mm", "4"]
 CAUSE = "before the program turned triangles that face the wrong way at import; "
 NOTE = (
@@ -50,6 +52,7 @@ REPORT_NOTE = (
 CLI_NOTE = f"  analysis note: {NOTE} (mrf analyze)"
 HOT_SPOTS_NOTE = "warning: the analysis was stored before mrFOUNDRY turned triangles"
 STEP_6 = "workflow step 6 modulus_analysis: "
+MODULUS_COLUMN = 3
 
 
 def _boxes(target: Path, *, turned: int) -> Path:
@@ -65,12 +68,13 @@ def _boxes(target: Path, *, turned: int) -> Path:
     return target
 
 
-def _with_grid_version(project: Path, version: Any) -> None:
+def _with_old_versions(project: Path) -> None:
     with zipfile.ZipFile(project) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
     data = json.loads(members["project.json"])
     record = data["analyses"][0]
-    record["grid"]["generator"]["version"] = version
+    record["grid"]["generator"]["version"] = OLD_GRID
+    record["modulus"]["version"] = OLD_MODULUS
     # No program with a grid before version 17 gave this warning.
     record["warnings"] = [w for w in record["warnings"] if w["quantity"] != "surface_orientation"]
     members["project.json"] = json.dumps(data).encode()
@@ -80,7 +84,8 @@ def _with_grid_version(project: Path, version: Any) -> None:
 
 
 def _stored(folder: Path, *, turned: int) -> Path:
-    """The boxes, imported and analyzed without turning triangles, on a grid of version 16.
+    """The boxes, imported and analyzed without turning triangles, on a grid of version 16
+    and with the modulus method of that time.
 
     ``turned`` triangles of one box face the wrong way.
     """
@@ -89,7 +94,7 @@ def _stored(folder: Path, *, turned: int) -> Path:
         patch.setattr(model_readers, "orient_triangles", OrientedSurface)
         assert cli.main(["import", str(stl), "-o", str(project), "--unit", "mm"]) == cli.EXIT_OK
         assert cli.main(["analyze", str(project), *SPACING]) == cli.EXIT_OK
-    _with_grid_version(project, OLD_GRID)
+    _with_old_versions(project)
     return project
 
 
@@ -198,7 +203,7 @@ def test_info_asks_for_a_new_analysis(
 
     lines = _run("info", sound, capsys)[0].splitlines()
     assert not any(CAUSE in line for line in lines)
-    assert f"{STEP_6}done" in lines
+    assert f"{STEP_6}not_set (analysis_needs_rerun)" in lines  # its modulus method is older too
 
     lines = _run("info", repeated, capsys)[0].splitlines()
     assert lines.count(CLI_NOTE) == 1
@@ -242,7 +247,7 @@ def test_step_6_is_not_done_with_the_old_analysis_alone(
         return status.state, status.reason
 
     assert step_6(old) == (StepState.NOT_SET, StepReason.ANALYSIS_NEEDS_RERUN)
-    assert step_6(sound) == (StepState.DONE, None)
+    assert step_6(sound) == (StepState.NOT_SET, StepReason.ANALYSIS_NEEDS_RERUN)
     assert step_6(repeated) == (StepState.DONE, None)
 
 
@@ -310,7 +315,7 @@ def test_the_texts_are_translated(qapp: "QApplication", polish: None, old: Path)
 # -- the advice of the stored warnings (issue #2774) -------------------------------------
 
 REPAIR_ADVICE = ("repair the orientation", "repair the model", "not consistently oriented")
-GAP = "eparate bodies of the model lie less than one voxel diagonal"
+GAP = "odies of the model that touch or overlap meet in a sharp notch"
 TURNED = ImportWarning(ImportWarningCode.TRIANGLES_TURNED, "turned")
 
 
@@ -453,3 +458,125 @@ def test_the_field_panel_does_not_say_that_there_were_no_warnings(
     assert "5.9 %" in text
     assert "run the analysis again first" in text
     assert "another warning" not in text
+
+
+# -- the reason of step 6 and the mark in the project panel (issue #2769) ---------------
+
+STEP_6_REASON = (
+    "No stored analysis fits the current model and modulus method; run the analysis again."
+)
+MODULUS_NOTE = f"Stored {CAUSE}the modulus can be wrong. Run the analysis again."
+MODULUS_NOTE_PL = (
+    "Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; "
+    "moduł może być błędny. Uruchom analizę ponownie."
+)
+
+
+OLDER_METHOD = f"Computed with an older modulus method (v{OLD_MODULUS}, "
+
+
+def _older_method(record: AnalysisRecord) -> AnalysisRecord:
+    assert record.modulus is not None
+    modulus = record.modulus.model_copy(update={"version": OLD_MODULUS})
+    return record.model_copy(update={"modulus": modulus})
+
+
+@pytest.mark.gui
+def test_step_6_gives_its_only_reason_for_the_old_analysis(
+    qapp: "QApplication", old: Path, sound: Path, repeated: Path
+) -> None:
+    """The modulus method is older too, so the triangles are never the only cause (issue #2855)."""
+    from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
+
+    panel = WorkflowStepsPanel()
+    for project, reason in ((old, STEP_6_REASON), (sound, STEP_6_REASON), (repeated, "")):
+        panel.set_project(load_project(project))
+        assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[2] == reason
+
+
+@pytest.mark.gui
+def test_the_project_panel_marks_the_modulus_of_the_old_analysis_only(
+    qapp: "QApplication", old: Path, sound: Path, repeated: Path
+) -> None:
+    from mrfoundry.app.project_panel import ProjectPanel
+
+    panel = ProjectPanel()
+    panel.set_project(load_project(repeated).project, repeated)
+    assert panel.row_texts(0)[MODULUS_COLUMN].endswith(" ⚠")
+    assert "⚠" not in panel.row_texts(1)[MODULUS_COLUMN]
+    record = _record(old)
+    # Its modulus method is older too: one sign, two notices.
+    assert panel.modulus_cell_text(record).count("⚠") == 1
+    method, triangles = panel.modulus_tool_tip(record).splitlines()[1:]
+    assert method.startswith(OLDER_METHOD)
+    assert triangles == MODULUS_NOTE
+    assert panel.modulus_tool_tip(_record(sound)).splitlines()[1:] == [method]
+
+    # Without a modulus there is nothing to mark.
+    assert panel.modulus_notices(record.model_copy(update={"modulus": None})) == []
+
+
+@pytest.mark.gui
+def test_a_screen_reader_gets_the_mark_at_the_cell_that_the_arrow_keys_reach(
+    qapp: "QApplication", repeated: Path
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QAccessible
+    from PySide6.QtTest import QTest
+
+    from mrfoundry.app.project_panel import ProjectPanel
+
+    panel = ProjectPanel()
+    project = load_project(repeated).project
+    analyses = [*project.analyses, _older_method(project.analyses[1])]
+    panel.set_project(project.model_copy(update={"analyses": analyses}), repeated)
+    tree = panel.analyses_list
+    assert tree.focusPolicy() & Qt.FocusPolicy.TabFocus == Qt.FocusPolicy.TabFocus
+    interface = QAccessible.queryAccessibleInterface(tree)
+
+    def spoken(row: int, column: int) -> str:
+        cell = interface.child((row + 1) * tree.columnCount() + column)  # the header comes first
+        assert cell.text(QAccessible.Text.Name) == panel.row_texts(row)[column]
+        return str(cell.text(QAccessible.Text.Description))
+
+    second = tree.topLevelItem(1)
+    assert second is not None
+    tree.setCurrentItem(second)
+    QTest.keyClick(tree, Qt.Key.Key_Up)
+    assert (tree.currentIndex().row(), tree.currentIndex().column()) == (0, 0)
+    for column in (0, MODULUS_COLUMN):
+        assert spoken(1, column) == ""
+        assert spoken(2, column).startswith(OLDER_METHOD)
+        assert spoken(0, column) == f"{spoken(2, column)}\n{MODULUS_NOTE}"
+
+
+@pytest.mark.gui
+def test_the_mark_follows_a_language_switch(qapp: "QApplication", old: Path) -> None:
+    from PySide6.QtCore import Qt, QTranslator
+
+    from mrfoundry.app.languages import ensure_translation_binary
+    from mrfoundry.app.project_panel import ProjectPanel
+
+    panel = ProjectPanel()
+    panel.set_project(load_project(old).project, old)
+
+    def shown() -> tuple[str, str]:
+        qapp.processEvents()
+        item = panel.analyses_list.topLevelItem(0)
+        assert item is not None
+        return (
+            item.toolTip(MODULUS_COLUMN).splitlines()[-1],
+            item.data(0, Qt.ItemDataRole.AccessibleDescriptionRole).splitlines()[-1],
+        )
+
+    english = (MODULUS_NOTE, MODULUS_NOTE)
+    assert shown() == english
+    translator = QTranslator()
+    assert translator.load(str(ensure_translation_binary("pl")))
+    qapp.installTranslator(translator)
+    try:
+        assert shown() == (MODULUS_NOTE_PL, MODULUS_NOTE_PL)
+        assert panel.row_texts(0)[MODULUS_COLUMN].endswith(" ⚠")
+    finally:
+        qapp.removeTranslator(translator)
+    assert shown() == english
