@@ -76,6 +76,7 @@ def test_smoke_test_passes(tmp_path: Path) -> None:
     assert "analysis: grid" in log
     assert "STEP round trip" in log
     assert "native module: _native." in log
+    assert "child process: analysis stored in" in log
 
 
 @pytest.mark.gui
