@@ -2063,9 +2063,9 @@ def _separate_risers_warnings(
     """Risers whose surface holds more than one separate body: they get one time (#2699).
 
     A gating system often has several bodies, so it gives no warning. Neither does a surface that
-    is not consistently oriented, because its bodies cannot be told apart reliably. A body that is
-    on average thinner than the contact tolerance of ``mrf-geometry`` (a stray sheet) holds no
-    metal and does not count.
+    is not consistently oriented, because its bodies cannot be told apart reliably. A shell that
+    is on average thinner than twice the contact tolerance of ``mrf-geometry`` (a stray sheet)
+    holds no metal. It does not count, and it does not join two bodies that it touches.
     """
     warnings = []
     for body in bodies:
@@ -2077,14 +2077,19 @@ def _separate_risers_warnings(
         structure = find_shells(mesh)
         if not structure.oriented or len(structure.shells) < 2:
             continue
-        label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
-        volume_m3 = np.zeros(int(label.max()) + 1)
-        for shell in structure.shells:
-            volume_m3[label[shell.face_indices[0]]] += shell.material_volume_m3
         a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
-        area_m2 = np.bincount(label, np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0)
-        thinnest_m = CONTACT_FRACTION * mesh.diagonal_m
-        count = int(np.count_nonzero(volume_m3 > thinnest_m * area_m2))
+        triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
+        area_m2 = np.bincount(structure.face_shell, triangle_m2)
+        volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
+        # The contact tolerance on each side: a plate as thin as twice that is a sheet.
+        is_metal = volume_m3 > CONTACT_FRACTION * mesh.diagonal_m * area_m2
+        if np.count_nonzero(is_metal) < 2:
+            continue
+        if not np.all(is_metal):
+            mesh = SurfaceMesh(mesh.vertices_m, mesh.faces[is_metal[structure.face_shell]])
+            structure = find_shells(mesh)
+        label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
+        count = int(label.max()) + 1
         if count < 2:
             continue
         warnings.append(

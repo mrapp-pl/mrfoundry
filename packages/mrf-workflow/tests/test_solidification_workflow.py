@@ -767,6 +767,14 @@ def test_a_stray_sheet_is_not_a_separate_riser() -> None:
     far = box((0.06, 0.0, 0.04), (0.07, 0.04, 0.06))
     [warning] = separate_risers(joined("sheet and two", BodyRole.RISER, LEFT, sheet, far))
     assert warning.value == 2.0
+    # A sheet through both of two risers does not make them one body.
+    across = SurfaceMesh.from_arrays(
+        np.array([(0.0, 0.0, 0.05), (0.04, 0.0, 0.05), (0.04, 0.04, 0.05), (0.0, 0.04, 0.05)]),
+        np.array(faces),
+        merge_vertices=False,
+    )
+    [warning] = separate_risers(joined("across", BodyRole.RISER, LEFT, across, RIGHT))
+    assert warning.value == 2.0
     # A thin plate is metal.
     plate = box((0.03, 0.0, 0.04), (0.0301, 0.04, 0.06))
     [warning] = separate_risers(joined("plate", BodyRole.RISER, LEFT, plate))
