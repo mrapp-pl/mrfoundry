@@ -6,6 +6,7 @@ be copied into data/materials.
 
 import errno
 import hashlib
+import io
 import json
 import math
 import os
@@ -551,7 +552,9 @@ def test_the_axis_order_needs_no_second_copy_of_the_run(tmp_path: Path) -> None:
     assert_same(loaded, given)
     # One field, and less than half of one for the masks of the checks and for h5py.
     assert saving < 1.5 * field_bytes
-    assert loading - before < run_bytes + 1.5 * field_bytes
+    # At its peak, loading also has the buffer of the open file. It does not grow with the run:
+    # 128 KiB from Python 3.14 on, before that a block of the disk, mostly 4 KiB.
+    assert loading - before < run_bytes + 1.5 * field_bytes + io.DEFAULT_BUFFER_SIZE
 
 
 def test_every_name_in_the_file_holds_what_it_says(saved: Path) -> None:
