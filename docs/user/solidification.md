@@ -33,6 +33,10 @@ mrf set-alloy casting.mrcast --alloy ALLOY_ID --profile PROFILE_DIR
 mrf set-mold casting.mrcast --top +z
 ```
 
+**In the installed program** add `--public-materials DIR` wherever this page uses `--profile`, for
+`mrf set-alloy` and for `mrf solidify`: the installation contains no materials of its own. When your
+profile has every material of the run, an empty folder is enough.
+
 The mold top is needed only when a riser, the gating system or the casting has an open top.
 
 ## Step 2: write the input file
@@ -90,8 +94,8 @@ mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR -o cast
 ```
 
 The program asks whether to start and then shows the progress. Ctrl-C stops the run after the
-current time step and keeps the result up to that time. The installed program cannot write the
-results file yet: use `--no-file` instead of `-o casting.h5` there.
+current time step and keeps the result up to that time. To print only the summary, use `--no-file`
+instead of `-o casting.h5`.
 
 ## Read the result
 
