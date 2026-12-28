@@ -763,7 +763,7 @@ class FieldPanel(QDockWidget):
             "of a feeding zone can be several percent too large or too small."
         )
         if reason is VolumeFallback.OTHER_SOLID and self._surface_turned:
-            # The notice about the old analysis asks for a new one.
+            # The notice about the old analysis says what to do.
             second = self.tr(
                 "The triangles of the model were turned after the analysis was stored."
             )

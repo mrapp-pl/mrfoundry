@@ -1374,7 +1374,8 @@ def test_zones_of_an_old_distance_field_come_with_a_notice(
     assert len(items) == len(shown.warnings) + warns
     if warns:
         assert items.index(notices[0]) == 0
-        assert "Run the analysis again." in notices[0]
+        # The project itself holds the current analysis, so the notice names it (issue #2775).
+        assert notices[0].endswith("is current: show that one instead.")
 
 
 def test_a_thin_wall_found_by_both_steps_is_listed_once(window: MainWindow) -> None:

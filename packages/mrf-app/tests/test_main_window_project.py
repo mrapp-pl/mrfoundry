@@ -323,7 +323,7 @@ def test_a_refresh_updates_the_panels_and_keeps_the_selection_silently(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, shown: str | None, index: int | None
 ) -> None:
     calls: list[tuple[object, ...]] = []
-    project = SimpleNamespace(analyses=("first", "second"))
+    project = SimpleNamespace(casting_model=None, analyses=("first", "second"))
     loaded: Any = SimpleNamespace(project=project)
     with monkeypatch.context() as patch:
         patch.setattr(window, "_loaded_project", None)

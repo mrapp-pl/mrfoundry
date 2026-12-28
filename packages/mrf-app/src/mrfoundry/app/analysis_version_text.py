@@ -234,7 +234,7 @@ def with_turned_surface_reason(warnings: Iterable[AnalysisWarning]) -> tuple[Ana
 
     The step cannot tell a turned surface from another model, so its warning that the volume is
     counted in whole voxels gives another model as the reason and asks for a new analysis. Here it
-    gives the triangles; :func:`old_distance_analysis_warnings` asks for the analysis.
+    gives the triangles; :func:`old_distance_analysis_warnings` says what to do.
     """
     quantity = MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID]
     return tuple(

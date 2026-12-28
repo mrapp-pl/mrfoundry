@@ -24,7 +24,7 @@ too few voxels across the thinnest wall when the hot spot step reports the same 
 import warning is also left out when reading the model now gives one with the same code in other
 words: an older version can have stored advice that has been corrected since. For an analysis from
 before the import turned triangles, the stored warnings caused by such triangles are left out when
-reading the model now turns them: the first warning asks for a new analysis, and no repair in CAD is
+reading the model now turns them: the first warning says what to do instead, and no repair in CAD is
 needed (:func:`~mrfoundry.app.analysis_version_text.without_unturned_triangles`). The volumes of
 such an analysis are counted in whole voxels because of the triangles, and not because the model is
 another one (:func:`~mrfoundry.app.analysis_version_text.with_turned_surface_reason`). The
@@ -214,6 +214,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         TURNED_SURFACE_REASON,
         advises_padding,
         measured_to_voxel_centers,
+        newer_analysis_version,
         newer_distance_analysis_warnings,
         old_distance_analysis_warnings,
         surface_turned_since_stored,
@@ -350,7 +351,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"convergence note: {CONVERGENCE_NOTE}", file=out)
     last_number = len(loaded.project.analyses)
     if args.analysis is None and number < last_number:
-        print(f"note: {_skipped_analysis_text(last_number, number, current_number)}", file=err)
+        # A new analysis here would only add a result of an older method to a newer one.
+        advise = current_number is None and newer_analysis_version(record) is None
+        print(f"note: {_skipped_analysis_text(last_number, number, advise=advise)}", file=err)
     for message in messages:
         print(f"warning: {message}", file=err)
     # The advice to pad the necks and what the check finds are warnings, so stderr can be all that a
@@ -714,16 +717,16 @@ def _select_analysis(
     return requested, record
 
 
-def _skipped_analysis_text(last: int, used: int, current: int | None) -> str:
+def _skipped_analysis_text(last: int, used: int, *, advise: bool) -> str:
     """Why analysis ``used`` is taken and not the ``last`` one, which stored no distance field.
 
-    When the warning about the old field names a ``current`` analysis, no new one is asked for.
+    With ``advise`` it also says how to get the hot spots of a new analysis.
     """
     text = (
         f"analysis {last}, the last one, stored no distance field (it was run with --no-field), "
         f"so analysis {used} is used"
     )
-    if current is not None:
+    if not advise:
         return text
     return f"{text}; for the hot spots of a new analysis, run 'mrf analyze' without --no-field"
 

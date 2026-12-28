@@ -721,7 +721,8 @@ analysis, for example `...; analysis 1 is current; use --analysis 1`. Current me
 step 6 of `mrf info` ([workflow-steps.md](user/workflow-steps.md#the-workflow-steps-panel)); the
 analysis named also has a distance field of the present version. When the last analysis of the
 project stored no field, a line on stderr before the warnings says which one is used, and how to get
-the hot spots of a new one unless a current one is named:
+the hot spots of a new one, unless a current one is named or a newer version of mrFOUNDRY stored the
+one used:
 
 ```text
 note: analysis 2, the last one, stored no distance field (it was run with --no-field), so analysis 1 is used; for the hot spots of a new analysis, run 'mrf analyze' without --no-field

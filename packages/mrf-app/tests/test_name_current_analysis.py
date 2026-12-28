@@ -220,6 +220,14 @@ def test_the_note_asks_for_nothing_when_a_current_analysis_is_named(
     assert err[1].endswith("; analysis 1 is current; use --analysis 1")
 
 
+def test_the_note_asks_for_no_older_method_next_to_a_newer_field(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    err = _hot_spots(make(_newer, _no_field), capsys)[1]
+    assert err[0] == f"note: analysis 2, the last one, {SKIPPED}, so analysis 1 is used"
+    assert err[1].endswith("update mrFOUNDRY")
+
+
 def test_one_analysis_is_shown_as_before(make: Make, capsys: pytest.CaptureFixture[str]) -> None:
     err = _hot_spots(make(_old), capsys)[1]
     assert err[0].endswith("can be wrong; run the analysis again (mrf analyze)")
