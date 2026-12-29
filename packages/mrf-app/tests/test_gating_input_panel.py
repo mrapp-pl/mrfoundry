@@ -673,6 +673,8 @@ def test_values_that_do_not_fit_together_are_named(panel: GatingInputPanel) -> N
 
     panel.velocity_limit.source.edit.clear()
     assert panel.velocity_limit.source.problem.startswith("Missing: a verified limit")
+    panel.velocity_limit.source.edit.setText("TODO")  # the rule would refuse it later
+    assert panel.velocity_limit.source.problem.startswith("Missing: a verified limit")
     panel.verified.set_choice("not_verified")
     assert panel.velocity_limit.source.problem == ""
 

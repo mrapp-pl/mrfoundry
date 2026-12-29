@@ -151,6 +151,7 @@ from mrfoundry.rules.sources import (
     check_finite,
     check_source_keys,
     missing_source_warning,
+    without_placeholder_keys,
 )
 
 __all__ = [
@@ -251,6 +252,18 @@ share below 1 would read as 1."""
 # ---------------------------------------------------------------------------
 
 
+def _leave_out_placeholder_keys(
+    given: SourcedValue | LossCoefficientInput | ChartPourTime | GatingRatioInput,
+) -> None:
+    """Drop the keys that only stand for "no source", as the rules do (issue #246).
+
+    So the calculation, a report and a listing of the inputs name the same sources. Anything but a
+    tuple or list is left for the calculation to refuse.
+    """
+    if isinstance(given.source_keys, tuple | list):
+        object.__setattr__(given, "source_keys", without_placeholder_keys(given.source_keys))
+
+
 @dataclass(frozen=True)
 class SourcedValue:
     """A literature or foundry parameter with the keys of its sources.
@@ -259,11 +272,14 @@ class SourcedValue:
         value: The value, in the SI unit that the name of the input states.
         source_keys: BibTeX or foundry profile keys; ``()`` when the value has no source, which
             gives a ``missing_source`` warning. There is no default, so a missing source is
-            always stated.
+            always stated. A key such as ``TODO`` or ``unknown`` is left out.
     """
 
     value: float
     source_keys: SourceKeys
+
+    def __post_init__(self) -> None:
+        _leave_out_placeholder_keys(self)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -283,6 +299,9 @@ class LossCoefficientInput:
     source_keys: SourceKeys
     valid_range: ValidityRange | None = None
     effective_head_method: EffectiveHeadMethod | None = None
+
+    def __post_init__(self) -> None:
+        _leave_out_placeholder_keys(self)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -312,6 +331,9 @@ class ChartPourTime:
     chart: PiecewiseLinearTable
     mass_basis: MassBasis | str
     source_keys: SourceKeys
+
+    def __post_init__(self) -> None:
+        _leave_out_placeholder_keys(self)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -350,6 +372,9 @@ class GatingRatioInput:
     ratio: GatingRatio | tuple[float, float, float]
     system_type: SystemType | str
     source_keys: SourceKeys
+
+    def __post_init__(self) -> None:
+        _leave_out_placeholder_keys(self)
 
 
 @dataclass(frozen=True, kw_only=True)

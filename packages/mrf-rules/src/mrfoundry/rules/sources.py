@@ -30,6 +30,7 @@ __all__ = [
     "check_finite",
     "check_source_keys",
     "missing_source_warning",
+    "without_placeholder_keys",
 ]
 
 SourceKeys = tuple[str, ...]
@@ -90,7 +91,20 @@ def check_source_keys(source_keys: Iterable[str], *, parameter: str) -> SourceKe
             )
         if _KEY_RE.fullmatch(key) is None or _has_refused_character(key):
             raise ValueError(f"source key {key!r} of {parameter} is not a valid BibTeX key")
-    return tuple(dict.fromkeys(key for key in keys if not is_placeholder_key(key)))
+    return tuple(dict.fromkeys(without_placeholder_keys(keys)))
+
+
+def without_placeholder_keys(source_keys: Iterable[str]) -> SourceKeys:
+    """``source_keys`` without those that only stand for "no source" (``TODO``, ``unknown``, ``?``).
+
+    For inputs that are shown or stored next to a result, so that both name the same sources. The
+    keys are not checked otherwise: ``TODO(source)`` stays, for :func:`check_source_keys` to refuse.
+    """
+    return tuple(
+        key
+        for key in source_keys
+        if not isinstance(key, str) or TODO_SOURCE in key or not key or not is_placeholder_key(key)
+    )
 
 
 def _has_refused_character(key: str) -> bool:
