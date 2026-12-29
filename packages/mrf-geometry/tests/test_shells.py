@@ -175,8 +175,14 @@ def _turned_file(parts: list[Part], rotation: Rotation, shift_m: float) -> Surfa
     return SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
 
 
-def _column(center_m: tuple[float, float], radius_m: float, bottom_m: float, top_m: float) -> Part:
-    column = trimesh.creation.cylinder(radius=radius_m, height=top_m - bottom_m, sections=32)
+def _column(
+    center_m: tuple[float, float],
+    radius_m: float,
+    bottom_m: float,
+    top_m: float,
+    sections: int = 32,
+) -> Part:
+    column = trimesh.creation.cylinder(radius=radius_m, height=top_m - bottom_m, sections=sections)
     column.apply_translation((*center_m, (bottom_m + top_m) / 2.0))
     return np.asarray(column.vertices), np.asarray(column.faces)
 
@@ -199,6 +205,22 @@ def test_the_rounding_of_a_file_is_no_overlap(small: bool, shift_m: float) -> No
 
     assert set(reported(0.0)) == {()}
     assert set(reported(2e-6)) == {(0, 1)}
+
+
+def test_the_rounding_of_narrow_triangles_is_no_overlap() -> None:
+    """Two risers on a round flange, whose top consists of long, narrow triangles."""
+
+    def reported(depth_m: float) -> list[tuple[int, ...]]:
+        flange = _column((0.0, 0.0), 0.1, -0.04, 0.0, sections=96)
+        risers = [_column((x_m, 0.0), 0.025, -depth_m, 0.067, sections=64) for x_m in (-0.06, 0.06)]
+        found = []
+        for rotation in Rotation.random(15, random_state=np.random.default_rng(37)):
+            mesh = _turned_file([flange, *risers], rotation, 0.0)
+            found.append(overlapping_shells(mesh, find_shells(mesh)))
+        return found
+
+    assert set(reported(0.0)) == {()}
+    assert set(reported(1e-6)) == {(0, 1, 2)}
 
 
 def test_a_turned_triangle_of_a_touching_body_is_repaired() -> None:

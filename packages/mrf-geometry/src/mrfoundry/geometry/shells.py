@@ -1516,7 +1516,7 @@ def _pierces(
     p, q = segments[:, 0], segments[:, 1]
     triangles = target.triangles[face_index]
     a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
-    side = _sides(segments, triangles, tolerance_m)
+    side = _sides(segments, triangles, tolerance_m, tolerance_m)
     opposite = side != 0
     if not opposite.any():
         return False
@@ -1556,13 +1556,16 @@ def _pierces(
     # triangles costs the square of their number.
     crossings = np.hstack([segments[opposite][border].reshape(-1, 6), np.sort(ends, axis=1)])
     _, once = np.unique(crossings, axis=0, return_index=True)
-    return _passes_through_borders(segments[opposite][border][once], target, ends[once], offset_m)
+    return _passes_through_borders(
+        segments[opposite][border][once], target, ends[once], tolerance_m, offset_m
+    )
 
 
 def _passes_through_borders(
     segments: NDArray[np.float64],
     target: _ShellGeometry,
     ends: NDArray[np.int64],
+    tolerance_m: float,
     offset_m: float,
 ) -> bool:
     """Whether any segment goes from one side of the surface to the other at an edge or corner.
@@ -1586,7 +1589,7 @@ def _passes_through_borders(
         # Of the triangles at the first end, an edge has only those at the second end too.
         meet = np.any(target.faces[face] == ends[start:stop][pair, 1, None], axis=1)
         pair, face = pair[meet], face[meet]
-        side = _sides(segments[start:stop][pair], target.triangles[face], offset_m)
+        side = _sides(segments[start:stop][pair], target.triangles[face], offset_m, tolerance_m)
         total = np.bincount(pair, minlength=stop - start)
         for direction in (1, -1):
             if np.any(np.bincount(pair[side == direction], minlength=stop - start) == total):
@@ -1595,26 +1598,36 @@ def _passes_through_borders(
 
 
 def _sides(
-    segments: NDArray[np.float64], triangles: NDArray[np.float64], tolerance_m: float
+    segments: NDArray[np.float64],
+    triangles: NDArray[np.float64],
+    distance_m: float,
+    tolerance_m: float,
 ) -> NDArray[np.int64]:
     """Direction in which each segment passes through the plane of its paired triangle.
 
     1 along the normal, -1 against it, and 0 when the ends do not lie on opposite sides,
-    each farther from the plane than ``tolerance_m``, or the triangle has no area.
+    each farther from the plane than ``distance_m``, or the triangle has no area.
 
-    An end farther away from the crossing point than the triangle is long is taken at that length.
-    The rounding of its corners tilts the plane of a small triangle, and the far ends of a long edge
-    that lies along the triangle are then far from its plane, although the surfaces only touch.
+    It is also 0 when the segment is so nearly parallel to the plane that its distance from it
+    changes by no more than twice ``tolerance_m`` over the triangle. The rounding of its corners
+    tilts the plane of a small or narrow triangle, and the far ends of a long edge that lies along
+    the triangle are then far from the plane, although the surfaces only touch. Over the triangle
+    itself, the distance from the plane is off by no more than the rounding of the two surfaces.
     """
     a = triangles[:, 0]
     normal = np.cross(triangles[:, 1] - a, triangles[:, 2] - a)
     length = np.linalg.norm(normal, axis=1)
-    limit = tolerance_m * length
+    limit = distance_m * length
     dp = np.einsum("ij,ij->i", normal, segments[:, 0] - a)
     dq = np.einsum("ij,ij->i", normal, segments[:, 1] - a)
-    size = np.linalg.norm(triangles - triangles[:, (1, 2, 0)], axis=2).max(axis=1)
-    reach = np.linalg.norm(segments[:, 1] - segments[:, 0], axis=1)
-    valid = (length > 0.0) & (np.abs(dq - dp) * size > limit * reach)
+    # The longest line across the triangle in the direction of the segment, seen along the normal,
+    # is twice the area divided by the width of the triangle across that direction. So the
+    # longest line over the length of the segment, both seen along the normal, is length / across.
+    unit = normal / np.where(length > 0.0, length, 1.0)[:, None]
+    sideways = np.cross(unit, segments[:, 1] - segments[:, 0])
+    widths = np.einsum("ijk,ik->ij", triangles - a[:, None], sideways)
+    across = np.ptp(widths, axis=1)
+    valid = (length > 0.0) & (np.abs(dq - dp) > 2.0 * tolerance_m * across)
     along = valid & (dp < -limit) & (dq > limit)
     against = valid & (dp > limit) & (dq < -limit)
     sides: NDArray[np.int64] = along.astype(np.int64) - against.astype(np.int64)
