@@ -178,6 +178,7 @@ from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
     HIDDEN_SECTION_QUANTITY,
+    MIN_VOXELS_ACROSS_WALL,
     wall_count_band_voxels,
 )
 from mrfoundry.project import AnalysisWarning, LoadedProject, load_project
@@ -342,7 +343,7 @@ fewer.
 A software parameter, not a physical constant: a compromise between error and run time, chosen from
 runs of 11 castings with invented materials. Four voxels across the thinnest wall alone gave a last
 solidification time that was up to 27 % too long on small compact castings, after less than a
-second. With this many cells it was 2 to 4 % for the same ones, in one to two minutes. It is a
+second. With this many cells it was 2 to 4 % for the same ones, in about a minute. It is a
 number of cells and not a time, so that the same input gives the same result on every computer.
 """
 
@@ -464,7 +465,8 @@ class SolidificationInputs:
         bodies: the bodies besides the casting.
         materials: the resolved materials by id; from the profile when left out.
         mold_type: mold type for the parameters of the profile, if they depend on it.
-        spacing_m: voxel edge length of the grid; chosen from the thinnest wall when left out.
+        spacing_m: voxel edge length of the grid. When left out, it is chosen from the thinnest
+            wall, and finer where :data:`AUTO_SPACING_CELL_BUDGET` cells allow it.
         thinnest_wall_m: known thickness of the thinnest wall, instead of the estimate.
         outer: conditions on the outer sides of the mold box, adiabatic when left out, and on
             the open tops, which have no default. The mold beside the shaft above an open top
@@ -1192,6 +1194,8 @@ def prepare_solidification(
         for body in bodies
     ]
 
+    metal = [body for body in domain_bodies if body.category.is_metal]
+
     def fitting_m(
         which: Sequence[DomainBody] = domain_bodies, max_cells: int = limits.max_cells
     ) -> float | None:
@@ -1218,18 +1222,14 @@ def prepare_solidification(
         raise _with_fitting_spacing(error, fitting_m(), mesh) from None
     source: SpacingSource = "given" if inputs.spacing_m is not None else "thinnest_wall"
     if source == "thinnest_wall" and finer_spacing_possible(grid.warnings):
-        budget_m = fitting_m(max_cells=min(AUTO_SPACING_CELL_BUDGET, limits.max_cells))
-        if budget_m is not None and budget_m < grid.grid.max_spacing_m:
-            source = "cell_budget"
-            grid = replace(
-                generate_voxel_grid(
-                    mesh,
-                    budget_m,
-                    thinnest_wall_m=inputs.thinnest_wall_m,
-                    max_cells=limits.max_cells,
-                ),
-                spacing_mode="auto",
-            )
+        # A long core is cut off at the end of the mold, so its size does not use up the budget.
+        budget_m = fitting_m(metal, AUTO_SPACING_CELL_BUDGET)
+        limit_m = fitting_m()
+        if budget_m is not None and limit_m is not None:
+            finest_m = max(budget_m, limit_m)
+            if finest_m < grid.grid.max_spacing_m:
+                source = "cell_budget" if budget_m >= limit_m else "cell_limit"
+                grid = _finer_grid(mesh, inputs, limits, finest_m, source)
     elif source == "thinnest_wall":
         source = "cell_limit"
         _require_two_voxels_across_wall(
@@ -1247,7 +1247,7 @@ def prepare_solidification(
             up=up,
             mold_above_open_top_m=inputs.mold_above_open_top_m,
             max_cells=limits.max_cells,
-            finer_possible=finer_spacing_possible(grid.warnings),
+            finer_possible=source != "cell_limit",
         )
 
     too_large: CellLimitError | None = None
@@ -1259,7 +1259,6 @@ def prepare_solidification(
         # Without the traceback, which would keep the arrays of the first attempt.
         too_large = error.with_traceback(None)
     if too_large is not None:
-        metal = [body for body in domain_bodies if body.category.is_metal]
         without_m = fitting_m(metal)
         # A core or chill is cut off at the end of the mold, but its whole box has to fit.
         long = [
@@ -1360,6 +1359,37 @@ def _require_two_voxels_across_wall(grid: GeneratedVoxelGrid, reason: str, remed
         f"spacing needs at least {least_text} (a spacing_m that you give is used all the same); "
         f"{remedy}"
     )
+
+
+def _finer_grid(
+    mesh: SurfaceMesh,
+    inputs: SolidificationInputs,
+    limits: RunLimits,
+    spacing_m: float,
+    source: SpacingSource,
+) -> GeneratedVoxelGrid:
+    """The grid of ``spacing_m``, finer than the thinnest wall needs.
+
+    The wall is estimated again, and a thin one that the coarser grid did not show can have fewer
+    than four voxels: a warning of the grid says so. No grid is made for that wall, because it could
+    take many times the cells of the budget.
+    """
+    grid = generate_voxel_grid(
+        mesh,
+        spacing_m,
+        thinnest_wall_m=inputs.thinnest_wall_m,
+        max_cells=limits.max_cells,
+        finer_possible=source != "cell_limit",
+    )
+    # A section that is not counted as a wall matters for the spacing only. On a fine grid that is
+    # every small difference in thickness, as of a draft.
+    enough_m = MIN_VOXELS_ACROSS_WALL * grid.grid.max_spacing_m
+    warnings = tuple(
+        w
+        for w in grid.warnings
+        if w.quantity != HIDDEN_SECTION_QUANTITY or w.value is None or w.value < enough_m
+    )
+    return replace(grid, spacing_mode="auto", warnings=warnings)
 
 
 def _coarser_grid(

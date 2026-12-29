@@ -906,7 +906,8 @@ def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:
         thinnest_wall_m=0.032,
         materials=MATERIALS,
     )
-    run = run_solidification(CUBE.mesh, given)
+    with patch.object(solidification, "AUTO_SPACING_CELL_BUDGET", 1):  # the wall alone counts
+        run = run_solidification(CUBE.mesh, given)
 
     grid = generate_voxel_grid(CUBE.mesh, None, thinnest_wall_m=0.032)
     assert grid.grid.spacing_m != generate_voxel_grid(CUBE.mesh, None).grid.spacing_m
@@ -2252,7 +2253,7 @@ def test_an_automatic_spacing_uses_the_cell_budget() -> None:
 
 def test_the_cell_budget_makes_no_grid_coarser() -> None:
     """Four voxels across a wall of 2 mm need more cells than the budget."""
-    thin = box((0.0, 0.0, 0.0), (0.1, 0.1, 0.002))
+    thin = box((0.0, 0.0, 0.0), (0.03, 0.03, 0.002))
     prepared = prepare_solidification(thin, inputs(spacing_m=None))
     assert prepared.spacing_source == "thinnest_wall"
     assert prepared.domain.domain.cell_count > solidification.AUTO_SPACING_CELL_BUDGET
@@ -2263,8 +2264,55 @@ def test_the_cell_budget_makes_no_grid_coarser() -> None:
 def test_the_cell_budget_stays_within_the_cell_limit() -> None:
     limits = RunLimits(max_cells=50_000)
     prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=None), limits=limits)
-    assert prepared.spacing_source == "cell_budget"
+    assert prepared.spacing_source == "cell_limit"
+    assert not any("finer voxel spacing" in w.message for w in prepared.warnings)
     assert 30_000 < prepared.domain.domain.cell_count <= 50_000
+
+
+def test_a_long_core_does_not_use_up_the_cell_budget() -> None:
+    """The mold cuts the core off, so its length adds no cells."""
+    core = MoldAssemblyBody(
+        name="core",
+        role=BodyRole.CORE,
+        surface_mesh=box((0.04, 0.01, 0.01), (1.04, 0.03, 0.03)),
+        material=SAND,
+    )
+    plain = prepare_solidification(CUBE.mesh, inputs(spacing_m=None))
+    cored = prepare_solidification(CUBE.mesh, inputs(spacing_m=None, bodies=(core,)))
+    assert cored.spacing_source == "cell_budget"
+    assert cored.domain.domain.spacing_m == plain.domain.domain.spacing_m
+
+
+def test_a_small_difference_in_thickness_is_no_warning_on_the_grid_of_the_budget() -> None:
+    """A cube of 60 mm with a step of 5 mm: the smaller section has dozens of voxels."""
+    vertices = [
+        (x, y, z)
+        for y in (0.0, 0.06)
+        for x, z in ((0, 0), (0.06, 0), (0.06, 0.055), (0.03, 0.055), (0.03, 0.06), (0, 0.06))
+    ]
+    side = [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5)]
+    faces = [*side, *((a + 6, c + 6, b + 6) for a, b, c in side)]
+    for a in range(6):
+        b = (a + 1) % 6
+        faces += [(a, b + 6, b), (a, a + 6, b + 6)]
+    stepped = SurfaceMesh.from_arrays(np.array(vertices), np.array(faces), merge_vertices=False)
+    prepared = prepare_solidification(stepped, inputs(spacing_m=None))
+    assert prepared.spacing_source == "cell_budget"
+    raw = generate_voxel_grid(stepped, prepared.domain.domain.spacing_m)
+    quantity = "hidden_section_thickness_m"
+    assert quantity in {w.quantity for w in raw.warnings}
+    assert quantity not in {w.quantity for w in prepared.warnings}
+
+
+def test_a_wall_that_only_the_grid_of_the_budget_shows_is_named() -> None:
+    """A ledge of 3 mm on a cube of 80 mm, which the grid of the thinnest wall misses."""
+    ledge = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.0, 0.0), (0.097, 0.006, 0.003))]
+    )
+    mesh = SurfaceMesh.from_arrays(ledge.vertices, ledge.faces, merge_vertices=False)
+    prepared = prepare_solidification(mesh, inputs(spacing_m=None))
+    assert prepared.spacing_source == "cell_budget"
+    assert "voxels_across_thinnest_wall" in {w.quantity for w in prepared.warnings}
 
 
 def test_a_given_spacing_ignores_the_cell_budget() -> None:

@@ -328,7 +328,7 @@ def test_the_line_of_the_voxel_size_says_what_set_it(bench: Bench) -> None:
     code, out, err = bench.solidify("--estimate-only")
     assert code == cli.EXIT_OK, err
     text = _lines(out)["voxel size"]
-    assert text.endswith(" mm (from the cell budget: finer than the thinnest wall needs)")
+    assert text.endswith(" mm (from the cell budget)")
     assert "estimate duration" in _lines(out)
 
 

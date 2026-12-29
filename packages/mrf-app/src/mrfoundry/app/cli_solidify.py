@@ -143,8 +143,8 @@ _ONLY_CHECKED: Final = ("liquidus_temperature_k", "solidus_temperature_k")
 _SPACING_SOURCE_TEXTS: Final[Mapping[SpacingSource, str]] = {
     "given": "",
     "thinnest_wall": " (from the thinnest wall)",
-    "cell_budget": " (from the cell budget: finer than the thinnest wall needs)",
-    "cell_limit": " (from the cell limit: coarser than the thinnest wall needs)",
+    "cell_budget": " (from the cell budget)",
+    "cell_limit": " (from the cell limit)",
 }
 """What set the voxel size, after it in its line."""
 

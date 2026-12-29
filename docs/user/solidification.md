@@ -163,10 +163,11 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
   sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
   first run, so that the estimate of the finer run is realistic.
-- Without `spacing_m` the program takes voxels fine enough for at least 4 across the thinnest wall, and finer ones
+- Without `spacing_m` the program takes voxels fine enough for 4 across the thinnest wall that it finds, and finer ones
   where the casting with its mold then still has at most about 500,000 of them. The line `voxel size:` says which
   of the two it was. Four voxels across the wall can give a time that is 5 to 25 % too long, and the mean freezing
   time is then more wrong than the last one. Thin castings gain nothing from the 500,000: there the 4 voxels need more.
+  The finer voxels can show a thin wall that was not found at first; a warning then says how many voxels it has.
 - Run the final variant with two voxel sizes. If the times differ much, both are still inexact.
 
 ### Metal that no riser reaches
@@ -273,8 +274,8 @@ To find the value, make an estimate of the whole model and look at the line `vox
 size along x, y and z. Take the largest number, raise its last digit by one unless it is a round number,
 and divide it by 1000: for 5 mm write `spacing_m = 0.005`, for 3.333 mm write `spacing_m = 0.003334`. The
 program makes the voxels a little smaller where a whole number of them does not fit. The line `voxel
-size:` of both estimates should then be nearly the same. Without a model of the whole casting, write
-`thinnest_wall_m = ...` instead, with the thinnest wall of the whole casting in meters, not halved.
+size:` of both estimates should then be nearly the same. Without a model of the whole casting, take
+the voxel size of the half and use the same `spacing_m` for every variant that you compare.
 
 Also give the cut side **both** of these settings, no sand and the plane of symmetry, here for a model
 that is cut at its largest x:
