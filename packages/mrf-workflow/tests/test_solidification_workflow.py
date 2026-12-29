@@ -639,8 +639,8 @@ def test_a_riser_that_is_solid_before_the_casting_has_a_line(
         assert line.startswith(f"riser 'x' {text}")
         assert line.endswith("from then on it feeds nothing")
         assert more == (
-            f"{line}. The casting model holds separate bodies and this is the time of the last "
-            "one: its own casting may have been solid first"
+            f"{line}. The casting model holds separate bodies, and the riser is compared with all "
+            "of them together: the casting that this riser feeds may have been solid first"
         )
 
 

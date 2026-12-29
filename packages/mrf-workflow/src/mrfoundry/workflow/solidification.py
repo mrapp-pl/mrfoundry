@@ -743,15 +743,15 @@ class RiserComparison:
 
         Args:
             separate_castings: whether the run warned that the casting model holds separate bodies
-                (:data:`SEPARATE_CASTINGS_QUANTITY`). The line then says that the time is that of
-                the last of them.
+                (:data:`SEPARATE_CASTINGS_QUANTITY`). The line then says that the riser is
+                compared with all of them together.
         """
         if self.order is not SolidificationOrder.BEFORE:
             return None
         assert self.riser_time_s is not None
         more = (
-            ". The casting model holds separate bodies and this is the time of the last one: its "
-            "own casting may have been solid first"
+            ". The casting model holds separate bodies, and the riser is compared with all of them "
+            "together: the casting that this riser feeds may have been solid first"
             if separate_castings
             else ""
         )
