@@ -135,7 +135,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.geometry.shells import find_shells, overlapping_shells
-from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_gap_m
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import MAX_COORDINATE_BAND_VOXELS, GridLayout
 from mrfoundry.mesh.body_parts import BodyPart, body_parts, divides_the_casting
 from mrfoundry.mesh.surface_attribution import checked_labels, checked_triangles, joined_surface
@@ -295,9 +295,9 @@ def _body_parts(
     joined = joined_surface(given)
     if not arrays or joined is None or _reaches_out_of(grid, joined[0]):
         return ()
-    # The same bodies as those of the cooling area (mrfoundry.analysis.modulus).
-    gap_m = contact_gap_m(surface) if isinstance(surface, SurfaceMesh) else 0.0
-    return body_parts(grid, arrays, joined[0], contact_gap_m=gap_m)
+    # Bodies with a gap that counts as contact for the cooling area stay apart here: each keeps
+    # its own metal in the voxels that they share.
+    return body_parts(grid, arrays, joined[0])
 
 
 def _together(volumes: Sequence[VolumeAttribution]) -> VolumeAttribution:

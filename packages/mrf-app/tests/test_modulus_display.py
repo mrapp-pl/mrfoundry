@@ -540,6 +540,15 @@ def test_the_panel_gives_both_moduli_of_a_casting_with_gaps_that_count_as_contac
     )
     expected = text.format(share="20.0", modulus=panel.mm(0.0125), with_gaps=panel.mm(0.01))
     assert expected in panel.warnings_text()
+    # A region whose whole surface lies in such gaps has no modulus, so the warning has no range.
+    panel.set_result(_shown(_record(warnings=[warning.model_copy(update={"valid_min": None})])))
+    text = _translated(
+        "All of the surface here lies in gaps between bodies that are no wider than the error of "
+        "the facets of this model. They count as contact, so there is no cooling area and no "
+        "modulus. If the gaps are real, the solidification modulus is {with_gaps} mm. Join bodies "
+        "that touch into one in the CAD program."
+    )
+    assert text.format(with_gaps=panel.mm(0.01)) in panel.warnings_text()
 
 
 _DEVIATION_WARNING = (

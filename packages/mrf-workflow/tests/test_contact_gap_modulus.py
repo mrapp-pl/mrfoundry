@@ -8,7 +8,7 @@ import pytest
 import trimesh
 
 from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
-from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_QUANTITY
+from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_QUANTITY, region_modulus
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import contact_gap_m
@@ -16,6 +16,7 @@ from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.surface_attribution import attribute_surface
 from mrfoundry.project import ProvenanceStep
 from mrfoundry.workflow.distance_analysis import CastingModelAnalysis, analyze_casting_model
+from mrfoundry.workflow.hot_spots import analyze_hot_spots
 
 SIDE_M, HEIGHT_M = 0.05, 0.05
 AREA_RTOL = 2e-3
@@ -160,3 +161,75 @@ def test_a_thin_wall_beside_a_void_keeps_its_surface() -> None:
     assert result.modulus.internal_area_m2 == 0.0
     assert result.modulus.surface_area_m2 == pytest.approx(block.area + void.area, rel=1e-9)
     assert not _warnings(result, MODULUS_CONTACT_GAPS_QUANTITY)
+
+
+def _box(low: tuple[float, ...], high: tuple[float, ...]) -> trimesh.Trimesh:
+    box: trimesh.Trimesh = trimesh.creation.box(bounds=[low, high])
+    return box
+
+
+@pytest.mark.parametrize("spacing_m", [0.002, 0.0033])
+def test_zones_on_both_sides_of_a_contact_gap_keep_their_own_metal(spacing_m: float) -> None:
+    side_m, gap_m = 0.06, 0.00005
+    cubes = _joined(
+        _box((0.0, 0.0, 0.0), (side_m,) * 3),
+        _box((side_m + gap_m, 0.0, 0.0), (2.0 * side_m + gap_m, side_m, side_m)),
+        deflection_m=1.2 * gap_m,
+    )
+    zones = analyze_hot_spots(analyze_casting_model(cubes, spacing_m), cubes)
+    assert [z.volume_m3 for z in zones.zones] == pytest.approx([side_m**3] * 2, rel=1e-9)
+    # Five of the six faces of each cube cool.
+    assert [z.modulus_m for z in zones.zones] == pytest.approx([side_m / 5.0] * 2, rel=1e-6)
+    gap_warnings = [w for w in zones.warnings if w.quantity == MODULUS_CONTACT_GAPS_QUANTITY]
+    assert [w.value for w in gap_warnings] == pytest.approx([side_m / 6.0] * 2, rel=1e-6)
+
+
+def test_a_region_with_all_its_surface_in_contact_gaps_gives_a_warning() -> None:
+    """A body that fills a void: its region has no other surface, so no modulus."""
+    void = _box((0.01,) * 3, (0.04,) * 3)
+    void.invert()
+    inner_m, gap_m = 0.0299, 0.00005
+    body = _box((0.01 + gap_m,) * 3, (0.01 + gap_m + inner_m,) * 3)
+    mesh = _joined(_box((0.0,) * 3, (0.05,) * 3), void, body, deflection_m=1e-4)
+    grid = generate_voxel_grid(mesh, 0.0025, thinnest_wall_m=0.01).grid
+    axes = [
+        o + (np.arange(n) + 0.5) * h
+        for o, n, h in zip(grid.origin_m, grid.shape, grid.spacing_m, strict=True)
+    ]
+    inside = [(a > 0.01) & (a < 0.04) for a in axes]
+    labels = np.where(inside[0][:, None, None] & inside[1][:, None] & inside[2], 2, 1) * grid.mask
+    result = region_modulus(grid, labels, 2, mesh)
+    assert result.modulus_m is None
+    [warning] = [w for w in result.warnings if w.quantity == MODULUS_CONTACT_GAPS_QUANTITY]
+    assert warning.value == pytest.approx(inner_m / 6.0, rel=0.01)
+    assert warning.valid_range is None
+    assert "has no other surface, so its modulus is undefined" in warning.message
+
+
+def test_a_copy_or_a_void_near_the_face_does_not_hide_the_gap() -> None:
+    """The nearest other shell is then not the one on the other side of the gap."""
+    gap_m, side_m = 0.00005, SIDE_M
+    low, high = (
+        _box((0, 0, 0), (side_m, side_m, 0.02)),
+        _box((0, 0, 0.02 + gap_m), (side_m, side_m, 0.04 + gap_m)),
+    )
+    walls_m2 = 2.0 * 4.0 * side_m * 0.02
+    twice = analyze_casting_model(_joined(low, low.copy(), high, deflection_m=1e-4), 0.0025)
+    expected_m2 = 2.0 * side_m**2 + walls_m2
+    assert twice.modulus.cooling_area_m2 == pytest.approx(expected_m2, rel=1e-6)
+    # A void 0.02 mm under the top of the lower plate: its own surface is no gap.
+    void = _box((0.01, 0.01, 0.005), (0.04, 0.04, 0.02 - 0.00002))
+    void.invert()
+    hollow = analyze_casting_model(_joined(low, void, high, deflection_m=1e-4), 0.0025).modulus
+    assert hollow.internal_area_m2 == pytest.approx(2.0 * side_m**2, rel=1e-6)
+
+
+def test_faces_at_an_angle_to_each_other_are_no_contact() -> None:
+    """The tip of a slender cone is within the width of the plate, but its side does not face it."""
+    plate = _box((0, 0, 0), (SIDE_M, SIDE_M, 0.02))
+    cone = trimesh.creation.cone(0.002, 0.02, sections=16)
+    cone.vertices = cone.vertices * (1.0, -1.0, -1.0) + (0.025, 0.025, 0.04 + 0.0005)
+    assert cone.volume > 0.0
+    assert cone.bounds[0][2] == pytest.approx(0.0205)
+    result = analyze_casting_model(_joined(plate, cone, deflection_m=0.002), 0.0025)
+    assert result.modulus.internal_area_m2 == 0.0

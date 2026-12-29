@@ -80,11 +80,7 @@ def divides_the_casting(grid: VoxelGrid, labels: NDArray[np.integer[Any]]) -> bo
 
 
 def body_parts(
-    grid: VoxelGrid,
-    label_arrays: Sequence[NDArray[np.integer[Any]]],
-    mesh: SurfaceMesh,
-    *,
-    contact_gap_m: float = 0.0,
+    grid: VoxelGrid, label_arrays: Sequence[NDArray[np.integer[Any]]], mesh: SurfaceMesh
 ) -> tuple[BodyPart, ...]:
     """The separate bodies of the casting, or none when it is taken as a whole (module docstring).
 
@@ -93,7 +89,6 @@ def body_parts(
         label_arrays: The regions. Where none of them divides the casting, all metal has the
             same region and the bodies are not looked for.
         mesh: The surface, joined (:func:`~mrfoundry.mesh.surface_attribution.joined_surface`).
-        contact_gap_m: As in :func:`~mrfoundry.geometry.separate_bodies.separate_bodies`.
     """
     if not any(divides_the_casting(grid, labels) for labels in label_arrays):
         return ()
@@ -102,7 +97,7 @@ def body_parts(
     structure = find_shells(mesh)
     if len(structure.shells) < 2 or not structure.oriented:
         return ()
-    body_of_face = separate_bodies(mesh, structure, contact_gap_m=contact_gap_m)
+    body_of_face = separate_bodies(mesh, structure)
     if not body_of_face.any():
         return ()
     # The fill rounds the coordinates in its own box. An edge that runs exactly through a voxel

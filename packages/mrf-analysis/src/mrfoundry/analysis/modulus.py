@@ -131,7 +131,8 @@ Warnings (rule 11)
 * The region has surface in gaps between two bodies that count as contact (see "Internal
   surface"), and with it the modulus would be lower by more than the tolerance
   :data:`~mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE`. The warning gives the area and
-  that modulus (:data:`MODULUS_CONTACT_GAPS_QUANTITY`).
+  that modulus (:data:`MODULUS_CONTACT_GAPS_QUANTITY`), also where no other surface is left and
+  the modulus is undefined.
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
   cooling surface (:func:`mrfoundry.mesh.surface_attribution.unknown_bodies_warning`).
 * The region has no voxel, or touches no casting surface: the modulus is undefined
@@ -371,7 +372,8 @@ outside of its body. The value is the share of that surface alone; a finer grid 
 MODULUS_CONTACT_GAPS_QUANTITY: Final = "modulus_with_contact_gaps"
 """Quantity of the warning that surface in gaps between two bodies counts as contact, because the
 gaps are no wider than the error of the tessellation. Its value is the modulus with that surface,
-which holds when the gaps are real, and the lower end of its range is the modulus of the result."""
+which holds when the gaps are real, and the lower end of its range is the modulus of the result (no
+range where that is undefined, because the region has no other surface)."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
@@ -780,7 +782,7 @@ def _region_result(
         if warning is not None:
             warnings.append(warning)
     gap_warning = _contact_gap_warning(name, volume, cooling, attribution, region)
-    if modulus is not None and gap_warning is not None:
+    if count > 0 and gap_warning is not None:
         warnings.append(gap_warning)
     if volumes.fallback is not None:
         warnings.append(_counted_volume_warning(volumes.fallback))
@@ -815,23 +817,28 @@ def _contact_gap_warning(
 ) -> RuleWarning | None:
     """The warning that surface in narrow gaps counts as contact (rule 11), or ``None``."""
     gap_m2 = attribution.contact_gap_area_by_label_m2.get(region, 0.0)
-    if cooling_m2 <= 0.0 or gap_m2 / (cooling_m2 + gap_m2) <= UNRESOLVED_SURFACE_TOLERANCE:
+    if gap_m2 <= 0.0 or gap_m2 / (cooling_m2 + gap_m2) <= UNRESOLVED_SURFACE_TOLERANCE:
         return None
-    given_m, open_m = volume_m3 / cooling_m2, volume_m3 / (cooling_m2 + gap_m2)
-    given, with_gaps = (format_significant(m_to_mm(m), 4) for m in (given_m, open_m))
+    open_m = volume_m3 / (cooling_m2 + gap_m2)
+    with_gaps = format_significant(m_to_mm(open_m), 4)
+    valid_range = None
+    result = "the region has no other surface, so its modulus is undefined"
+    if cooling_m2 > 0.0:
+        given_m = volume_m3 / cooling_m2
+        valid_range = ValidityRange(min=given_m, max=math.inf, unit="m")
+        result = f"the modulus of {format_significant(m_to_mm(given_m), 4)} mm is too large"
     return RuleWarning(
         code=WarningCode.LOW_CONFIDENCE,
         quantity=MODULUS_CONTACT_GAPS_QUANTITY,
         value=open_m,
-        valid_range=ValidityRange(min=given_m, max=math.inf, unit="m"),
+        valid_range=valid_range,
         message=(
             f"{format_significant(m2_to_cm2(gap_m2), 3)} cm2 of the surface of {name} lies in gaps "
-            f"between bodies that are at most "
-            f"{format_significant(m_to_mm(attribution.contact_gap_m), 2)} mm wide, no wider than "
-            f"the error of the facets of this model; they count as contact, so this surface is "
-            f"not in the cooling area; if the gaps are real, the modulus of {given} mm is too "
-            f"large: with that surface it is {with_gaps} mm; bodies that touch are better joined "
-            f"into one in the CAD program"
+            f"at most {format_significant(m_to_mm(attribution.contact_gap_m), 2)} mm wide between "
+            f"bodies, no wider than the error of the facets of this model; they count as contact, "
+            f"so this surface is not in the cooling area; if the gaps are real, {result}: with "
+            f"that surface it is {with_gaps} mm; bodies that touch are better joined into one in "
+            f"the CAD program"
         ),
     )
 
