@@ -32,8 +32,8 @@ with walls of 3 and 4 mm and voxels of 8 to 15 mm, the modulus of the block was 
 above that at 1.5 mm wherever both grids gave the same zones. It was three times as high for a
 housing whose floor of 6 mm had no voxel at 15 mm. The part of such walls near the
 voxels does count for the block: with ribs of 1.5 to 3 mm all over four faces of a 60 mm cube, its
-modulus at 10 mm was down to half of that at 1.5 to 2 mm. :func:`with_riser_moduli` limits that error
-from below.
+modulus at 10 mm was down to half of that at 1.5 to 2 mm. :func:`with_riser_moduli` limits that
+error from below.
 
 The numbers are our own choices for a numerical definition, not physical constants. Solids
 without a thin part (a cube, a plate, a disk, bars, cylinders, a prism with angles of 60 degrees,
