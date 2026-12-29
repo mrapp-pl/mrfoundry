@@ -20,6 +20,7 @@ from mrfoundry.mesh.boundary_surface import (
 )
 from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import LocatedFillCheck
+from mrfoundry.mesh.flat_walls import FlatWall, FlatWalls, better_spacing, flat_walls
 from mrfoundry.mesh.generate import (
     DEFAULT_ALIGNMENT,
     MAX_CELLS,
@@ -77,6 +78,8 @@ __all__ = [
     "DomainBody",
     "EstimatePass",
     "FaceDirection",
+    "FlatWall",
+    "FlatWalls",
     "GeneratedMaterialDomain",
     "GeneratedVoxelGrid",
     "GridLayout",
@@ -100,9 +103,11 @@ __all__ = [
     "WallEstimate",
     "attribute_surface",
     "attribute_volume",
+    "better_spacing",
     "checked_total_volume_m3",
     "cut_cell_fractions",
     "estimate_thinnest_wall",
+    "flat_walls",
     "generate_material_domain",
     "generate_voxel_grid",
     "layout_voxel_grid",
