@@ -1,0 +1,15 @@
+id = "fictitious_alloy_on_sand"
+kind = "interface"
+alloy_id = "fictitious_alloy"
+mold_id = "fictitious_sand"
+description = "Fictitious, not a real material."
+
+[[properties]]
+property = "heat_transfer_coefficient_w_per_m2_k"
+unit = "W/(m2*K)"
+value = 500.0
+valid_range = { min = 0.0, max = 1000.0, unit = "W/(m2*K)" }
+description = "Fictitious."
+confidence = "low"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }

@@ -1,0 +1,56 @@
+id = "fictitious_alloy"
+kind = "alloy"
+family = "cast_steel"
+thermal_model = "cp_latent"
+description = "Fictitious, not a real material."
+
+[[properties]]
+property = "density_solid_kg_per_m3"
+unit = "kg/m3"
+value = 7000.0
+valid_range = { min = 0.0, max = 14000.0, unit = "kg/m3" }
+at_temperature_k = 300.0
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "thermal_conductivity_w_per_m_k"
+unit = "W/(m*K)"
+temperature_k = [200.0, 2500.0]
+values = [30.0, 30.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[tables]]
+property = "specific_heat_j_per_kg_k"
+unit = "J/(kg*K)"
+temperature_k = [200.0, 2500.0]
+values = [700.0, 700.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[properties]]
+property = "latent_heat_j_per_kg"
+unit = "J/kg"
+value = 250000.0
+valid_range = { min = 0.0, max = 500000.0, unit = "J/kg" }
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }
+
+[[properties]]
+property = "melting_temperature_k"
+unit = "K"
+value = 1700.0
+valid_range = { min = 0.0, max = 3400.0, unit = "K" }
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2000", page = "1" }

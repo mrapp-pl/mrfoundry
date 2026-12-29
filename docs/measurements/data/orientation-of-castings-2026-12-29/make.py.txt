@@ -1,0 +1,33 @@
+import json, math, numpy as np
+from shapes import *
+from OCP.TopoDS import TopoDS_Compound
+from OCP.BRep import BRep_Builder
+from OCP.GProp import GProp_GProps
+from OCP.BRepGProp import BRepGProp
+def comp(*s):
+    c=TopoDS_Compound(); b=BRep_Builder(); b.MakeCompound(c)
+    for x in s: b.Add(c,x)
+    return c
+def rot(ax,deg):
+    a=np.array(ax,float); a/=np.linalg.norm(a); t=math.radians(deg); K=np.array([[0,-a[2],a[1]],[a[2],0,-a[0]],[-a[1],a[0],0]])
+    return np.eye(3)+math.sin(t)*K+(1-math.cos(t))*K@K
+ORI=[np.eye(3),rot(X,90),rot(Z,45),rot(Z,10),rot(Z,20)@rot(X,30),rot((1,2,3),77)]
+def apply(s,R):
+    t=gp_Trsf(); t.SetValues(*[float(v) for r in R for v in (*r,0.)]); return T(s,t,True).Shape()
+def props(s):
+    g=GProp_GProps(); BRepGProp.VolumeProperties_s(s,g); a=GProp_GProps(); BRepGProp.SurfaceProperties_s(s,a); return g.Mass(),a.Mass()
+def write(s,n):
+    w=STEPControl_Writer(); w.Transfer(s,STEPControl_AsIs); w.Write(f'models/{n}.step')
+B,V,W,H,Q=bracket(),valve(),wheel(),housing(),bearing()
+rB=cyl((180,70,45),Z,30,80); rQ=cyl((0,0,148),Z,28,80); rW=cyl((0,0,60),Z,36,80)
+cases={'bracket':(B,None,B,(180,70,20)),'valve':(V,None,V,(0,0,100)),'wheel':(W,None,W,(159,0,25)),'housing':(H,None,H,(90,115,50)),'bearing':(Q,None,Q,(0,0,30)),
+ 'asm_bracket':(comp(B,rB),rB,B,(180,70,85)),'asm_bearing':(comp(Q,rQ),rQ,Q,(0,0,190)),'asm_wheel':(F(W,rW).Shape(),rW,W,(0,0,105))}
+meta={}
+for n,(whole,riser,cast,p) in cases.items():
+    truth=whole if riser is None or n=='asm_wheel' else F(cast,riser).Shape()
+    v,a=props(truth); meta[n]=dict(point=p,V=v,A=a,M=v/a,riser=riser is not None)
+    for i,R in enumerate(ORI):
+        write(apply(whole,R),f'{n}_{i}')
+        if riser is not None: write(apply(cast,R),f'{n}_{i}_cast'); write(apply(riser,R),f'{n}_{i}_riser')
+json.dump(dict(R=[R.tolist() for R in ORI],cases=meta),open('meta.json','w'),indent=1)
+for n,m in meta.items(): print(n,'V %.1f cm3 A %.1f cm2 M %.4f mm'%(m['V']/1e3,m['A']/1e2,m['M']))
