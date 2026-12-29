@@ -1530,7 +1530,9 @@ wrote cube.h5
   project and the profile is named in one `error:` with a line for each value. Only a missing heat
   transfer coefficient between two materials is found later, when the grid shows that they touch.
 - **The lines before the run** show the inputs of the file, the size of every body, the voxel size and
-  an estimate. Check the temperatures and lengths there: they are repeated in degC and mm. What the
+  an estimate. Check the temperatures and lengths there: they are repeated in degC and mm. With an open
+  top, `input up:` names the direction that is up and whether it comes from the input file or is the
+  mold top of the project. It decides which surface is open. What the
   program already finds wrong or doubtful is a `warning:` at this point, for example a body outside the
   mold or without contact with the casting, or a mold too hot to freeze the metal. The time steps and the duration
   are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file
