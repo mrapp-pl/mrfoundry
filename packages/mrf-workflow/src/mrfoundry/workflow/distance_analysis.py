@@ -147,7 +147,7 @@ ANALYSIS_GRID_CELLS: Final = 1_000_000
 
 A software parameter, not a physical constant, like :data:`REFINED_GRID_CELLS`: both are a
 compromise between hot spots found and run time. In 480 runs of 80 invented castings the two grids
-together miss hot spots in 18, all with a prominence of at most 0.6 mm, and 10 of these have no
+together miss hot spots in 16, all with a prominence of at most 0.6 mm, and 10 of these have no
 warning; a first grid of 2 or 4 million cells changes that little
 (``docs/measurements/data/thinnest-wall-2026-12-29``).
 

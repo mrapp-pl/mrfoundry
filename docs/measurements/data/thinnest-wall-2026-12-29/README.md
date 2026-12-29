@@ -61,8 +61,9 @@ range on both.
 
 ## What gets worse
 
-- **Hot spots.** The grids are coarser, and weak neighboring hot spots are missed more often: in 35 of 480 runs, 15 on main (see below).
-  Each of these runs has a warning about hot spots, zones or the modulus. The modulus of the casting does not change.
+- **Hot spots.** The grids are coarser, and weak neighboring hot spots are missed more often: in 35 of 480 runs, 15 on main.
+  Each of these runs has a warning about hot spots, zones or the modulus. This was before the grid of at least 1 million cells and the
+  second grid; the last measurement below replaces these numbers. The modulus of the casting does not change.
 - **Lost warnings.** In 9 of 699 runs of the fresh review main printed a wrong wall with a warning, and the branch prints one without.
 - **Drafted ribs near the limit of the rate.** Where the end face of the rib cuts the ball between its sides, the tip is no longer named: 3 of
   42 runs, for example 10.91 +- 1.82 mm for a tip of 8 mm.
@@ -229,7 +230,8 @@ coarse grids have one hot spot, and the check refuses for another reason than th
 ### A second grid where the hot spots stay unclear
 
 This is what the branch does now. The first grid has 1 million cells, or more where the wall needs them. When the hot spot search warns about
-maxima that the grid leaves open (`hot_spot_unresolved_prominence`), the analysis is made once more on up to 25 million cells. When the warning
+maxima that the grid leaves open (`hot_spot_unresolved_prominence`), the analysis is made once more on up to 50 million cells. (There is no
+second grid when the first one has more than 25 million cells; none of the runs below had.) 25 million cells were measured first. When the warning
 is still there, it stays. The numbers below are of the whole analysis with the hot spots, as built, each run in a process of its own, three at a
 time on 4 CPUs, with the cell limit of the program (100 million).
 
@@ -237,23 +239,28 @@ The reference of 8 million cells used above is too coarse for this: it hid misse
 second grid was made and 25 million elsewhere. Turning a casting does not change its hot spots, so the reference of a casting is the count on
 its finest grid without the warning, over all 6 poses.
 
-| 480 runs | main | first grid 1 M, second 25 M |
-|---|---:|---:|
-| Wrong number of hot spots, runs (castings) | 27 (8) | 18 (3) |
-| Of these without the warning about open maxima | 11 | 10 |
-| Prominence of the hot spots missed | 2 to 5 mm in 5 castings, 0.3 to 0.6 mm in 3 | 0.3 to 0.6 mm in 3 castings |
-| Time, sum | 6030 s | 2045 s |
-| Time, median and largest | 0.9 s, 254 s | 2.0 s, 56 s |
-| Largest peak memory | 4.75 GB | 1.25 GB |
-| Runs with a second grid, of these with the warning left | - | 25, 14 |
+| 480 runs | main | first grid 1 M, second 25 M | first grid 1 M, second 50 M |
+|---|---:|---:|---:|
+| Wrong number of hot spots, runs (castings) | 27 (8) | 18 (3) | 16 (3) |
+| Of these without the warning about open maxima | 11 | 10 | 10 |
+| Prominence of the hot spots missed | 2 to 5 mm in 5 castings, 0.3 to 0.6 mm in 3 | 0.3 to 0.6 mm in 3 castings | the same |
+| Runs with the warning | 24 | 14 | 12 |
+| Time, sum | 6030 s | 2045 s | 2434 s |
+| Time, median and largest | 0.9 s, 254 s | 2.0 s, 56 s | 2.0 s, 73 s |
+| Largest peak memory | 4.75 GB | 1.25 GB | 2.3 GB |
+| Runs with a second grid, of these with the warning left | - | 25, 14 | 25, 12 |
+| Runs where a check at half the spacing would exceed the cell limit | 70 | 28 | 28 |
 
-Compared pose by pose with its own reference grid only, main is wrong in 22 runs and the branch in 4 (2 of them silent). That count is too kind to the
+The 25 runs with 50 million cells ran while small tests used the computer, so their times are rather too long. The other 455 runs are the same in
+both columns. The silent misses hardly fall against main, 10 instead of 11, but they are the small ones now. The median run gets slower.
+
+Compared pose by pose with its own reference grid only, main is wrong in 22 runs and the branch with 25 million cells in 4 (2 of them silent). That count is too kind to the
 branch, because some reference grids carry the warning themselves.
 
-The 18 wrong runs are three blocks with small holes, all 6 poses each. They show three kinds of misses:
+The 18 wrong runs with 25 million cells are three blocks with small holes, all 6 poses each. They show three kinds of misses:
 
 - **Announced (8 runs).** The warning is there after the second grid: two holes of 5 mm radius 4 mm apart (4 poses, 3 instead of 5), two crossing holes
-  (4 poses, 4 instead of 8).
+  (4 poses, 4 instead of 8). With 50 million cells, 2 of these 8 runs are right.
 - **Silent because the first grid is too coarse for the warning (4 runs).** The same two blocks in 2 poses each. The maxima have a prominence of
   0.4 to 0.6 mm in balls of 31 and 36 mm. The warning starts at half a voxel diagonal, 0.6 to 0.8 mm on the first grid. Grids of about 3 to 8 million cells
   warn, 16 million show the hot spots.
@@ -280,8 +287,11 @@ million cells, or finer where the wall needs it:
 | wheel, 12 by design | 12, 1, 1, 1 (3!) | 2 to 20 s, 0.9 GB | 12, 10, 11, 9 (3!) | 15 to 22 s, 0.9 GB | 12, 12, 12, 12, 24 to 35 s, 1.5 GB |
 | valve | 7, 4, 4, 4 (4!) | 84 to 105 s, 3.1 GB | 4, 4, 4, 4 (4!) | 44 to 52 s, 1.0 GB | 6, 4, 4, 4 (4!), 52 to 56 s, 1.6 GB |
 
-Every count of the branch that is lower than on 50 million cells has the warning. A second grid of 50 million cells finds all hot spots of the wheel, for
-about 10 s and 0.7 GB more. `REFINED_GRID_CELLS` sets the number.
+Every count that is lower with 25 million cells than with 50 million has the warning. 50 million cells find all hot spots of the wheel, for about
+10 s and 0.7 GB more. `REFINED_GRID_CELLS` sets the number.
+
+After a second grid, the hot spots take longer too: `mrf hot-spots` for the bracket needs 23 s and 1.7 GB instead of 1.4 s on main, and
+`mrf hot-spots --convergence` stops at the cell limit and asks for a coarser analysis.
 
 ## Older issues
 
@@ -299,7 +309,7 @@ Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2
 not follow the code style of the repository. `corpus2` builds the second set, `run` measures it, `cmp` compares two results, `given` uses a given
 spacing, `hs` and `hscmp` look at the hot spots, `ordq` at the wedges, `hs4` and `hs4cmp` at more
 voxels for the hot spots, `hs6` and `hs6cmp` make and compare the runs with 4, 6, 7 and 8 voxels, `hs7cmp` compares the runs with one step, `hs9` and
-`floor` make and compare the runs with a floor, `five_cli` and `conv` time the five castings, `cv` and `cvcmp` run and compare the convergence checks, `wallcmp` compares the walls, `c480` makes the runs of the whole analysis, `whole` those of the five castings and the finer references, `c480cmp` and `c480inv` compare them, `turn` and `turnhs` turn the wheel and the valve, `varb`, `adapt`, `ribs` and `sign` are the variants and the warning for ribs that were dropped, `cv5` checks the five castings, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
+`floor` make and compare the runs with a floor, `five_cli` and `conv` time the five castings, `cv` and `cvcmp` run and compare the convergence checks, `wallcmp` compares the walls, `c480` makes the runs of the whole analysis, `whole` those of the five castings and the finer references, `c480cmp`, `c480inv` and `c480sum` compare them, `turn` and `turnhs` turn the wheel and the valve, `varb`, `adapt`, `ribs` and `sign` are the variants and the warning for ribs that were dropped, `cv5` checks the five castings, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
 results in `walls_fresh_review.csv`). The first set is built
 from the shapes in [`../automatic-grid-order-2026-12-25`](../automatic-grid-order-2026-12-25/README.md), the tests of `mrf-mesh` and the castings
 of the audit.

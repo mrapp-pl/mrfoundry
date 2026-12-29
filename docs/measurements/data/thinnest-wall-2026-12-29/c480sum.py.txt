@@ -1,0 +1,11 @@
+exec(open('inv.py').read().split("print('--- first")[0].replace('print(','(lambda *a:None)('))
+D=rows('D?.r'); print(len(D),[ (r['name'],r['pose'],r.get('error')) for r in D.values() if 'error' in r])
+N={**C,**D}
+for n,d in(('main',W),('C25',C),('C50',N)):
+    b=[k for k in ks if d[k]['spots']!=best[k[0]][1]]; s=[k for k in b if U not in d[k]['warnings']]
+    t=[d[k]['s'] for k in ks]
+    print(n,'wrong',len(b),'castings',len({k[0] for k in b}),'silent',len(s),'warned',sum(U in d[k]['warnings'] for k in ks),'time',round(sum(t)),'median',np.median(t),'max',max(t),'GB',max(d[k]['gb'] for k in ks),'mean cells M',round(np.mean([d[k]['cells'] for k in ks])/1e6,2),'h/2 over limit',sum(d[k]['cells']*8>1e8 for k in ks),dict(collections.Counter((k[0],k not in s) for k in b)))
+x=[D[k] for k in D]; print('refined: s',min(r['s'] for r in x),np.median([r['s'] for r in x]),max(r['s'] for r in x),'total',sum(r['s'] for r in x),'warn left',sum(U in r['warnings'] for r in x))
+print('first cells M',sorted(round(C[k]['first']['cell_count']/1e6,1) for k in D)); print('coarser than main',sum(N[k]['h']>1.001*W[k]['h'] for k in ks), 'finer',sum(N[k]['h']<.999*W[k]['h'] for k in ks),'median ratio',np.median([N[k]['h']/W[k]['h'] for k in ks if N[k]['h']>1.001*W[k]['h']]))
+b=[k for k in ks if N[k]['spots']!=best[k[0]][1]]; print('of wrong: coarser',sum(N[k]['h']>1.001*W[k]['h'] for k in b),'main wrong too',sum(W[k]['spots']!=best[k[0]][1] for k in b))
+for k in sorted(D): print(k,C[k]['spots'],'->',D[k]['spots'],'!' if U in D[k]['warnings'] else '','true',best[k[0]][1],'main',W[k]['spots'],D[k]['s'],D[k]['gb'])

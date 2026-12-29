@@ -132,5 +132,5 @@ cell limit when the analysis did not. It then fails with a message that says so.
   first grid as an analysis with the same options, so it can run out of memory too: use it at a coarse
   spacing to estimate a finer one. Without a voxel spacing, the analysis can go on to a second grid of up
   to about 50 million cells, where hot spots stay unclear. `mrf mesh` does not show that one. In our
-  measurements such an analysis took up to about 1.7 GB.
+  measurements such an analysis took up to about 2.3 GB.
 - Close other programs.
