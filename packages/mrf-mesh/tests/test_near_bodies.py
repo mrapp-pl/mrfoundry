@@ -27,6 +27,7 @@ from mrfoundry.mesh.near_bodies import (
     NearBodiesText,
     near_bodies,
     near_bodies_warning,
+    nearest_bodies,
     read_near_bodies_message,
 )
 from mrfoundry.mesh.surface_distance import nearest_triangle
@@ -586,3 +587,37 @@ def test_the_search_finds_what_a_look_at_every_voxel_finds() -> None:
             if finer > 0.0008:
                 assert _joined(mesh, generate_voxel_grid(mesh, finer)) == ()
     assert joined > 10
+
+
+def test_the_nearest_bodies_are_those_of_all_pairs() -> None:
+    """Twelve turned boxes, up to half a meter apart, against the measurement of every pair."""
+    rng = np.random.default_rng(2681)
+    solids = []
+    for cell in rng.permutation(27)[:12]:
+        solid = _box((-0.02, -0.03, -0.04), (0.02, 0.03, 0.04))
+        turned = Rotation.random(random_state=rng).apply(solid.vertices)
+        solid.vertices = turned + 0.2 * np.array(np.unravel_index(cell, (3, 3, 3)))
+        solids.append(solid)
+    mesh = _mesh(*solids)
+    label = separate_bodies(mesh)
+    assert label.max() == 11
+    grid = generate_voxel_grid(mesh, H).grid
+    wanted = [({0, 1, 2}, set(range(3, 12))), ({11}, {4, 5}), ({7}, {3})]
+    corners_m = mesh.triangles_m
+    found = nearest_bodies(mesh, grid, label, wanted)
+    for (first, second), pair in zip(wanted, found, strict=True):
+        gaps_m = {
+            (min(a, b), max(a, b)): gap_between_m(corners_m[label == a], corners_m[label == b], 1.0)
+            for a in first
+            for b in second
+        }
+        least_m = min(gaps_m.values())
+        assert least_m * (1.0 - 1e-9) <= pair.gap_m <= 1.01 * least_m
+        assert gaps_m[pair.bodies] <= 1.01 * least_m
+        assert not pair.joined
+        # The place lies in the middle of the gap, up to half a voxel diagonal.
+        for body in pair.bodies:
+            tree = TriangleBvh(mesh.vertices_m, mesh.faces[label == body])
+            away_m = float(tree.nearest(np.array([pair.place_m]))[0][0])
+            assert away_m <= 0.5 * pair.gap_m + 0.51 * H * 3**0.5
+    assert nearest_bodies(mesh, grid, label, []) == ()

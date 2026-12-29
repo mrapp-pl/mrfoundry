@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -600,6 +601,21 @@ def test_a_changed_input_file_needs_a_new_estimate(
     assert not bench.results.exists()
 
 
+def test_a_missing_project_file_needs_a_new_estimate(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    bench.project.unlink()
+
+    dialog.start()
+    _end(qapp, dialog)
+
+    assert "was not found" in dialog.message_label.text()
+    assert not dialog.start_button.isEnabled()
+    assert dialog.estimate_button.isEnabled()
+
+
 @pytest.mark.parametrize(
     ("kind", "reason"), [("full", "not enough free disk space"), ("too large", "would need up to")]
 )
@@ -951,6 +967,232 @@ def test_an_error_goes_when_the_project_is_changed(
     assert dialog.details_text.toPlainText() == ""
 
 
+# -- the keyboard ------------------------------------------------------------------------------
+
+
+def _activate(window: QWidget) -> None:
+    from PySide6.QtTest import QTest
+
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "the keys need an active window"
+
+
+def _press(qapp: QApplication, key: str) -> None:
+    """Press ``key`` in the widget that has the focus."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    focused = qapp.focusWidget()
+    assert focused is not None
+    QTest.keyClick(focused, getattr(Qt.Key, f"Key_{key}"))
+
+
+def _select_all(label: QWidget) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    assert label.hasFocus()
+    QTest.keyClick(label, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyRelease(label, Qt.Key.Key_Control)
+
+
+def _press_button(qapp: QApplication, button: QWidget) -> None:
+    """Go to ``button`` with Tab and press the space bar."""
+    for _stop in range(20):
+        if button.hasFocus():
+            _press(qapp, "Space")
+            return
+        _press(qapp, "Tab")
+    pytest.fail("Tab does not reach the button")
+
+
+def _start_held(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    point: str,
+) -> None:
+    """Start a run with the keyboard and wait until it is held at ``point``."""
+    _hold_run(monkeypatch, bench, point)
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    _activate(dialog)
+    _press_button(qapp, dialog.start_button)
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
+
+
+def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _activate(dialog)
+    dialog.notes_label.setFocus()
+    stops = [qapp.focusWidget()]
+    for _stop in range(20):
+        _press(qapp, "Tab")
+        if qapp.focusWidget() is stops[0]:
+            break
+        stops.append(qapp.focusWidget())
+
+    assert stops == [
+        dialog.notes_label,
+        dialog.project_edit,
+        dialog.inputs_edit,
+        dialog.inputs_button,
+        dialog.profile_edit,
+        dialog.profile_button,
+        dialog.results_edit,
+        dialog.results_button,
+        dialog.message_label,
+        dialog.details_text,
+    ]
+
+
+def test_after_stop_the_focus_is_on_the_message(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_held(qapp, dialog, bench, monkeypatch, job_helpers.PROGRESS)
+    assert dialog.message_label.hasFocus()  # since the start
+    asked = _answer(monkeypatch, "Yes")
+    gained: list[object] = []
+
+    def keep(_old: object, new: object) -> None:
+        gained.append(new)
+
+    qapp.focusChanged.connect(keep)
+    _press_button(qapp, dialog.end_button)
+    qapp.focusChanged.disconnect(keep)
+
+    assert gained == [dialog.end_button, dialog.message_label]  # never "Cancel", not even briefly
+    assert dialog.message_label.text().startswith("Stopping after the current time step.")
+    _press(qapp, "Space")
+    _press(qapp, "Space")
+    assert asked == []
+    bench.let_go()
+    _end(qapp, dialog)
+    assert dialog.message_label.hasFocus()
+    assert dialog.message_label.text() == "The results file out.h5 was written."
+
+
+def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    _activate(dialog)
+    dialog.notes_label.setFocus()
+
+    _press_button(qapp, dialog.estimate_button)
+    assert dialog.message_label.hasFocus()
+    _press_button(qapp, dialog.cancel_button)
+    assert dialog.message_label.hasFocus()
+    _end(qapp, dialog)
+    assert dialog.message_label.hasFocus()
+    assert "The estimate was canceled." in dialog.message_label.text()
+
+    _press_button(qapp, dialog.estimate_button)
+    _end(qapp, dialog)
+    assert dialog.message_label.hasFocus()
+    assert dialog.message_label.text().startswith("Check the estimate")
+
+    bench.write("unknown_key = 1\n" + helpers.INPUTS)
+    _press_button(qapp, dialog.estimate_button)
+    _end(qapp, dialog)
+    assert dialog.message_label.hasFocus()
+    assert "cannot be used" in dialog.message_label.text()
+
+
+def test_a_button_that_goes_at_the_end_of_the_run_gives_the_focus_to_the_message(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_held(qapp, dialog, bench, monkeypatch, job_helpers.SIMULATED)
+    dialog.cancel_button.setFocus()
+
+    bench.let_go()
+    _end(qapp, dialog)
+
+    assert dialog.message_label.hasFocus()
+
+
+def test_a_focus_that_the_user_has_put_elsewhere_stays(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_held(qapp, dialog, bench, monkeypatch, job_helpers.PROGRESS)
+    dialog.details_text.setFocus()
+    dialog.end_early()
+    assert dialog.details_text.hasFocus()
+
+    bench.let_go()
+    _end(qapp, dialog)
+
+    assert dialog.details_text.hasFocus()
+
+
+def test_the_progress_leaves_a_message_that_is_being_read(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QWidget
+
+    from mrfoundry.app import solidification_dialog
+
+    _start_held(qapp, dialog, bench, monkeypatch, job_helpers.PROGRESS)
+    label = dialog.message_label
+    first = dialog._progress
+    assert first is not None
+
+    def report(steps: int) -> str:
+        """Report ``steps`` more time steps; return the message that belongs to them."""
+        progress = replace(
+            first, step_count=first.step_count + steps, time_s=first.time_s + 100.0 * steps
+        )
+        dialog._on_progress(progress)
+        assert dialog.progress_bar.value() == progress.step_count  # the bar always goes on
+        return dialog.message_text()
+
+    monkeypatch.setattr(solidification_dialog, "_READING_TIME_S", 1000.0)
+    dialog._progress = None
+    dialog._update()
+    assert label.hasFocus()
+    assert not dialog.end_button.isEnabled()
+    assert report(0) == label.text()  # the first progress is shown at once
+    assert dialog.end_button.isEnabled()
+
+    shown = label.text()
+    assert report(1) != shown
+    assert label.text() == shown
+
+    monkeypatch.setattr(solidification_dialog, "_READING_TIME_S", 0.0)
+    assert report(2) == label.text()  # the time is over
+    _select_all(label)
+    selected = label.selectedText()
+    assert selected
+    shown = label.text()
+    assert report(3) != shown
+    label.grab()  # Qt drops a selection only when it lays out the new text
+    assert label.text() == shown
+    assert label.selectedText() == selected
+
+    other = QWidget()
+    other.show()
+    _activate(other)
+    assert not label.hasFocus()
+    assert report(4) != shown
+    label.grab()
+    assert label.text() == shown  # also while the user is in another window
+    assert label.selectedText() == selected
+    other.close()
+    _activate(dialog)
+
+    monkeypatch.setattr(solidification_dialog, "_READING_TIME_S", 1000.0)
+    dialog.details_text.setFocus()
+    assert report(5) == label.text()
+
+    label.setFocus()
+    _select_all(label)
+    assert label.hasSelectedText()
+    dialog.end_early()  # what the user asked for is said at once
+    assert label.text().startswith("Stopping")
+
+
 # -- texts -------------------------------------------------------------------------------------
 
 
@@ -995,6 +1237,7 @@ def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
     environment = "20 W/(m2*K), environment 300 K (26.85 °C)"
     for line in (
         "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side)",
+        "Direction that is up: +Z, from the input file",
         "Mold above the open top: 0 mm",
         f"Open metal surface: {environment}, sources: Fake2000",
         f"Side z_max: {environment}, no source",
@@ -1002,6 +1245,82 @@ def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
         "riser.stl, unit mm, open top",
     ):
         assert line in shown
+
+
+_OPEN_TOP = "open_casting_top = true\nmold_above_open_top_m = 0.0\n"
+_OPEN_METAL = '\n[outer.open_metal]\nkind = "adiabatic"\n'
+
+
+@pytest.mark.parametrize(
+    ("mold_top", "up", "english", "polish"),
+    [
+        ("+z", "", "+Z, the mold top of the project", "+Z, góra formy z projektu"),
+        (
+            "-x",
+            "",
+            "\N{MINUS SIGN}X, the mold top of the project",
+            "\N{MINUS SIGN}X, góra formy z projektu",
+        ),
+        (None, "up = [0, 0, 2]\n", "+Z, from the input file", "+Z, z pliku danych"),
+        (
+            "-y",
+            "up = [0, -1, 0]\n",
+            "\N{MINUS SIGN}Y, from the input file",
+            "\N{MINUS SIGN}Y, z pliku danych",
+        ),
+    ],
+)
+def test_the_direction_that_is_up_is_named_with_its_source(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    capsys: pytest.CaptureFixture[str],
+    mold_top: MoldUpAxis | None,
+    up: str,
+    english: str,
+    polish: str,
+) -> None:
+    from mrfoundry.app.project_panel import MOLD_TOP_LABELS
+
+    if mold_top is not None:
+        _change(bench, mold_top=mold_top)
+        assert english.startswith(MOLD_TOP_LABELS[mold_top])  # as the main window writes it
+    # The top of the casting itself is open: it is a cube, so every direction will do.
+    bench.write(up + _OPEN_TOP + helpers.fake.INPUTS + _OPEN_METAL)
+
+    _estimate(qapp, dialog, bench)
+
+    shown = dialog.details_text.toPlainText().splitlines()
+    assert [line for line in shown if "that is up" in line] == [
+        f"• Direction that is up: {english}"
+    ]
+
+    # The command has a rule of its own for the source; both must say the same.
+    capsys.readouterr()
+    files = [str(bench.project), "--inputs", str(bench.inputs), "--profile", str(bench.profile)]
+    assert cli.main(["solidify", *files, "--estimate-only"]) == cli.EXIT_OK
+    printed = capsys.readouterr().out.splitlines()
+    (command,) = [line for line in printed if line.startswith("input up: ")]
+    in_the_window = english.replace("\N{MINUS SIGN}", "-").casefold()
+    assert command.removeprefix("input up: ") == in_the_window
+
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert f"• Kierunek do góry: {polish}" in dialog.details_text.toPlainText().splitlines()
+
+
+def test_without_an_open_top_the_direction_that_is_up_is_not_named(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _change(bench, mold_top="+z")
+    bench.write("up = [0, 0, 1]\n" + helpers.INPUTS)
+
+    _estimate(qapp, dialog, bench)
+
+    shown = dialog.details_text.toPlainText()
+    assert "Sand thickness" in shown
+    assert "that is up" not in shown
 
 
 def test_temperatures_of_the_profile_are_shown_with_their_origin(

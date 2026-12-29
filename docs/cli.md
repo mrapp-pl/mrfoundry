@@ -144,6 +144,20 @@ enclosed by the surface is wrong: inconsistent orientation, inverted normals of 
 of one of its bodies, overlapping bodies, or a body that runs through itself.
 For a STEP file the output has `reader: step` and the unit read from the file.
 
+A model of more than one separate body has one more line, also in `mrf info` and `mrf analyze`:
+
+```text
+separate bodies: 2, of 320 cm3 and 0.027 cm3
+```
+
+It is not a warning, because several castings in one file are allowed. But a small fragment that was
+forgotten beside the casting, as in this example, makes the voxels of the automatic grid so small that
+the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one. With
+`at most` before a volume the body consists of overlapping parts, and the overlap is counted more
+than once. With more than four bodies the line has only the largest and the smallest volume. A closed
+sheet without a thickness holds no metal and is not counted. The line gives no volumes when a body runs through itself. There is no line when the surface is not watertight or
+its triangles are not consistently oriented.
+
 ### `mrf analyze`
 
 Builds the voxel grid of the project's model, computes the distance field and the
@@ -217,6 +231,7 @@ modulus volume: exact, from the part of every voxel that is metal
 shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
+flat walls along the grid axes: no thickness error on the grid; these walls make up about 100 % of the surface
 timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
 total time: 0.416 s
 ```
@@ -238,6 +253,29 @@ how the volume was taken
 - `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
   line then gives the difference from the volume of the model, an error that the modulus carries. A
   warning says what to do.
+
+The `flat walls along the grid axes:` line says how thick the grid makes the walls. Only the outer
+faces of the model lie on voxel faces, so an inner wall can be up to one voxel too thick or too
+thin, although enough voxels lie across it. The line names the wall with the largest relative error:
+where it is, its true thickness, the thickness on the grid and its area. There is no limit and no
+warning: a large error of a wall with a small area can be a step that does not matter. The line also
+says how much of the surface these walls make up. The rest is not compared: curved walls, walls
+oblique to the grid, and walls beside a gap that the grid closes. When a voxel spacing down to half
+of the present one gives a smaller error, the line names it, with the largest error it leaves on
+these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
+line `flat walls missing on the grid:` then gives the number of such walls and the one with the
+largest area. The proposed voxel spacing does not take these into account. For a U profile with walls
+9 and 12 mm thick:
+
+```text
+$ mrf analyze u_profile.mrcast --spacing-mm 1.6
+...
+flat walls along the grid axes: largest thickness error 6.7 %: the wall from x = 0 to 9 mm is too thick on the grid (9 mm thick, 9.6 mm on the grid = 6 voxels, area 22.5 cm2); these walls make up about 100 % of the surface; --spacing-mm 1 would leave no error on them, with 3.7 times as many voxels
+...
+```
+
+Only `mrf analyze` prints these lines. They are not stored, so `mrf info`, the app and the report do
+not show them.
 
 The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
@@ -444,7 +482,7 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 Prints the project: name, schema version (the one stored in the file, also when it is older than
 the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `timings:`
+every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `separate bodies:`, `flat walls along the grid axes:`, `timings:`
 and `total time:`), and last the state of the eleven workflow steps (see below).
 A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
@@ -501,7 +539,7 @@ declares no length unit, without `--unit`, and when the desktop app made the pro
 STEP file. A project of an STL file created before the program recorded this shows the unit alone.
 If the model is not in millimeters, import it again with `--unit`.
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last ones, `separate bodies:`, `flat walls along the grid axes:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
@@ -765,6 +803,7 @@ min prominence: 6.928 mm
 zones: 2
 zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
 zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
+radii: the largest sphere at a zone can have a radius up to 3.464 mm larger than r because of the voxel grid
 necks: 1
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here)
 volumes: exact, from the part of every voxel that is metal
@@ -793,8 +832,15 @@ counterpart on the other grid and, for every match, the offset (the distance fro
 h to the position region at h/2) is within its limit. The shift alone does not decide it (see the
 glossary), so each `match:` line also gives the offset and its limit, and the last lines give the
 largest of each and `result: converged` or `result: not converged: the hot spots depend on the
-grid`. The necks count as well (`the necks depend on the grid`): each `neck match:` line gives the
-radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
+grid`. When the two grids agree but the one at h/2 has a warning, the line is `result: no difference
+found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
+resolves is missing on both. A warning that some metal could belong to several zones does not count
+here, nor does one about a section thinner than the estimated thinnest wall when the grid at h/2 has
+at least 4 voxels across that section. With warnings only about the grid at h the line stays
+`result: converged` and ends with `(the
+grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
+start with `at h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on
+the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones
 meet around a point, the position of the grid decides which of them touch, so a neck on one grid
@@ -828,7 +874,8 @@ For another route it is how much more than the smaller deficit the grid with tha
 most. For two deficits that are equal apart from rounding it is the smaller of the limits for a rise
 and for a fall.
 
-The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It is
+The `route result:` line is a verdict of its own; `result:` does not depend on the risers. Where the
+routes agree but `result:` is not `converged`, it is `no difference found, but not confirmed`. It is
 `not converged` when a zone is fed on one grid only, or when a largest deficit changes by more than
 its limit. A warning then names the zone, the routes and the deficits, and says what to do: a riser
 of its own for a zone fed on one grid only; otherwise plan for at least the larger deficit, or check
@@ -854,7 +901,7 @@ match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm,
 match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm
 neck match: zones 1-2 at h = zones 1-2 at h/2: radius 3 -> 4 mm, change 1 mm (limit 3.859 mm), true radius 0 to 6.464 mm by the grid at h, 3.606 to 5.732 mm at h/2
 largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
-result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the necks change by no more than their limits, which does not show that a radius is accurate (see the true radius that each grid allows)
+result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the necks change by no more than their limits, which does not show that a radius is accurate (see the true radius that each grid allows) (the grid at h has 1 warning)
 feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm
@@ -885,16 +932,21 @@ in assembly coordinates, a position takes more (`12021`, not `12020`).
 
 Per zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
 modulus `M` of the zone, the cooling area and the contact area, the shape factor `k` and the number
-of warnings of the zone. A value that is missing is printed as `-`: zone 1 above has no prominence,
-and the same holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for
-comparison only, not a classification of the shape. A zone that warns about its thick part also has
-`M thick part = ... mm` after `M`, the modulus to use for its riser. A zone that warns about
-undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that could as
-well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
-`--convergence`, `undecided:` lines give the same for the zones at h/2 when one warning stands for
-more than four of them. The `volumes:` line says whether the volumes are exact, estimated in part or
-counted in whole voxels, as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it
-joins and the neck radius.
+of warnings of the zone. `r` is taken at a voxel center, so it can be up to half a voxel diagonal
+below the radius of the largest inscribed sphere of the triangle mesh, and never above it; the
+`radii:` line gives that limit in millimeters. Here `r` is 18 mm where the radius is 20 mm. When the
+distances were not measured to the surface, or by an earlier version that could measure them to
+another surface, the line says that the uncertainty is not known. A value that is missing is printed
+as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when they cannot be
+determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
+that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
+its riser. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the
+share of its volume that could as well belong to those zones
+([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
+give the same for the zones at h/2 when one warning stands for more than four of them. The
+`volumes:` line says whether the volumes are exact, estimated in part or counted in whole voxels,
+as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the
+neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
@@ -1037,8 +1089,9 @@ that names it. Each of these five values has an option `--...-source` (for examp
 for the BibTeX key of the source it comes from; repeat it for several keys. The keys of a value
 are on its `input` line, and the `source keys` line at the end lists all of them once;
 `(no key given)` stands where there is none. The command checks only the form of a key, not whether
-it exists in a bibliography. A value without a key is used, and a `warning:` says that the result
-has low confidence. A source key for a value that is not given is a usage error.
+it exists in a bibliography. A value without a key is used, and one
+`warning:` lists all of them with their options and says that the result has low confidence. A
+source key for a value that is not given is a usage error.
 
 - `--margin-basis modulus`: the margin multiplies the modulus of the zone.
 - `--margin-basis time`: the margin multiplies the solidification time. This needs
@@ -1100,8 +1153,7 @@ riser modulus: 22 mm
 riser volume: 1045.36 cm3
 feed volume check: not run (needs --fed-volume-cm3, --feed-efficiency, --shrinkage)
 source keys: (no key given)
-warning: riser_modulus_margin = 1.1 was given without a source (TODO(source)); the result has low confidence
-warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
+warning: these 2 values were given without a source, so the result has low confidence: margin (--margin-source), height-to-diameter ratio (--height-to-diameter-source); give the BibTeX key of the source with the option in parentheses
 ```
 
 The feed volume check runs only when `--fed-volume-cm3`, `--feed-efficiency` and `--shrinkage` are
@@ -1135,9 +1187,8 @@ feed volume available: 313.609 cm3
 feed volume required: 604.536 cm3
 minimum riser volume: 2500 cm3
 source keys: FakeMargin2000, FakeShrinkage2000
-warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
-warning: the riser can give 0.0003136094866446012 m3 but the fed zone and the riser need 0.0006045364955482005 m3; the riser needs at least 0.0025 m3
-warning: riser_feed_efficiency = 0.3 was given without a source (TODO(source)); the result has low confidence
+warning: these 2 values were given without a source, so the result has low confidence: height-to-diameter ratio (--height-to-diameter-source), feed efficiency (--feed-efficiency-source); give the BibTeX key of the source with the option in parentheses
+warning: the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; the riser needs at least 0.0025 m3
 ```
 
 The results go to stdout and the warnings to stderr. Zero, a negative number, NaN and infinity are
@@ -1209,7 +1260,7 @@ compared.
 All values in the input file are in SI units (meters, kilograms, seconds), and points and levels are
 in the coordinates of the model. The module docstring of
 [`mrfoundry.app.gating_input_file`](../packages/mrf-app/src/mrfoundry/app/gating_input_file.py)
-lists every key. A value without source keys is used and gives a warning.
+lists every key. A value without source keys is used; one warning lists all such values with their fields.
 
 **Every value in this example is fictitious**: none is a value of a real alloy, foundry or filter,
 and the source keys name no real source. Do not copy them. The project is the 120 x 80 x 40 mm
@@ -1359,7 +1410,8 @@ warning: the volume profile covers the casting alone: the risers fill together w
   When they are too large, another input is wrong, for example a riser volume typed in cm3 instead
   of m3.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
-  them, with those of reading the casting model. When several warnings have the same text, each of
+  them, with those of reading the casting model. The values without a source share one warning; the
+  JSON and HTML output have one for each value. When several warnings have the same text, each of
   these lines has the code of the warning before the text. With `mold_class = "permanent"`, for
   example, the warning about the choke formula is printed as `warning: out_of_range: ...` and as
   `warning: low_confidence: ...`.
@@ -1506,7 +1558,7 @@ input body riser 1: riser, 20 x 20 x 20 mm, riser.stl
 material fictitious_alloy: alloy, solid density 1000 kg/m3, melting temperature 800 K (526.85 degC), latent heat 50000 J/kg, specific heat 100 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 10 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
 material fictitious_sand: sand, solid density 1000 kg/m3, specific heat 1000 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 1 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
 contact fictitious_alloy with fictitious_sand: heat transfer coefficient 1000 W/(m2*K)
-casting size in voxels: 40 x 40 x 40 mm
+casting size on the voxel grid: 40 x 40 x 40 mm
 voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
 estimate memory: 2.3 MB
@@ -1524,7 +1576,7 @@ body riser 1: riser, solid after 3.485 s, volume 8 cm3
 note on body riser 1: riser 'riser 1' was solid after 3.485 s, before the casting (6.416 s): from then on it feeds nothing
 last place to freeze: x 17.5, y 17.5, z 22.5 mm, in the casting
 warnings: 5, 3 of them printed before the run
-warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In 65 test cases with fictitious materials and a layer of 0 to 1 voxels the last solidification time was up to 386 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
+warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In 65 test cases with fictitious materials and a layer of 0 to 1 voxels the last solidification time was up to 386 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. It takes voxels of about 0.00063 m or smaller to avoid this. A run without this warning can still be inexact: compare the times of two voxel sizes
 warning: the alloy freezes at one temperature, so the time between liquidus and solidus of a cell is only the time that the front takes to cross a voxel, with any voxel size
 wrote cube.h5
 ```
@@ -1561,12 +1613,15 @@ wrote cube.h5
   `mrf solidify ... | tee log`, because a Ctrl-C in the terminal ends `tee` as well; `tee -i` goes on.
 - **`casting:` and `body ...:`** give the time and the volume of each metal body. Two risers in one
   model file, or a whole gating system, are one body with one time, that of the last of them: give each
-  riser a table `[[bodies]]` of its own. For a riser file with several bodies, a `warning:` before the
-  run says so. Chills, sleeves and cores have no line. The volume counts the
-  voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
+  riser a table `[[bodies]]` of its own. Two castings in one model have one time too, and every riser is
+  compared with it. For a riser file or a casting with several bodies, a `warning:` before the run says
+  so. Castings that a runner in the same model joins are one body and give no warning. Chills, sleeves
+  and cores have no line. The volume counts the voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
 - **`note on body ...:`** comes for each riser that was solid before the last voxel of the casting. It
   compares the calculated times, without a threshold, and is no verdict: another riser may feed the
   part that freezes later, and a small difference can come from the voxels.
+  If the model of the casting holds separate bodies, the note adds that the riser is compared with all
+  of them together.
 - **`thermocouple ...:`** has the material that the point lies in, its highest temperature and that at
   the end. The whole curve is only in the results file; a `note:` says so when there is none.
 - **A model whose surface runs through itself**, or that has overlapping bodies in one file, is
@@ -1589,8 +1644,9 @@ wrote cube.h5
   after:` then says `not reached`, with the share of the metal that was not solid.
 - **The volume** is that of the voxels. It differs from the volume of the model when they are coarse.
 - **The warnings** go to stderr in full; the `warnings:` line counts them, those before the run
-  included. In the example the voxels
-  are far too coarse, and a warning says so: the times printed are then wrong, not only less exact.
+  included. The two temperatures share one line when both have no source; the results file has one
+  warning for each. In the example the voxels are far too coarse, and a warning says so: the times
+  printed are then wrong, not only less exact.
 - **The results file** (`-o`) holds the whole result as HDF5, described in
   [solidification-results-format.md](solidification-results-format.md). It holds every
   warning of the run. An existing file is

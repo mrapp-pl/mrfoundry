@@ -60,8 +60,9 @@ Cancelling
 ----------
 
 ``check_cancelled`` is called before every stage and before every time step, those of the trial
-included (ADR 0018), and during the search for separate bodies in a riser. It raises to stop the
-run; the exception reaches the caller unchanged. Any other single stage or step is not interrupted.
+included (ADR 0018), and during the search for separate bodies in the casting or a riser. It
+raises to stop the run; the exception reaches the caller unchanged. Any other single stage or step
+is not interrupted.
 
 Progress and stopping
 ---------------------
@@ -134,25 +135,25 @@ import statistics
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import ROUND_DOWN, Context
 from enum import StrEnum
 from functools import partial
 from numbers import Integral, Real
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Any, Final, Literal, Protocol
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
-from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
-from mrfoundry.geometry.separate_bodies import separate_bodies
-from mrfoundry.geometry.shells import find_shells
+from mrfoundry.geometry.separate_bodies import metal_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
     DomainBody,
@@ -163,8 +164,22 @@ from mrfoundry.mesh import (
     generate_material_domain,
     generate_voxel_grid,
 )
-from mrfoundry.mesh.generate import MAX_CELLS
-from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID
+from mrfoundry.mesh.alignment import COUNT_RTOL
+from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.generate import (
+    CELL_LIMIT_QUANTITY,
+    MAX_CELLS,
+    WALL_ESTIMATE_QUANTITY,
+    finer_spacing_possible,
+)
+from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID, fitting_spacing_m
+from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
+    HIDDEN_SECTION_QUANTITY,
+    MIN_VOXELS_ACROSS_WALL,
+    wall_count_band_voxels,
+)
 from mrfoundry.project import AnalysisWarning, LoadedProject, load_project
 from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
 from mrfoundry.solid import (
@@ -202,6 +217,7 @@ from mrfoundry.workflow.model_import import (
 )
 
 __all__ = [
+    "AUTO_SPACING_CELL_BUDGET",
     "CASTING_BODY_NAME",
     "METAL_BYTES_PER_CELL",
     "MOLD_HEIGHT_QUANTITY",
@@ -213,6 +229,7 @@ __all__ = [
     "PROFILE_MATERIALS_QUANTITY",
     "RISER_COMPARISON_LIMITS",
     "RUN_BYTES_PER_CELL",
+    "SEPARATE_CASTINGS_QUANTITY",
     "SEPARATE_RISERS_QUANTITY",
     "STAGE_MATERIAL_DOMAIN",
     "STAGE_RUN_ESTIMATE",
@@ -240,6 +257,7 @@ __all__ = [
     "SolidificationInputs",
     "SolidificationOrder",
     "SolidificationRun",
+    "SpacingSource",
     "StopRequest",
     "compare_risers_with_casting",
     "prepare_solidification",
@@ -247,7 +265,7 @@ __all__ = [
 ]
 
 WORKFLOW_NAME: Final = "mrfoundry.workflow.run_solidification"
-WORKFLOW_VERSION: Final = "1"
+WORKFLOW_VERSION: Final = "2"
 """Version of this step. Bump it whenever the same input would give other results."""
 
 STAGE_MATERIAL_DOMAIN: Final = "material_domain"
@@ -317,6 +335,31 @@ TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
 
+AUTO_SPACING_CELL_BUDGET: Final = 500_000
+"""Cells, with the mold, that an automatic voxel spacing uses even where the thinnest wall needs
+fewer.
+
+A software parameter, not a physical constant: a compromise between error and run time, chosen from
+runs of 11 castings with invented materials. Four voxels across the thinnest wall alone gave a last
+solidification time that was up to 27 % too long on small compact castings, after less than a
+second. With this many cells it was 2 to 4 % for the same ones, in about a minute. It is a
+number of cells and not a time, so that the same input gives the same result on every computer.
+"""
+
+MIN_VOXELS_LEFT_ACROSS_WALL: Final = 2.0
+"""Fewest voxels across the thinnest wall for a spacing that the cell limit sets, not the caller.
+
+A numerical criterion, not a physical constant. A wall of at least two voxels has two layers of
+cells wherever it lies on the grid. Below that it can have a single layer: no cell is then without
+contact with the mold, and the grid can make the wall a third thinner or thicker. In test runs with
+invented materials the last solidification time of a tray with 4 mm walls was 17 % too long with 2
+voxels and 86 % with 1.5.
+"""
+
+type SpacingSource = Literal["given", "thinnest_wall", "cell_budget", "cell_limit"]
+"""What set the voxel spacing: the caller, the thinnest wall, :data:`AUTO_SPACING_CELL_BUDGET` or
+the limit ``max_cells``."""
+
 PROGRESS_INTERVAL_S: Final = 0.2
 """Shortest wall-clock time between two reports of the progress. A numerical parameter: short for
 the eye, long compared with drawing a progress bar."""
@@ -336,6 +379,9 @@ MOLD_HEIGHT_QUANTITY: Final = "mold_height_above_open_top_m"
 
 UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
 """Quantity of the warning that a side has no sand, but the casting does not reach it."""
+
+SEPARATE_CASTINGS_QUANTITY: Final = "separate_bodies_in_casting"
+"""Quantity of the warning that the casting consists of separate bodies, which share one time."""
 
 SEPARATE_RISERS_QUANTITY: Final = "separate_bodies_in_riser"
 """Quantity of the warning that one riser consists of separate bodies, which share one time."""
@@ -418,7 +464,8 @@ class SolidificationInputs:
         bodies: the bodies besides the casting.
         materials: the resolved materials by id; from the profile when left out.
         mold_type: mold type for the parameters of the profile, if they depend on it.
-        spacing_m: voxel edge length of the grid; chosen from the thinnest wall when left out.
+        spacing_m: voxel edge length of the grid. When left out, it is chosen from the thinnest
+            wall, and finer where :data:`AUTO_SPACING_CELL_BUDGET` cells allow it.
         thinnest_wall_m: known thickness of the thinnest wall, instead of the estimate.
         outer: conditions on the outer sides of the mold box, adiabatic when left out, and on
             the open tops, which have no default. The mold beside the shaft above an open top
@@ -728,29 +775,40 @@ class RiserComparison:
             return None
         return self.riser_time_s - self.casting_time_s
 
-    def describe_early(self) -> str | None:
+    def describe_early(self, *, separate_castings: bool = False) -> str | None:
         """One line for a riser that was solid before the casting, ``None`` for any other.
 
         An observation of the calculated times for the table of results, not a warning and without a
         threshold: a riser can rightly be solid before a part of the casting that another riser
         feeds, and a small lead can come from the grid (:data:`RISER_COMPARISON_LIMITS`). Only
         times that are equal but for the rounding of the calculation count as equal.
+
+        Args:
+            separate_castings: whether the run warned that the casting model holds separate bodies
+                (:data:`SEPARATE_CASTINGS_QUANTITY`). The line then says that the riser is
+                compared with all of them together.
         """
         if self.order is not SolidificationOrder.BEFORE:
             return None
         assert self.riser_time_s is not None
+        more = (
+            ". The casting model holds separate bodies, and the riser is compared with all of them "
+            "together: the casting that this riser feeds may have been solid first"
+            if separate_castings
+            else ""
+        )
         if self.casting_time_s is None:
             riser_s, end_s = _told_apart(self.riser_time_s, self.end_time_s)
             return (
                 f"riser {self.name!r} was solid after {riser_s} s, before the casting (part of it "
-                f"not solid at the end of the run, {end_s} s): from then on it feeds nothing"
+                f"not solid at the end of the run, {end_s} s): from then on it feeds nothing{more}"
             )
         if math.isclose(self.riser_time_s, self.casting_time_s, rel_tol=_TIME_ROUNDING_RTOL):
             return None
         riser_s, casting_s = _told_apart(self.riser_time_s, self.casting_time_s)
         return (
             f"riser {self.name!r} was solid after {riser_s} s, before the casting "
-            f"({casting_s} s): from then on it feeds nothing"
+            f"({casting_s} s): from then on it feeds nothing{more}"
         )
 
     def describe(self) -> str:
@@ -918,10 +976,12 @@ class PreparedSolidification:
     Attributes:
         domain: the domain of casting and mold.
         estimate: what the run will take.
+        spacing_source: what set the voxel spacing.
     """
 
     domain: GeneratedMaterialDomain
     estimate: RunEstimate
+    spacing_source: SpacingSource
     _inputs: SolidificationInputs
     _materials: Mapping[str, ResolvedMaterial]
     _pour: _Temperature
@@ -1124,33 +1184,95 @@ def prepare_solidification(
         mesh = model
 
     stages.start(STAGE_GRID_GENERATION)
-    grid = generate_voxel_grid(
-        mesh,
-        inputs.spacing_m,
-        thinnest_wall_m=inputs.thinnest_wall_m,
-        max_cells=limits.max_cells,
-    )
-    stages.start(STAGE_MATERIAL_DOMAIN)
     casting = MoldAssemblyBody(CASTING_BODY_NAME, BodyRole.CASTING, mesh)
     bodies = (casting, *inputs.bodies)
-    domain = generate_material_domain(
-        [
-            DomainBody(
-                body.name, body.role.category, body.material or given.alloy_id, body.surface_mesh
-            )
-            for body in bodies
-        ],
-        grid.grid,
-        sand_thickness_m=given.sand_thickness_m,
-        sand_material=given.sand_material,
-        open_tops=open_tops,
-        up=up,
-        mold_above_open_top_m=inputs.mold_above_open_top_m,
-        max_cells=limits.max_cells,
-    )
+    domain_bodies = [
+        DomainBody(
+            body.name, body.role.category, body.material or given.alloy_id, body.surface_mesh
+        )
+        for body in bodies
+    ]
+
+    metal = [body for body in domain_bodies if body.category.is_metal]
+
+    def fitting_m(
+        which: Sequence[DomainBody] = domain_bodies, max_cells: int = limits.max_cells
+    ) -> float | None:
+        return fitting_spacing_m(
+            which,
+            mesh.bounds_m,
+            sand_thickness_m=given.sand_thickness_m,
+            open_tops=open_tops,
+            up=up,
+            mold_above_open_top_m=inputs.mold_above_open_top_m,
+            max_cells=max_cells,
+        )
+
+    try:
+        grid = generate_voxel_grid(
+            mesh,
+            inputs.spacing_m,
+            thinnest_wall_m=inputs.thinnest_wall_m,
+            max_cells=limits.max_cells,
+        )
+    except CellLimitError as error:
+        if inputs.spacing_m is None:
+            raise
+        raise _with_fitting_spacing(error, fitting_m(), mesh) from None
+    source: SpacingSource = "given" if inputs.spacing_m is not None else "thinnest_wall"
+    if source == "thinnest_wall" and finer_spacing_possible(grid.warnings):
+        # A long core is cut off at the end of the mold, so its size does not use up the budget.
+        budget_m = fitting_m(metal, AUTO_SPACING_CELL_BUDGET)
+        limit_m = fitting_m()
+        if budget_m is not None and limit_m is not None:
+            finest_m = max(budget_m, limit_m)
+            if finest_m < grid.grid.max_spacing_m:
+                source = "cell_budget" if budget_m > limit_m else "cell_limit"
+                grid = _finer_grid(mesh, inputs, limits, finest_m, source)
+    elif source == "thinnest_wall":
+        source = "cell_limit"
+        _require_two_voxels_across_wall(
+            grid, f"the casting alone reaches max_cells={limits.max_cells}", "raise max_cells"
+        )
+    stages.start(STAGE_MATERIAL_DOMAIN)
+
+    def domain_on(grid: GeneratedVoxelGrid) -> GeneratedMaterialDomain:
+        return generate_material_domain(
+            domain_bodies,
+            grid.grid,
+            sand_thickness_m=given.sand_thickness_m,
+            sand_material=given.sand_material,
+            open_tops=open_tops,
+            up=up,
+            mold_above_open_top_m=inputs.mold_above_open_top_m,
+            max_cells=limits.max_cells,
+            finer_possible=source != "cell_limit",
+        )
+
+    too_large: CellLimitError | None = None
+    try:
+        domain = domain_on(grid)
+    except CellLimitError as error:
+        if inputs.spacing_m is not None:
+            raise _with_fitting_spacing(error, fitting_m(), mesh) from None
+        # Without the traceback, which would keep the arrays of the first attempt.
+        too_large = error.with_traceback(None)
+    if too_large is not None:
+        without_m = fitting_m(metal)
+        # A core or chill is cut off at the end of the mold, but its whole box has to fit.
+        long = [
+            body.name
+            for body in domain_bodies
+            if not body.category.is_metal
+            and without_m is not None
+            and ((with_m := fitting_m([*metal, body])) is None or with_m > without_m)
+        ]
+        grid = _coarser_grid(mesh, grid, too_large, fitting_m(), limits, long)
+        source = "cell_limit"
+        domain = domain_on(grid)
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
-    separate_risers = _separate_risers_warnings(inputs.bodies, check_cancelled)
+    separate = _separate_bodies_warnings(bodies, check_cancelled)
 
     stages.start(STAGE_RUN_ESTIMATE)
     estimate, input_warnings = _estimate(
@@ -1163,13 +1285,14 @@ def prepare_solidification(
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
-        *(_rule_warning(w) for w in separate_risers),
+        *(_rule_warning(w) for w in separate),
         # Those of the solver, in its order: the result has them again, and each only once.
         *(_rule_warning(w) for w in (*domain.warnings, *input_warnings)),
     ]
     return PreparedSolidification(
         domain=domain,
         estimate=estimate,
+        spacing_source=source,
         _inputs=inputs,
         _materials=given.materials,
         _pour=given.pour,
@@ -1190,8 +1313,152 @@ def prepare_solidification(
             limits,
             estimate,
             resolver,
+            source,
         ),
         _timings_s=stages.timings_s,
+    )
+
+
+def _with_fitting_spacing(
+    error: CellLimitError, fitting_m: float | None, mesh: SurfaceMesh
+) -> CellLimitError:
+    """The error of a given spacing with the one that would fit.
+
+    None is named where the casting itself would then be fewer than two voxels thick.
+    """
+    if fitting_m is None:
+        return error
+    low, high = mesh.bounds_m
+    # The layout shortens the voxels until a whole number of them spans the casting.
+    if math.ceil(float(np.min(high - low)) / fitting_m) < MIN_VOXELS_LEFT_ACROSS_WALL:
+        return error
+    reason, found, rest = str(error).partition(";")
+    return CellLimitError(f"{reason} (a spacing of {fitting_m:g} m would fit){found}{rest}")
+
+
+def _require_two_voxels_across_wall(grid: GeneratedVoxelGrid, reason: str, remedy: str) -> None:
+    """Refuse an automatic ``grid`` at the cell limit that hardly resolves the thinnest wall."""
+    wall_m, left = grid.thinnest_wall_m, grid.voxels_across_thinnest_wall
+    if wall_m is None or left is None:
+        return  # not determined, and a warning says why
+    band_voxels = wall_count_band_voxels(grid.grid)
+    if left >= MIN_VOXELS_LEFT_ACROSS_WALL * (1.0 - COUNT_RTOL) - band_voxels:
+        return
+    left_text, least_text = outside_limit_texts(
+        left, MIN_VOXELS_LEFT_ACROSS_WALL, side="below", value_spec=".2g"
+    )
+    estimated = ""
+    if grid.thinnest_wall_source == "estimated":
+        estimated = " (an estimate)"
+        remedy += ", and give thinnest_wall_m if you know the wall"
+    raise CellLimitError(
+        f"{reason}, and the finest spacing that fits, {grid.grid.max_spacing_m:.3g} m, leaves "
+        f"only {left_text} voxels across the thinnest wall of {wall_m:.3g} m{estimated}, where an "
+        "automatic "
+        f"spacing needs at least {least_text} (a spacing_m that you give is used all the same); "
+        f"{remedy}"
+    )
+
+
+def _finer_grid(
+    mesh: SurfaceMesh,
+    inputs: SolidificationInputs,
+    limits: RunLimits,
+    spacing_m: float,
+    source: SpacingSource,
+) -> GeneratedVoxelGrid:
+    """The grid of ``spacing_m``, finer than the thinnest wall needs.
+
+    The wall is estimated again, and a thin one that the coarser grid did not show can have fewer
+    than four voxels: a warning of the grid says so. No grid is made for that wall, because it could
+    take many times the cells of the budget.
+    """
+    grid = generate_voxel_grid(
+        mesh,
+        spacing_m,
+        thinnest_wall_m=inputs.thinnest_wall_m,
+        max_cells=limits.max_cells,
+        finer_possible=source != "cell_limit",
+    )
+    # A section that is not counted as a wall matters for the spacing only. On a fine grid that is
+    # every small difference in thickness, as of a draft.
+    enough_m = MIN_VOXELS_ACROSS_WALL * grid.grid.max_spacing_m
+    warnings = tuple(
+        w
+        for w in grid.warnings
+        if w.quantity != HIDDEN_SECTION_QUANTITY or w.value is None or w.value < enough_m
+    )
+    return replace(grid, spacing_mode="auto", warnings=warnings)
+
+
+def _coarser_grid(
+    mesh: SurfaceMesh,
+    first: GeneratedVoxelGrid,
+    error: CellLimitError,
+    spacing_m: float | None,
+    limits: RunLimits,
+    long_bodies: Sequence[str],
+) -> GeneratedVoxelGrid:
+    """The grid of ``spacing_m`` in place of ``first``, refused with ``error`` for the cell limit.
+
+    The thinnest wall is the one found on ``first``: a coarser grid shows it less well. The
+    warnings say that the limit set the spacing (rule 11), and those of the coarser grid advise no
+    finer one.
+
+    ``long_bodies`` are the bodies other than metal without which a finer spacing would fit.
+    """
+    # What is too large stays in the message: it can be a body whose length unit is wrong.
+    reason, _, remedy = str(error).partition("; ")
+    remedy = remedy.replace("use a coarser spacing, less", "use less")
+    remedy = remedy.removeprefix("use a coarser spacing, ")
+    names = ", ".join(repr(name) for name in long_bodies)
+    if long_bodies:
+        reason = f"the box of {names} is too large for max_cells={limits.max_cells}"
+        remedy = f"cut {names} to the region around the casting"
+    if spacing_m is None:
+        raise CellLimitError(f"{reason}, and no voxel spacing fits; {remedy}")
+    wall_m = first.thinnest_wall_m
+    grid = generate_voxel_grid(
+        mesh,
+        spacing_m,
+        thinnest_wall_m=wall_m,
+        max_cells=limits.max_cells,
+        finer_possible=False,
+    )
+    grid = replace(grid, thinnest_wall_source=first.thinnest_wall_source)
+    _require_two_voxels_across_wall(grid, reason, remedy)
+    limit = f"the cell limit of {limits.max_cells} cells for the casting with its mold"
+    because = "; "
+    if long_bodies:
+        because = (
+            f", because of the size of {names}: cut to the region around the casting for a finer "
+            "one; without that "
+        )
+    wanted_m, used_m = max(first.requested_spacing_m), grid.grid.max_spacing_m
+    limited = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=CELL_LIMIT_QUANTITY,
+        value=used_m,
+        valid_range=ValidityRange(min=0.0, max=wanted_m, unit="m"),
+        message=(
+            f"{limit} forces a voxel spacing of {used_m:.6g} m instead of {wanted_m:.6g} m"
+            f"{because}a finer one is not possible for this model"
+        ),
+    )
+    # The wall comes from the first grid, so whether it is reliable does too.
+    on_wall = [
+        w.model_copy(
+            update={"message": w.message.replace(EXPLICIT_INPUT_ADVICE, EXPLICIT_WALL_ADVICE)}
+        )
+        for w in first.warnings
+        if w.quantity in (WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY)
+    ]
+    return replace(
+        grid,
+        spacing_mode="auto",
+        requested_spacing_m=first.requested_spacing_m,
+        thinnest_wall_uncertainty_m=first.thinnest_wall_uncertainty_m,
+        warnings=(limited, *on_wall, *grid.warnings),
     )
 
 
@@ -2161,40 +2428,41 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
     )
 
 
-def _separate_risers_warnings(
+def _separate_bodies_warnings(
     bodies: Sequence[MoldAssemblyBody], check_cancelled: CancelCheck | None = None
 ) -> tuple[RuleWarning, ...]:
-    """Risers whose surface holds more than one separate body: they get one time (#2699).
+    """Castings and risers whose surface holds more than one separate body: they get one time.
 
-    A gating system often has several bodies, so it gives no warning. Neither does a surface that
-    is not consistently oriented, because its bodies cannot be told apart reliably. A shell that
-    is on average thinner than twice the contact tolerance of ``mrf-geometry`` (a stray sheet)
-    holds no metal. It does not count, and it does not join two bodies that it touches.
+    A gating system often has several bodies, so it gives no warning (#2699, #3007). Neither does a
+    surface that is not consistently oriented, because its bodies cannot be told apart reliably, or
+    a stray sheet without metal (:func:`~mrfoundry.geometry.separate_bodies.metal_bodies`).
     """
     warnings = []
     for body in bodies:
-        if body.role is not BodyRole.RISER:
+        if body.role not in (BodyRole.CASTING, BodyRole.RISER):
             continue
         if check_cancelled is not None:
             check_cancelled()
-        mesh = body.surface_mesh
-        structure = find_shells(mesh)
-        if not structure.oriented or len(structure.shells) < 2:
-            continue
-        a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
-        triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
-        area_m2 = np.bincount(structure.face_shell, triangle_m2)
-        volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
-        # The contact tolerance on each side: a plate as thin as twice that is a sheet.
-        is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
-        if np.count_nonzero(is_metal) < 2:
-            continue
-        if not np.all(is_metal):
-            mesh = SurfaceMesh(mesh.vertices_m, mesh.faces[is_metal[structure.face_shell]])
-            structure = find_shells(mesh)
-        label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
-        count = int(label.max()) + 1
+        count = len(metal_bodies(body.surface_mesh, check_cancelled=check_cancelled))
         if count < 2:
+            continue
+        if body.role is BodyRole.CASTING:
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=SEPARATE_CASTINGS_QUANTITY,
+                    value=float(count),
+                    message=(
+                        f"the model of the casting holds {count} separate bodies. They have one "
+                        "common solidification time, that of the last one, so a body that is solid "
+                        "earlier does not show. If they belong to one casting, join them in CAD, "
+                        "and delete stray fragments. If they are separate castings, every riser is "
+                        "compared with that one time: it can be reported as solid before the "
+                        "casting although its own casting was solid first. A results file has the "
+                        "time of every voxel"
+                    ),
+                )
+            )
             continue
         warnings.append(
             RuleWarning(
@@ -2273,6 +2541,7 @@ def _provenance(
     limits: RunLimits,
     estimate: RunEstimate,
     resolver: ProfileResolver | None,
+    spacing_source: SpacingSource,
 ) -> dict[str, Any]:
     model: dict[str, Any] | None = None
     if project is not None and imported is not None:
@@ -2330,6 +2599,7 @@ def _provenance(
                 for point in inputs.thermocouples
             ],
         },
+        "spacing": {"source": spacing_source, "cell_budget": AUTO_SPACING_CELL_BUDGET},
         "grid": grid.to_provenance(),
         "limits": {name: _plain(value) for name, value in asdict(limits).items()},
         "estimate": asdict(estimate),

@@ -249,8 +249,8 @@
         <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
     </message>
     <message>
-        <source>The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, or a part runs through itself. In CAD, join voids that overlap into one, keep every void inside its body and repair parts that run through themselves. Then import the model again.</source>
-        <translation>Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę albo część przechodzi przez samą siebie. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by każda pustka leżała wewnątrz swojej bryły, i napraw części, które przechodzą przez same siebie. Potem zaimportuj model ponownie.</translation>
+        <source>The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void. In CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out. Then import the model again.</source>
+        <translation>Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę, część przechodzi przez samą siebie albo bryła jest wywrócona na drugą stronę i liczy się jak pustka. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by każda pustka leżała wewnątrz swojej bryły, napraw części, które przechodzą przez same siebie, i odwróć bryły wywrócone na drugą stronę. Potem zaimportuj model ponownie.</translation>
     </message>
     <message>
         <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>
@@ -492,6 +492,10 @@
         <translation>Dalsze szczeliny na tej drodze: {count}.</translation>
     </message>
     <message>
+        <source>But zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies. If it is meant to feed this casting, do not pad a neck: merge them in CAD and repeat the analysis.</source>
+        <translation>Jednak strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami. Jeśli ma zasilać ten odlew, nie pogrubiaj przewężenia: połącz bryły w programie CAD i powtórz analizę.</translation>
+    </message>
+    <message>
         <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
         <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
     </message>
@@ -514,6 +518,14 @@
     <message>
         <source>Result: every hot spot has a counterpart on the other grid and its position converged: the offset is within its limit. The shift can be larger than the limit where the geometry does not fix one position, for example on the mid-plane of a plate.</source>
         <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
+    </message>
+    <message>
+        <source>The grid at h has warnings: {count}.</source>
+        <translation>Ostrzeżenia o siatce przy h: {count}.</translation>
+    </message>
+    <message>
+        <source>Result: no difference found, but not confirmed, because the check has warnings: a hot spot that neither grid resolves is missing on both. Every hot spot has a counterpart on the other grid, with an offset within its limit.</source>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, ponieważ sprawdzenie ma ostrzeżenia: na obu siatkach może brakować gorącego węzła, którego żadna z nich nie rozróżnia. Każdy gorący węzeł ma odpowiednik na drugiej siatce, a odsunięcie mieści się w granicy.</translation>
     </message>
     <message>
         <source>Result: the necks depend on the grid.</source>
@@ -574,6 +586,10 @@
     <message>
         <source>Result: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
         <translation>Wynik: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>Result: no difference found, but not confirmed, like the hot spots on the two grids: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
     </message>
     <message>
         <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>
@@ -1119,6 +1135,10 @@
         <translation>Żaden środek woksela nie leży wewnątrz bryły; rozmiar woksela jest zbyt duży.</translation>
     </message>
     <message>
+        <source>The thinnest-wall estimate is unreliable: the cell limit stopped the refinement of the voxel grid. Give the thinnest wall thickness explicitly.</source>
+        <translation>Szacunek najcieńszej ścianki jest niepewny: limit liczby komórek zatrzymał zagęszczanie siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined. Give the thinnest wall thickness or the voxel spacing explicitly.</source>
         <translation>Szacunek najcieńszej ścianki jest niepewny: nie ustalił się przy zagęszczaniu siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki albo rozmiar woksela.</translation>
     </message>
@@ -1325,6 +1345,10 @@
     <message>
         <source>The height of the mold above the open top was not given, so the sand thickness sets it: {height} mm above the highest open top. If the open top is level with the mold, the metal freezes sooner in the calculation than in reality. Give the real height of the mold above the open top.</source>
         <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
+    </message>
+    <message>
+        <source>The model of the casting holds {count} separate bodies. They have one common solidification time, that of the last one, so a body that is solid earlier does not show. If they belong to one casting, join them in CAD, and delete stray fragments. If they are separate castings, every riser is compared with that one time: it can be reported as solid before the casting although its own casting was solid first. A results file has the time of every voxel.</source>
+        <translation>Model odlewu zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać bryły, która zakrzepła wcześniej. Jeśli należą do jednego odlewu, połącz je w programie CAD, a zbędne fragmenty usuń. Jeśli to osobne odlewy, każdy nadlew jest porównywany z tym jednym czasem: program może podać, że nadlew zakrzepł przed odlewem, choć jego własny odlew zakrzepł pierwszy. Plik wyników zawiera czas każdego woksela.</translation>
     </message>
     <message>
         <source>The model of riser {name} holds {count} separate bodies. They have one common solidification time, that of the last one, so a riser that is solid earlier does not show. Give each riser a file of its own.</source>
@@ -1553,6 +1577,10 @@
     <message>
         <source>The solidification modulus is typically right within {share} %, not exact: bodies of the model overlap, and the volume where their surfaces meet is estimated. Join the bodies into one in the CAD program for the exact volume.</source>
         <translation>Moduł krzepnięcia ma zwykle dokładność do {share} %: bryły modelu nachodzą na siebie, a objętość tam, gdzie ich powierzchnie się spotykają, jest szacowana. Połącz bryły w jedną w programie CAD, żeby objętość była dokładna.</translation>
+    </message>
+    <message>
+        <source>Up to {share} % of the cooling surface of the solidification modulus has no voxel of the casting nearby and is not counted, because it has no metal on either side, whatever the voxel spacing: a part of the model is turned inside out, voids overlap, or a void reaches the outside of its body. The modulus is wrong where a part is turned inside out. Repair such a part in CAD.</source>
+        <translation>Do {share} % powierzchni oddawania ciepła modułu krzepnięcia nie ma w pobliżu woksela odlewu i nie jest liczone, bo nie ma tam metalu po żadnej stronie, niezależnie od rozmiaru woksela: część modelu jest wywrócona na drugą stronę, pustki nachodzą na siebie albo pustka sięga na zewnątrz swojej bryły. Moduł jest błędny tam, gdzie część jest wywrócona na drugą stronę. Popraw taką część w programie CAD.</translation>
     </message>
     <message>
         <source>The solidification modulus is unreliable: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted. The triangles of the model are not consistently oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, and the modulus can be too large or too small. Repair the orientation in CAD.</source>
@@ -3418,6 +3446,30 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Zapisano raport: {file}</translation>
     </message>
     <message>
+        <source>Another program changed the project file {name} while it was open here. The report {report} was made from the file, so it differs from this window.</source>
+        <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Raport {report} powstał z pliku, więc różni się od tego okna.</translation>
+    </message>
+    <message>
+        <source>The report has the values of the file for these settings:</source>
+        <translation>Te ustawienia mają w raporcie wartości z pliku:</translation>
+    </message>
+    <message>
+        <source>The window keeps its values. File &gt; Save takes over a setting changed only in the file, and asks about one changed both in this window and in the file.</source>
+        <translation>Okno zachowuje swoje wartości. Plik &gt; Zapisz przejmuje ustawienie zmienione tylko w pliku, a o zmienione zarówno w tym oknie, jak i w pliku pyta.</translation>
+    </message>
+    <message>
+        <source>To get the mold top, parting plane or alloy of this window into the report, use File &gt; Save, set it again if the save took over the value of the file, save, and export the report again.</source>
+        <translation>Aby w raporcie znalazły się góra formy, płaszczyzna podziału lub stop z tego okna, użyj Plik &gt; Zapisz, ustaw je ponownie, jeśli zapis przejął wartość z pliku, zapisz i wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The report does not contain the analysis shown in the window, because it is no longer in the file. To get it into the report, use File &gt; Save, which stores it again, and then export the report again.</source>
+        <translation>Raport nie zawiera analizy pokazanej w oknie, bo nie ma jej już w pliku. Aby znalazła się w raporcie, użyj Plik &gt; Zapisz, co zapisze ją ponownie, a potem wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Report differs from the window</source>
+        <translation>Raport różni się od okna</translation>
+    </message>
+    <message>
         <source>Cannot save project</source>
         <translation>Nie można zapisać projektu</translation>
     </message>
@@ -3504,6 +3556,14 @@ Są już tylko w tym oknie. Aby je zapisać, zapisz projekt. Aby pracować dalej
     <message>
         <source>The analysis finished, but the program failed while it stored the result in the project {name}:
 {reason}
+Save the project first, then open it again to see whether the result was stored. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
+{reason}
+Najpierw zapisz projekt, a potem otwórz go ponownie, aby sprawdzić, czy wynik został zapisany. Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but the program failed while it stored the result in the project {name}:
+{reason}
 Open the project again to see whether the result was stored.</source>
         <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
 {reason}
@@ -3530,6 +3590,14 @@ The result is lost.</source>
         <translation>Analiza zakończyła się, ale nie udało się jej zapisać w projekcie {name}:
 {reason}
 Wynik przepadł.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
+Save the project first, then open it again to see the result. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Najpierw zapisz projekt, a potem otwórz go ponownie, aby zobaczyć wynik. Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
     </message>
     <message>
         <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
@@ -4073,8 +4141,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
-        <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface is not that of the union. If a body inside another one is meant as a void, its normals must point into the void, or it is filled with metal; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
-        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Separate bodies of the model overlap; the analysis uses the union of the bodies, but the volume of the surface is not that of the union. A body whose normals point inwards can count as a void and is then cut out of the metal: if a void is meant as a body, reverse its normals. If a body inside another one is meant as a void, its normals must point into the void, or it is filled with metal; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
+        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa sumy brył, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Bryła, której normalne są skierowane do wewnątrz, może zostać uznana za pustkę i jest wtedy wycięta z metalu: jeśli pustka ma być bryłą, odwróć jej normalne. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. The analysis counts metal that is there twice only once, but the modulus is wrong where a part is turned inside out. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
@@ -4749,6 +4817,18 @@ wall [mm]</source>
     <message>
         <source>Sand thickness</source>
         <translation>Grubość masy</translation>
+    </message>
+    <message>
+        <source>Direction that is up</source>
+        <translation>Kierunek do góry</translation>
+    </message>
+    <message>
+        <source>{direction}, from the input file</source>
+        <translation>{direction}, z pliku danych</translation>
+    </message>
+    <message>
+        <source>{direction}, the mold top of the project</source>
+        <translation>{direction}, góra formy z projektu</translation>
     </message>
     <message>
         <source>Mold above the open top</source>

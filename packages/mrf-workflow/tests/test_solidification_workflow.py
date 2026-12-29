@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, cast
+from unittest.mock import patch
 
 import h5py
 import numpy as np
@@ -99,6 +100,7 @@ from mrfoundry.workflow import (
     MissingInputsError,
     MoldAssemblyBody,
     ObserverFailedError,
+    PreparedSolidification,
     RunLimits,
     RunProgress,
     RunRefusedError,
@@ -113,6 +115,7 @@ from mrfoundry.workflow import (
     prepare_solidification,
     run_solidification,
     save_solidification_run,
+    solidification,
 )
 from mrfoundry.workflow import solidification as module
 from mrfoundry.workflow.distance_analysis import _rule_warning
@@ -122,10 +125,11 @@ from mrfoundry.workflow.solidification import (
     OBSERVER_FAILED_QUANTITY,
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
+    SEPARATE_CASTINGS_QUANTITY,
     SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
-    _separate_risers_warnings,
+    _separate_bodies_warnings,
     _shown_height_m,
     _step_count,
 )
@@ -200,13 +204,14 @@ def alloy(
     *extra: dict[str, Any],
     without: str | None = None,
     melting_k: float = 800.0,
+    latent_heat_j_per_kg: float = 5e4,
     family: str = "cast_steel",
 ) -> ResolvedMaterial:
     entries = [
         entry("density_solid_kg_per_m3", 1000.0, at_temperature_k=300.0),
         entry("specific_heat_j_per_kg_k", flat(100.0)),
         entry("thermal_conductivity_w_per_m_k", flat(10.0)),
-        entry("latent_heat_j_per_kg", 5e4),
+        entry("latent_heat_j_per_kg", latent_heat_j_per_kg),
         entry("melting_temperature_k", melting_k),
         *extra,
     ]
@@ -629,12 +634,18 @@ def test_a_riser_that_is_solid_before_the_casting_has_a_line(
     bodies = [solid_at(CASTING_BODY, "casting", casting_s), solid_at(RISER_BODY, "x", riser_s)]
     (comparison,) = compare_risers_with_casting(bodies, 2000.0)
     line = comparison.describe_early()
+    more = comparison.describe_early(separate_castings=True)
     if text is None:
         assert line is None
+        assert more is None
     else:
         assert line is not None
         assert line.startswith(f"riser 'x' {text}")
         assert line.endswith("from then on it feeds nothing")
+        assert more == (
+            f"{line}. The casting model holds separate bodies, and the riser is compared with all "
+            "of them together: the casting that this riser feeds may have been solid first"
+        )
 
 
 def test_the_limits_of_the_comparison_say_what_it_does_not_cover() -> None:
@@ -785,6 +796,34 @@ def test_separate_risers_in_one_model_give_one_warning_per_model() -> None:
     assert "one common solidification time, that of the last one" in warning.message
 
 
+def test_two_castings_in_one_model_give_a_warning() -> None:
+    def warnings(*meshes: SurfaceMesh, bodies: tuple[MoldAssemblyBody, ...] = ()) -> list[str]:
+        casting = joined("casting", BodyRole.CASTING, *meshes).surface_mesh
+        prepared = prepare_solidification(casting, inputs(bodies=bodies))
+        found = [w for w in prepared._warnings if w.quantity == SEPARATE_CASTINGS_QUANTITY]
+        assert all(w.value == 2.0 for w in found)
+        return [w.message for w in found]
+
+    low = box((0.0, 0.0, 0.0), (0.02, 0.04, 0.04))
+    apart = box((0.04, 0.0, 0.0), (0.06, 0.04, 0.04))
+    [message] = warnings(low, apart)
+    assert message.startswith("the model of the casting holds 2 separate bodies. ")
+    # A runner between them does not make them one casting.
+    runner = MoldAssemblyBody(
+        "runner", BodyRole.GATING, box((0.02, 0.01, 0.01), (0.04, 0.03, 0.03))
+    )
+    assert len(warnings(low, apart, bodies=(runner,))) == 1
+    # A gap of 0.01 mm that a CAD export can leave.
+    assert len(warnings(low, box((0.02001, 0.0, 0.0), (0.04, 0.04, 0.04)))) == 1
+    # A casting with a cavity is one body.
+    hole = box((0.005, 0.01, 0.01), (0.015, 0.03, 0.03))
+    cavity = SurfaceMesh.from_arrays(hole.vertices_m, hole.faces[:, ::-1], merge_vertices=False)
+    assert not warnings(low, cavity)
+    # One casting, and one drawn as two solids that touch.
+    assert not warnings(low)
+    assert not warnings(low, box((0.02, 0.0, 0.0), (0.06, 0.04, 0.02)))
+
+
 def test_no_warning_for_risers_that_are_one_body_or_cannot_be_told_apart() -> None:
     assert not separate_risers(
         MoldAssemblyBody("left", BodyRole.RISER, LEFT),
@@ -840,7 +879,7 @@ def test_the_search_for_separate_risers_can_be_cancelled_at_every_check() -> Non
         nonlocal checks
         checks += 1
 
-    assert len(_separate_risers_warnings([both], count)) == 1
+    assert len(_separate_bodies_warnings([both], count)) == 1
     assert checks > 1  # not only before the search
     for passed in range(checks):
         left = iter(range(passed))
@@ -850,7 +889,7 @@ def test_the_search_for_separate_risers_can_be_cancelled_at_every_check() -> Non
                 raise Cancelled
 
         with pytest.raises(Cancelled):
-            _separate_risers_warnings([both], stop)
+            _separate_bodies_warnings([both], stop)
 
 
 def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:
@@ -868,7 +907,8 @@ def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:
         thinnest_wall_m=0.032,
         materials=MATERIALS,
     )
-    run = run_solidification(CUBE.mesh, given)
+    with patch.object(solidification, "AUTO_SPACING_CELL_BUDGET", 1):  # the wall alone counts
+        run = run_solidification(CUBE.mesh, given)
 
     grid = generate_voxel_grid(CUBE.mesh, None, thinnest_wall_m=0.032)
     assert grid.grid.spacing_m != generate_voxel_grid(CUBE.mesh, None).grid.spacing_m
@@ -2045,8 +2085,10 @@ def test_the_memory_of_the_estimate_counts_the_observers(
         "both": [niyama, regions],
     }
     observers = by_name[name]
+    # Little latent heat: the metal is solid after a third of the steps, in the same memory.
+    quick = alloy(latent_heat_j_per_kg=2e3)
     given = inputs(
-        materials=by_id(alloy(), mold(c_p=10000.0), contact(1000.0)),
+        materials=by_id(quick, mold(c_p=10000.0), contact(1000.0)),
         spacing_m=0.005,
         sand_thickness_m=sand_m,
         settings=RunSettings(end_time_s=200.0, stop_when_solid=True),
@@ -2193,6 +2235,333 @@ def test_the_cell_limit_holds_for_the_grid_and_the_domain() -> None:
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_cells=8**3 - 1))
 
 
+def _automatic(mesh: SurfaceMesh, max_cells: int, **changes: Any) -> PreparedSolidification:
+    """Without the cell budget, so that only the thinnest wall and the limit count."""
+    limits = RunLimits(max_cells=max_cells)
+    with patch.object(solidification, "AUTO_SPACING_CELL_BUDGET", 1):
+        return prepare_solidification(mesh, inputs(spacing_m=None, **changes), limits=limits)
+
+
+def test_an_automatic_spacing_uses_the_cell_budget() -> None:
+    wall = _automatic(CUBE.mesh, 100_000_000)
+    prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=None))
+    assert (wall.spacing_source, prepared.spacing_source) == ("thinnest_wall", "cell_budget")
+    cells = prepared.domain.domain.cell_count
+    assert 400_000 < cells <= solidification.AUTO_SPACING_CELL_BUDGET == 500_000
+    assert wall.domain.domain.cell_count < 0.01 * cells
+    provenance = prepared._provenance
+    assert provenance["spacing"] == {"source": "cell_budget", "cell_budget": 500_000}
+    assert provenance["grid"]["generation"]["spacing_mode"] == "auto"
+
+
+def test_the_cell_budget_makes_no_grid_coarser() -> None:
+    """Four voxels across a wall of 2 mm need more cells than the budget."""
+    thin = box((0.0, 0.0, 0.0), (0.03, 0.03, 0.002))
+    prepared = prepare_solidification(thin, inputs(spacing_m=None))
+    assert prepared.spacing_source == "thinnest_wall"
+    assert prepared.domain.domain.cell_count > solidification.AUTO_SPACING_CELL_BUDGET
+    wall = _automatic(thin, 100_000_000)
+    assert prepared.domain.domain.spacing_m == wall.domain.domain.spacing_m
+
+
+def test_the_cell_budget_stays_within_the_cell_limit() -> None:
+    limits = RunLimits(max_cells=50_000)
+    prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=None), limits=limits)
+    assert prepared.spacing_source == "cell_limit"
+    assert not any("finer voxel spacing" in w.message for w in prepared.warnings)
+    assert 30_000 < prepared.domain.domain.cell_count <= 50_000
+
+
+def test_a_long_core_does_not_use_up_the_cell_budget() -> None:
+    """The mold cuts the core off, so its length adds no cells."""
+    core = MoldAssemblyBody(
+        name="core",
+        role=BodyRole.CORE,
+        surface_mesh=box((0.04, 0.01, 0.01), (1.04, 0.03, 0.03)),
+        material=SAND,
+    )
+    plain = prepare_solidification(CUBE.mesh, inputs(spacing_m=None))
+    cored = prepare_solidification(CUBE.mesh, inputs(spacing_m=None, bodies=(core,)))
+    assert cored.spacing_source == "cell_budget"
+    assert cored.domain.domain.spacing_m == plain.domain.domain.spacing_m
+
+
+def test_a_small_difference_in_thickness_is_no_warning_on_the_grid_of_the_budget() -> None:
+    """A cube of 60 mm with a step of 5 mm: the smaller section has dozens of voxels."""
+    vertices = [
+        (x, y, z)
+        for y in (0.0, 0.06)
+        for x, z in ((0, 0), (0.06, 0), (0.06, 0.055), (0.03, 0.055), (0.03, 0.06), (0, 0.06))
+    ]
+    side = [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5)]
+    faces = [*side, *((a + 6, c + 6, b + 6) for a, b, c in side)]
+    for a in range(6):
+        b = (a + 1) % 6
+        faces += [(a, b + 6, b), (a, a + 6, b + 6)]
+    stepped = SurfaceMesh.from_arrays(np.array(vertices), np.array(faces), merge_vertices=False)
+    prepared = prepare_solidification(stepped, inputs(spacing_m=None))
+    assert prepared.spacing_source == "cell_budget"
+    raw = generate_voxel_grid(stepped, prepared.domain.domain.spacing_m)
+    quantity = "hidden_section_thickness_m"
+    assert quantity in {w.quantity for w in raw.warnings}
+    assert quantity not in {w.quantity for w in prepared.warnings}
+
+
+def test_a_wall_that_only_the_grid_of_the_budget_shows_is_named() -> None:
+    """A ledge of 3 mm on a cube of 80 mm, which the grid of the thinnest wall misses."""
+    ledge = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.0, 0.0), (0.097, 0.006, 0.003))]
+    )
+    mesh = SurfaceMesh.from_arrays(ledge.vertices, ledge.faces, merge_vertices=False)
+    prepared = prepare_solidification(mesh, inputs(spacing_m=None))
+    assert prepared.spacing_source == "cell_budget"
+    assert "voxels_across_thinnest_wall" in {w.quantity for w in prepared.warnings}
+
+
+def test_a_given_spacing_ignores_the_cell_budget() -> None:
+    prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=0.01))
+    assert prepared.spacing_source == "given"
+    assert prepared.domain.domain.spacing_m == pytest.approx((0.01, 0.01, 0.01))
+
+
+def test_an_automatic_spacing_that_fits_with_the_sand_is_kept() -> None:
+    """Issue #3041: only a domain above the limit gets another grid."""
+    free = _automatic(PLATE.mesh, 100_000_000)
+    exact = _automatic(PLATE.mesh, free.domain.domain.cell_count)
+    assert exact.spacing_source == "thinnest_wall"
+    assert exact.domain.domain.spacing_m == free.domain.domain.spacing_m
+    assert "spacing_m" not in {w.quantity for w in exact.warnings}
+
+
+@pytest.mark.parametrize("max_cells", [42_000, 30_000, 20_000, 8_000])
+def test_an_automatic_spacing_makes_room_for_the_sand(max_cells: int) -> None:
+    """The plate alone fits the limit, but not with its sand (issue #3041)."""
+    free = _automatic(PLATE.mesh, 100_000_000)
+    prepared = _automatic(PLATE.mesh, max_cells)
+    domain = prepared.domain.domain
+    assert prepared.spacing_source == "cell_limit"
+    assert domain.cell_count <= max_cells < free.domain.domain.cell_count
+    (limited,) = [w for w in prepared.warnings if w.quantity == "spacing_m"]
+    assert limited.value == pytest.approx(max(domain.spacing_m))
+    assert limited.value is not None
+    assert limited.value > max(free.domain.domain.spacing_m)
+    assert "with its mold forces a voxel spacing" in limited.message
+    left = 0.02 / max(domain.spacing_m)
+    few = [w for w in prepared.warnings if w.quantity == "voxels_across_thinnest_wall"]
+    assert [w.value for w in few] == ([] if left > 3.999 else [pytest.approx(left)])
+    assert not any("give a finer voxel spacing" in w.message for w in prepared.warnings)
+    # Nearly the finest that fits: a voxel less across the plate's 0.1 m would not.
+    finer = 0.1 / (round(0.1 / max(domain.spacing_m[1:])) + 2)
+    with pytest.raises(CellLimitError):
+        prepare_solidification(
+            PLATE.mesh, inputs(spacing_m=finer), limits=RunLimits(max_cells=max_cells)
+        )
+
+
+def test_the_voxel_size_leaves_room_for_a_riser_and_a_thicker_side() -> None:
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.0, 0.0, 0.02), (0.04, 0.04, 0.09)))
+    sand = [[0.02, 0.05], [0.02, 0.02], [0.03, 0.02]]
+    changes: dict[str, Any] = {"bodies": [riser], "sand_thickness_m": sand}
+    free = _automatic(PLATE.mesh, 100_000_000, **changes)
+    for share in (0.9, 0.5, 0.25):
+        limit = int(share * free.domain.domain.cell_count)
+        assert _automatic(PLATE.mesh, limit, **changes).domain.domain.cell_count <= limit
+
+
+@pytest.mark.parametrize("above_m", [0.0, 0.1, 0.3])
+def test_only_the_side_of_the_open_top_has_the_height_of_the_mold(above_m: float) -> None:
+    changes: dict[str, Any] = {
+        "open_casting_top": True,
+        "up": UP,
+        "mold_above_open_top_m": above_m,
+        "outer": OuterConditions(open_metal=Convection(10.0, 300.0, "fictitious")),
+    }
+    free = _automatic(PLATE.mesh, 100_000_000, **changes)
+    limit = free.domain.domain.cell_count - 1
+    prepared = _automatic(PLATE.mesh, limit, **changes)
+    assert prepared.domain.domain.cell_count <= limit
+    # One voxel less across the plate, not a multiple of the voxel size.
+    assert max(prepared.domain.domain.spacing_m) < 1.05 * max(free.domain.domain.spacing_m)
+
+
+def test_no_warning_advises_a_finer_grid_when_the_limit_set_it() -> None:
+    top = t0.cylinder(0.02, 0.07)
+    vertices = top.mesh.vertices_m + np.array([0.05, 0.05, 0.02 - top.mesh.bounds_m[0, 2]])
+    riser = SurfaceMesh.from_arrays(vertices, top.mesh.faces)
+    changes: dict[str, Any] = {
+        "bodies": [MoldAssemblyBody("riser", BodyRole.RISER, riser, open_top=True)],
+        "up": UP,
+        "outer": OuterConditions(open_metal=Convection(10.0, 300.0, "fictitious")),
+    }
+    free = _automatic(PLATE.mesh, 100_000_000, **changes)
+    assert any("a finer grid makes" in w.message for w in free.warnings)
+    limited = _automatic(PLATE.mesh, free.domain.domain.cell_count // 4, **changes)
+    assert "spacing_m" in {w.quantity for w in limited.warnings}
+    assert not any("finer grid makes" in w.message for w in limited.warnings)
+
+
+def test_a_fin_lost_at_the_cell_limit_brings_no_advice_for_a_finer_grid() -> None:
+    union = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.04, 0.0, 0.0213), (0.08, 0.04, 0.0218))]
+    )
+    finned = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+    prepared = _automatic(finned, 3_500, thinnest_wall_m=0.02)
+    messages = [w.message for w in prepared.warnings]
+    assert any("is not resolved by the voxel grid" in message for message in messages)
+    assert not any("give a finer voxel spacing" in message for message in messages)
+
+
+def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
+    union = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02))]
+    )
+    step = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+    free = _automatic(step, 100_000_000)
+    limited = _automatic(step, free.domain.domain.cell_count - 1)
+    advised = ((free, "or the voxel spacing"), (limited, "wall thickness explicitly"))
+    for prepared, advice in advised:
+        (hidden,) = [w for w in prepared.warnings if w.quantity == "hidden_section_thickness_m"]
+        assert advice in hidden.message
+
+
+def test_a_body_in_the_wrong_unit_is_named_with_an_automatic_spacing() -> None:
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.0, 0.0, 0.02), (0.04, 0.04, 5.0)))
+    with pytest.raises(CellLimitError, match=r"box of body 'riser'.*; check the length unit"):
+        _automatic(PLATE.mesh, 60_000, bodies=[riser])
+
+
+def test_an_automatic_spacing_is_refused_below_two_voxels_across_the_wall() -> None:
+    with pytest.raises(
+        CellLimitError, match=r"only 1\.\d+ voxels across the thinnest wall of 0\.02 m"
+    ):
+        _automatic(PLATE.mesh, 1_000)
+    # Exactly two are enough.
+    prepared = _automatic(PLATE.mesh, 1_500)
+    assert max(prepared.domain.domain.spacing_m) == pytest.approx(0.01)
+
+
+@pytest.mark.parametrize(("spacing_m", "what"), [(0.004, "domain"), (0.002, "grid")])
+def test_the_refusal_of_a_given_spacing_names_one_that_fits(spacing_m: float, what: str) -> None:
+    limits = RunLimits(max_cells=8_000)
+    with pytest.raises(CellLimitError) as caught:
+        prepare_solidification(PLATE.mesh, inputs(spacing_m=spacing_m), limits=limits)
+    # The command line and the window keep only what stands before the semicolon.
+    reason = str(caught.value).split(";")[0]
+    assert reason.startswith(f"the {what} would have")
+    named = re.search(r"a spacing of (\S+) m would fit", reason)
+    assert named is not None
+    fitting = inputs(spacing_m=float(named[1]))
+    prepared = prepare_solidification(PLATE.mesh, fitting, limits=limits)
+    assert prepared.domain.domain.cell_count <= 8_000
+
+
+@pytest.mark.parametrize("max_cells", [16_663, 14_997, 9_998])
+def test_the_named_spacing_fits_a_slice_and_its_empty_layers(max_cells: int) -> None:
+    """Without sand on two sides the grid of the casting has more cells than the domain."""
+    slab = box((0.0, 0.0, 0.0), (0.2, 0.02, 0.2))
+    sand = [[0.01, 0.01], [0.0, 0.0], [0.01, 0.01]]
+    planes = OuterConditions({side: SymmetryPlane() for side in (Side.Y_MIN, Side.Y_MAX)})
+    limits = RunLimits(max_cells=max_cells)
+    with pytest.raises(CellLimitError) as caught:
+        prepare_solidification(
+            slab, inputs(spacing_m=0.003, sand_thickness_m=sand, outer=planes), limits=limits
+        )
+    named = re.search(r"a spacing of (\S+) m would fit", str(caught.value))
+    assert named is not None
+    fitting = inputs(spacing_m=float(named[1]), sand_thickness_m=sand, outer=planes)
+    prepare_solidification(slab, fitting, limits=limits)
+
+
+@pytest.mark.parametrize("max_cells", [5_000, 7_000, 9_000])
+def test_a_long_core_can_set_the_spacing(max_cells: int) -> None:
+    """The box of the core can have more cells than the domain, which cuts the core off."""
+    long = box((0.04, 0.04, -0.5), (0.06, 0.06, 0.5))
+    core = MoldAssemblyBody("core", BodyRole.CORE, long, "fictitious_core")
+    materials = by_id(
+        *MATERIALS.values(), mold("fictitious_core"), contact(500.0, "fictitious_core")
+    )
+    changes: dict[str, Any] = {"bodies": [core], "materials": materials}
+    limits = RunLimits(max_cells=max_cells)
+    with pytest.raises(CellLimitError) as caught:
+        prepare_solidification(PLATE.mesh, inputs(spacing_m=0.0033, **changes), limits=limits)
+    named = re.search(r"a spacing of (\S+) m would fit", str(caught.value))
+    assert named is not None
+    fitting = inputs(spacing_m=float(named[1]), **changes)
+    given = prepare_solidification(PLATE.mesh, fitting, limits=limits)
+    automatic = _automatic(PLATE.mesh, max_cells, **changes)
+    assert automatic.domain.domain.spacing_m == given.domain.domain.spacing_m
+
+
+def test_a_core_that_makes_the_grid_coarser_is_named() -> None:
+    long = box((0.02, 0.02, -1.5), (0.08, 0.08, 1.5))
+    core = MoldAssemblyBody("long core", BodyRole.CORE, long, "fictitious_core")
+    materials = by_id(
+        *MATERIALS.values(), mold("fictitious_core"), contact(500.0, "fictitious_core")
+    )
+    changes: dict[str, Any] = {"bodies": [core], "materials": materials}
+    prepared = _automatic(PLATE.mesh, 60_000, **changes)
+    (limited,) = [w for w in prepared.warnings if w.quantity == "spacing_m"]
+    assert "because of the size of 'long core': cut to the region around" in limited.message
+    with pytest.raises(CellLimitError, match=r"'long core' is too large.*; cut 'long core' to"):
+        _automatic(PLATE.mesh, 20_000, **changes)
+
+
+def test_the_refusal_says_that_the_wall_is_an_estimate() -> None:
+    with pytest.raises(CellLimitError, match=r"an estimate.*; .* give thinnest_wall_m if"):
+        _automatic(PLATE.mesh, 1_000)
+    with pytest.raises(CellLimitError) as caught:
+        _automatic(PLATE.mesh, 1_000, thinnest_wall_m=0.02)
+    assert "estimate" not in str(caught.value)
+
+
+def test_a_spacing_with_exactly_two_voxels_is_named() -> None:
+    with pytest.raises(CellLimitError, match=r"a spacing of 0\.0101 m would fit"):
+        prepare_solidification(
+            PLATE.mesh, inputs(spacing_m=0.004), limits=RunLimits(max_cells=1_500)
+        )
+
+
+def test_the_line_of_two_voxels_holds_where_the_casting_alone_reaches_the_limit() -> None:
+    """Four cut sides: the domain is no larger than the grid of the casting."""
+    sides = (Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX)
+    planes = OuterConditions({side: SymmetryPlane() for side in sides})
+    sand = [[0.0, 0.0], [0.0, 0.0], [0.02, 0.02]]
+    with pytest.raises(CellLimitError, match=r"casting alone reaches max_cells=3000.*wall"):
+        _automatic(
+            box((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)),
+            3_000,
+            thinnest_wall_m=0.004,
+            sand_thickness_m=sand,
+            outer=planes,
+        )
+
+
+def test_the_run_at_the_cell_limit_advises_no_finer_grid() -> None:
+    limits = RunLimits(max_cells=2_000)
+    settings = RunSettings(end_time_s=200.0, stop_when_solid=True)
+    run = run_solidification(PLATE.mesh, inputs(spacing_m=None, settings=settings), limits=limits)
+    messages = [w.message for w in run.warnings]
+    assert "heated_mold_layer_voxels" in {w.quantity for w in run.warnings}
+    assert any("a finer one is not possible" in message for message in messages)
+    assert not any("Try voxels" in message for message in messages)
+
+
+def test_no_spacing_is_named_where_the_casting_would_be_a_single_voxel_thick() -> None:
+    limits = RunLimits(max_cells=200)
+    with pytest.raises(CellLimitError) as caught:
+        prepare_solidification(PLATE.mesh, inputs(spacing_m=0.004), limits=limits)
+    assert "would fit" not in str(caught.value)
+
+
+def test_a_wrong_sand_thickness_is_reported_before_the_cell_limit() -> None:
+    with pytest.raises(ValueError, match="sand_thickness_m must be finite and not negative"):
+        prepare_solidification(
+            PLATE.mesh,
+            inputs(spacing_m=0.001, sand_thickness_m=math.inf),
+            limits=RunLimits(max_cells=1_000),
+        )
+
+
 @pytest.mark.parametrize("name", ["max_time_steps", "max_memory_bytes", "max_duration_s"])
 @pytest.mark.parametrize("value", [0, -1, math.nan, math.inf])
 def test_a_limit_must_be_a_finite_number_above_zero(name: str, value: float) -> None:
@@ -2228,8 +2597,9 @@ def test_the_run_stops_at_every_checkpoint(tmp_path: Path) -> None:
         STAGE_SOLIDIFICATION,
     ]
     assert list(run.timings_s) == stages
-    # Five stages, three trial steps and the twelve steps of the run.
-    assert calls == 5 + 3 + 12
+    # Five stages, the search for separate castings, three trial steps and the twelve steps of the
+    # run.
+    assert calls == 5 + 1 + 3 + 12
 
     for last in range(1, calls + 1):
         left = last

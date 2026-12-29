@@ -941,8 +941,9 @@ def test_the_alloy_family_gives_its_warning(family: str, text: str) -> None:
     assert text in result.warnings[0].message
 
 
-def test_a_point_without_a_source_gives_a_warning() -> None:
-    run, _ = block_in_sand(EvaluationTemperature(710.0, "TODO(source)"), alloy(MUSHY))
+@pytest.mark.parametrize("source", ["TODO(source)", "TODO", "unknown"])
+def test_a_point_without_a_source_gives_a_warning(source: str) -> None:
+    run, _ = block_in_sand(EvaluationTemperature(710.0, source), alloy(MUSHY))
     assert quantities(run.warnings) == {
         "niyama_evaluation_point": WarningCode.MISSING_SOURCE,
         **SURFACE,

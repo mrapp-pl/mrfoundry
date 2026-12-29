@@ -232,7 +232,7 @@ def test_step_t_junction_has_no_unclassified_project_or_import_number(
         assert [(n.text, n.context) for n in found if n.number_class == "d"] == [], section
     # The import step parameters are still shown, now with their exact value in data-si.
     report = t_junction_report.read_text(encoding="utf-8")
-    # As pairs: a version can have the same digits as a count.
+    # A number can be there twice: 16 is also the version of a method.
     shown = {(n.text, n.detail) for n in numbers if n.section == "Model import"}
     for key, si in (("vertex_count", "16"), ("triangle_count", "28"), ("extent_x_m", "0.1 m")):
         assert f'{key}=<span data-si="{si}" title="{si}">{si}</span>' in report, key

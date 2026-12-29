@@ -321,6 +321,17 @@ def test_without_an_open_top_the_direction_that_is_up_is_not_named(bench: Bench)
     assert "input up" not in out
 
 
+def test_the_line_of_the_voxel_size_says_what_set_it(bench: Bench) -> None:
+    automatic = INPUTS.replace("spacing_m = 0.005\n", "")
+    assert automatic != INPUTS
+    bench.write(automatic)
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    text = _lines(out)["voxel size"]
+    assert text.endswith(" mm (from the cell budget)")
+    assert "estimate duration" in _lines(out)
+
+
 # --- the values of the materials ----------------------------------------------------------
 
 TABLE_RANGE = "from 200 to 2500 K (-73.15 to 2226.85 degC)"
@@ -532,6 +543,30 @@ def test_curves_and_fields_that_no_file_keeps_are_named(bench: Bench) -> None:
         assert "note: without a results file (-o) the curves of the thermocouples" in err
 
 
+def test_two_castings_in_one_model_have_one_time_and_a_warning(bench: Bench) -> None:
+    small = trimesh.creation.box(bounds=((0, 0, 0), (20, 20, 20)))
+    large = trimesh.creation.box(bounds=((60, 0, 0), (100, 40, 40)))
+    (small + large).export(bench.folder / "two.stl")
+    trimesh.creation.box(bounds=((0, 0, 20), (20, 20, 45))).export(bench.folder / "riser.stl")
+    model = bench.folder / "two.stl"
+    for args in (
+        ("import", model, "-o", bench.project, "--unit", "mm", "--force"),
+        ("set-mold", bench.project, "--top", "+z"),
+        ("set-alloy", bench.project, "--alloy", fake.ALLOY, "--profile", bench.profile),
+    ):
+        code, _, err = bench.main(*args)
+        assert code == cli.EXIT_OK, err
+    bench.write(INPUTS + RISER)
+    code, out, err = bench.solidify("--no-file", "--yes")
+    assert code == cli.EXIT_OK, err
+    [warning] = [line for line in err.splitlines() if "separate bodies" in line]
+    assert warning.startswith("warning: the model of the casting holds 2 separate bodies. ")
+    [note] = [line for line in out.splitlines() if line.startswith("note on body ")]
+    assert note.endswith("the casting that this riser feeds may have been solid first")
+    # What the warning says: the riser of the small casting is compared with the large one.
+    assert "before the casting" in _lines(out)["note on body riser 1"]
+
+
 def _riser(name: str) -> str:
     return RISER.replace("riser 1", name).replace("riser.stl", f"{name}.stl")
 
@@ -651,7 +686,7 @@ def test_half_a_casting_with_a_plane_of_symmetry_keeps_the_time_of_the_whole(ben
     half = _lines(bench.solidify("--no-file", "--yes")[1])
     assert half["all metal solid after"] == whole["all metal solid after"]
     assert half["casting"].endswith("volume 32 cm3")
-    assert half["casting size in voxels"] == "20 x 40 x 40 mm"
+    assert half["casting size on the voxel grid"] == "20 x 40 x 40 mm"
     assert half["input side x_max"] == "plane of symmetry"
     assert half["input sand"] == (
         f"{fake.SAND}, x 20 / 0, y 20 / 20, z 20 / 20 mm (minimum / maximum side)"
@@ -771,6 +806,16 @@ def test_files_that_cannot_be_read(bench: Bench) -> None:
 def test_a_damaged_project_is_one_error(bench: Bench) -> None:
     bench.project.write_bytes(bench.project.read_bytes()[:200])
     assert len(bench.error("--no-file", "--yes").splitlines()) == 1
+
+
+def test_the_temperatures_without_a_source_share_one_line(bench: Bench) -> None:
+    bench.write(INPUTS.replace('["FakePour2000"]', "[]").replace('["FakeMold2000"]', "[]"))
+    code, out, err = bench.solidify("-o", bench.results, "--yes")
+    assert code == cli.EXIT_OK, err
+    (line,) = [line for line in err.splitlines() if "without a source" in line]
+    assert "these 2 values were given" in line
+    assert "pour temperature (pour_temperature_k), mold temperature (mold_temperature_k)" in line
+    assert _lines(out)["warnings"].split(",")[0] == str(len(err.splitlines()))
 
 
 def test_the_estimate_alone_starts_nothing(bench: Bench) -> None:

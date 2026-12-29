@@ -10,6 +10,7 @@ from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.modulus import RegionModulus, casting_modulus
 from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.generate import locate_grid_quality
 
@@ -75,6 +76,19 @@ def test_the_faces_between_voids_do_not_cool(name: str, order: int) -> None:
 
     assert result.cooling_area_m2 == pytest.approx(area_cm2 * 1e-4, rel=1e-3)
     assert result.unattributed_area_m2 == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_two_cores_that_share_a_whole_face_are_one_void(order: int) -> None:
+    """Issue #2966, case 3: read from a file, the two were refused as not watertight."""
+    voids = (_box([20] * 3, [50, 60, 60]), _box([50, 20, 20], [80, 60, 60]))
+    mesh, _ = separate_touching_bodies(_mesh(*voids, order=order))
+
+    result = casting_modulus(generate_voxel_grid(mesh, SPACING_M).grid, mesh)
+
+    assert result.cooling_area_m2 == pytest.approx((600.0 + 2 * 16.0 + 4 * 24.0) * 1e-4, rel=1e-3)
+    assert result.volume_m3 == pytest.approx((1000.0 - 96.0) * 1e-6, rel=1e-6)
+    assert result.warnings == ()
 
 
 def test_a_round_void_drawn_twice_counts_once() -> None:

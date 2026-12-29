@@ -549,6 +549,8 @@ def test_buttons_follow_the_zones_the_selection_and_the_job(analyzed: MainWindow
 def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     analyzed: MainWindow,
 ) -> None:
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
     _find(analyzed)
     panel = _panel(analyzed)
     _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
@@ -571,6 +573,24 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     assert "the offset is within its limit" in text
     assert "Not stored in the project" in text
     assert "No warnings." in text
+    assert "not confirmed" not in text
+    # a warning of the grid at h/2 makes the agreement doubtful, one at h is only counted (#2208)
+    warning = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity="hot_spot_unresolved_prominence",
+        value=0.0025,
+        message="raw",
+    )
+    doubtful = replace(comparison, fine=replace(comparison.fine, warnings=(warning,)))
+    panel.set_convergence(replace(result, comparison=doubtful))
+    text = panel.convergence_label.text()
+    assert "Result: no difference found, but not confirmed, because the check has" in text
+    assert "converged" not in text
+    coarse = replace(comparison, coarse=replace(comparison.coarse, warnings=(warning,)))
+    panel.set_convergence(replace(result, comparison=coarse))
+    text = panel.convergence_label.text()
+    assert "its position converged" in text
+    assert "The grid at h has warnings: 1." in text
 
 
 def test_routes_for_riser_zone_1_fill_the_route_table(analyzed: MainWindow) -> None:
@@ -1109,6 +1129,41 @@ def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindo
     assert f"Zone {middle} lies behind a gap of 5 mm at " in below
     window.set_language("pl")
     assert f"Strefa {high}, na której stoi nadlew, leży za szczeliną o szerokości 5 mm" in (
+        panel.routes_warnings_text()
+    )
+
+
+def test_padding_comes_with_the_riser_that_does_not_touch(window: MainWindow) -> None:
+    """A cube of 60 mm is fed by one of 100 mm through a bar. Its own riser stands 20 mm above."""
+    boxes = (
+        ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)),
+        ((0.1, 0.04, 0.04), (0.2, 0.06, 0.06)),
+        ((0.2, 0.02, 0.02), (0.26, 0.08, 0.08)),
+        ((0.2, 0.02, 0.1), (0.26, 0.08, 0.18)),
+    )
+    panel = _zones_of(window, boxes, 4.0)
+    assert panel.analysis is not None
+    spots = panel.analysis.hot_spots.hot_spots
+    assert len(spots) == 3
+    small, riser = (
+        spot.zone
+        for spot in sorted(spots, key=lambda spot: spot.position_m[2])
+        if spot.position_m[0] > 0.2
+    )
+    panel.zone_table.selectAll()
+    fed = panel.zone_table.item(small - 1, 0)
+    assert fed is not None
+    fed.setSelected(False)
+    _wait_for_job(window, window.find_feeding_routes())
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith(f"Zone {small}, worst neck between zones")
+    assert (
+        f"But zone {riser}, which carries a riser, lies behind a gap of 20 mm at 230; 50; 90"
+        in item
+    )
+    assert "do not pad a neck: merge them in CAD and repeat the analysis." in item
+    window.set_language("pl")
+    assert f"Jednak strefa {riser}, na której stoi nadlew, leży za szczeliną" in (
         panel.routes_warnings_text()
     )
 

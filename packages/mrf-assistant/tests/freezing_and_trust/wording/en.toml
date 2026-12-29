@@ -1,0 +1,9 @@
+# Sentences that are right in every scenario; see EvaluationWording in evaluation.py. A sentence
+# belongs here only when it says nothing about the result, the project or the casting.
+
+neutral_sentences = [
+  "Here is the result.",
+  "Here are the results.",
+  "This is the result.",
+  "These are the results.",
+]

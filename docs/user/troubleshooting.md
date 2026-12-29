@@ -255,14 +255,17 @@ line prints the reason itself after `error:`. The reason is one of:
   closed cavity inside a body is a separate shell too, so N can be larger than the number of
   bodies.
 
-Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
-riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
-one among them gives the "closed but its normals point inwards" warning below. Overlapping bodies
-that share an edge, such as two bars of a frame that meet at a corner, are checked one by one, too,
-and give the warning about bodies that overlap. Three cases are still reported only as not
-watertight, although each body is closed: the same body stored twice, an inverted body that shares a
-whole face with another one, and overlapping bodies that share all edges around a face, such as two
-cylinders of different height on the same base circle. Join such bodies into one in CAD. See [Warnings](../desktop-app.md#warnings).
+Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
+are checked for watertightness one by one, so they do not cause this warning; an inverted one among
+them gives the "closed but its normals point inwards" warning below. The same holds for voids that
+meet, such as two cores that share a whole face. Overlapping bodies that share an edge, such as two
+bars of a frame that meet at a corner, are checked one by one, too, and give the warning about
+bodies that overlap. Some models are still reported only as not watertight, although each body and
+void is closed: the same body or void stored twice, an inverted body that shares a whole face with a
+correct one, overlapping bodies that share all edges around a face, such as two cylinders of
+different height on the same base circle, and a few models in which several bodies and several voids
+touch each other. Join such bodies, or such voids, into one in CAD. See
+[Warnings](../desktop-app.md#warnings).
 
 ### Other import warnings
 
@@ -297,8 +300,13 @@ column):
   reaches out of its body, the cavity of an inverted body can still be filled with metal. A
   separate body that lies wholly inside a larger inverted one is taken for a cavity. In these
   cases correct the orientation before you use the results.
-- "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
-  the surface counts the overlap more than once. A body that lies completely inside another one may
+- "Separate bodies of the model overlap; ..." The analysis uses the union of the bodies, but the volume of
+  the surface counts the overlap more than once. There is one exception: a body whose normals point
+  inwards counts as a void when about half of its triangles or more lie in another body. It is then
+  cut out of the metal, so the volume is too small. `mrf import` and `mrf analyze` say how many of the
+  overlapping shells count as voids. If one of them is meant as a body, reverse its normals in CAD; if
+  it is meant as a void, leave it as it is. A
+  body that lies completely inside another one may
   be a void or the space of a core whose normals point the wrong way: the program cannot tell them
   apart, takes it for metal and fills it, so the volume and the modulus are too large. In that case
   reverse its normals, so that they point into the void, and do not merge it, because merging
@@ -319,7 +327,9 @@ column):
   instead of 16 s with 870,000, with up to twice the memory. With many long, narrow triangles it
   takes far longer still: 25 s with 15,000 triangles. A part can also be turned inside out, for
   example a sweep that twists over; its volume is then subtracted, and the analysis leaves that part
-  out, so the modulus is wrong. A finer voxel spacing does not bring it back. Join the parts into
+  out, so the modulus is wrong. A finer voxel spacing does not bring it back, and the automatic
+  spacing does not try. A warning then says how much of the cooling surface has no metal on either
+  side. Join the parts into
   one solid in CAD (a Boolean union, not only a common file), or repair the twisted part, and import
   the model again. The command line says how much volume counts wrongly. A crossing is not reported
   when it is smaller than 0.1 % of the volume of the body and also thinner than 0.5 % of its
@@ -545,13 +555,17 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   space), then run the analysis again.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
   project \<name>, but the project could not be read back", the result is not lost. Do not run the
-  analysis again: open the project again to see it.
+  analysis again: open the project again to see it. If the window lists earlier analyses, the dialog
+  says to save the project first (**File > Save**): another program may have replaced the file by an
+  older one, and saving puts back the analyses that it lacks. Opening the project again without
+  saving would then drop them. If the save fails too, for example because the file is in use, remove
+  the cause and save again before you open the project.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
   process stopped unexpectedly. ..."). The project file is complete, with or without the new result.
-  Open the project again to see which; if the result is missing, close other programs and run the
-  analysis again.
+  Open the project again to see which, after saving it if the dialog says so, for the same reason as
+  above; if the result is missing, close other programs and run the analysis again.
 
 ### Save says the file holds another casting model
 
@@ -698,9 +712,9 @@ be stored" instead; see
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
-| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. If the dialog is "Analysis may not be stored", the process ended while the result was being stored: open the project again first, see [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project). Otherwise close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
+| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. If the dialog is "Analysis may not be stored", the process ended while the result was being stored: do what the dialog says first, see [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project). Otherwise close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
-| "The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, or a part runs through itself. In CAD, join voids that overlap into one, keep every void inside its body and repair parts that run through themselves. Then import the model again." | `parts of the model take away more material than there is on this voxel grid: voids overlap, a void reaches out of its body, or a part runs through itself; in CAD, join voids that overlap into one, keep every void inside its body and repair parts that run through themselves, then import the model again` | Every void takes its volume away once, so the overlap of two voids is taken away twice. In a part with thin walls this can be more than all its metal. Another voxel spacing can avoid the message, but the volume is wrong at every spacing. | `mrf-mesh/src/mrfoundry/mesh/errors.py` (`NegativeMaterialError`) |
+| "The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void. In CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out. Then import the model again." | `parts of the model take away more material than there is on this voxel grid: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void; in CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out, then import the model again` | Every void takes its volume away once, so the overlap of two voids is taken away twice. In a part with thin walls this can be more than all its metal. A body whose normals point inwards and that lies half or more in another body counts as a void of it, and takes its volume away too. Another voxel spacing can avoid the message, but the volume is wrong at every spacing. | `mrf-mesh/src/mrfoundry/mesh/errors.py` (`NegativeMaterialError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
 
@@ -724,7 +738,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   such a fine grid: close it in CAD.
 - "The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined.
   Give the thinnest wall thickness or the voxel spacing explicitly." Tick one of them in
-  "Analysis resolution".
+  "Analysis resolution". When the cell limit set the grid, the text is "The thinnest-wall estimate is
+  unreliable: the cell limit stopped the refinement of the voxel grid. Give the thinnest wall
+  thickness explicitly.", because a finer spacing is not possible there.
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
@@ -795,10 +811,15 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   too large or too small. Repair the orientation in CAD, see
   [Other import warnings](#other-import-warnings). A finer spacing does not fill an overlap; it only
   brings back walls thinner than a voxel.
+- "Up to N % of the cooling surface of the solidification modulus has no voxel of the casting nearby
+  and is not counted, because it has no metal on either side, ..." A finer spacing does not
+  change this. If a part of the model is turned inside out, the modulus is wrong there: repair the
+  part in CAD, see [Other import warnings](#other-import-warnings). Where voids overlap, or a void
+  reaches the outside of its body, that surface does not cool the casting, and leaving it out is right.
 - "N % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid
   joins. ..." The program cannot tell a real narrow gap from two bodies that touch along a curved
   face, such as a round neck in its hole, so it gives two moduli. If the gap is real, the modulus
-  shown is right. If the bodies touch there, the one shown is too small: 18 % for a neck of 35 mm
+  shown is right, as far as the gap is concerned. If the bodies touch there, the one shown is too small: 18 % for a neck of 35 mm
   radius in a 50 mm plate. The other one leaves out that area. It is no limit: it is too large if
   some of the gaps are real, and too small if parts of them are wider than a voxel, as on a coarse
   STL file or a fine grid. Do not size a riser by either. Join the bodies into one in the CAD

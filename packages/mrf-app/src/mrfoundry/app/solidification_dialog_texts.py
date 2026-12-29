@@ -38,9 +38,11 @@ from mrfoundry.app.solidification_preview import (
     PropertyValues,
     SolidificationPreview,
     StartTemperature,
+    UpDirection,
 )
 from mrfoundry.app.solidification_rows import estimate_rows
 from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts
+from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import UNLOADED_PATH_MESSAGE, MaterialLoadError
 from mrfoundry.core.profile import MATERIALS_DIR, ProfileLoadError, ProfileResolutionError
 from mrfoundry.core.units import format_significant, k_to_degc, m_to_mm
@@ -263,6 +265,13 @@ def _input_lines(preview: SolidificationPreview, decimal_point: str) -> list[str
         lines.append(
             _labeled(QCoreApplication.translate("SolidificationDialog", "Sand thickness"), text)
         )
+    if prepared is not None and prepared.up is not None:
+        lines.append(
+            _labeled(
+                QCoreApplication.translate("SolidificationDialog", "Direction that is up"),
+                _up_direction(prepared.up),
+            )
+        )
     if given.mold_above_open_top_m is not None:  # takes the place of the sand thickness there
         lines.append(
             _labeled(
@@ -371,7 +380,7 @@ def _size(size_m: Sequence[float], decimal_point: str) -> str:
 
 def _condition(condition: OuterCondition, decimal_point: str) -> str:
     if isinstance(condition, Convection):
-        source = _sources(() if "TODO" in condition.source else (condition.source,))
+        source = _sources(() if is_placeholder_key(condition.source) else (condition.source,))
         return QCoreApplication.translate(
             "SolidificationDialog", "{coefficient} W/(m2*K), environment {temperature}, {source}"
         ).format(
@@ -382,6 +391,19 @@ def _condition(condition: OuterCondition, decimal_point: str) -> str:
     if isinstance(condition, SymmetryPlane):
         return QCoreApplication.translate("SolidificationDialog", "plane of symmetry")
     return QCoreApplication.translate("SolidificationDialog", "no heat passes")
+
+
+def _up_direction(up: UpDirection) -> str:
+    # Written as the mold top in the main window, so that the two can be compared.
+    direction = ("+" if up.upwards else "\N{MINUS SIGN}") + "XYZ"[up.axis]
+    text = (
+        QCoreApplication.translate("SolidificationDialog", "{direction}, from the input file")
+        if up.from_input_file
+        else QCoreApplication.translate(
+            "SolidificationDialog", "{direction}, the mold top of the project"
+        )
+    )
+    return text.format(direction=direction)
 
 
 def _side(side: Side) -> str:

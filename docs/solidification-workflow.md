@@ -75,7 +75,7 @@ inputs = SolidificationInputs(
 - An open top cannot point to a cut side.
 - Take the modulus, the hot spots and the feeding zones from the whole casting. The geometric analysis takes the cut face for a cooling surface: half of a 60 mm cube gets a modulus of 7.5 mm instead of 10 mm. `check_hot_spots` needs the run of the whole casting as well.
 - A casting that is not symmetric can be cut as well, without a warning. Each half then gives the time of its own mirrored copy, not that of the casting.
-- The checks of the grid see only the given part. Where the plane cuts a wall along its middle, they take half the wall for its thickness: the automatic voxel spacing is finer than needed, and warnings can say that the grid is too coarse. `spacing_m` or `thinnest_wall_m` avoids the finer spacing, but not all of the warnings.
+- The checks of the grid see only the given part. Where the plane cuts a wall along its middle, they take half the wall for its thickness: the automatic voxel spacing is finer than needed, and warnings can say that the grid is too coarse. The cell budget makes it finer as well, because half a model needs fewer cells. `spacing_m` avoids the finer spacing, but not all of the warnings.
 
 ## Estimate and limits
 
@@ -85,7 +85,7 @@ inputs = SolidificationInputs(
 | Memory | from the number of cells, metal cells, metal bodies, output times, time steps, thermocouples and observers, measured for each time step of the solver; one of the caller counts as the NumPy step. The process can take about 15 % more, because the system does not get freed memory back at once |
 | Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs, and an upper bound with `stop_when_solid` |
 
-A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. With `stop_when_solid`, steps and duration are those up to the end time, so an end time far above the real freezing time can refuse a run that would be short: give one not far above the time you expect. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
+A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. With `stop_when_solid`, steps and duration are those up to the end time, so an end time far above the real freezing time can refuse a run that would be short: give one not far above the time you expect. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused with `CellLimitError`; for a given `spacing_m` the message names a spacing that fits. Without `spacing_m` the spacing is the finer of two: 4 voxels across the thinnest wall, and the one with which the domain has about `AUTO_SPACING_CELL_BUDGET` = 500,000 cells. `PreparedSolidification.spacing_source` and the provenance (`spacing`) say which. If the budget grid does not fit `max_cells`, the workflow takes the finest that does, without a warning: the wall still has its 4 voxels. If even the spacing for the wall does not fit, it takes about the finest spacing for which the domain, with the sand, and the box of each body fit (`fitting_spacing_m`), and the run warns that the limit set it (`spacing_m`) and when fewer than 4 voxels are left across the thinnest wall. With fewer than 2 left (`MIN_VOXELS_LEFT_ACROSS_WALL`) it refuses.
 
 `check_cancelled` is called before each stage and before every time step, also those of the estimate. It must raise to stop, and that exception reaches the caller; what it returns is ignored, so `event.is_set` cancels nothing. A cancel that comes during the step in which the run ends has no effect. `report_stage` is called with the name of each stage and is the only sign of life before the first step.
 
@@ -168,6 +168,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Height of the mold above an open top not given | `mrfoundry.workflow.solidification` | `mold_height_above_open_top_m` | `test_the_mold_can_end_level_with_an_open_top` |
 | Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
+| The model of the casting holds several separate bodies, which get one time | `mrfoundry.workflow.solidification` | `separate_bodies_in_casting` | `test_two_castings_in_one_model_give_a_warning` |
 | The model of one riser holds several separate bodies, which get one time | `mrfoundry.workflow.solidification` | `separate_bodies_in_riser` | `test_separate_risers_in_one_model_give_one_warning_per_model` |
 | Symmetry plane in the mold, so it does not cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_in_the_mold_gives_a_warning` |
 | An observer failed after the last step, so its results are missing | `mrfoundry.workflow.solidification` | `solidification_observer_failed` | `test_an_observer_that_fails_after_the_last_step_does_not_lose_the_run` |
@@ -200,7 +201,7 @@ for body in run.bodies:
 - The casting comes first, then the other metal bodies in the order of the inputs. Chills, sleeves and cores are not in the list.
 - The volume is that of the voxels the body keeps. A voxel where two bodies overlap belongs to one of them only, so the volume can be smaller than that of the drawn body.
 - The time is `None` when part of the body was not solid at the end of the run, or when it has no voxel (`volume_m3` is 0; the run warns about it).
-- Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own; the run warns when one riser model holds several bodies.
+- Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own; the run warns when the model of the casting or of one riser holds several bodies. Bodies that touch, or that a runner in the same model joins, count as one.
 
 `compare_risers_with_casting` tells which was solid first, each riser or the last voxel of the casting:
 
@@ -213,11 +214,12 @@ print(RISER_COMPARISON_LIMITS)
 
 `order` is `before`, `after`, `same` or `unknown`, and `solid_after_casting_s` is the difference in seconds, negative when the riser was solid first. If only one of the two was solid at the end of the run, that one was first: the order is known, the difference is `None`, and `describe()` says how large it is at least, unless the time is that of the end of the run. The order is unknown when neither was solid, or when one has no voxel. If the run ended before all metal was solid, a body that was solid can still have melted again later.
 
-`describe_early()` gives a line for the table of results when the riser was solid before the casting, and `None` for any other riser: `riser 'small' was solid after 2.521 s, before the casting (5.257 s): from then on it feeds nothing`. It is an observation of the calculated times, without a threshold. `mrf solidify` prints it in a line `note on body ...:`.
+`describe_early()` gives a line for the table of results when the riser was solid before the casting, and `None` for any other riser: `riser 'small' was solid after 2.521 s, before the casting (5.257 s): from then on it feeds nothing`. It is an observation of the calculated times, without a threshold. `mrf solidify` prints it in a line `note on body ...:`. With `separate_castings=True`, which `mrf solidify` uses when the run warned about separate bodies in the casting model, the line also says that the riser is compared with all of them together, and that the casting it feeds may have been solid first.
 
 It is not a verdict:
 
 - It compares with the whole casting, not with the part that the riser is meant to feed. A small riser on a thin part can be solid before a thick part that belongs to another riser, and still do its work.
+- When the casting model holds several castings, it compares with the last of them. A riser can then be `before` the casting although its own casting was solid first. The run warns about such a model.
 - A small difference can come from the voxel grid alone, and so can its sign, because a riser and the casting get a little more or less volume in voxels than they are drawn with. Repeat the run with a smaller voxel.
 - It does not cover the riser necks, the feeding distance or centerline porosity. A riser that is solid after the casting can still fail to feed it, for example because its neck froze early.
 
