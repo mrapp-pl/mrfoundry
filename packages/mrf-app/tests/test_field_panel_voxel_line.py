@@ -8,6 +8,7 @@ A count far below the minimum never reads as zero either, in the info line and i
 (issue #1996).
 """
 
+import dataclasses
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -225,3 +226,15 @@ def test_a_small_voxel_count_never_reads_as_a_small_minimum(
     value: float, minimum: float, shown: str
 ) -> None:
     assert voxel_count_below(value, minimum) == shown
+
+
+@pytest.mark.gui
+def test_the_info_names_a_second_grid_and_the_first_one(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = FieldPanel()
+    panel.set_result(_shown(8.0, flagged=False))
+    assert "Second, finer grid" not in panel.info_text()
+    panel.set_result(dataclasses.replace(_shown(8.0, flagged=False), first_spacing_m=0.0058))
+    line = "Second, finer grid: hot spots were unclear on the first one, with voxels of "
+    assert line in panel.info_text()

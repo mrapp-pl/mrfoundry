@@ -147,6 +147,15 @@ def test_estimated_wall_auto_spacing_shows_uncertainty(tmp_path: Path) -> None:
     assert "<td>Voxel spacing source</td><td>automatic</td>" in text
 
 
+def test_a_second_automatic_grid_is_named(tmp_path: Path) -> None:
+    grid = {
+        "generation": {"spacing_mode": "auto"},
+        "first_grid": {"spacing_m": [0.0015, 0.0014, 0.0014], "cell_count": 900_000},
+    }
+    text = _section(_page(tmp_path, analyses=[_record(grid=grid)], step=None))
+    assert "automatic, refined once for the hot spots from a first grid of " in text
+
+
 def test_missing_fields_read_not_recorded(tmp_path: Path) -> None:
     record = _record(wall_source=None, wall_m=0.04, uncertainty_m=None)
     text = _section(_page(tmp_path, analyses=[record], step=None))

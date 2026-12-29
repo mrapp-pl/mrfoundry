@@ -592,6 +592,13 @@ class FieldPanel(QDockWidget):
             ),
             self.tr("Voxels inside the solid: {count}").format(count=analysis.inside_count),
         ]
+        if analysis.first_spacing_m is not None:
+            lines.append(
+                self.tr(
+                    "Second, finer grid: hot spots were unclear on the first one, with voxels of "
+                    "{spacing} mm"
+                ).format(spacing=self.mm(analysis.first_spacing_m))
+            )
         undetermined = wall_not_determined(
             analysis.thinnest_wall_m, analysis.thinnest_wall_source, analysis.warnings
         )

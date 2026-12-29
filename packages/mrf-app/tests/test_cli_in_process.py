@@ -6,6 +6,7 @@ block generated in ``tmp_path`` and check the printed text, the exit codes and t
 that format a stored analysis.
 """
 
+import io
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -458,6 +459,27 @@ def test_grid_shape_and_settled_text_tolerate_a_missing_or_odd_grid(
         cli_analysis._settled_text(with_grid({"generation": {"estimate_stable": False}}))
         == ", NOT settled after 0 grid passes"
     )
+
+
+def test_a_second_automatic_grid_has_a_line_of_its_own(analyzed_project: Path) -> None:
+    record = _record(analyzed_project)
+
+    def printed(first_grid: Any) -> str:
+        out = io.StringIO()
+        grid = {**record.grid, "first_grid": first_grid}
+        cli_analysis._print_analysis(record.model_copy(update={"grid": grid}), out, "")
+        return out.getvalue()
+
+    line = "finer grid: the hot spots were unclear on the first grid, with voxels of 1.5 mm\n"
+    assert line in printed({"spacing_m": [0.0014, 0.0015, 0.0014]})
+    unusable_records: list[Any] = [
+        None,
+        {},
+        {"spacing_m": []},
+        {"spacing_m": [0.001, "x", 0.001]},
+    ]
+    for unusable in unusable_records:
+        assert "finer grid" not in printed(unusable)
 
 
 def test_import_prints_a_small_volume_without_an_exponent(

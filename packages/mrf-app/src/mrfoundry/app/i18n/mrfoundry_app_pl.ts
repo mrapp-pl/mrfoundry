@@ -935,6 +935,10 @@
         <translation>Najcieńsza ścianka (szacunek): {thickness} mm</translation>
     </message>
     <message>
+        <source>Second, finer grid: hot spots were unclear on the first one, with voxels of {spacing} mm</source>
+        <translation>Druga, drobniejsza siatka: na pierwszej, o wokselach {spacing} mm, gorące węzły były niejednoznaczne</translation>
+    </message>
+    <message>
         <source>Voxels across the thinnest wall: {count} (at least {minimum})</source>
         <translation>Liczba wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
     </message>

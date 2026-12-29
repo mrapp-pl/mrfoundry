@@ -530,12 +530,10 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     edges = [format_length_mm(h) for h in record.spacing_m]
     spacing = edges[0] if len(set(edges)) == 1 else " x ".join(edges)
     print(f"{indent}spacing: {spacing} mm", file=out)
-    first = record.grid.get("first_grid")
-    if isinstance(first, dict) and isinstance(first_edges := first.get("spacing_m"), list):
-        coarse = max(h for h in first_edges if isinstance(h, float))
+    if record.first_grid_spacing_m is not None:
         print(
             f"{indent}finer grid: the hot spots were unclear on the first grid, with voxels of "
-            f"{format_length_mm(coarse)} mm",
+            f"{format_length_mm(record.first_grid_spacing_m)} mm",
             file=out,
         )
     if wall_not_determined(record.thinnest_wall_m, record.thinnest_wall_source, record.warnings):

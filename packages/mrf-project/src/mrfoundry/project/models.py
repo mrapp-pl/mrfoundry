@@ -571,6 +571,21 @@ class AnalysisRecord(_FiniteFrozenModel):
         ),
     )
 
+    @property
+    def first_grid_spacing_m(self) -> float | None:
+        """Largest voxel edge of the first automatic grid, where a second, finer one took its
+        place because the first one left hot spots unclear.
+
+        ``None`` for an analysis with one grid, and for anything but a positive, finite length
+        (the grid record is plain JSON).
+        """
+        first = self.grid.get("first_grid")
+        edges = first.get("spacing_m") if isinstance(first, dict) else None
+        if not isinstance(edges, list) or not edges:
+            return None
+        lengths_m = [e for e in edges if isinstance(e, float) and math.isfinite(e) and e > 0.0]
+        return max(lengths_m) if len(lengths_m) == len(edges) else None
+
     @field_validator("created_at")
     @classmethod
     def _utc(cls, value: AwareDatetime) -> AwareDatetime:

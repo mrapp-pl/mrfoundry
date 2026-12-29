@@ -101,6 +101,8 @@ class ShownAnalysis:
             warning proposes, or ``None`` when none is proposed or it was not recorded.
         denser_spacing_confirmed: Whether that grid is known to be within the tolerance of
             the check; otherwise it may need a further refinement.
+        first_spacing_m: Largest voxel edge of the first automatic grid, when a second, finer
+            one was made because the first one left hot spots unclear; else ``None``.
         overwritten: Whether another program replaced the project file right after this analysis
             was stored in it, so that ``record`` is not in the file.
     """
@@ -119,6 +121,7 @@ class ShownAnalysis:
     modulus: ModulusRecord | None = None
     denser_spacing_m: float | None = None
     denser_spacing_confirmed: bool = False
+    first_spacing_m: float | None = None
     overwritten: bool = False
 
     @classmethod
@@ -140,6 +143,7 @@ class ShownAnalysis:
             modulus=record.modulus,
             denser_spacing_m=denser_spacing_m,
             denser_spacing_confirmed=denser_spacing_confirmed,
+            first_spacing_m=record.first_grid_spacing_m,
         )
 
     @classmethod
@@ -163,6 +167,7 @@ class ShownAnalysis:
             denser_spacing_confirmed=(
                 generated is not None and generated.denser_spacing_confirmed is True
             ),
+            first_spacing_m=None if result.first_grid is None else max(result.first_grid.spacing_m),
         )
 
     @property

@@ -944,6 +944,9 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
     generation = record.grid.get("generation")
     mode = generation.get("spacing_mode") if isinstance(generation, dict) else None
     spacing = {"explicit": "explicit (given)", "auto": "automatic"}.get(str(mode), _NOT_RECORDED)
+    first_m = record.first_grid_spacing_m
+    if first_m is not None:
+        spacing += f", refined once for the hot spots from a first grid of {_mm(first_m)}"
     return [
         (
             who,
