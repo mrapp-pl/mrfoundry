@@ -397,7 +397,8 @@ plane.
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.
-Give a finer voxel spacing." It comes with a volume counted in whole voxels and from analyses stored
+Give a finer voxel spacing." It comes with a volume counted in whole voxels, for a separate body so
+thin that no voxel lies in it (its metal is then in no zone either), and from analyses stored
 before modulus method version 16. The program cannot tell to which zone such surface belongs, so N is
 calculated for every zone as if all of it belonged to that zone. A zone far from the thin wall can
 therefore get the warning too, and a small zone gets a larger N than a big one. The warning appears

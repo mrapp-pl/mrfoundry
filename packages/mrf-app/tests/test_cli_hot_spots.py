@@ -207,7 +207,7 @@ def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every volume counted in voxels, as for a model without usable volume fractions: surface with
     no voxel near it stays missing from the modulus then."""
     monkeypatch.setattr(
-        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        "mrfoundry.mesh.volume_attribution._fraction_source",
         lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
     )
 

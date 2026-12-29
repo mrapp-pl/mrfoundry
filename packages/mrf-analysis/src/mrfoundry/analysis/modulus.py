@@ -155,7 +155,9 @@ Warnings (rule 11)
   surface"), and with it the modulus would be lower by more than the tolerance
   :data:`~mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE`. The warning gives the area and
   that modulus (:data:`MODULUS_CONTACT_GAPS_QUANTITY`), also where no other surface is left and
-  the modulus is undefined.
+  the modulus is undefined. Surface in such a gap with no voxel near it is part of that area only
+  where its metal is part of the volume: not with a volume counted in voxels, and not for a body
+  without a voxel. There the modulus with the gaps can be lower still, and no warning says so.
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
   cooling surface (:func:`mrfoundry.mesh.surface_attribution.unknown_bodies_warning`).
 * The region has no voxel, or touches no casting surface: the modulus is undefined
