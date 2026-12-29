@@ -72,7 +72,8 @@ points lie from their triangles. A crossing at an edge or corner of any other ki
 of the crossing edge, is not counted. A void overlaps when one of its test
 points lies outside the material of the other shells: it leaves the body it is a void of.
 Shells that only touch (along a face, an edge or a vertex) do not overlap: a test point lies
-inside its own shell, off the touching face. Overlapping bodies make the volume enclosed by
+inside its own shell, off the touching face, and a crossing no deeper than the rounding of an STL
+file (:func:`_pierce_tolerance_m`) is not counted. Overlapping bodies make the volume enclosed by
 the surface (:attr:`SurfaceMesh.volume_m3`) count the overlap more than once; the voxel grid
 and everything computed from it use the union.
 
@@ -135,6 +136,10 @@ _RAY_SHIFT_FRACTION: Final = (1e-9 * (math.sqrt(2.0) - 1.0), 1e-9 * (math.sqrt(3
 # noise of faces that only touch. A crossing point closer than this to an edge of the triangle
 # counts as lying on that edge, where the larger contact tolerance applies instead.
 _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
+# The same distance in float32 steps (2^-23) of the largest coordinate, where that is more. An STL
+# file moves each of two touching faces by up to 0.87 steps (contact_tolerance_m), so they cross by
+# up to 1.7 steps, and no file can tell that from an overlap.
+_PIERCE_FLOAT32_STEPS: Final = 2.0
 # Upper bound on the (edge, triangle) candidate pairs held at once by the overlap test, and
 # on the cell entries of its broad phase. Software limits on memory use.
 _PAIR_CHUNK: Final = 2_000_000
@@ -425,7 +430,7 @@ def _overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[i
         return ()
     triangles = mesh.triangles_m
     diagonal = mesh.diagonal_m
-    tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
+    tolerance = _pierce_tolerance_m(mesh)
     offset = mesh.contact_tolerance_m
     geometry = [
         _ShellGeometry(
@@ -1152,6 +1157,18 @@ def _enclosures(
     return shell.orientation * crossings
 
 
+def _pierce_tolerance_m(mesh: SurfaceMesh) -> float:
+    """Depth up to which two surfaces that cross count as touching; at most the contact tolerance.
+
+    The precision of the source is not known, so it holds for exact coordinates too.
+    """
+    largest_m = float(np.abs(mesh.bounds_m).max())
+    rounding_m = _PIERCE_FLOAT32_STEPS * float(np.finfo(np.float32).eps) * largest_m
+    return max(
+        _PIERCE_TOLERANCE_FRACTION * mesh.diagonal_m, min(rounding_m, mesh.contact_tolerance_m)
+    )
+
+
 def _surfaces_cross(
     edge_shell: _ShellGeometry, target: _ShellGeometry, tolerance_m: float, offset_m: float
 ) -> bool:
@@ -1581,6 +1598,10 @@ def _sides(
 
     1 along the normal, -1 against it, and 0 when the ends do not lie on opposite sides,
     each farther from the plane than ``tolerance_m``, or the triangle has no area.
+
+    An end farther away from the crossing point than the triangle is long is taken at that length.
+    The rounding of its corners tilts the plane of a small triangle, and the far ends of a long edge
+    that lies along the triangle are then far from its plane, although the surfaces only touch.
     """
     a = triangles[:, 0]
     normal = np.cross(triangles[:, 1] - a, triangles[:, 2] - a)
@@ -1588,7 +1609,9 @@ def _sides(
     limit = tolerance_m * length
     dp = np.einsum("ij,ij->i", normal, segments[:, 0] - a)
     dq = np.einsum("ij,ij->i", normal, segments[:, 1] - a)
-    valid = length > 0.0
+    size = np.linalg.norm(triangles - triangles[:, (1, 2, 0)], axis=2).max(axis=1)
+    reach = np.linalg.norm(segments[:, 1] - segments[:, 0], axis=1)
+    valid = (length > 0.0) & (np.abs(dq - dp) * size > limit * reach)
     along = valid & (dp < -limit) & (dq > limit)
     against = valid & (dp > limit) & (dq < -limit)
     sides: NDArray[np.int64] = along.astype(np.int64) - against.astype(np.int64)
