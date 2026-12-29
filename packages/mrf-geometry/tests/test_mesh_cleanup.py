@@ -374,6 +374,15 @@ def test_cores_that_meet_are_closed_voids(name: str, rotated: bool) -> None:
     assert mesh.volume_m3 == pytest.approx(expected_m3, rel=1e-9)
 
 
+def test_two_inverted_bodies_that_share_a_whole_face_are_closed() -> None:
+    """Both inside out: closed with a negative volume, so the import names the real fault."""
+    boxes = [_box([0.0] * 3, [0.04] * 3), _box([0.04, 0.0, 0.0], [0.09, 0.04, 0.04])]
+    mesh, separated = separate_touching_bodies(_mesh(*[(v, f[:, ::-1]) for v, f in boxes]))
+    assert separated > 0
+    assert mesh.is_watertight
+    assert mesh.volume_m3 == pytest.approx(-0.09 * 0.04**2, rel=1e-9)
+
+
 def test_a_void_drawn_twice_is_not_separated() -> None:
     """Two copies in the same place are not two cores that meet: the model stays refused."""
     vertices, faces = _box([0.02, 0.02, 0.02], [0.06, 0.06, 0.06])
