@@ -524,6 +524,18 @@
         <translation>Wynik: przewężenia zależą od siatki.</translation>
     </message>
     <message>
+        <source>Use the finer voxel spacing.</source>
+        <translation>Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>Both grids join separate bodies that have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: see the warnings about the bodies.</source>
+        <translation>Obie siatki łączą osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zamknij szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenia o tych bryłach.</translation>
+    </message>
+    <message>
+        <source>The grid at {grid} joins separate bodies that have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: see the warning about the bodies.</source>
+        <translation>Siatka przy {grid} łączy osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zamknij szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenie o tych bryłach.</translation>
+    </message>
+    <message>
         <source>Result: the hot spots depend on the grid.</source>
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
     </message>
@@ -1435,24 +1447,24 @@
         <translation>Nie sprawdzono zmiany zasilania między dwoma rozmiarami woksela (strefy: {count}).</translation>
     </message>
     <message>
-        <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>
-        <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid.</source>
+        <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki.</translation>
     </message>
     <message>
-        <source>A hot spot found at one voxel spacing has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel spacing.</source>
-        <translation>Gorący węzeł znaleziony przy jednym rozmiarze woksela nie ma odpowiednika przy drugim; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>A hot spot found at one voxel spacing has no counterpart at the other; the hot spots depend on the grid.</source>
+        <translation>Gorący węzeł znaleziony przy jednym rozmiarze woksela nie ma odpowiednika przy drugim; gorące węzły zależą od siatki.</translation>
     </message>
     <message>
-        <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid. Use the finer voxel spacing.</source>
-        <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki.</translation>
     </message>
     <message>
-        <source>When the voxel spacing is halved, the radius of a neck changes by {change} mm, more than the two voxel sizes allow; it depends on the grid. Use the finer voxel spacing.</source>
-        <translation>Po zmniejszeniu rozmiaru woksela o połowę promień przewężenia zmienia się o {change} mm, bardziej niż pozwalają oba rozmiary woksela; zależy on od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>When the voxel spacing is halved, the radius of a neck changes by {change} mm, more than the two voxel sizes allow; it depends on the grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę promień przewężenia zmienia się o {change} mm, bardziej niż pozwalają oba rozmiary woksela; zależy on od siatki.</translation>
     </message>
     <message>
-        <source>A neck with a radius of {radius} mm found at one voxel spacing does not exist at the other; the necks depend on the grid. Use the finer voxel spacing.</source>
-        <translation>Przewężenie o promieniu {radius} mm znalezione przy jednym rozmiarze woksela nie istnieje przy drugim; przewężenia zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>A neck with a radius of {radius} mm found at one voxel spacing does not exist at the other; the necks depend on the grid.</source>
+        <translation>Przewężenie o promieniu {radius} mm znalezione przy jednym rozmiarze woksela nie istnieje przy drugim; przewężenia zależą od siatki.</translation>
     </message>
     <message>
         <source>The change of the neck radius between the two voxel spacings was not checked (necks: {count}): the distances were not measured to the surface of the casting, so the uncertainty of the radius is not known.</source>

@@ -43,10 +43,11 @@ after the zones and store nothing either:
   grid at h/2 has about eight times as many voxels, hence the flag. Every match line gives the
   offset and its limit, and a last ``result:`` line gives the verdict of the panel
   (``HotSpotComparison.agrees``; the shift alone does not decide). Where the grids agree but the
-  one at h/2 has a warning, it says "not confirmed" (``HotSpotConvergence.is_confirmed``). A ``neck
-  match:`` line gives both radii of a neck, the change of the widest way between its zones and its
-  limit. From the size where the window asks, a ``note:`` with the indicative cost goes to stderr
-  before the slow run.
+  one at h/2 has a warning, it says "not confirmed" (``HotSpotConvergence.is_confirmed``). A
+  ``result note:`` line follows when a grid of the check joins separate bodies of the model. A
+  ``neck match:`` line gives both radii of a neck, the change of the widest way between its zones
+  and its limit. From the size where the window asks, a ``note:`` with the indicative cost goes to
+  stderr before the slow run.
   When the grid at h/2 would exceed the cell limit, everything found at h is printed first and the
   command then ends with an error (exit code 1). So it does without the check for an analysis of
   the model in another size: the check compares its field with a grid of the model.
@@ -499,6 +500,8 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
 
 
 def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
+    from mrfoundry.app.feeding_zone_rows import grids_joining_bodies
+
     comparison = result.comparison
     coarse_spacing = result.study.coarse.field.grid.spacing_m
     fine_spacing = result.study.fine.field.grid.spacing_m
@@ -571,6 +574,15 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
             if not agree
         ]
         print(f"result: not converged: the {' and '.join(subjects)} depend on the grid", file=out)
+    joining = grids_joining_bodies(result)
+    if joining:
+        grids = "grids at h and h/2 join" if len(joining) > 1 else f"grid at {joining[0]} joins"
+        print(
+            f"result note: the {grids} separate bodies that have a gap between them in the model, "
+            "so this result is about the joined shape; close the gap in CAD or resolve it with the "
+            "voxel grid (see the warning about the bodies)",
+            file=out,
+        )
 
 
 def _warning_count(count: int) -> str:

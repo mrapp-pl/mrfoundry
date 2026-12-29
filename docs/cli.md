@@ -822,7 +822,10 @@ here, nor does one about a section thinner than the estimated thinnest wall when
 at least 4 voxels across that section. With warnings only about the grid at h the line stays
 `result: converged` and ends with `(the
 grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
-start with `at h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on
+start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
+separate bodies that have a gap between them in the model, a `result note:` line after the result
+says which grid does and that the result is about the joined shape: close the gap or resolve it
+with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. The necks count as well (`the necks depend on
 the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones

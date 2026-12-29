@@ -417,7 +417,19 @@ comparison warnings are:
 
 With one of the first three warnings the app says "Result: the hot spots depend on the grid."; when
 only a neck differs, it says "Result: the necks depend on the grid." All of them mean the same thing:
-the result depends on the grid, so **use the finer voxel spacing** and check again. A comparison
+the result depends on the grid, so **use the finer voxel spacing** and check again.
+
+There is one exception: **a grid of the check joins separate bodies that have a gap between them in
+the model.** The finer grid can join two bodies that the coarser one keeps apart. With the finer
+spacing the check can then find no difference, but on one zone for two bodies. So the app does not
+advise the finer spacing here. Below the result it says "The grid at h/2 joins separate bodies that
+have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD
+or resolve it with the voxel grid: see the warning about the bodies." (or "The grid at h joins ...",
+or "Both grids join ..."), also when the check finds no difference. `mrf hot-spots` prints the same
+as `result note:`. If the bodies belong together, merge them in CAD; if the gap is meant, give a
+voxel spacing smaller than the gap. Then check again.
+
+A comparison
 without these warnings means that the set of hot spots and the necks did not change between `h` and
 `h / 2` by more than the grids allow; it does not prove that the hot spots are where a casting
 engineer would put them, nor that the radius of a thin neck is accurate. The neck table of the app
