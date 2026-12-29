@@ -1,0 +1,65 @@
+"""Five invented castings (mm) as STEP files."""
+import sys, math
+from pathlib import Path
+from OCP.gp import gp_Pnt, gp_Dir, gp_Ax2, gp_Ax1, gp_Vec, gp_Trsf
+from OCP.BRepPrimAPI import *
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse as F, BRepAlgoAPI_Cut as C
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform as T
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopAbs import TopAbs_EDGE
+from OCP.TopoDS import TopoDS
+from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain as U
+from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs
+from OCP.Bnd import Bnd_Box
+from OCP.BRepBndLib import BRepBndLib
+Z=(0,0,1);X=(1,0,0);Y=(0,1,0)
+def box(x,y,z,a,b,c): return BRepPrimAPI_MakeBox(gp_Pnt(x,y,z),a,b,c).Shape()
+def cyl(p,d,r,h): return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*p),gp_Dir(*d)),r,h).Shape()
+def ball(p,r): return BRepPrimAPI_MakeSphere(gp_Pnt(*p),r).Shape()
+def fuse(*s):
+    a=s[0]
+    for b in s[1:]: a=F(a,b).Shape()
+    u=U(a,True,True,False); u.Build(); return u.Shape()
+def cut(a,*s):
+    for b in s: a=C(a,b).Shape()
+    return a
+def turn(s,deg,axis=Z,at=(0,0,0)):
+    t=gp_Trsf(); t.SetRotation(gp_Ax1(gp_Pnt(*at),gp_Dir(*axis)),math.radians(deg)); return T(s,t,True).Shape()
+def fil(s,r):
+    """Round every edge that can be rounded on its own."""
+    n=0
+    ex=TopExp_Explorer(s,TopAbs_EDGE); es=[]
+    while ex.More(): es.append(TopoDS.Edge(ex.Current())); ex.Next()
+    try:
+        m=BRepFilletAPI_MakeFillet(s)
+        for e in es: m.Add(r,e)
+        m.Build()
+        if m.IsDone(): return m.Shape()
+    except Exception: pass
+    print('  not rounded'); return s
+def bolts(n,R,r,p,d,h,axis):
+    return [turn(cyl(p(R),d,r,h),360*i/n+180/n,axis,p(0)) for i in range(n)]
+def bracket():
+    b=fuse(box(0,0,0,240,140,18),box(0,0,0,18,140,130),box(18,30,18,110,10,60),box(18,100,18,110,10,60))
+    b=fuse(b,cyl((180,70,0),Z,34,45)); b=fil(b,3)
+    return cut(b,cyl((180,70,-5),Z,18,60),*[cyl((x,y,-5),Z,7,40) for x in(60,220) for y in(18,122)],*[cyl((-5,y,100),X,8,40) for y in(35,105)])
+def valve():
+    b=fuse(cyl((-110,0,0),X,45,220),ball((0,0,0),68),cyl((-110,0,0),X,75,20),cyl((90,0,0),X,75,20),cyl((0,0,0),Z,42,110),cyl((0,0,92),Z,65,18))
+    b=cut(b,cyl((-120,0,0),X,32,240),ball((0,0,0),52),cyl((0,0,0),Z,30,120))
+    for x in(-115,85): b=cut(b,*bolts(8,60,7,lambda R,x=x:(x,R,0),X,30,X))
+    return cut(b,*bolts(6,53,6,lambda R:(R,0,85),Z,40,Z))
+def wheel():
+    b=cut(cyl((0,0,0),Z,170,50),cyl((0,0,-5),Z,148,60)); b=fuse(b,cyl((0,0,-10),Z,40,70),*[turn(box(30,-11,14,125,22,22),60*i) for i in range(6)])
+    return cut(b,cyl((0,0,-20),Z,20,100),box(-5,15,-20,10,9,100))
+def housing():
+    b=fuse(cyl((0,0,0),Z,110,90),cyl((0,0,0),Z,135,16),box(60,60,20,60,110,60),box(45,160,10,90,16,80))
+    b=cut(b,cyl((0,0,12),Z,98,100),box(70,40,30,40,150,40),cyl((0,0,-5),Z,28,40)); b=fuse(b,cut(cyl((0,0,-40),Z,42,52),cyl((0,0,-45),Z,28,70)))
+    return cut(b,*bolts(8,122,6,lambda R:(R,0,-5),Z,40,Z),*[cyl((x,150,z),Y,5,40) for x in(52,128) for z in(20,80)])
+def bearing():
+    b=fuse(box(-150,-45,0,300,90,30),box(-70,-45,0,140,90,90),cyl((0,-45,90),Y,70,90),cyl((-55,-12,30),(-1,0,-.0001),12,60)); b=fil(b,2)
+    return cut(b,cyl((0,-50,90),Y,46,100),cyl((0,-25,90),Y,54,50),*[cyl((x,0,-5),Z,13,60) for x in(-120,120)],cyl((0,0,100),Z,6,100))
+out=Path(sys.argv[1])
+for f in(bracket,valve,wheel,housing,bearing):
+    s=f(); w=STEPControl_Writer(); w.Transfer(s,STEPControl_AsIs); w.Write(str(out/f'{f.__name__}.step'))
+    print(f.__name__)
