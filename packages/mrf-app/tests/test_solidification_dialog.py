@@ -995,6 +995,7 @@ def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
     environment = "20 W/(m2*K), environment 300 K (26.85 °C)"
     for line in (
         "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side)",
+        "Direction that is up: +Z, from the input file",
         "Mold above the open top: 0 mm",
         f"Open metal surface: {environment}, sources: Fake2000",
         f"Side z_max: {environment}, no source",
@@ -1002,6 +1003,82 @@ def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
         "riser.stl, unit mm, open top",
     ):
         assert line in shown
+
+
+_OPEN_TOP = "open_casting_top = true\nmold_above_open_top_m = 0.0\n"
+_OPEN_METAL = '\n[outer.open_metal]\nkind = "adiabatic"\n'
+
+
+@pytest.mark.parametrize(
+    ("mold_top", "up", "english", "polish"),
+    [
+        ("+z", "", "+Z, the mold top of the project", "+Z, góra formy z projektu"),
+        (
+            "-x",
+            "",
+            "\N{MINUS SIGN}X, the mold top of the project",
+            "\N{MINUS SIGN}X, góra formy z projektu",
+        ),
+        (None, "up = [0, 0, 2]\n", "+Z, from the input file", "+Z, z pliku danych"),
+        (
+            "-y",
+            "up = [0, -1, 0]\n",
+            "\N{MINUS SIGN}Y, from the input file",
+            "\N{MINUS SIGN}Y, z pliku danych",
+        ),
+    ],
+)
+def test_the_direction_that_is_up_is_named_with_its_source(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    capsys: pytest.CaptureFixture[str],
+    mold_top: MoldUpAxis | None,
+    up: str,
+    english: str,
+    polish: str,
+) -> None:
+    from mrfoundry.app.project_panel import MOLD_TOP_LABELS
+
+    if mold_top is not None:
+        _change(bench, mold_top=mold_top)
+        assert english.startswith(MOLD_TOP_LABELS[mold_top])  # as the main window writes it
+    # The top of the casting itself is open: it is a cube, so every direction will do.
+    bench.write(up + _OPEN_TOP + helpers.fake.INPUTS + _OPEN_METAL)
+
+    _estimate(qapp, dialog, bench)
+
+    shown = dialog.details_text.toPlainText().splitlines()
+    assert [line for line in shown if "that is up" in line] == [
+        f"• Direction that is up: {english}"
+    ]
+
+    # The command has a rule of its own for the source; both must say the same.
+    capsys.readouterr()
+    files = [str(bench.project), "--inputs", str(bench.inputs), "--profile", str(bench.profile)]
+    assert cli.main(["solidify", *files, "--estimate-only"]) == cli.EXIT_OK
+    printed = capsys.readouterr().out.splitlines()
+    (command,) = [line for line in printed if line.startswith("input up: ")]
+    in_the_window = english.replace("\N{MINUS SIGN}", "-").casefold()
+    assert command.removeprefix("input up: ") == in_the_window
+
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert f"• Kierunek do góry: {polish}" in dialog.details_text.toPlainText().splitlines()
+
+
+def test_without_an_open_top_the_direction_that_is_up_is_not_named(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _change(bench, mold_top="+z")
+    bench.write("up = [0, 0, 1]\n" + helpers.INPUTS)
+
+    _estimate(qapp, dialog, bench)
+
+    shown = dialog.details_text.toPlainText()
+    assert "Sand thickness" in shown
+    assert "that is up" not in shown
 
 
 def test_temperatures_of_the_profile_are_shown_with_their_origin(

@@ -236,7 +236,8 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
    window.
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
-   [step 3](#step-3-look-at-the-estimate).
+   [step 3](#step-3-look-at-the-estimate). With an open top, check the line "Direction that is up" too: it
+   says whether the direction comes from the input file or is the mold top of the project.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
    begins, which can take some seconds.
 5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
