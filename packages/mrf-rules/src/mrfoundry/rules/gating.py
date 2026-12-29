@@ -607,10 +607,10 @@ def effective_head_m(
         # metal level is above the bottom of the casting. It is at least H when P <= C.
         filled_height_m = math.fsum((height, -above, head))
         if filled_height_m <= 0.0:
+            head_text, bottom_text = distinct_texts(head, math.fsum((above, -height)))
             raise ValueError(
-                f"the metal head H = {head} m does not reach the bottom of the casting: its "
-                f"top is P = {above} m above the gate level and its height is C = {height} m, "
-                "so no metal reaches the casting"
+                f"the metal head H = {head_text} m does not reach the bottom of the casting, "
+                f"{bottom_text} m above the gate level, so no metal reaches the casting"
             )
         _computed(filled_height_m, name="the casting height that fills")
         top_above_gate_m = min(head, filled_height_m)
@@ -1005,6 +1005,11 @@ def _ratio(ratio: GatingRatio | tuple[float, float, float]) -> GatingRatio:
     )
 
 
+def _ratio_text(ratio: GatingRatio) -> str:
+    """The ratio as written in a message: numbers that differ also read as different."""
+    return ":".join(distinct_texts(*ratio))
+
+
 def _choke_of(ratio: GatingRatio) -> GatingElement:
     # The smallest number. On a tie the sprue bottom (ADR 0016 section 3); on a tie of the
     # runner and the ingates alone, the ingates (the pressurized choke).
@@ -1050,7 +1055,7 @@ def choke_location(
     system = _enum(SystemType, system_type, name="system_type")
     choke = _choke_of(parts)
     expected = _EXPECTED_CHOKE[system]
-    label = f"{parts.sprue_bottom}:{parts.runner}:{parts.ingate}"
+    label = _ratio_text(parts)
     if choke is not expected:
         raise ValueError(
             f"the gating ratio {label} chokes at the {_ELEMENT_WORDS[choke]}, but "
@@ -1160,7 +1165,7 @@ def gating_areas(
                 code=WarningCode.MISSING_SOURCE,
                 quantity=GATING_RATIO_QUANTITY,
                 message=(
-                    f"the gating ratio {parts.sprue_bottom}:{parts.runner}:{parts.ingate} was "
+                    f"the gating ratio {_ratio_text(parts)} was "
                     "given without a source (TODO(source)); the result has low confidence"
                 ),
             ),
@@ -1206,9 +1211,10 @@ def sprue_top_area_m2(
     h_top = _positive(metal_level_to_sprue_top_m, name="metal_level_to_sprue_top_m")
     h_bottom = _positive(metal_level_to_sprue_bottom_m, name="metal_level_to_sprue_bottom_m")
     if not h_bottom > h_top:
+        bottom_text, top_text = distinct_texts(h_bottom, h_top)
         raise ValueError(
-            f"the sprue bottom ({h_bottom} m below the metal level) must lie below the sprue "
-            f"entrance ({h_top} m below it)"
+            f"the sprue bottom ({bottom_text} m below the metal level) must lie below the sprue "
+            f"entrance ({top_text} m below it)"
         )
     top_area = _computed(bottom_area * math.sqrt(h_bottom / h_top), name="sprue_top_area_m2")
     return Result[float](value=top_area, unit="m2")

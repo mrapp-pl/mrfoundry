@@ -25,6 +25,9 @@ _SPEC: Final = re.compile(r"\.(\d+)([fg])")
 _USUAL_DIGITS: Final = 6
 """Significant digits of a number in a message, as :func:`format_significant` has them."""
 
+_ALL_DIGITS: Final = 17
+"""Significant digits that tell any two different floats apart."""
+
 _SMALL_VALUE_DIGITS: Final = 3
 """Significant digits of a value that its usual decimals would write as zero."""
 
@@ -51,13 +54,12 @@ def distinct_texts(*values: float) -> tuple[str, ...]:
     Returns:
         Their texts, in the same order.
     """
-    digits = _USUAL_DIGITS
-    # Ends at 17 digits at the latest: they tell any two different floats apart.
-    while True:
+    for digits in range(_USUAL_DIGITS, _ALL_DIGITS):
         texts = tuple(format_significant(value, digits) for value in values)
-        if len(set(texts)) >= len(set(values)):
+        # As numbers: one number can be written with an exponent and without one.
+        if len({Decimal(text) for text in texts}) >= len(set(values)):
             return texts
-        digits += 1
+    return tuple(format_significant(value, _ALL_DIGITS) for value in values)
 
 
 def outside_limit_texts(

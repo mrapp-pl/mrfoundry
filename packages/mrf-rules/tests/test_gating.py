@@ -1004,19 +1004,19 @@ def test_choke_location(
         (
             (1.0, 2.0, 0.5),
             SystemType.UNPRESSURIZED,
-            "the gating ratio 1.0:2.0:0.5 chokes at the ingates, but an unpressurized system "
+            "the gating ratio 1:2:0.5 chokes at the ingates, but an unpressurized system "
             "chokes at the sprue bottom",
         ),
         (
             (1.0, 2.0, 2.0),
             SystemType.PRESSURIZED,
-            "the gating ratio 1.0:2.0:2.0 chokes at the sprue bottom, but a pressurized system "
+            "the gating ratio 1:2:2 chokes at the sprue bottom, but a pressurized system "
             "chokes at the ingates",
         ),
         (
             (2.0, 1.0, 1.5),
             SystemType.NATURALLY_PRESSURIZED,
-            "the gating ratio 2.0:1.0:1.5 chokes at the runner, but a naturally pressurized "
+            "the gating ratio 2:1:1.5 chokes at the runner, but a naturally pressurized "
             "system chokes at the sprue bottom",
         ),
     ],
@@ -1641,6 +1641,33 @@ def test_sprue_taper_keeps_the_flow_of_the_falling_stream(
     # Continuity with v = sqrt(2 g h): A_top sqrt(h_top) = A_bottom sqrt(h_bottom).
     assert top * math.sqrt(h_top) == pytest.approx(area * math.sqrt(h_bottom), rel=1e-12)
     assert top > area
+
+
+def test_messages_with_calculated_numbers_have_no_needless_digits() -> None:
+    # Issue #2990. The numbers are what a float32 mesh and a sum of floats give.
+    with pytest.raises(ValueError, match=r"H = 0\.05 m .* casting, 0\.07 m above the gate level"):
+        effective_head_m(
+            0.05,
+            casting_height_above_gate_m=0.17000000074505806,
+            casting_height_m=0.10000000149011612,
+        )
+    with pytest.raises(ValueError, match=r"bottom \(0\.1 m below .* entrance \(0\.3 m below it"):
+        sprue_top_area_m2(
+            1e-4, metal_level_to_sprue_top_m=0.1 + 0.2, metal_level_to_sprue_bottom_m=0.1
+        )
+    (warning,) = gating_areas(
+        1e-3,
+        ratio=(1.0, 1.1 * 1.1, 2.2 * 1.1),
+        system_type=SystemType.UNPRESSURIZED,
+        ratio_source_keys=(),
+        ingate_count=1,
+    ).warnings
+    assert "the gating ratio 1:1.21:2.42 was given without a source" in warning.message
+
+
+def test_a_ratio_shows_the_difference_that_the_choke_depends_on() -> None:
+    with pytest.raises(ValueError, match=r"ratio 1:0\.9999999:2 chokes at the runner"):
+        choke_location((1.0, 0.9999999, 2.0), system_type=SystemType.UNPRESSURIZED)
 
 
 @pytest.mark.parametrize("h_bottom", [0.1, 0.05])

@@ -159,6 +159,8 @@ def test_the_smallest_fraction_above_the_limit_reads_above_it(limit: float) -> N
         ((1.0, 1.0, 0.99999999), ("1", "1", "0.99999999")),
         ((-0.00001234, 0.0), ("-0.00001234", "0")),  # no exponent
         ((0.1 + 0.2,), ("0.3",)),
+        # The larger one gets an exponent, and with six digits both would be the same number.
+        ((1e15, 999999999999999.0), ("1e+15", "999999999999999")),
         ((0.1 + 0.2, 0.3), ("0.30000000000000004", "0.29999999999999999")),
     ],
 )
