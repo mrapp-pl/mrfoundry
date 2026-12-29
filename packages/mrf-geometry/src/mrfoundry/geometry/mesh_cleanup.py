@@ -31,8 +31,17 @@ its material: the one that closes the material wedge of its body. Only triangles
 in the opposite direction qualify (a closed, consistently oriented body uses each of its edges once
 in each direction), and a triangle lying in the same half-plane (a face shared by two touching
 bodies) counts as a full turn away. When this pairing is not one-to-one, or two candidates lie in
-the same half-plane, the edge is left as it is and the surface is reported as not watertight, as
-before: for example two coincident copies of the same body, which are not two touching bodies.
+the same half-plane, the next rule is tried.
+
+**Voids that touch.** Two voids that share a whole face (two cores that meet) have their material
+on the outside: turning into it leads from the side of one void to the side of the other. So where
+the rule above fails, the same rule is tried with the turn away from the material, which closes the
+wedge of each void (issue #2966). At the edge where four voids meet, both rules pair all triangles,
+and only the second gives closed voids. So when the surface is not watertight in the end, the two
+rules are tried again in the other order, and that result is taken if it is watertight.
+
+An edge that neither rule pairs is left as it is and the surface is reported as not watertight: for
+example two coincident copies of the same body, which are not two touching bodies.
 """
 
 from __future__ import annotations
@@ -115,13 +124,24 @@ def separate_touching_bodies(mesh: SurfaceMesh) -> tuple[SurfaceMesh, int]:
 
     crowded_uses = np.flatnonzero(crowded)
     forward = (starts == lower)[crowded_uses]
-    partner = _pair_by_surface(crowded_uses, edge_of_use, forward, ~crowded)
-    rest = np.flatnonzero(partner < 0)
-    if len(rest):
-        by_angle = _pair_crowded_uses(mesh, crowded_uses[rest], edge_of_use, lower, upper)
-        found = by_angle >= 0
-        partner[rest[found]] = rest[by_angle[found]]
-    return _separated(mesh, crowded_uses, partner, edge_of_use)
+    by_surface = _pair_by_surface(crowded_uses, edge_of_use, forward, ~crowded)
+    results: list[tuple[SurfaceMesh, int]] = []
+    # The wedges of material before those of the voids, then the other way round (module docstring).
+    for order in ((True, False), (False, True)):
+        partner = by_surface.copy()
+        for into_material in order:
+            rest = np.flatnonzero(partner < 0)
+            if not len(rest):
+                break
+            by_angle = _pair_crowded_uses(
+                mesh, crowded_uses[rest], edge_of_use, lower, upper, into_material=into_material
+            )
+            found = by_angle >= 0
+            partner[rest[found]] = rest[by_angle[found]]
+        results.append(_separated(mesh, crowded_uses, partner, edge_of_use))
+        if results[-1][0].is_watertight:
+            return results[-1]
+    return results[0]
 
 
 def separate_by_surface(mesh: SurfaceMesh) -> SurfaceMesh | None:
@@ -273,10 +293,14 @@ def _pair_crowded_uses(
     edge_of_use: NDArray[np.int64],
     lower: NDArray[np.int64],
     upper: NDArray[np.int64],
+    *,
+    into_material: bool,
 ) -> NDArray[np.int64]:
     """Partner of every use of an edge with more than two uses, as an index into ``uses``.
 
-    ``-1`` for every use of an edge whose uses cannot all be paired one-to-one.
+    ``-1`` for every use of an edge whose uses cannot all be paired one-to-one. The partner is
+    looked for by turning about the edge into the material of the triangle, or away from it when
+    ``into_material`` is false.
     """
     faces = mesh.faces
     vertices = mesh.vertices_m
@@ -312,6 +336,8 @@ def _pair_crowded_uses(
     # The material lies behind the triangle: turning about the edge towards it is the
     # negative sense for a triangle running from the lower to the upper vertex.
     sense = np.where(forward, -1.0, 1.0)
+    if not into_material:
+        sense = -sense
 
     # All ordered pairs (i, j) of uses of the same edge.
     sizes = group_size[group_of]
