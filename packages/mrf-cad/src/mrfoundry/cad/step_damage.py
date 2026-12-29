@@ -18,6 +18,7 @@ from OCP.StepGeom import StepGeom_CartesianPoint, StepGeom_GeometricRepresentati
 from OCP.StepRepr import (
     StepRepr_DefinitionalRepresentation,
     StepRepr_MappedItem,
+    StepRepr_PropertyDefinitionRepresentation,
     StepRepr_Representation,
     StepRepr_RepresentationMap,
     StepRepr_RepresentationRelationshipWithTransformation,
@@ -88,7 +89,8 @@ _PLACING_TYPES = (StepRepr_RepresentationRelationshipWithTransformation,)
 
 # The entities OCCT follows when it builds a shape: those above, every representation, and the
 # mapped items and representation maps that place one representation in another. A reference
-# cycle through one of them rejects the file.
+# cycle through one of them rejects the file, except a property that lists itself
+# (:func:`_self_listed_properties`).
 _SHAPE_GRAPH_TYPES = (
     *_SHAPE_ITEM_TYPES,
     StepRepr_Representation,
@@ -132,7 +134,8 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
       or a ``SURFACE_CURVE`` that is its own 3D curve (``StepToGeom::MakeCurve``); a
       ``MAPPED_ITEM`` that maps its own representation crashes ``TransferRoots``. Cycles are
       found in the text of the file (:func:`_reference_cycle`), because the OCP build in
-      uv.lock cannot list the entities one entity references.
+      uv.lock cannot list the entities one entity references. The representation of a property
+      that lists itself as its own item is no such cycle (:func:`_self_listed_properties`).
 
     The file is therefore parsed into a separate model first with the reader's work library
     (``IFSelect_WorkLibrary::ReadFile``), which runs the parser but not the semantic check.
@@ -373,16 +376,55 @@ def _reference_cycle(
     return None
 
 
+def _self_listed_properties(
+    references: dict[int, list[int]], position: dict[int, int], model: StepData_StepModel
+) -> set[int]:
+    """The instance names of properties that list themselves as an item, which OCCT reads.
+
+    The file of #3089, written by a CAD converter, gives the density of a part as
+    ``#1=REPRESENTATION('density',(#1),#2)``. An item must be a
+    ``REPRESENTATION_ITEM``, so the parser of OCCT leaves this one out, and the reference does not
+    exist in the model OCCT builds the shape from.
+
+    Only an entity that is exactly a ``REPRESENTATION``, not a shape representation or another
+    subtype, counts, and only if nothing but a ``PROPERTY_DEFINITION_REPRESENTATION`` refers to
+    it, so that no shape is built from it. Its last reference is its context, which must be
+    another entity. ``position`` gives the number of each instance in ``model``.
+    """
+    found = {
+        name
+        for name, targets in references.items()
+        if name in targets
+        and targets[-1] != name
+        and type(model.Value(position[name])) is StepRepr_Representation
+    }
+    if not found:
+        return found
+    for name, targets in references.items():
+        used = found.intersection(targets) - {name}
+        if used and (
+            type(model.Value(position[name])) is not StepRepr_PropertyDefinitionRepresentation
+        ):
+            found -= used
+    return found
+
+
 def _shape_reference_cycle(file_path: Path, model: StepData_StepModel) -> str | None:
     """Describe a reference cycle through an entity of :data:`_SHAPE_GRAPH_TYPES`, if any.
 
     The k-th entity instance in the file is entity k of ``model``. When the counts differ
     (which the parser would normally report as a syntax error first), every cycle is
     reported, because the entity types are not known.
+
+    The reference of a property to itself (:func:`_self_listed_properties`) is left out before
+    the search, so every other cycle is still found, also one through the same entity.
     """
     references = _instance_references(file_path.read_bytes())
     typed = len(references) == model.NbEntities()
     position = {name: index for index, name in enumerate(references, start=1)}
+    if typed:
+        for name in _self_listed_properties(references, position, model):
+            references[name] = [target for target in references[name] if target != name]
 
     def through_shape_item(cycle: list[int]) -> bool:
         return not typed or any(
