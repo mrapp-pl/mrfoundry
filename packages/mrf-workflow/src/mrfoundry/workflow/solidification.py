@@ -282,9 +282,9 @@ outputs. A numerical parameter.
 The peak lies inside a time step, where the solver holds the output states stored so far. Measured
 with ``tracemalloc`` on blocks of metal in sand of 512 000 to 1 000 000 cells, 3 % to 100 % of
 them metal, with 0 and 2 output times: 122 bytes per cell, 33 more per metal cell and 8 per cell
-and stored field describe all of them within 1 %. With longer steps in the mold the NumPy step took up
-to 9 % more, most where the box of the short steps is large. A step of the caller can take less or
-more."""
+and stored field describe all of them within 1 %. With longer steps in the mold the NumPy step took
+up to 9 % more, most where the box of the short steps is large. A step of the caller can take less
+or more."""
 
 NATIVE_RUN_BYTES_PER_CELL: Final = 75
 """The same with the native step. A numerical parameter.
