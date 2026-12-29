@@ -17,6 +17,10 @@ BLOCK: Box = ((0.0, 0.0, 0.0), (100.0, 80.0, 40.0))
 FRAGMENT: Box = ((130.0, 0.0, 0.0), (133.0, 3.0, 3.0))
 ON_TOP: Box = ((20.0, 20.0, 40.0), (40.0, 40.0, 60.0))
 SUNK: Box = ((20.0, 20.0, 30.0), (40.0, 40.0, 60.0))
+CROSSED: tuple[Box, Box] = (
+    ((130.0, 0.0, 0.0), (140.0, 10.0, 10.0)),
+    ((135.0, 0.0, 0.0), (145.0, 10.0, 10.0)),
+)
 VOID: Box = ((40.0, 30.0, 10.0), (50.0, 40.0, 20.0))
 
 
@@ -51,11 +55,7 @@ def _line(boxes: Sequence[Box], voids: Sequence[Box] = ()) -> str | None:
         ([BLOCK, SUNK, FRAGMENT], [], "separate bodies: 2, of at most 332 cm3 and 0.027 cm3"),
         # Only the body whose parts overlap has a limit, the hollow one has its volume.
         (
-            [
-                BLOCK,
-                ((130.0, 0.0, 0.0), (140.0, 10.0, 10.0)),
-                ((135.0, 0.0, 0.0), (145.0, 10.0, 10.0)),
-            ],
+            [BLOCK, *CROSSED],
             [VOID],
             "separate bodies: 2, of 319 cm3 and at most 2 cm3",
         ),
