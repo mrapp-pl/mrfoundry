@@ -621,3 +621,85 @@ def test_the_nearest_bodies_are_those_of_all_pairs() -> None:
             away_m = float(tree.nearest(np.array([pair.place_m]))[0][0])
             assert away_m <= 0.5 * pair.gap_m + 0.51 * H * 3**0.5
     assert nearest_bodies(mesh, grid, label, []) == ()
+
+
+def test_the_place_lies_in_the_middle_of_a_gap_that_stays_open() -> None:
+    """Two blocks in random places. When the grid keeps them apart, the place lies in the mold, and
+    as far from each of them as the middle of the gap, up to half a voxel diagonal."""
+    rng = np.random.default_rng(2681)
+    apart = 0
+    for _ in range(40):
+        gap_m = rng.uniform(0.2, 1.6) * H
+        low = rng.uniform(-0.2, 0.2, 3)
+        high = low + rng.uniform(0.02, 0.05, 3)
+        size = rng.uniform(0.02, 0.05, 3)
+        axis = int(rng.integers(3))
+        start = low + rng.uniform(-0.01, 0.01, 3)
+        start[axis] = high[axis] + gap_m
+        blocks_m = np.array([(low, high), (start, start + size)])
+        mesh = _mesh(*(_box(*block) for block in blocks_m))
+        grid = generate_voxel_grid(mesh, H).grid
+        label = separate_bodies(mesh)
+        (pair,) = near_bodies(mesh, grid, label)
+        if pair.joined:
+            continue
+        apart += 1
+        (same,) = nearest_bodies(mesh, grid, label, [({0}, {1})])
+        for found in (pair, same):
+            assert found.gap_m == pytest.approx(gap_m, rel=0.01)
+            place_m = np.array(found.place_m)
+            outside_m = np.maximum(blocks_m[:, 0] - place_m, place_m - blocks_m[:, 1])
+            away_m = np.linalg.norm(np.maximum(outside_m, 0.0), axis=1)
+            assert np.all(away_m > 0.0)
+            assert np.all(away_m <= 0.505 * gap_m + 0.501 * H * 3**0.5)
+    assert apart > 20
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_the_nearest_of_several_blocks_is_found_in_any_direction(seed: int) -> None:
+    """Six blocks around one, each at a distance of its own along one direction of an axis."""
+    rng = np.random.default_rng(seed)
+    middle = rng.uniform(-0.2, 0.2, 3)
+    half = rng.uniform(0.01, 0.02, 3)
+    gaps_m = rng.permutation(np.linspace(0.01, 0.035, 6))
+    solids = [_box(middle - half, middle + half)]
+    for k, gap_m in enumerate(gaps_m):
+        axis, side = k // 2, 1 - 2 * (k % 2)
+        center = middle.copy()
+        center[axis] += side * (half[axis] + gap_m + 0.005)
+        solids.append(_box(center - 0.005, center + 0.005))
+    mesh = _mesh(*solids)
+    grid = generate_voxel_grid(mesh, H).grid
+    (found,) = nearest_bodies(mesh, grid, separate_bodies(mesh), [({0}, set(range(1, 7)))])
+    assert found.bodies == (0, int(np.argmin(gaps_m)) + 1)
+    assert found.gap_m == pytest.approx(gaps_m.min(), rel=0.01)
+
+
+def test_the_gap_beside_a_cylinder_is_measured_anywhere_in_space() -> None:
+    """A block and a cylinder of long triangles, in random places: the pair is found whenever their
+    true gap, from every pair of triangles, is within the limit."""
+    rng = np.random.default_rng(12)
+    near = 0
+    for _ in range(40):
+        low = rng.uniform(0.0, 0.1, 3)
+        size = rng.uniform(0.02, 0.05, 3)
+        radius_m, height_m = rng.uniform(0.01, 0.02), rng.uniform(0.03, 0.06)
+        cylinder = trimesh.creation.cylinder(radius_m, height_m, sections=17)
+        axis, side = int(rng.integers(3)), int(rng.choice([-1, 1]))
+        center = low + rng.uniform(0.2, 0.8, 3) * size
+        reach_m = 0.5 * height_m if axis == 2 else radius_m
+        face_m = low[axis] + size[axis] if side > 0 else low[axis]
+        center[axis] = face_m + side * (reach_m + rng.uniform(0.02, 2.5) * H)
+        mesh = _mesh(_box(low, low + size), cylinder.apply_translation(center))
+        label = separate_bodies(mesh)
+        exact_m = gap_between_m(mesh.triangles_m[label == 0], mesh.triangles_m[label == 1], 1.0)
+        grid = generate_voxel_grid(mesh, H).grid
+        limit_m = 2.0 * grid.max_spacing_m
+        found = near_bodies(mesh, grid, label)
+        if exact_m < 0.99 * limit_m:
+            near += 1
+            assert len(found) == 1
+            assert exact_m * (1.0 - 1e-9) <= found[0].gap_m <= 1.01 * exact_m
+        elif exact_m > limit_m:
+            assert found == ()
+    assert 20 < near < 40

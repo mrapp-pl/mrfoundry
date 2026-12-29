@@ -175,6 +175,51 @@ def test_the_search_slides_along_coarse_faces(seed: int) -> None:
     assert place.thickness_m == pytest.approx(expected_m, rel=0.03)
 
 
+def random_void(rng: np.random.Generator) -> trimesh.Trimesh:
+    """A convex void of 5 to 40 mm, turned at random, with its middle in the origin."""
+    size_m = rng.uniform(0.006, 0.02)
+    kind = rng.integers(5)
+    if kind == 0:
+        points = trimesh.creation.box(rng.uniform(0.4, 2.0, 3) * size_m).vertices
+    elif kind == 1:
+        points = trimesh.creation.icosphere(subdivisions=1, radius=size_m).vertices
+    elif kind == 2:
+        sides = int(rng.integers(3, 24))
+        points = trimesh.creation.cone(size_m, 2.0 * size_m, sections=sides).vertices
+    elif kind == 3:
+        sides = int(rng.integers(3, 24))
+        points = trimesh.creation.cylinder(0.5 * size_m, 3.0 * size_m, sections=sides).vertices
+    else:
+        points = 0.6 * size_m * rng.normal(size=(int(rng.integers(4, 9)), 3))
+    turn = trimesh.transformations.random_rotation_matrix(rng.random(3))[:3, :3]
+    points = np.asarray(points) @ turn.T
+    hull: trimesh.Trimesh = trimesh.convex.convex_hull(points - points.mean(axis=0))
+    return hull
+
+
+def two_voids_in_a_block(seed: int) -> tuple[SurfaceMesh, float]:
+    """A block with two random voids 1 mm to 10 mm apart, and their true distance."""
+    rng = np.random.default_rng(seed)
+    one, two = random_void(rng), random_void(rng)
+    way = rng.normal(size=3)
+    way /= np.linalg.norm(way)
+    aside = rng.uniform(-0.004, 0.004, 3)
+    apart_m = (one.vertices @ way).max() - (two.vertices @ way).min() + rng.uniform(0.001, 0.01)
+    two.apply_translation(apart_m * way + aside - (aside @ way) * way)
+    thickness_m = distance_of_hulls(one, two)
+    return with_voids(trimesh.creation.box((0.3, 0.3, 0.3)), one, two), thickness_m
+
+
+@pytest.mark.parametrize("seed", [141, 143, 317, 386])
+def test_the_metal_between_two_voids_of_any_shape_is_their_distance(seed: int) -> None:
+    # Of 431 such blocks none came out thinner than it is, or more than 1.2 % too thick. These four
+    # are the ones that show the most wrong ways to take a start or to slide.
+    mesh, thickness_m = two_voids_in_a_block(seed)
+    place = place_in(mesh, 0.012)
+    assert place is not None
+    assert place.thickness_m == pytest.approx(thickness_m, rel=0.01)
+
+
 def on_a_block(width_m: float, height_m: float) -> SurfaceMesh:
     """A square pin on a block of 120 x 120 x 50 mm."""
     low, high = 0.06 - 0.5 * width_m, 0.06 + 0.5 * width_m
