@@ -139,6 +139,10 @@ _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
 # on the cell entries of its broad phase. Software limits on memory use.
 _PAIR_CHUNK: Final = 2_000_000
 _MAX_CELL_ENTRIES: Final = 4_000_000
+# The estimate of the time of the broad phase: the cell entries of the boxes it counts pairs of, and
+# the comparisons of two boxes in the time one entry takes. Software parameters, measured.
+_COST_ENTRIES: Final = 300_000
+_TESTS_PER_ENTRY: Final = 3.0
 # Length of a box, as a fraction of the largest coordinate, up to which it is taken as rounding when
 # the cell size is chosen: a few times the rounding of an STL in single precision (2**-24). A
 # software limit, for speed only: the pairs do not depend on it.
@@ -1173,26 +1177,9 @@ def _box_pairs(
     a, b = boxes_a[keep_a], boxes_b[keep_b]
     # Point boxes without a tolerance lie in one cell each: no pair can come twice.
     single_cells = tolerance_m == 0.0 and bool(np.all(a[:, 0] == a[:, 1]))
-    cell = _cell_size(a, b, lo, hi, tolerance_m)
-    # Doubling the cell size cuts the entries of the boxes larger than a cell, but puts more
-    # boxes in every cell: double only while that at least halves the entries. Past that,
-    # and always once the boxes alone exceed the cap (each box takes at least one entry),
-    # pair blocks of boxes instead: a block of b with at most half the cap of entries, and
-    # a block of a with the rest. Each pair comes from the one pair of blocks that holds
-    # its two boxes, so the pairs found do not depend on the blocks.
     half = _MAX_CELL_ENTRIES // 2
-    dims, cells_a, cells_b = _grid(a, b, lo, hi, cell, tolerance_m)
+    dims, cells_a, cells_b = _broad_grid(a, b, lo, hi, tolerance_m)
     entries = int(cells_a[2].sum() + cells_b[2].sum())
-    while entries > _MAX_CELL_ENTRIES:
-        wider = _grid(a, b, lo, hi, 2.0 * cell, tolerance_m)
-        wider_entries = int(wider[1][2].sum() + wider[2][2].sum())
-        # Every single box must fit in a block.
-        blocks_fit = max(int(cells_a[2].max()), int(cells_b[2].max())) <= half
-        if blocks_fit and 2 * wider_entries > entries:
-            break
-        cell *= 2.0
-        dims, cells_a, cells_b = wider
-        entries = wider_entries
     if entries <= _MAX_CELL_ENTRIES:
         sorted_b = _sorted_entries(cells_b, dims)
         for pa, pb in _grid_pairs(a, b, cells_a, sorted_b, dims, tolerance_m, single_cells):
@@ -1215,6 +1202,64 @@ def _box_pairs(
                 single_cells,
             ):
                 yield keep_a[start_a + pa], keep_b[start_b + pb]
+
+
+def _broad_grid(
+    a: NDArray[np.float64],
+    b: NDArray[np.float64],
+    lo: NDArray[np.float64],
+    hi: NDArray[np.float64],
+    tolerance_m: float,
+) -> tuple[NDArray[np.int64], _Cells, _Cells]:
+    """The grid of :func:`_box_pairs`: the cells per axis and the cell ranges of the boxes."""
+    cell = _cell_size(a, b, lo, hi, tolerance_m)
+    # Doubling the cell size cuts the entries of the boxes larger than a cell, but puts more
+    # boxes in every cell: double only while that at least halves the entries. Past that,
+    # and always once the boxes alone exceed the cap (each box takes at least one entry),
+    # pair blocks of boxes instead: a block of b with at most half the cap of entries, and
+    # a block of a with the rest. Each pair comes from the one pair of blocks that holds
+    # its two boxes, so the pairs found do not depend on the blocks.
+    half = _MAX_CELL_ENTRIES // 2
+    dims, cells_a, cells_b = _grid(a, b, lo, hi, cell, tolerance_m)
+    entries = int(cells_a[2].sum() + cells_b[2].sum())
+    while entries > _MAX_CELL_ENTRIES:
+        wider = _grid(a, b, lo, hi, 2.0 * cell, tolerance_m)
+        wider_entries = int(wider[1][2].sum() + wider[2][2].sum())
+        # Every single box must fit in a block.
+        blocks_fit = max(int(cells_a[2].max()), int(cells_b[2].max())) <= half
+        if blocks_fit and 2 * wider_entries > entries:
+            break
+        cell *= 2.0
+        dims, cells_a, cells_b = wider
+        entries = wider_entries
+    return dims, cells_a, cells_b
+
+
+def _box_pair_cost(
+    boxes_a: NDArray[np.float64], boxes_b: NDArray[np.float64], tolerance_m: float
+) -> float:
+    """The time :func:`_box_pairs` takes, about, in comparisons of two boxes.
+
+    The pairs are counted among a sample of the boxes with at most ``_COST_ENTRIES`` cell entries,
+    so the estimate takes a small part of the search: about 0.1 s for 200 000 boxes. Where a few
+    boxes fill most of the grid it can be wrong by a factor of 3.
+    """
+    lo = np.maximum(boxes_a[:, 0].min(axis=0), boxes_b[:, 0].min(axis=0)) - tolerance_m
+    hi = np.minimum(boxes_a[:, 1].max(axis=0), boxes_b[:, 1].max(axis=0)) + tolerance_m
+    if np.any(lo > hi):
+        return 0.0
+    dims, *cells = _broad_grid(boxes_a, boxes_b, lo, hi, tolerance_m)
+    entries = float(sum(c[2].sum() for c in cells))
+    share = min(1.0, _COST_ENTRIES / entries)
+    # In the order of the triangles every second or fourth one can be of one kind: draw them.
+    rng = np.random.default_rng(0)
+    keys = []
+    for first, extent, counts in cells:
+        drawn = rng.random(len(counts)) < share
+        keys.append(np.sort(_cell_entries(first[drawn], extent[drawn], counts[drawn], dims)[0]))
+    left = np.searchsorted(keys[1], keys[0], side="left")
+    tests = float((np.searchsorted(keys[1], keys[0], side="right") - left).sum())
+    return tests / share**2 + _TESTS_PER_ENTRY * entries
 
 
 def _cell_size(
@@ -1346,11 +1391,15 @@ def _grid_pairs(
             first_of_equal[1:] = pairs[1:] != pairs[:-1]
             pairs = pairs[first_of_equal]
             pa, pb = pairs // len(b), pairs % len(b)
-        meet = np.all(
-            (a[pa, 0] <= b[pb, 1] + tolerance_m) & (b[pb, 0] <= a[pa, 1] + tolerance_m), axis=1
-        )
-        if meet.any():
-            yield pa[meet], pb[meet]
+        # One axis at a time: the later axes compare only the pairs left.
+        for axis in range(3):
+            meet = np.flatnonzero(
+                (a[:, 0, axis][pa] <= b[:, 1, axis][pb] + tolerance_m)
+                & (b[:, 0, axis][pb] <= a[:, 1, axis][pa] + tolerance_m)
+            )
+            pa, pb = pa[meet], pb[meet]
+        if len(pa):
+            yield pa, pb
         start = stop
 
 
