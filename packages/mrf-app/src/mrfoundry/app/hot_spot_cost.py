@@ -40,11 +40,13 @@ limit.
 * **Time:** :data:`TIME_RANGE_AT_WARNING_S` is the range of the medians of all rows of the step
   at or above a limit, from a block (12 triangles) to a plate with 1 290 432 triangles; the
   same plate with 8 332 triangles took 19 s. The rows are those of the table "Step in one
-  process"; with the project file of the window the plate took 34 s (section "Times of the step after #2977 and #2982
+  process"; with the project file of the window the plate took 34 s (section "Times of the
+  step after #2977 and #2982
   (2026-12-29)" of the page). :data:`CONVERGENCE_TIME_RANGE_S` is the range of the
   rows from 1.0e6 voxels at h, on four threads and on one, because the user can choose the
   number of threads; they have at most 8 332 triangles, and the plate with 1 290 432 took
-  longer, 46.5 s at 6.4e5 voxels at h, and 30.4 s later on a faster computer. No time is given below the limits.
+  longer, 46.5 s at 6.4e5 voxels at h, and 30.4 s later on a faster computer. No time is given
+  below the limits.
 * **Time of the window:** with ``in_child_process`` the range is that of the window, from the click
   to the shown result: :data:`WINDOW_TIME_RANGE_AT_WARNING_S` and
   :data:`CONVERGENCE_WINDOW_TIME_RANGE_S`, by the same two rules. The start of the child and the way
