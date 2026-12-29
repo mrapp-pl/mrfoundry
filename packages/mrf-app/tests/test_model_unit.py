@@ -189,7 +189,9 @@ def test_mesh_analyze_and_hot_spots_repeat_the_warning_of_the_import(
 def test_hot_spots_of_an_older_analysis_give_only_the_right_text(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], old_text: str
 ) -> None:
-    """An older version stored the false text, or the name of the file (#2994); it stays in the file but is not shown next to it."""
+    """An older version stored the false text, or the name of the file (#2994); it stays in
+    the file but is not shown next to it.
+    """
     project = _import(tmp_path)
     assert cli.main(["analyze", str(project), "--spacing-mm", "5"]) == cli.EXIT_OK
     loaded = load_project(project)
