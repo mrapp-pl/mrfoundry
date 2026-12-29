@@ -41,7 +41,8 @@ two faces that meet at a very small angle is uncertain by that much across the f
 
 Where two overlapping bodies have coinciding faces with the material on the same side (a riser
 flush with a side of the casting), both copies bound the material and both are returned: a
-distance does not change when a face is there twice.
+distance does not change when a face is there twice. An area has to count one of them. For that,
+:meth:`MaterialSurface.cut_at_copies` also cuts the triangles that lie partly on such a copy.
 
 Not covered. Bodies, or voids, that touch on a curved face have facets that do not match, with slits
 between them as deep as the chords of the facets, far above the contact tolerance. Both sides of
@@ -62,7 +63,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 from weakref import WeakKeyDictionary
 
@@ -100,6 +101,13 @@ _MEDIAN_CUT_SEGMENTS: Final = 16
 # The edges of a triangle as pairs of corners.
 _EDGES: Final = ((0, 1), (1, 2), (2, 0))
 
+# Largest angle, in radians, between two triangles in one plane, one of which can be a copy of a
+# part of the other: the largest tilt from rounding that the attribution of the surface to the
+# regions of a grid allows for near the origin. The facets of two curved surfaces that do not line
+# up are not in one plane. Far from the origin, cuts between them would leave slivers narrower than
+# the contact tolerance. A numerical tolerance, not a physical constant.
+_COPY_ANGLE_RAD: Final = 0.01
+
 # A corner of a piece as (u, v, x, y, z), and a segment as its two ends (u, v), as plain numbers.
 type _Corner = list[float]
 type _Segment = list[list[float]]
@@ -115,16 +123,43 @@ class MaterialSurface:
             part of; shape ``(n,)``, never decreasing, read-only.
         cut_faces: Number of triangles of the mesh of which only a part is on the boundary.
         internal_faces: Number of triangles of the mesh with no part on the boundary.
+        pieces_m: The pieces of those triangles that are returned whole, although another surface
+            cuts them, and that can lie partly on a copy; shape ``(m, 3, 3)``, read-only
+            (:meth:`cut_at_copies`).
+        piece_face_index: As ``face_index``, for ``pieces_m``.
     """
 
     triangles_m: NDArray[np.float64]
     face_index: NDArray[np.int64]
     cut_faces: int = 0
     internal_faces: int = 0
+    pieces_m: NDArray[np.float64] = field(default_factory=lambda: np.zeros((0, 3, 3)))
+    piece_face_index: NDArray[np.int64] = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
 
     def __post_init__(self) -> None:
         self.triangles_m.setflags(write=False)
         self.face_index.setflags(write=False)
+        self.pieces_m.setflags(write=False)
+        self.piece_face_index.setflags(write=False)
+
+    def cut_at_copies(self) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+        """The same surface with every triangle also cut where a copy of a part of it ends.
+
+        Where two overlapping bodies have coinciding faces with the material on the same side, both
+        copies are returned (module docstring). Here no triangle lies partly on such a copy, so an
+        area can count each of them once.
+
+        Returns:
+            The corners of the triangles, shape ``(k, 3, 3)``, and their rows in
+            :attr:`~.SurfaceMesh.faces`, never decreasing.
+        """
+        if not len(self.pieces_m):
+            return self.triangles_m, self.face_index
+        whole = ~np.isin(self.face_index, self.piece_face_index)
+        face_index = np.concatenate([self.face_index[whole], self.piece_face_index])
+        order = np.argsort(face_index, kind="stable")
+        triangles = np.concatenate([self.triangles_m[whole], self.pieces_m])
+        return triangles[order], face_index[order]
 
 
 def material_surface(
@@ -181,7 +216,7 @@ def _cut_surface(
     # The triangles without a cut first, as whole triangles; then the pieces.
     noise_m = _noise_m(mesh)
     self_crossing = crossed | self_crossing_shells(mesh, structure)
-    cuts = _cuts(mesh, structure, triangles, noise_m, self_crossing)
+    cuts, beside_copy = _cuts(mesh, structure, triangles, noise_m, self_crossing)
     # A cut within the contact tolerance of a border would leave a strip that lies in the
     # rounding gap between two touching bodies, where the material test finds no metal.
     contact_m = max(mesh.contact_tolerance_m, noise_m)
@@ -204,7 +239,9 @@ def _cut_surface(
     # neighbor, so it adds nothing to the surface.
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
     on_boundary &= np.any(normals != 0.0, axis=1)[faces]
-    if bool(on_boundary.all()):
+    cut_copy = np.bincount(faces, minlength=count) > 1
+    cut_copy &= beside_copy
+    if bool(on_boundary.all()) and not bool(cut_copy.any()):
         return None
     if not bool(on_boundary.any()):  # no material left (a void that fills its body)
         return None
@@ -213,12 +250,31 @@ def _cut_surface(
     kept = np.bincount(faces, weights=on_boundary, minlength=count).astype(np.int64)
     complete = np.flatnonzero(kept == total)
     partial = (kept > 0) & (kept < total)
-    out = [triangles[complete]]
-    out_face = [complete]
-    fans: list[NDArray[np.float64]] = []
-    fan_piece: list[NDArray[np.int64]] = []
     face_of_piece = faces[len(uncut_index) :]
     chosen = np.flatnonzero(on_boundary[len(uncut_index) :] & partial[face_of_piece])
+    parts, part_face = _fans(pieces, face_of_piece, chosen)
+    face_index = np.concatenate([complete, part_face])
+    order = np.argsort(face_index, kind="stable")
+    cut_copy &= kept == total
+    pieces_m, piece_face_index = _fans(
+        pieces, face_of_piece, np.flatnonzero(cut_copy[face_of_piece])
+    )
+    return MaterialSurface(
+        np.concatenate([triangles[complete], parts])[order],
+        face_index[order],
+        cut_faces=int(np.count_nonzero(partial)),
+        internal_faces=int(np.count_nonzero(kept == 0)),
+        pieces_m=pieces_m,
+        piece_face_index=piece_face_index,
+    )
+
+
+def _fans(
+    pieces: list[NDArray[np.float64]], face_of_piece: NDArray[np.int64], chosen: NDArray[np.int64]
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """The chosen pieces, in their order, as triangles, and the triangle of the mesh of each."""
+    fans: list[NDArray[np.float64]] = []
+    fan_piece: list[NDArray[np.int64]] = []
     for index, polygons in _by_corner_count(pieces, chosen):
         parts = polygons.shape[1] - 2
         fan = np.stack(
@@ -226,19 +282,11 @@ def _cut_surface(
         )
         fans.append(fan.reshape(-1, 3, 3))
         fan_piece.append(np.repeat(index, parts))
-    if fans:
-        piece = np.concatenate(fan_piece)
-        by_piece = np.argsort(piece, kind="stable")
-        out.append(np.concatenate(fans)[by_piece])
-        out_face.append(face_of_piece[piece[by_piece]])
-    face_index = np.concatenate(out_face)
-    order = np.argsort(face_index, kind="stable")
-    return MaterialSurface(
-        np.concatenate(out)[order],
-        face_index[order],
-        cut_faces=int(np.count_nonzero(partial)),
-        internal_faces=int(np.count_nonzero(kept == 0)),
-    )
+    if not fans:
+        return np.zeros((0, 3, 3)), np.zeros(0, dtype=np.int64)
+    piece = np.concatenate(fan_piece)
+    by_piece = np.argsort(piece, kind="stable")
+    return np.concatenate(fans)[by_piece], face_of_piece[piece[by_piece]]
 
 
 def _by_corner_count(
@@ -263,14 +311,16 @@ def _cuts(
     triangles: NDArray[np.float64],
     noise_m: float,
     self_crossing: NDArray[np.bool_],
-) -> dict[int, NDArray[np.float64]]:
+) -> tuple[dict[int, NDArray[np.float64]], NDArray[np.bool_]]:
     """For every triangle that other shells, or its own self-crossing shell, cut, the segments
     of the cuts in its plane.
 
     Returns:
         Segments of shape ``(k, 2, 3)`` by triangle, in the order of the triangles. A segment
-        can reach beyond its triangle.
+        can reach beyond its triangle. And whether a triangle of these shells near each triangle
+        can be a copy of a part of it (:data:`_COPY_ANGLE_RAD`).
     """
+    assert structure.face_weights is not None
     contact_m = mesh.contact_tolerance_m
     boxes = np.stack([triangles.min(axis=1), triangles.max(axis=1)], axis=1)
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
@@ -279,6 +329,8 @@ def _cuts(
     normals = normals / np.where(flat, 1.0, lengths)[:, None]
     members = [shell.face_indices for shell in structure.shells]
     shell_boxes = np.array([[boxes[m, 0].min(axis=0), boxes[m, 1].max(axis=0)] for m in members])
+    outward = structure.face_weights[:, None] * normals
+    beside_copy = np.zeros(len(triangles), dtype=bool)
     segment_parts: list[NDArray[np.float64]] = []
     face_parts: list[NDArray[np.int64]] = []
     for i, mine in enumerate(members):
@@ -295,6 +347,8 @@ def _cuts(
                 if i == j:
                     apart = target != other
                     target, other = target[apart], other[apart]
+                cosine = np.einsum("ij,ij->i", outward[target], outward[other])
+                beside_copy[target[cosine > math.cos(_COPY_ANGLE_RAD)]] = True
                 segments, row = _segments_in_plane(
                     triangles[target, 0], normals[target], triangles[other], contact_m, noise_m
                 )
@@ -303,11 +357,11 @@ def _cuts(
                 segment_parts.append(segments[meets])
                 face_parts.append(target[meets])
     if not segment_parts:
-        return {}
+        return {}, beside_copy
     face = np.concatenate(face_parts)
     segments = np.concatenate(segment_parts)
     if len(face) == 0:
-        return {}
+        return {}, beside_copy
     # The broad phase can give a pair twice, and two triangles share each edge: keep each
     # segment once, whichever way it runs.
     step = segments[:, 1] - segments[:, 0]
@@ -316,10 +370,11 @@ def _cuts(
     rows = np.unique(np.column_stack([face, segments.reshape(-1, 6)]), axis=0)
     face, segments = rows[:, 0].astype(np.int64), rows[:, 1:].reshape(-1, 2, 3)
     starts = np.flatnonzero(np.r_[True, face[1:] != face[:-1]])
-    return {
+    by_face = {
         int(face[start]): part
         for start, part in zip(starts, np.split(segments, starts[1:]), strict=True)
     }
+    return by_face, beside_copy
 
 
 def _segments_in_plane(

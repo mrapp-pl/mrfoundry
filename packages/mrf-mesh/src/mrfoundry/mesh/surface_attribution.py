@@ -96,7 +96,10 @@ the fused 100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
 Where the faces of two overlapping bodies coincide with the material on the same side (a
 riser flush with a side of the casting it reaches into), both copies lie on the boundary of
 the material, but the metal cools through that surface once. Only the copy of the shell
-that comes first in the rebuilt mesh counts; the other copy is internal surface. A sample
+that comes first in the rebuilt mesh counts; the other copy is internal surface. The triangles are
+cut where a copy ends (:meth:`~mrfoundry.geometry.material_surface.MaterialSurface.cut_at_copies`),
+so none of them lies partly on one, and the area does not depend on the voxel size (issue #3014).
+Only two curved surfaces whose facets do not line up are not cut there. A sample
 point is such a second copy when it lies on the cut surface of an earlier shell whose material is
 on the same side, within :data:`_COINCIDENT_CONTACTS` contact tolerances across the surface (and
 :data:`_BESIDE_CONTACTS` along it). The first is some way above the offset of the
@@ -317,7 +320,7 @@ class SurfaceAttribution:
             surface.
         border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
             :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
-            regions, and around faces drawn twice in one plane, are resolved to this width.
+            regions, and around curved faces that are there twice, are resolved to this width.
             1 also when one region is the whole casting, no two bodies and no two voids are near
             each other and none runs through itself, because then there is no such border.
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
@@ -886,15 +889,17 @@ class _Bodies:
 def _outer_surface(
     mesh: SurfaceMesh, structure: ShellStructure, near: NDArray[np.bool_], deflection_m: float
 ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-    """The triangles of the surface of the union (:func:`material_surface`), and the triangle of
-    ``mesh`` each is a part of. The triangles that are not ``near`` another body stay whole."""
+    """The triangles of the surface of the union (:func:`material_surface`), cut where a copy of a
+    part of them ends, and the triangle of ``mesh`` each is a part of. The triangles that are not
+    ``near`` another body stay whole."""
     outer = material_surface(mesh, structure, deflection_m=deflection_m)
+    triangles, face_index = outer.cut_at_copies()
     if near.all():
-        return outer.triangles_m, outer.face_index
-    kept, alone = near[outer.face_index], np.flatnonzero(~near)
+        return triangles, face_index
+    kept, alone = near[face_index], np.flatnonzero(~near)
     return (
-        np.concatenate([outer.triangles_m[kept], mesh.triangles_m[alone]]),
-        np.concatenate([outer.face_index[kept], alone]),
+        np.concatenate([triangles[kept], mesh.triangles_m[alone]]),
+        np.concatenate([face_index[kept], alone]),
     )
 
 

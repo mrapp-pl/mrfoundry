@@ -285,7 +285,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "15"
+MODULUS_METHOD_VERSION: Final = "16"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -302,7 +302,8 @@ counts nearly equal copies of a face once, also where they are about the contact
 tilted by a hair; version 13 finds the contact of bodies far from the origin, too, where the
 coordinates of an STL file are coarser; version 14 leaves out the surface of a void inside another
 void; version 15 counts the shared curved surface of long, thin bodies once also where rounding
-tilts their narrow facets, if the facets of both line up."""
+tilts their narrow facets, if the facets of both line up; version 16 cuts coinciding faces of
+overlapping bodies where the overlap ends, instead of testing them at sample points."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
