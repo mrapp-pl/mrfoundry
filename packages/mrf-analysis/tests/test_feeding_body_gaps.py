@@ -21,6 +21,8 @@ from mrfoundry.analysis.body_gaps import (
     body_of_cells,
     kept_apart_neighbors,
     mesh_bodies,
+    with_far_risers,
+    zone_nearest,
 )
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.feeding import (
@@ -45,7 +47,7 @@ from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
-from mrfoundry.mesh.near_bodies import NearBodies
+from mrfoundry.mesh.near_bodies import NearBodies, near_bodies
 
 H = 0.004
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
@@ -277,14 +279,215 @@ def test_a_second_riser_that_does_not_touch_is_named_though_the_zone_is_fed() ->
     assert [w.quantity for w in feeding.warnings].count(FEEDING_RISER_GAP_QUANTITY) == 1
 
 
-def test_a_far_body_is_not_named() -> None:
-    """9 mm are more than two voxel edges."""
+@pytest.mark.parametrize("gap_mm", [9.0, 60.0])
+def test_a_riser_is_named_however_far_it_stands(gap_mm: float) -> None:
+    """Both gaps are wider than two voxel edges. Whether the riser touches does not depend on the
+    grid, so a gap of 2 mm is not lost on a fine one either."""
+    top = 0.04 + gap_mm * 1e-3
     analysis = _analyze(
-        (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),), (((0.0, 0.0, 0.049), (0.04, 0.04, 0.089)),)
+        (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),), (((0.0, 0.0, top), (0.04, 0.04, top + 0.04)),)
     )
-    (route,) = feeding_routes(analysis, [1]).routes
-    assert route.kept_apart is None
-    assert route.warnings[0].message.endswith("it is not fed")
+    riser = _zone_near(analysis, (0.02, 0.02, top + 0.02))
+    feeding = feeding_routes(analysis, [riser])
+    (route,) = feeding.routes
+    assert route.kept_apart is not None
+    assert (route.kept_apart.zone, route.kept_apart.has_riser) == (riser, True)
+    assert route.kept_apart.gap_m == pytest.approx(gap_mm * 1e-3, rel=0.01)
+    assert route.kept_apart.place_m == pytest.approx((0.02, 0.02, (0.04 + top) / 2), abs=H)
+    assert f"lies behind a gap of {gap_mm:g} mm at" in route.warnings[0].message
+    assert feeding.riser_gaps == ()
+    # Without any riser there is none to name.
+    for other in feeding_routes(analysis, []).routes:
+        assert other.kept_apart is None
+        assert other.warnings[0].message.endswith("it is not fed")
+    # Two castings with a riser each: no zone waits for the other riser.
+    assert feeding_routes(analysis, [1, 2]).warnings == ()
+
+
+def test_every_riser_far_from_the_casting_is_named() -> None:
+    """Two risers 9 mm above a block: the unfed zone names the one, the other has its own line."""
+    analysis = _analyze(
+        (((0.0, 0.0, 0.0), (0.12, 0.04, 0.04)),),
+        (((0.0, 0.0, 0.049), (0.04, 0.04, 0.089)),),
+        (((0.08, 0.0, 0.05), (0.12, 0.04, 0.09)),),
+    )
+    left, right = (_zone_near(analysis, (x, 0.02, 0.07)) for x in (0.02, 0.1))
+    block = _zone_near(analysis, (0.06, 0.02, 0.02))
+    feeding = feeding_routes(analysis, [left, right])
+    route = feeding.route(block)
+    assert route is not None
+    assert route.kept_apart is not None
+    assert route.kept_apart.zone == left
+    assert route.kept_apart.gap_m == pytest.approx(0.009)
+    (gap,) = feeding.riser_gaps
+    assert gap.zones == tuple(sorted((block, right)))
+    assert gap.gap_m == pytest.approx(0.01)
+    assert not gap.joined
+
+
+@pytest.mark.parametrize("gap_mm", [5.0, 20.0])
+def test_padding_is_not_advised_without_the_riser_that_does_not_touch(gap_mm: float) -> None:
+    """The small cube of the dumbbell is fed through the thin bar, though its own riser stands
+    above it."""
+    base = 0.08 + gap_mm * 1e-3
+    analysis = _analyze(DUMBBELL, (((0.2, 0.02, base), (0.26, 0.08, base + 0.08)),))
+    large = _zone_near(analysis, (0.05, 0.05, 0.05))
+    small = _zone_near(analysis, (0.23, 0.05, 0.05))
+    riser = _zone_near(analysis, (0.23, 0.05, base + 0.04))
+    feeding = feeding_routes(analysis, [large, riser])
+    route = feeding.route(small)
+    assert route is not None
+    assert route.zones == (small, large)
+    assert route.kept_apart is not None
+    assert (route.kept_apart.zone, route.kept_apart.has_riser) == (riser, True)
+    assert route.kept_apart.gap_m == pytest.approx(gap_mm * 1e-3, rel=0.01)
+    (warning,) = feeding.warnings
+    assert warning.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY
+    reason = warning.message.index(f"riser zone {riser} lies behind a gap of {gap_mm:g} mm at")
+    assert reason < warning.message.index("if the gap is meant, give the zone its own riser, pad")
+    _assert_same_numbers(feeding, _without_gaps(analysis, (large, riser)))
+    # When the block is no riser, padding is the advice as before.
+    alone = feeding_routes(analysis, [large]).route(small)
+    assert alone is not None
+    assert alone.kept_apart is None
+    assert ": give the zone its own riser, pad" in alone.warnings[0].message
+
+
+@pytest.mark.parametrize("gap_mm", [5.0, 20.0])
+def test_each_zone_names_the_riser_that_stands_at_it(gap_mm: float) -> None:
+    """A large cube with a small one on each side, each under a riser of its own at equal gaps, and
+    a third riser farther above the right one. The right zone must not name the left riser."""
+    base = 0.08 + gap_mm * 1e-3
+
+    def over(low_x: float, z: float) -> tuple[Box, ...]:
+        return (((low_x, 0.02, z), (low_x + 0.06, 0.08, z + 0.08)),)
+
+    casting = (
+        *DUMBBELL,
+        ((-0.1, 0.04, 0.04), (0.0, 0.06, 0.06)),
+        ((-0.16, 0.02, 0.02), (-0.1, 0.08, 0.08)),
+    )
+    beside = (((0.2, 0.09 + gap_mm * 1e-3, 0.02), (0.26, 0.16, 0.08)),)
+    analysis = _analyze(casting, over(-0.16, base), over(0.2, base), beside)
+    at = {
+        name: _zone_near(analysis, place)
+        for name, place in {
+            "large": (0.05, 0.05, 0.05),
+            "left": (-0.13, 0.05, 0.05),
+            "right": (0.23, 0.05, 0.05),
+            "left riser": (-0.13, 0.05, base + 0.04),
+            "right riser": (0.23, 0.05, base + 0.04),
+            "side riser": (0.23, 0.13, 0.05),
+        }.items()
+    }
+    assert len(set(at.values())) == 6
+    risers = [zone for name, zone in at.items() if name == "large" or "riser" in name]
+    feeding = feeding_routes(analysis, risers)
+    for side in ("left", "right"):
+        route = feeding.route(at[side])
+        assert route is not None
+        assert route.kept_apart is not None
+        assert route.kept_apart.zone == at[f"{side} riser"]
+    # The third riser is left for a line of its own. No gap is named twice.
+    (gap,) = feeding.riser_gaps
+    assert gap.zones == tuple(sorted((at["right"], at["side riser"])))
+    assert len(feeding.warnings) == 3
+
+
+def test_a_far_riser_is_named_at_the_nearest_casting_only() -> None:
+    """Two unfed cubes, a riser 12 mm above the one, the other 60 mm to the side. The riser belongs
+    to the first; the second, with nothing near, names the nearest riser as well."""
+    analysis = _analyze(
+        (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),),
+        (((0.1, 0.0, 0.0), (0.14, 0.04, 0.04)),),
+        (((0.0, 0.0, 0.052), (0.04, 0.04, 0.092)),),
+    )
+    first, second, riser = (
+        _zone_near(analysis, p)
+        for p in ((0.02, 0.02, 0.02), (0.12, 0.02, 0.02), (0.02, 0.02, 0.07))
+    )
+    feeding = feeding_routes(analysis, [riser])
+    gaps_m = []
+    for zone in (first, second):
+        route = feeding.route(zone)
+        assert route is not None
+        assert route.kept_apart is not None
+        assert route.kept_apart.zone == riser
+        gaps_m.append(route.kept_apart.gap_m)
+    assert gaps_m == pytest.approx([0.012, np.hypot(0.06, 0.012)], rel=0.01)
+    assert feeding.riser_gaps == ()
+
+
+def test_only_the_missing_pairs_are_added_to_the_near_ones() -> None:
+    """A riser 5 mm above a block is near already, so no far pair is measured for it. A plate too
+    thin for a voxel beside the other riser has no zone and does not count as near."""
+    block, near, foil, far = (
+        (((0.0, 0.0, 0.0), (0.12, 0.04, 0.04)),),
+        (((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)),),
+        (((0.08, 0.0, 0.0605), (0.12, 0.04, 0.061)),),
+        (((0.08, 0.0, 0.065), (0.12, 0.04, 0.105)),),
+    )
+    analysis = _analyze(block, near, foil, far)
+    field = analysis.field
+    label = mesh_bodies(field)
+    assert label is not None
+    assert field.surface_mesh is not None
+    body_of_zone = body_of_cells(field, label, [spot.index for spot in analysis.hot_spots])
+    assert sorted(body_of_zone) == [0, 1, 3]
+    risers = {zone for zone, body in enumerate(body_of_zone, start=1) if body in (1, 3)}
+    pairs = near_bodies(field.surface_mesh, field.grid, label)
+    assert {pair.bodies for pair in pairs} == {(0, 1), (2, 3)}
+    added = with_far_risers(field, label, pairs, body_of_zone, risers)[len(pairs) :]
+    assert [pair.bodies for pair in added] == [(0, 3)]
+    assert added[0].gap_m == pytest.approx(0.025, rel=0.01)
+
+
+def test_two_castings_with_a_riser_each_do_not_name_each_other() -> None:
+    moved = tuple(((x, y + 0.13, z), (u, v + 0.13, w)) for (x, y, z), (u, v, w) in DUMBBELL)
+    analysis = _analyze(DUMBBELL, moved)
+    risers = [_zone_near(analysis, (0.05, y, 0.05)) for y in (0.05, 0.18)]
+    feeding = feeding_routes(analysis, risers)
+    assert len(feeding.routes) == 2
+    assert all(route.fed and route.kept_apart is None for route in feeding.routes)
+    assert feeding.riser_gaps == ()
+
+
+def test_a_thin_plate_does_not_hide_the_riser_behind_it() -> None:
+    """The plate next to the unfed cube has no voxel and so no zone."""
+    analysis = _analyze(
+        (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),),
+        (((0.0, 0.0, 0.0445), (0.04, 0.04, 0.045)),),
+        (
+            ((0.1, 0.0, 0.0), (0.14, 0.04, 0.04)),
+            ((0.14, 0.01, 0.01), (0.24, 0.03, 0.03)),
+            ((0.24, -0.01, -0.01), (0.3, 0.05, 0.05)),
+        ),
+    )
+    cube = _zone_near(analysis, (0.02, 0.02, 0.02))
+    riser = _zone_near(analysis, (0.27, 0.02, 0.02))
+    route = feeding_routes(analysis, [riser]).route(cube)
+    assert route is not None
+    assert route.kept_apart is not None
+    assert (route.kept_apart.zone, route.kept_apart.has_riser) == (riser, True)
+    assert route.kept_apart.gap_m == pytest.approx(0.06, rel=0.01)
+
+
+def test_the_zone_nearest_to_a_place_is_that_of_a_full_search() -> None:
+    analysis = _analyze(DUMBBELL, (((0.1, 0.0, 0.12), (0.2, 0.06, 0.18)),))
+    grid = analysis.field.grid
+    centers_m = np.stack(
+        np.meshgrid(*(grid.centers_m(axis) for axis in range(3)), indexing="ij"), axis=-1
+    )
+    rng = np.random.default_rng(7)
+    low_m, high_m = centers_m[0, 0, 0], centers_m[-1, -1, -1]
+    wanted = sorted({int(z) for z in np.unique(analysis.zones)} - {0})
+    assert len(wanted) == 3
+    for place_m in rng.uniform(low_m, high_m, (200, 3)):
+        away = np.linalg.norm(centers_m - place_m, axis=-1)
+        least = [float(away[analysis.zones == zone].min()) for zone in wanted]
+        place = (float(place_m[0]), float(place_m[1]), float(place_m[2]))
+        found = zone_nearest(analysis.field, analysis.zones, wanted, place)
+        assert found == wanted[int(np.argmin(least))]
 
 
 def test_each_gap_of_a_route_is_given_once_and_in_order() -> None:
@@ -378,7 +581,14 @@ def test_the_zones_named_are_those_at_the_gap() -> None:
     assert route is not None
     assert route.kept_apart is not None
     assert (route.kept_apart.zone, route.kept_apart.has_riser) == (large, True)
-    (gap,) = feeding_routes(analysis, [large, block]).riser_gaps
+    # The small cube is fed through the bar, so its own warning names the gap to the block.
+    feeding = feeding_routes(analysis, [large, block])
+    route = feeding.route(small)
+    assert route is not None
+    assert route.kept_apart is not None
+    assert (route.kept_apart.zone, route.kept_apart.has_riser) == (block, True)
+    assert feeding.riser_gaps == ()
+    (gap,) = feeding_routes(analysis, [large, small, block]).riser_gaps
     assert set(gap.zones) == {small, block}
 
 

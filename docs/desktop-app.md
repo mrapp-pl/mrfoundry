@@ -309,12 +309,14 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   [another reason](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project),
   for example because the file could not be written.
 - **"Cannot show analysis"** (with a project only): the result is stored in the project file, but
-  the app could not read the project back. Open the project again to see the result; the
+  the app could not read the project back. Open the project again to see the result. If the window
+  lists earlier analyses, the dialog says to save the project first (see below); the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
 - **"Analysis may not be stored"** (with a project only): the calculation finished, but the program
   failed or ran out of memory while it stored the result. Open the project again to see whether the
-  result is there; the
+  result is there. If the window lists earlier analyses, the dialog says to save the project first
+  (see below); the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
 - **"Analysis not stored"** (with a project only): another program (a second window or `mrf`)
@@ -332,6 +334,14 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
   as it is. Reopen the project, then analyze again.
+
+After "Cannot show analysis" and "Analysis may not be stored", the app does not know what the
+project file holds. If another program replaced it by an older state, only the window still holds the
+earlier analyses, and opening the project again without saving drops them without a question: the
+app does not count them as unsaved changes, because normally the file has them. **File > Save** adds
+the ones that the file lacks and keeps the new one, so save first, then open the project again.
+What kept the app from reading the file can also make the save fail. Then do not open the project
+again yet: remove the cause and save again.
 
 After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
 status bar then says what happened to the new analysis:
@@ -400,6 +410,8 @@ project: the result is only in the results file." [Solidification simulation](us
   the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. More warnings can come with the result. The memory is that of the simulation
   only: the program needs several hundred MB more.
+  With an open top, "Direction that is up" names the direction and whether it comes from the input file
+  or is the mold top of the project. It decides which surface is open.
   When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"
   and the run cannot start.
 - **Start simulation** starts the run of this estimate. It asks for the results file if none is chosen,
@@ -741,7 +753,7 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   a result line. The result is that every hot spot has a counterpart on the other grid
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
-  that the hot spots depend on the grid, or that only the necks do. From 625 000 voxels in
+  that no difference was found but the finer grid has warnings, that the hot spots depend on the grid, or that only the necks do. From 625 000 voxels in
   the metal or 2.5 x 10^6 cells in the box around the solid, both at h, a question "Check
   convergence (h/2)" asks first. The
   check [can be canceled](#canceling-a-job) while it runs.
@@ -924,8 +936,8 @@ While an analysis is shown that another program overwrote right after it was sto
 stored"), the app first says in "Analysis not in the report" that the report will not contain it
 and shows only the analyses stored in the project. **Export without this analysis** goes on;
 **Cancel** (the default button, also Esc) writes nothing, so that you can run the analysis again.
-The app does not notice a program that replaces the file later, and then does not ask: the report
-lacks the analyses that program dropped. **File > Save** before the export adds them back.
+The app notices a program that replaces the file later only when it reads the file for the report,
+so it does not ask then, but says afterwards that the report lacks the analysis shown (see below).
 
 Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report.
 With unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
@@ -938,10 +950,19 @@ shows and nothing is exported.
 
 The report is rendered from the project file as it is on disk when the export runs, not from the
 copy the window holds. Analyses that another program added to the same casting model since the
-project was opened are therefore part of the report. If another program replaced the
-project file with another casting model since the project was opened, the export is refused
-with "The project file was replaced by another program. Reopen it, then export again." and
-nothing is written.
+project was opened are therefore part of the report, and so are settings it changed. When the report
+then has another mold top, parting plane, alloy or project name than the window, or lacks the
+analysis shown, the report is written and the dialog "Report differs from the window" says so. It
+names each such setting with its value in the window and in the file, which is the one in the
+report. The window keeps what it shows, and the project file is not changed. **File > Save** takes
+over the settings changed only in the file (see [Save](#saving-and-the-mrcast-file)) and adds the
+analysis back; after that, set a value of the window again if you want it, save, and export the
+report again. The dialog leaves out the unsaved changes you chose not to save with "Export saved
+version", and an analysis that "Analysis not in the report" already named.
+
+If another program replaced the project file with another casting model since the project was
+opened, the export is refused with "The project file was replaced by another program. Reopen it,
+then export again." and nothing is written.
 
 The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing

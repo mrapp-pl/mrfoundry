@@ -204,7 +204,7 @@ def zone_blocks(analysis: HotSpotAnalysis) -> NDArray[np.int32]:
     # is one too, so the others need no second look.
     ascent = analysis.ascent
     if ascent is None:
-        ascent = _steepest_ascent_codes(field, _body_grid(field))[grid.mask]
+        ascent = _steepest_ascent_codes(field, _body_grid(field))
     solid = grid.mask.ravel()
     cells = np.flatnonzero(solid & ~covered.ravel())
     codes = ascent[~covered[grid.mask]]

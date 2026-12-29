@@ -207,14 +207,14 @@ second copies of a face are computed for at most ``_CHUNK`` samples at a time (a
 after the other. The label array is used as given, without a copy (a boolean mask as a
 ``uint8`` view, so :func:`casting_modulus` copies nothing); checking it and counting the
 contact area take a few one-byte arrays of the grid.
-So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` samples and the
-strips of long, thin triangles (some 20 MB), plus, for several bodies, the surface mesh rebuilt
-and cut where they meet, which grows with the triangles, not with the samples (and the pairs of
-triangles of different shells in one plane, 8 bytes each, found and tested at most ``_CHUNK``
-pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
-0.55e6 cells): 14 MB; the same plate as two touching bodies of 150 x 300 x 4 voxels, so that the
-surface is cut: 32 MB. Two balls of 8,096 triangles each in one place, whose facets
-all cross: 240 MB.
+So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` samples and the strips of
+long, thin triangles (some 20 MB), plus, for several bodies, the surface mesh rebuilt and cut where
+they meet, which grows with the triangles and with the pieces of faces that overlap in one plane,
+not with the samples (and the pairs of triangles of different shells in one plane, 8 bytes each and
+some 40 during the search, found and tested at most ``_CHUNK`` pairs at a time). Measured with
+``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples, 0.55e6 cells): 14 MB; the same
+plate as two touching bodies of 150 x 300 x 4 voxels, so that the surface is cut: 32 MB. Two balls
+of 8,096 triangles each in one place, whose facets all cross: 240 MB.
 
 The volume takes the memory of some arrays of about a million cells, whatever the size of the
 grid (:mod:`mrfoundry.mesh.volume_attribution`, "Memory").
@@ -308,7 +308,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "16"
+MODULUS_METHOD_VERSION: Final = "18"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -325,8 +325,12 @@ counts nearly equal copies of a face once, also where they are about the contact
 tilted by a hair; version 13 finds the contact of bodies far from the origin, too, where the
 coordinates of an STL file are coarser; version 14 leaves out the surface of a void inside another
 void; version 15 counts the shared curved surface of long, thin bodies once also where rounding
-tilts their narrow facets, if the facets of both line up; version 16 gives the surface far from
-every voxel to the region that has its metal, instead of leaving it out."""
+tilts their narrow facets, if the facets of both line up; version 16 also cuts coinciding faces of
+overlapping bodies where the overlap ends, so that each sample point stands for a piece that lies
+wholly on a second copy or not at all; version 17 counts the shared curved surface of bodies near
+the origin once also where the facets of both do not line up; version 18 takes the exact volume of
+bodies that touch, also where the rounding of an STL file lets them cross, instead of counting
+voxels."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""

@@ -256,7 +256,10 @@ line prints the reason itself after `error:`. The reason is one of:
   bodies.
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
-are checked for watertightness one by one, so they do not cause this warning; an inverted one among
+are checked for watertightness one by one, so they do not cause this warning. An STL file rounds its
+coordinates, so touching bodies can cross in it by a tiny amount; that does not count as an overlap.
+A round body that lies on a flat face can still be reported as overlapping, and so can touching
+bodies in a text STL file with few decimals (four or fewer, in mm). An inverted body among
 them gives the "closed but its normals point inwards" warning below. The same holds for voids that
 meet, such as two cores that share a whole face. Overlapping bodies that share an edge, such as two
 bars of a frame that meet at a corner, are checked one by one, too, and give the warning about
@@ -300,8 +303,13 @@ column):
   reaches out of its body, the cavity of an inverted body can still be filled with metal. A
   separate body that lies wholly inside a larger inverted one is taken for a cavity. In these
   cases correct the orientation before you use the results.
-- "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
-  the surface counts the overlap more than once. A body that lies completely inside another one may
+- "Separate bodies of the model overlap; ..." The analysis uses the union of the bodies, but the volume of
+  the surface counts the overlap more than once. There is one exception: a body whose normals point
+  inwards counts as a void when about half of its triangles or more lie in another body. It is then
+  cut out of the metal, so the volume is too small. `mrf import` and `mrf analyze` say how many of the
+  overlapping shells count as voids. If one of them is meant as a body, reverse its normals in CAD; if
+  it is meant as a void, leave it as it is. A
+  body that lies completely inside another one may
   be a void or the space of a core whose normals point the wrong way: the program cannot tell them
   apart, takes it for metal and fills it, so the volume and the modulus are too large. In that case
   reverse its normals, so that they point into the void, and do not merge it, because merging
@@ -550,13 +558,17 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   space), then run the analysis again.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
   project \<name>, but the project could not be read back", the result is not lost. Do not run the
-  analysis again: open the project again to see it.
+  analysis again: open the project again to see it. If the window lists earlier analyses, the dialog
+  says to save the project first (**File > Save**): another program may have replaced the file by an
+  older one, and saving puts back the analyses that it lacks. Opening the project again without
+  saving would then drop them. If the save fails too, for example because the file is in use, remove
+  the cause and save again before you open the project.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
   process stopped unexpectedly. ..."). The project file is complete, with or without the new result.
-  Open the project again to see which; if the result is missing, close other programs and run the
-  analysis again.
+  Open the project again to see which, after saving it if the dialog says so, for the same reason as
+  above; if the result is missing, close other programs and run the analysis again.
 
 ### Save says the file holds another casting model
 
@@ -703,7 +715,7 @@ be stored" instead; see
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
-| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. If the dialog is "Analysis may not be stored", the process ended while the result was being stored: open the project again first, see [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project). Otherwise close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
+| "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. If the dialog is "Analysis may not be stored", the process ended while the result was being stored: do what the dialog says first, see [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project). Otherwise close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
 | "The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void. In CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out. Then import the model again." | `parts of the model take away more material than there is on this voxel grid: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void; in CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out, then import the model again` | Every void takes its volume away once, so the overlap of two voids is taken away twice. In a part with thin walls this can be more than all its metal. A body whose normals point inwards and that lies half or more in another body counts as a void of it, and takes its volume away too. Another voxel spacing can avoid the message, but the volume is wrong at every spacing. | `mrf-mesh/src/mrfoundry/mesh/errors.py` (`NegativeMaterialError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |

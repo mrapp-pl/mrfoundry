@@ -167,8 +167,9 @@ the case in practice:
 - where bodies meet on a round face, for example a neck cut to the round of a cylinder: from a STEP
   file as from an STL file, and however the model lies.
 
-Bodies that only touch on a flat face keep the exact volume from a STEP file. From an STL file, which
-rounds the coordinates, they mostly lose it when the contact face is tilted against the axes.
+Bodies that only touch on a flat face keep the exact volume, from a STEP file as from an STL file. A
+round body that lies on a flat face touches it along a line only; from an STL file, this can still
+count as an overlap. So can any contact in a text STL file with few decimals (four or fewer, in mm).
 
 Models whose surface is not closed or whose triangles do not all face the same way are counted in
 whole voxels too. A single zone can then be several percent off, in measured cases up to 10 %, and
@@ -448,6 +449,22 @@ and `mrf hot-spots` give next to each neck radius how much smaller or larger the
 say so when the grid cannot tell a neck from two parts that do not touch. For a neck on a feeding
 route neither is more than half a voxel diagonal, and a finer grid lowers this limit.
 
+Two grids can agree and both be wrong: a hot spot that neither grid resolves, for example a junction
+of walls next to a thicker section, is missing on both. When the comparison finds no difference but
+the finer grid (h/2) has a warning, the app therefore says "Result: no difference found, but not
+confirmed, because the check has warnings: ...", and `mrf hot-spots` prints `result: no difference
+found, but not confirmed` instead of `result: converged`. Read those warnings first; `mrf hot-spots`
+puts `at h/2:` in front of those about the finer grid. Warnings only about the coarser grid leave
+the result as it is, because the finer grid resolves those places; their number is given with the
+result. A warning that the thinnest wall may be estimated too large does not count either when the
+finer grid has enough voxels across the thinner section that it names, as is common with a riser that
+is sunk into a block.
+
+A converged result is no proof either. In a test with 55 made-up castings, each at two voxel
+spacings, the check called 59 of the 110 results converged, and for 6 of these 59 a grid twice as
+fine again still gave another result, mostly more hot spots. So compare the list of hot spots with
+the thick sections and junctions of the drawing.
+
 This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
 the check finds no difference. The app and `mrf hot-spots` can
@@ -475,13 +492,19 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
 
 - **Unfed zone.** "A feeding zone whose hot spot has an inscribed radius of N mm is in a part
   of the casting without a riser, so it is not fed. Add a riser to it."
-  When the voxel grid kept a body near this zone apart from it, there may be a riser already that
-  does not touch. The text then reads "This feeding zone is in a part of the casting without a
+  When a separate body with a riser stands beside this part of the casting, there may be a riser
+  already that does not touch. The text then reads "This feeding zone is in a part of the casting without a
   riser, so it is not fed. Zone N, which carries a riser, lies behind a gap of N mm at N; N;
   N mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and
   repeat the analysis. If the gap is meant, add a riser to this zone." The words about a riser are
-  left out when no near body has one. Near means a gap below two voxel edges. A body so thin that it
-  has no feeding zone is not named.
+  left out when no riser is found this way: the program looks for one among the bodies closer than
+  two voxel edges, among the bodies whose zones all carry risers and that stand nearest to this
+  part, and, when neither gives any body, among all others. So a riser
+  whose zones are all marked as carrying a riser is named at any distance, and a fine grid does not
+  hide the gap. Mark all zones of a riser drawn as a separate body: with one left unmarked it looks
+  like another casting with its own riser, and a fed zone then names it only when the gap is below
+  two voxel edges. When the riser belongs to another casting of the same file, the last
+  sentence holds. A body so thin that it has no feeding zone is not named.
 - **Route across a gap.** "The route from this feeding zone to the riser leads across a gap between
   two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and
   repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its
@@ -499,7 +522,9 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   N, position N; N; N mm" or "Zones N and N, position N; N; N mm". It is given for a gap at a riser
   zone that no route and no unfed zone names, for example when every zone carries a riser, when
   another riser feeds the zone behind the gap, or when riser and casting are one zone. The riser may
-  then not touch the casting. For a gap that the voxel grid keeps open, the zones named are those at
+  then not touch the casting. A body whose zones all carry risers is named at any distance from the
+  nearest body with a zone that has none; between other bodies the gap must be below two voxel
+  edges. For a gap that the voxel grid keeps open, the zones named are those at
   the gap; the riser can be on another zone of the same part.
 - **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
   be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
@@ -507,7 +532,10 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
   every fed zone whose route crosses no gap, because two touching zones are always two hot spots
   whose neck is thinner than the lower one. It is not a pass/fail test; its number is how much
-  padding the weakest neck would need. When a zone farther from the riser on the route is thicker
+  padding the weakest neck would need. When a riser stands at this zone without
+  touching the casting, the app adds: "But zone N, which carries a riser, lies behind a gap of N mm at N; N;
+  N mm between two separate bodies. If it is meant to feed this casting, do not pad a neck: merge
+  them in CAD and repeat the analysis." `mrf hot-spots` says the same. When a zone farther from the riser on the route is thicker
   than a zone nearer to it (a radius inversion), the app adds: "Zone A, farther from the riser, is
   thicker than zone B by X mm, so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
   cannot tell which of the two is thicker, it adds instead: "Zone A, farther from the riser,
@@ -658,6 +686,7 @@ result, and a new analysis or new zones drop them.
   matched pairs, the largest shift of a matched hot spot and, next to it, the largest offset
   from the position region at h/2 and its limit (all in mm), then "Result: every hot spot has a
   counterpart on the other grid and its position converged: the offset is within its limit. ...",
+  "Result: no difference found, but not confirmed, because the check has warnings: ...",
   "Result: the hot spots depend on the grid." or "Result: the necks depend on the grid.", and
   the warnings of the comparison. The shift is the distance between the positions found on the
   two grids; whether the position

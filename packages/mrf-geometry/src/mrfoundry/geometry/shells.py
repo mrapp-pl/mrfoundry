@@ -71,10 +71,12 @@ the diagonal of a flat face. There it must reach farther from each plane than th
 points lie from their triangles. A crossing at an edge or corner of any other kind, or at the end
 of the crossing edge, is not counted. A void overlaps when one of its test
 points lies outside the material of the other shells: it leaves the body it is a void of.
-Shells that only touch (along a face, an edge or a vertex) do not overlap: a test point lies
-inside its own shell, off the touching face. Overlapping bodies make the volume enclosed by
-the surface (:attr:`SurfaceMesh.volume_m3`) count the overlap more than once; the voxel grid
-and everything computed from it use the union.
+Shells that only touch (along a face, an edge or a vertex) do not overlap: a test point lies inside
+its own shell, off the touching face, and a crossing no deeper than the rounding of an STL file
+(:func:`_pierce_tolerance_m`) is not counted. Limitation: a round body that lies on a flat face,
+which it touches along a line, can still be reported when it comes from an STL file. Overlapping
+bodies make the volume enclosed by the surface (:attr:`SurfaceMesh.volume_m3`) count the overlap
+more than once; the voxel grid and everything computed from it use the union.
 
 **Memory.** The tests above pair boxes on a uniform grid (a broad phase) and keep the
 triangles, boxes and grid entries of the shells they compare. The peak grows with the
@@ -92,7 +94,7 @@ allocations on top of the mesh and its triangle coordinates,
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
@@ -135,10 +137,17 @@ _RAY_SHIFT_FRACTION: Final = (1e-9 * (math.sqrt(2.0) - 1.0), 1e-9 * (math.sqrt(3
 # noise of faces that only touch. A crossing point closer than this to an edge of the triangle
 # counts as lying on that edge, where the larger contact tolerance applies instead.
 _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
+# The same distance in float32 steps (2^-23) of the largest coordinate, where that is more. An STL
+# file moves each of two touching faces by up to 0.87 steps (contact_tolerance_m), so they cross by
+# up to 1.7 steps, and no file can tell that from an overlap.
+_PIERCE_FLOAT32_STEPS: Final = 2.0
 # Upper bound on the (edge, triangle) candidate pairs held at once by the overlap test, and
 # on the cell entries of its broad phase. Software limits on memory use.
 _PAIR_CHUNK: Final = 2_000_000
 _MAX_CELL_ENTRIES: Final = 4_000_000
+# The same for the pairs of boxes that share a cell. Fewer at once take less time here, measured on
+# long facets, narrow rings and spheres.
+_BOX_PAIR_CHUNK: Final = 250_000
 # The estimate of the time of the broad phase: the cell entries of the boxes it counts pairs of, and
 # the comparisons of two boxes in the time one entry takes. Software parameters, measured.
 _COST_ENTRIES: Final = 300_000
@@ -160,6 +169,8 @@ _FEW_TRIANGLES: Final = 128
 
 # First cell, cells per axis and cell count of every box of a broad phase.
 type _Cells = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
+# Cell keys, owning boxes and finer keys (:func:`_sorted_entries`).
+type _SortedEntries = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64] | None]
 
 
 class ShellRole(StrEnum):
@@ -243,9 +254,28 @@ class ShellStructure:
 _KNOWN: WeakKeyDictionary[SurfaceMesh, ShellStructure] = WeakKeyDictionary()
 
 
+# The result of overlapping_shells per structure, for as long as the structure lives.
+_KNOWN_OVERLAPS: WeakKeyDictionary[ShellStructure, tuple[int, ...]] = WeakKeyDictionary()
+
+
 def _known_shells(mesh: SurfaceMesh) -> ShellStructure | None:
     """The kept shells of a mesh, unless its arrays can be written to: they may have changed."""
     return _KNOWN.get(mesh) if _is_read_only(mesh) else None
+
+
+def with_known_shells(mesh: SurfaceMesh, copied: Callable[[], SurfaceMesh]) -> SurfaceMesh:
+    """The mesh ``copied`` makes with the arrays of ``mesh``, with the shells known of ``mesh``.
+
+    They are looked up first, because a new mesh makes the arrays read-only again, and then it no
+    longer shows that they can have changed.
+    """
+    known = _known_shells(mesh)
+    other = copied()
+    if other.vertices_m is not mesh.vertices_m or other.faces is not mesh.faces:
+        raise ValueError("the two meshes do not share their arrays")
+    if known is not None:
+        _KNOWN[other] = known
+    return other
 
 
 def _is_read_only(mesh: SurfaceMesh) -> bool:
@@ -384,17 +414,29 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
 
     Returns:
         The indices into ``structure.shells`` of every shell that overlaps another shell,
-        and of the bodies it overlaps; empty when none do.
+        and of the bodies it overlaps; empty when none do. They are kept with the shells that
+        :func:`find_shells` keeps with the mesh.
 
     Raises:
         ValueError: The coordinates are so large that the test points overflow.
     """
+    kept = _known_shells(mesh) is structure
+    if kept and structure in _KNOWN_OVERLAPS:
+        return _KNOWN_OVERLAPS[structure]
+    found = _overlapping_shells(mesh, structure)
+    if kept:
+        _KNOWN_OVERLAPS[structure] = found
+    return found
+
+
+def _overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[int, ...]:
+    """The indices of :func:`overlapping_shells`, calculated."""
     shells = structure.shells
     if len(shells) < 2:
         return ()
     triangles = mesh.triangles_m
     diagonal = mesh.diagonal_m
-    tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
+    tolerance = _pierce_tolerance_m(mesh)
     offset = mesh.contact_tolerance_m
     geometry = [
         _ShellGeometry(
@@ -970,7 +1012,7 @@ class _ShellGeometry:
             dims = np.floor((hi - lo) / (size * cell)).astype(np.int64) + 1
             cells = _cell_ranges(boxes, lo, size * cell, dims, 0.0)
             if int(cells[2].sum()) <= _MAX_CELL_ENTRIES:
-                return _Columns(boxes, lo, size * cell, dims, _sorted_entries(cells, dims))
+                return _Columns(boxes, lo, size * cell, dims, _sorted_entries(cells, dims, True))
         return None
 
 
@@ -982,7 +1024,7 @@ class _Columns:
     lo: NDArray[np.float64]
     cell: NDArray[np.float64]
     dims: NDArray[np.int64]
-    sorted_entries: tuple[NDArray[np.int64], NDArray[np.int64]]
+    sorted_entries: _SortedEntries
 
     def pairs(
         self, point_boxes: NDArray[np.float64]
@@ -998,9 +1040,7 @@ class _Columns:
         candidates = np.searchsorted(keys, wanted, "right") - np.searchsorted(keys, wanted)
         if candidates.sum() > len(self.boxes) + _KEPT_CANDIDATES_PER_POINT * len(point_boxes):
             return None
-        return _grid_pairs(
-            point_boxes, self.boxes, cells, self.sorted_entries, self.dims, 0.0, True
-        )
+        return _grid_pairs(point_boxes, self.boxes, cells, self.sorted_entries, self.dims, 0.0)
 
 
 def _pairs_with_few_boxes(
@@ -1121,6 +1161,22 @@ def _enclosures(
     return shell.orientation * crossings
 
 
+def _pierce_tolerance_m(mesh: SurfaceMesh) -> float:
+    """Depth up to which two surfaces that cross count as touching; at most the contact tolerance.
+
+    The mesh does not say how precise its source was, so this holds for a STEP file, too. A real
+    overlap this shallow is then not reported, and the volume enclosed by the surface counts it
+    twice: near the origin about 1e-7 of the volume for thick bodies, and 1e-5 for two plates 3 mm
+    thick and 200 mm long. Far from the origin the depth grows, to 0.01 mm at 42 m. The voxel grid
+    warns about the distance from the origin once the depth exceeds 1/1600 of a voxel.
+    """
+    largest_m = float(np.abs(mesh.bounds_m).max())
+    rounding_m = _PIERCE_FLOAT32_STEPS * float(np.finfo(np.float32).eps) * largest_m
+    return max(
+        _PIERCE_TOLERANCE_FRACTION * mesh.diagonal_m, min(rounding_m, mesh.contact_tolerance_m)
+    )
+
+
 def _surfaces_cross(
     edge_shell: _ShellGeometry, target: _ShellGeometry, tolerance_m: float, offset_m: float
 ) -> bool:
@@ -1155,9 +1211,7 @@ def _box_pairs(
         tolerance_m: Boxes closer than this count as overlapping.
 
     Yields:
-        Index arrays into ``boxes_a`` and ``boxes_b`` of the same length. A pair can be
-        yielded more than once, unless every box of ``boxes_a`` is a single point and
-        ``tolerance_m`` is zero.
+        Index arrays into ``boxes_a`` and ``boxes_b`` of the same length. Every pair comes once.
 
     Raises:
         ValueError: A box coordinate or the tolerance is not finite. A single NaN would
@@ -1175,20 +1229,20 @@ def _box_pairs(
     if len(keep_a) == 0 or len(keep_b) == 0:
         return
     a, b = boxes_a[keep_a], boxes_b[keep_b]
-    # Point boxes without a tolerance lie in one cell each: no pair can come twice.
+    # Point boxes without a tolerance lie in one cell each.
     single_cells = tolerance_m == 0.0 and bool(np.all(a[:, 0] == a[:, 1]))
     half = _MAX_CELL_ENTRIES // 2
     dims, cells_a, cells_b = _broad_grid(a, b, lo, hi, tolerance_m)
     entries = int(cells_a[2].sum() + cells_b[2].sum())
     if entries <= _MAX_CELL_ENTRIES:
-        sorted_b = _sorted_entries(cells_b, dims)
-        for pa, pb in _grid_pairs(a, b, cells_a, sorted_b, dims, tolerance_m, single_cells):
+        sorted_b = _sorted_entries(cells_b, dims, single_cells)
+        for pa, pb in _grid_pairs(a, b, cells_a, sorted_b, dims, tolerance_m):
             yield keep_a[pa], keep_b[pb]
         return
     for start_b, stop_b in _blocks(cells_b[2], half):
         block_b = _cell_block(cells_b, start_b, stop_b)
         # The entries of the b block, sorted once for all the a blocks.
-        sorted_b = _sorted_entries(block_b, dims)
+        sorted_b = _sorted_entries(block_b, dims, single_cells)
         budget_a = _MAX_CELL_ENTRIES - len(sorted_b[0])
         for start_a, stop_a in _blocks(cells_a[2], budget_a):
             block_a = _cell_block(cells_a, start_a, stop_a)
@@ -1199,7 +1253,6 @@ def _box_pairs(
                 sorted_b,
                 dims,
                 tolerance_m,
-                single_cells,
             ):
                 yield keep_a[start_a + pa], keep_b[start_b + pb]
 
@@ -1242,7 +1295,8 @@ def _box_pair_cost(
 
     The pairs are counted among a sample of the boxes with at most ``_COST_ENTRIES`` cell entries,
     so the estimate takes a small part of the search: about 0.1 s for 200 000 boxes. Where a few
-    boxes fill most of the grid it can be wrong by a factor of 3.
+    boxes fill most of the grid it can be wrong by a factor of 3. A pair counts in every cell that
+    both boxes lie in, though it is compared in one: for long boxes the search takes less time.
     """
     lo = np.maximum(boxes_a[:, 0].min(axis=0), boxes_b[:, 0].min(axis=0)) - tolerance_m
     hi = np.minimum(boxes_a[:, 1].max(axis=0), boxes_b[:, 1].max(axis=0)) + tolerance_m
@@ -1348,49 +1402,103 @@ def _blocks(counts: NDArray[np.int64], budget: int) -> Iterator[tuple[int, int]]
         start = stop
 
 
-def _sorted_entries(
-    cells: _Cells, dims: NDArray[np.int64]
-) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-    """Cell key and owning box of every (box, cell) incidence, sorted by cell key."""
+def _sorted_entries(cells: _Cells, dims: NDArray[np.int64], single_cells: bool) -> _SortedEntries:
+    """Cell key and owning box of every (box, cell) incidence, sorted by cell key.
+
+    Then ``8 * key + continued``, by which they are sorted as well (:func:`_continued`); ``None``
+    with ``single_cells``, when the boxes these are paired with lie in one cell each.
+    """
     keys, owner = _cell_entries(*cells, dims)
-    order = np.argsort(keys, kind="stable")
-    return keys[order], owner[order]
+    if single_cells:
+        order = np.argsort(keys, kind="stable")
+        return keys[order], owner[order], None
+    fine = 8 * keys + _continued(cells)
+    order = np.argsort(fine, kind="stable")
+    return keys[order], owner[order], fine[order]
+
+
+def _continued(cells: _Cells) -> NDArray[np.int8]:
+    """For every entry of :func:`_cell_entries`, along which axes its cell is not the first one of
+    its box: the sum of 1 for x, 2 for y and 4 for z."""
+    _, extent, counts = cells
+    # The cells of a box come row by row along x, and layer by layer of such rows.
+    local = np.arange(int(counts.sum()), dtype=np.int64)
+    local -= np.repeat(np.cumsum(counts) - counts, counts)
+    layer = extent[:, 0] * extent[:, 1]
+    continued = (local >= np.repeat(layer, counts)).astype(np.int8) << 2
+    local %= np.repeat(layer, counts)
+    row = np.repeat(extent[:, 0], counts)
+    continued |= (local >= row).astype(np.int8) << 1
+    local %= row
+    continued |= local > 0
+    return continued
+
+
+def _shared_cells(
+    keys_a: NDArray[np.int64], cells_a: _Cells, sorted_b: _SortedEntries
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
+    """Entries of ``a``, and for each the first of the entries of ``b`` to pair it with and how
+    many follow each other in the order of ``sorted_b``.
+
+    Two boxes can share many cells. They are paired in the first one only, which along every axis is
+    the first cell of one of the two: no axis may be in both of their :func:`_continued`.
+    """
+    keys_b, _, fine_b = sorted_b
+    if fine_b is None:
+        left = np.searchsorted(keys_b, keys_a, side="left")
+        return np.arange(len(keys_a)), left, np.searchsorted(keys_b, keys_a, side="right") - left
+    # Often few of the cells hold a box of ``b``: look at the others no further.
+    place = np.minimum(np.searchsorted(keys_b, keys_a, side="left"), len(keys_b) - 1)
+    shared = np.flatnonzero(keys_b[place] == keys_a)
+    continued = _continued(cells_a)[shared]
+    entries, lefts, counts = [shared[:0]], [shared[:0]], [shared[:0]]
+    for mask in range(8):
+        entry = shared[continued == mask]
+        if not len(entry):
+            continue
+        fine = 8 * keys_a[entry]
+        allowed = [m for m in range(8) if not m & mask]
+        # Values that follow each other are one range.
+        starts = [m for m in allowed if m - 1 not in allowed]
+        stops = [m + 1 for m in allowed if m + 1 not in allowed]
+        for low, high in zip(starts, stops, strict=True):
+            left = np.searchsorted(fine_b, fine + low, side="left")
+            count = np.searchsorted(fine_b, fine + high, side="left") - left
+            some = count > 0
+            entries.append(entry[some])
+            lefts.append(left[some])
+            counts.append(count[some])
+    return np.concatenate(entries), np.concatenate(lefts), np.concatenate(counts)
 
 
 def _grid_pairs(
     a: NDArray[np.float64],
     b: NDArray[np.float64],
     cells_a: _Cells,
-    sorted_b: tuple[NDArray[np.int64], NDArray[np.int64]],
+    sorted_b: _SortedEntries,
     dims: NDArray[np.int64],
     tolerance_m: float,
-    single_cells: bool,
 ) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
-    """Pairs of overlapping boxes of ``a`` and ``b`` that share a cell, in chunks.
+    """Pairs of overlapping boxes of ``a`` and ``b`` that share a cell, each once, in chunks.
 
     ``sorted_b`` holds the entries of ``b`` from :func:`_sorted_entries`.
     """
-    keys_b, owner_b = sorted_b
+    owner_b = sorted_b[1]
     keys_a, owner_a = _cell_entries(*cells_a, dims)
-    left = np.searchsorted(keys_b, keys_a, side="left")
-    counts = np.searchsorted(keys_b, keys_a, side="right") - left
+    entry, left, counts = _shared_cells(keys_a, cells_a, sorted_b)
+    owner_a = owner_a[entry]
     cumulative = np.cumsum(counts)
     start = 0
-    while start < len(keys_a):
+    while start < len(entry):
         offset = int(cumulative[start - 1]) if start > 0 else 0
-        stop = max(int(np.searchsorted(cumulative, offset + _PAIR_CHUNK, side="right")), start + 1)
+        stop = max(
+            int(np.searchsorted(cumulative, offset + _BOX_PAIR_CHUNK, side="right")), start + 1
+        )
         reps = counts[start:stop]
         first = np.repeat(left[start:stop], reps)
         local = np.arange(int(reps.sum())) - np.repeat(np.cumsum(reps) - reps, reps)
         pa = np.repeat(owner_a[start:stop], reps)
         pb = owner_b[first + local]
-        if not single_cells:
-            # np.unique would hash the keys, which takes many times longer than to sort them.
-            pairs = np.sort(pa * len(b) + pb)
-            first_of_equal = np.ones(len(pairs), dtype=bool)
-            first_of_equal[1:] = pairs[1:] != pairs[:-1]
-            pairs = pairs[first_of_equal]
-            pa, pb = pairs // len(b), pairs % len(b)
         # One axis at a time: the later axes compare only the pairs left.
         for axis in range(3):
             meet = np.flatnonzero(
@@ -1465,7 +1573,7 @@ def _pierces(
     p, q = segments[:, 0], segments[:, 1]
     triangles = target.triangles[face_index]
     a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
-    side = _sides(segments, triangles, tolerance_m)
+    side = _sides(segments, triangles, tolerance_m, tolerance_m)
     opposite = side != 0
     if not opposite.any():
         return False
@@ -1505,13 +1613,16 @@ def _pierces(
     # triangles costs the square of their number.
     crossings = np.hstack([segments[opposite][border].reshape(-1, 6), np.sort(ends, axis=1)])
     _, once = np.unique(crossings, axis=0, return_index=True)
-    return _passes_through_borders(segments[opposite][border][once], target, ends[once], offset_m)
+    return _passes_through_borders(
+        segments[opposite][border][once], target, ends[once], tolerance_m, offset_m
+    )
 
 
 def _passes_through_borders(
     segments: NDArray[np.float64],
     target: _ShellGeometry,
     ends: NDArray[np.int64],
+    tolerance_m: float,
     offset_m: float,
 ) -> bool:
     """Whether any segment goes from one side of the surface to the other at an edge or corner.
@@ -1535,7 +1646,7 @@ def _passes_through_borders(
         # Of the triangles at the first end, an edge has only those at the second end too.
         meet = np.any(target.faces[face] == ends[start:stop][pair, 1, None], axis=1)
         pair, face = pair[meet], face[meet]
-        side = _sides(segments[start:stop][pair], target.triangles[face], offset_m)
+        side = _sides(segments[start:stop][pair], target.triangles[face], offset_m, tolerance_m)
         total = np.bincount(pair, minlength=stop - start)
         for direction in (1, -1):
             if np.any(np.bincount(pair[side == direction], minlength=stop - start) == total):
@@ -1544,20 +1655,36 @@ def _passes_through_borders(
 
 
 def _sides(
-    segments: NDArray[np.float64], triangles: NDArray[np.float64], tolerance_m: float
+    segments: NDArray[np.float64],
+    triangles: NDArray[np.float64],
+    distance_m: float,
+    tolerance_m: float,
 ) -> NDArray[np.int64]:
     """Direction in which each segment passes through the plane of its paired triangle.
 
     1 along the normal, -1 against it, and 0 when the ends do not lie on opposite sides,
-    each farther from the plane than ``tolerance_m``, or the triangle has no area.
+    each farther from the plane than ``distance_m``, or the triangle has no area.
+
+    It is also 0 when the segment is so nearly parallel to the plane that its distance from it
+    changes by no more than twice ``tolerance_m`` over the triangle. The rounding of its corners
+    tilts the plane of a small or narrow triangle, and the far ends of a long edge that lies along
+    the triangle are then far from the plane, although the surfaces only touch. Over the triangle
+    itself, the distance from the plane is off by no more than the rounding of the two surfaces.
     """
     a = triangles[:, 0]
     normal = np.cross(triangles[:, 1] - a, triangles[:, 2] - a)
     length = np.linalg.norm(normal, axis=1)
-    limit = tolerance_m * length
+    limit = distance_m * length
     dp = np.einsum("ij,ij->i", normal, segments[:, 0] - a)
     dq = np.einsum("ij,ij->i", normal, segments[:, 1] - a)
-    valid = length > 0.0
+    # The longest line across the triangle in the direction of the segment, seen along the normal,
+    # is twice the area divided by the width of the triangle across that direction. So the
+    # longest line over the length of the segment, both seen along the normal, is length / across.
+    unit = normal / np.where(length > 0.0, length, 1.0)[:, None]
+    sideways = np.cross(unit, segments[:, 1] - segments[:, 0])
+    widths = np.einsum("ijk,ik->ij", triangles - a[:, None], sideways)
+    across = np.ptp(widths, axis=1)
+    valid = (length > 0.0) & (np.abs(dq - dp) > 2.0 * tolerance_m * across)
     along = valid & (dp < -limit) & (dq > limit)
     against = valid & (dp > limit) & (dq < -limit)
     sides: NDArray[np.int64] = along.astype(np.int64) - against.astype(np.int64)
