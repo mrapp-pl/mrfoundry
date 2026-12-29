@@ -25,7 +25,6 @@ from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis import zone_block as analysis_zone_block
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ZERO_ERROR_RTOL
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
-from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.feeding import (
     FEEDING_METHOD,
     FEEDING_METHOD_VERSION,
@@ -40,6 +39,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
     HotSpotAnalysis,
+    max_radius_shortfall_m,
     zone_moduli,
 )
 from mrfoundry.analysis.modulus import (
@@ -623,7 +623,7 @@ def _hot_spots(
         number,
         record,
         result,
-        _max_radius_shortfall_m(field),
+        max_radius_shortfall_m(field),
         (
             *_older_analysis_warnings(number, last),
             # Another version is the more serious reason; one new analysis is enough for both.
@@ -631,13 +631,6 @@ def _hot_spots(
             *warnings,
         ),
     )
-
-
-def _max_radius_shortfall_m(field: DistanceField) -> float | None:
-    """Return the most by which a peak of the field is below the radius of the largest sphere."""
-    if field.reference is not DistanceReference.SURFACE:
-        return None
-    return math.hypot(*field.grid.spacing_m) / 2.0
 
 
 def _older_analysis_warnings(number: int, last: int) -> tuple[LoggedWarning, ...]:

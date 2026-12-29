@@ -2474,7 +2474,8 @@ def test_a_property_that_only_decides_about_the_run_brings_its_warnings_and_sour
     assert {"Liquidus2000", "Moisture2000"} <= set(sourced.source_keys)
 
 
-def test_the_run_warns_about_what_it_leaves_out() -> None:
+@pytest.mark.parametrize("source", ["TODO(source)", "unknown"])
+def test_the_run_warns_about_what_it_leaves_out(source: str) -> None:
     result = small_run(
         alloy(family="ductile_iron"),
         mold("fictitious_sand", entry("density_kg_per_m3", flat(900.0))),
@@ -2482,7 +2483,7 @@ def test_the_run_warns_about_what_it_leaves_out() -> None:
         interface(1000.0),
         interface(500.0, "fictitious_sleeve", "fictitious_sleeve_contact"),
         ids=(SAND, METAL, SLEEVE),
-        outer=OuterConditions(open_metal=Convection(20.0, MOLD_K, "TODO(source)")),
+        outer=OuterConditions(open_metal=Convection(20.0, MOLD_K, source)),
     )
     assert {
         "solidification_alloy_family",

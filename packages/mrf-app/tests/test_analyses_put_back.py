@@ -15,11 +15,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import trimesh
 
-from mrfoundry.app import analysis_worker, cli
+from mrfoundry.app import analysis_worker, child_jobs, cli
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.solver_process import JobCrashedError
 from mrfoundry.project import LoadedProject, load_project, save_project
-from mrfoundry.workflow import load_distance_field
+from mrfoundry.workflow import load_distance_field, run_distance_analysis
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -43,6 +44,34 @@ _LINE = "- {date}, voxel spacing {spacing} mm"
 _SETTINGS_TITLE = "Project settings changed"
 _SETTINGS_INTRO = "Another program changed the project file box.mrcast while it was open here."
 _LOST_TITLE = "Analysis not stored"
+
+_NOT_SHOWN = "Cannot show analysis"
+_MAYBE_STORED = "Analysis may not be stored"
+_SAVE_KEEPS = (
+    " Saving also keeps the earlier analyses listed in this window, should the file no longer "
+    "hold them."
+)
+_UNREAD_TEXTS = {
+    _NOT_SHOWN: (
+        "The analysis finished and was stored in the project {name}, but the project could not be "
+        "read back:\n{reason}\n"
+    ),
+    _MAYBE_STORED: (
+        "The analysis finished, but the program failed while it stored the result in the project "
+        "{name}:\n{reason}\n"
+    ),
+}
+_REOPEN = {
+    _NOT_SHOWN: "Open the project again to see the result.",
+    _MAYBE_STORED: "Open the project again to see whether the result was stored.",
+}
+_SAVE_AND_REOPEN = {
+    _NOT_SHOWN: "Save the project first, then open it again to see the result." + _SAVE_KEEPS,
+    _MAYBE_STORED: (
+        "Save the project first, then open it again to see whether the result was stored."
+        + _SAVE_KEEPS
+    ),
+}
 
 
 @pytest.fixture
@@ -160,6 +189,36 @@ def _fail_to_write(monkeypatch: pytest.MonkeyPatch, project: Path) -> None:
         raise OSError(errno.ENOSPC, "No space left on device", str(project))
 
     monkeypatch.setattr(analysis_worker, "save_project", disk_full)
+
+
+def _analyze_without_reading_back(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, title: str
+) -> Exception:
+    """Store a new analysis, then fail with the dialog ``title``; return the error."""
+    error: Exception
+    with monkeypatch.context() as patch:
+        if title == _NOT_SHOWN:
+            error = PermissionError(errno.EACCES, "in use")
+
+            def in_use(_path: Path) -> None:
+                raise error
+
+            patch.setattr(analysis_worker, "load_project", in_use)
+        else:
+            error = JobCrashedError("the computation stopped unexpectedly", -9)
+
+            def crash_after_the_save(*args: Any, **kwargs: Any) -> None:
+                run_distance_analysis(*args, **kwargs)
+                raise error
+
+            patch.setattr(child_jobs, "run_distance_analysis", crash_after_the_save)
+        results: list[bool] = []
+        window.analysis_finished.connect(results.append)
+        assert window.start_analysis(_FINE)
+        _finish_job(window)
+        window.analysis_finished.disconnect(results.append)
+    assert results == [False]
+    return error
 
 
 def test_analyze_puts_back_an_analysis_the_replaced_file_has_lost(
@@ -375,3 +434,55 @@ def test_the_new_analysis_is_in_the_file_before_the_second_write(
     assert _spacings_mm(stored) == [5.0, 4.0]
     assert stored.provenance.tool_versions == with_the_new_one.provenance.tool_versions
     assert stored.provenance.tool_versions != versions
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_the_advice_after_an_unread_result_keeps_the_earlier_analyses(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    title: str,
+) -> None:
+    """Issue #2956: opening the project again without saving drops them without a question."""
+    from mrfoundry.app.error_texts import describe_error
+
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+
+    error = _analyze_without_reading_back(window, monkeypatch, title)
+
+    text = tr(_UNREAD_TEXTS[title] + _SAVE_AND_REOPEN[title])
+    assert dialogs == [(tr(title), text.format(name=project.name, reason=describe_error(error)))]
+    assert _spacings_mm(load_project(project)) == [4.0]  # only the window holds the earlier one
+
+    _save(window)
+    window.maybe_save_changes(lambda: window.open_project(project))
+    _finish_job(window)
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+    assert _rows(window) == 2
+    assert len(dialogs) == 1
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_without_earlier_analyses_the_advice_is_only_to_open_the_project_again(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    title: str,
+) -> None:
+    from mrfoundry.app.error_texts import describe_error
+
+    error = _analyze_without_reading_back(window, monkeypatch, title)
+
+    text = tr(_UNREAD_TEXTS[title] + _REOPEN[title])
+    assert dialogs == [(tr(title), text.format(name=project.name, reason=describe_error(error)))]
+    window.maybe_save_changes(lambda: window.open_project(project))
+    _finish_job(window)
+    assert _rows(window) == 1

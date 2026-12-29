@@ -20,8 +20,10 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
+#include "basins.hpp"
 #include "column_pieces.hpp"
 #include "conduction_step.hpp"
+#include "parallel_blocks.hpp"
 #include "triangle_bvh.hpp"
 
 namespace nb = nanobind;
@@ -465,6 +467,80 @@ ResultArray<double> piece_moment_below(const ColumnPieces& pieces, nb::handle pi
     return to_numpy(std::move(moment), count);
 }
 
+// --- the basins of a distance field -------------------------------------------------------
+
+using mrfoundry::native::BasinPass;
+using mrfoundry::native::GridShape;
+using mrfoundry::native::kNeighbors;
+
+// The shape of an array with three axes.
+GridShape grid_shape(nb::handle value, const char* name) {
+    const InputArray array = array_argument(value, name);
+    if (array.ndim() != 3) {
+        throw std::invalid_argument(std::string(name) + " must have three axes, got the shape " +
+                                    shape_text(array));
+    }
+    return {array.shape(0), array.shape(1), array.shape(2)};
+}
+
+ResultArray<std::uint8_t> steepest_ascent(nb::handle values_m, nb::handle mask, nb::handle bodies,
+                                          nb::handle distances_m, std::int64_t threads) {
+    const std::size_t workers = mrfoundry::native::checked_threads(threads);
+    const GridShape shape = grid_shape(mask, "mask");
+    const std::vector<std::size_t> axes{shape.x, shape.y, shape.z};
+    const InputArray inside = plain_array<bool>(mask, "mask", "bool", axes);
+    const InputArray values = plain_array<double>(values_m, "values_m", "float64", axes);
+    const InputArray lengths =
+        plain_array<double>(distances_m, "distances_m", "float64", {kNeighbors});
+    InputArray body;
+    if (!bodies.is_none()) {
+        body = plain_array<std::int32_t>(bodies, "bodies", "int32", axes);
+    }
+    std::array<double, kNeighbors> distances{};
+    std::copy_n(static_cast<const double*>(lengths.data()), kNeighbors, distances.begin());
+
+    const auto* cells = static_cast<const unsigned char*>(inside.data());
+    std::unique_ptr<std::uint8_t[]> codes;
+    std::size_t count = 0;
+    {
+        const nb::gil_scoped_release release;
+        count = static_cast<std::size_t>(std::count_if(
+            cells, cells + shape.cells(), [](unsigned char cell) { return cell != 0; }));
+        codes.reset(new std::uint8_t[count]);
+        mrfoundry::native::steepest_ascent(
+            shape, static_cast<const double*>(values.data()), cells,
+            bodies.is_none() ? nullptr : static_cast<const std::int32_t*>(body.data()), distances,
+            workers, codes.get());
+    }
+    return to_numpy(std::move(codes), count);
+}
+
+nb::tuple basin_passes(nb::handle basins, nb::handle values_m, std::int64_t threads) {
+    const std::size_t workers = mrfoundry::native::checked_threads(threads);
+    const GridShape shape = grid_shape(basins, "basins");
+    const std::vector<std::size_t> axes{shape.x, shape.y, shape.z};
+    const InputArray basin = plain_array<std::int32_t>(basins, "basins", "int32", axes);
+    const InputArray values = plain_array<double>(values_m, "values_m", "float64", axes);
+    std::vector<BasinPass> passes;
+    {
+        const nb::gil_scoped_release release;
+        passes = mrfoundry::native::basin_passes(shape,
+                                                 static_cast<const std::int32_t*>(basin.data()),
+                                                 static_cast<const double*>(values.data()), workers);
+    }
+    std::unique_ptr<std::int64_t[]> first(new std::int64_t[passes.size()]);
+    std::unique_ptr<std::int64_t[]> second(new std::int64_t[passes.size()]);
+    std::unique_ptr<double[]> value(new double[passes.size()]);
+    for (std::size_t i = 0; i < passes.size(); ++i) {
+        first[i] = passes[i].first;
+        second[i] = passes[i].second;
+        value[i] = passes[i].value;
+    }
+    return nb::make_tuple(to_numpy(std::move(first), passes.size()),
+                          to_numpy(std::move(second), passes.size()),
+                          to_numpy(std::move(value), passes.size()));
+}
+
 }  // namespace
 
 NB_MODULE(_native, m) {
@@ -514,5 +590,13 @@ NB_MODULE(_native, m) {
              "Return the signed projected area of every piece and the integral of z - reference.")
         .def("moment_below", &piece_moment_below, nb::arg("piece"), nb::arg("plane"),
              "Return the integral of z - plane over the part of the piece below each plane.");
+    m.def("steepest_ascent", &steepest_ascent, nb::arg("values_m"), nb::arg("mask"),
+          nb::arg("bodies").none(), nb::arg("distances_m"), nb::kw_only(), nb::arg("threads") = 1,
+          "Return for every voxel of the mask the number of the neighbor to which the values rise "
+          "most steeply, 255 where none is higher.");
+    m.def("basin_passes", &basin_passes, nb::arg("basins"), nb::arg("values_m"), nb::kw_only(),
+          nb::arg("threads") = 1,
+          "Return (first, second, value) with the highest pass between every two basins that "
+          "touch.");
     m.attr("cpp_standard") = kCppStandard;
 }

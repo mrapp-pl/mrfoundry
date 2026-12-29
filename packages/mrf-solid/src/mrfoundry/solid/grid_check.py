@@ -198,9 +198,11 @@ def _mold_warnings(
                 f"the grid is coarse for the heat that {thinnest.material} takes up: its heated "
                 f"layer was about {shown:g} voxels thick when the last metal became solid, "
                 f"and at least {MIN_HEATED_LAYER_VOXELS:g} are needed. {error}. Regions "
-                "that are solid earlier are less exact. Try voxels of about "
-                f"{layer_m / MIN_HEATED_LAYER_VOXELS:.2g} m or smaller. A run without "
-                "this warning can still be inexact: compare the times of two voxel sizes"
+                "that are solid earlier are less exact. It takes voxels of about "
+                f"{layer_m / MIN_HEATED_LAYER_VOXELS:.2g}"
+                " m or smaller to avoid "
+                "this. A run without this warning can still be inexact: compare the times of two "
+                "voxel sizes"
             ),
         )
     ]
@@ -230,9 +232,11 @@ def _metal_warnings(
                 f"heat crosses in the time to the last solidification was about {shown:g} voxels "
                 f"thick, and at least {MIN_HEATED_METAL_LAYER_VOXELS:g} are needed. The last "
                 "solidification time can be clearly too short or too long. "
-                "Try voxels of about "
-                f"{layer_m / MIN_HEATED_METAL_LAYER_VOXELS:.2g} m or smaller. A run without "
-                "this warning can still be inexact: compare the times of two voxel sizes"
+                "It takes voxels of about "
+                f"{layer_m / MIN_HEATED_METAL_LAYER_VOXELS:.2g}"
+                " m or smaller to avoid "
+                "this. A run without this warning can still be inexact: compare the times of two "
+                "voxel sizes"
             ),
         )
     ]

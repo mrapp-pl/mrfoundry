@@ -646,10 +646,13 @@ def test_a_mass_within_rounding_of_a_chart_end_gets_its_time(mass_kg: float, tim
 
 
 @pytest.mark.parametrize(
-    "mass_kg",
-    [10.0 * (1.0 - 1.01 * CHART_MASS_RTOL), 100.0 * (1.0 + 1.01 * CHART_MASS_RTOL)],
+    ("mass_kg", "text"),
+    [
+        (10.0 * (1.0 - 1.01 * CHART_MASS_RTOL), "9.999998"),
+        (100.0 * (1.0 + 1.01 * CHART_MASS_RTOL), "100.00002"),
+    ],
 )
-def test_a_mass_past_the_rounding_of_a_chart_end_is_outside(mass_kg: float) -> None:
+def test_a_mass_past_the_rounding_of_a_chart_end_is_outside(mass_kg: float, text: str) -> None:
     result = chart_time(mass_kg)
     assert result.value is None
     # The warning of the table itself, with the mass as given.
@@ -662,7 +665,7 @@ def test_a_mass_past_the_rounding_of_a_chart_end_is_outside(mass_kg: float) -> N
     assert warning.value == mass_kg
     assert warning.message == (
         "pour_time_chart_mass_kg is tabulated only for [10.0, 100.0] kg; "
-        f"{mass_kg} kg is outside the table and it is not extrapolated"
+        f"{text} kg is outside the table and it is not extrapolated"
     )
 
 

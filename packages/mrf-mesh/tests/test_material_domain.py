@@ -11,6 +11,7 @@ import math
 import tracemalloc
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -38,6 +39,7 @@ from mrfoundry.mesh import (
     PlanePlacement,
     ReferencePlane,
     VoxelGrid,
+    fitting_spacing_m,
     generate_material_domain,
     generate_voxel_grid,
     material_domain,
@@ -2313,3 +2315,126 @@ def test_the_error_about_covered_metal_names_every_body() -> None:
     # A body without a cell needs no mold; it has a warning of its own.
     found = {w.quantity for w in generate(tiny).warnings}
     assert material_domain.BODY_CELLS_QUANTITY in found
+
+
+def test_the_fitting_spacing_is_the_finest_of_the_cube() -> None:
+    """A cube of 40 mm with 20 mm of sand: (2 n)^3 cells with an even n voxels across it."""
+    cube = DomainBody("casting", MaterialCategory.CASTING, "alloy", t0.cube(0.04).mesh)
+    bounds = cube.surface_mesh.bounds_m
+    for count in (8, 12, 20):
+        fitting = fitting_spacing_m(
+            [cube], bounds, sand_thickness_m=0.02, max_cells=(2 * count) ** 3 + 1
+        )
+        assert fitting is not None
+        # The layout makes the voxels of any spacing in this range 40 mm / n.
+        assert 0.04 / count <= fitting * (1.0 + 1e-9)
+        assert fitting <= 0.04 / count * 1.02
+    assert fitting_spacing_m([cube], bounds, sand_thickness_m=0.02, max_cells=20) is None
+
+
+def test_the_fitting_spacing_checks_the_sand_and_the_open_top() -> None:
+    cube = DomainBody("casting", MaterialCategory.CASTING, "alloy", t0.cube(0.04).mesh)
+    bounds = cube.surface_mesh.bounds_m
+    with pytest.raises(ValueError, match="must be finite and not negative"):
+        fitting_spacing_m([cube], bounds, sand_thickness_m=-1.0)
+    with pytest.raises(ValueError, match="mold_above_open_top_m needs a body with an open top"):
+        fitting_spacing_m([cube], bounds, sand_thickness_m=0.02, mold_above_open_top_m=0.0)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("upwards", [True, False])
+@pytest.mark.parametrize("closed_m", [0.01, 0.08])
+def test_the_fitting_spacing_counts_the_mold_above_the_open_top(
+    axis: int, upwards: bool, closed_m: float
+) -> None:
+    """An open riser of 30 mm and a closed one beside it, off the lattice of the casting."""
+
+    def turned(low: tuple[float, ...], high: tuple[float, ...]) -> SurfaceMesh:
+        ends = np.array([low, high])
+        if not upwards:
+            ends[:, 2] = -ends[::-1, 2]
+        ends = np.roll(ends, axis - 2, axis=1)
+        mesh = t0.boxes_union_mesh([(tuple(ends[0]), tuple(ends[1]))])
+        return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+
+    def metal(name: str, low: tuple[float, ...], high: tuple[float, ...]) -> DomainBody:
+        category = MaterialCategory.CASTING if name == "casting" else MaterialCategory.RISER
+        return DomainBody(name, category, "alloy", turned(low, high))
+
+    bodies = [
+        metal("casting", (0.0, 0.0, 0.0), (0.1, 0.06, 0.02)),
+        metal("open", (-0.013, 0.01, 0.02), (0.03, 0.05, 0.05)),
+        metal("closed", (0.06, 0.01, 0.02), (0.0931, 0.05, 0.02 + closed_m)),
+    ]
+    up = np.roll([0.0, 0.0, 1.0 if upwards else -1.0], axis - 2)
+    sand = np.full((3, 2), 0.02)
+    sand[axis, int(upwards)] = 0.05  # not used: the open top sets the height there
+    settings: dict[str, Any] = {
+        "sand_thickness_m": sand,
+        "open_tops": ["open"],
+        "up": up,
+        "mold_above_open_top_m": 0.06,
+    }
+
+    def cells(spacing_m: float, max_cells: int = 10**8) -> int:
+        grid = generate_voxel_grid(bodies[0].surface_mesh, spacing_m).grid
+        domain = generate_material_domain(
+            bodies, grid, sand_material="sand", max_cells=max_cells, **settings
+        )
+        return domain.domain.cell_count
+
+    for limit in (40_000, 100_000, 300_000):
+        fitting = fitting_spacing_m(
+            bodies, bodies[0].surface_mesh.bounds_m, max_cells=limit, **settings
+        )
+        assert fitting is not None
+        # Not too fine, and not much too coarse either.
+        assert 0.75 * limit < cells(fitting, limit) <= limit
+
+
+def test_warnings_advise_a_finer_grid_only_where_one_is_possible() -> None:
+    region = material_domain.MetalInterface(
+        material_id=1,
+        category=MaterialCategory.CASTING,
+        voxel_area_m2=2.0,
+        surface_area_m2=1.0,
+        surface_tolerance_m2=0.0,
+        mold_areas_m2=((2, 2.0),),
+        contact_area_m2=2.0,
+    )
+
+    def contact_area_warning(finer_possible: bool) -> RuleWarning:
+        (warning,) = material_domain._contact_area_warnings([region], finer_possible)
+        return warning
+
+    for warning in (
+        partial(material_domain._thin_end_warning, "riser", "x_min"),
+        contact_area_warning,
+    ):
+        assert "iner grid" in warning(True).message
+        assert "iner grid" not in warning(False).message
+
+
+def test_the_fitting_spacing_has_room_for_bodies_off_the_lattice() -> None:
+    """The riser leaves the casting on both sides, so its ends lie inside voxels."""
+    bodies = [
+        DomainBody(
+            "casting", MaterialCategory.CASTING, "alloy", _box((0, 0, 0), (0.1, 0.06, 0.02), 1.0)
+        ),
+        DomainBody(
+            "riser",
+            MaterialCategory.RISER,
+            "alloy",
+            _box((-0.0131, -0.0077, 0.0061), (0.1093, 0.0683, 0.0517), 1.0),
+        ),
+    ]
+    casting = bodies[0].surface_mesh
+    for limit in range(10_000, 40_000, 1_500):
+        fitting = fitting_spacing_m(
+            bodies, casting.bounds_m, sand_thickness_m=0.02, max_cells=limit
+        )
+        assert fitting is not None
+        grid = generate_voxel_grid(casting, fitting).grid
+        generate_material_domain(
+            bodies, grid, sand_thickness_m=0.02, sand_material="sand", max_cells=limit
+        )

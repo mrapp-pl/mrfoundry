@@ -3,7 +3,8 @@
 These are the keyboard shortcuts of the main window. **Help > Keyboard shortcuts** shows the same
 list in the app, with the keys of the system you are using. The list comes from one table in the
 code (`WINDOW_SHORTCUTS` in `packages/mrf-app/src/mrfoundry/app/shortcuts.py`); a test checks that
-this page names the same actions.
+this page names the same actions. Of these keys, only those that move the camera also act in the
+[window of the solidification results](#the-solidification-results-window).
 
 | Menu | Action | Keys on Windows |
 |---|---|---|
@@ -132,6 +133,24 @@ F zooms to the point of the model under the mouse cursor: the point moves to the
 and the camera comes nearer by two zoom steps. When the cursor is not over the model, nothing
 happens. Holding F zooms only once. Use the key and not the menu entry for this: when you click the entry, the cursor is where
 the entry was.
+
+### The solidification results window
+
+The window that plays a solidification results file has no menu, but its 3D view has the keys that
+move the camera in the main window. Press Tab until the 3D view has the focus, or click it. The keys
+do nothing until a result is shown.
+
+- Ctrl+0 (the whole model) and Ctrl+1 to Ctrl+7 (the standard views) work wherever the focus is in
+  this window. The file does not say where the mold top is, so +Z is always up.
+- The arrow keys, also with Shift or Ctrl, +, - and F act only while the 3D view has the focus.
+  Elsewhere they keep their usual meaning: on the time slider, for example, the arrow keys choose
+  the frame.
+
+They move the camera of the window they are pressed in, and no other. The other keys in the table at
+the top of this page do not act in this window.
+
+The **Solidification simulation** window, where you prepare and start a run, has no 3D view, so none of
+the keys in the table act there.
 
 ### Mouse
 

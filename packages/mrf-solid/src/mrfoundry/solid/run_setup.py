@@ -29,6 +29,7 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import (
     AlloyFamily,
     MaterialKind,
@@ -466,7 +467,7 @@ def _faces(
 
 
 def _note_source(condition: OuterCondition, notes: _Notes) -> None:
-    if isinstance(condition, Convection) and "TODO(source)" in condition.source:
+    if isinstance(condition, Convection) and is_placeholder_key(condition.source):
         notes.warn(
             WarningCode.MISSING_SOURCE,
             _HEAT_TRANSFER,
