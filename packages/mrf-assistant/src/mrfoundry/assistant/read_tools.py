@@ -1436,7 +1436,10 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
         *map(logged_warning, () if feeding is None else feeding.warnings),
         *map(logged_warning, () if routes is None else routes.warnings),
         *(() if routes is None else _inversion_warnings(routes)),
-        *stored_warnings,  # the stored ones last
+    ]
+    # The stored ones last, without those that the check gives again: the same text once.
+    new += [
+        one for one in stored_warnings if one.model_copy(update={"from_project": False}) not in new
     ]
     comparison = check.comparison
     coarse_count, fine_count = len(check.coarse.hot_spots), len(check.fine.hot_spots)

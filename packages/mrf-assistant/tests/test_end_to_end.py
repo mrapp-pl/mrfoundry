@@ -684,7 +684,8 @@ def test_stored_copy_does_not_hide_a_warning_of_the_program(coarse: ToolContext)
     own = log.records[0].warnings
     assert own
     notes = [AnalysisWarning(code="x", message=f"note {n}") for n in range(MAX_STORED_WARNINGS)]
-    other_code = [AnalysisWarning(code="x", message=warning.message) for warning in own]
+    # Several copies: the project cannot set how many times the program gave its warning.
+    other_code = [AnalysisWarning(code="x", message=warning.message) for warning in own * 3]
     exact = [
         AnalysisWarning(
             code=warning.code,
@@ -701,7 +702,7 @@ def test_stored_copy_does_not_hide_a_warning_of_the_program(coarse: ToolContext)
         texts = _warning_texts(_ask(_with_stored(coarse, [*notes, *copies]), calls, DONE))
         for warning in own:
             assert any(
-                text.startswith("Warning from the program") and warning.message in text
+                text.startswith("Warning from the program: ") and warning.message in text
                 for text in texts
             )
 

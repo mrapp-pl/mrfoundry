@@ -427,14 +427,16 @@ class _Warnings:
     def __init__(self, calls: Sequence[ToolCallRecord], wording: Wording) -> None:
         self._wording = wording
         self._times: Counter[str] = Counter()
-        self._own: set[str] = set()
+        own: Counter[str] = Counter()
         for record in calls:  # two calls often have the same warning, which is not a second one
             self._times |= Counter(_one_line(warning.message) for warning in record.warnings)
-            self._own |= {
+            own |= Counter(
                 _one_line(warning.message)
                 for warning in record.warnings
                 if not warning.from_project
-            }
+            )
+        self._own = set(own)
+        self._times = Counter({**self._times, **own})  # without the copies in the project
         # A tool names its own warnings first, also those that the project has a copy of.
         ranked = sorted(
             (index, _one_line(warning.message))
