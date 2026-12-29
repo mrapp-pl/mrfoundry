@@ -26,7 +26,7 @@ from mrfoundry.solid import load_solidification_result
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication, QWidget
+    from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 
     from mrfoundry.app.solidification_dialog import SolidificationDialog
 
@@ -1384,6 +1384,101 @@ def test_the_window_follows_the_language(
     assert "Program potrzebuje kilkuset MB więcej." in text
     assert "zachowaj" in dialog.end_button.text()
     assert "bez wyniku" in dialog.cancel_button.text()
+
+
+def _read_field(edit: QLineEdit) -> tuple[str, str]:
+    """The value and the description that a screen reader gets for a field."""
+    from PySide6.QtGui import QAccessible
+
+    interface = QAccessible.queryAccessibleInterface(edit)
+    assert interface is not None
+    return interface.text(QAccessible.Text.Value), interface.text(QAccessible.Text.Description)
+
+
+def test_a_screen_reader_hears_not_chosen_only_for_an_empty_field(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, switcher: LanguageSwitcher
+) -> None:
+    always_chosen = {
+        dialog.project_edit: str(bench.project),
+        dialog.profile_edit: str(bench.profile),
+    }
+
+    def check(inputs: Path | None, results: Path | None, not_chosen: str) -> None:
+        files = {dialog.inputs_edit: inputs, dialog.results_edit: results}
+        for edit, path in files.items():
+            assert _read_field(edit) == (("", not_chosen) if path is None else (str(path), ""))
+            assert edit.placeholderText() == ("" if path else not_chosen)  # what the field shows
+        for edit, text in always_chosen.items():
+            assert _read_field(edit) == (text, "")
+
+    for language, not_chosen in (("en", "not chosen"), ("pl", "nie wybrano")):
+        switcher.set_language(language)
+        qapp.processEvents()
+        check(None, None, not_chosen)
+
+        dialog._results = bench.results
+        dialog.set_inputs(bench.inputs)
+        check(bench.inputs, bench.results, not_chosen)
+
+        second = bench.folder / "second.toml"
+        dialog.set_inputs(second)  # drops the results file
+        check(second, None, not_chosen)
+
+        # A change of the language in the open window, with a file and without one.
+        for other, text in (("pl", "nie wybrano"), ("en", "not chosen"), (language, not_chosen)):
+            switcher.set_language(other)
+            qapp.processEvents()
+            check(second, None, text)
+
+        # Another project drops the input file; the first one is back for the next language.
+        _set_state(dialog, bench, project=bench.folder / "another.mrcast")
+        assert _read_field(dialog.inputs_edit) == ("", not_chosen)
+        _set_state(dialog, bench)
+
+    _set_state(dialog, bench, project=None, profile=None)
+    for edit in always_chosen:
+        assert _read_field(edit) == ("", "nie wybrano")
+
+
+def test_the_description_is_right_already_when_the_text_of_the_field_changes(
+    dialog: SolidificationDialog, bench: Any
+) -> None:
+    heard: list[tuple[str, str]] = []
+    dialog.inputs_edit.textChanged.connect(lambda: heard.append(_read_field(dialog.inputs_edit)))
+
+    dialog.set_inputs(bench.inputs)
+    _set_state(dialog, bench, project=bench.folder / "another.mrcast")
+
+    assert heard == [(str(bench.inputs), ""), ("", "not chosen")]
+
+
+def test_a_screen_reader_hears_the_chosen_folder_of_the_public_materials(
+    qapp: QApplication,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    monkeypatch: pytest.MonkeyPatch,
+    dispose_window: Callable[[QApplication, QWidget], None],
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    from mrfoundry.app.solidification_dialog import SolidificationDialog
+
+    folder = str(bench.folder)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_args: folder)
+    dialog = SolidificationDialog(has_public_materials=False)
+    _set_state(dialog, bench)
+    for language, not_chosen in (("pl", "nie wybrano"), ("en", "not chosen")):
+        switcher.set_language(language)
+        qapp.processEvents()
+        assert _read_field(dialog.public_edit) == ("", not_chosen)
+
+    dialog.choose_public_materials()
+
+    for language in ("en", "pl"):
+        switcher.set_language(language)
+        qapp.processEvents()
+        assert _read_field(dialog.public_edit) == (str(Path(folder)), "")
+    dispose_window(qapp, dialog)
 
 
 @pytest.mark.parametrize("language", ["en", "pl"])
