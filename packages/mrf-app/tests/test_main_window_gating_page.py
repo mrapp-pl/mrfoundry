@@ -316,7 +316,7 @@ def test_the_page_says_that_millimeters_were_assumed_for_a_step_file_without_a_u
     assert session.window.export_gating_page(output)
     page = output.read_text("utf-8")
     assert page.count("<th>Input length unit</th><td>mm, assumed (scale to meters ") == 1
-    assert page.count("box.step declares no length unit; millimeters were assumed") == 1
+    assert page.count("the model file declares no length unit; millimeters were assumed") == 1
     assert "the requested unit" not in page
     expected = session.cli_page().read_text("utf-8")
     assert page == expected.replace(_FROM_FILE, _FROM_PANEL)

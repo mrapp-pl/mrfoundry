@@ -5,11 +5,8 @@ uses the same functions, so both show the same digits. The words around the numb
 translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.project_panel`).
 
 * An **estimated** thinnest wall is shown with its stated uncertainty, ``38.3 ± 2.4`` mm.
-  The rounding of the uncertainty depends on its first three significant digits: 100 to 354
-  keep two significant digits, 355 to 949 keep one, and 950 to 999 round up to the next power
-  of ten with two digits (0.95 is ``1.0``). The value is rounded to the same decimal place. This is
-  a common convention (the rounding rule of the Particle Data Group's Review of Particle
-  Physics), so an uncertainty of millimeters never comes with two decimals. An estimate of
+  The rounding is that of :func:`mrfoundry.report.digits.format_with_uncertainty_mm`, which the
+  report uses too, so an uncertainty of millimeters never comes with two decimals. An estimate of
   fewer than four voxels has no stated uncertainty (it may come from a step of the voxelized
   surface) and shows the value alone, next to the warning that the grid is too coarse and
   the estimate unreliable; so do analyses stored before the uncertainty was recorded.
@@ -36,7 +33,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Final
 
 from mrfoundry.core.units import format_significant, m_to_mm
@@ -84,11 +80,6 @@ _VOXEL_COUNT_DECIMALS: Final = 2
 _VOXEL_COUNT_DIGITS: Final = 3
 """Significant digits of a voxel count in the ``mrf`` command, and of one too small for decimals."""
 
-# The rounding convention of the module docstring: the first three significant digits of
-# the uncertainty decide whether it keeps two significant digits or one.
-_TWO_DIGITS_BELOW: Final = 355
-_ROUND_UP_FROM: Final = 950
-
 
 def format_length_mm(length_m: float) -> str:
     """Format a length given in meters as millimeters (without the unit), 4 digits.
@@ -117,57 +108,15 @@ def format_length_mm(length_m: float) -> str:
     return plain.rstrip("0").rstrip(".") if "." in plain else plain
 
 
-def _decimals(uncertainty_mm: float) -> int:
-    """Decimal places of the rounded uncertainty (may be negative: tens, hundreds)."""
-    exponent = math.floor(math.log10(uncertainty_mm))
-    leading = int(uncertainty_mm / 10.0 ** (exponent - 2) + 1e-9)
-    if leading >= _ROUND_UP_FROM:
-        # 950 to 999 become 1000: two significant digits of the next power of ten.
-        return -exponent
-    if leading < _TWO_DIGITS_BELOW:
-        return 1 - exponent
-    return -exponent
-
-
-def _rounded(value: float, decimals: int) -> str:
-    """``value`` rounded half up to ``decimals`` places (negative: to tens, hundreds).
-
-    The precision of the decimal context is raised to every digit of the result, so a large
-    value or many decimals (1e30 to a thousandth) are not an ``InvalidOperation``.
-    """
-    exact = Decimal(repr(value))
-    step = Decimal(1).scaleb(-decimals)
-    # Digits before the point, after it, and one for a carry (999.5 rounds to 1000).
-    digits = max(exact.adjusted(), 0) + 1 + max(decimals, 0) + 1
-    with localcontext() as context:
-        context.prec = max(context.prec, digits)
-        rounded = exact.quantize(step, rounding=ROUND_HALF_UP)
-    return f"{rounded:f}" if decimals > 0 else str(int(rounded))
-
-
 def format_with_uncertainty_mm(value_m: float, uncertainty_m: float) -> tuple[str, str]:
-    """Return the value and its uncertainty as millimeter texts (module docstring).
+    """Return the value and its uncertainty as millimeter texts, with the digits of the report.
 
-    Every finite value and uncertainty whose millimeters are finite too gives a text, also
-    an absurd one: 1e30 m with an uncertainty of 1 mm keeps all its 34 digits before the
-    point, and an uncertainty of 1e-300 m shows about 300 decimals.
-
-    Raises:
-        ValueError: ``uncertainty_m`` is not positive and finite, ``value_m`` is not finite,
-            or either is too large to be converted to millimeters (above about 1.8e305 m).
+    See :func:`mrfoundry.report.digits.format_with_uncertainty_mm`, also for the ``ValueError``.
     """
-    if not (math.isfinite(uncertainty_m) and uncertainty_m > 0.0):
-        raise ValueError(f"uncertainty must be positive and finite, got {uncertainty_m!r}")
-    if not math.isfinite(value_m):
-        raise ValueError(f"value must be finite, got {value_m!r}")
-    value_mm, uncertainty_mm = m_to_mm(value_m), m_to_mm(uncertainty_m)
-    if not (math.isfinite(value_mm) and math.isfinite(uncertainty_mm)):
-        raise ValueError(
-            f"value {value_m!r} m or uncertainty {uncertainty_m!r} m is too large "
-            "to be shown in millimeters"
-        )
-    decimals = _decimals(uncertainty_mm)
-    return _rounded(value_mm, decimals), _rounded(uncertainty_mm, decimals)
+    # Imported here: a calculation in a child process loads this module, but not the report.
+    from mrfoundry.report import digits
+
+    return digits.format_with_uncertainty_mm(value_m, uncertainty_m)
 
 
 def wall_not_determined(

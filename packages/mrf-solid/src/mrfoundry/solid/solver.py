@@ -83,6 +83,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.core.materials import ResolvedMaterial, ScalarProperty, TableProperty
+from mrfoundry.core.units import cm3_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import GeneratedMaterialDomain, MaterialDomain
 from mrfoundry.solid.conditions import (
@@ -949,7 +950,7 @@ def _unfinished_warnings(run: _Run) -> list[RuleWarning]:
             quantity=UNFINISHED_QUANTITY,
             value=volume_m3,
             message=(
-                f"{volume_m3:.6g} m3 of the metal was not fully solid when the run ended at "
+                f"{cm3_text(volume_m3)} cm3 of the metal was not fully solid when the run ended at "
                 f"{run.time_s:.6g} s; the solidification time is not known there. Metal that was "
                 "solid by then can melt again beside metal that was not, so its time may not be "
                 "the last one"

@@ -112,6 +112,22 @@ class ContactAreaFactors:
             cells.flags.writeable = False
             factors.flags.writeable = False
 
+    def of_planes(self, begin: int, end: int) -> ContactAreaFactors:
+        """The factors of the planes from ``begin`` to ``end`` - 1 along x, for a grid of these
+        planes alone: without the faces across the two cuts."""
+        _, height, depth = self.shape
+        plane = height * depth
+        low, high = begin * plane, end * plane
+        cells, factors = [], []
+        for axis in range(3):
+            # A face belongs to the cell on its lower side, so one across x needs the next plane.
+            last = high - plane if axis == 0 else high
+            first, stop = np.searchsorted(self.cells[axis], [low, last])
+            cells.append(self.cells[axis][first:stop] - low)
+            factors.append(self.factors[axis][first:stop])
+        (cx, cy, cz), (fx, fy, fz) = cells, factors
+        return ContactAreaFactors((end - begin, height, depth), (cx, cy, cz), (fx, fy, fz))
+
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable summary."""
         return {
