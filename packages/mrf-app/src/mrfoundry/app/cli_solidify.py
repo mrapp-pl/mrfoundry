@@ -937,9 +937,9 @@ def input_lines(
         height = _shown(m_to_mm(given.mold_above_open_top_m))
         lines.insert(3, f"input mold above the open top: {height} mm")
     if open_tops:
-        top = open_tops[0]  # up is the same for all of them
+        first = open_tops[0]  # up is the same for all of them
         source = "the mold top of the project" if given.up is None else "from the input file"
-        lines.insert(3, f"input up: {'+' if top.upwards else '-'}{'xyz'[top.axis]}, {source}")
+        lines.insert(3, f"input up: {'+' if first.upwards else '-'}{'xyz'[first.axis]}, {source}")
     if given.outer is not None:
         if given.outer.open_metal is not None:
             lines.append(f"input open metal: {_condition(given.outer.open_metal)}")
@@ -947,9 +947,9 @@ def input_lines(
             lines.append(f"input side {side.value}: {_condition(condition)}")
     for body, model in zip(given.bodies, bodies, strict=True):
         material = "" if body.material is None else f", {body.material}"
-        is_open = ", open top" if body.open_top else ""
+        top = ", open top" if body.open_top else ""
         lines.append(
-            f"input body {body.name}: {body.role.value}{material}{is_open}, "
+            f"input body {body.name}: {body.role.value}{material}{top}, "
             f"{_size(model.surface_mesh.extent_m)}, {body.path}"
         )
     for point in given.thermocouples:
