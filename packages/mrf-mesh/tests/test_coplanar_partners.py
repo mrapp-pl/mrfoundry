@@ -199,3 +199,145 @@ def test_the_region_of_hits_of_a_piece_without_width_is_everything_near(fold: fl
     directions = np.random.default_rng(0).normal(size=(500, 3))
     directions /= np.linalg.norm(directions, axis=1)[:, None]
     assert np.all((hull @ directions.T).max(axis=0) >= 2.0 - 1e-9)
+
+
+def _pairs(
+    corners: NDArray[np.float64],
+    face_shell: NDArray[np.int64],
+    meeting: NDArray[np.bool_],
+    self_crossing: NDArray[np.bool_],
+    extra_tilt: NDArray[np.float64],
+) -> set[tuple[int, int]]:
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normals /= np.linalg.norm(normals, axis=1)[:, None]
+    count = len(corners)
+    start, partners = surface_attribution._coplanar_partners(
+        corners,
+        normals,
+        np.ones(count, dtype=np.int8),
+        face_shell,
+        np.arange(count),
+        meeting,
+        self_crossing,
+        1e-7,
+        1.0,
+        extra_tilt,
+    )
+    faces = np.repeat(np.arange(count), np.diff(start))
+    pairs = set(zip(faces.tolist(), partners.tolist(), strict=True))
+    assert len(pairs) == len(partners)
+    return pairs
+
+
+TRIANGLE_M = np.array([[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]])
+
+
+def _use(monkeypatch: pytest.MonkeyPatch, *, boxes: bool) -> None:
+    """Take one of the two searches for the pairs of one shell, whatever they cost."""
+    monkeypatch.setattr(surface_attribution, "_FEW_PAIRS", 0.0)
+    monkeypatch.setattr(surface_attribution, "_BOX_TESTS_PER_PAIR", np.inf if boxes else 0.0)
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_both_searches_of_one_shell_agree(seed: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Triangles of very different sizes around one plane, with tilts within and beyond the limits.
+    rng = np.random.default_rng(seed)
+    count, radius = 160, surface_attribution._COPLANAR_SEARCH_RADIUS
+    turns = rng.uniform(0.0, 2.0 * np.pi, count)
+    sizes = 10.0 ** rng.uniform(-3.0, 0.0, count)
+    flat = (
+        sizes[:, None, None]
+        * TRIANGLE_M
+        @ np.array(
+            [
+                [[np.cos(t), np.sin(t), 0.0], [-np.sin(t), np.cos(t), 0.0], [0.0, 0.0, 1.0]]
+                for t in turns
+            ]
+        )
+    )
+    extra_tilt = np.where(rng.random(count) < 0.5, 20.0 * radius, 0.0)
+    slopes = rng.normal(size=(count, 2)) * radius * 10.0 ** rng.uniform(-2.0, 1.5, (count, 1))
+    flat[:, :, 2] = np.einsum("nki,ni->nk", flat[:, :, :2], slopes)
+    corners = flat + np.append(rng.uniform(-0.02, 0.02, (2,)), 0.0)
+    corners[:, :, :2] += rng.uniform(-0.05, 0.05, (count, 1, 2))
+    shell, one = np.zeros(count, dtype=np.int64), np.ones(1, dtype=bool)
+    sets = []
+    for boxes in (True, False):
+        _use(monkeypatch, boxes=boxes)
+        sets.append(_pairs(corners, shell, np.zeros((1, 1), dtype=bool), one, extra_tilt))
+    by_boxes, by_centroids = sets
+    assert by_boxes <= by_centroids
+    # The boxes leave out only the triangles that lie wholly beyond a side of the partner.
+    left_out = np.array(sorted(by_centroids - by_boxes)).reshape(-1, 2)
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normals /= np.linalg.norm(normals, axis=1)[:, None]
+    for face, partner in left_out:
+        inside = [
+            np.einsum(
+                "ij,j->i",
+                corners[face] - corners[partner, edge],
+                np.cross(
+                    normals[partner], corners[partner, (edge + 1) % 3] - corners[partner, edge]
+                ),
+            ).max()
+            for edge in range(3)
+        ]
+        assert min(inside) < 1e-7
+    assert len(by_boxes) > 100
+
+
+@pytest.mark.parametrize("boxes", [True, False])
+def test_every_shell_that_crosses_itself_is_searched(
+    boxes: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use(monkeypatch, boxes=boxes)
+    corners = np.array([TRIANGLE_M, TRIANGLE_M, TRIANGLE_M + 0.5, TRIANGLE_M + 0.5])
+    shells = np.array([0, 0, 1, 1])
+    both = np.ones(2, dtype=bool)
+    pairs = _pairs(corners, shells, np.zeros((2, 2), dtype=bool), both, np.zeros(4))
+    assert pairs == {(1, 0), (3, 2)}
+
+
+@pytest.mark.parametrize("tilted", [(True, False), (False, True), (True, True), (False, False)])
+def test_a_tilted_copy_in_another_shell_is_found(tilted: tuple[bool, bool]) -> None:
+    # The rounding of a narrow triangle tilts it by more than the usual search allows.
+    tilt = 20.0 * surface_attribution._COPLANAR_SEARCH_RADIUS
+    copy = TRIANGLE_M.copy()
+    copy[2, 2] = 0.1 * tilt
+    corners = np.array([TRIANGLE_M, copy])
+    meeting = ~np.eye(2, dtype=bool)
+    extra = np.where(np.array(tilted), tilt, 0.0)
+    pairs = _pairs(corners, np.array([0, 1]), meeting, np.zeros(2, dtype=bool), extra)
+    assert pairs == ({(1, 0)} if any(tilted) else set())
+
+
+def test_a_shell_searched_by_its_boxes_leaves_the_others_to_the_centroids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use(monkeypatch, boxes=True)
+    corners = np.array([TRIANGLE_M, TRIANGLE_M, 0.1 * TRIANGLE_M + 0.5, 0.1 * TRIANGLE_M + 0.5])
+    by_boxes = surface_attribution._OneShellSearch.box_pairs
+
+    def only_the_large(
+        search: surface_attribution._OneShellSearch, coincident: float, diagonal: float
+    ) -> object:
+        return by_boxes(search, coincident, diagonal) if search.radii[0] > 0.05 else None
+
+    monkeypatch.setattr(surface_attribution._OneShellSearch, "box_pairs", only_the_large)
+    both, apart = np.ones(2, dtype=bool), np.zeros((2, 2), dtype=bool)
+    pairs = _pairs(corners, np.array([0, 0, 1, 1]), apart, both, np.zeros(4))
+    assert pairs == {(1, 0), (3, 2)}
+
+
+@pytest.mark.parametrize("boxes", [True, False])
+def test_both_searches_have_the_same_limit_for_the_centroids(
+    boxes: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Triangles far smaller than the tolerance of 1e-7 m, 0.5 and 1.5 times that from the first.
+    _use(monkeypatch, boxes=boxes)
+    small = 1e-8 * TRIANGLE_M
+    shift = np.array([1e-7, 0.0, 0.0])
+    corners = np.array([small, small + 0.5 * shift, small - 1.5 * shift])
+    apart = np.zeros((1, 1), dtype=bool)
+    pairs = _pairs(corners, np.zeros(3, dtype=np.int64), apart, ~apart[0], np.zeros(3))
+    assert pairs == {(1, 0)}

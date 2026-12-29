@@ -230,6 +230,14 @@ _COINCIDENT_CONTACTS: Final = 10.0
 # side of a body beside a contact continues the side of the other body, and is no copy of it. A
 # numerical tolerance, not a physical constant.
 _BESIDE_CONTACTS: Final = 0.5
+# Which search for the pairs of one shell is taken: the number of triangles whose pairs are counted
+# to estimate those the centroids find; how many of them there are per triangle, at least, before
+# the boxes are worth a count (2 on a fine sphere, 70 to 800 on bars and plates of long triangles);
+# and how many boxes are compared in the time of one such pair (the boxes were faster up to 5, the
+# centroids from 9). Software parameters: they change the time, not the result.
+_SEARCH_SAMPLES: Final = 32
+_FEW_PAIRS: Final = 20.0
+_BOX_TESTS_PER_PAIR: Final = 6.0
 # A corner with a smaller sine of its angle has no direction that rounding leaves alone. A numerical
 # tolerance, not a physical constant.
 _SMALLEST_SINE: Final = 1e-12
@@ -967,9 +975,10 @@ def _coplanar_partners(
         planes, face_shell, meeting, with_area if len(level) < len(with_area) else level[:0], wide
     )
 
-    def add(face: NDArray[np.int64], partner: NDArray[np.int64]) -> None:
+    def add(face: NDArray[np.int64], partner: NDArray[np.int64], long: bool = False) -> None:
         # The quick test first: it leaves few of the pairs.
         meet = np.all((low[face] <= high[partner]) & (low[partner] <= high[face]), axis=1)
+        meet &= (face_shell[face] != face_shell[partner]) | (whole[partner] < whole[face])
         face, partner = face[meet], partner[meet]
         relative = corners[face] - corners[partner, :1]
         offsets = np.einsum("ikj,ij->ik", relative, normals[partner])
@@ -981,45 +990,34 @@ def _coplanar_partners(
             np.abs(offsets) <= slack, axis=1
         )
         face, partner = face[keep], partner[keep]
-        keep = _reaches(corners[face], corners[partner], normals[partner], coincident)
-        found.append((face[keep], partner[keep]))
+        if long:
+            keep = _reaches(corners[face], corners[partner], normals[partner], coincident)
+            face, partner = face[keep], partner[keep]
+        found.append((face, partner))
 
     found: list[tuple[NDArray[np.int64], NDArray[np.int64]]] = []
+    by_centroids = self_crossing.copy()
     for k in np.flatnonzero(self_crossing).tolist():
         own = with_area[face_shell[with_area] == k]
         if not len(own):
             continue
-        # The centroids of a pair lie no farther apart than the sum of the radii, each rounded up to
-        # the largest of its size class among the triangles of its search: the tilted ones, those
-        # that are not, or all of them as partners of a tilted one. It matters for the needles, on
-        # which points far beyond their tip can seem to lie.
-        among_all = _largest_of_size_class(radii[own])
-        among_kind = among_all.copy()
-        for kind in (tilted[own], ~tilted[own]):
-            among_kind[kind] = _largest_of_size_class(radii[own[kind]])
-        region = _region_of_hits(
-            corners[own],
-            normals[own],
-            2.0 * coincident * _BESIDE_CONTACTS / _COINCIDENT_CONTACTS,
-            diagonal,
+        search = _OneShellSearch(
+            corners[own], normals[own], centroids[own], planes[own], radii[own], tilted[own], wide
         )
-        for row, other_row in near_pairs_of_one_shell(
-            corners[own], normals[own], 2.0 * coincident, region
-        ):
-            face, partner = own[row], own[other_row]
-            between = np.abs(centroids[face] - centroids[partner]).max(axis=1)
-            other_radius = np.where(tilted[face], among_all[other_row], among_kind[other_row])
-            earlier = (whole[partner] < whole[face]) & (
-                between <= among_kind[row] + other_radius + coincident
-            )
-            face, partner = face[earlier], partner[earlier]
-            apart = np.abs(planes[face] - planes[partner]).max(axis=1)
-            radius = np.where(tilted[face] | tilted[partner], wide, _COPLANAR_SEARCH_RADIUS)
-            near = apart <= 2.0 * radius
-            add(face[near], partner[near])
-    for (k, j), group in itertools.product(np.argwhere(np.tril(meeting, -1)).tolist(), range(3)):
+        pairs = search.box_pairs(coincident, diagonal)
+        if pairs is None:
+            continue
+        by_centroids[k] = False
+        for row, other_row in pairs:
+            add(own[row], own[other_row], long=True)
+    for (k, j), group in itertools.product(
+        np.argwhere(np.tril(meeting, -1) | np.diag(by_centroids)).tolist(), range(3)
+    ):
         near_faces = near_level if group == 0 else near_any
-        own, other = near_faces(k, j), near_faces(j, k)
+        if k == j:
+            own = other = near_faces.of_shell(k)
+        else:
+            own, other = near_faces(k, j), near_faces(j, k)
         if group == 1:
             own = own[tilted[own]]
         elif group == 2:
@@ -1028,12 +1026,27 @@ def _coplanar_partners(
             continue
         # Size classes of the partners: radii within a factor of two.
         size_class = np.floor(np.log2(radii[other]))
-        for size in np.unique(size_class):
+        searches = [(own, size) for size in np.unique(size_class)]
+        if k == j:
+            own_class = np.floor(np.log2(radii[own]))
+            searches = [
+                (own[own_class == own_size], size)
+                for own_size, (_, size) in itertools.product(np.unique(own_class), searches)
+            ]
+        for own, size in searches:
             members = other[size_class == size]
             reach = radii[own] + radii[members].max() + coincident
-            tree = cKDTree(centroids[members])
+            places = centroids
+            if k == j:
+                # One radius for all of them, and planes as near as in _near_plane_candidates.
+                reach[:] = reach.max()
+                scale = reach[0] / (2.0 * near_faces.radius)
+                places = np.column_stack([centroids, planes * scale])
+            norm = 2.0 if k != j else np.inf
+            tree = cKDTree(places[members])
             counts = np.asarray(
-                tree.query_ball_point(centroids[own], reach, return_length=True), dtype=np.int64
+                tree.query_ball_point(places[own], reach, p=norm, return_length=True),
+                dtype=np.int64,
             )
             hit = counts > 0
             faces, reach, counts = own[hit], reach[hit], counts[hit]
@@ -1044,22 +1057,82 @@ def _coplanar_partners(
                 stop = max(
                     int(np.searchsorted(cumulative, before + _CHUNK, side="right")), start + 1
                 )
-                near_members = tree.query_ball_point(
-                    centroids[faces[start:stop]], reach[start:stop]
-                )
+                near = tree.query_ball_point(places[faces[start:stop]], reach[start:stop], p=norm)
                 add(
                     np.repeat(faces[start:stop], counts[start:stop]),
-                    members[np.concatenate([np.asarray(n, dtype=np.int64) for n in near_members])],
+                    members[np.concatenate([np.asarray(n, dtype=np.int64) for n in near])],
                 )
                 start = stop
     faces = np.concatenate([f for f, _ in found]) if found else np.zeros(0, dtype=np.int64)
     partners = np.concatenate([p for _, p in found]) if found else np.zeros(0, dtype=np.int64)
-    # Sorted, and each pair once: the search within one shell can find it twice.
-    pairs = np.unique(faces * count + partners)
-    faces, partners = pairs // count, pairs % count
+    # Sorted, and each pair once: the search by boxes can find it twice. np.unique would hash the
+    # keys, which takes many times longer than to sort them.
+    keys = np.sort(faces * count + partners)
+    keys = keys[np.r_[True, keys[1:] != keys[:-1]]] if len(keys) else keys
+    faces, partners = keys // count, keys % count
     start_of = np.zeros(count + 1, dtype=np.int64)
     np.cumsum(np.bincount(faces, minlength=count), out=start_of[1:])
     return start_of, partners
+
+
+@dataclass(frozen=True)
+class _OneShellSearch:
+    """The search for the pairs of triangles of one shell by their boxes, for a shell where the
+    centroids find many times more pairs (:func:`_coplanar_partners`)."""
+
+    corners: NDArray[np.float64]
+    normals: NDArray[np.float64]
+    centroids: NDArray[np.float64]
+    planes: NDArray[np.float64]
+    radii: NDArray[np.float64]
+    tilted: NDArray[np.bool_]
+    wide: float
+
+    def box_pairs(
+        self, coincident: float, diagonal: float
+    ) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]] | None:
+        """The pairs that the centroids find and whose boxes meet, in chunks, or None where the
+        search by centroids does less work.
+
+        The centroids of a pair lie no farther apart than the sum of the radii, each rounded up to
+        the largest of its size class among the triangles of its search: the tilted ones, those
+        that are not, or all of them as partners of a tilted one. It matters for the needles, on
+        which points far beyond their tip can seem to lie.
+        """
+        of_all = _largest_of_size_class(self.radii)
+        of_kind = of_all.copy()
+        for kind in (self.tilted, ~self.tilted):
+            of_kind[kind] = _largest_of_size_class(self.radii[kind])
+
+        def near(row: NDArray[np.int64], other: NDArray[np.int64]) -> NDArray[np.bool_]:
+            between = np.abs(self.centroids[row] - self.centroids[other]).max(axis=1)
+            other_radius = np.where(self.tilted[row], of_all[other], of_kind[other])
+            apart = np.abs(self.planes[row] - self.planes[other]).max(axis=1)
+            either = self.tilted[row] | self.tilted[other]
+            result: NDArray[np.bool_] = (between <= of_kind[row] + other_radius + coincident) & (
+                apart <= 2.0 * np.where(either, self.wide, _COPLANAR_SEARCH_RADIUS)
+            )
+            return result
+
+        count = len(self.corners)
+        everything = np.arange(count)
+        sample = np.unique(np.linspace(0, count - 1, _SEARCH_SAMPLES).astype(np.int64))
+        by_centroids = count * float(
+            np.mean([np.count_nonzero(near(np.full(count, k), everything)) for k in sample])
+        )
+        if by_centroids < _FEW_PAIRS * count:
+            return None
+        region = _region_of_hits(
+            self.corners,
+            self.normals,
+            2.0 * coincident * _BESIDE_CONTACTS / _COINCIDENT_CONTACTS,
+            diagonal,
+        )
+        tests, pairs = near_pairs_of_one_shell(self.corners, self.normals, 2.0 * coincident, region)
+        if tests > _BOX_TESTS_PER_PAIR * by_centroids:
+            return None
+        chosen = ((row, other, near(row, other)) for row, other in pairs)
+        return ((row[keep], other[keep]) for row, other, keep in chosen)
 
 
 def _largest_of_size_class(radii: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -1087,7 +1160,9 @@ def _region_of_hits(
     """
     relative = corners - corners[:, :1]
     flat = corners - np.einsum("ikj,ij->ik", relative, normals)[..., None] * normals[:, None, :]
-    sides = np.roll(flat, -1, axis=1) - flat
+    # Along the plane too, but from the corners as they are, as in the test of the points.
+    sides = np.roll(corners, -1, axis=1) - corners
+    sides -= np.einsum("ikj,ij->ik", sides, normals)[..., None] * normals[:, None, :]
     lengths = np.linalg.norm(sides, axis=2, keepdims=True)
     np.divide(sides, lengths, out=sides, where=lengths > 0.0)
     outward = np.roll(sides, 1, axis=1) - sides
@@ -1136,6 +1211,7 @@ class _NearFaces:
         faces: NDArray[np.int64],
         radius: float,
     ) -> None:
+        self.radius = radius
         self._faces = faces
         self._shell = face_shell[faces]
         self._shell_count = len(meeting)
@@ -1150,6 +1226,11 @@ class _NearFaces:
         key = k * self._shell_count + j
         first, last = np.searchsorted(self._keys, [key, key + 1])
         selected: NDArray[np.int64] = self._candidates[first:last]
+        return selected
+
+    def of_shell(self, k: int) -> NDArray[np.int64]:
+        """All triangles of shell ``k``."""
+        selected: NDArray[np.int64] = self._faces[self._shell == k]
         return selected
 
 

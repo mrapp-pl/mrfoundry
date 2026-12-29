@@ -15,9 +15,9 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.shells import _box_pairs
+from mrfoundry.geometry.shells import _box_pair_tests, _box_pairs
 
-__all__ = ["near_pairs_of_one_shell", "turned_boxes"]
+__all__ = ["near_pairs_of_one_shell"]
 
 # Width of the cells in which the unit normals are counted, about 1 degree: the frame needs no
 # exact direction. A numerical parameter, not a physical constant.
@@ -29,58 +29,44 @@ def near_pairs_of_one_shell(
     normals: NDArray[np.float64],
     distance_m: float,
     reach_m: NDArray[np.float64] | None = None,
-) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
-    """Pairs of triangles that can be closer than a distance, in chunks.
+) -> tuple[float, Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]]:
+    """Pairs of triangles that can be closer than a distance.
 
-    Every pair that is closer comes, both ways round, and each triangle with itself; so do pairs
-    that are farther apart but whose boxes (:func:`turned_boxes`) are not. A pair can come more than
-    once. The first two arguments are those of :func:`turned_boxes`.
-
-    With ``reach_m``, points of shape ``(n, k, 3)``, the second triangle of a pair stands for the
-    box of its own points there: every pair comes whose first triangle is closer than the distance
-    to the convex hull of the points of the second.
-    """
-    frame = _tighter_frame(triangles_m, normals)
-    boxes = _boxes(triangles_m, frame)
-    return _box_pairs(boxes, boxes if reach_m is None else _boxes(reach_m, frame), distance_m)
-
-
-def turned_boxes(
-    triangles_m: NDArray[np.float64], normals: NDArray[np.float64]
-) -> NDArray[np.float64]:
-    """Boxes of the triangles, along the axes or along two frequent normals, whichever is tighter.
+    The boxes of the triangles lie along the axes, or along two frequent normals where that leaves
+    fewer than half as many boxes to compare. Tight boxes alone do not make a search fast: the walls
+    of a cylinder with a fan of triangles on its end are tighter in the turned frame, but there the
+    flat ends fill every cell of the grid.
 
     Args:
         triangles_m: Corners, shape ``(n, 3, 3)``.
         normals: Unit normals, shape ``(n, 3)``; zero for a triangle without area.
+        distance_m: The distance.
+        reach_m: Points, shape ``(n, k, 3)``. With them, the second triangle of a pair stands for
+            the box of its own points there: every pair comes whose first triangle is closer than
+            the distance to the convex hull of the points of the second.
 
     Returns:
-        Lowest and highest corner of each box, shape ``(n, 2, 3)``, all in the same frame. Two
-        triangles closer than a distance have boxes closer than it on every axis, up to rounding.
+        How many boxes are compared, infinite when they take too many cells to count, and the pairs
+        in chunks. Every pair that is closer comes, both ways round, and each triangle with itself;
+        so do pairs that are farther apart but whose boxes are not. A pair can come more than once.
     """
-    return _boxes(triangles_m, _tighter_frame(triangles_m, normals))
-
-
-def _tighter_frame(
-    triangles_m: NDArray[np.float64], normals: NDArray[np.float64]
-) -> NDArray[np.float64] | None:
-    """The turned frame, or ``None`` when the boxes along the axes are as tight."""
-    frame = _frame(triangles_m, normals)
-    if frame is None or _size(_boxes(triangles_m, frame)) >= _size(_boxes(triangles_m, None)):
-        return None
-    return frame
+    best: tuple[float, NDArray[np.float64], NDArray[np.float64]] | None = None
+    for frame in (None, _frame(triangles_m, normals)):
+        if frame is None and best is not None:
+            continue
+        boxes = _boxes(triangles_m, frame)
+        others = boxes if reach_m is None else _boxes(reach_m, frame)
+        tests = _box_pair_tests(boxes, others, distance_m)
+        if best is None or tests < 0.5 * best[0]:
+            best = tests, boxes, others
+    assert best is not None
+    return best[0], _box_pairs(best[1], best[2], distance_m)
 
 
 def _boxes(corners: NDArray[np.float64], frame: NDArray[np.float64] | None) -> NDArray[np.float64]:
     if frame is not None:
         corners = corners @ frame
     return np.stack([corners.min(axis=1), corners.max(axis=1)], axis=1)
-
-
-def _size(boxes: NDArray[np.float64]) -> float:
-    """The sum of the half surface of the boxes: a flat box counts too, unlike by its volume."""
-    x, y, z = (boxes[:, 1] - boxes[:, 0]).T
-    return float((x * y + y * z + z * x).sum())
 
 
 def _frame(

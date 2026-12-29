@@ -7,7 +7,8 @@ import pytest
 import trimesh
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.turned_boxes import near_pairs_of_one_shell, turned_boxes
+from mrfoundry.geometry.shells import _box_pair_tests
+from mrfoundry.geometry.turned_boxes import near_pairs_of_one_shell
 
 
 def _bar(angle_seed: int | None, rings: int = 60) -> trimesh.Trimesh:
@@ -37,17 +38,9 @@ def _arrays(mesh: trimesh.Trimesh) -> tuple[NDArray[np.float64], NDArray[np.floa
 def _pairs(mesh: trimesh.Trimesh, distance_m: float) -> set[tuple[int, int]]:
     return {
         (int(a), int(b))
-        for rows, others in near_pairs_of_one_shell(*_arrays(mesh), distance_m)
+        for rows, others in near_pairs_of_one_shell(*_arrays(mesh), distance_m)[1]
         for a, b in zip(rows, others, strict=True)
     }
-
-
-def test_a_part_along_the_axes_keeps_its_boxes() -> None:
-    triangles, normals = _arrays(_bar(None))
-    boxes = turned_boxes(triangles, normals)
-    sizes = np.sort(boxes[:, 1] - boxes[:, 0], axis=1)
-    expected = np.sort(np.ptp(triangles, axis=1), axis=1)
-    np.testing.assert_allclose(sizes, expected, atol=1e-15)
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -69,14 +62,43 @@ def test_every_pair_of_triangles_that_touch_is_found(seed: int) -> None:
     assert touching <= pairs
 
 
-def test_triangles_without_area_or_without_a_second_direction_keep_their_boxes() -> None:
+def test_triangles_without_area_or_without_a_second_direction_have_their_pairs() -> None:
     rng = np.random.default_rng(3)
     flat = rng.uniform(size=(20, 3, 3))
     flat[:, :, 2] = 0.25  # all in one plane: there is no normal across the first
+    points = np.repeat(flat[:, :1], 3, axis=1)
     for triangles, normals in (
         (flat, np.tile([0.0, 0.0, 1.0], (20, 1))),
-        (np.repeat(flat[:, :1], 3, axis=1), np.zeros((20, 3))),
+        (points, np.zeros((20, 3))),
     ):
-        boxes = turned_boxes(triangles, normals)
-        np.testing.assert_array_equal(boxes[:, 0], triangles.min(axis=1))
-        np.testing.assert_array_equal(boxes[:, 1], triangles.max(axis=1))
+        low, high = triangles.min(axis=1), triangles.max(axis=1)
+        meet = np.all((low[:, None] <= high[None]) & (low[None] <= high[:, None]), axis=2)
+        _, chunks = near_pairs_of_one_shell(triangles, normals, 0.0)
+        found = np.zeros((20, 20), dtype=bool)
+        for rows, others in chunks:
+            found[rows, others] = True
+        np.testing.assert_array_equal(found, meet)
+
+
+def test_a_fan_of_triangles_is_not_searched_in_a_frame_where_it_fills_the_grid() -> None:
+    # Issue #2711: in the turned frame the ends are flat and the walls narrow, so that every cell
+    # across the ends holds most of the fan: 13 times as many boxes to compare as along the axes.
+    turn, _ = np.linalg.qr(np.random.default_rng(1).normal(size=(3, 3)))
+    cylinder = trimesh.creation.cylinder(radius=0.03, height=0.05, sections=250)
+    cylinder.vertices = cylinder.vertices @ turn.T
+    triangles, normals = _arrays(cylinder)
+    tests, chunks = near_pairs_of_one_shell(triangles, normals, 1e-7)
+    along_axes = np.stack([triangles.min(axis=1), triangles.max(axis=1)], axis=1)
+    assert tests <= _box_pair_tests(along_axes, along_axes, 1e-7)
+    assert sum(len(rows) for rows, _ in chunks) <= tests
+
+
+def test_the_second_triangle_of_a_pair_stands_for_the_points_given_with_it() -> None:
+    triangle = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    triangles = np.array([triangle, triangle + np.array([5.0, 0.0, 0.0])])
+    normals = np.tile([0.0, 0.0, 1.0], (2, 1))
+    reach = triangles.copy()
+    reach[0, 1, 0] = 5.5
+    _, chunks = near_pairs_of_one_shell(triangles, normals, 1e-3, reach)
+    pairs = {(int(a), int(b)) for rows, others in chunks for a, b in zip(rows, others, strict=True)}
+    assert pairs == {(0, 0), (1, 1), (1, 0)}

@@ -290,7 +290,7 @@ def _cuts(
             ):
                 continue
             pairs = (
-                near_pairs_of_one_shell(triangles[mine], normals[mine], contact_m)
+                near_pairs_of_one_shell(triangles[mine], normals[mine], contact_m)[1]
                 if i == j
                 else _box_pairs(boxes[mine], boxes[others], contact_m)
             )

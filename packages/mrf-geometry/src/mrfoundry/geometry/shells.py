@@ -1143,6 +1143,24 @@ def _box_pairs(
                 yield keep_a[start_a + pa], keep_b[start_b + pb]
 
 
+def _box_pair_tests(
+    boxes_a: NDArray[np.float64], boxes_b: NDArray[np.float64], tolerance_m: float
+) -> float:
+    """How many pairs :func:`_box_pairs` compares: a measure of its time that takes a small part of
+    it. Infinite when the boxes take more than ``_MAX_CELL_ENTRIES`` cell entries."""
+    lo = np.maximum(boxes_a[:, 0].min(axis=0), boxes_b[:, 0].min(axis=0)) - tolerance_m
+    hi = np.minimum(boxes_a[:, 1].max(axis=0), boxes_b[:, 1].max(axis=0)) + tolerance_m
+    if np.any(lo > hi):
+        return 0.0
+    cell = _cell_size(boxes_a, boxes_b, lo, hi, tolerance_m)
+    dims, cells_a, cells_b = _grid(boxes_a, boxes_b, lo, hi, cell, tolerance_m)
+    if int(cells_a[2].sum() + cells_b[2].sum()) > _MAX_CELL_ENTRIES:
+        return math.inf
+    keys_a, keys_b = (np.sort(_cell_entries(*cells, dims)[0]) for cells in (cells_a, cells_b))
+    left = np.searchsorted(keys_b, keys_a, side="left")
+    return float((np.searchsorted(keys_b, keys_a, side="right") - left).sum())
+
+
 def _cell_size(
     a: NDArray[np.float64],
     b: NDArray[np.float64],
