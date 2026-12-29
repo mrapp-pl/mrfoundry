@@ -124,7 +124,7 @@ mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR -o cast
 
 The program asks whether to start and then shows the progress. Ctrl-C stops the run after the
 current time step and keeps the result up to that time. To print only the summary, use `--no-file`
-instead of `-o casting.h5`.
+instead of `-o casting.h5`. An existing results file is not replaced: give another name, or add `--force`.
 
 ## Read the result
 
@@ -185,10 +185,15 @@ profile has every material of the run. **Material > Alloy** has no alloys to off
 
 ## Half of a symmetric casting
 
-A model that is cut in half at a plane of symmetry needs a fraction of the time. Give the cut side
-**both** of these settings, here for a model that is cut at its largest x:
+A model that is cut in half at a plane of symmetry needs about half of the time and memory **with the
+same voxel size**. So give the voxel size of the whole model as `spacing_m`: without it the program
+chooses one from the thinnest wall, and a riser cut in half is a thinner wall. The voxels are then up to
+half as large, the run takes longer than that of the whole model, and the two times cannot be compared.
+
+Give the cut side **both** of the other settings, here for a model that is cut at its largest x:
 
 ```toml
+spacing_m = ...                                          # the voxel size of the whole model
 sand_thickness_m = [[..., 0], [..., ...], [..., ...]]    # no sand on the cut side
 
 [outer.sides.x_max]
