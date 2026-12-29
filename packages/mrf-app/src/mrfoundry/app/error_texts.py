@@ -207,8 +207,8 @@ def describe_error(
         return QCoreApplication.translate(
             "ErrorTexts",
             "The calculation stopped, because parts of the model take away more material than "
-            "there is: voids overlap, a void reaches out of its body, or a part runs through itself. In "
-            "CAD, join voids that overlap into one, keep every void inside its body and repair "
+            "there is: voids overlap, a void reaches out of its body, or a part runs through itself. "
+            "In CAD, join voids that overlap into one, keep every void inside its body and repair "
             "parts that run through themselves. Then import the model again.",
         )
     if isinstance(error, CellLimitError) and automatic_spacing:
