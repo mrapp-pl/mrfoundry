@@ -91,13 +91,9 @@ ROUNDING_GAP_VOXELS: Final = 0.002
 of 5 mm. Files with coordinates rounded to 0.001 mm have such gaps between bodies that touch. A
 numerical parameter, not a physical constant."""
 
-_COPLANAR_ANGLE_RAD: Final = 2e-3
-"""Neighboring triangles with a smaller angle between their normals are parts of one flat facet. A
-numerical parameter."""
-
 _ROUNDED_ANGLE_RAD: Final = 0.05
-"""The same for triangles so small that the rounding of their corners can tilt them. A numerical
-parameter."""
+"""Neighboring triangles with a smaller angle between their normals are parts of one flat facet,
+where the rounding of their corners can explain the angle. A numerical parameter."""
 
 _CURVED_ANGLE_RAD: Final = math.radians(41.0)
 """Neighboring facets with a smaller angle between their normals can stand for a curved surface: a
@@ -107,10 +103,6 @@ facets. A numerical parameter."""
 _CURVED_AREA_RATIO: Final = 5.0
 """Neighboring facets of one curved surface have areas within this ratio. A flat face beside a
 fillet or a narrow bevel is larger. A numerical parameter."""
-
-_SLIT_FACTOR: Final = 1.5
-"""Allowance on the depth of a slit, for surfaces that are curved in two directions. A numerical
-parameter."""
 
 _MAX_LINES: Final = 50_000
 """Lines across the gap of one pair of bodies that are followed through the grid: more change the
@@ -425,7 +417,7 @@ def _facing(one: BodyPart, other: BodyPart, spacing: NDArray[np.float64]) -> _Fa
     )
 
 
-def _facet_slit_m(triangles_m: NDArray[np.float64], rounding_m: float = 0.0) -> NDArray[np.float64]:
+def _facet_slit_m(triangles_m: NDArray[np.float64], rounding_m: float) -> NDArray[np.float64]:
     """How far the curved surface that each triangle of a body stands for can lie from it.
 
     Triangles in one plane, up to a rounding of the corners by ``rounding_m``, are first put
@@ -436,6 +428,9 @@ def _facet_slit_m(triangles_m: NDArray[np.float64], rounding_m: float = 0.0) -> 
     is at most ``w = 2 A / l`` (a triangle; a strip is half as wide). It is the chord of an arc of
     ``2 a A / (A + B)``, whose height is ``w / 2 * tan(arc / 4)``. A facet without such a neighbor
     is flat: 0. So is a wide facet of a curve between two that are narrower by more than the ratio.
+
+    Staying silent beside every curved facet would need no width and no arc, but it would hide the
+    real gaps there: around a round neck, or under a chill on a crowned face.
     """
     from scipy import sparse  # heavy: keep it off the import path of the CLI
 
@@ -463,10 +458,9 @@ def _facet_slit_m(triangles_m: NDArray[np.float64], rounding_m: float = 0.0) -> 
 
     in_plane = np.einsum("ij,ij->i", normals[one], normals[other])
     between = np.arccos(np.clip(in_plane, -1.0, 1.0))
-    joined = between <= _COPLANAR_ANGLE_RAD
-    # Rounding tilts each of the two by up to its depth over its height. Facets of a curve that this
-    # joins have an arc far below the rounding.
-    joined |= (between <= _ROUNDED_ANGLE_RAD) & (
+    # Rounding tilts each of the two by up to its depth over its height. This can also join a curve
+    # of large radius cut into layers thinner than about 0.4 mm: its slits are then reported.
+    joined = (between <= _ROUNDED_ANGLE_RAD) & (
         between * np.minimum(height_m[one], height_m[other]) <= 2.0 * rounding_m
     )
     joined &= ~(sliver[one] | sliver[other])
@@ -495,7 +489,7 @@ def _facet_slit_m(triangles_m: NDArray[np.float64], rounding_m: float = 0.0) -> 
     for mine, theirs in ((low, high), (high, low)):
         arc = 2.0 * angle * area_m2[mine] / (area_m2[mine] + area_m2[theirs])
         np.maximum.at(slit_m, mine, area_m2[mine] / edge_m * np.tan(0.25 * arc))
-    result: NDArray[np.float64] = _SLIT_FACTOR * slit_m[facet]
+    result: NDArray[np.float64] = slit_m[facet]
     return result
 
 

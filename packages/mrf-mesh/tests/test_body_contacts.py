@@ -217,7 +217,7 @@ def test_a_sliver_between_two_facets_does_not_make_them_flat(depth_m: float) -> 
     with_sliver = np.array(
         [(a, b, d), (b, c, d), (b, middle, c), (b, e, middle), (e, f, middle), (f, c, middle)]
     )
-    expected = body_contacts._facet_slit_m(plain)
+    expected = body_contacts._facet_slit_m(plain, 1e-5)
     assert expected == pytest.approx(expected[0])
     assert expected[0] > 0.5 * 0.01 * np.tan(np.radians(20) / 4)  # the height of the arc
     assert body_contacts._facet_slit_m(with_sliver, 1e-5) == pytest.approx(expected[0], rel=0.01)
