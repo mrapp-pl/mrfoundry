@@ -496,6 +496,28 @@ def test_curves_and_fields_that_no_file_keeps_are_named(bench: Bench) -> None:
         assert "note: without a results file (-o) the curves of the thermocouples" in err
 
 
+def test_two_castings_in_one_model_have_one_time_and_a_warning(bench: Bench) -> None:
+    small = trimesh.creation.box(bounds=((0, 0, 0), (20, 20, 20)))
+    large = trimesh.creation.box(bounds=((60, 0, 0), (100, 40, 40)))
+    (small + large).export(bench.folder / "two.stl")
+    trimesh.creation.box(bounds=((0, 0, 20), (20, 20, 45))).export(bench.folder / "riser.stl")
+    model = bench.folder / "two.stl"
+    for args in (
+        ("import", model, "-o", bench.project, "--unit", "mm", "--force"),
+        ("set-mold", bench.project, "--top", "+z"),
+        ("set-alloy", bench.project, "--alloy", fake.ALLOY, "--profile", bench.profile),
+    ):
+        code, _, err = bench.main(*args)
+        assert code == cli.EXIT_OK, err
+    bench.write(INPUTS + RISER)
+    code, out, err = bench.solidify("--no-file", "--yes")
+    assert code == cli.EXIT_OK, err
+    [warning] = [line for line in err.splitlines() if "separate bodies" in line]
+    assert warning.startswith("warning: the model of the casting holds 2 separate bodies. ")
+    # What the warning says: the riser of the small casting is compared with the large one.
+    assert "before the casting" in _lines(out)["note on body riser 1"]
+
+
 def _riser(name: str) -> str:
     return RISER.replace("riser 1", name).replace("riser.stl", f"{name}.stl")
 

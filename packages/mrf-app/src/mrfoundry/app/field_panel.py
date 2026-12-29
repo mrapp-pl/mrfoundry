@@ -1360,9 +1360,11 @@ class FieldPanel(QDockWidget):
         if warning.quantity == SEPARATE_CASTINGS_QUANTITY and warning.value is not None:
             return self.tr(
                 "The model of the casting holds {count} separate bodies. They have one common "
-                "solidification time, that of the last one, so a casting that is solid earlier "
-                "does not show. Do not compare its riser with this time. The results file has the "
-                "time of every voxel."
+                "solidification time, that of the last one, so a body that is solid earlier does "
+                "not show. If they belong to one casting, join them in CAD, and delete stray "
+                "fragments. If they are separate castings, every riser is compared with that one "
+                "time: it can be reported as solid before the casting although its own casting "
+                "was solid first. A results file has the time of every voxel."
             ).format(count=int(warning.value))
         if warning.quantity == SEPARATE_RISERS_QUANTITY and warning.value is not None:
             named = _SEPARATE_RISER_NAME_RE.match(warning.message)

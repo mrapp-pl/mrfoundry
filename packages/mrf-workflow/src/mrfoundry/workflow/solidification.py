@@ -60,8 +60,9 @@ Cancelling
 ----------
 
 ``check_cancelled`` is called before every stage and before every time step, those of the trial
-included (ADR 0018), and during the search for separate bodies in a riser. It raises to stop the
-run; the exception reaches the caller unchanged. Any other single stage or step is not interrupted.
+included (ADR 0018), and during the search for separate bodies in the casting or a riser. It
+raises to stop the run; the exception reaches the caller unchanged. Any other single stage or step
+is not interrupted.
 
 Progress and stopping
 ---------------------
@@ -2208,9 +2209,12 @@ def _separate_bodies_warnings(
                     value=float(count),
                     message=(
                         f"the model of the casting holds {count} separate bodies. They have one "
-                        "common solidification time, that of the last one, so a casting that is "
-                        "solid earlier does not show. Do not compare its riser with this time. "
-                        "The results file has the time of every voxel"
+                        "common solidification time, that of the last one, so a body that is solid "
+                        "earlier does not show. If they belong to one casting, join them in CAD, "
+                        "and delete stray fragments. If they are separate castings, every riser is "
+                        "compared with that one time: it can be reported as solid before the "
+                        "casting although its own casting was solid first. A results file has the "
+                        "time of every voxel"
                     ),
                 )
             )

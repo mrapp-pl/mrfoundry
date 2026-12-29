@@ -803,6 +803,12 @@ def test_two_castings_in_one_model_give_a_warning() -> None:
         "runner", BodyRole.GATING, box((0.02, 0.01, 0.01), (0.04, 0.03, 0.03))
     )
     assert len(warnings(low, apart, bodies=(runner,))) == 1
+    # A gap of 0.01 mm that a CAD export can leave.
+    assert len(warnings(low, box((0.02001, 0.0, 0.0), (0.04, 0.04, 0.04)))) == 1
+    # A casting with a cavity is one body.
+    hole = box((0.005, 0.01, 0.01), (0.015, 0.03, 0.03))
+    cavity = SurfaceMesh.from_arrays(hole.vertices_m, hole.faces[:, ::-1], merge_vertices=False)
+    assert not warnings(low, cavity)
     # One casting, and one drawn as two solids that touch.
     assert not warnings(low)
     assert not warnings(low, box((0.02, 0.0, 0.0), (0.06, 0.04, 0.02)))

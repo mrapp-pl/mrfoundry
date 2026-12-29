@@ -136,8 +136,9 @@ instead of `-o casting.h5`.
   is no error by itself: with several risers, one may rightly be solid before a part that another one feeds.
   Times that are nearly equal can change places with the voxel size. A riser that is solid after the casting
   may still not [reach all of it](#metal-that-no-riser-reaches). **Give each riser a model file of its
-  own:** two risers in one file have one time, that of the last one of them. A warning before the
-  run says so.
+  own:** two risers in one file have one time, that of the last one of them. The same holds for two castings in one
+  model: a riser can then be called solid before the casting although its own casting was solid first. A
+  warning before the run says so.
 - `last place to freeze:` gives a point in the coordinates of the model. In the casting it is a place
   that the riser may not feed; in a riser it is where you want it.
 - A chill changes the time of the casting only if it cools the place that freezes last. To see what it
