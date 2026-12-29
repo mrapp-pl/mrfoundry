@@ -733,29 +733,40 @@ class RiserComparison:
             return None
         return self.riser_time_s - self.casting_time_s
 
-    def describe_early(self) -> str | None:
+    def describe_early(self, *, separate_castings: bool = False) -> str | None:
         """One line for a riser that was solid before the casting, ``None`` for any other.
 
         An observation of the calculated times for the table of results, not a warning and without a
         threshold: a riser can rightly be solid before a part of the casting that another riser
         feeds, and a small lead can come from the grid (:data:`RISER_COMPARISON_LIMITS`). Only
         times that are equal but for the rounding of the calculation count as equal.
+
+        Args:
+            separate_castings: whether the run warned that the casting model holds separate bodies
+                (:data:`SEPARATE_CASTINGS_QUANTITY`). The line then says that the time is that of
+                the last of them.
         """
         if self.order is not SolidificationOrder.BEFORE:
             return None
         assert self.riser_time_s is not None
+        more = (
+            ". The casting model holds separate bodies and this is the time of the last one: its "
+            "own casting may have been solid first"
+            if separate_castings
+            else ""
+        )
         if self.casting_time_s is None:
             riser_s, end_s = _told_apart(self.riser_time_s, self.end_time_s)
             return (
                 f"riser {self.name!r} was solid after {riser_s} s, before the casting (part of it "
-                f"not solid at the end of the run, {end_s} s): from then on it feeds nothing"
+                f"not solid at the end of the run, {end_s} s): from then on it feeds nothing{more}"
             )
         if math.isclose(self.riser_time_s, self.casting_time_s, rel_tol=_TIME_ROUNDING_RTOL):
             return None
         riser_s, casting_s = _told_apart(self.riser_time_s, self.casting_time_s)
         return (
             f"riser {self.name!r} was solid after {riser_s} s, before the casting "
-            f"({casting_s} s): from then on it feeds nothing"
+            f"({casting_s} s): from then on it feeds nothing{more}"
         )
 
     def describe(self) -> str:

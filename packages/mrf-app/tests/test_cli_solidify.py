@@ -550,6 +550,8 @@ def test_two_castings_in_one_model_have_one_time_and_a_warning(bench: Bench) -> 
     assert code == cli.EXIT_OK, err
     [warning] = [line for line in err.splitlines() if "separate bodies" in line]
     assert warning.startswith("warning: the model of the casting holds 2 separate bodies. ")
+    [note] = [line for line in out.splitlines() if line.startswith("note on body ")]
+    assert note.endswith("its own casting may have been solid first")
     # What the warning says: the riser of the small casting is compared with the large one.
     assert "before the casting" in _lines(out)["note on body riser 1"]
 
