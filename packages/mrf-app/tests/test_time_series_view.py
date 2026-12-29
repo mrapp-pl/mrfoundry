@@ -561,18 +561,64 @@ def test_only_known_values_inside_the_solid_count_for_the_frame(qapp: QApplicati
     assert label.text() == "Metal voxels in this frame: no values."
 
 
-def test_close_values_of_a_frame_read_differently(qapp: QApplication) -> None:
+def test_the_values_of_a_frame_have_the_digits_of_the_color_range(qapp: QApplication) -> None:
     from mrfoundry.app.time_series_view import InMemoryTimeSeries
 
     grid = _grid()
+    # Metal at one temperature, up to rounding errors: they are not shown as values.
+    plateau = np.full(_SHAPE, 526.85)
+    plateau[0, 0, 0] += 5e-13
+    assert plateau.min() < plateau.max()
+    series = InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], [plateau, np.full(_SHAPE, 300.0)])
+    view, _ = _view(series)
+    label = view.frame_values_label
+    assert view.range_label.text() == "Color range over all frames: 300\u2013526.9 K"
+    assert label.text() == "Metal voxels in this frame: lowest 526.9 K, highest 526.9 K"
+
+    # The color range needs more digits here, so the frame gets them too.
     close = np.full(_SHAPE, 700.01)
     close[0, 0, 0] = 700.02
-    frames = [close, np.full(_SHAPE, 300.0)]
-    view, _ = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], frames))
+    view, _ = _view(InMemoryTimeSeries("t", "K", grid, [0.0], [close]))
     label = view.frame_values_label
     assert label.text() == "Metal voxels in this frame: lowest 700.01 K, highest 700.02 K"
+
+
+def test_the_controls_stay_in_place_when_the_text_gets_longer(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> None:
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries, TimeSeriesView
+
+    values = (700.0, 545.8, 700.0)
+    frames = [np.full(_SHAPE, value) for value in values]
+    view = TimeSeriesView(InMemoryTimeSeries("t", "K", _grid(), [0.0, 1.0, 2.0], frames))
+    metrics = view.frame_values_label.fontMetrics()
+    short = metrics.horizontalAdvance(view.frame_values_text())
     view.set_frame(1)
-    assert label.text() == "Metal voxels in this frame: lowest 300 K, highest 300 K"
+    long = metrics.horizontalAdvance(view.frame_values_text())
+    assert short < long
+    # As in the results window, the player gets only the height that it needs.
+    window = QWidget()
+    outer = QVBoxLayout(window)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.addWidget(view)
+    outer.addStretch(1)
+    window.show()
+    view_layout = view.layout()
+    assert view_layout is not None
+    margins = view_layout.contentsMargins()
+    # The short text fits on one row, the long one does not.
+    window.resize((short + long) // 2 + margins.left() + margins.right(), 400)
+    places = []
+    for index in range(3):
+        view.set_frame(index)
+        qapp.processEvents()
+        places.append((view.play_button.y(), view.frame_values_label.height()))
+    assert len(set(places)) == 1
+    assert places[0][1] >= 2 * metrics.height()
+    view.clear()
+    dispose_window(qapp, window)
 
 
 def test_a_player_without_frames_has_no_line_of_values(qapp: QApplication) -> None:
