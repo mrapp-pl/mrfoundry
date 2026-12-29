@@ -99,7 +99,6 @@ relative path in the content counts from the working directory, as everywhere in
 
 from __future__ import annotations
 
-import json
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
@@ -108,6 +107,7 @@ from typing import Final
 
 from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.toml_table import TomlFileError, TomlTable
+from mrfoundry.app.toml_text import toml_value
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.profile import ProfileResolver
 from mrfoundry.core.tomlfile import load_toml_file
@@ -522,7 +522,7 @@ def _file_text(content: SolidificationInputFile) -> str:
         if value is None:
             return
         try:
-            lines.append(f"{key} = {_value_text(value)}")
+            lines.append(f"{key} = {toml_value(value)}")
         except (TypeError, ValueError) as error:  # ValueError: an int with too many digits
             raise SolidificationInputFileError(content.path, f"{key}: {error}") from error
 
@@ -590,27 +590,6 @@ def _body_file(path: Path, folder: Path) -> str:
     """The ``file`` of a body: relative to ``folder`` for a file in or below it, else absolute."""
     path, folder = path.absolute(), folder.absolute()
     return (path.relative_to(folder) if path.is_relative_to(folder) else path).as_posix()
-
-
-def _value_text(value: object) -> str:
-    """``value`` in TOML. A number keeps all its digits (``nan`` and ``inf`` are TOML too)."""
-    match value:
-        case bool():  # before int, of which it is a subclass
-            return "true" if value else "false"
-        case str():
-            # The escapes of JSON, and DEL, which only TOML does not allow as it is.
-            return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
-        case int():
-            return str(int(value))
-        case float():
-            return repr(float(value))  # the shortest text that reads back to the same float
-        case SourcedValue():
-            keys = _value_text(value.source_keys)
-            return f"{{ value = {_value_text(value.value)}, source_keys = {keys} }}"
-        case tuple() | list():
-            return f"[{', '.join(_value_text(item) for item in value)}]"
-        case _:
-            raise TypeError(f"{value!r} has no place in the input file")
 
 
 # --- parts of the file ----------------------------------------------------------------------
