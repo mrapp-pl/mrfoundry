@@ -1,5 +1,7 @@
 """Tests of the warning that the grid is too coarse for the model as a whole (issue #327)."""
 
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -129,7 +131,7 @@ def test_given_wall_exceeds_extent_allows_rounding_only() -> None:
 )
 def test_invalid_input_is_rejected(
     args: tuple[float, float | tuple[float, float, float]],
-    kwargs: dict[str, float],
+    kwargs: dict[str, Any],
     match: str,
 ) -> None:
     with pytest.raises(ValueError, match=match):

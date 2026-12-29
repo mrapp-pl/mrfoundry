@@ -24,6 +24,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.stored_analysis import FIRST_TRIANGLE_REPAIR_GRID_VERSION
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning
 from mrfoundry.assistant.read_tools import (
+    FEWER_GRID_CHECKS_CODE,
     INCONSISTENT_MODULUS_CODE,
     NEWER_DISTANCE_ANALYSIS_CODE,
     NEWER_MODULUS_METHOD_CODE,
@@ -39,7 +40,7 @@ from mrfoundry.geometry import model_readers
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 from mrfoundry.geometry.triangle_orientation import OrientedSurface
-from mrfoundry.mesh import GENERATOR_VERSION
+from mrfoundry.mesh import GENERATOR_VERSION, GRID_CHECKS_VERSION
 from mrfoundry.project import AnalysisRecord, load_project
 from mrfoundry.workflow import (
     create_project_from_import,
@@ -54,6 +55,7 @@ NEWER_GRID = str(int(GENERATOR_VERSION) + 1)
 NEWER_ANALYSIS = str(int(ANALYSIS_VERSION) + 1)
 NEWER_MODULUS = str(int(MODULUS_METHOD_VERSION) + 1)
 VERSION_CODES = {
+    FEWER_GRID_CHECKS_CODE,
     NEWER_DISTANCE_ANALYSIS_CODE,
     NEWER_MODULUS_METHOD_CODE,
     OLD_DISTANCE_ANALYSIS_CODE,
@@ -227,6 +229,59 @@ def test_the_current_analysis_is_named_instead_of_a_new_one(unturned: ToolContex
     assert messages[UNTURNED_TRIANGLES_CODE].endswith("; use the current analysis 2")
 
 
+def _with_checks_version(record: AnalysisRecord, version: object) -> AnalysisRecord:
+    """Return the record with another version of the grid checks, with ``None`` without one."""
+    generation = record.grid["generation"]
+    assert isinstance(generation, dict)
+    generation = {key: value for key, value in generation.items() if key != "checks_version"}
+    if version is not None:
+        generation["checks_version"] = version  # type: ignore[assignment]
+    return record.model_copy(update={"grid": {**record.grid, "generation": generation}})
+
+
+@pytest.mark.parametrize("tool", ["modulus_and_hot_spots", "feeding_zones", "feeding_routes"])
+@pytest.mark.parametrize("version", [None, "0", "x", 1])
+def test_an_analysis_from_before_a_grid_check_says_that_a_warning_can_be_missing(
+    overlapping: ToolContext, tool: str, version: object
+) -> None:
+    older = _with_checks_version(_record(overlapping), version)
+    warnings = _warnings(_with_analyses(overlapping, older), tool)
+    assert _about_versions(warnings) == [FEWER_GRID_CHECKS_CODE]
+    (warning,) = (one for one in warnings if one.code == FEWER_GRID_CHECKS_CODE)
+    assert warning.message.endswith(
+        "the missing check does not change the values; run the analysis again"
+    )
+
+
+def test_a_grid_check_misses_no_check(overlapping: ToolContext) -> None:
+    """It makes and checks the grids itself."""
+    older = _with_checks_version(_record(overlapping), None)
+    found = _warnings(_with_analyses(overlapping, older), "grid_check")
+    assert found == _warnings(overlapping, "grid_check")
+
+
+@pytest.mark.parametrize("version", [GRID_CHECKS_VERSION, str(int(GRID_CHECKS_VERSION) + 1)])
+def test_the_present_or_newer_grid_checks_give_no_warning(
+    overlapping: ToolContext, version: str
+) -> None:
+    record = _with_checks_version(_record(overlapping), version)
+    assert _about_versions(_warnings(_with_analyses(overlapping, record), "feeding_zones")) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"version": "4"}, OLD_DISTANCE_ANALYSIS_CODE),
+        ({"version": NEWER_ANALYSIS}, NEWER_DISTANCE_ANALYSIS_CODE),
+    ],
+)
+def test_a_missing_check_adds_nothing_to_a_more_serious_warning(
+    overlapping: ToolContext, changes: dict[str, str], code: str
+) -> None:
+    older = _with_checks_version(_record(overlapping), None).model_copy(update=changes)
+    assert _about_versions(_warnings(_with_analyses(overlapping, older), "feeding_zones")) == [code]
+
+
 @pytest.mark.parametrize("tool", STORED_ANALYSIS_TOOLS)
 def test_a_newer_analysis_asks_for_an_update(current: ToolContext, tool: str) -> None:
     newer = _record(current).model_copy(update={"version": NEWER_ANALYSIS})
@@ -294,6 +349,29 @@ def test_a_newer_modulus_asks_for_an_update(current: ToolContext) -> None:
         assert messages[code].endswith("; update mrFOUNDRY")
     messages = {one.code: one.message for one in _warnings(context, "grid_check")}
     assert messages[OTHER_VALUES_CODE].endswith("; update mrFOUNDRY")
+
+
+def test_fewer_grid_checks_name_no_other_analysis(current: ToolContext) -> None:
+    """Analysis 2 counts as current, but it can lack the same check."""
+    record = _with_checks_version(_record(current), None)
+    context = dataclasses.replace(
+        _with_analyses(current, record, record), current_analysis_number=2
+    )
+    for number in (1, 2):
+        warnings = _warnings(context, "feeding_zones", analysis_number=number)
+        (warning,) = (one for one in warnings if one.code == FEWER_GRID_CHECKS_CODE)
+        assert warning.message.endswith("; run the analysis again")
+
+
+def test_fewer_grid_checks_leave_the_advice_about_another_surface(unturned: ToolContext) -> None:
+    record = _record(unturned)
+    generator = record.grid["generator"]
+    assert isinstance(generator, dict)
+    grid = {**record.grid, "generator": {**generator, "version": GENERATOR_VERSION}}
+    older = _with_checks_version(record.model_copy(update={"grid": grid}), None)
+    for tool in ("feeding_zones", "grid_check"):
+        message = _about_the_surface(_warnings(_with_analyses(unturned, older), tool))
+        assert message.endswith("; run the analysis again on this model")
 
 
 def test_the_model_sees_the_codes() -> None:

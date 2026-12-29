@@ -120,10 +120,9 @@ __all__ = [
 
 # Numerical tolerances, not physical constants.
 #
-# Distance of the test points of a shell from the centroids of its triangles, as a fraction
-# of the bounding-box diagonal of the mesh: far above the rounding noise of the coordinates
-# (~1e-16 of the diagonal) and far below any wall a casting model has.
-_INSIDE_OFFSET_FRACTION: Final = 1e-6
+# The test points of a shell lie the contact tolerance (SurfaceMesh.contact_tolerance_m) off the
+# centroids of its triangles: above the rounding noise of the coordinates and far below any wall a
+# casting model has.
 
 # Where :func:`self_crossing_shells` tests a triangle: this fraction of the way from the middle
 # of the shared edge to the centroid. A numerical parameter, not a physical constant.
@@ -134,7 +133,7 @@ _RAY_SHIFT_FRACTION: Final = (1e-9 * (math.sqrt(2.0) - 1.0), 1e-9 * (math.sqrt(3
 # Smallest distance, as a fraction of the diagonal, that an edge end must lie off the plane
 # of a triangle for the edge to count as passing through it. Smaller distances are rounding
 # noise of faces that only touch. A crossing point closer than this to an edge of the triangle
-# counts as lying on that edge, where the larger _INSIDE_OFFSET_FRACTION applies instead.
+# counts as lying on that edge, where the larger contact tolerance applies instead.
 _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
 # Upper bound on the (edge, triangle) candidate pairs held at once by the overlap test, and
 # on the cell entries of its broad phase. Software limits on memory use.
@@ -348,8 +347,9 @@ def _void_shells(
     ]
     diagonal = mesh.diagonal_m
     voids: set[int] = set()
+    contact_m = mesh.contact_tolerance_m
     for k in np.flatnonzero(inwards).tolist():
-        points = _test_points(triangles[members[k]], volumes[k], diagonal)
+        points = _test_points(triangles[members[k]], volumes[k], contact_m)
         inside = np.zeros(len(points), dtype=bool)
         for body in bodies:
             inside |= _enclosures(points, body, diagonal) > 0
@@ -387,7 +387,7 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     triangles = mesh.triangles_m
     diagonal = mesh.diagonal_m
     tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
-    offset = _INSIDE_OFFSET_FRACTION * diagonal
+    offset = mesh.contact_tolerance_m
     geometry = [
         _ShellGeometry(
             mesh.vertices_m,
@@ -409,7 +409,7 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
         others = [j for j in range(len(shells)) if j != k and meeting[k, j]]
         if not others:
             continue
-        all_points = _test_points(geometry[k].triangles, shell.volume_m3, diagonal)
+        all_points = _test_points(geometry[k].triangles, shell.volume_m3, offset)
         body = shell.role is ShellRole.BODY
         for points in (all_points[:_FIRST_POINTS], all_points[_FIRST_POINTS:]):
             count = np.zeros(len(points), dtype=np.int64)
@@ -453,7 +453,9 @@ class MaterialBoundary:
     The same holds for the faces of a shell that runs through itself, inside its own metal; a
     single shell is only tested when ``self_crossing`` flags it. In a void that runs through
     itself, the faces of one part inside the other have no material on either side: they are not on
-    the boundary either (issue #2519). Otherwise every point of a single shell is on the boundary.
+    the boundary either (issue #2519). The same holds for the faces of a void inside another void,
+    or where two voids touch (issue #2685). Every point of a single shell that does not run through
+    itself is on the boundary.
     So it is for a mesh that is not consistently oriented, whose shells do not tell the material
     side: the parity rule then decides, and :class:`ParitySurface` tells where the surface
     separates.
@@ -484,16 +486,28 @@ class MaterialBoundary:
         self._mesh = mesh
         self._structure = structure
         self._single_use = single_use
-        # The voids that run through themselves.
-        self._crossed_voids = np.array(
-            [
-                self_crossing is not None
-                and bool(self_crossing[k])
-                and shell.role is ShellRole.VOID
-                for k, shell in enumerate(structure.shells)
-            ],
-            dtype=bool,
-        )
+        self._self_crossing = self_crossing
+
+    @cached_property
+    def _doubtful_voids(self) -> NDArray[np.bool_]:
+        """The voids that run through themselves, or that another void overlaps or touches,
+        judged by the bounding boxes: behind their faces can be a void too."""
+        shells = self._structure.shells
+        voids = np.array([shell.role is ShellRole.VOID for shell in shells], dtype=bool)
+        doubtful = np.zeros(len(shells), dtype=bool)
+        if self._self_crossing is not None:
+            doubtful |= voids & self._self_crossing
+        index = np.flatnonzero(voids)
+        if len(index) < 2:
+            return doubtful
+        corners = [self._mesh.vertices_m[self._mesh.faces[shells[k].face_indices]] for k in index]
+        low = np.array([part.min(axis=(0, 1)) for part in corners])
+        high = np.array([part.max(axis=(0, 1)) for part in corners])
+        reach_m = self._mesh.contact_tolerance_m
+        for row, k in enumerate(index):
+            near = np.all((low <= high[row] + reach_m) & (low[row] <= high + reach_m), axis=1)
+            doubtful[k] |= np.count_nonzero(near) > 1  # it is near itself
+        return doubtful
 
     @cached_property
     def _weights(self) -> NDArray[np.int8] | None:
@@ -537,7 +551,48 @@ class MaterialBoundary:
         weights = self._weights
         if weights is None or len(points) == 0:
             return np.ones(len(points), dtype=bool)
-        diagonal = self._diagonal_m
+        off = self._off_the_material(points, face_index, weights)
+        count = self._material_count(off)
+        boundary: NDArray[np.bool_] = count <= 0
+        # The other side of the triangle can lie in a void too: in a part that crosses this one, or
+        # in one that ends on it, of the same void or of another one.
+        near_void = self._doubtful_voids[self._structure.face_shell[face_index]]
+        doubtful = np.flatnonzero(near_void & (count <= 0))
+        if len(doubtful):
+            behind = 2.0 * points[doubtful] - off[doubtful]
+            boundary[doubtful] = self._material_count(behind) > 0
+        return boundary
+
+    def between_voids(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """Whether each point lies on a face of a void with no material on either side, because
+        the same void or another one lies behind it too. The arguments are those of a call.
+
+        Only voids that overlap or touch, or run through themselves, can have such faces. A face of
+        a void inside a second body has material on both sides and is none.
+        """
+        points = np.asarray(points_m, dtype=np.float64)
+        between = np.zeros(len(points), dtype=bool)
+        weights = self._weights
+        if weights is None:
+            return between
+        asked = np.flatnonzero(self._doubtful_voids[self._structure.face_shell[face_index]])
+        if len(asked) == 0:
+            return between
+        off = self._off_the_material(points[asked], face_index[asked], weights)
+        empty = self._material_count(off) <= 0
+        asked, off = asked[empty], off[empty]
+        between[asked] = self._material_count(2.0 * points[asked] - off) <= 0
+        return between
+
+    def _off_the_material(
+        self,
+        points: NDArray[np.float64],
+        face_index: NDArray[np.int64],
+        weights: NDArray[np.int8],
+    ) -> NDArray[np.float64]:
+        """The points moved off their triangles by the contact tolerance, away from the material."""
         triangles = self._mesh.vertices_m[self._mesh.faces[face_index]]
         normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
         lengths = np.linalg.norm(normals, axis=1)
@@ -545,17 +600,8 @@ class MaterialBoundary:
         # A ray that crosses a triangle against its normal adds its weight to the material
         # count, so the material lies behind the normal times the weight.
         away = weights[face_index][:, None] * normals / lengths[:, None]
-        off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
-        count = self._material_count(off)
-        boundary: NDArray[np.bool_] = count <= 0
-        # The other side of the triangle can lie in the void too: in a part that crosses this one,
-        # or in one that ends on it.
-        crossed = self._crossed_voids[self._structure.face_shell[face_index]]
-        doubtful = np.flatnonzero(crossed & (count <= 0))
-        if len(doubtful):
-            behind = 2.0 * points[doubtful] - off[doubtful]
-            boundary[doubtful] = self._material_count(behind) > 0
-        return boundary
+        off: NDArray[np.float64] = points + self._mesh.contact_tolerance_m * away
+        return off
 
     def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
         count = np.zeros(len(points), dtype=np.int64)
@@ -601,7 +647,7 @@ class ParitySurface:
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         lengths = np.linalg.norm(normals, axis=1)
         lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
-        off = _INSIDE_OFFSET_FRACTION * diagonal * normals / lengths[:, None]
+        off = self._mesh.contact_tolerance_m * normals / lengths[:, None]
         front, back = (
             _enclosures(points + side, self._geometry, diagonal, keep_columns=True)
             for side in (off, -off)
@@ -647,6 +693,7 @@ def covered_by_own_shell(
     diagonal = mesh.diagonal_m
     covered = np.zeros(len(points_m), dtype=bool)
     shell_of_point = structure.face_shell[face_index]
+    contact_m = mesh.contact_tolerance_m
     for k in np.unique(shell_of_point).tolist():
         shell = structure.shells[k]
         own = np.flatnonzero(shell_of_point == k)
@@ -655,7 +702,7 @@ def covered_by_own_shell(
         lengths = np.linalg.norm(normals, axis=1)
         lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
         away = math.copysign(1.0, shell.volume_m3) * normals / lengths[:, None]
-        off = points_m[own] + _INSIDE_OFFSET_FRACTION * diagonal * away
+        off = points_m[own] + contact_m * away
         faces = mesh.faces[shell.face_indices]
         geometry = _ShellGeometry(mesh.vertices_m, faces, mesh.vertices_m[faces], shell.volume_m3)
         covered[own] = _enclosures(off, geometry, diagonal) > 0
@@ -685,7 +732,7 @@ def self_crossing_shells(mesh: SurfaceMesh, structure: ShellStructure) -> NDArra
             for shell in structure.shells
         ]
     )
-    reach = _INSIDE_OFFSET_FRACTION * mesh.diagonal_m
+    reach = mesh.contact_tolerance_m
     meeting = np.all(
         (boxes[:, None, 0] <= boxes[None, :, 1] + reach)
         & (boxes[None, :, 0] <= boxes[:, None, 1] + reach),
@@ -777,9 +824,9 @@ def _is_closed(faces: NDArray[np.int64]) -> bool:
 
 
 def _test_points(
-    triangles: NDArray[np.float64], volume_m3: float, diagonal_m: float
+    triangles: NDArray[np.float64], volume_m3: float, offset_m: float
 ) -> NDArray[np.float64]:
-    """Points just inside the region a shell encloses, one next to each triangle's centroid.
+    """Points ``offset_m`` inside the region a shell encloses, one next to each triangle's centroid.
 
     Triangles without area give no point.
     """
@@ -789,9 +836,7 @@ def _test_points(
     # The enclosed region is behind the normals of a positive shell, in front of them for
     # a negative one.
     inward = (-1.0 if volume_m3 > 0.0 else 1.0) * normals[keep] / lengths[keep, None]
-    points: NDArray[np.float64] = (
-        triangles[keep].mean(axis=1) + _INSIDE_OFFSET_FRACTION * diagonal_m * inward
-    )
+    points: NDArray[np.float64] = triangles[keep].mean(axis=1) + offset_m * inward
     return points
 
 
