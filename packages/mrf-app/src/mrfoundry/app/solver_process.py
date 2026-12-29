@@ -81,7 +81,7 @@ _ORPHAN_EXIT_CODE: Final = 1
 """The exit code of a child that ended because its parent process died."""
 
 _LATE_SIGINT_S: Final = 0.001
-"""How long :func:`_restore_sigint_handler` lets other threads finish with a SIGINT they took."""
+"""How long :func:`_restore_sigint_handler` waits for other threads to mark a SIGINT."""
 
 _EXIT_WAIT_S: Final = 5.0
 """How long the parent waits for the child to end on its own after it sent its answer."""
@@ -542,7 +542,8 @@ def _restore_sigint_handler(handler: Callable[[int, FrameType | None], Any] | in
     sys.unraisablehook = note_lost_sigint
     try:
         signal.signal(signal.SIGINT, handler)
-        # Another thread can still be marking a signal that it took before the change.
+        # Another thread can still be marking a signal that it took before the change. Python
+        # gives no way to wait for it: held up for longer than this, it still loses the signal.
         time.sleep(_LATE_SIGINT_S)
     finally:
         if sys.unraisablehook is note_lost_sigint:
