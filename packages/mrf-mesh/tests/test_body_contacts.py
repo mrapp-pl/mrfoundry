@@ -19,6 +19,7 @@ from mrfoundry.mesh import (
     GeneratedMaterialDomain,
     GridLayout,
     MaterialCategory,
+    body_contacts,
     generate_material_domain,
 )
 from mrfoundry.mesh import material_domain as md
@@ -86,7 +87,9 @@ def _chill_below(gap: float, thickness: float = 6) -> DomainBody:
     ("gap", "expected"),
     [
         (0.0, None),
-        (0.05, None),  # as deep as a slit between facets
+        (0.001, None),  # rounded coordinates
+        (0.01, md.BODY_GAP_CLOSED_QUANTITY),  # flat faces leave no slits between facets
+        (0.05, md.BODY_GAP_CLOSED_QUANTITY),
         (0.2, md.BODY_GAP_CLOSED_QUANTITY),
         (0.4, md.BODY_GAP_CLOSED_QUANTITY),
         (0.6, md.BODY_GAP_OPENED_QUANTITY),
@@ -107,6 +110,146 @@ def test_a_narrow_gap_between_two_bodies_gives_a_warning(
         assert expected is not None
         # The bodies face each other on 12 x 12 cells of 25 mm2.
         assert f"(gap {gap * H * 1000:.3g} mm on 36 of 36 cm2)" in found[expected].message
+
+
+def test_the_warning_names_the_width_of_the_gap_and_the_voxel() -> None:
+    riser = _body("riser", RISER, ((2, 2, 8.04), (10, 10, 16)))
+    message = _found(_domain(_body("casting", CASTING, BLOCK), riser))[
+        md.BODY_GAP_CLOSED_QUANTITY
+    ].message
+    assert "narrower than a voxel (5 mm)" in message
+    assert "'casting' and 'riser' (gap 0.2 mm on " in message
+    assert "as one piece of metal" in message
+
+
+def _cylinder(radius_m: float, height_m: float, sections: int, turn: float) -> trimesh.Trimesh:
+    mesh = trimesh.creation.cylinder(radius_m, height_m, sections=sections)
+    x, y, z = np.asarray(mesh.vertices).T
+    cos, sin = np.cos(turn), np.sin(turn)
+    turned = np.column_stack([cos * x - sin * y, sin * x + cos * y, z])
+    return trimesh.Trimesh(turned, mesh.faces, process=False)
+
+
+def _from(name: str, category: MaterialCategory, mesh: trimesh.Trimesh) -> DomainBody:
+    return DomainBody(
+        name, category, "fictitious_alloy", SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+    )
+
+
+@pytest.mark.parametrize("radius_m", [0.02, 0.035])
+@pytest.mark.parametrize("facets", [(16, 16), (24, 30), (32, 48), (64, 40), (128, 96)])
+@pytest.mark.parametrize("turn", [0.0, 0.4])
+def test_the_slits_of_a_round_neck_in_its_hole_give_no_warning(
+    radius_m: float, facets: tuple[int, int], turn: float
+) -> None:
+    hole = trimesh.creation.annulus(radius_m, radius_m + 0.03, 0.05, sections=facets[1])
+    neck = _cylinder(radius_m, 0.05, facets[0], turn * 2 * np.pi / facets[0])
+    assert not _found(_domain(_from("casting", CASTING, hole), _from("neck", RISER, neck)))
+
+
+@pytest.mark.parametrize(("gap_mm", "warns"), [(0.0, False), (0.2, True)])
+def test_a_gap_around_a_finely_faceted_neck_gives_a_warning(gap_mm: float, warns: bool) -> None:
+    # The facets of 128 sections leave slits of at most 0.01 mm on a radius of 35 mm.
+    hole = trimesh.creation.annulus(0.035, 0.065, 0.05, sections=128)
+    neck = _cylinder(0.035 - gap_mm / 1e3, 0.05, 128, 0.02)
+    found = _found(_domain(_from("casting", CASTING, hole), _from("neck", RISER, neck)))
+    assert list(found) == ([md.BODY_GAP_CLOSED_QUANTITY] if warns else [])
+
+
+@pytest.mark.parametrize(("lift_mm", "warns"), [(0.0, False), (0.45, True)])
+def test_a_small_riser_on_one_facet_of_a_pipe(lift_mm: float, warns: bool) -> None:
+    # The pipe of 150 mm radius has 90 facets, 10.5 mm wide and at most 0.091 mm inside the true
+    # cylinder. The riser is 8 mm wide and stands on the true cylinder: in the meshes the two never
+    # meet. The facets next to that one lie outside the riser.
+    pipe = _cylinder(0.15, 0.1, 90, np.pi / 90)
+    foot = 0.15 + lift_mm / 1e3
+    riser = trimesh.creation.box(bounds=((foot, -0.004, -0.02), (foot + 0.05, 0.004, 0.02)))
+    found = _found(_domain(_from("casting", CASTING, pipe), _from("riser", RISER, riser)))
+    assert list(found) == ([md.BODY_GAP_CLOSED_QUANTITY] if warns else [])
+
+
+def _split(mesh: trimesh.Trimesh, times: int) -> trimesh.Trimesh:
+    for _ in range(times):
+        mesh = mesh.subdivide()
+    return mesh
+
+
+@pytest.mark.parametrize("facets", [(24, 30), (48, 64), (96, 128)])
+@pytest.mark.parametrize("times", [1, 2])
+def test_facets_cut_into_coplanar_triangles_give_no_warning(
+    facets: tuple[int, int], times: int
+) -> None:
+    # Most of the triangles have only neighbors in their own plane then.
+    hole = trimesh.creation.annulus(0.035, 0.065, 0.05, sections=facets[1])
+    neck = _cylinder(0.035, 0.05, facets[0], np.pi / facets[0])
+    casting = _from("casting", CASTING, _split(hole, times))
+    assert not _found(_domain(casting, _from("neck", RISER, _split(neck, times))))
+
+
+@pytest.mark.parametrize(("radius_mm", "sections"), [(5, 9), (5, 10), (8, 11)])
+def test_a_neck_with_few_facets_in_its_hole_gives_no_warning(radius_mm: int, sections: int) -> None:
+    radius_m = radius_mm / 1e3
+    hole = trimesh.creation.annulus(radius_m, radius_m + 0.03, 0.05, sections=sections)
+    neck = _cylinder(radius_m, 0.05, sections, np.pi / sections)
+    assert not _found(_domain(_from("casting", CASTING, hole), _from("neck", RISER, neck)))
+
+
+@pytest.mark.parametrize("times", [1, 3])
+def test_facets_cut_into_triangles_with_rounded_corners_give_no_warning(times: int) -> None:
+    def rounded(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+        mesh = _split(mesh, times)
+        return trimesh.Trimesh(np.round(mesh.vertices, 5), mesh.faces, process=False)
+
+    hole = trimesh.creation.annulus(0.035, 0.065, 0.05, sections=30)
+    neck = _cylinder(0.035, 0.05, 24, 0.1)
+    casting = _from("casting", CASTING, rounded(hole))
+    assert not _found(_domain(casting, _from("neck", RISER, rounded(neck))))
+
+
+@pytest.mark.parametrize("depth_m", [0.0, 1e-6, 5e-6])
+def test_a_sliver_between_two_facets_does_not_make_them_flat(depth_m: float) -> None:
+    # A square in the plane z = 0 beside one that is turned by 20 degrees, with a sliver between.
+    slope = np.array([np.cos(np.radians(20)), 0.0, np.sin(np.radians(20))]) * 0.01
+    a, b, c, d = np.array([(-0.01, 0, 0), (0, 0, 0), (0, 0.01, 0), (-0.01, 0.01, 0)])
+    middle = (b + c) / 2 - (depth_m, 0, 0)
+    e, f = b + slope, c + slope
+    plain = np.array([(a, b, d), (b, c, d), (b, e, c), (e, f, c)])
+    with_sliver = np.array(
+        [(a, b, d), (b, c, d), (b, middle, c), (b, e, middle), (e, f, middle), (f, c, middle)]
+    )
+    expected = body_contacts._facet_slit_m(plain, 1e-5)
+    assert expected == pytest.approx(expected[0])
+    assert expected[0] > 0.5 * 0.01 * np.tan(np.radians(20) / 4)  # the height of the arc
+    assert body_contacts._facet_slit_m(with_sliver, 1e-5) == pytest.approx(expected[0], rel=0.01)
+
+
+@pytest.mark.parametrize("angle_deg", [10.0, 20.0, 45.0])
+@pytest.mark.parametrize("gap_mm", [0.05, 0.4])
+def test_a_bevel_beside_a_flat_face_does_not_hide_a_gap(angle_deg: float, gap_mm: float) -> None:
+    drop = 0.005 * np.tan(np.radians(angle_deg))
+    corners = [(x, y, z) for x in (-0.04, 0.04) for y in (-0.04, 0.04) for z in (0.0, 0.04 - drop)]
+    corners += [(x, y, 0.04) for x in (-0.035, 0.035) for y in (-0.035, 0.035)]
+    casting = trimesh.convex.convex_hull(np.array(corners))
+    foot = 0.04 + gap_mm / 1e3
+    riser = trimesh.creation.box(bounds=((-0.02, -0.02, foot), (0.02, 0.02, 0.08)))
+    found = _found(_domain(_from("casting", CASTING, casting), _from("riser", RISER, riser)))
+    assert list(found) == [md.BODY_GAP_CLOSED_QUANTITY]
+    area = re.search(r"mm on ([\d.]+) of ([\d.]+) cm2", found[md.BODY_GAP_CLOSED_QUANTITY].message)
+    assert area is not None
+    assert area[1] == area[2]
+
+
+def test_a_fillet_beside_a_flat_face_does_not_hide_a_gap() -> None:
+    # The flat top is 40 mm wide, the first facet of its rounded edge 1 mm: the top is no chord.
+    angle = np.linspace(0.0, 0.5 * np.pi, 11)
+    arc = np.column_stack([0.02 + 0.006 * np.sin(angle), 0.034 + 0.006 * np.cos(angle)])
+    outline = np.vstack([arc, [(0.026, 0.0), (-0.026, 0.0)], (arc * (-1, 1))[::-1]])
+    casting = trimesh.convex.convex_hull(
+        np.vstack([np.insert(outline, 1, y, axis=1) for y in (0.0, 0.06)])
+    )
+    riser = trimesh.creation.box(bounds=((-0.02, 0.0, 0.0402), (0.02, 0.06, 0.08)))
+    found = _found(_domain(_from("casting", CASTING, casting), _from("riser", RISER, riser)))
+    assert list(found) == [md.BODY_GAP_CLOSED_QUANTITY]
 
 
 @pytest.mark.parametrize("gap", [0.3, 0.6])
