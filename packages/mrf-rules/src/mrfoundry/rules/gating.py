@@ -1309,7 +1309,8 @@ def ingate_velocities(
         velocity_limit_m_per_s: The ingate velocity limit.
         velocity_limit_source_keys: Source keys of the limit; ``()`` when it has none.
         velocity_limit_verified: Whether the limit has a verified source for this alloy
-            family. ``False`` adds ``unverified_threshold``; ``True`` needs source keys.
+            family. ``False`` adds ``unverified_threshold`` when there are source keys; ``True``
+            needs them.
         flow_split: Fraction of ``Q`` per ingate, positive and adding up to 1 (within
             :data:`SPLIT_SUM_TOLERANCE`); ``None`` for the area-proportional split.
 
@@ -1320,8 +1321,8 @@ def ingate_velocities(
         * ``ingate_velocity_exceeded`` on :data:`INGATE_VELOCITY_QUANTITY` for each ingate
           above the limit by more than that rounding (``exceeds_limit``), naming the
           ingate (1-based) and the limit's sources;
-        * ``unverified_threshold`` on :data:`VELOCITY_LIMIT_QUANTITY` when the limit is
-          not verified;
+        * ``unverified_threshold`` on :data:`VELOCITY_LIMIT_QUANTITY` when the limit has source
+          keys and is not verified;
         * ``missing_source`` on :data:`VELOCITY_LIMIT_QUANTITY` without source keys.
 
     Raises:

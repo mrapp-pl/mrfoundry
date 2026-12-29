@@ -362,7 +362,7 @@ def check_surface_mesh(
             if diagonal_m > limits.max
             else outside_limit_texts(m_to_mm(diagonal_m), m_to_mm(limits.min), side="below")
         )
-        if m_to_mm(diagonal_m) >= 1e6:  # six digits would have an exponent
+        if "e" in diagonal_text:  # far from the range, so it cannot read as its limit
             diagonal_text = mm_text(diagonal_m)
         found.append(
             ImportWarning(
@@ -588,7 +588,7 @@ def _overlap_warning(
         f"({cm3_text(mesh.volume_m3)} cm3) is not that of the "
         f"{'metal' if voids else 'union'}; {first}merge the bodies that form one "
         "casting in CAD and import the model again, but do not merge a void or the space of a "
-        "core, which would delete it: its normals must point into the void, else it is filled "
+        "core, which would delete it: the normals of a void must point into it, else it is filled "
         "with metal, so reverse them if they do not",
     )
 

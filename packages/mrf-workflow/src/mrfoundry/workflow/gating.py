@@ -360,7 +360,7 @@ class VelocityLimitInput:
     Attributes:
         velocity_limit_m_per_s: The limit with its source keys.
         verified: Whether the limit has a verified source for this alloy family; ``False``
-            gives an ``unverified_threshold`` warning, ``True`` needs source keys.
+            gives an ``unverified_threshold`` warning when it has source keys, ``True`` needs them.
     """
 
     velocity_limit_m_per_s: SourcedValue

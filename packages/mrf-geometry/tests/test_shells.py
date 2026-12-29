@@ -781,7 +781,7 @@ def test_a_void_with_wrong_normals_is_named_before_the_advice_to_merge(bodies: l
     advice = (
         "merge the bodies that form one casting in CAD",
         "but do not merge a void or the space of a core, which would delete it",
-        "its normals must point into the void, else it is filled with metal",
+        "the normals of a void must point into it, else it is filled with metal",
         "reverse them if they do not",
     )
     places = [text.index(part) for part in advice]
@@ -797,7 +797,7 @@ def test_an_inverted_body_around_a_sound_void_is_to_be_corrected_first() -> None
     void = _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03], inward=True)
     text = _overlap_text((vertices, faces[:, ::-1]), void, _box([0.2, 0.0, 0.0], [0.4, 0.2, 0.2]))
     first = text.index("first correct the bodies whose normals point inwards")
-    assert first < text.index("its normals must point")
+    assert first < text.index("the normals of a void must point")
 
 
 def test_one_inverted_body_of_two_that_overlap_is_to_be_corrected_first() -> None:
