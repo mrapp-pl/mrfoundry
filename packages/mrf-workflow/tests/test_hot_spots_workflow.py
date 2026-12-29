@@ -62,7 +62,7 @@ VOXELS_PER_INSCRIBED_RADIUS = 10
 def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every volume counted in voxels, as for a model without usable volume fractions."""
     monkeypatch.setattr(
-        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        "mrfoundry.mesh.volume_attribution._fraction_source",
         lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
     )
 
@@ -325,8 +325,10 @@ def test_a_lost_fin_on_a_small_zone_warns_with_the_interval_of_its_modulus() -> 
 
 
 @pytest.mark.parametrize("spacing_m", [None, 0.004, 0.0025])
-def test_a_casting_drawn_as_several_bodies_warns_on_every_zone(spacing_m: float | None) -> None:
-    # The cubes of issue #2481 with the bar 3 mm into each of them: the volume is counted.
+def test_a_casting_drawn_as_several_bodies_has_the_volume_of_their_union(
+    spacing_m: float | None,
+) -> None:
+    # The cubes of issue #2481 with the bar 3 mm into each of them (issue #1070).
     mesh = _separate_bodies(
         ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
         ((0.057, 0.018, 0.018), (0.143, 0.042, 0.042)),
@@ -334,12 +336,32 @@ def test_a_casting_drawn_as_several_bodies_warns_on_every_zone(spacing_m: float 
     )
     casting = analyze_casting_model(mesh, spacing_m)
     result = analyze_hot_spots(casting, mesh)
+    union_m3 = 0.06**3 + 0.061**3 + 0.08 * 0.024**2
+    assert casting.modulus.volume_fallback is None
+    assert casting.modulus.volume_m3 == pytest.approx(union_m3, rel=1e-3)
+    assert COUNTED_QUANTITY not in {w.quantity for w in casting.warnings}
+    assert len(result.zones) == 2
+    assert result.voxel_volume_m3 == pytest.approx(casting.modulus.volume_m3, rel=1e-12)
+
+
+def test_voids_that_overlap_warn_on_every_zone() -> None:
+    # The two cubes with the bar as one body, and two overlapping voids in one of them.
+    mesh = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.06, 0.018, 0.018), (0.14, 0.042, 0.042)),
+        ((0.14, 0.0, 0.0), (0.201, 0.061, 0.061)),
+        ((0.021, 0.021, 0.021), (0.032, 0.032, 0.032)),
+        ((0.029, 0.023, 0.023), (0.041, 0.036, 0.036)),
+        inward=(3, 4),
+    )
+    casting = analyze_casting_model(mesh, 0.004)
+    result = analyze_hot_spots(casting, mesh)
     assert casting.modulus.volume_fallback is VolumeFallback.UNDETERMINED_CELLS
     (stored,) = (w for w in casting.warnings if w.quantity == COUNTED_QUANTITY)
     assert stored.code == "low_confidence"
     assert "join the bodies into one in the CAD program" in stored.message
     assert result.warnings.count(stored) == 1
-    assert len(result.zones) == 2
+    assert len(result.zones) >= 2
     for zone in result.zones:
         assert stored in zone.warnings
 
@@ -678,9 +700,18 @@ def test_an_exact_grid_of_overlapping_bodies_has_no_volume_deviation() -> None:
     assert _volume_quantities(result) == []
 
 
-def test_overlapping_bodies_on_the_default_grid_give_no_false_warning() -> None:
-    # The voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
-    # The surfaces of the bodies cross inside voxels, so this is a voxel count.
+def test_overlapping_bodies_on_the_default_grid_give_no_false_warning(
+    request: pytest.FixtureRequest,
+) -> None:
+    # The surfaces of the bodies cross inside voxels, which are sampled (issue #1070).
+    sampled = _checked_the_same(OVERLAP, None)
+    assert sampled.volumes.fallback is None
+    assert sampled.voxel_volume_m3 == pytest.approx(OVERLAP_UNION_M3, rel=1e-3)
+    assert sampled.volume_deviation == pytest.approx(0.0, abs=1e-3)
+    assert _volume_quantities(sampled) == []
+
+    # Counted, the voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
+    request.getfixturevalue("counted_volume")
     result = _checked_the_same(OVERLAP, None)
     assert result.volumes.fallback is VolumeFallback.UNDETERMINED_CELLS
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
@@ -840,6 +871,7 @@ def test_a_single_body_with_turned_triangles_warns_that_it_was_not_checked(
         assert "overlap" not in warning.message
 
 
+@pytest.mark.usefixtures("counted_volume")
 def test_more_overlap_on_the_grid_than_body_volume_warns() -> None:
     # The same 60 mm x 60 mm x 100 mm bar twice, between two small cubes that set the
     # bounding box: at 50 mm the grid makes the bar 100 mm x 100 mm wide.

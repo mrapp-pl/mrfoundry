@@ -158,7 +158,7 @@ warning about surface without a zone (see [Warnings](#warnings)) says by how muc
 
 **Models drawn as several bodies that overlap have an estimated part.** Where the surfaces of two
 bodies pass through the same voxel, for example at a riser drawn into the casting, the metal in that
-voxel is measured on lines through it. In 960 random models of plates, bars and risers the volume of
+voxel is measured on lines through it. In 1440 random models of plates, bars and risers the volume of
 the whole casting was right within 0.1 %. When the estimated error of a casting or a zone is larger
 than 0.1 %, a warning gives it, and the panel, `mrf analyze`, `mrf hot-spots` and the report say that
 the volume is estimated in part. Join the bodies into one in the CAD program to get the exact volume.

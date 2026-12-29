@@ -424,7 +424,11 @@ def test_the_zones_of_a_grid_at_the_cell_limit_repeat_no_warning_with_other_advi
     from a stored analysis. No warning at all advises a finer grid."""
     if name == "fin":
         solid: Any = t0.boxes_union_mesh(FIN)
-    else:  # two bodies that overlap
+    else:  # two bodies that overlap, counted in voxels as a model without usable fractions
+        monkeypatch.setattr(
+            "mrfoundry.mesh.volume_attribution._fraction_source",
+            lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+        )
         solid = trimesh.util.concatenate([trimesh.creation.box(bounds=box) for box in OVERLAP])
     solid.vertices = solid.vertices * MM_PER_M
     stl = tmp_path / "limit.stl"

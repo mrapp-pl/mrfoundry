@@ -18,6 +18,13 @@ as :data:`ERROR_FACTOR` times the largest deviation of one axis from the mean of
 not more than the distance to the farther bound. Summed over the voxels without regard to the
 sign, that is an estimate and not a proven limit: only the two bounds of every voxel are certain.
 
+Measured on 1440 random models of twelve kinds (risers sunk by 0 to 45 mm, bars end to end, with
+flush sides and crossing, three bodies in one voxel, round risers, three walls at a corner), most
+turned, with the coordinates of an STL file and up to 0.7 million voxels: the volume was within
+0.09 %, 95 of 100 models within 0.01 %. The estimate was nowhere below the error by more than
+0.001 % of the volume. The lower bound was up to 2.3 % too low, the count of whole voxels up to 13 %
+off in similar models.
+
 **Same model, same result.** The lines of a voxel column are shifted by a fixed pattern in the
 column's indices, so that the errors along a flat face do not all have the same sign. There are no
 random numbers, and the order of the triangles matters only to the rounding.
@@ -27,7 +34,11 @@ triangles of an edge decide the same way on which side of it a line passes. A li
 count of a body does not return to 0 behind the last crossing (rounding at a vertex) is left out.
 
 **Memory.** Voxels and pairs of triangles and lines are processed in blocks
-(:data:`_BLOCK_VOXELS`, :data:`_BLOCK_PAIRS`), so only the result grows with the number of voxels.
+(:data:`_BLOCK_VOXELS`, :data:`_BLOCK_PAIRS`), so only the lists of the voxels grow with their
+number, by a few dozen numbers for each. In the worst case tried, two boxes in a cube of 100 mm
+that overlap with flush sides, turned against the grid, 0.65 million of 105 million voxels were
+sampled in 21 s, two thirds of the time of the step. For two boxes that only touch it was 0.12
+million voxels in 6 s.
 
 Lengths are in voxels. Nothing here is a physical constant.
 """
@@ -52,7 +63,7 @@ parameter: measured on random models, more lines gain little."""
 
 ERROR_FACTOR: Final = 2.0
 """Factor on the deviation between the axes in the estimate of the error. A numerical parameter:
-in 480 random models of twelve kinds the deviation alone was below the error of the volume four
+in the first 480 of the random models the deviation alone was below the error of the volume four
 times, by a factor of at most 1.8."""
 
 # Steps of the pattern that shifts the lines from one voxel column to the next: the inverse of

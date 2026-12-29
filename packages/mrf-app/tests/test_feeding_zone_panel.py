@@ -1529,7 +1529,7 @@ def test_stored_warnings_come_first_and_the_same_text_once(
 ) -> None:
     # The volume counted in voxels, as for a model without usable volume fractions.
     monkeypatch.setattr(
-        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        "mrfoundry.mesh.volume_attribution._fraction_source",
         lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
     )
     panel = _zones_of(window, _ANGLE, 9.0)
