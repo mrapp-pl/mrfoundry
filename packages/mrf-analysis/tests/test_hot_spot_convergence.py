@@ -38,7 +38,11 @@ from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, VoxelGrid, generate_voxel_grid
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    MIN_VOXELS_ACROSS_WALL,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 
 H = 0.005
 """Coarse spacing h of the tests, in meters; the fine grid has h/2."""
@@ -863,6 +867,39 @@ def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubt
         assert with_fine_warning(quantity).grid_warnings[1]
         assert with_fine_warning(quantity).is_confirmed
     assert not with_fine_warning(VOXELS_ACROSS_WALL_QUANTITY).is_confirmed
+
+
+def test_a_thinner_section_that_the_finer_grid_resolves_makes_no_agreement_doubtful() -> None:
+    # A riser of 60 x 60 mm sunk 15 mm into a block of 40 mm: the thinnest wall is estimated as
+    # 60 mm, and the warning names the block, which has 10 voxels across at h/2.
+    block = _boxes(((0.0, 0.0, 0.0), (0.12, 0.08, 0.04)))
+    riser = _boxes(((0.03, 0.01, 0.025), (0.09, 0.07, 0.12)))
+    model = SurfaceMesh.from_arrays(
+        np.vstack((block.vertices_m, riser.vertices_m)),
+        np.vstack((block.faces, riser.faces + len(block.vertices_m))),
+    )
+    sunk = hot_spot_convergence(model, (0.008, 0.008, 0.01))  # unequal: the largest edge counts
+    assert sunk.comparison.agrees
+    (warning,) = sunk.grid_warnings[1]
+    assert warning.quantity == HIDDEN_SECTION_QUANTITY
+    assert warning.value == pytest.approx(0.04, rel=1e-3)
+    assert sunk.doubtful_warnings == ()
+    assert sunk.is_confirmed
+
+    def with_section(value: float | None) -> HotSpotConvergence:
+        section = RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=HIDDEN_SECTION_QUANTITY,
+            value=value,
+            message="raw",
+        )
+        grid = dataclasses.replace(sunk.study.fine, warnings=(section,))
+        return dataclasses.replace(sunk, study=dataclasses.replace(sunk.study, fine=grid))
+
+    enough_m = MIN_VOXELS_ACROSS_WALL * max(sunk.study.fine.grid.spacing_m)
+    assert with_section(enough_m).is_confirmed
+    assert not with_section(0.99 * enough_m).is_confirmed
+    assert not with_section(None).is_confirmed
 
 
 def test_grid_warnings_count_the_repeated_wall_warning_once() -> None:
