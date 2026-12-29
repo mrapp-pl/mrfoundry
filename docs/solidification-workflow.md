@@ -25,7 +25,7 @@ run = run_solidification(
 )
 ```
 
-`prepare_solidification` takes the same arguments except `report_progress` and `stop_requested`, stops before the run and gives the estimate and the `warnings` that are known by then. The `run()` of its result starts the run and takes those two. Give it `check_cancelled` and `report_stage` again: it does not remember them.
+`prepare_solidification` takes the same arguments except `report_progress` and `stop_requested`, stops before the run and gives the estimate and the `warnings` that are known by then. The estimate tries a few steps on the whole domain and so takes nearly the memory of the run; `report_trial` is called with that memory just before, and `RunLimits(max_memory_bytes=...)` refuses it. The `run()` of its result starts the run and takes those two. Give it `check_cancelled` and `report_stage` again: it does not remember them.
 
 ## Inputs
 

@@ -101,6 +101,7 @@ from mrfoundry.workflow import (
     MoldAssemblyBody,
     ObserverFailedError,
     PreparedSolidification,
+    RunEstimate,
     RunLimits,
     RunProgress,
     RunRefusedError,
@@ -2202,6 +2203,47 @@ def test_a_run_above_the_memory_limit_is_refused_before_a_step() -> None:
             CUBE.mesh, inputs(), limits=RunLimits(max_memory_bytes=1000), update_step=no_step
         )
     assert caught.value.estimate.time_steps is None
+
+
+def test_the_memory_of_the_trial_is_reported_before_it_is_taken() -> None:
+    # Issue #3081: the estimate took 7.7 GB and nothing said so before.
+    events: list[object] = []
+
+    def step(problem: Any) -> NumpyUpdateStep:
+        events.append("step")
+        return NumpyUpdateStep(problem)
+
+    prepared = prepare_solidification(
+        CUBE.mesh, inputs(), update_step=step, report_trial=events.append
+    )
+    told = events[0]
+    assert isinstance(told, RunEstimate)
+    assert events[1:] == ["step"]
+    assert told.time_steps is None
+    assert (told.cells, told.metal_cells) == (
+        prepared.estimate.cells,
+        prepared.estimate.metal_cells,
+    )
+    # The rest is the cooling curves, whose length the trial finds.
+    assert 0.9 * prepared.estimate.memory_bytes < told.memory_bytes
+    assert told.memory_bytes <= prepared.estimate.memory_bytes
+
+
+def test_the_report_of_the_trial_can_stop_it_and_a_refused_run_has_none() -> None:
+    def no_step(_: Any) -> NumpyUpdateStep:
+        raise AssertionError("the trial took its memory")
+
+    def stop(_: RunEstimate) -> None:
+        raise InterruptedError("not enough memory")
+
+    with pytest.raises(InterruptedError, match="not enough memory"):
+        prepare_solidification(CUBE.mesh, inputs(), update_step=no_step, report_trial=stop)
+    with pytest.raises(RunRefusedError, match="bytes of memory"):
+        prepare_solidification(
+            CUBE.mesh, inputs(), limits=RunLimits(max_memory_bytes=1000), report_trial=stop
+        )
+    with pytest.raises(TypeError, match="report_trial"):
+        prepare_solidification(CUBE.mesh, inputs(), report_trial=cast(Any, 1))
 
 
 def test_a_time_step_of_the_caller_is_named_as_the_reason() -> None:

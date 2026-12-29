@@ -471,6 +471,11 @@ def _prepare(
             update_step=partial(NativeUpdateStep, threads=args.threads),
             observers=() if regions is None else (regions,),
             report_stage=lambda stage: print_progress(_stage_text(stage), err),
+            report_trial=lambda estimate: print_progress(
+                f"trying a few steps, which takes up to {_megabytes(estimate.memory_bytes)} MB of "
+                "memory (--max-memory-mb sets a limit)...",
+                err,
+            ),
         )
     except MissingInputsError as exc:
         raise ValueError(_missing_text(exc.missing, inputs_path, args)) from exc

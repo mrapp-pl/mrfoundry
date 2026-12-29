@@ -46,6 +46,9 @@ observers, timed and thrown away. An observer with a method ``step_duration_s(do
 :class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
 others is not counted. The duration depends on the machine and on what else runs on it.
 
+This trial is on the whole domain, so the estimate itself takes nearly the memory of the run.
+``report_trial`` of :func:`prepare_solidification` is told how much before any of it is taken.
+
 Time step
 ---------
 
@@ -259,6 +262,7 @@ __all__ = [
     "SolidificationRun",
     "SpacingSource",
     "StopRequest",
+    "TrialReporter",
     "compare_risers_with_casting",
     "prepare_solidification",
     "run_solidification",
@@ -587,6 +591,7 @@ class RunProgress:
 
 
 type RunProgressReporter = Callable[[RunProgress], None]
+type TrialReporter = Callable[[RunEstimate], None]
 type StopRequest = Callable[[], bool]
 
 
@@ -1127,6 +1132,7 @@ def prepare_solidification(
     observers: Sequence[EstimatedObserver] = (),
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
+    report_trial: TrialReporter | None = None,
     now: datetime | None = None,
 ) -> PreparedSolidification:
     """Check the inputs, build the domain and estimate the run with its observers.
@@ -1140,6 +1146,9 @@ def prepare_solidification(
         update_step: makes the implementation of the time step (module docstring, "Time step").
         check_cancelled: called before every stage and trial step; raises to stop.
         report_stage: called with the key of each stage before it starts.
+        report_trial: called once with the cells and the memory of the run, after the check of
+            the memory limit and before the trial steps take most of that memory. The figures of
+            the time are still ``None``. An exception it raises stops the preparation.
         now: time of the run for the provenance; the current UTC time when left out.
 
     Raises:
@@ -1154,6 +1163,7 @@ def prepare_solidification(
         mrfoundry.project.ProjectFileError: the project file cannot be read.
         mrfoundry.geometry.model_readers.ModelImportError: the stored model cannot be read.
     """
+    _check_callable(report_trial=report_trial)
     observers = _checked_observers(observers)
     limits = RunLimits() if limits is None else limits
     created_at = (now if now is not None else datetime.now(UTC)).astimezone(UTC)
@@ -1276,7 +1286,7 @@ def prepare_solidification(
 
     stages.start(STAGE_RUN_ESTIMATE)
     estimate, input_warnings = _estimate(
-        domain, inputs, given, limits, update_step, observers, check_cancelled
+        domain, inputs, given, limits, update_step, observers, check_cancelled, report_trial
     )
     stages.stop()
 
@@ -2147,6 +2157,7 @@ def _estimate(
     update_step: UpdateStepFactory,
     observers: Sequence[EstimatedObserver],
     check_cancelled: CancelCheck | None,
+    report_trial: TrialReporter | None,
 ) -> tuple[RunEstimate, tuple[RuleWarning, ...]]:
     """Estimate the run and refuse it above a limit; with the warnings of the solver about the
     inputs, which its trial finds."""
@@ -2164,6 +2175,8 @@ def _estimate(
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
     # The trial takes the memory of the run, so this comes first.
     _refuse_above(estimate, limits, inputs.settings)
+    if report_trial is not None:
+        report_trial(estimate)
 
     trial = _Trial(update_step, check_cancelled)
     try:
