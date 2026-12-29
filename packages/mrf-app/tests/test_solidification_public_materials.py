@@ -221,7 +221,7 @@ def test_the_window_and_the_command_agree(
         ("estimate cells: (.+)", "Voxels: {}"),
         ("estimate memory: (.+)", "Memory: about {}"),
         ("estimate time steps: at most (.+)", "Time steps up to the end of the run: {}"),
-        ("casting size in voxels: (.+)", "Casting in voxels: {}"),
+        ("casting size on the voxel grid: (.+)", "Casting in voxels: {}"),
         ("voxel size: (.+)", "Voxel size: {}"),
     ):
         found = re.search(pattern, printed)
