@@ -22,11 +22,13 @@ from mrfoundry.app.report_export import render_loaded_report_html
 from mrfoundry.app.workflow_status import (
     StepState,
     WorkflowStep,
+    checked_field_analysis,
     current_analyses,
     current_field_analysis,
     workflow_status,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
+from mrfoundry.mesh import GRID_CHECKS_VERSION
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY
 from mrfoundry.project import AnalysisWarning, load_project
 
@@ -77,6 +79,25 @@ def _unturned(record: dict[str, Any]) -> None:
 def _old_and_unturned(record: dict[str, Any]) -> None:
     _old(record)
     _unturned(record)
+
+
+def _unchecked(record: dict[str, Any]) -> None:
+    """As stored before the checks of the voxel grid had a version (issue #2678)."""
+    del record["grid"]["generation"]["checks_version"]
+
+
+def _fewer_checks(record: dict[str, Any]) -> None:
+    record["grid"]["generation"]["checks_version"] = str(int(GRID_CHECKS_VERSION) - 1)
+
+
+def _old_modulus_unchecked(record: dict[str, Any]) -> None:
+    _old_modulus(record)
+    _unchecked(record)
+
+
+def _other_size_unchecked(record: dict[str, Any]) -> None:
+    record["spacing_m"] = [edge / 1000.0 for edge in record["spacing_m"]]
+    _unchecked(record)
 
 
 def _no_field(record: dict[str, Any]) -> None:
@@ -328,6 +349,7 @@ def other_model(make: Make, tmp_path: Path, request: pytest.FixtureRequest) -> P
     [
         (_old, ""),
         (_unturned, ""),
+        (_unchecked, ""),
         # No other warning of the command names the current analysis then.
         (_old_modulus, "; analysis 2 is current; use --analysis 2"),
     ],
@@ -619,3 +641,153 @@ def test_the_guide_quotes_the_new_texts(page: str) -> None:
         '"The analysis in row 1 of the Project panel (2026-12-28 10:00) is current: show ' in text
     )
     assert "`analysis 1 is current; use --analysis 1`" in text
+
+
+CHECKS = (
+    "stored before a check of the voxel grid was added, so a warning can be missing; the missing "
+    "check does not change the numbers"
+)
+CHECKS_LINE = f"S{CHECKS[1:]}."
+CHECKS_LINE_PL = (
+    "Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; "
+    "brak tego sprawdzenia nie zmienia wartości."
+)
+
+
+@pytest.mark.parametrize("fewer", [_unchecked, _fewer_checks])
+def test_the_command_says_that_a_grid_check_was_added(
+    make: Make, fewer: Edit, capsys: pytest.CaptureFixture[str]
+) -> None:
+    current_out, current_err = _hot_spots(make(_current), capsys)
+    assert not any("check of the voxel grid" in line for line in current_err)
+    out, err = _hot_spots(make(fewer), capsys)
+    assert err[0] == f"warning: the analysis was {CHECKS}; run the analysis again (mrf analyze)"
+    assert err[1:] == current_err
+    assert f"warnings: {len(err)}" in out
+
+    def numbers(lines: list[str]) -> list[str]:
+        return [line for line in lines if not line.startswith(("warnings:", "total time:"))]
+
+    assert numbers(out) == numbers(current_out)
+
+
+def test_the_command_names_only_an_analysis_with_all_grid_checks(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    err = _hot_spots(make(_current, _unchecked), capsys)[1]
+    assert err[0] == f"warning: the analysis was {CHECKS}; analysis 1 is current; use --analysis 1"
+    assert not any(AGAIN in line for line in err)
+    err = _hot_spots(make(_unchecked, _unchecked), capsys)[1]
+    assert err[0].endswith(f"{CHECKS}; run the analysis again (mrf analyze)")
+    assert not any("is current" in line for line in err)
+
+
+def test_an_analysis_with_all_grid_checks_is_preferred(make: Make) -> None:
+    loaded = load_project(make(_current, _unchecked))
+    assert (current_field_analysis(loaded), checked_field_analysis(loaded)) == (0, 0)
+    loaded = load_project(make(_unchecked, _unchecked))
+    assert (current_field_analysis(loaded), checked_field_analysis(loaded)) == (1, None)
+    loaded = load_project(make(_old, _no_field))
+    assert checked_field_analysis(loaded) is None
+
+
+@pytest.mark.parametrize("old", [_old_distance, _unturned, _newer])
+def test_a_notice_about_the_version_is_enough(
+    make: Make, old: Edit, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def both(record: dict[str, Any]) -> None:
+        old(record)
+        _unchecked(record)
+
+    project = make(both)
+    assert not any("check of the voxel grid" in line for line in _hot_spots(project, capsys)[1])
+    assert len(_info_notes(project, capsys)) == len(_report_notes(project, "html")) > 0
+    for note in (*_info_notes(project, capsys), *_report_notes(project, "html")):
+        assert "check of the voxel grid" not in note
+
+
+def test_info_says_that_a_grid_check_was_added(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    again = f"  analysis note: {CHECKS}; run the analysis again (mrf analyze)"
+    assert _info_notes(make(_current), capsys) == []
+    assert _info_notes(make(_unchecked), capsys) == [f"analysis 1:{again}"]
+    assert _info_notes(make(_unchecked, _current), capsys) == [
+        f"analysis 1:  analysis note: {CHECKS}; analysis 2 is current"
+    ]
+    # The last one is current but lacks the check itself, so none is named for it.
+    assert _info_notes(make(_unchecked, _unchecked), capsys) == [
+        f"analysis 1:{again}",
+        f"analysis 2:{again}",
+    ]
+    assert _info_notes(make(_old_modulus_unchecked), capsys) == [
+        f"analysis 1:  {MODULUS_NOTE}; run the analysis again (mrf analyze)"
+    ]
+    (note,) = _info_notes(make(_other_size_unchecked), capsys)
+    assert "calculated with the model in another size" in note
+
+
+def test_a_new_analysis_has_no_note_about_grid_checks(
+    make: Make, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = ["analyze", str(make(_unchecked)), "--spacing-mm", "5"]
+    assert cli.main(command) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "analysis: " in captured.out
+    assert "check of the voxel grid" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("fmt", ["html", "pdf"])
+def test_the_report_says_that_a_grid_check_was_added(make: Make, fmt: str) -> None:
+    again = f"{CHECKS}; run the analysis again"
+    assert _report_notes(make(_current), fmt) == []
+    assert _report_notes(make(_unchecked), fmt) == [again]
+    assert _report_notes(make(_unchecked, _current), fmt) == [f"{CHECKS}; analysis 2 is current"]
+    assert _report_notes(make(_unchecked, _unchecked), fmt) == [again, again]
+    modulus = MODULUS_NOTE.partition(": ")[2]
+    assert _report_notes(make(_old_modulus_unchecked), fmt) == [
+        f"{modulus}; run the analysis again"
+    ]
+
+
+@pytest.mark.gui
+def test_the_window_says_that_a_grid_check_was_added(open_window: OpenWindow, make: Make) -> None:
+    window = open_window(make(_unchecked, _unchecked), 1)
+    line = f"{CHECKS_LINE} Run the analysis again."
+    assert window.field_panel.info_text().splitlines().count(line) == 1
+    assert window.feeding_zone_panel.warnings_text().splitlines()[1] == f"• {line}"
+
+    window.set_language("pl")
+    line = f"{CHECKS_LINE_PL} Uruchom analizę ponownie."
+    assert window.field_panel.info_text().splitlines().count(line) == 1
+    assert window.feeding_zone_panel.warnings_text().splitlines()[1] == f"• {line}"
+
+
+@pytest.mark.gui
+def test_the_window_names_the_analysis_with_all_grid_checks(
+    open_window: OpenWindow, make: Make
+) -> None:
+    window = open_window(make(_current, _unchecked), 1)
+    line = f"{CHECKS_LINE} {_pointer(window, 0)}"
+    info, zones = window.field_panel.info_text(), window.feeding_zone_panel.warnings_text()
+    assert info.splitlines().count(line) == 1
+    assert zones.splitlines()[1] == f"• {line}"
+    assert AGAIN not in info + zones
+
+    window.set_language("pl")
+    for text in (window.field_panel.info_text(), window.feeding_zone_panel.warnings_text()):
+        assert f"{CHECKS_LINE_PL} Analiza w wierszu 1 panelu Projekt (" in text
+
+    window.set_language("en")
+    assert window.show_stored_analysis(0)
+    assert "check of the voxel grid" not in window.field_panel.info_text()
+
+
+@pytest.mark.gui
+def test_the_window_gives_no_second_notice(open_window: OpenWindow, make: Make) -> None:
+    window = open_window(make(_old_modulus_unchecked), 0)
+    info = window.field_panel.info_text()
+    assert f"older modulus method {MODULUS_VERSIONS}; run the analysis again." in info
+    assert "check of the voxel grid" not in info
+    # This panel has no notice about the modulus method.
+    assert f"{CHECKS_LINE} Run" in window.feeding_zone_panel.warnings_text()
