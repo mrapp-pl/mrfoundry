@@ -1,0 +1,28 @@
+"""hs6.py OUT PART/PARTS POSES CORPUS LIMIT VARIANT...: hot spots with n voxels across the thinnest wall. Each run is a process of its own,
+so that its peak memory is known (it includes about 0.2 GB for the libraries)."""
+import json,os,pickle,resource,sys,time,numpy as np
+from scipy.spatial.transform import Rotation
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.workflow.distance_analysis import analyze_casting_model
+from mrfoundry.workflow.hot_spots import analyze_hot_spots
+p,n=map(int,sys.argv[2].split("/")); LIM=int(float(sys.argv[5])); out=open(sys.argv[1],"w")
+def one(q,f,x,row):
+    t=time.perf_counter(); m=SurfaceMesh.from_arrays(q,f,merge_vertices=False)
+    g=generate_voxel_grid(m,max_cells=LIM,min_voxels_across_wall=x); q0={w.quantity for w in g.warnings}
+    row|=dict(limit="spacing_m" in q0,gwarn=sorted(q0),wall=g.thinnest_wall_m and g.thinnest_wall_m*1e3,unc=g.thinnest_wall_uncertainty_m and g.thinnest_wall_uncertainty_m*1e3,h=g.grid.max_spacing_m*1e3,cells=g.grid.cell_count,sg=round(time.perf_counter()-t,2)); h=g.grid.max_spacing_m; del g
+    c=analyze_casting_model(m,h); r=analyze_hot_spots(c,m)
+    row|=dict(spots=[s.inscribed_radius_m*1e3 for s in r.hot_spots.hot_spots],warnings=sorted({w.quantity for w in list(c.warnings)+list(r.warnings)}),s=round(time.perf_counter()-t,2))
+for i,(g,name,v,f,wall) in enumerate(pickle.load(open(sys.argv[4],"rb"))):
+    if i%n!=p or "wedge" in name: continue
+    for pose in eval(sys.argv[3]):
+        rng=np.random.default_rng([77,i,pose]); q=v@Rotation.random(random_state=rng).as_matrix().T if pose else v
+        for x in sys.argv[6:]:
+            row=dict(name=name,pose=pose,var="n"+x,hand=wall); out.flush(); pid=os.fork()
+            if not pid:
+                try: one(q,f,float(x),row)
+                except BaseException as e: row["error"]=repr(e)[:200]
+                row["gb"]=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1048576,2)
+                with open(sys.argv[1],"a") as o: o.write(json.dumps(row)+"\n")
+                os._exit(0)
+            os.waitpid(pid,0)

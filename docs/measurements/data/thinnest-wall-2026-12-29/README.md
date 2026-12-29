@@ -108,6 +108,33 @@ Five voxels looked good in the first runs only. Eight voxels miss 2 of the first
 16, 24 or 32 voxels across the smallest extent of the casting miss 11, 11, 11 and 9 of them. So no cheap minimum brings the number of main
 back. Main finds more because it goes to the cell limit at walls between holes.
 
+### Four, six, seven or eight voxels, 480 runs
+
+80 castings in 6 poses, at most 5 million cells. "First" is the first 160 runs, "next" the other 320.
+
+| Grid | Miscounted hot spots: first / next / all | Mean cells | Time | Peak memory: mean / max | At the cell limit |
+|---|---:|---:|---:|---:|---:|
+| main (4) | 6 / 9 / 15 | 1.38 M | 1263 s | 0.17 / 0.41 GB | 103 |
+| new, 4 | 11 / 24 / 35 | 0.62 M | 862 s | 0.15 / 0.33 GB | 30 |
+| new, 6 | 10 / 16 / 26 | 1.06 M | 1150 s | 0.16 / 0.37 GB | 51 |
+| new, 7 | 7 / 5 / 12 | 1.45 M | 1354 s | 0.18 / 0.40 GB | 89 |
+| new, 8 | 2 / 4 / 6 | 1.71 M | 1520 s | 0.19 / 0.40 GB | 120 |
+
+| Grid | Wall right | Wrong, with a range | Wrong, no range | Wrong, no warning |
+|---|---:|---:|---:|---:|
+| main (4) | 331 | 94 | 7 | 0 |
+| new, 4 | 416 | 4 | 12 | 4 |
+| new, 6 | 419 | 0 | 13 | 0 |
+| new, 7 | 416 | 2 | 14 | 1 |
+| new, 8 | 416 | 4 | 12 | 2 |
+
+Castings without a value by hand are left out of the second table. Every miscounted run has a warning about hot spots, zones or
+the modulus.
+
+11 housings with walls of 3 to 6 mm and 200 to 800 mm long, 2 poses, at most 20 million cells: 21 of the 22 runs end at the cell
+limit on main and with 4 voxels, 22 with 6, 7 or 8. All grids then have 19.8 to 19.9 million cells on average, take 437 to 465 s
+for the 22 runs and need at most 0.82 GB. So more voxels cost little there, because the limit already decides.
+
 ## Older issues
 
 Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2247).
@@ -123,7 +150,7 @@ Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2
 `walls_94_castings.csv`, `walls_49_new_castings.csv` and `walls_review.csv` have one row per run. The scripts end in `.py.txt` because they do
 not follow the code style of the repository. `corpus2` builds the second set, `run` measures it, `cmp` compares two results, `given` uses a given
 spacing, `hs` and `hscmp` look at the hot spots, `ordq` at the wedges, `hs4` and `hs4cmp` at more
-voxels for the hot spots, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
+voxels for the hot spots, `hs6` and `hs6cmp` make and compare the runs with 4, 6, 7 and 8 voxels, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
 results in `walls_fresh_review.csv`). The first set is built
 from the shapes in [`../automatic-grid-order-2026-12-25`](../automatic-grid-order-2026-12-25/README.md), the tests of `mrf-mesh` and the castings
 of the audit.
