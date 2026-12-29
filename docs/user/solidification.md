@@ -113,6 +113,16 @@ as a latent heat in kJ/kg instead of J/kg, changes the time as much as a wrong t
 warning names it. Correct it in the profile. Of a table only the lowest and highest value and the range of
 temperatures are shown, so check its points in the profile.
 
+The estimate itself can take a minute or two and a lot of memory, because it tries a few steps on the
+whole grid. For the largest grid that the program allows, about 100 million voxels, we measured 4.3 GB;
+the run needs about 7.5 GB there. A very short run can need as much for its estimate. In a terminal
+window the command says how much memory these steps can take before it starts them. On a computer with
+less memory add a limit in MB, for example `--max-memory-mb 4000`. If the run needs more, the command
+stops with a message. It stops as early as it can, so the message can name a part of the memory only:
+"at least". The limit is not exact: while the grid of a casting with thin walls is made, the memory can
+reach nearly twice the limit, and the program itself needs up to about 0.4 GB on top, most of it when
+the model is a STEP file. The line `estimate memory` leaves out the program itself, too.
+
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
 
@@ -250,6 +260,8 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
 6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
    them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
    of the run only, unless the input file asks for more times with `output_times_s`.
+   The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
+   at the time shown. It also works on a computer that cannot show the 3D view.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare

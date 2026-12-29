@@ -25,10 +25,12 @@ def _box(diagonal_m: float) -> SurfaceMesh:
 @pytest.mark.parametrize(
     ("diagonal_m", "text"),
     [
-        (12.0, "12"),
-        (10.0000004, "10.0000004"),
-        (0.0005, "0.0005"),
-        (0.0009999999, "0.0009999999"),
+        (12.0, "12000"),
+        (1983.4312, "1983430"),  # a model in millimeters read in meters
+        (999.9997, "1000000"),
+        (10.0000004, "10000.0004"),
+        (0.0005, "0.5"),
+        (0.0009999999, "0.9999999"),
     ],
 )
 def test_an_implausible_diagonal_reads_outside_the_plausible_range(
@@ -37,7 +39,7 @@ def test_an_implausible_diagonal_reads_outside_the_plausible_range(
     (warning,) = check_surface_mesh(_box(diagonal_m), source_unit="m")
     assert warning.code is ImportWarningCode.IMPLAUSIBLE_SIZE
     assert (
-        f"diagonal is {text} m when read in 'm', outside the plausible range 0.001 m to 10 m;"
+        f"diagonal is {text} mm when read in 'm', outside the plausible range 1 mm to 10000 mm;"
         in warning.message
     )
 

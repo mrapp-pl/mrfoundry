@@ -709,12 +709,12 @@ def test_the_volumes_of_the_warning_have_no_needless_digits() -> None:
         )
 
     assert message(math.pi / 4 * 0.11**3) == (
-        "the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; "
-        "the riser needs at least 0.0025 m3"
+        "the riser can give 313.609 cm3 but the fed zone and the riser need 604.536 cm3; "
+        "the riser needs at least 2500 cm3"
     )
     # A riser just too small: the volume it needs does not read as the one it has.
-    assert "needs at least 0.0025 m3" in message(0.0025 * (1 - 1e-8))
-    assert "0.000749999" in message(0.0025 * (1 - 1e-8))
+    assert "needs at least 2500 cm3" in message(0.0025 * (1 - 1e-8))
+    assert "can give 749.99999 cm3" in message(0.0025 * (1 - 1e-8))
 
 
 def test_the_volume_that_the_warning_names_is_enough() -> None:
@@ -730,7 +730,7 @@ def test_the_volume_that_the_warning_names_is_enough() -> None:
 
     # 0.1 * 0.2636121... / (0.8819825... - 0.1) = 0.03371074; 0.0337107 would not be enough.
     (warning,) = check(0.029).warnings
-    assert "needs at least 0.0337108 m3" in warning.message
+    assert "needs at least 33710.8 cm3" in warning.message
     assert check(0.0337108).value.sufficient
     assert not check(0.0337107).value.sufficient
 
