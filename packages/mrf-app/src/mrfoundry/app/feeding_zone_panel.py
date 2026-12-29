@@ -921,6 +921,12 @@ class FeedingZonePanel(QDockWidget):
                     "for example on the mid-plane of a plate."
                 )
             )
+            if result.grid_warnings[0]:
+                lines.append(
+                    self.tr("The grid at h has warnings: {count}.").format(
+                        count=len(result.grid_warnings[0])
+                    )
+                )
         elif comparison.agrees:
             lines.append(
                 self.tr(

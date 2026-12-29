@@ -647,11 +647,11 @@ def test_convergence_prints_h_and_half_h(
         "neck match: zones 1-2 at h = zones 1-2 at h/2: radius 3 -> 4 mm, change 1 mm "
         "(limit 3.859 mm), true radius 0 to 6.464 mm by the grid at h, 3.606 to 5.732 mm at h/2",
         "largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm",
-        "result: no difference found, but not confirmed, because of the warnings about the grids "
-        "(at h: 1, at h/2: 0): every hot spot has a counterpart on the other grid and its "
+        "result: converged: every hot spot has a counterpart on the other grid and its "
         "position is within its offset limit (the shift can exceed the limit where the "
         "geometry does not fix one position); the necks change by no more than their limits, "
-        "which does not show that a radius is accurate (see the true radius that each grid allows)",
+        "which does not show that a radius is accurate (see the true radius that each grid "
+        "allows) (the grid at h has 1 warning)",
     ]
     assert "zones: 2" in out
     assert not any(line.startswith("feeding routes") for line in out)
@@ -827,8 +827,7 @@ def test_both_checks_compare_the_routes(dumbbell: Path, capsys: pytest.CaptureFi
         "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm",
         "route limit: zone 2: change of the max deficit up to 5.591 mm, true deficit "
         "11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2",
-        "route result: no difference found, but not confirmed: "
-        "every zone is fed on both grids or on none, and no largest "
+        "route result: converged: every zone is fed on both grids or on none, and no largest "
         "deficit changes by more than its limit",
     ]
 
@@ -1065,7 +1064,12 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
 def _printed_convergence(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> list[str]:
     study = SimpleNamespace(coarse=coarse, fine=fine)
     result = SimpleNamespace(
-        comparison=compare_hot_spots(coarse, fine), study=study, fine=fine, is_confirmed=True
+        comparison=compare_hot_spots(coarse, fine),
+        study=study,
+        fine=fine,
+        is_confirmed=True,
+        grid_warnings=((), ()),
+        doubtful_warnings=(),
     )
     out = io.StringIO()
     _print_convergence(result, out)  # type: ignore[arg-type]
@@ -1262,7 +1266,7 @@ def test_grids_that_agree_but_warn_are_not_called_converged(
     assert "hot spots: 1 at h, 1 at h/2, 1 matched" in printed.out
     (verdict,) = (line for line in printed.out.splitlines() if line.startswith("result: "))
     assert verdict.startswith(
-        "result: no difference found, but not confirmed, because of the warnings about the grids "
-        "(at h: 0, at h/2: 1): every hot spot has a counterpart"
+        "result: no difference found, but not confirmed, because of 1 warning about the grid at "
+        "h/2: every hot spot has a counterpart"
     )
     assert "warning: at h/2: the zone of hot spot 1 holds 1 maxima" in printed.err

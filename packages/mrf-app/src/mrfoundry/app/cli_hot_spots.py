@@ -42,8 +42,8 @@ after the zones and store nothing either:
   the hot spots at the spacing h of the chosen analysis and at h/2, and their comparison. The
   grid at h/2 has about eight times as many voxels, hence the flag. Every match line gives the
   offset and its limit, and a last ``result:`` line gives the verdict of the panel
-  (``HotSpotComparison.agrees``; the shift alone does not decide). Where the grids agree but one of
-  them has a warning, it says "not confirmed" (``HotSpotConvergence.is_confirmed``). A ``neck
+  (``HotSpotComparison.agrees``; the shift alone does not decide). Where the grids agree but the
+  one at h/2 has a warning, it says "not confirmed" (``HotSpotConvergence.is_confirmed``). A ``neck
   match:`` line gives both radii of a neck, the change of the widest way between its zones and its
   limit. From the size where the window asks, a ``note:`` with the indicative cost goes to stderr
   before the slow run.
@@ -544,19 +544,21 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
         file=out,
     )
     if comparison.agrees:
-        verdict = "converged"
+        verdict, coarse = "converged", ""
+        at_h, doubtful = len(result.grid_warnings[0]), len(result.doubtful_warnings)
         if not result.is_confirmed:
-            at_h, at_half = (len(warnings) for warnings in result.grid_warnings)
             reason = (
-                f"the warnings about the grids (at h: {at_h}, at h/2: {at_half})"
-                if at_h or at_half
+                f"{_warning_count(doubtful)} about the grid at h/2"
+                if doubtful
                 else "the warning that the two fields are not measured to the same thing"
             )
             verdict = f"no difference found, but not confirmed, because of {reason}"
+        elif at_h:
+            coarse = f" (the grid at h has {_warning_count(at_h)})"
         print(
             f"result: {verdict}: every hot spot has a counterpart on the other grid and its "
             "position is within its offset limit (the shift can exceed the limit where the "
-            f"geometry does not fix one position){_necks_verdict(comparison)}",
+            f"geometry does not fix one position){_necks_verdict(comparison)}{coarse}",
             file=out,
         )
     else:
@@ -569,6 +571,10 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
             if not agree
         ]
         print(f"result: not converged: the {' and '.join(subjects)} depend on the grid", file=out)
+
+
+def _warning_count(count: int) -> str:
+    return "1 warning" if count == 1 else f"{count} warnings"
 
 
 def _named_grid_warnings(result: HotSpotConvergence) -> tuple[RuleWarning, ...]:

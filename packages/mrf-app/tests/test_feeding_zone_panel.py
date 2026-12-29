@@ -572,7 +572,7 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     assert "Not stored in the project" in text
     assert "No warnings." in text
     assert "not confirmed" not in text
-    # a warning of one grid makes the agreement doubtful (issue #2208)
+    # a warning of the grid at h/2 makes the agreement doubtful, one at h is only counted (#2208)
     warning = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity="hot_spot_unresolved_prominence",
@@ -584,6 +584,11 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     text = panel.convergence_label.text()
     assert "Result: no difference found, but not confirmed, because the check has" in text
     assert "converged" not in text
+    coarse = replace(comparison, coarse=replace(comparison.coarse, warnings=(warning,)))
+    panel.set_convergence(replace(result, comparison=coarse))
+    text = panel.convergence_label.text()
+    assert "its position converged" in text
+    assert "The grid at h has warnings: 1." in text
 
 
 def test_routes_for_riser_zone_1_fill_the_route_table(analyzed: MainWindow) -> None:

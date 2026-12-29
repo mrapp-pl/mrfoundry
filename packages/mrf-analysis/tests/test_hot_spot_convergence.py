@@ -29,6 +29,8 @@ from mrfoundry.analysis.hot_spot_convergence import (
 )
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     find_hot_spots,
 )
@@ -839,7 +841,28 @@ def test_grids_that_agree_are_confirmed_only_without_a_warning() -> None:
     coarse, fine = missed.grid_warnings
     assert coarse == ()
     assert [w.quantity for w in fine] == [HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
+    assert missed.doubtful_warnings == fine
     assert not missed.is_confirmed
+
+
+def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubtful() -> None:
+    # Issue #2208: the 20 mm plate has 2 voxels across at h and 4 at h/2.
+    plate = hot_spot_convergence(t0.plate(0.02, 0.2, 0.2).mesh, 0.01)
+    assert VOXELS_ACROSS_WALL_QUANTITY in [w.quantity for w in plate.grid_warnings[0]]
+    assert plate.grid_warnings[1] == ()
+    assert plate.is_confirmed
+
+    def with_fine_warning(quantity: str) -> HotSpotConvergence:
+        warning = RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=quantity, message="raw")
+        fine = dataclasses.replace(plate.comparison.fine, warnings=(warning,))
+        return dataclasses.replace(
+            plate, comparison=dataclasses.replace(plate.comparison, fine=fine)
+        )
+
+    for quantity in (HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, HOT_SPOT_UNDECIDED_ZONES_QUANTITY):
+        assert with_fine_warning(quantity).grid_warnings[1]
+        assert with_fine_warning(quantity).is_confirmed
+    assert not with_fine_warning(VOXELS_ACROSS_WALL_QUANTITY).is_confirmed
 
 
 def test_grid_warnings_count_the_repeated_wall_warning_once() -> None:
