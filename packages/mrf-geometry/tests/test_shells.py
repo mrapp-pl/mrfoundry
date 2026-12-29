@@ -1,11 +1,13 @@
 """Tests of the closed shells of a surface mesh: roles, material volume and overlaps."""
 
 import copy
+import functools
 import gc
 import itertools
 import pickle
 import weakref
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 import numpy as np
 import pytest
@@ -25,7 +27,9 @@ from mrfoundry.geometry.shells import (
     find_shells,
     on_material_boundary,
     overlapping_shells,
+    with_known_shells,
 )
+from mrfoundry.project import ProvenanceStep
 
 Part = tuple[np.ndarray, np.ndarray]
 
@@ -1633,3 +1637,28 @@ def test_kept_shells_are_not_used_once_the_mesh_can_change() -> None:
     mesh.vertices_m.setflags(write=True)
     mesh.vertices_m[:] *= 2.0
     assert find_shells(mesh).shells[0].volume_m3 == pytest.approx(8.0 * before)
+
+
+def test_shells_are_shared_only_between_meshes_with_the_same_arrays() -> None:
+    box = trimesh.creation.box((1.0, 1.0, 1.0))
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+    others = [
+        SurfaceMesh(2.0 * mesh.vertices_m, mesh.faces),
+        SurfaceMesh(mesh.vertices_m, mesh.faces[:, ::-1].copy()),
+    ]
+    find_shells(mesh)
+    for other, volume_m3 in zip(others, (8.0, -1.0), strict=True):
+        with pytest.raises(ValueError, match="share"):
+            with_known_shells(mesh, functools.partial(copy.copy, other))
+        assert find_shells(other).shells[0].volume_m3 == pytest.approx(volume_m3)
+
+
+def test_the_record_of_an_import_keeps_no_shells_of_arrays_that_can_be_written_to() -> None:
+    box = trimesh.creation.box((1.0, 1.0, 1.0))
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+    assert find_shells(mesh).shells[0].volume_m3 == pytest.approx(1.0)
+    mesh.vertices_m.setflags(write=True)
+    mesh.vertices_m[:] *= 2.0
+    step = ProvenanceStep(name="import", timestamp=datetime(2026, 12, 4, tzinfo=UTC), parameters={})
+    imported = mesh.with_import("mm", step)
+    assert find_shells(imported).shells[0].volume_m3 == pytest.approx(8.0)

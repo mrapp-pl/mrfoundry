@@ -231,9 +231,15 @@ class SurfaceMesh:
     def with_import(self, source_unit: str, provenance: ProvenanceStep) -> SurfaceMesh:
         """Return this surface with the source unit and provenance of its import.
 
-        The coordinate arrays are shared, not copied (they are read-only).
+        The coordinate arrays are shared, not copied (they are read-only), and so are the shells
+        if the check of the import has found them.
         """
-        return replace(self, source_unit=source_unit, provenance=provenance)
+        # Imported here: the shells module builds on SurfaceMesh.
+        from mrfoundry.geometry.shells import with_known_shells
+
+        return with_known_shells(
+            self, lambda: replace(self, source_unit=source_unit, provenance=provenance)
+        )
 
     def to_trimesh(self) -> trimesh.Trimesh:
         """Return a trimesh copy of this surface (in meters)."""
