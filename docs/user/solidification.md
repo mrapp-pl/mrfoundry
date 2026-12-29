@@ -119,7 +119,8 @@ the run needs about 7.5 GB there. A very short run can need as much for its esti
 window the command says how much memory these steps can take before it starts them. On a computer with
 less memory add a limit in MB, for example `--max-memory-mb 4000`. If the run needs more, the command
 stops with a message. It stops as early as it can, so the message can name a part of the memory only:
-"at least". The program itself needs about 0.2 GB on top.
+"at least". The limit is not exact: while the grid of a casting with thin walls is made, the memory can
+reach nearly twice the limit, and the program itself needs about 0.2 GB on top.
 
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.

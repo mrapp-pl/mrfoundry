@@ -2226,7 +2226,7 @@ def test_a_memory_limit_refuses_a_large_grid_before_it_is_made(
         return fill(triangles_m, layout, *args, **kwargs)
 
     monkeypatch.setattr(generate, "fill_material", counted)
-    limit = 4 * 10**6
+    limit = 35 * 10**5
     # 0.6 m / 0.01 m and an empty layer on each side.
     cube = t0.cube(0.6).mesh
     with pytest.raises(RunRefusedError, match="grid of the casting has 238328 cells") as caught:
@@ -2234,16 +2234,25 @@ def test_a_memory_limit_refuses_a_large_grid_before_it_is_made(
     assert made == []
     assert "A coarser spacing_m takes less memory" in str(caught.value)
     assert caught.value.estimate.cells == 62**3
-    assert caught.value.estimate.memory_bytes == math.ceil(62**3 * 64 / 3)
+    assert caught.value.estimate.memory_bytes == 16 * 62**3
     assert caught.value.estimate.metal_cells is None
     # The automatic spacing starts coarse and is refused at the first pass that is too large.
-    wall, limit = ring(), 3 * 10**7
-    with pytest.raises(RunRefusedError, match=r"search for the thinnest wall.*With a spacing_m"):
+    wall, limit = ring(), 25 * 10**6
+    with pytest.raises(RunRefusedError, match=r"search for the thinnest wall.*coarse enough"):
         prepare_solidification(
             wall, inputs(spacing_m=None), limits=RunLimits(max_memory_bytes=limit)
         )
     assert made
-    assert all(cells * 64 / 3 <= limit for cells in made)
+    assert all(16 * cells <= limit for cells in made)
+
+
+def test_a_grid_for_a_known_wall_is_not_refused_as_a_search() -> None:
+    given = inputs(spacing_m=None, thinnest_wall_m=0.008)
+    with pytest.raises(RunRefusedError, match="the voxel grid of the casting has") as caught:
+        prepare_solidification(
+            t0.cube(0.3).mesh, given, limits=RunLimits(max_memory_bytes=20 * 10**6)
+        )
+    assert "search" not in str(caught.value)
 
 
 def test_a_memory_limit_refuses_a_domain_before_it_is_filled(

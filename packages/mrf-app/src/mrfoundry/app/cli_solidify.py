@@ -297,7 +297,10 @@ def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
         "--max-memory-mb",
         type=positive_length,
         metavar="N",
-        help="do not start a run that is estimated to need more memory, in MB (10^6 bytes)",
+        help=(
+            "do not start a run that is estimated to need more memory, in MB (10^6 bytes); making "
+            "the voxel grid of thin walls can take nearly twice as much before the run is refused"
+        ),
     )
     parser.add_argument(
         "--threads",

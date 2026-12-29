@@ -52,7 +52,8 @@ the memory before the trial starts. A run above ``max_memory_bytes`` is refused 
 known: before a pass of the grid of the casting and before the box of a body is filled
 (:data:`~mrfoundry.mesh.generate.FILL_BYTES_PER_CELL`), before the cells of the domain are filled,
 and before the trial. How much a pass of the grid takes beyond its fill depends on the casting and
-is not checked: measured up to 30 bytes per cell in all, for a wall of one voxel.
+is not checked: measured up to 30 bytes per cell in all, for thin walls, and up to 293 MB for the
+surface samples of the fill check, whatever the grid.
 
 Time step
 ---------
@@ -1233,13 +1234,16 @@ def prepare_solidification(
             max_cells=max_cells,
         )
 
+    searching = inputs.spacing_m is None and inputs.thinnest_wall_m is None
     try:
         grid = generate_voxel_grid(
             mesh,
             inputs.spacing_m,
             thinnest_wall_m=inputs.thinnest_wall_m,
             max_cells=limits.max_cells,
-            check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs),
+            check_cell_count=lambda cells: _refuse_large_grid(
+                cells, limits, inputs, searching=searching
+            ),
         )
     except CellLimitError as error:
         if inputs.spacing_m is None:
@@ -2241,22 +2245,31 @@ def _refuse_large_fill(
     what: str, cells: int, limits: RunLimits, settings: RunSettings, remedy: str
 ) -> None:
     """Refuse the run if to fill the ``cells`` of ``what`` takes more than the memory limit."""
-    memory = math.ceil(cells * FILL_BYTES_PER_CELL)
+    memory = cells * FILL_BYTES_PER_CELL
     if limits.max_memory_bytes is not None and memory > limits.max_memory_bytes:
         exceeded = (
-            f"{what} has {cells} cells, and to fill it takes about {memory} bytes of memory, above "
-            f"the limit of {limits.max_memory_bytes} bytes; the run itself can need more"
+            f"{what} has {cells} cells, and to fill it takes at least {memory} bytes of memory, "
+            f"above the limit of {limits.max_memory_bytes} bytes; the run itself can need more"
         )
         estimate = RunEstimate(cells, None, memory)
         raise RunRefusedError(estimate, [exceeded], settings, remedy=remedy)
 
 
-def _refuse_large_grid(cells: int, limits: RunLimits, inputs: SolidificationInputs) -> None:
-    """Refuse the run if a pass of the grid of the casting takes more than the memory limit."""
+def _refuse_large_grid(
+    cells: int, limits: RunLimits, inputs: SolidificationInputs, *, searching: bool = False
+) -> None:
+    """Refuse the run if a pass of the grid of the casting takes more than the memory limit.
+
+    ``searching``: the pass belongs to the search for the thinnest wall, whose grids can be much
+    finer than that of the run.
+    """
     what, remedy = "the voxel grid of the casting", "A coarser spacing_m takes less memory"
-    if inputs.spacing_m is None:
+    if searching:
         what = "a voxel grid that the search for the thinnest wall needs"
-        remedy = "With a spacing_m there is no search"
+        remedy = (
+            "Give a spacing_m that is coarse enough, or thinnest_wall_m if you know the wall: "
+            "then there is no search"
+        )
     _refuse_large_fill(what, cells, limits, inputs.settings, remedy)
 
 

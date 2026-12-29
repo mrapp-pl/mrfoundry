@@ -290,6 +290,7 @@ __all__ = [
     "CONFIRMED_REFINEMENT_RATIO",
     "DEFAULT_ALIGNMENT",
     "ESTIMATE_STABILITY_VOXELS",
+    "FILL_BYTES_PER_CELL",
     "HIDDEN_RIDGE_REFINEMENT_RATIO",
     "HIDDEN_RIDGE_RESOLVED_VOXELS",
     "MAX_CELLS",
@@ -317,10 +318,10 @@ PEAK_BYTES_PER_CELL = (
 cell (41): the ridge test with every cell a candidate, the largest step (module docstring,
 "Memory"). Derived from the array types, not a physical constant."""
 
-FILL_BYTES_PER_CELL = 4 / 3 * (np.dtype(np.int64).itemsize + np.dtype(np.float64).itemsize)
-"""Working memory of the fill alone, in bytes per cell (21.3), derived in the module docstring,
-"Memory". Every pass needs about this much; a thin wall needs more for the thinnest-wall estimate,
-which is not known before the pass. Not a physical constant."""
+FILL_BYTES_PER_CELL = np.dtype(np.int64).itemsize + np.dtype(np.float64).itemsize
+"""Least working memory of a pass, in bytes per cell (16): the two arrays of the fill (module
+docstring, "Memory"), without their one layer more than the grid. The thinnest-wall estimate can
+take more, but how much is not known before the pass. Not a physical constant."""
 
 DEFAULT_ALIGNMENT = Alignment(bounding_box=True)
 """Default placement: bounding-box faces on voxel faces."""
