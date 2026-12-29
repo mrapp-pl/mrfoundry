@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import os
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -40,6 +41,11 @@ _TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
 if _TESTS_DIRECTORY not in sys.path:
     sys.path.append(_TESTS_DIRECTORY)
 window_tests = importlib.import_module("test_solidification_results_window")
+
+_needs_opengl = pytest.mark.skipif(
+    sys.platform == "win32" and "CI" in os.environ,
+    reason="the Windows CI runners cannot create a VTK OpenGL context",
+)
 
 _VIEW, _CURVES, _VALUES = range(3)
 _ZERO_CELSIUS_K = 273.15
@@ -259,27 +265,35 @@ def test_each_curve_is_drawn_where_its_values_are(
 def test_the_marker_is_drawn_at_its_time(
     qapp: QApplication, window: SolidificationResultsWindow
 ) -> None:
+    from PySide6.QtGui import QPalette
+
     window.tabs.setCurrentIndex(_CURVES)
     qapp.processEvents()
     plot = window.curves_page.plot
+    palette = plot.palette()
+    color = palette.text().color()
+    color.setAlpha(228)  # as a style can do it
+    palette.setColor(QPalette.ColorRole.Text, color)
+    plot.setPalette(palette)
     assert window.player is not None
-    places = []
+    places, images = [], []
     for frame in (0, 1):
         window.player.set_frame(frame)
-        x = plot.position(_frame_time_s(window), 300.0).x()
-        image = plot.grab().toImage()
-        ratio = image.devicePixelRatio()
-        # The head of the marker stands above the axes, where nothing else is black.
-        row = round((plot.plot_area().top() - 2) * ratio)
-        text = plot.palette().text().color().name()
-        dark = [
+        places.append(plot.position(_frame_time_s(window), 300.0).x())
+        images.append(plot.grab().toImage())
+    assert places[0] + 10 < places[1]
+    ratio = images[0].devicePixelRatio()
+    # Only the marker differs between the two pictures: at its head, and on the line.
+    for y in (plot.plot_area().top() - 2, plot.plot_area().center().y()):
+        row = round(y * ratio)
+        changed = [
             column / ratio
-            for column in range(image.width())
-            if image.pixelColor(column, row).name() == text
+            for column in range(images[0].width())
+            if images[0].pixelColor(column, row) != images[1].pixelColor(column, row)
         ]
-        assert any(abs(column - x) <= 2 for column in dark)
-        places.append(x)
-    assert places[0] < places[1]
+        for place in places:
+            assert any(abs(column - place) <= 2 for column in changed)
+        assert all(min(abs(column - place) for place in places) <= 5 for column in changed)
 
 
 @pytest.fixture
@@ -432,7 +446,7 @@ def test_the_tabs_show_one_part_at_a_time(
 ) -> None:
     window = make_window(view_3d=True)
     assert not window.tabs.isEnabled()
-    window.show()
+    # Not shown: the Windows CI runners cannot create the OpenGL context of a shown 3D view.
     assert window_tests._open(qapp, window, results)
     assert window.tabs.isEnabled()
     qapp.processEvents()  # the layout shows a new player
@@ -633,6 +647,7 @@ def test_tab_reaches_the_curves_between_the_tabs_and_the_player(
         assert part.accessibleName()
 
 
+@pytest.mark.parametrize("view_3d", [False, pytest.param(True, marks=_needs_opengl)])
 @pytest.mark.parametrize("language", ["en", "pl"])
 @pytest.mark.parametrize("scale", [1.0, 1.25])
 def test_no_tab_makes_the_window_too_high_or_wide(
@@ -644,6 +659,7 @@ def test_no_tab_makes_the_window_too_high_or_wide(
     monkeypatch: pytest.MonkeyPatch,
     language: str,
     scale: float,
+    view_3d: bool,
 ) -> None:
     from mrfoundry.app.solidification_series import load_playback
 
@@ -654,7 +670,7 @@ def test_no_tab_makes_the_window_too_high_or_wide(
 
     monkeypatch.setattr("mrfoundry.app.solidification_results_window.load_playback", read)
     switcher.set_language(language)
-    window = make_window(view_3d=True)
+    window = make_window(view_3d=view_3d)
     font = window.font()
     font.setPointSizeF(font.pointSizeF() * scale)
     window.setFont(font)
