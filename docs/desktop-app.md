@@ -465,7 +465,8 @@ change in the folder after the estimate is not noticed: press **Estimate** again
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
 several of these windows can be open to compare runs. It needs no project. A file that cannot be read gives
-a message in that window.
+a message in that window. The 3D view of such a window has keys that move the camera, see
+[The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
 
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no

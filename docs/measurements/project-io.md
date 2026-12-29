@@ -96,6 +96,26 @@ Growth of the peak between neighboring sizes (difference of the peaks divided by
 - The whole-process value per voxel (fourth column) is not the growth: it includes a fixed part (interpreter, libraries; about 365 MiB, the intercept of the linear growth above 7.3 million voxels; the whole peak at the smallest size is 413 MiB), so it falls with size.
 - **Cross-check:** the `analyze` phase of `tools/bench_project_io.py` in the same session gave peaks within 0.4 % of the table (414.5, 496.3, 669.5, 951.9 and 1380.8 MiB). On Linux at `c9ac2db` the other phases of that tool were not usable for memory: their `baseline_peak_bytes` grew with the size (from 372 to 425 MiB) and equaled `peak_bytes` in most of them. The max RSS of the child process started from the peak of the parent process of the tool, so a phase that used less memory than the parent reported the parent's peak. (Linux carries the high-water RSS of the parent into the `ru_maxrss` of the child at exec.) The `analyze` peaks lie above that value and agree with the separate script, so they are not affected. Since #897 (`9d60ad1`, 2026-12-12) the tool reads the child's own `VmHWM` from `/proc/self/status` on Linux instead of `ru_maxrss`; a single re-run on Linux at `4eef165` (`--edge-voxels 16 64 --repeat 1`, not recorded; a second run shifted the values by a few tenths of a MiB) gave a baseline of 106.5 to 106.8 MiB for every phase at both sizes, and the phases other than `analyze` reported their own peaks (save, load and field 107.1 to 111.1 MiB, report 111.9 to 112.1 MiB, info 367.6 to 367.8 MiB).
 
+## Size of the stored field with the exact distance (2026-12-29, Linux)
+
+Since analysis version 5 (2026-12-24) the field holds the exact distance to the surface instead of the distance to the nearest outside voxel center. The file sizes above are from before that, so the sizes were measured again (issue #3064). The times and the peaks in the raw file come from one run per phase and are not used here.
+
+- **Date and commit:** 2026-12-29, `6530d490` (`origin/main`, analysis version 6), nothing changed in the packages.
+- **Machine:** Linux cloud container, Ubuntu 24.04.5 LTS, kernel 6.18.44, Intel Xeon Processor @ 2.30GHz (4 cores), 16 087 MiB RAM; Python 3.13.18, NumPy 2.5.5, SciPy 1.18.1.
+- **Model:** the T0 sphere of the tool, 5120 triangles, 200 mm bounding box, as in the tables above.
+- **Command** (from the repository root): `uv run python tools/bench_project_io.py --edge-voxels 32 64 128 192 256 --repeat 1 --out docs/measurements/data/stored-field-2026-12-29/bench_project_io.json`
+- **Raw output:** [`bench_project_io.json`](data/stored-field-2026-12-29/bench_project_io.json)
+
+| edge voxels | voxels | `.npz` bytes | `.npz` MiB | `.npz` B/voxel | `.mrcast` bytes | `.npz` MiB on 2026-12-07 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 32 | 39 304 | 17 789 | < 0.1 | 0.453 | 90 725 | < 0.1 |
+| 64 | 287 496 | 178 886 | 0.2 | 0.622 | 216 136 | 0.1 |
+| 128 | 2 197 000 | 1 947 895 | 1.9 | 0.887 | 1 577 537 | 1.0 |
+| 192 | 7 301 384 | 8 236 428 | 7.9 | 1.128 | 6 406 261 | 4.4 |
+| 256 | 17 173 512 | 21 100 855 | 20.1 | 1.229 | 16 266 346 | 12.1 |
+
+At 256 edge voxels the file is 1.7 times as large as before. It is still 3.3 times smaller than the raw field (4 bytes per voxel), and the bytes per voxel still grow with the grid.
+
 ## Measured: incompressible content (worst case for size)
 
 `mrf` never writes an incompressible field, but this is the worst case for the limit and for the time. A random-bytes blob stands in for a `results/*.npz` of that size, written with `save_project` and read with `load_project` (`--blob-mib`; the small project of the child was loaded first, so the peaks include about 420 MiB of baseline).
