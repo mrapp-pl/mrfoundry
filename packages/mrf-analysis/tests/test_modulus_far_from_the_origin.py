@@ -103,6 +103,49 @@ def test_shared_curved_surfaces_with_other_facets_count_once(
     assert modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=6e-3)
 
 
+@pytest.mark.parametrize("distance_mm", [0.0, 4000.0, 5000.0])
+def test_a_shared_curved_surface_of_long_bars_counts_once(
+    tmp_path: Path, distance_mm: float
+) -> None:
+    # Two bars of 2 m, one reaching 1 m into the other (issue #2976). Less than two diagonals from
+    # the origin their contact tolerance is that of a model at the origin, but rounding tilts their
+    # facets of 0.33 mm by up to 0.003. Without the tilt the area was 1.4 % too large at 5 m.
+    sections, radius_mm = 96, 5.0
+    bars = [
+        trimesh.creation.cylinder(radius=radius_mm, height=2000.0, sections=sections)
+        for _ in range(2)
+    ]
+    bars[1].apply_translation([0.0, 0.0, 1000.0])
+    mesh = _read_stl(tmp_path, bars, distance_mm, 3.0)
+
+    modulus = casting_modulus(generate_voxel_grid(mesh, 4e-3).grid, mesh)
+
+    half_angle = math.pi / sections
+    side_mm2 = 2.0 * sections * radius_mm * math.sin(half_angle) * 3000.0
+    end_mm2 = sections * radius_mm**2 * math.sin(half_angle) * math.cos(half_angle)
+    assert modulus.cooling_area_m2 == pytest.approx((side_mm2 + 2.0 * end_mm2) * 1e-6, rel=1e-4)
+
+
+@pytest.mark.parametrize("strip_first", [True, False])
+@pytest.mark.parametrize("angle_deg", [3.0, 23.0, 63.0])
+def test_a_narrow_face_flush_with_a_wide_one_counts_once(
+    tmp_path: Path, strip_first: bool, angle_deg: float
+) -> None:
+    # The wide search is made for the narrow triangles only: here one of each kind form the pair.
+    block = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [1000.0, 100.0, 20.0]])
+    strip = trimesh.creation.box(bounds=[[100.0, 0.0, 5.0], [900.0, 50.0, 5.05]])
+    parts = [strip, block] if strip_first else [block, strip]
+    mesh = _read_stl(tmp_path, parts, 1000.0, angle_deg)
+    extra_tilt = surface_attribution._extra_tilt_rad(mesh)
+    assert extra_tilt.min() == 0.0 < extra_tilt.max()
+
+    modulus = casting_modulus(generate_voxel_grid(mesh, 5e-3).grid, mesh)
+
+    # The block alone; a strip that counts twice adds 40 mm2. With the strip first, the samples of
+    # the wide face meet it only roughly: 12 mm2.
+    assert modulus.cooling_area_m2 == pytest.approx(244000e-6, abs=15e-6)
+
+
 def test_the_search_for_shared_surface_widens_only_far_from_the_origin() -> None:
     # A wider search takes longer, so a model near the origin keeps the narrow one.
     def extra_tilt(distance_m: float) -> float:
@@ -112,3 +155,15 @@ def test_the_search_for_shared_surface_widens_only_far_from_the_origin() -> None
 
     assert extra_tilt(0.0) == extra_tilt(0.15) == 0.0
     assert 0.0 < extra_tilt(1.0) < extra_tilt(10.0) < 1e-3
+
+
+def test_near_the_origin_only_narrow_triangles_get_a_wider_search() -> None:
+    def extra_tilt(width_m: float) -> float:
+        box = trimesh.creation.box(bounds=[[1.0] * 3, [2.0, 2.0, 1.0 + width_m]])
+        mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+        return float(surface_attribution._extra_tilt_rad(mesh).max())
+
+    # Rounding tilts a triangle by about two steps of 1.2e-7 m times 2 m over its width.
+    assert extra_tilt(1e-3) == 0.0
+    assert extra_tilt(1e-4) == pytest.approx(4.8e-3 - 0.5e-3, rel=0.05)
+    assert extra_tilt(1e-5) == surface_attribution._MAX_ROUNDING_TILT_RAD

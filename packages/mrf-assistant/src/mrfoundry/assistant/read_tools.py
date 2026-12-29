@@ -51,9 +51,11 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.analysis.stored_analysis import (
     IMPORT_QUANTITY,
+    grid_of_another_size,
     predates_grid_checks,
     predates_triangle_repair,
     turned_since_stored,
+    with_casting_named,
     without_unturned_triangles,
 )
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
@@ -564,11 +566,10 @@ def _without_other_advice(
     )
 
 
-def _hot_spots(
-    inputs: AnalysisInput,
-    context: ToolContext,
-    check_grid: Callable[[VoxelGrid], None] | None = None,
-) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, float | None, tuple[LoggedWarning, ...]]:
+def _analysis_of_the_model(
+    inputs: AnalysisInput, context: ToolContext
+) -> tuple[int, AnalysisRecord]:
+    """The number and the record of the analysis, if it is one of the model as it is read today."""
     number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
     imported = context.imported
     analyzed = record.input_model
@@ -580,13 +581,31 @@ def _hot_spots(
             f"analysis {number} was made with another casting model or length unit than the one "
             f"in the project; {_new_analysis_advice(number, context)}"
         )
+    x, y, z = (float(side) for side in imported.mesh.extent_m)
+    if grid_of_another_size(record, (x, y, z)) is not None:
+        raise ToolRefusedError(
+            f"analysis {number} was calculated with the casting model in another size than the one "
+            f"it is read in today; {_stored_values_advice(number, record, context)}"
+        )
+    return number, record
+
+
+def _hot_spots(
+    inputs: AnalysisInput,
+    context: ToolContext,
+    check_grid: Callable[[VoxelGrid], None] | None = None,
+) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, float | None, tuple[LoggedWarning, ...]]:
+    number, record = _analysis_of_the_model(inputs, context)
+    imported = context.imported
     field = load_distance_field(context.loaded, record)
     if check_grid is not None:  # before the slow part
         check_grid(field.grid)
     context.raise_if_cancelled()
     result = analyze_hot_spots(field, imported.mesh)
     context.raise_if_cancelled()
-    stored = without_unturned_triangles(record.warnings, record, imported.warnings)
+    stored = with_casting_named(
+        without_unturned_triangles(record.warnings, record, imported.warnings)
+    )
     about_version = _analysis_version_warnings(
         record, _stored_values_advice(number, record, context)
     )
@@ -1060,7 +1079,8 @@ def _routes(result: FeedingZoneAnalysis, risers: SelectedRisers) -> FeedingAnaly
 
 def _feeding_routes(inputs: AnalysisInput, context: ToolContext) -> ToolResult[FeedingRoutes]:
     _model_reference(context)
-    number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
+    # The model first: selecting zones of an analysis that is refused would be useless work.
+    number, record = _analysis_of_the_model(inputs, context)
     risers = _risers_of(number, record, context)  # before the slow part
     _, _, result, shortfall_m, warnings = _hot_spots(inputs, context)
     feeding = _routes(result, risers)

@@ -7,6 +7,7 @@ from the integral of ``S(z) / sqrt(H - z)`` over the height, solved by hand with
 
 import itertools
 import math
+import re
 import sys
 from collections.abc import Callable
 from fractions import Fraction
@@ -282,6 +283,31 @@ def test_a_metal_level_below_the_top_gives_the_part_that_fills_and_a_warning() -
     assert warning.value == 0.1
     assert warning.valid_range == ValidityRange(min=0.4, max=math.inf, unit="m")
     assert f"fills is {result.value.filled_volume_fraction}" in warning.message
+
+
+def test_the_numbers_of_the_warning_are_rounded_but_differ_where_they_do() -> None:
+    # Issue #2990: "0.07000000074505806 m" and "0.7999999955296517".
+    def message(head_m: float, top_m: float) -> str:
+        result = effective_head_from_fill_profile(
+            head_m, levels_above_gate_m=[-0.03, top_m], cumulative_volumes_m3=[0.0, 0.001]
+        )
+        (warning,) = result.warnings
+        assert warning.value == head_m
+        return warning.message
+
+    text = message(0.05, 0.07000000074505806)
+    assert "H = 0.05 m is below the top of the casting, 0.07 m above" in text
+    assert "volume that fills is 0.8, and" in text
+    text = message(0.07, 0.07000000074505806)
+    assert "H = 0.07 m is below the top of the casting, 0.070000001 m above" in text
+    share = re.search(r"volume that fills is (\S+), and", text)
+    assert share is not None
+    assert 0.99 < float(share[1]) < 1.0
+
+    with pytest.raises(ValueError, match=r"H = 0\.05 m does not reach .* 0\.07 m above the gate"):
+        effective_head_from_fill_profile(
+            0.05, levels_above_gate_m=[0.07000000074505806, 0.1], cumulative_volumes_m3=[0.0, 0.001]
+        )
 
 
 def test_a_metal_level_at_the_top_fills_the_casting() -> None:

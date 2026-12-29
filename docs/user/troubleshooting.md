@@ -700,6 +700,7 @@ be stored" instead; see
 | --- | --- | --- | --- |
 | "The computation process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or closing other programs can help." | `the computation stopped unexpectedly (exit code N)`; on Linux also the signal, for example `signal SIGKILL, possibly the system's out-of-memory killer` | The system or another program ended the process that computes, or it crashed. The program cannot tell which. If the dialog is "Analysis may not be stored", the process ended while the result was being stored: open the project again first, see [the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project). Otherwise close other programs and run the step again; if it stops again, analyze with a larger voxel spacing. **Find hot spots** and **Check convergence (h/2)** can give this reason too. | `mrf-app/src/mrfoundry/app/solver_process.py` (`JobCrashedError`) |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
+| "The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, or a part runs through itself. In CAD, join voids that overlap into one, keep every void inside its body and repair parts that run through themselves. Then import the model again." | `parts of the model take away more material than there is on this voxel grid: voids overlap, a void reaches out of its body, or a part runs through itself; in CAD, join voids that overlap into one, keep every void inside its body and repair parts that run through themselves, then import the model again` | Every void takes its volume away once, so the overlap of two voids is taken away twice. In a part with thin walls this can be more than all its metal. Another voxel spacing can avoid the message, but the volume is wrong at every spacing. | `mrf-mesh/src/mrfoundry/mesh/errors.py` (`NegativeMaterialError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
 
@@ -815,8 +816,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The surface of the casting is large for this voxel spacing: ..." The area of a small feeding zone
   and its modulus are less certain. A finer spacing does not help; a coarser one
   removes the warning, but the borders are then as coarse as its voxels.
-- "The solidification modulus is undefined: ..." The region has no voxel or touches no casting
-  surface.
+- "The solidification modulus is undefined: ..." The casting or the zone has no voxel or
+  touches no casting surface.
 - "No voxel center lies inside the solid; the spacing is too coarse."
 - "The model lies far from the origin compared with the voxel spacing: ..." The
   coordinates of the model are so large compared with the voxel spacing that rounding them, as an
@@ -991,8 +992,8 @@ number but not a zone label gives one `error:` line without the usage text, also
 - **Cause:** the time and the memory grow with the voxels in the metal and with the cells of the
   whole box around the solid, so a thin or turned casting needs more than its metal suggests. Many
   triangles add time. On the measured shapes the step alone took 0.65 s (block, 1.0 x 10^6 voxels in
-  the metal) to 30 s (thin turned housing, 8.1 x 10^7 cells in the box), and 82 s for a plate with
-  1 290 432 triangles, on one Linux computer (39 s and 100 s in the window, on another one). The memory
+  the metal) to 30 s (thin turned housing, 8.1 x 10^7 cells in the box), on one Linux computer. A plate with 1 290 432 triangles took
+  27 to 34 s on another, faster one, and 36 s in the window. The memory
   estimate for the step in one process, as in this command, is 18 bytes per cell of the box plus 42 bytes per voxel in the metal; the app needs
   more, because it runs the step in a child process. Sources and more rows:
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones). The command

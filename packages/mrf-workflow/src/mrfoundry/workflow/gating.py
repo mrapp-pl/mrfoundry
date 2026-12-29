@@ -115,6 +115,7 @@ from mrfoundry.analysis.gating_inputs import (
     mass_balance,
     snap_ingates,
 )
+from mrfoundry.core.limit_text import distinct_texts
 from mrfoundry.core.profile import EffectiveHeadMethod
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.units import format_significant, m2_to_cm2
@@ -654,9 +655,10 @@ def calculate_gating(
     heights = steps.take(casting_heights(mesh, up, gate_level_m=inputs.gate_level_m))
     metal_level = check_finite(inputs.metal_level_m, name="metal_level_m")
     if metal_level <= heights.reference_level_m:
+        level_text, gate_text = distinct_texts(metal_level, heights.reference_level_m)
         raise ValueError(
-            f"the metal level, {metal_level} m, must be above the reference gate level, "
-            f"{heights.reference_level_m} m: no metal flows into the casting"
+            f"the metal level, {level_text} m, must be above the reference gate level, "
+            f"{gate_text} m: no metal flows into the casting"
         )
     head = metal_level - heights.reference_level_m
     profile = steps.take(

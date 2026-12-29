@@ -189,6 +189,61 @@ def test_stored_warning_about_a_closed_gap_is_printed(
     assert _warning_total(captured.out) == 1
 
 
+# Meters. A block, a bar, a block and a fin of 1 mm that no voxel of 5 mm finds.
+FIN = ((0.18, 0.0, 0.0306), (0.23, 0.06, 0.0316))
+TWO_BLOCKS_AND_FIN = [
+    ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+    ((0.06, 0.02, 0.02), (0.13, 0.04, 0.04)),
+    ((0.13, 0.0, 0.0), (0.18, 0.06, 0.06)),
+    FIN,
+]
+
+
+def _surface_of(err: str) -> list[str]:
+    """What each warning about missing cooling surface is about."""
+    return re.findall(r"cooling surface of (.+?) has no voxel", err)
+
+
+def _call_the_casting_region_1(project: Path) -> None:
+    """Give the stored warnings the words of a version before issue #2641."""
+    loaded = load_project(project)
+    record = loaded.project.analyses[0]
+    warnings = tuple(
+        w.model_copy(update={"message": w.message.replace("of the casting has", "of region 1 has")})
+        for w in record.warnings
+    )
+    assert warnings != tuple(record.warnings)
+    changed = record.model_copy(update={"warnings": warnings})
+    save_project(loaded.project.model_copy(update={"analyses": [changed]}), project, loaded.files)
+
+
+def test_a_warning_about_the_modulus_names_the_casting_or_the_zone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2641: the one of the casting and that of zone 1 both said "region 1"."""
+    project = _project(tmp_path, TWO_BLOCKS_AND_FIN, "fin", spacing_mm="5")
+    assert _surface_of(capsys.readouterr().err) == ["the casting"]
+    for _old in (False, True):
+        assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+        assert _surface_of(capsys.readouterr().err) == ["the casting", "zone 1", "zone 2"]
+        if not _old:
+            _call_the_casting_region_1(project)
+
+
+def test_the_warning_of_a_casting_with_one_zone_is_printed_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _project(tmp_path, TWO_BLOCKS_AND_FIN[2:], "block", spacing_mm="5")
+    capsys.readouterr()
+    for _old in (False, True):
+        assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+        out, err = capsys.readouterr()
+        assert "zones: 1" in out
+        assert _surface_of(err) == ["the casting"]
+        if not _old:
+            _call_the_casting_region_1(project)
+
+
 def test_the_notice_of_an_old_distance_field_comes_first(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -727,7 +782,8 @@ def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
         "took about 5.0 to 41.4 s on the measurement computer for shapes with few triangles and "
         "1 million inside voxels or more at h; a model with many triangles can take longer, even "
         "with fewer voxels; memory estimate about 1.1 GiB, from the cells of the box and the "
-        "inside voxels at h; the figures come from one computer only and are a rough guide\n"
+        "inside voxels at h; each figure comes from one computer only and is a rough guide: a "
+        "slower computer takes longer\n"
     )
 
 

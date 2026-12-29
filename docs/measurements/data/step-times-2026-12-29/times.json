@@ -1,0 +1,21 @@
+[
+ {"model": "block_5e6", "job": "hot", "threads": 4, "inside_voxels": 5069638, "cells": 5256240, "triangles": 12, "seconds": [3.12, 2.92, 2.7], "one_process_seconds": [2.25, 2.16, 2.0]},
+ {"model": "large_stl", "job": "hot", "threads": 4, "inside_voxels": 4985214, "cells": 46957680, "triangles": 1290432, "seconds": [37.37, 35.86, 33.54], "one_process_seconds": [35.24, 34.02, 32.78]},
+ {"model": "block_3e7", "job": "hot", "threads": 4, "inside_voxels": 30233088, "cells": 30843512, "triangles": 12, "seconds": [13.37, 13.01, 12.59]},
+ {"model": "plate_5e6", "job": "hot", "threads": 4, "inside_voxels": 5062423, "cells": 22069308, "triangles": 12, "seconds": [9.09, 8.56, 8.4]},
+ {"model": "plate_1e7", "job": "hot", "threads": 4, "inside_voxels": 10076709, "cells": 43746801, "triangles": 12, "seconds": [18.28, 16.77, 17.17]},
+ {"model": "housing_42e6", "job": "hot", "threads": 4, "inside_voxels": 1578820, "cells": 42549834, "triangles": 1238, "seconds": [17.59, 16.12, 16.13]},
+ {"model": "housing_81e6", "job": "hot", "threads": 4, "inside_voxels": 3020222, "cells": 81120360, "triangles": 1238, "seconds": [30.13, 28.26, 28.86]},
+ {"model": "large_step", "job": "hot", "threads": 4, "inside_voxels": 4971628, "cells": 46957680, "triangles": 8332, "seconds": [21.84, 21.31, 20.86], "one_process_seconds": [20.61, 19.74, 20.18]},
+ {"model": "large_bodies", "job": "hot", "threads": 4, "inside_voxels": 4984236, "cells": 46957680, "triangles": 30732, "seconds": [28.23, 27.25, 26.43]},
+ {"model": "block_1e6", "job": "conv", "threads": 4, "inside_voxels": 1029000, "cells": 1093968, "triangles": 12, "seconds": [5.07, 5.05, 5.01], "one_process_seconds": [4.38, 4.28, 4.29]},
+ {"model": "large_step_1e6", "job": "conv", "threads": 4, "inside_voxels": 1017165, "cells": 9726600, "triangles": 8332, "seconds": [38.08, 37.67, 37.1], "one_process_seconds": [33.0, 32.53, 31.71]},
+ {"model": "block_1e6", "job": "conv", "threads": 1, "inside_voxels": 1029000, "cells": 1093968, "triangles": 12, "seconds": [6.14, 5.78, 5.93], "one_process_seconds": [5.27, 5.05, 5.0]},
+ {"model": "large_step_1e6", "job": "conv", "threads": 1, "inside_voxels": 1017165, "cells": 9726600, "triangles": 8332, "seconds": [42.99, 41.68, 40.91], "one_process_seconds": [37.24, 35.32, 36.05]},
+ {"model": "block_3e6_h", "job": "conv", "threads": 4, "inside_voxels": 3000000, "cells": 3131808, "triangles": 12, "seconds": [13.57, 12.69, 12.79]},
+ {"model": "plate_1e6", "job": "conv", "threads": 4, "inside_voxels": 1022183, "cells": 4524760, "triangles": 12, "seconds": [14.72, 13.86, 15.3]},
+ {"model": "usual_bodies", "job": "conv", "threads": 4, "inside_voxels": 1010964, "cells": 8273265, "triangles": 6156, "seconds": [32.1, 30.54, 31.65]},
+ {"model": "block_3e6_h", "job": "conv", "threads": 1, "inside_voxels": 3000000, "cells": 3131808, "triangles": 12, "seconds": [15.7, 14.75, 16.26]},
+ {"model": "plate_1e6", "job": "conv", "threads": 1, "inside_voxels": 1022183, "cells": 4524760, "triangles": 12, "seconds": [15.45, 14.23, 15.5]},
+ {"model": "usual_bodies", "job": "conv", "threads": 1, "inside_voxels": 1010964, "cells": 8273265, "triangles": 6156, "seconds": [37.79, 35.5, 35.89]}
+]
