@@ -164,8 +164,9 @@ the case in practice:
 - where bodies meet on a round face, for example a neck cut to the round of a cylinder: from a STEP
   file as from an STL file, and however the model lies.
 
-Bodies that only touch on a flat face keep the exact volume from a STEP file. From an STL file, which
-rounds the coordinates, they mostly lose it when the contact face is tilted against the axes.
+Bodies that only touch on a flat face keep the exact volume, from a STEP file as from an STL file. A
+round body that lies on a flat face touches it along a line only; from an STL file, this can still
+count as an overlap. So can any contact in a text STL file with few decimals (four or fewer, in mm).
 
 Models whose surface is not closed or whose triangles do not all face the same way are counted in
 whole voxels too. A single zone can then be several percent off, in measured cases up to 10 %, and
