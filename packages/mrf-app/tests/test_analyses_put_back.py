@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import trimesh
 
-from mrfoundry.app import analysis_worker, child_jobs, cli
+from mrfoundry.app import analysis_worker, background_jobs, child_jobs, cli
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.solver_process import JobCrashedError
@@ -72,6 +72,9 @@ _SAVE_AND_REOPEN = {
         + _SAVE_KEEPS
     ),
 }
+
+_SAVE_FAILED = "Cannot save project"
+_UNSAVED = "Unsaved changes"
 
 _NOT_RUN = "Analysis not run"
 _NO_REPORT = "Cannot export report"
@@ -535,6 +538,120 @@ def test_without_earlier_analyses_the_advice_is_only_to_open_the_project_again(
     window.maybe_save_changes(lambda: window.open_project(project))
     _finish_job(window)
     assert _rows(window) == 1
+
+
+def _save_fails(window: "MainWindow", monkeypatch: pytest.MonkeyPatch) -> None:
+    """File > Save while another program has the project file in use."""
+
+    def in_use(_path: Path) -> None:
+        raise PermissionError(errno.EACCES, "in use")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(background_jobs, "load_project", in_use)
+        _save(window)
+
+
+@pytest.fixture
+def questions(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The title of every question, which is answered with Cancel."""
+    from PySide6.QtWidgets import QMessageBox
+
+    asked: list[str] = []
+
+    def cancel(_parent: object, title: str, *_args: object) -> QMessageBox.StandardButton:
+        asked.append(title)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", cancel)
+    return asked
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_after_a_failed_save_the_window_asks_before_it_drops_the_earlier_analyses(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    questions: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+) -> None:
+    """Issue #3073: what kept the window from reading the file makes the advised save fail too."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    _analyze_without_reading_back(window, monkeypatch, title)
+    assert not window.is_modified  # normally the file has them
+
+    _save_fails(window, monkeypatch)
+
+    assert [shown for shown, _text in dialogs] == [title, _SAVE_FAILED]
+    assert _spacings_mm(load_project(project)) == [4.0]  # only the window holds the earlier one
+    assert window.is_modified
+
+    # Open, New project and closing the window ask; Cancel keeps the analysis in the window.
+    assert not window.open_recent_project(project)
+    model = project.with_name("box.stl")
+    monkeypatch.setattr(window, "ask_stl_unit", lambda _name: "mm")
+    monkeypatch.setattr(window, "ask_project_target", lambda _m: project.with_name("n.mrcast"))
+    assert not window.new_project_from_model(model)
+    assert not window.close()
+    assert questions == [_UNSAVED] * 3
+    assert not window.is_busy
+    assert _rows(window) == 1
+
+    _save_fails(window, monkeypatch)  # still asks after a second failed save
+    assert window.is_modified
+
+    _save(window)
+    assert not window.is_modified
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+    assert window.open_recent_project(project)
+    _finish_job(window)
+    assert questions == [_UNSAVED] * 3  # no question after a save that worked
+    assert _rows(window) == 2
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_after_a_failed_save_without_earlier_analyses_nothing_is_asked(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    questions: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+) -> None:
+    _analyze_without_reading_back(window, monkeypatch, title)
+    _save_fails(window, monkeypatch)
+
+    assert [shown for shown, _text in dialogs] == [title, _SAVE_FAILED]
+    assert not window.is_modified
+    assert window.open_recent_project(project)
+    _finish_job(window)
+    assert questions == []
+    assert _rows(window) == 1  # the new analysis, which the window had not read
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_another_failed_save_does_not_make_the_analyses_an_unsaved_change(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    replaced: bool,
+) -> None:
+    """Without an unread result, also after "Analysis not run", a failed save changes nothing."""
+    _analyze(window, _COARSE)
+    if replaced:
+        _replace_by_another_model(project)
+        _start_refused(window, _NOT_RUN, project.with_name("r.html"))
+        _save(window)
+    else:
+        _save_fails(window, monkeypatch)
+
+    assert [shown for shown, _text in dialogs] == [_NOT_RUN] * replaced + [_SAVE_FAILED]
+    assert not window.is_modified
 
 
 @pytest.mark.parametrize("title", [_NOT_RUN, _NO_REPORT])

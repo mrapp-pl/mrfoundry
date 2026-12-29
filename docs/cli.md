@@ -565,6 +565,10 @@ When the project also holds a current analysis with a distance field, these line
 note:` below name it instead of asking for a new one, for example
 `analysis note: computed with an older distance analysis (v5, current v6); analysis 1 is current`.
 Current means the same as for [`mrf hot-spots`](#mrf-hot-spots).
+An analysis from before a check of the voxel grid was added gets this line in the same place, but
+only when no other note asks for a new analysis or for an update of the program:
+`analysis note: stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers; run the analysis again (mrf analyze)`.
+This line names a current analysis only when that one has all checks.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
@@ -965,7 +969,10 @@ used, which the warning then names. For an analysis from before mrFOUNDRY
 turned triangles that face the wrong way at import, the same warning gives that as a second cause
 when the model has such triangles; the modulus of the casting can then be wrong too. When the
 volumes of the zones are counted in whole voxels because of that, the `volumes:` line and the
-warning about it give the reason: `the triangles were turned after the analysis was stored`. The
+warning about it give the reason: `the triangles were turned after the analysis was stored`. When
+none of this applies, but the analysis was stored before a check of the voxel grid was added, the
+first warning says that a warning can be missing and that the missing check does not change the
+numbers; it names a current analysis only when that one has all checks. The
 stored warnings that come from such triangles, with their advice to repair the model, are left out
 when reading the model again turns the triangles: the new analysis is enough. The warning that part
 of the surface has no voxel nearby stays, because thin walls can cause it too, but no longer advises
