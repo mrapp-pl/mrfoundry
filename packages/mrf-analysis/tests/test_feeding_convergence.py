@@ -18,6 +18,10 @@ from mrfoundry.analysis.feeding_convergence import (
     FEEDING_FED_ON_ONE_GRID_QUANTITY,
     FEEDING_ROUTES_UNCHECKED_QUANTITY,
     FeedingRouteComparison,
+    OneGridContact,
+    OneGridZone,
+    RouteChange,
+    RouteChangeCause,
     RouteComparison,
     _equal_ways,
     _past_hot_spot,
@@ -148,6 +152,7 @@ def test_a_route_that_turns_to_another_way_is_reported(
     changed = _zone(result, 4)
     assert (changed.coarse.zones, changed.fine_zones) == (at_h, at_half_h)
     assert changed.agrees is False
+    assert changed.change == RouteChange(RouteChangeCause.EQUAL_WAYS)
     assert changed.cause == EQUAL_WAYS
     assert result.agrees is False
     assert changed.deficit_change_m is not None
@@ -220,6 +225,7 @@ def test_an_unchanged_route_beyond_its_limit_names_the_grid_error() -> None:
     assert route.agrees is True
     assert changed.same_route
     assert changed.agrees is False
+    assert changed.change is None
     assert changed.cause is None
     assert changed.warning is not None
     assert "past hot spot" not in changed.warning.message
@@ -269,19 +275,22 @@ def test_a_neck_that_both_ways_share_does_not_make_them_equally_wide() -> None:
 
 
 @pytest.mark.parametrize(
-    ("seed", "zone", "cause"),
+    ("seed", "zone", "lost", "cause"),
     [
-        (3, 3, "zone 1 at h has no counterpart at h/2"),
-        (45, 3, "zone 1 at h/2 has no counterpart at h"),
+        (3, 3, OneGridZone(1, "h"), "zone 1 at h has no counterpart at h/2"),
+        (45, 3, OneGridZone(1, "h/2"), "zone 1 at h/2 has no counterpart at h"),
     ],
 )
-def test_a_zone_on_one_grid_only_is_named_as_the_cause(seed: int, zone: int, cause: str) -> None:
+def test_a_zone_on_one_grid_only_is_named_as_the_cause(
+    seed: int, zone: int, lost: OneGridZone, cause: str
+) -> None:
     comparison = _plate(seed)
     assert comparison.matches[0].coarse_zone == comparison.matches[0].fine_zone == 1
     changed = _zone(
         _routes(dataclasses.replace(comparison, matches=comparison.matches[1:]), 2), zone
     )
     assert changed.agrees is False
+    assert changed.change == RouteChange(RouteChangeCause.ONE_GRID_ZONES, zones=(lost,))
     assert changed.cause == cause
     assert changed.warning is not None
     assert cause in changed.warning.message
@@ -292,6 +301,13 @@ def test_zones_that_touch_on_one_grid_only_are_named_as_the_cause() -> None:
     assert (changed.coarse.zones, changed.fine_zones) == ((3, 1, 2), (3, 2))
     assert changed.agrees is False
     # Neither grid has both ways.
+    contacts = (OneGridContact((1, 3), "h"), OneGridContact((2, 3), "h/2"))
+    assert changed.change == RouteChange(RouteChangeCause.ONE_GRID_CONTACTS, contacts=contacts)
+    assert changed.change.to_provenance() == {
+        "cause": "one_grid_contacts",
+        "zones": [],
+        "contacts": [{"zones": [1, 3], "grid": "h"}, {"zones": [2, 3], "grid": "h/2"}],
+    }
     cause = "zones that touch on one grid only: 1 and 3 only at h, 2 and 3 only at h/2"
     assert changed.cause == cause
     assert changed.warning is not None
@@ -488,5 +504,6 @@ def test_the_provenance_is_json() -> None:
     (changed,) = (r for r in record["routes"] if r["zone"]["coarse"] == 4)
     assert changed["zones"] == {"coarse": [4, 1, 3], "fine": [4, 3]}
     assert changed["cause"] == EQUAL_WAYS
+    assert changed["change"] == {"cause": "equal_ways", "zones": [], "contacts": []}
     assert changed["limit_m"] == _zone(result, 4).limit_m
     assert record["warnings"][0]["message"] == result.warnings[0].message
