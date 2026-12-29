@@ -11,6 +11,7 @@ from mrfoundry.geometry.model_readers import StlReader
 from mrfoundry.mesh import (
     Alignment,
     OpenSurfaceError,
+    OverlappingVoidsError,
     ReferencePlane,
     generate_voxel_grid,
     layout_voxel_grid,
@@ -88,6 +89,25 @@ def test_voxelize_rejects_open_mesh() -> None:
     with pytest.raises(OpenSurfaceError, match="watertight"):
         generate_voxel_grid(open_mesh, 0.1)
     assert issubclass(OpenSurfaceError, ValueError)
+
+
+@pytest.mark.parametrize("spacing_m", [0.0125, 0.01, None])
+def test_voids_that_take_away_more_metal_than_there_is_are_named(spacing_m: float | None) -> None:
+    # Two voids in a thin shell overlap by 5 mm (issue #2966). It was an error about the number of
+    # cells of "stacked_volume_m3".
+    boxes = [
+        trimesh.creation.box(bounds=bounds)
+        for bounds in (
+            [[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]],
+            [[0.004, 0.004, 0.004], [0.06, 0.096, 0.096]],
+            [[0.055, 0.00401, 0.00401], [0.0959, 0.0959, 0.0959]],
+        )
+    ]
+    faces = [boxes[0].faces, boxes[1].faces[:, ::-1] + 8, boxes[2].faces[:, ::-1] + 16]
+    mesh = SurfaceMesh.from_arrays(np.vstack([b.vertices for b in boxes]), np.vstack(faces))
+
+    with pytest.raises(OverlappingVoidsError, match=r"voids overlap.*join voids.*in CAD"):
+        generate_voxel_grid(mesh, spacing_m)
 
 
 # Layouts of 8 x 8 x 8 cells whose cell volume underflows to 0 (1e-120 m) or overflows to

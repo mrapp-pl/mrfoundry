@@ -249,6 +249,10 @@
         <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
     </message>
     <message>
+        <source>The model cannot be analyzed, because its voids take away more metal than there is: voids overlap, or a void reaches out of its body. In CAD, join voids that overlap into one and keep every void inside its body. Then import the model again.</source>
+        <translation>Nie można przeanalizować modelu, ponieważ jego pustki zabierają więcej metalu, niż go jest: pustki nachodzą na siebie albo pustka wystaje poza swoją bryłę. W programie CAD połącz nachodzące na siebie pustki w jedną i zostaw każdą pustkę wewnątrz jej bryły. Potem zaimportuj model ponownie.</translation>
+    </message>
+    <message>
         <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>
         <translation>Siatka wokselowa przekroczyłaby limit liczby komórek przy tej rozdzielczości. Podaj większy rozmiar woksela.</translation>
     </message>

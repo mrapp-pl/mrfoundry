@@ -45,7 +45,7 @@ from mrfoundry.core.materials import UNLOADED_PATH_MESSAGE, MaterialLoadError
 from mrfoundry.core.profile import MATERIALS_DIR, ProfileLoadError, ProfileResolutionError
 from mrfoundry.core.units import format_significant, k_to_degc, m_to_mm
 from mrfoundry.geometry.model_readers import ModelImportError
-from mrfoundry.mesh import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh import CellLimitError, OpenSurfaceError, OverlappingVoidsError
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.solid import (
     Convection,
@@ -66,7 +66,7 @@ __all__ = [
 
 _BULLET = "• "
 
-_KNOWN_VALUE_ERRORS = (ModelImportError, OpenSurfaceError)
+_KNOWN_VALUE_ERRORS = (ModelImportError, OpenSurfaceError, OverlappingVoidsError)
 """Kinds of ``ValueError`` about the casting model, for which ``describe_error`` has a text."""
 
 
