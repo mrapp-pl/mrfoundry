@@ -388,8 +388,8 @@ diagonal, so undecided metal can be missed there.
 Memory and time
 ---------------
 
-The two loops over all neighbor pairs (steepest ascent, passes between basins) run in
-blocks of the grid; the rest works on the inside voxels with int32 indices. Peak memory is
+The two loops over all neighbor pairs (steepest ascent, passes between basins) are in
+:mod:`mrfoundry.native`; the rest works on the inside voxels with int32 indices. Peak memory is
 about 30 bytes per inside voxel plus 8 bytes per grid cell on top of the field, more when
 the field has many spurious maxima (about 70 bytes per inside voxel on a tilted plate with
 one maximum per thousand voxels). One byte per inside voxel (``ascent``) stays with the
@@ -397,8 +397,8 @@ result. The thinnest-wall estimate of the warning above (see
 "Warnings") runs before the loops; it needs about 9 bytes per grid cell (measured on a
 sphere and a plate of 80^3 cells) plus 16 bytes per local maximum of the field, and 8 bytes
 per grid cell more for a field that is not 0 outside the solid, less than the loops. It
-adds about 10 to 20 % to the time of :func:`find_hot_spots` (0.08 to 0.15 s of 0.66 to
-0.75 s, measured on a block, a plate and a block with a fin of 160^3 cells). For a field
+adds about 30 to 50 % to the time of :func:`find_hot_spots` (0.09 to 0.17 s of 0.30 to
+0.54 s, measured on a block, a plate and a block with a fin of 160^3 cells). For a field
 measured to the surface it also runs the distance transform of the grid: about 9 bytes per grid
 cell together with the estimate, plus the same 16 bytes per local maximum, and the time of one
 ``edt`` call more.

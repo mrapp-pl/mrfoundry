@@ -249,7 +249,8 @@ def basin_passes(
 
     Args:
         basins: The basin of every voxel, shape ``(nx, ny, nz)``, negative outside the solid.
-        values_m: A value for every voxel. Only those next to another basin are read.
+        values_m: A value for every voxel. Only those next to another basin are read; they must
+            be finite. When 0.0 and -0.0 tie for the highest pass, either can be returned.
         threads: Number of threads.
 
     Raises:

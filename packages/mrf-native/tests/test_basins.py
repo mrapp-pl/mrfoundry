@@ -108,7 +108,13 @@ def _single_precision(rng: np.random.Generator, shape: tuple[int, int, int]) -> 
     return np.sqrt(rng.integers(1, 30, shape).astype(np.float32)).astype(np.float64) * 1e-3
 
 
-FIELDS: list[Field] = [_smooth, _few_values, _plane, _single_precision]
+def _whole_edges(rng: np.random.Generator, shape: tuple[int, int, int]) -> NDArray[np.float64]:
+    """Whole multiples of 3 mm, an edge in one of the spacings: a slope is equal to another only
+    when the difference is divided by the distance, not multiplied by its inverse."""
+    return np.asarray(rng.integers(1, 5, shape) * 3e-3)
+
+
+FIELDS: list[Field] = [_smooth, _few_values, _plane, _single_precision, _whole_edges]
 
 
 @pytest.mark.parametrize("spacing_m", SPACINGS_M)
