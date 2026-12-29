@@ -968,6 +968,9 @@ def test_an_error_goes_when_the_project_is_changed(
 
 
 # -- the keyboard ------------------------------------------------------------------------------
+#
+# After a job these tests ask ``dialog.focusWidget()``, not ``hasFocus()``: another window can be
+# active by then, and ``hasFocus()`` is false in that case (it was once on the Windows CI).
 
 
 def _activate(window: QWidget) -> None:
@@ -991,13 +994,14 @@ def _select_all(label: QWidget) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    assert label.hasFocus()
+    assert label.window().focusWidget() is label
     QTest.keyClick(label, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
     QTest.keyRelease(label, Qt.Key.Key_Control)
 
 
 def _press_button(qapp: QApplication, button: QWidget) -> None:
     """Go to ``button`` with Tab and press the space bar."""
+    _activate(button.window())  # another window can have become active during a job
     for _stop in range(20):
         if button.hasFocus():
             _press(qapp, "Space")
@@ -1020,6 +1024,7 @@ def _start_held(
     _activate(dialog)
     _press_button(qapp, dialog.start_button)
     helpers.wait_until(qapp, lambda: _is_held(dialog))
+    _activate(dialog)
 
 
 def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
@@ -1052,7 +1057,7 @@ def test_after_stop_the_focus_is_on_the_message(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _start_held(qapp, dialog, bench, monkeypatch, job_helpers.PROGRESS)
-    assert dialog.message_label.hasFocus()  # since the start
+    assert dialog.focusWidget() is dialog.message_label  # since the start
     asked = _answer(monkeypatch, "Yes")
     gained: list[object] = []
 
@@ -1070,7 +1075,7 @@ def test_after_stop_the_focus_is_on_the_message(
     assert asked == []
     bench.let_go()
     _end(qapp, dialog)
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
     assert dialog.message_label.text() == "The results file out.h5 was written."
 
 
@@ -1082,22 +1087,22 @@ def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
     dialog.notes_label.setFocus()
 
     _press_button(qapp, dialog.estimate_button)
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
     _press_button(qapp, dialog.cancel_button)
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
     _end(qapp, dialog)
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
     assert "The estimate was canceled." in dialog.message_label.text()
 
     _press_button(qapp, dialog.estimate_button)
     _end(qapp, dialog)
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
     assert dialog.message_label.text().startswith("Check the estimate")
 
     bench.write("unknown_key = 1\n" + helpers.INPUTS)
     _press_button(qapp, dialog.estimate_button)
     _end(qapp, dialog)
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
     assert "cannot be used" in dialog.message_label.text()
 
 
@@ -1110,7 +1115,7 @@ def test_a_button_that_goes_at_the_end_of_the_run_gives_the_focus_to_the_message
     bench.let_go()
     _end(qapp, dialog)
 
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
 
 
 def test_a_focus_that_the_user_has_put_elsewhere_stays(
@@ -1119,12 +1124,12 @@ def test_a_focus_that_the_user_has_put_elsewhere_stays(
     _start_held(qapp, dialog, bench, monkeypatch, job_helpers.PROGRESS)
     dialog.details_text.setFocus()
     dialog.end_early()
-    assert dialog.details_text.hasFocus()
+    assert dialog.focusWidget() is dialog.details_text
 
     bench.let_go()
     _end(qapp, dialog)
 
-    assert dialog.details_text.hasFocus()
+    assert dialog.focusWidget() is dialog.details_text
 
 
 def test_the_progress_leaves_a_message_that_is_being_read(
@@ -1151,7 +1156,7 @@ def test_the_progress_leaves_a_message_that_is_being_read(
     monkeypatch.setattr(solidification_dialog, "_READING_TIME_S", 1000.0)
     dialog._progress = None
     dialog._update()
-    assert label.hasFocus()
+    assert dialog.focusWidget() is label
     assert not dialog.end_button.isEnabled()
     assert report(0) == label.text()  # the first progress is shown at once
     assert dialog.end_button.isEnabled()
