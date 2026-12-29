@@ -5,6 +5,7 @@ import itertools
 
 import numpy as np
 import pytest
+import trimesh
 from numpy.typing import NDArray
 
 from mrfoundry.geometry import SurfaceMesh
@@ -272,17 +273,12 @@ def test_both_searches_of_one_shell_agree(seed: int, monkeypatch: pytest.MonkeyP
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     normals /= np.linalg.norm(normals, axis=1)[:, None]
     for face, partner in left_out:
-        inside = [
-            np.einsum(
-                "ij,j->i",
-                corners[face] - corners[partner, edge],
-                np.cross(
-                    normals[partner], corners[partner, (edge + 1) % 3] - corners[partner, edge]
-                ),
-            ).max()
-            for edge in range(3)
-        ]
-        assert min(inside) < 1e-7
+        inward = np.cross(
+            normals[partner], np.roll(corners[partner], -1, axis=0) - corners[partner]
+        )
+        inward /= np.linalg.norm(inward, axis=1)[:, None]
+        heights = np.einsum("kej,ej->ke", corners[face][:, None] - corners[partner], inward)
+        assert heights.max(axis=0).min() < -2e-7 * (1.0 - 1e-6)
     assert len(by_boxes) > 100
 
 
@@ -341,3 +337,34 @@ def test_both_searches_have_the_same_limit_for_the_centroids(
     apart = np.zeros((1, 1), dtype=bool)
     pairs = _pairs(corners, np.zeros(3, dtype=np.int64), apart, ~apart[0], np.zeros(3))
     assert pairs == {(1, 0)}
+
+
+def _search_of(mesh: trimesh.Trimesh) -> object:
+    turn, _ = np.linalg.qr(np.random.default_rng(1).normal(size=(3, 3)))
+    corners = np.asarray(mesh.triangles) @ turn.T
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normals /= np.linalg.norm(normals, axis=1)[:, None]
+    centroids = corners.mean(axis=1)
+    return surface_attribution._OneShellSearch(
+        corners,
+        normals,
+        centroids,
+        np.column_stack([normals, np.einsum("ij,ij->i", normals, centroids)]),
+        np.linalg.norm(corners - centroids[:, None], axis=2).max(axis=1),
+        np.zeros(len(corners), dtype=bool),
+        surface_attribution._COPLANAR_SEARCH_RADIUS,
+    ).box_pairs(1e-7, 1.0)
+
+
+def test_the_boxes_are_searched_only_where_that_is_faster() -> None:
+    # Issue #2711: the walls of a long bar of narrow rings; a sphere and a fan gain nothing.
+    side = np.array([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]) * SIDE_M / 2
+    rings = 600
+    vertices = np.array([(0.3 * k / rings, y, z) for k in range(rings) for y, z in side])
+    ring, corner = np.divmod(np.arange(4 * (rings - 1)), 4)
+    a, b = 4 * ring + corner, 4 * ring + (corner + 1) % 4
+    walls = np.concatenate([np.column_stack([a, b, b + 4]), np.column_stack([a, b + 4, a + 4])])
+    bar = trimesh.Trimesh(vertices, walls, process=False)
+    assert _search_of(bar) is not None
+    assert _search_of(trimesh.creation.icosphere(subdivisions=4, radius=0.05)) is None
+    assert _search_of(trimesh.creation.cylinder(radius=0.03, height=0.05, sections=400)) is None

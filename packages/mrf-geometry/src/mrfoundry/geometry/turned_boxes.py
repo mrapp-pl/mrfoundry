@@ -35,7 +35,8 @@ def near_pairs_of_one_shell(
     The boxes of the triangles lie along the axes, or along two frequent normals where that leaves
     fewer than half as many boxes to compare. Tight boxes alone do not make a search fast: the walls
     of a cylinder with a fan of triangles on its end are tighter in the turned frame, but there the
-    flat ends fill every cell of the grid.
+    flat ends fill every cell of the grid. Where the boxes along both take too many cells to count,
+    they stay along the axes, although the other frame would sometimes be faster.
 
     Args:
         triangles_m: Corners, shape ``(n, 3, 3)``.
