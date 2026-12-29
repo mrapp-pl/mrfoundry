@@ -743,9 +743,9 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
   that no difference was found but the finer grid has warnings, that the hot spots depend on the grid, or that only the necks do. The next line says when a grid
   of the check joins separate bodies that have a gap between them in the model. For an analysis from
-  before the import turned triangles of the model, a line says that the result does not hold for the
-  zones shown. From 625 000 voxels in
-  the metal or 2.5 x 10^6 cells in the box around the solid, both at h, a question "Check
+  before the import turned triangles of the model, a line says not to take the result for the zones
+  shown. From 625 000 voxels in the metal or 2.5 x 10^6 cells in the box around the
+  solid, both at h, a question "Check
   convergence (h/2)" asks first. The
   check [can be canceled](#canceling-a-job) while it runs.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);

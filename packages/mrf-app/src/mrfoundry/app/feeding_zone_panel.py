@@ -452,7 +452,7 @@ class FeedingZonePanel(QDockWidget):
         check and the padding advice say what that means for them. ``surface_turned`` says that the
         import turned triangles only after that analysis was stored
         (:func:`~mrfoundry.app.analysis_version_text.surface_turned_since_stored`): the results of
-        the convergence check then say that they do not hold for the zones shown. A volume check of
+        the convergence check then say not to take them for the zones shown. A volume check of
         an older modulus method is not listed.
         The convergence check and the routes of the previous zones are dropped.
         """
@@ -1005,10 +1005,10 @@ class FeedingZonePanel(QDockWidget):
         ).format(grid=grids[0])
 
     def _turned_surface_text(self) -> str:
-        """The note on a result of the check when the zones are those of another shape."""
+        """The note on a result of the check when the zones can be those of another shape."""
         return self.tr(
             "The import now turns triangles that face the wrong way, which it did not do when the "
-            "analysis was stored, so the check is about another shape: the result does not hold "
+            "analysis was stored, so the check can be about another shape: do not take its result "
             "for the hot spots, necks and feeding routes of the stored analysis."
         )
 
