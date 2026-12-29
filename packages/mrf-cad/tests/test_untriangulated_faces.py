@@ -1,11 +1,12 @@
 """Tests for faces that OCCT leaves without triangles (issue #3090).
 
-OCCT splits the seam of a cone before it meshes the face, and that fails when the seam is stored
+OCCT splits the seam of a cone before it meshes the face, and that can fail when the seam is stored
 as a line without ends that is not exactly parallel to the parameter axis. The part here is
 invented: a round block with a stepped bore and a countersink, whose cone gets such a seam. A
 face that stays without triangles is simulated with a mesher that loses it.
 """
 
+import copy
 import math
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeRevol
 from OCP.Geom import Geom_ConicalSurface
 from OCP.Geom2d import Geom2d_Line
-from OCP.gp import gp_Ax1, gp_Dir, gp_Dir2d, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Dir2d, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
@@ -123,11 +124,13 @@ def _surface(shape: TopoDS_Shape, deflection_m: float = _DEFLECTION_M) -> Surfac
     return SurfaceMesh.from_arrays(triangles.vertices_m, triangles.faces)
 
 
-def _read(shape: TopoDS_Shape, monkeypatch: pytest.MonkeyPatch) -> SurfaceMeshReadResult:
+def _read(
+    shape: TopoDS_Shape, monkeypatch: pytest.MonkeyPatch, unit: StepLengthUnit = _INCH
+) -> SurfaceMeshReadResult:
     monkeypatch.setattr(
         step_reader_module,
         "_read_step_with_findings",
-        lambda _path, _unit: (shape, _INCH, StepFindings()),
+        lambda _path, _unit: (shape, unit, StepFindings()),
     )
     return StepReader().read(Path("part.step"), None)
 
@@ -202,6 +205,25 @@ def test_a_part_used_twice_in_an_assembly_is_repaired_in_both_places() -> None:
     assert mesh.extent_m[0] == pytest.approx(0.1 + 2.0 * _OUTSIDE_M, rel=1e-3)
 
 
+@pytest.mark.parametrize("change", ["rotated", "reversed", "mirrored"])
+def test_a_placed_part_is_repaired(change: str) -> None:
+    def placed(slope: float) -> TopoDS_Shape:
+        block = _countersunk_block(slope)
+        if change == "reversed":
+            return block.Reversed()
+        move = gp_Trsf()
+        axis = gp_Ax1(gp_Pnt(0.01, 0.02, 0.03), gp_Dir(1.0, 2.0, 3.0))
+        if change == "mirrored":
+            move.SetMirror(gp_Ax2(axis.Location(), axis.Direction()))
+        else:
+            move.SetRotation(axis, 0.7)
+        return block.Moved(TopLoc_Location(move), False)
+
+    tilted, straight = _surface(placed(_ROUNDING)), _surface(placed(0.0))
+    assert tilted.is_watertight
+    assert tilted.volume_m3 == pytest.approx(straight.volume_m3, rel=1e-6)
+
+
 def test_step_reader_reads_a_cone_with_a_tilted_seam(monkeypatch: pytest.MonkeyPatch) -> None:
     result = _read(_countersunk_block(_ROUNDING), monkeypatch)
     assert result.mesh.is_watertight
@@ -231,6 +253,36 @@ def test_the_message_gives_the_place_of_the_face_and_what_to_do(
         "cannot tessellate part.step: OCCT made no triangles for 1 of the 6 faces; it lies "
         "between the points (0, 0, 3) and (1, 2, 3) of the model, measured in 'in'; export the "
         "model as STL instead, or repair that face in CAD and export it again"
+    )
+
+
+def test_the_place_of_a_thin_face_far_from_the_origin_is_not_rounded_away(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _lose_faces(monkeypatch, 5)
+    box = BRepPrimAPI_MakeBox(gp_Pnt(1.23461, 0.06, 0.0), 0.0003, 0.02, 0.02).Shape()
+    millimeter = StepLengthUnit(name="mm", scale_to_m=1e-3)
+    with pytest.raises(ModelImportError) as caught:
+        _read(box, monkeypatch, millimeter)
+    assert "points (1234.61, 60, 20) and (1234.91, 80, 20) of the model" in str(caught.value)
+
+
+def test_an_unbounded_face_has_no_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    _lose_faces(monkeypatch, 0)
+    plane = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0))).Face()
+    with pytest.raises(UntriangulatedFaceError) as caught:
+        tessellate(plane, 1e-3, 0.5)
+    assert caught.value.corners_m is None
+
+
+def test_the_error_can_be_copied() -> None:
+    error = UntriangulatedFaceError(1, 6, ((0.0, 0.0, 0.0), (1.0, 2.0, 3.0)))
+    twin = copy.copy(error)
+    assert (str(twin), twin.missing, twin.total, twin.corners_m) == (
+        str(error),
+        1,
+        6,
+        error.corners_m,
     )
 
 

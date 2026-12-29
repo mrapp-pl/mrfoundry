@@ -399,7 +399,7 @@ def _place_of_face(error: UntriangulatedFaceError, unit: StepLengthUnit) -> str:
     low, high = (
         "("
         + ", ".join(
-            format_significant(display_zero(value_m, LENGTH_ZERO_BELOW_M) / unit.scale_to_m, 4)
+            format_significant(display_zero(value_m, LENGTH_ZERO_BELOW_M) / unit.scale_to_m)
             for value_m in corner_m
         )
         + ")"

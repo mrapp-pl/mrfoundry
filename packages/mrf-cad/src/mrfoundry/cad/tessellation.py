@@ -12,6 +12,7 @@ from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.Geom2d import Geom2d_Line, Geom2d_TrimmedCurve
+from OCP.Precision import Precision
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
@@ -49,6 +50,10 @@ class UntriangulatedFaceError(TessellationError):
         self.missing = missing
         self.total = total
         self.corners_m = corners_m
+
+    def __reduce__(self) -> tuple[object, ...]:
+        # The default passes only the message to ``__init__``, so a copy would fail.
+        return type(self), (self.missing, self.total, self.corners_m)
 
 
 @dataclass(frozen=True)
@@ -191,14 +196,18 @@ def _corners_m(
         return None
     if box.IsVoid() or box.IsOpen():
         return None
-    return box.CornerMin().Coord(), box.CornerMax().Coord()
+    low, high = box.CornerMin().Coord(), box.CornerMax().Coord()
+    # An unbounded face can give a closed box with corners at the "infinite" value of OCCT.
+    if any(Precision.IsInfinite_s(value_m) for value_m in (*low, *high)):
+        return None
+    return low, high
 
 
 def _bound_seam_lines(faces: list[TopoDS_Face]) -> bool:
     """Give the straight seams of ``faces`` ends in the parameters of the surface.
 
     A seam is the edge where a closed surface, such as a cone, starts and ends. OCCT splits the
-    seam of a cone before it meshes the face, and that fails when the seam is stored as a line
+    seam of a cone before it meshes the face, and that can fail when the seam is stored as a line
     without ends that is not exactly parallel to the parameter axis. A rounding error of 1e-17
     in the direction is enough, and CAD programs write such numbers (issue #3090). The same line
     with ends can be split.
