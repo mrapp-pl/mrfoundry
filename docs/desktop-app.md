@@ -735,8 +735,8 @@ columns "Step", "State" and "Reason", read only. What each state means is descri
 Appears at the bottom after Analysis > Find hot spots. It shows a note that the method is
 geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
 the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence of a hot spot:
-\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact or counted in
-whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
+\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact, estimated
+where bodies of the model overlap, or counted in whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
