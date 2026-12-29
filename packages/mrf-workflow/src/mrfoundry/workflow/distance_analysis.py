@@ -86,6 +86,7 @@ from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.generate import finer_spacing_possible
 from mrfoundry.mesh.shell_gaps import closed_gap_area_m2
 from mrfoundry.project import (
     AnalysisInputRef,
@@ -256,7 +257,11 @@ def analyze_casting_model(
     volumes = attribute_volume(generated.grid, generated.grid.mask, mesh)
     reference_volume_m3, reference_warnings = _reference_volume(generated, mesh, volumes)
     modulus = casting_modulus(
-        generated.grid, mesh, reference_volume_m3=reference_volume_m3, volumes=volumes
+        generated.grid,
+        mesh,
+        reference_volume_m3=reference_volume_m3,
+        volumes=volumes,
+        finer_possible=finer_spacing_possible(generated.warnings),
     )
     more_warnings = list(reference_warnings)
     # The field is measured to voxel centers only where parts of one body, which touch or overlap,
@@ -660,6 +665,7 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
             if from_voxel_centers
             else DistanceReference(arrays[DISTANCE_REFERENCE_ARRAY].item())
         ),
+        finer_possible=finer_spacing_possible(record.warnings),
     )
 
 

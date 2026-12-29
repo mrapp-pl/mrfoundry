@@ -23,6 +23,7 @@ from mrfoundry.analysis.feeding_convergence import (
     RouteChange,
     RouteChangeCause,
     RouteComparison,
+    _deficit_range_m,
     _equal_ways,
     _past_hot_spot,
     compare_feeding_routes,
@@ -361,6 +362,36 @@ def test_the_limit_comes_from_the_errors_of_both_grids() -> None:
             + rounding_m,
             rel=1e-12,
         )
+
+
+@pytest.mark.parametrize("rounding_m", [-2e-9, 2e-9])
+def test_equal_deficits_get_the_smaller_limit_whatever_the_rounding(rounding_m: float) -> None:
+    """Issue #2954: the last digits of the coordinates do not choose the direction of the change."""
+    # Two cubes of 40 mm, joined by a bar of 10 mm x 10 mm: 15 mm at h = 4 mm and at h/2.
+    boxes: tuple[Box, ...] = (
+        ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+        ((0.04, 0.015, 0.015), (0.08, 0.025, 0.025)),
+        ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+    )
+    coarse, fine = _analyze(boxes, 0.004), _analyze(boxes, 0.002)
+    spots = tuple(
+        dataclasses.replace(s, inscribed_radius_m=s.inscribed_radius_m + rounding_m)
+        for s in fine.hot_spots
+    )
+    fine = dataclasses.replace(fine, hot_spots=spots)
+    (route,) = _routes(compare_hot_spots(coarse, fine), 1).routes
+    assert route.same_route
+    assert route.coarse.max_deficit_m == pytest.approx(0.015, abs=1e-8)
+    assert route.deficit_change_m is not None
+    assert math.copysign(1.0, route.deficit_change_m) == math.copysign(1.0, rounding_m)
+    limits = []
+    for larger, smaller in ((route.coarse, route.fine), (route.fine, route.coarse)):
+        low_m, _ = _deficit_range_m(larger) or (math.nan, math.nan)
+        assert smaller.max_deficit_error_m is not None
+        limits.append(larger.max_deficit_m - low_m + smaller.max_deficit_error_m)
+    assert limits == pytest.approx([0.005591, 0.008196], abs=1e-6)
+    assert route.limit_m == pytest.approx(0.005591, abs=1e-6)
+    assert route.agrees is True
 
 
 def test_the_zones_and_the_risers_are_carried_over_by_the_matches() -> None:

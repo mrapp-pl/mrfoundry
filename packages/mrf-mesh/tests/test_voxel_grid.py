@@ -10,6 +10,7 @@ from mrfoundry.geometry import t0
 from mrfoundry.mesh import (
     GENERATOR_NAME,
     GENERATOR_VERSION,
+    GRID_CHECKS_VERSION,
     Alignment,
     PlanePlacement,
     ReferencePlane,
@@ -255,6 +256,7 @@ def test_provenance_records_the_grid_parameters() -> None:
     assert provenance["alignment"]["kind"] == "bounding_box+reference_planes"
     assert provenance["inside_cells"] == grid.inside_count
     assert provenance["mask_sha256"] == grid.mask_sha256
+    assert provenance["generation"]["checks_version"] == GRID_CHECKS_VERSION
     assert provenance["generation"]["spacing_mode"] == "explicit"
     assert provenance["generation"]["requested_spacing_m"] == [0.01, 0.01, 0.01]
     assert provenance["generation"]["warnings"] == []

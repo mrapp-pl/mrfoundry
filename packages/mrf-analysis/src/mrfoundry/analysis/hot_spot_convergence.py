@@ -154,6 +154,11 @@ the grid. The two grids agree when their two ranges share a value. The distance 
 **radius limit** on the change of ``b``. The rounding error of the two field values is added. The
 limit is at most half the sum of the two voxel diagonals, apart from this rounding.
 
+A change so small that the rounding of the coordinates and of the field can make it has no
+direction: a file in inches can give a larger ``b`` on the one grid, and the same model in
+millimeters on the other. It gets the smaller of the limits for the two directions, which holds
+whichever ``b`` is larger (issue #2954).
+
 This takes ``n`` to be the same number for both grids, although each measures it between its own two
 hot spot voxels. It is, when the two voxels of a matched pair are joined by a way on which the
 distance is nowhere below ``n``, as it is when both lie on the same hot spot. A larger change means
@@ -199,6 +204,7 @@ from mrfoundry.analysis.hot_spots import (
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
+from mrfoundry.mesh.alignment import FLOAT32_EPS
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
 if TYPE_CHECKING:
@@ -223,6 +229,7 @@ __all__ = [
     "NeckComparison",
     "UnmatchedHotSpot",
     "compare_hot_spots",
+    "coordinate_rounding_m",
     "hot_spot_convergence",
     "position_reach_m",
     "position_regions_m",
@@ -482,7 +489,8 @@ class NeckComparison:
         coarse_range_m: Lowest and highest true radius that the coarse grid allows for that way;
             ``None`` when no bound is known (the field of a bare grid).
         fine_range_m: The same for the fine grid.
-        limit_m: The largest change of the widest way with which both grids can be right;
+        limit_m: The largest change of the widest way with which both grids can be right, for a
+            change within the rounding the smaller of the limits for the two directions;
             ``None`` when no bound is known on one of them. A pair that only one grid joins
             disagrees whatever the change.
         warning: The warning (rule 11) when the grids disagree, otherwise ``None``.
@@ -801,18 +809,34 @@ def _way_range_m(field: DistanceField, way_m: float) -> tuple[float, float] | No
     return None if below_m is None or above_m is None else (way_m - below_m, way_m + above_m)
 
 
+def coordinate_rounding_m(field: DistanceField) -> float:
+    """How much the rounding of the coordinates of a file to float32 can change a distance on this
+    grid: on each axis half a unit in the last place for the surface and as much for the voxel
+    centers, which are laid out from it."""
+    grid = field.grid
+    ends = zip(grid.origin_m, grid.shape, grid.spacing_m, strict=True)
+    largest_m = max(max(abs(low), abs(low + n * step)) for low, n, step in ends)
+    return math.sqrt(3.0) * FLOAT32_EPS * largest_m
+
+
 def _way_limit_m(
     coarse: DistanceField, fine: DistanceField, coarse_way_m: float, fine_way_m: float
 ) -> float | None:
     """Largest change of the widest way with which both grids can be right (module docstring,
     "Neck convergence")."""
-    larger, smaller = sorted(((coarse_way_m, coarse), (fine_way_m, fine)), key=lambda x: -x[0])
-    below_m, _ = _neck_uncertainties_m(larger[1], larger[0], larger[0])
-    _, above_m = _neck_uncertainties_m(smaller[1], smaller[0], smaller[0])
-    if below_m is None or above_m is None:
+    coarse_below_m, coarse_above_m = _neck_uncertainties_m(coarse, coarse_way_m, coarse_way_m)
+    fine_below_m, fine_above_m = _neck_uncertainties_m(fine, fine_way_m, fine_way_m)
+    if coarse_below_m is None or coarse_above_m is None:
         return None
-    rounding_m = math.fsum(field.rounding_rtol(way) * way for way, field in (larger, smaller))
-    return below_m + above_m + rounding_m
+    if fine_below_m is None or fine_above_m is None:
+        return None
+    falls_m, rises_m = coarse_below_m + fine_above_m, fine_below_m + coarse_above_m
+    rounding_m = coarse.rounding_rtol(coarse_way_m) * coarse_way_m
+    rounding_m += fine.rounding_rtol(fine_way_m) * fine_way_m
+    undirected_m = rounding_m + coordinate_rounding_m(coarse) + coordinate_rounding_m(fine)
+    if abs(fine_way_m - coarse_way_m) <= undirected_m:
+        return min(falls_m, rises_m) + rounding_m
+    return (rises_m if fine_way_m > coarse_way_m else falls_m) + rounding_m
 
 
 def _neck_warning(neck: NeckComparison) -> RuleWarning | None:

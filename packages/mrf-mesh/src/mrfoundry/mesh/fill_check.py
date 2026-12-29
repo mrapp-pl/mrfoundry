@@ -127,6 +127,7 @@ from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
     "FINER_INPUT_ADVICE",
+    "FINER_NOT_POSSIBLE",
     "OPPOSITE_FACE_ANGLE_RAD",
     "SAMPLES_PER_VOXEL_FACE",
     "THIN_SECTION_QUANTITY",
@@ -191,6 +192,9 @@ across it than required."""
 
 FINER_INPUT_ADVICE = "give a finer voxel spacing or the thinnest wall thickness explicitly"
 """Advice appended to the warnings that part of the solid is not resolved."""
+
+FINER_NOT_POSSIBLE = "the cell limit does not allow a finer voxel spacing"
+"""Takes the place of the advice to give a finer voxel spacing when the cell limit set the grid."""
 
 # Bounds on the number of surface sample points: enough for a share of a fraction of the
 # tolerance on any grid, and a bounded cost near the cell limit. Software limits.
@@ -1088,9 +1092,14 @@ def sections_thinner_than(
     return SectionShare(thickness_m=thickness_m, fraction=thin.share, section_m=thin.target_m)
 
 
-def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
-    """Warnings (rule 11) that part of the solid is not resolved by the grid."""
+def fill_check_warnings(check: FillCheck, *, finer_possible: bool = True) -> list[RuleWarning]:
+    """Warnings (rule 11) that part of the solid is not resolved by the grid.
+
+    With ``finer_possible=False`` the cell limit set the grid: the warnings then say so instead of
+    the advice to give a finer spacing.
+    """
     warnings: list[RuleWarning] = []
+    finer = FINER_INPUT_ADVICE if finer_possible else FINER_NOT_POSSIBLE
     prefix = "part of the solid is not resolved by the voxel grid"
     if check.mesh_volume_m3 is None:
         # Only where the caller asked for the measure: a given thinnest wall leaves it out.
@@ -1129,12 +1138,12 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                     f"{prefix}: the voxel volume differs from the volume enclosed by the "
                     f"surface mesh by {deviation_text} (at most "
                     f"{VOLUME_DEVIATION_RTOL:.0%} allowed), so walls thinner than a voxel "
-                    f"may be missing; {FINER_INPUT_ADVICE}"
+                    f"may be missing; {finer}"
                 ),
             )
         )
     if not check.surface_resolved:
-        cause = f"walls thinner than a voxel are missing from the grid; {FINER_INPUT_ADVICE}"
+        cause = f"walls thinner than a voxel are missing from the grid; {finer}"
         if check.mesh_volume_m3 is None:
             cause = (
                 "the overlap of bodies or walls thinner than a voxel are missing from the grid; "
@@ -1172,8 +1181,9 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                     f"voxel outside the solid within one voxel, apart from gaps between separate "
                     f"bodies (at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so gaps "
                     "narrower than a voxel are closed on the grid, which joins the metal on both "
-                    "sides; give a finer voxel spacing; bodies that touch on a curved face can "
-                    "leave such gaps between them: merge them in CAD"
+                    f"sides; {'give a finer voxel spacing' if finer_possible else finer}; bodies "
+                    "that touch on a curved face can leave such gaps between them: merge them in "
+                    "CAD"
                 ),
             )
         )
@@ -1193,7 +1203,11 @@ def _rounded_down(value: float) -> float:
 
 
 def thin_section_warnings(
-    check: FillCheck, *, denser_spacing_m: float | None = None, confirmed: bool = True
+    check: FillCheck,
+    *,
+    denser_spacing_m: float | None = None,
+    confirmed: bool = True,
+    finer_possible: bool = True,
 ) -> list[RuleWarning]:
     """Warning (rule 11) that part of the surface lies on sections with too few voxels.
 
@@ -1207,6 +1221,8 @@ def thin_section_warnings(
         confirmed: Whether the thin-section measure was taken for the grid of that edge and
             is within its tolerance there; otherwise the warning says that the proposed
             grid may still be too coarse.
+        finer_possible: ``False`` when the cell limit set the grid: the warning then says so
+            instead of the advice to give a finer spacing.
     """
     if denser_spacing_m is not None and not (
         math.isfinite(denser_spacing_m) and denser_spacing_m > 0.0
@@ -1232,7 +1248,7 @@ def thin_section_warnings(
                 f"{check.thin_section_m:.6g} m, which get fewer voxels across them than "
                 f"required (at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so the "
                 "distance field there and the thinnest-wall estimate are unreliable; "
-                f"{FINER_INPUT_ADVICE}{proposal}"
+                f"{FINER_INPUT_ADVICE if finer_possible else FINER_NOT_POSSIBLE}{proposal}"
             ),
         )
     ]
