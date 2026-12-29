@@ -295,13 +295,15 @@ def test_modulus_warnings_are_propagated() -> None:
 
 
 def test_the_first_number_for_a_riser_is_not_below_the_thick_part() -> None:
-    # Issue #2528: two blocks of 90 and 80 mm and a web of 4 mm between them that has no voxel. The
-    # near surface of the web still counts, so the modulus without the far surface is below that of
-    # the thick part alone.
+    # Issue #2528: two blocks joined by a bar, and two webs of 4 mm between them that have no voxel.
+    # The near surface of the webs still counts, so the modulus without the far surface is below
+    # that of the thick part alone.
     mesh = _boxes(
-        ((0.0, 0.0, 0.0), (0.09, 0.09, 0.09)),
-        ((0.09, 0.044, 0.0), (0.18, 0.048, 0.08)),
-        ((0.18, 0.005, 0.0), (0.26, 0.085, 0.08)),
+        ((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)),
+        ((0.08, 0.02, 0.02), (0.18, 0.06, 0.06)),
+        ((0.18, 0.0, 0.0), (0.27, 0.09, 0.09)),
+        ((0.08, 0.038, 0.0), (0.18, 0.042, 0.02)),
+        ((0.08, 0.038, 0.06), (0.18, 0.042, 0.08)),
     )
     result = analyze_hot_spots(analyze_casting_model(mesh, 0.01), mesh)
     raised = 0
@@ -309,8 +311,7 @@ def test_the_first_number_for_a_riser_is_not_below_the_thick_part() -> None:
         warnings = {w.quantity: w for w in zone.warnings}
         walls = warnings.get(MODULUS_UNRESOLVED_WALLS_QUANTITY)
         thick = warnings.get(ZONE_BLOCK_MODULUS_QUANTITY)
-        if walls is None:  # the block that got nothing of the web
-            continue
+        assert walls is not None
         assert walls.value is not None
         assert zone.modulus_m is not None
         assert walls.value > zone.modulus_m
@@ -318,7 +319,7 @@ def test_the_first_number_for_a_riser_is_not_below_the_thick_part() -> None:
             raised += 1
             assert walls.value >= thick.value
             assert f" from {format_significant(1e3 * walls.value, 4)} mm or more" in walls.message
-    assert raised > 0
+    assert raised == 2
 
 
 def test_a_lost_fin_on_a_small_zone_is_in_its_modulus_and_warns() -> None:
