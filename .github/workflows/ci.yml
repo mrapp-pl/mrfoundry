@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   checks:
-    name: checks (${{ matrix.os }})
+    name: checks (${{ matrix.os }}) replica ${{ matrix.replica }}
     runs-on: ${{ matrix.os }}
     # On a slow Windows runner the fast tests alone take more than 41 minutes: on 2026-12-27 the
     # former limit of 45 minutes canceled three of five merge queue runs while no test had failed
@@ -32,6 +32,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        replica: [1, 2, 3]  # TEMPORARY, for the measurement of #2804
     env:
       UV_PYTHON_DOWNLOADS: automatic
     steps:
@@ -106,23 +107,31 @@ jobs:
           --out-dir "${{ runner.temp }}/mrf-native-warnings"
           --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON
 
-      # `pytest -m "not slow"` in three processes at once, because one process uses one of the
-      # runner's cores and no single test is slow enough to be worth tuning (#2065). The parts were
-      # chosen on 2026-12-27 from the times of the test files in the logs of the runs since
-      # 2026-12-26 (#2804): app-1-solid is the mrf-app tests that match one pattern and all of
-      # mrf-solid, app-2-cad is the rest of mrf-app and all of mrf-cad, and others is everything
-      # else, so a new test file directly in a tests folder needs no change here. The step fails if
-      # a part fails or does not reach its summary line, or if the parts together do not select as
-      # many tests as an undivided run. Every output line starts with the name of its part. Each
-      # part lists its 20 slowest tests, to choose the parts again when their times drift apart.
+      # `pytest -m "not slow"` in four processes at once, one for each of the runner's four cores,
+      # because no single test is slow enough to be worth tuning (#2065). Each process may use one
+      # BLAS thread: without a limit every process starts one for each core, and the parts slow
+      # each other down (#2804). The daily run on Python 3.14 (python-next.yml) has no such limit,
+      # so there the tests still run with several threads. The parts were chosen on 2026-12-29
+      # from the times of the test files in the logs of that day (#2804): app-1-solid is the
+      # mrf-app tests that match one pattern, mrf-solid and mrf-geometry, app-2 is the mrf-app
+      # tests that match another, app-3-mesh is the rest of mrf-app, mrf-mesh and mrf-cad, and
+      # others is everything else, so a new test file directly in a tests folder needs no change
+      # here. The step fails if a part fails or does not reach its summary line, or if the parts
+      # together do not select as many tests as an undivided run. Every output line starts with
+      # the name of its part. Each part lists its 20 slowest tests, to choose the parts again when
+      # their times drift apart.
       # The parts write to the log at the same time, so the failed tests of one part are followed
       # by the output of the others. What failed is therefore repeated at the end of the step and
       # in the job summary (#2129).
       - name: pytest (not slow)
         if: steps.merge-queue.outputs.green != 'true'
         shell: bash
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
         run: |
-          app_1='packages/mrf-app/tests/test_[a-f]*.py'
+          app_1='packages/mrf-app/tests/test_[a-c]*.py'
+          app_2='packages/mrf-app/tests/test_[d-m]*.py'
           logs="$RUNNER_TEMP/pytest-parts"
           mkdir "$logs"
 
@@ -165,17 +174,30 @@ jobs:
             } >> "$logs/report.md"
           }
 
-          names=(app-1-solid app-2-cad others all)
+          names=(app-1-solid app-2 app-3-mesh others all)
           # shellcheck disable=SC2086  # the shell expands the pattern to the files
-          run_part app-1-solid $app_1 packages/mrf-solid &
+          run_part app-1-solid $app_1 packages/mrf-solid packages/mrf-geometry &
           pids=($!)
-          run_part app-2-cad packages/mrf-app packages/mrf-cad --ignore-glob="$app_1" &
+          # shellcheck disable=SC2086
+          run_part app-2 $app_2 &
+          pids+=($!)
+          run_part app-3-mesh packages/mrf-app packages/mrf-mesh packages/mrf-cad \
+            --ignore-glob="$app_1" --ignore-glob="$app_2" &
           pids+=($!)
           run_part others packages tools --ignore=packages/mrf-app --ignore=packages/mrf-cad \
-            --ignore=packages/mrf-solid &
+            --ignore=packages/mrf-geometry --ignore=packages/mrf-mesh --ignore=packages/mrf-solid &
           pids+=($!)
           uv run pytest -m "not slow" --collect-only > "$logs/all.log" 2>&1 &
           pids+=($!)
+
+          # TEMPORARY, for the measurement of #2804: the processor and the free memory.
+          echo "MEASURE cpu $(grep -m1 'model name' /proc/cpuinfo) cores $(nproc)"
+          grep -E '^(MemTotal|MemAvailable|MemFree)' /proc/meminfo | sed 's/^/MEASURE start /'
+          (while sleep 15; do
+            grep -E '^(MemAvailable|MemFree)' /proc/meminfo | tr -s ' \n' ' ' | sed 's/^/MEASURE mem /'
+            echo
+          done) &
+          sampler=$!
 
           rc=0
           : > "$logs/report.md"
@@ -200,16 +222,17 @@ jobs:
             fi
           done
 
+          kill "$sampler" || true
           all=$(selected "$logs/all.log")
           parts=0
-          for name in app-1-solid app-2-cad others; do
+          for name in app-1-solid app-2 app-3-mesh others; do
             parts=$((parts + $(selected "$logs/$name.log")))
           done
-          echo "Tests selected: $parts in the three parts, $all in an undivided run."
+          echo "Tests selected: $parts in the four parts, $all in an undivided run."
           if [ "$parts" -ne "$all" ] || [ "$all" -eq 0 ]; then
             rc=1
-            echo "::error::The three parts do not hold the same number of tests as an undivided run (see the line above)."
-            echo "### The three parts selected $parts tests, an undivided run $all" >> "$logs/report.md"
+            echo "::error::The four parts do not hold the same number of tests as an undivided run (see the line above)."
+            echo "### The four parts selected $parts tests, an undivided run $all" >> "$logs/report.md"
           fi
           cat "$logs/report.md"
           cat "$logs/report.md" >> "$GITHUB_STEP_SUMMARY"
