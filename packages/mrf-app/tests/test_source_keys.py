@@ -31,6 +31,7 @@ def test_no_usable_key_is_missing() -> None:
     assert source_key_status([], _KNOWN) == "missing"
     assert source_key_status(["", "  "], _KNOWN) == "missing"
     assert source_key_status(["TODO(source)"], _KNOWN) == "missing"
+    assert source_key_status(["TODO", "unknown", "?"], _KNOWN) == "missing"
     assert source_key_status(["has space"], _KNOWN) == "missing"
 
 

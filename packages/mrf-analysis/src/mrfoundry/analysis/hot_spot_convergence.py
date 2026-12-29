@@ -194,6 +194,8 @@ from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
     HotSpot,
     HotSpotAnalysis,
     _neck_uncertainties_m,
@@ -205,7 +207,11 @@ from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
 from mrfoundry.mesh.alignment import FLOAT32_EPS
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    MIN_VOXELS_ACROSS_WALL,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -258,6 +264,16 @@ tolerance (module docstring, "Match tolerance", step 4), not a derived bound and
 physical constant: the guaranteed bound would be 1.5 diagonals, but no tested solid needed
 more than the half diagonal of the sampling (step 2) plus a small overestimate at the
 peak."""
+
+_NOT_ABOUT_EXISTENCE: Final = frozenset(
+    {
+        # Which zone some metal belongs to. Its hot spots are found either way.
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    }
+)
+"""Quantity names of the warnings about a grid that cannot hide or invent a hot spot, so that they
+leave the agreement of two grids alone (:attr:`HotSpotConvergence.doubtful_warnings`)."""
 
 HOT_SPOT_COUNT_CHANGE_QUANTITY: Final = "hot_spot_count_change"
 """Quantity name of the warning about a different number of hot spots on the two grids
@@ -1131,6 +1147,63 @@ class HotSpotConvergence:
         return (
             tuple(w for w in listed if not any(w is left_out for left_out in repeated))
             + self.comparison.warnings
+        )
+
+    @property
+    def grid_warnings(self) -> tuple[tuple[RuleWarning, ...], tuple[RuleWarning, ...]]:
+        """The warnings of :attr:`warnings` about one grid: those at h and those at h/2."""
+        coarse, fine = (
+            tuple(
+                w
+                for w in grid + spots
+                if not any(w is left_out for left_out in _repeated_wall_warnings(grid, spots))
+            )
+            for grid, spots in (
+                (self.study.coarse.warnings, self.coarse.warnings),
+                (self.study.fine.warnings, self.fine.warnings),
+            )
+        )
+        return coarse, fine
+
+    @property
+    def doubtful_warnings(self) -> tuple[RuleWarning, ...]:
+        """The warnings that make an agreement of the two grids doubtful (issue #2208).
+
+        Those about the grid at h/2. What only the grid at h does not resolve is no doubt: the grid
+        at h/2 resolves it and finds the same hot spots. The quantities of
+        :data:`_NOT_ABOUT_EXISTENCE` are left out. So is the warning that the thinnest-wall estimate
+        misses a thinner section, when that section has at least
+        :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels across at h/2. That
+        warning is about the estimate, and a riser sunk into a block often gives it. This does not
+        show that no hot spot is missing: a grid at h/4 gave other hot spots in 4 of 42 made-up
+        castings with only this warning, and in 8 of 115 that were confirmed without it.
+        """
+        _, fine = self.grid_warnings
+        resolved_m = MIN_VOXELS_ACROSS_WALL * max(self.study.fine.grid.spacing_m)
+        return tuple(
+            w
+            for w in fine
+            if w.quantity not in _NOT_ABOUT_EXISTENCE
+            and not (
+                w.quantity == HIDDEN_SECTION_QUANTITY
+                and w.value is not None
+                and w.value >= resolved_m
+            )
+        )
+
+    @property
+    def is_confirmed(self) -> bool:
+        """Whether the comparison finds no difference and nothing makes that doubtful.
+
+        Two grids can agree and both be wrong: a hot spot that neither of them resolves is
+        missing on both, and then only a warning tells (issue #2208). So
+        :attr:`HotSpotComparison.agrees` alone does not show that the hot spots have converged. A
+        neck without a limit does not count here either (:attr:`HotSpotComparison.necks_agree`).
+        """
+        return (
+            self.comparison.agrees
+            and not self.doubtful_warnings
+            and not self.study.comparison_warnings
         )
 
     @property

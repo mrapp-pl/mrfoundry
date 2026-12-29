@@ -263,3 +263,52 @@ class ColumnPieces:
     ) -> NDArray[np.float64]:
         """Return the integral of ``z - plane`` over the part of a piece below a plane, for every
         pair of a row in the pieces and a height. ValueError when there is no such piece."""
+
+def steepest_ascent(
+    values_m: NDArray[np.float64],
+    mask: NDArray[np.bool_],
+    bodies: NDArray[np.int32] | None,
+    distances_m: NDArray[np.float64],
+    *,
+    threads: int = 1,
+) -> NDArray[np.uint8]:
+    """Return, for every voxel of the mask in C order, the neighbor to which the values rise most
+    steeply.
+
+    The 26 neighbors are numbered in the order of their offsets, from ``(-1, -1, -1)`` to
+    ``(1, 1, 1)``. The slope is the difference of the values divided by the distance. Of equal
+    slopes the first wins; 255 means that no neighbor is higher. The codes do not depend on the
+    number of threads.
+
+    Args:
+        values_m: A value for every voxel, shape ``(nx, ny, nz)``. A voxel outside the mask counts
+            as 0, whatever it holds.
+        mask: The voxels inside the solid.
+        bodies: The body of every voxel, or ``None``. Only a neighbor in the same body counts.
+        distances_m: The distance to each of the 26 neighbors.
+        threads: Number of threads.
+
+    Raises:
+        TypeError: An argument is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, or a bad number of threads.
+    """
+
+def basin_passes(
+    basins: NDArray[np.int32], values_m: NDArray[np.float64], *, threads: int = 1
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
+    """Return ``(first, second, value)`` for every two basins that have neighboring voxels.
+
+    ``value`` is the highest pass: the largest ``min(values_m[u], values_m[v])`` over the
+    neighboring voxels ``u`` and ``v`` of the two. ``first < second``, and the rows are in the
+    order of ``(first, second)``. They do not depend on the number of threads.
+
+    Args:
+        basins: The basin of every voxel, shape ``(nx, ny, nz)``, negative outside the solid.
+        values_m: A value for every voxel. Only those next to another basin are read; they must
+            be finite. When 0.0 and -0.0 tie for the highest pass, either can be returned.
+        threads: Number of threads.
+
+    Raises:
+        TypeError: An argument is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, or a bad number of threads.
+    """

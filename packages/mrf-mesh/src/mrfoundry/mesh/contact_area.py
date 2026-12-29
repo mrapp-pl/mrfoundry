@@ -188,12 +188,14 @@ def _surface_in_cells(
 ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
     """The cells with surface towards the mold, and ``A`` and ``A * L`` in each."""
     bodies, _ = _Bodies.of(surface, deflection_m)
-    triangles = np.asarray(
-        surface.triangles_m if bodies is None else bodies.corners, dtype=np.float64
-    )
-    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
-    np.divide(normals, lengths, out=normals, where=lengths > 0.0)
+    if bodies is None:
+        triangles = np.asarray(surface.triangles_m, dtype=np.float64)
+        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        lengths = np.linalg.norm(normals, axis=1, keepdims=True)
+        np.divide(normals, lengths, out=normals, where=lengths > 0.0)
+    else:
+        # The triangles that second_copy numbers, with the normals of those they are cut from.
+        triangles, normals = bodies.sampled, bodies.normals[bodies.sampled_part_of]
     ratio = np.abs(normals).sum(axis=1)
     ratio[ratio <= 1.0 + ALONG_GRID_TOLERANCE] = 1.0
     shape = np.asarray(ids.shape)

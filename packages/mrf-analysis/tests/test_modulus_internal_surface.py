@@ -12,6 +12,7 @@ the modulus depends on the cooling area alone.
 
 import importlib
 import json
+import math
 from types import ModuleType
 
 import numpy as np
@@ -27,6 +28,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh.surface_attribution import joined_surface
 
 attribution_module: ModuleType = importlib.import_module("mrfoundry.mesh.surface_attribution")
 
@@ -179,7 +181,7 @@ def test_the_internal_area_is_recorded() -> None:
     record = json.loads(json.dumps(result.to_provenance()))
 
     assert record["internal_area_m2"] == pytest.approx(200 * CM2, rel=AREA_RTOL)
-    assert record["version"] == "15"
+    assert record["version"] == "16"
 
 
 # A 50 x 50 mm riser flush with the x = 0 side of the casting, reaching 20 mm into it.
@@ -225,6 +227,99 @@ def test_a_riser_overlapping_the_casting_with_all_sides_flush_gives_the_fused_ar
     assert result.cooling_area_m2 == pytest.approx(800 * CM2, rel=AREA_RTOL)
     assert result.internal_area_m2 == pytest.approx(400 * CM2, rel=AREA_RTOL)
     assert result.modulus_m == pytest.approx(18.75 * MM)
+
+
+@pytest.mark.parametrize("spacing_mm", [2.5, 5.0, 10.0, 16.7])
+@pytest.mark.parametrize("sunk_mm", [3.0, 20.0, 23.0, 41.7])
+def test_the_depth_of_a_flush_riser_and_the_spacing_do_not_change_the_area(
+    sunk_mm: float, spacing_mm: float
+) -> None:
+    # Issue #3014: a sample point decided for its whole sub-triangle whether it is a second copy, so
+    # the area was up to 1.7 % off where the depth did not fit the samples.
+    mesh = _mesh(CASTING, ((0.0, 0.0, 100.0 - sunk_mm), (100.0, 100.0, 150.0)))
+    result = casting_modulus(generate_voxel_grid(mesh, spacing_mm * MM).grid, mesh)
+
+    # By hand: 2 x 100 cm2 and 4 x 150 cm2.
+    assert result.cooling_area_m2 == pytest.approx(800 * CM2, rel=AREA_RTOL)
+    # The casting top, the riser bottom and one copy of the four shared strips.
+    assert result.internal_area_m2 == pytest.approx((200 + 4 * sunk_mm) * CM2, rel=AREA_RTOL)
+    assert result.modulus_m == pytest.approx(18.75 * MM, rel=1e-6)
+
+
+@pytest.mark.parametrize("single_precision", [False, True])
+@pytest.mark.parametrize("seed", range(4))
+def test_flush_plates_in_a_row_count_every_copy_once_in_any_orientation(
+    seed: int, single_precision: bool
+) -> None:
+    # Twelve plates, each 23.7 mm long and 20 mm after the one before, flush on four sides.
+    boxes = [((20.0 * k, 0.0, 0.0), (20.0 * k + 23.7, 30.0, 9.0)) for k in range(12)]
+    parts = [trimesh.creation.box(bounds=np.array(box) * MM) for box in boxes]
+    turn = trimesh.transformations.random_rotation_matrix(np.random.default_rng(seed).random(3))
+    vertices = np.concatenate([part.vertices for part in parts]) @ turn[:3, :3].T
+    if single_precision:  # as in an STL file in millimeters
+        vertices = (vertices / MM).astype(np.float32).astype(np.float64) * MM
+    faces = np.concatenate([part.faces + 8 * k for k, part in enumerate(parts)])
+    mesh = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+    result = casting_modulus(generate_voxel_grid(mesh, 3.1 * MM).grid, mesh)
+
+    length, width, height = 243.7, 30.0, 9.0
+    exact_mm2 = 2 * (length * width + length * height + width * height)
+    rtol = 1e-6 if single_precision else AREA_RTOL
+    assert result.cooling_area_m2 == pytest.approx(exact_mm2 * MM**2, rel=rtol)
+
+
+def _prism(corners_mm: list[tuple[float, float]], z_mm: tuple[float, float]) -> trimesh.Trimesh:
+    """A prism on a convex polygon that is given counterclockwise."""
+    count = len(corners_mm)
+    vertices = [(x, y, z) for z in z_mm for x, y in corners_mm]
+    faces = [(0, k + 1, k) for k in range(1, count - 1)]
+    faces += [(count, count + k, count + k + 1) for k in range(1, count - 1)]
+    for k in range(count):
+        after = (k + 1) % count
+        faces += [(k, after, count + after), (k, count + after, count + k)]
+    return trimesh.Trimesh(np.array(vertices) * MM, faces, process=False)
+
+
+@pytest.mark.parametrize("void", [False, True])
+@pytest.mark.parametrize("spacing_mm", [3.0, 7.0])
+def test_flush_tops_that_overlap_at_an_angle_count_once(spacing_mm: float, void: bool) -> None:
+    # A square and the same square turned by 45 degrees about its center, as bodies or as voids.
+    # Their tops and bottoms overlap in an octagon.
+    reach = 30.0 * math.sqrt(2.0)
+    square = [(-30.0, -30.0), (30.0, -30.0), (30.0, 30.0), (-30.0, 30.0)]
+    diamond = [(reach, 0.0), (0.0, reach), (-reach, 0.0), (0.0, -reach)]
+    parts = [_prism(square, (0.0, 20.0)), _prism(diamond, (0.0, 20.0))]
+    if void:
+        for part in parts:
+            part.invert()
+        block = np.array([[-50.0, -50.0, -20.0], [50.0, 50.0, 40.0]])
+        parts.insert(0, trimesh.creation.box(bounds=block * MM))
+    mesh = joined_surface(np.concatenate([np.asarray(part.triangles) for part in parts]))
+    assert mesh is not None
+    result = casting_modulus(generate_voxel_grid(mesh[0], spacing_mm * MM).grid, mesh[0])
+
+    # The star: the square and four corners of the diamond, right triangles of height reach - 30.
+    height = reach - 30.0
+    star_mm2 = 60.0**2 + 4.0 * height**2
+    outline_mm = 4.0 * (60.0 - 2.0 * height) + 8.0 * height * math.sqrt(2.0)
+    exact_mm2 = 2.0 * star_mm2 + 20.0 * outline_mm
+    if void:
+        exact_mm2 += 2.0 * 100.0**2 + 4.0 * 100.0 * 60.0
+    assert result.cooling_area_m2 == pytest.approx(exact_mm2 * MM**2, rel=AREA_RTOL)
+
+
+def test_two_nearly_equal_spheres_count_once() -> None:
+    # Shifted by six contact tolerances. The narrow strips where the facets of the two do not
+    # cover each other lie on the facet beside.
+    ball = trimesh.creation.icosphere(subdivisions=5, radius=50.0 * MM)
+    shift = np.array([1e-6, 0.0, 0.0])
+    vertices = np.concatenate([ball.vertices, ball.vertices + shift])
+    faces = np.concatenate([ball.faces, ball.faces + len(ball.vertices)])
+    mesh = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+    result = casting_modulus(generate_voxel_grid(mesh, 7.0 * MM).grid, mesh)
+
+    # The shift adds half a great circle times itself: 1e-5 of the area.
+    assert result.cooling_area_m2 == pytest.approx(float(ball.area) * (1.0 + 1e-5), rel=1e-5)
 
 
 def test_flush_faces_side_by_side_are_not_shared() -> None:

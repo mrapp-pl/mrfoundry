@@ -319,10 +319,15 @@ def _across(
     third = np.zeros(len(points), dtype=bool)
     between = np.zeros(len(points), dtype=bool)
     first, last = ends
+    # The lines are straight: only the bodies near the box of their ends can hold a cell of them.
+    # The spare cell is for the rounding of the points between.
+    both = np.concatenate([points + along[:, None] * normals for along in (start, stop)])
+    ends_at = np.floor((both - origin) / spacing).astype(np.int64)
+    near = _meeting(parts, ends_at.min(axis=0) - 1, ends_at.max(axis=0) + 1)
     for step in range(steps + 1):
         along = start + (stop - start) * (step / steps)
         cells = np.floor((points + along[:, None] * normals - origin) / spacing).astype(np.int64)
-        here = _owner(parts, cells)
+        here = _owner(parts, near, cells)
         left |= here == first
         third |= ~arrived & (here >= 0) & (here != first) & (here != last)
         between |= left & ~arrived & (here == -1)
@@ -330,18 +335,28 @@ def _across(
     return left & arrived & ~third, between
 
 
-def _owner(parts: Sequence[BodyPart], cells: NDArray[np.int64]) -> NDArray[np.int64]:
-    """The body that holds each cell, or -1."""
+def _meeting(
+    parts: Sequence[BodyPart], low: NDArray[np.int64], high: NDArray[np.int64]
+) -> list[int]:
+    """The bodies whose box meets the box of cells from ``low`` to ``high``, both included."""
+    return [
+        k
+        for k, part in enumerate(parts)
+        if np.all(part.low <= high) and np.all(part.low + part.cells.shape > low)
+    ]
+
+
+def _owner(
+    parts: Sequence[BodyPart], near: Sequence[int], cells: NDArray[np.int64]
+) -> NDArray[np.int64]:
+    """The body among those with the numbers ``near`` that holds each cell, or -1."""
     owner = np.full(len(cells), -1, dtype=np.int64)
-    low, high = cells.min(axis=0), cells.max(axis=0)
-    for k, part in enumerate(parts):
-        shape = np.array(part.cells.shape)
-        if np.any(part.low > high) or np.any(part.low + shape <= low):
-            continue
+    for k in _meeting([parts[n] for n in near], cells.min(axis=0), cells.max(axis=0)):
+        part = parts[near[k]]
         at = cells - part.low
-        inside = np.flatnonzero(np.all((at >= 0) & (at < shape), axis=1))
+        inside = np.flatnonzero(np.all((at >= 0) & (at < part.cells.shape), axis=1))
         a, b, c = at[inside].T
-        owner[inside[part.cells[a, b, c]]] = k
+        owner[inside[part.cells[a, b, c]]] = near[k]
     return owner
 
 

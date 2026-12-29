@@ -142,6 +142,7 @@ from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_unit import unit_was_assumed
 from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import project_output_path
+from mrfoundry.app.separate_bodies_text import separate_bodies_line
 from mrfoundry.app.version import app_version
 from mrfoundry.core.units import LENGTH_UNITS, format_significant
 from mrfoundry.project import ProjectFileError, load_project
@@ -800,6 +801,9 @@ def _print_model(result: ImportResult, out: TextIO, *, unit_assumed: bool = Fals
         print("volume: not available (see the warnings)", file=out)
     else:
         print(f"volume: {format_significant(mesh.volume_m3)} m3", file=out)
+    bodies = separate_bodies_line(mesh, {warning.code for warning in result.warnings})
+    if bodies is not None:
+        print(bodies, file=out)
 
 
 def _print_warnings(warnings: Iterable[ImportWarning], err: TextIO) -> None:

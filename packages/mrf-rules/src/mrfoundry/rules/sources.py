@@ -9,7 +9,9 @@ names the source (the M1 "low confidence" label of the plan).
 
 The rules cannot check that a key exists in ``docs/theory/refs.bib``: that would be I/O
 (rule 5). The caller that loads the numbers checks it, as ``tools/check_constants.py`` does
-for ``data/constants/``. Here a key only has to look like a BibTeX key.
+for ``data/constants/``. Here a key only has to look like a BibTeX key. A key that only stands for
+"no source", such as ``TODO`` or ``unknown``, counts as no key
+(:func:`~mrfoundry.core.constants.is_placeholder_key`).
 """
 
 import math
@@ -19,7 +21,8 @@ from collections.abc import Iterable
 from numbers import Rational, Real
 from typing import Final
 
-from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE
+from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE, is_placeholder_key
+from mrfoundry.core.limit_text import value_text
 from mrfoundry.core.validity import RuleWarning, WarningCode
 
 __all__ = [
@@ -27,6 +30,7 @@ __all__ = [
     "check_finite",
     "check_source_keys",
     "missing_source_warning",
+    "without_placeholder_keys",
 ]
 
 SourceKeys = tuple[str, ...]
@@ -55,6 +59,8 @@ def check_source_keys(source_keys: Iterable[str], *, parameter: str) -> SourceKe
     iterator gives the same keys as a list. The keys keep the order in which
     ``source_keys`` yields them (the first of two duplicates stays), so an unordered
     ``set`` gives them in an order that can change between runs: pass a tuple or a list.
+    A key that only stands for "no source" (``TODO``, ``unknown``, ``?``) is left out, so a
+    parameter with nothing else gets the ``missing_source`` warning.
 
     Raises:
         TypeError: if ``source_keys`` is a single string instead of an iterable of keys,
@@ -85,7 +91,24 @@ def check_source_keys(source_keys: Iterable[str], *, parameter: str) -> SourceKe
             )
         if _KEY_RE.fullmatch(key) is None or _has_refused_character(key):
             raise ValueError(f"source key {key!r} of {parameter} is not a valid BibTeX key")
-    return tuple(dict.fromkeys(keys))
+    return tuple(dict.fromkeys(without_placeholder_keys(keys)))
+
+
+def without_placeholder_keys(source_keys: Iterable[str]) -> SourceKeys:
+    """``source_keys`` without those that only stand for "no source" (``TODO``, ``unknown``, ``?``).
+
+    For inputs that are shown or stored next to a result, so that both name the same sources. The
+    keys are not checked otherwise: one that is no BibTeX key, such as ``TODO(source)``, stays, and
+    :func:`check_source_keys` refuses it.
+    """
+    return tuple(
+        key
+        for key in source_keys
+        if not isinstance(key, str)
+        or _KEY_RE.fullmatch(key) is None
+        or _has_refused_character(key)
+        or not is_placeholder_key(key)
+    )
 
 
 def _has_refused_character(key: str) -> bool:
@@ -100,7 +123,7 @@ def missing_source_warning(*, quantity: str, value: float) -> RuleWarning:
         quantity=quantity,
         value=value,
         message=(
-            f"{quantity} = {value} was given without a source ({TODO_SOURCE}); "
+            f"{quantity} = {value_text(value)} was given without a source ({TODO_SOURCE}); "
             "the result has low confidence"
         ),
     )
