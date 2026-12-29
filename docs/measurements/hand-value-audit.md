@@ -23,9 +23,11 @@ feeding 4. All castings, densities and process values are invented. No measured 
   The user guide says so.
 - **Masses, yield, pour time, effective head and choke** (33 models): at most 0.05 %.
 - **Riser diameter, height, volume and feed volume check** (43 sizes): no difference beyond the printed digits.
-- **Thinnest wall, hot spots, necks and the comparison with a finer grid** also agree with the values by hand, within the
-  ranges that the program or the user guide gives. On the automatic grid these ranges are wide (see below).
-- **The HTML report** shows the same numbers as the command line.
+- **Hot spots and necks** agree with the values by hand within the ranges that the program or the user guide gives. On the
+  automatic grid these ranges are wide (see below).
+- **Thinnest wall:** right within its uncertainty in 68 of 69 runs on the automatic grid. A short thin section next to a
+  thick one can be missed, more easily on a finer grid. A warning then names it. This is known (issue #1060).
+- **The HTML report** shows the same analysis numbers as `mrf analyze`.
 - **One half casting** cut at its plane of symmetry freezes in `mrf solidify` in the same time as the whole one.
 
 ## Modulus where the difference is above 0.1 %
@@ -100,23 +102,37 @@ need more cells at half the voxel edge than the limit allows.
 
 | What | Compared | Result |
 |---|---:|---|
-| Thinnest wall | 68 | all within the printed uncertainty |
+| Thinnest wall, automatic grid | 68 | all within the printed uncertainty |
+| Thinnest wall, half the voxel edge | 68 | 65 within the printed uncertainty, 3 too large, with a warning |
 | Radius of a neck, at h and at h/2 | 48 | all within the printed range, on both grids |
-| Radius of a hot spot against the largest sphere that fits there | 35 | 0 to 0.34 voxel diagonals too small |
+| Radius of a hot spot against the largest sphere that fits there | 81 | 0 to 0.34 voxel diagonals too small |
 | Numbers in the HTML report against `mrf analyze` | 432 | all the same |
 
 - **Thinnest wall:** the uncertainty is often a third of the value, for example 40 ± 13 mm for a block of 40 mm. The
-  estimate itself is at most 12.5 % off, with one exception: the 40 mm block with a sunk riser gets 56 ± 16 mm, which just
-  reaches the true value.
-- **Radius of a hot spot:** it is measured at a voxel center, so it is never too large and at most half a voxel diagonal too
-  small. The user guide says so, but `mrf hot-spots` does not print it. **On the coarse automatic grid that is a lot:** 16.7 mm
-  instead of 20 mm for a block of 120 x 80 x 40 mm, and 29.3 mm instead of 36.8 mm for a truncated cone. The exception is
-  the gap of 1 mm, which the grid closes: there the radius belongs to the joined body.
+  estimate itself is at most 12.5 % off on the automatic grid, except for the 40 mm block with a sunk riser (56 ± 16 mm).
+- **Where the thinnest wall is wrong:** a short thin section next to a thick one is not counted as a wall.
+
+  | Casting | By hand | Automatic grid | Half the voxel edge |
+  |---|---:|---:|---:|
+  | Cube with two separate voids, STEP | 9 mm | 10.0 ± 2.2 mm | **48.3 ± 1.1 mm** |
+  | The same, STL (not among the 68) | 9 mm | **48.3 ± 0.5 mm** | not run |
+  | Block with a sunk riser, both files | 40 mm | 56 ± 16 mm | **60 ± 8 mm** |
+
+  With each of the bold values comes a warning that a section of about 9.9 mm or 40 mm is not counted, so that the estimate
+  may be too large. The two runs of the block on the automatic grid do not have that warning.
+- **Radius of a hot spot:** it is measured at a voxel center, so it is never above the largest sphere and at most half a
+  voxel diagonal below it. The user guide says so, but `mrf hot-spots` does not print it. **On the coarse automatic grid
+  that is a lot:** 16.7 mm instead of 20 mm for a block of 120 x 80 x 40 mm, and 29.3 mm instead of 36.8 mm for a
+  truncated cone.
+- **Next to the gap of 1 mm** the printed radius is 29.5 mm, but the distance at that point is 28.0 mm. The grid keeps the
+  two bodies apart, but distances next to such a narrow gap can be too large. The program warns about it.
 - **Finer grid:** 67 of 72 runs converged. The other five are right to say that they did not. Two are the gap of 1 mm. Two
   are the bar with a slight swelling, which only the finer grid lists as a hot spot of its own. The last is the cube with
-  overlapping voids as STL, where 4 hot spots become 8.
-- **Not compared:** the necks across the middle of the cubes with voids, where four zones meet in one point, the wall of
-  the truncated cone, and the hot spots of models whose bodies touch, overlap or are damaged.
+  overlapping voids as STL, where 4 hot spots become 8. Its STEP file stays at 4 and "converged": its hot spots stand out
+  by almost exactly the threshold, and a warning says that there may be more of them.
+- **Not compared:** hot spots of models whose bodies touch, overlap or are damaged; hot spot radii at h/2; necks across the
+  middle of the cubes with voids, where four zones meet in one point; the wall of the truncated cone and of the two blocks
+  whose void is filled with metal; hot spots, necks and routes in the report.
 
 ## Known limits that showed up
 
@@ -146,7 +162,8 @@ python check.py cad out results.csv
 python check_riser.py PATH_TO_MRF cad
 python sunk_risers.py PATH_TO_MRF 60      # writes sunk_risers.csv
 python run_more.py PATH_TO_MRF cad more 3 # finer grid and report, about 4 minutes
-python check_more.py cad more hot_spots.csv
+python run_walls.py PATH_TO_MRF cad more half 3
+python check_more.py cad more half hot_spots.csv   # writes hot_spots.csv
 python check_report.py more
 ```
 
