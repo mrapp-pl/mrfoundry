@@ -71,7 +71,11 @@ from mrfoundry.solid.grid_check import (
     heated_layer_warnings,
 )
 from mrfoundry.solid.run_setup import COLDEST_TEMPERATURE_QUANTITY, set_up_run
-from mrfoundry.solid.solver import _heat_per_cooling_area_j_per_m2, _SideHeat
+from mrfoundry.solid.solver import (
+    CONTACT_AREA_ASSUMPTIONS,
+    _heat_per_cooling_area_j_per_m2,
+    _SideHeat,
+)
 
 type Points = dict[float, float]
 type Array = NDArray[np.float64]
@@ -2543,7 +2547,7 @@ def with_factor(domain: GeneratedMaterialDomain, factor: float) -> GeneratedMate
     )
 
 
-def freeze(domain: GeneratedMaterialDomain, h: float) -> SolidificationResult:
+def freeze(domain: GeneratedMaterialDomain | MaterialDomain, h: float) -> SolidificationResult:
     return simulate_solidification(
         domain,
         by_id(alloy(), mold(), interface(h)),
@@ -2599,6 +2603,18 @@ def test_the_heat_through_a_face_with_a_factor_by_hand() -> None:
         gained = (new.enthalpy_j_per_m3 - old.enthalpy_j_per_m3).reshape(-1)
         expected = 0.1 * (POUR_K - MOLD_K) / resistance / 0.01
         assert gained == pytest.approx([-expected, expected])
+
+
+def test_the_result_says_whether_the_contact_area_was_corrected() -> None:
+    domain = ball_in_sand()
+    for given, corrected in (
+        (domain, True),
+        (replace(domain, contact_area=None), False),
+        (domain.domain, False),
+    ):
+        result = freeze(given, 100.0)
+        about_faces = [text for text in result.assumptions if "staircases" in text]
+        assert about_faces == [CONTACT_AREA_ASSUMPTIONS[corrected]]
 
 
 def test_factors_of_another_grid_are_refused() -> None:

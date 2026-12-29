@@ -1641,7 +1641,8 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "The triangles of a body are not consistently oriented, so overlapping parts of it "
                 "cancel out. If it is a metal body, the surface of the metal towards the mold is "
-                "not known either. Repair the model."
+                "not known either, and the solidification times of curved and oblique walls can be "
+                "too short. Repair the model."
             )
         if warning.quantity == CONTACT_AREA_RATIO_QUANTITY and warning.value is not None:
             return self.tr(

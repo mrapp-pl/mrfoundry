@@ -149,6 +149,9 @@ What follows from it:
 
 ## A cylinder in sand
 
+These runs leave out the correction for the contact area of curved walls that the solver has since version 5
+([measured here](contact-area.md)); the scatter was not measured with it.
+
 A long cylinder of 80 mm diameter, whose wall is a staircase on the grid. All cells at one distance from the axis should
 have one value. The table gives how far cells are from the mean of their ring, one cell wide, by `surface_layer`. Cells
 in the inner third of the radius are left out, because the value falls to zero at the axis. Part of the scatter, also in

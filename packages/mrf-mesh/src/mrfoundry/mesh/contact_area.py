@@ -27,7 +27,9 @@ The sums
 The surface is sampled as in :mod:`mrfoundry.mesh.surface_attribution`, with the same rules for
 bodies that overlap or touch, and each sample adds ``A`` and ``A * L`` to its cell. A sample counts
 only where the cell half a voxel outside it belongs to the domain: not at an open top, and not at a
-side where the model is cut. The two fields are smoothed along x, y and z with the weights
+side where the model is cut. It does not count either where that cell and the one a whole voxel
+outside are metal: two bodies that touch at a round joint leave slits between their triangles, and
+these are no surface towards the mold. The two fields are smoothed along x, y and z with the weights
 :data:`WEIGHTS`. A voxel face takes the sum of its two cells.
 
 At a cut side the fields are mirrored, so that the faces of half a model get the factors of the
@@ -143,8 +145,10 @@ def contact_area_factors(
         deflection_m: as for :func:`~mrfoundry.mesh.surface_attribution.attribute_surface`.
     """
     shape = (ids.shape[0], ids.shape[1], ids.shape[2])
+    is_metal = np.zeros(256, dtype=bool)
+    is_metal[list(metal_ids)] = True
     cells, areas = _surface_in_cells(
-        ids, np.asarray(origin_m), np.asarray(spacing_m), surface, deflection_m
+        ids, is_metal, np.asarray(origin_m), np.asarray(spacing_m), surface, deflection_m
     )
     for axis, at_maximum in mirrored:
         distance = shape[axis] - 1 - cells[:, axis] if at_maximum else cells[:, axis]
@@ -156,8 +160,6 @@ def contact_area_factors(
     if len(cells):
         order = np.argsort(cells[:, 0], kind="stable")
         cells, areas = cells[order], areas[order]
-        is_metal = np.zeros(256, dtype=bool)
-        is_metal[list(metal_ids)] = True
         low = np.maximum(cells.min(axis=0) - _REACH, 0)
         high = np.minimum(cells.max(axis=0) + _REACH + 1, shape)
         planes = max(1, _SLAB_CELLS // int(np.prod(high[1:] - low[1:])))
@@ -178,6 +180,7 @@ def contact_area_factors(
 
 def _surface_in_cells(
     ids: NDArray[np.uint8],
+    is_metal: NDArray[np.bool_],
     origin_m: NDArray[np.float64],
     spacing_m: NDArray[np.float64],
     surface: SurfaceMesh,
@@ -202,11 +205,15 @@ def _surface_in_cells(
         # Half a voxel beyond the surface, on its outer side.
         beyond = np.floor(steps + 0.5 * normals[block.face])
         kept = np.flatnonzero(np.all((beyond >= 0) & (beyond < shape), axis=1))
-        kept = kept[ids[tuple(beyond[kept].astype(np.int64).T)] != 0]
+        there = ids[tuple(beyond[kept].astype(np.int64).T)]
+        # A whole voxel outside a flat wall no cell is metal, so its staircase loses no sample.
+        further = np.floor(steps[kept] + normals[block.face[kept]]).astype(np.int64)
+        further = ids[tuple(np.clip(further, 0, shape - 1).T)]
+        kept = kept[(there != 0) & ~(is_metal[there] & is_metal[further])]
         if bodies is not None:
             kept = kept[~bodies.second_copy(block.points[kept], block.face[kept])]
-        # The cell half a voxel into the metal: it does not depend on the rounding of a point on
-        # the border of two cells.
+        # The cell half a voxel into the metal: across the surface it does not depend on the
+        # rounding of a point on the border of two cells.
         inner = np.floor(steps[kept] - 0.5 * normals[block.face[kept]]).astype(np.int64)
         inner = np.clip(inner, 0, shape - 1)
         here, position = np.unique(

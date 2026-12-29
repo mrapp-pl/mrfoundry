@@ -191,6 +191,74 @@ def test_an_open_top_and_the_contact_of_two_bodies_are_no_surface_toward_the_mol
     assert np.nanmean(on_faces(closed)[0][:, :, level]) > np.nanmean(middle) + 0.02
 
 
+def test_the_side_below_an_open_top_does_not_count_the_top() -> None:
+    # The mold goes on above the top here, but not over the open metal.
+    plate = box((-20, -20, -8), (20, 20, 0))
+    riser = t0.cylinder(8 * DX, 20 * DX).mesh
+    riser = placed(riser, shift_m=(0, 0, -riser.bounds_m[0][2]))
+    opened = domain_of(plate, riser, open_tops=("body 1",), up=(0, 0, 1))
+    faces = on_faces(opened)[0]
+    levels = [k for k in range(faces.shape[2]) if np.isfinite(faces[:, :, k]).any()]
+    np.testing.assert_allclose(faces[:, :, levels[-1]], faces[:, :, levels[-10]], rtol=0.015)
+
+
+def ring_and_plug(ring_facets: int, plug_facets: int) -> tuple[SurfaceMesh, SurfaceMesh]:
+    """A square plate of 40 x 40 x 8 cells with a round hole, and a plug flush in the hole."""
+    corners = []
+    for facets in (ring_facets, plug_facets):
+        angle = 2.0 * math.pi * np.arange(facets) / facets
+        corners.append(np.column_stack([np.cos(angle), np.sin(angle)]))
+    hole, plug = corners[0] * 10, corners[1] * 10
+    square = np.clip(20 * corners[0] / np.abs(corners[0]).max(axis=1, keepdims=True), -20, 20)
+
+    def at(z: float, *rings: NDArray[np.float64]) -> NDArray[np.float64]:
+        points = np.concatenate(rings)
+        return np.column_stack([points, np.full(len(points), z)]) * DX
+
+    n, m = ring_facets, plug_facets
+    ring_faces = []
+    for i in range(n):
+        j = (i + 1) % n
+        ring_faces += [(i, n + j, n + i), (i, j, n + j)]
+        ring_faces += [(2 * n + i, 3 * n + i, 3 * n + j), (2 * n + i, 3 * n + j, 2 * n + j)]
+        ring_faces += [(n + i, n + j, 3 * n + j), (n + i, 3 * n + j, 3 * n + i)]
+        ring_faces += [(i, 2 * n + j, j), (i, 2 * n + i, 2 * n + j)]
+    plug_faces = [(0, i + 1, i) for i in range(1, m - 1)]
+    plug_faces += [(m, m + i, m + i + 1) for i in range(1, m - 1)]
+    for i in range(m):
+        j = (i + 1) % m
+        plug_faces += [(i, j, m + j), (i, m + j, m + i)]
+    return (
+        SurfaceMesh.from_arrays(
+            np.concatenate([at(-8, hole, square), at(0, hole, square)]), ring_faces
+        ),
+        SurfaceMesh.from_arrays(np.concatenate([at(-8, plug), at(0, plug)]), plug_faces),
+    )
+
+
+@pytest.mark.parametrize(("ring", "plug"), [(64, 64), (64, 48), (32, 40), (24, 28)])
+def test_slits_in_a_round_joint_are_no_surface_toward_the_mold(ring: int, plug: int) -> None:
+    # All faces toward the sand lie along the grid. The triangles of hole and plug do not meet.
+    factors = factors_of(domain_of(*ring_and_plug(ring, plug)))
+    assert [len(cells) for cells in factors.cells] == [0, 0, 0]
+
+
+def test_a_surface_that_two_bodies_share_counts_once() -> None:
+    # A turned block on a plate, and a second body that covers the plate beside it again.
+    plate, side = box((-16, -16, -8), (16, 16, 0)), box((-16, -16, -8), (-9, 16, 0))
+    block = placed(box((-6, -6, -4), (6, 6, 12)), turn_deg=(0, 0, 30))
+    once, twice = domain_of(plate, block), domain_of(plate, block, side)
+    # The plate is cut into other triangles, so its samples lie elsewhere: 0.008 of difference.
+    # Counted twice, the shared surface gives 0.020.
+    for a, b in zip(on_faces(twice), on_faces(once), strict=True):
+        np.testing.assert_allclose(a, b, rtol=0.012)
+
+
+def test_a_wall_that_is_oblique_by_rounding_has_no_factor() -> None:
+    block = placed(box((-8, -8, -8), (8, 8, 8)), turn_deg=(0, 0, 1e-5))
+    assert [len(cells) for cells in factors_of(domain_of(block)).cells] == [0, 0, 0]
+
+
 def test_two_touching_bodies_have_the_factors_of_one() -> None:
     # A turned block, once whole and once as two bodies that touch or overlap in its middle.
     turn = (0, 0, 30)

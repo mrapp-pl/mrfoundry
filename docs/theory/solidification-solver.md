@@ -493,7 +493,11 @@ the area `A` of each piece and a weight `w` that falls with the distance. What f
 
 - `f` lies between `1 / sqrt(3)` and 1.
 - On a flat wall `f` is exactly the inverse of the ratio above, away from its edges.
-- On walls along the grid `f` is exactly 1. The run then computes the same bits as before.
+- On walls along the grid `f` is exactly 1, unless a curved or oblique surface lies within about 2
+  voxels, for example the foot of a round riser or a round core behind a thin web. A casting whose
+  walls all lie along the grid gets the same bits as from version 4.
+- Next to such a surface the factors of a flat wall fall below 1 and those of the other surface rise.
+  The sum over both keeps the right area; only its distribution is less exact.
 - A surface counts only where the domain goes on behind it: not at an open top, and not at a plane
   where the model is cut. At such a plane the surface is mirrored for the sums.
 - Sand, chills, sleeves and cores are handled alike, because `f` depends on the metal surface only.

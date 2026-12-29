@@ -1293,7 +1293,7 @@ def _body_warnings(
         if body.category.is_metal:
             text += (
                 ", and the surface of the metal towards the mold is not known, so a run does not "
-                "correct the contact area of curved and oblique walls: its times are too short"
+                "correct the contact area of curved and oblique walls: their times can be too short"
             )
         text += "; repair the model in CAD"
         warnings.append(

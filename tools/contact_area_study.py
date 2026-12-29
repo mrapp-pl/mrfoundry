@@ -3,10 +3,10 @@
 ``python tools/contact_area_study.py errors`` freezes simple castings with and without the factors
 of :mod:`mrfoundry.mesh.contact_area` and compares the last solidification time with a reference:
 
-* a plate, an endless cylinder and a ball with the one-dimensional program
+* an endless cylinder and a ball with the one-dimensional program
   ``tools/radial_solidification.py``;
-* a cube and a mixed casting that are turned against the grid, with the same casting along the
-  grid, extrapolated to a voxel size of zero.
+* a plate, a cube and a mixed casting that are turned against the grid, with the same casting along
+  the grid, extrapolated to a voxel size of zero.
 
 ``python tools/contact_area_study.py cost`` measures what the factors cost on large castings.
 
@@ -51,8 +51,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 study = importlib.import_module("solid_convergence_study")
 
 SAND_M: Final = 0.03
-CONTACTS: Final = (300.0, 1000.0, math.inf)
-VOXELS_M: Final = (0.005, 0.0025)
+CONTACTS: Final = (100.0, 300.0, 1000.0, math.inf)
+VOXELS_M: Final = (0.005, 0.0025, 0.005 / 3.0)
 LIMIT_VOXELS_M: Final = (0.0025, 0.005 / 3.0)
 """Voxel sizes that the time of a casting along the grid is extrapolated from."""
 
@@ -92,13 +92,11 @@ class Case:
         mesh: the casting for a voxel size.
         reference_s: the reference for a heat transfer coefficient.
         sand_m: the sand on each side; 0 where the casting is cut.
-        middle: whether the time of its middle is taken instead of the last one.
     """
 
     mesh: Callable[[float], SurfaceMesh]
     reference_s: Callable[[float], float]
     sand_m: SidePairs = ALL_SIDES
-    middle: bool = False
 
 
 def domain_of(mesh: SurfaceMesh, voxel_m: float, sand_m: SidePairs) -> GeneratedMaterialDomain:
@@ -123,33 +121,31 @@ def times_s(domain: GeneratedMaterialDomain, contact_w_per_m2_k: float) -> Any:
     ).solidification_time_s
 
 
-def time_s(case: Case, domain: GeneratedMaterialDomain, contact_w_per_m2_k: float) -> float:
-    """The time of ``case`` that is compared."""
-    times = times_s(domain, contact_w_per_m2_k)
-    if case.middle:
-        low, high = case.mesh(domain.domain.spacing_m[0]).bounds_m
-        at = (0.5 * (low + high) - domain.domain.origin_m) / domain.domain.spacing_m
-        nearest = tuple(slice(math.ceil(n - 1.001), math.floor(n + 0.001) + 1) for n in at)
-        times = times[nearest]
-    return float(np.nanmax(times))
+def last_time_s(domain: GeneratedMaterialDomain, contact_w_per_m2_k: float) -> float:
+    """The last solidification time."""
+    return float(np.nanmax(times_s(domain, contact_w_per_m2_k)))
 
 
-def one_dimensional_s(shape: str, wall_m: float = 0.04) -> Callable[[float], float]:
-    """The reference for a wall or a diameter."""
+def one_dimensional_s(shape: str) -> Callable[[float], float]:
+    """The reference for a diameter of 40 mm."""
     return lambda contact: float(
-        study.reference(shape, wall_m, contact, SAND_M).solidification_time_s
+        study.reference(shape, 0.04, contact, SAND_M).solidification_time_s
     )
 
 
 @cache
 def _limit_s(mesh: Callable[[], SurfaceMesh], contact: float) -> float:
     coarse, fine = (
-        float(np.nanmax(times_s(domain_of(mesh(), voxel, ALL_SIDES), contact)))
-        for voxel in LIMIT_VOXELS_M
+        last_time_s(domain_of(mesh(), voxel, ALL_SIDES), contact) for voxel in LIMIT_VOXELS_M
     )
     # On walls along the grid the error falls with about the square of the voxel size.
     ratio = (LIMIT_VOXELS_M[0] / LIMIT_VOXELS_M[1]) ** 2
     return fine + (fine - coarse) / (ratio - 1.0)
+
+
+def plate_mesh() -> SurfaceMesh:
+    """A plate of 20 x 120 x 120 mm."""
+    return t0.plate(0.02, 0.12, 0.12).mesh
 
 
 def cube_mesh() -> SurfaceMesh:
@@ -163,15 +159,13 @@ def along_the_grid_s(mesh: Callable[[], SurfaceMesh]) -> Callable[[float], float
 
 
 ONE_LAYER: Final[SidePairs] = ((SAND_M, SAND_M), (SAND_M, SAND_M), (0.0, 0.0))
-PLATE: Final = t0.plate(0.02, 0.12, 0.12).mesh
-"""So wide that its edges do not reach its middle before that is solid."""
 CASES: Final[dict[str, Case]] = {
-    "plate, along the grid": Case(lambda _: PLATE, one_dimensional_s("plate", 0.02), middle=True),
+    "plate, along the grid": Case(lambda _: plate_mesh(), along_the_grid_s(plate_mesh)),
     "plate, turned 0/30/0": Case(
-        lambda _: turned(PLATE, 0, 30, 0), one_dimensional_s("plate", 0.02), middle=True
+        lambda _: turned(plate_mesh(), 0, 30, 0), along_the_grid_s(plate_mesh)
     ),
     "plate, turned 20/30/10": Case(
-        lambda _: turned(PLATE, 20, 30, 10), one_dimensional_s("plate", 0.02), middle=True
+        lambda _: turned(plate_mesh(), 20, 30, 10), along_the_grid_s(plate_mesh)
     ),
     "endless cylinder": Case(
         lambda h: t0.cylinder(0.02, 2 * h).mesh, one_dimensional_s("cylinder"), ONE_LAYER
@@ -204,8 +198,8 @@ def errors(
             domain = domain_of(case.mesh(voxel_m), voxel_m, case.sand_m)
             for contact in contacts:
                 reference = case.reference_s(contact)
-                plain = time_s(case, replace(domain, contact_area=None), contact)
-                corrected = time_s(case, domain, contact)
+                plain = last_time_s(replace(domain, contact_area=None), contact)
+                corrected = last_time_s(domain, contact)
                 rows.append(
                     (name, voxel_m, contact, plain / reference - 1.0, corrected / reference - 1.0)
                 )
@@ -224,7 +218,7 @@ def errors_table(rows: Sequence[tuple[str, float, float, float, float]]) -> str:
         study.markdown(
             ["Casting", "Voxel, mm", *(f"h = {study.contact_name(c)}" for c in contacts)],
             [
-                [name, f"{1e3 * voxel_m:g}", *(cells[c] for c in contacts)]
+                [name, f"{1e3 * voxel_m:.3g}", *(cells[c] for c in contacts)]
                 for (name, voxel_m), cells in lines.items()
             ],
         )
@@ -283,8 +277,14 @@ def cost_table(voxels_m: Sequence[float]) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("part", choices=("errors", "cost"))
-    part = parser.parse_args(argv).part
-    print(errors_table(errors()) if part == "errors" else cost_table((0.004, 0.002, 0.001)))
+    parser.add_argument("cases", nargs="*", help="castings of the part errors; all without it")
+    args = parser.parse_args(argv)
+    part = args.part
+    print(
+        errors_table(errors(args.cases or tuple(CASES)))
+        if part == "errors"
+        else cost_table((0.004, 0.002, 0.001))
+    )
     return 0
 
 
