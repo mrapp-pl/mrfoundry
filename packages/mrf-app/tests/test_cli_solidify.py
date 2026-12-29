@@ -32,6 +32,7 @@ from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.project import load_project
 from mrfoundry.solid import (
     Adiabatic,
+    ConductionProblem,
     Convection,
     IsolationCause,
     LiquidRegions,
@@ -723,6 +724,23 @@ def test_more_threads_do_not_change_the_result(bench: Bench) -> None:
     code, _, err = bench.solidify("-o", bench.results, "--yes", "--threads", "2")
     assert code == cli.EXIT_OK, err
     _assert_same_fields(bench, _direct(bench))
+
+
+@pytest.mark.parametrize(("options", "threads"), [((), 1), (("--threads", "2"), 2)])
+def test_the_run_has_one_thread_unless_another_number_is_given(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, options: tuple[str, ...], threads: int
+) -> None:
+    used: list[int] = []
+
+    class Recorded(NativeUpdateStep):
+        def __init__(self, problem: ConductionProblem, *, threads: int = 0) -> None:
+            used.append(threads)
+            super().__init__(problem, threads=threads)
+
+    monkeypatch.setattr("mrfoundry.solid.NativeUpdateStep", Recorded)
+    code, _, err = bench.solidify("--no-file", "--yes", *options)
+    assert code == cli.EXIT_OK, err
+    assert set(used) == {threads}
 
 
 # --- before the run -----------------------------------------------------------------------

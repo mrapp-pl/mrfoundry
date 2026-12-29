@@ -130,8 +130,8 @@
         <translation>Wątki</translation>
     </message>
     <message>
-        <source>The distance field uses this number of threads; the other steps use one.</source>
-        <translation>Pole odległości używa tej liczby wątków; pozostałe kroki używają jednego.</translation>
+        <source>The distance field and the solidification simulation use this number of threads; the other steps use one.</source>
+        <translation>Pole odległości i symulacja krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.</translation>
     </message>
     <message>
         <source>&amp;All available threads</source>
@@ -4669,6 +4669,10 @@ wall [mm]</source>
     <message>
         <source>The project was changed after the estimate. Estimate again before you start.</source>
         <translation>Projekt został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The number of threads was changed after the estimate. Estimate again before you start.</source>
+        <translation>Liczba wątków została zmieniona po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>Estimate the run first. Nothing is simulated yet.</source>
