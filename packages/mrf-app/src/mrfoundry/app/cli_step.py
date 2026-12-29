@@ -85,8 +85,8 @@ def _export_step_command(args: argparse.Namespace, out: TextIO, _err: TextIO) ->
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:
     output = _export_step_output(args)
-    # Imported here: step_export loads OCP (about a second) and mesh_numbers loads trimesh, which
-    # the other commands do not need.
+    # Imported here: step_export loads OCP (about a second) and mesh_numbers loads the
+    # workflow package, which ``mrf --help`` does not need.
     from mrfoundry.app.mesh_numbers import format_quantity
     from mrfoundry.app.step_export import StepError, export_project_solid
 

@@ -259,7 +259,7 @@ def _volume_line(text: str) -> str:
     ("diameter_m", "height_m", "expected"),
     [
         (0.1, 0.1, "volume: 785.4 cm3"),
-        (0.002, 0.001, "volume: 0.003142 cm3"),  # an exponent in m3: 3.142e-09
+        (0.002, 0.001, "volume: 0.003142 cm3"),  # no exponent
         (1.0, 1.0, "volume: 785398 cm3"),  # every digit before the decimal point
     ],
     ids=["ordinary", "tiny", "large"],
