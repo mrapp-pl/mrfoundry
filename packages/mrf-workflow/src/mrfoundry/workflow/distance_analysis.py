@@ -144,9 +144,9 @@ ANALYSIS_GRID_CELLS: Final = 1_000_000
 """Cells that the automatic grid of the analysis uses even where the thinnest wall needs fewer.
 
 A software parameter, not a physical constant, like :data:`REFINED_GRID_CELLS`: both are a
-compromise between hot spots found and run time. Against a grid of 8 million cells, 480 runs of 80
-invented castings missed hot spots in 37 with four voxels across the wall alone and in 20 with 1
-million cells, and each of these 20 had the warning that asks for the second grid
+compromise between hot spots found and run time. In 480 runs of 80 invented castings the two grids
+together miss hot spots in 18, all with a prominence of at most 0.6 mm, and 10 of these have no
+warning; a first grid of 2 or 4 million cells changes that little
 (``docs/measurements/data/thinnest-wall-2026-12-29``).
 
 It counts the cells around the casting. A solidification run has a budget of its own, which is
