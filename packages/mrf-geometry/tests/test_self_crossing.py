@@ -22,6 +22,7 @@ from mrfoundry.geometry import (
     SurfaceMesh,
     check_surface_mesh,
     self_crossing,
+    t0,
 )
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.model_readers import StlReader
@@ -419,6 +420,8 @@ def test_long_narrow_triangles_cost_as_much_as_their_area(sections: int) -> None
         return first, last
 
     with pytest.MonkeyPatch.context() as patch:
+        # A cylinder needs no rays; here they are what is tested.
+        patch.setattr(self_crossing, "_all_seen_from_inside", lambda *_: False)
         patch.setattr(self_crossing, "_span", counting)
         assert _crossings(mesh) == ()
     assert 0.5 * self_crossing.RAYS < tested < 2.1 * self_crossing.RAYS
@@ -482,3 +485,59 @@ def test_a_small_mesh_takes_little_memory() -> None:
     finally:
         tracemalloc.stop()
     assert peak < 2_000_000  # it was 18 MB, more than the modulus takes for a small grid
+
+
+def _ball_drawn_twice_round() -> SurfaceMesh:
+    """One closed shell around the same ball twice, as if it were wound up around the z axis.
+    Every triangle faces outwards."""
+    ball = trimesh.creation.uv_sphere(radius=0.05, count=[8, 24])
+    x, y, z = np.asarray(ball.vertices).T
+    angle, across = 2.0 * np.arctan2(y, x), np.hypot(x, y)
+    vertices = np.column_stack([across * np.cos(angle), across * np.sin(angle), z])
+    return SurfaceMesh.from_arrays(vertices, ball.faces, merge_vertices=False)
+
+
+def _turned_box(center_m: tuple[float, float, float]) -> SurfaceMesh:
+    box = trimesh.creation.box((0.03, 0.02, 0.01))
+    box.apply_transform(trimesh.transformations.random_rotation_matrix(np.array([0.1, 0.6, 0.3])))
+    return SurfaceMesh.from_arrays(box.vertices + np.array(center_m), box.faces)
+
+
+def _inside_out(mesh: SurfaceMesh) -> SurfaceMesh:
+    return SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[:, ::-1])
+
+
+BOX = _turned_box((0.3, 0.1, 0.2))
+CYLINDER = t0.cylinder(0.05, 0.2).mesh
+NO_RAYS = {
+    "box": BOX,
+    "cylinder": CYLINDER,
+    "inverted": _inside_out(CYLINDER),
+    "two bodies": _joined(BOX, CYLINDER),
+    "cavity": _joined(CYLINDER, _inside_out(_turned_box((0.0, 0.0, 0.0)))),
+}
+
+
+@pytest.mark.parametrize("mesh", NO_RAYS.values(), ids=NO_RAYS.keys())
+def test_shells_seen_whole_from_inside_need_no_rays(
+    mesh: SurfaceMesh, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(self_crossing, "_all_seen_from_inside", lambda *_: False)
+        assert _crossings(mesh) == ()
+    monkeypatch.setattr(self_crossing, "_count_along", None)
+    assert _crossings(mesh) == ()
+
+
+@pytest.mark.parametrize("beside", [None, BOX], ids=["alone", "beside a box"])
+@pytest.mark.parametrize("inverted", [False, True])
+def test_a_shell_twice_around_its_metal_is_found_although_it_faces_outwards(
+    beside: SurfaceMesh | None, inverted: bool
+) -> None:
+    mesh = _ball_drawn_twice_round()
+    once_m3 = 0.5 * abs(mesh.volume_m3)
+    if inverted:
+        mesh = _inside_out(mesh)
+    (crossing,) = _crossings(mesh if beside is None else _joined(beside, mesh))
+    assert crossing.shell == (0 if beside is None else 1)
+    assert crossing.repeated_volume_m3 == pytest.approx(once_m3, rel=0.02)
