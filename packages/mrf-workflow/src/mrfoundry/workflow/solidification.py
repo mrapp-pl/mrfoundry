@@ -49,9 +49,10 @@ others is not counted. The duration depends on the machine and on what else runs
 This trial is on the whole domain, so the preparation itself takes up to the memory of the run;
 output times add memory in the run only. ``report_trial`` of :func:`prepare_solidification` is told
 the memory before the trial starts. A run above ``max_memory_bytes`` is refused as early as that is
-known: before a pass of the grid of the casting that could take more
-(:data:`~mrfoundry.mesh.generate.PEAK_BYTES_PER_CELL`), before the cells of the domain are filled,
-and before the trial.
+known: before a pass of the grid of the casting and before the box of a body is filled
+(:data:`~mrfoundry.mesh.generate.FILL_BYTES_PER_CELL`), before the cells of the domain are filled,
+and before the trial. How much a pass of the grid takes beyond its fill depends on the casting and
+is not checked: measured up to 30 bytes per cell in all, for a wall of one voxel.
 
 Time step
 ---------
@@ -175,8 +176,8 @@ from mrfoundry.mesh.alignment import COUNT_RTOL
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.generate import (
     CELL_LIMIT_QUANTITY,
+    FILL_BYTES_PER_CELL,
     MAX_CELLS,
-    PEAK_BYTES_PER_CELL,
     WALL_ESTIMATE_QUANTITY,
     finer_spacing_possible,
 )
@@ -548,15 +549,16 @@ class EstimatedObserver(StepObserver, Protocol):
 class RunEstimate:
     """What a run will take (module docstring, "Estimate").
 
-    ``None`` stands for a figure that was not worked out because the memory alone is above its
-    limit.
+    ``None`` stands for a figure that was not worked out because the memory was found to be above
+    its limit before.
 
     Attributes:
-        cells: cells of the domain. When a run is refused for the grid of the casting alone, the
-            cells of this grid and the memory that it takes to make it.
-        metal_cells: those of them that hold metal; ``None`` in an estimate that refuses the run
-            before they are known.
-        memory_bytes: peak memory of the run with its observers.
+        cells: cells of the domain.
+        metal_cells: those of them that hold metal; ``None`` when the run is refused before they
+            are known.
+        memory_bytes: peak memory of the run with its observers. Without ``metal_cells`` it is a
+            part of it: that of the run without its metal and observers or, when a voxel grid or the
+            box of a body is too large, the cells and the memory to fill that one.
         time_step_s: length of a time step.
         time_steps: number of time steps up to the end time.
         limiting_material: material of the cell that sets the step limit.
@@ -1237,7 +1239,7 @@ def prepare_solidification(
             inputs.spacing_m,
             thinnest_wall_m=inputs.thinnest_wall_m,
             max_cells=limits.max_cells,
-            check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs.settings),
+            check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs),
         )
     except CellLimitError as error:
         if inputs.spacing_m is None:
@@ -1261,9 +1263,12 @@ def prepare_solidification(
     stages.start(STAGE_MATERIAL_DOMAIN)
 
     def check_memory(cells: int) -> None:
-        # Without the metal, the outputs and the observers.
-        memory = cells * _bytes_per_cell(update_step)
+        memory = cells * _run_bytes_per_cell(inputs, given, update_step)
         _refuse_above(RunEstimate(cells, None, memory), limits, inputs.settings)
+
+    def check_body(name: str, cells: int) -> None:
+        remedy = "A smaller body or a coarser spacing_m takes less memory"
+        _refuse_large_fill(f"the box of body {name!r}", cells, limits, inputs.settings, remedy)
 
     def domain_on(grid: GeneratedVoxelGrid) -> GeneratedMaterialDomain:
         return generate_material_domain(
@@ -1277,6 +1282,7 @@ def prepare_solidification(
             max_cells=limits.max_cells,
             finer_possible=source != "cell_limit",
             check_cell_count=check_memory,
+            check_body_cells=check_body,
         )
 
     too_large: CellLimitError | None = None
@@ -1409,7 +1415,7 @@ def _finer_grid(
         thinnest_wall_m=inputs.thinnest_wall_m,
         max_cells=limits.max_cells,
         finer_possible=source != "cell_limit",
-        check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs.settings),
+        check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs),
     )
     # A section that is not counted as a wall matters for the spacing only. On a fine grid that is
     # every small difference in thickness, as of a draft.
@@ -2184,11 +2190,8 @@ def _estimate(
     inputs, which its trial finds."""
     cells = domain.domain.cell_count
     metal_cells = sum(domain.domain.cells_of(n) for n in domain.domain.table.metal_ids)
-    # The state at the end is stored after the last step, when the memory of the step is free.
-    model = given.materials[given.alloy_id].material.thermal_model
-    fields = len(inputs.settings.output_times_s) * (1 if model is ThermalModel.ENTHALPY else 2)
     memory = (
-        cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * fields)
+        cells * _run_bytes_per_cell(inputs, given, update_step)
         + metal_cells * METAL_BYTES_PER_CELL
         + (0 if domain.body_ids is None else domain.body_ids.nbytes)
         + sum(_observer_memory_bytes(observer, domain.domain) for observer in observers)
@@ -2234,20 +2237,37 @@ def _estimate(
     return estimate, trial.input_warnings
 
 
-def _refuse_large_grid(cells: int, limits: RunLimits, settings: RunSettings) -> None:
-    """Refuse the run if a pass of the grid of the casting could go above the memory limit."""
-    memory = cells * PEAK_BYTES_PER_CELL
+def _refuse_large_fill(
+    what: str, cells: int, limits: RunLimits, settings: RunSettings, remedy: str
+) -> None:
+    """Refuse the run if to fill the ``cells`` of ``what`` takes more than the memory limit."""
+    memory = math.ceil(cells * FILL_BYTES_PER_CELL)
     if limits.max_memory_bytes is not None and memory > limits.max_memory_bytes:
         exceeded = (
-            f"the voxel grid of the casting alone has {cells} cells, and to make it takes up to "
-            f"{memory} bytes of memory, above the limit of {limits.max_memory_bytes} bytes"
+            f"{what} has {cells} cells, and to fill it takes about {memory} bytes of memory, above "
+            f"the limit of {limits.max_memory_bytes} bytes; the run itself can need more"
         )
-        raise RunRefusedError(
-            RunEstimate(cells, None, memory),
-            [exceeded],
-            settings,
-            remedy="A coarser spacing_m takes less memory",
-        )
+        estimate = RunEstimate(cells, None, memory)
+        raise RunRefusedError(estimate, [exceeded], settings, remedy=remedy)
+
+
+def _refuse_large_grid(cells: int, limits: RunLimits, inputs: SolidificationInputs) -> None:
+    """Refuse the run if a pass of the grid of the casting takes more than the memory limit."""
+    what, remedy = "the voxel grid of the casting", "A coarser spacing_m takes less memory"
+    if inputs.spacing_m is None:
+        what = "a voxel grid that the search for the thinnest wall needs"
+        remedy = "With a spacing_m there is no search"
+    _refuse_large_fill(what, cells, limits, inputs.settings, remedy)
+
+
+def _run_bytes_per_cell(
+    inputs: SolidificationInputs, given: _Given, update_step: UpdateStepFactory
+) -> int:
+    """Memory of the run for every cell, metal or not: the time steps and the output times."""
+    # The state at the end is stored after the last step, when the memory of the step is free.
+    model = given.materials[given.alloy_id].material.thermal_model
+    fields = len(inputs.settings.output_times_s) * (1 if model is ThermalModel.ENTHALPY else 2)
+    return _bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * fields
 
 
 def _bytes_per_cell(update_step: UpdateStepFactory) -> int:
@@ -2278,8 +2298,10 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSetting
     # The run may stop long before its end time; how long it takes until then is not known.
     about = "at most about" if settings.stop_when_solid else "about"
     if limits.max_memory_bytes is not None and estimate.memory_bytes > limits.max_memory_bytes:
+        # Before the domain is filled, the memory for its metal and the observers is not known.
+        needs = "needs about" if estimate.metal_cells is not None else "needs at least about"
         exceeded.append(
-            f"it needs about {estimate.memory_bytes} bytes of memory for {estimate.cells} cells, "
+            f"it {needs} {estimate.memory_bytes} bytes of memory for {estimate.cells} cells, "
             f"above the limit of {limits.max_memory_bytes} bytes"
         )
     steps = estimate.time_steps

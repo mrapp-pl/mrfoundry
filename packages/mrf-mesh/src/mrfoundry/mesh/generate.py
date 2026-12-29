@@ -317,6 +317,11 @@ PEAK_BYTES_PER_CELL = (
 cell (41): the ridge test with every cell a candidate, the largest step (module docstring,
 "Memory"). Derived from the array types, not a physical constant."""
 
+FILL_BYTES_PER_CELL = 4 / 3 * (np.dtype(np.int64).itemsize + np.dtype(np.float64).itemsize)
+"""Working memory of the fill alone, in bytes per cell (21.3), derived in the module docstring,
+"Memory". Every pass needs about this much; a thin wall needs more for the thinnest-wall estimate,
+which is not known before the pass. Not a physical constant."""
+
 DEFAULT_ALIGNMENT = Alignment(bounding_box=True)
 """Default placement: bounding-box faces on voxel faces."""
 
@@ -1256,7 +1261,8 @@ def generate_voxel_grid(
         finer_possible: ``False`` when a limit of the caller allows no finer spacing than the
             given one: no warning then advises it, as when ``max_cells`` sets the spacing.
         check_cell_count: Called with the number of cells before each pass of the grid, for
-            example to refuse it for its memory (:data:`PEAK_BYTES_PER_CELL`); raises to stop.
+            example to refuse it for its memory (:data:`FILL_BYTES_PER_CELL`); raises to stop. A
+            pass of the automatic spacing can have many times the cells of the returned grid.
 
     Returns:
         The grid with its generation parameters, thinnest wall and warnings.

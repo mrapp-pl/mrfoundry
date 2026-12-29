@@ -269,13 +269,15 @@ def step_limit(problem: ConductionProblem) -> StepLimit:
     return shortest
 
 
-_LIMIT_BLOCK_CELLS: Final = 1_000_000
+_LIMIT_BLOCK_CELLS: Final = 250_000
 """Cells that :func:`step_limit` works on at a time, as far as whole planes allow. A software
 parameter: it changes the memory and no bit of the result."""
 
 
 def _planes_of(problem: ConductionProblem, begin: int, end: int) -> ConductionProblem:
     """The problem of the planes from ``begin`` to ``end`` - 1 along x; no heat passes the cuts."""
+    if (begin, end) == (0, problem.shape[0]):
+        return problem
     plane = problem.shape[1] * problem.shape[2]
     low, high = begin * plane, end * plane
     faces = []

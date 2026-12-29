@@ -26,6 +26,7 @@ from unittest.mock import patch
 import h5py
 import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.hot_spots import find_hot_spots
@@ -2208,6 +2209,12 @@ def test_a_run_above_the_memory_limit_is_refused_before_a_step() -> None:
     assert caught.value.estimate.time_steps is None
 
 
+def ring() -> SurfaceMesh:
+    """The search for its thinnest wall takes a grid of 1.6 million cells."""
+    ring = trimesh.creation.annulus(0.051, 0.06, 0.036, sections=64)
+    return SurfaceMesh.from_arrays(ring.vertices, ring.faces, merge_vertices=False)
+
+
 def test_a_memory_limit_refuses_a_large_grid_before_it_is_made(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2219,25 +2226,24 @@ def test_a_memory_limit_refuses_a_large_grid_before_it_is_made(
         return fill(triangles_m, layout, *args, **kwargs)
 
     monkeypatch.setattr(generate, "fill_material", counted)
-    limit = 41 * 10**5
+    limit = 4 * 10**6
     # 0.6 m / 0.01 m and an empty layer on each side.
     cube = t0.cube(0.6).mesh
-    with pytest.raises(
-        RunRefusedError, match="grid of the casting alone has 238328 cells"
-    ) as caught:
+    with pytest.raises(RunRefusedError, match="grid of the casting has 238328 cells") as caught:
         prepare_solidification(cube, inputs(), limits=RunLimits(max_memory_bytes=limit))
     assert made == []
     assert "A coarser spacing_m takes less memory" in str(caught.value)
     assert caught.value.estimate.cells == 62**3
-    assert caught.value.estimate.memory_bytes == 41 * 62**3
+    assert caught.value.estimate.memory_bytes == math.ceil(62**3 * 64 / 3)
     assert caught.value.estimate.metal_cells is None
     # The automatic spacing starts coarse and is refused at the first pass that is too large.
-    wall = box((0.0, 0.0, 0.0), (0.4, 0.4, 0.004))
-    with pytest.raises(RunRefusedError, match="grid of the casting alone"):
+    wall, limit = ring(), 3 * 10**7
+    with pytest.raises(RunRefusedError, match=r"search for the thinnest wall.*With a spacing_m"):
         prepare_solidification(
             wall, inputs(spacing_m=None), limits=RunLimits(max_memory_bytes=limit)
         )
-    assert all(41 * cells <= limit for cells in made)
+    assert made
+    assert all(cells * 64 / 3 <= limit for cells in made)
 
 
 def test_a_memory_limit_refuses_a_domain_before_it_is_filled(
@@ -2248,7 +2254,9 @@ def test_a_memory_limit_refuses_a_domain_before_it_is_filled(
 
     monkeypatch.setattr(material_domain, "_paint", never)
     # The grid of the casting has 6 cells on a side, the domain 64.
-    with pytest.raises(RunRefusedError, match="memory for 262144 cells") as caught:
+    with pytest.raises(
+        RunRefusedError, match="at least about 19660800 bytes of memory for 262144 cells"
+    ) as caught:
         prepare_solidification(
             CUBE.mesh, inputs(sand_thickness_m=0.3), limits=RunLimits(max_memory_bytes=10**7)
         )
@@ -2257,14 +2265,40 @@ def test_a_memory_limit_refuses_a_domain_before_it_is_filled(
 
 
 def test_a_memory_limit_that_the_run_keeps_does_not_change_the_grid() -> None:
-    wall = box((0.0, 0.0, 0.0), (0.1, 0.1, 0.02))
-    given = inputs(spacing_m=None)
+    # The search for the thinnest wall takes a grid of 1.6 million cells, and the run has 500,000.
+    wall = ring()
+    given = inputs(spacing_m=None, sand_thickness_m=0.02)
     free = prepare_solidification(wall, given)
     held = prepare_solidification(
         wall, given, limits=RunLimits(max_memory_bytes=free.estimate.memory_bytes)
     )
     assert held.estimate.cells == free.estimate.cells
     assert held.domain.domain.spacing_m == free.domain.domain.spacing_m
+
+
+@pytest.mark.parametrize("role", [BodyRole.RISER, BodyRole.CORE])
+def test_a_memory_limit_refuses_a_large_body_before_it_is_filled(role: BodyRole) -> None:
+    metal = role.category.is_metal
+    size_m = (0.1, 0.1, 2.0) if metal else (2.0, 2.0, 3.0)
+    body = MoldAssemblyBody(
+        "long", role, box((0.0, 0.0, 0.05), size_m), None if metal else "fictitious_core"
+    )
+    materials = by_id(
+        *MATERIALS.values(), mold("fictitious_core"), contact(500.0, "fictitious_core")
+    )
+    # The core is cut off at the end of the mold, so its box is far larger than the domain.
+    limit = 300_000 if metal else 5 * 10**7
+    tracemalloc.start()
+    try:
+        with pytest.raises(RunRefusedError, match="the box of body 'long' has"):
+            prepare_solidification(
+                CUBE.mesh,
+                inputs(bodies=(body,), materials=materials),
+                limits=RunLimits(max_memory_bytes=limit),
+            )
+        assert tracemalloc.get_traced_memory()[1] < 10**7
+    finally:
+        tracemalloc.stop()
 
 
 def test_the_preparation_takes_less_memory_than_the_run() -> None:
