@@ -241,6 +241,10 @@
         <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
     </message>
     <message>
+        <source>The project file was replaced by another program. To keep the analyses listed in this window, first save the project under another name (File &gt; Save as), then export again. Opening the project again without that drops them.</source>
+        <translation>Plik projektu został podmieniony przez inny program. Aby zachować analizy wymienione w tym oknie, najpierw zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako), a potem wyeksportuj jeszcze raz. Ponowne otwarcie projektu bez tego je usunie.</translation>
+    </message>
+    <message>
         <source>The project file was replaced by another program. Reopen it, then export again.</source>
         <translation>Plik projektu został podmieniony przez inny program. Otwórz go ponownie, a potem wyeksportuj jeszcze raz.</translation>
     </message>
@@ -526,6 +530,18 @@
     <message>
         <source>Result: the necks depend on the grid.</source>
         <translation>Wynik: przewężenia zależą od siatki.</translation>
+    </message>
+    <message>
+        <source>Use the finer voxel spacing.</source>
+        <translation>Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>Both grids join separate bodies that have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: see the warnings about the bodies.</source>
+        <translation>Obie siatki łączą osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zlikwiduj szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenia o tych bryłach.</translation>
+    </message>
+    <message>
+        <source>The grid at {grid} joins separate bodies that have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: see the warning about the bodies.</source>
+        <translation>Siatka przy {grid} łączy osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zlikwiduj szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenie o tych bryłach.</translation>
     </message>
     <message>
         <source>Result: the hot spots depend on the grid.</source>
@@ -1439,24 +1455,24 @@
         <translation>Nie sprawdzono zmiany zasilania między dwoma rozmiarami woksela (strefy: {count}).</translation>
     </message>
     <message>
-        <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>
-        <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid.</source>
+        <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki.</translation>
     </message>
     <message>
-        <source>A hot spot found at one voxel spacing has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel spacing.</source>
-        <translation>Gorący węzeł znaleziony przy jednym rozmiarze woksela nie ma odpowiednika przy drugim; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>A hot spot found at one voxel spacing has no counterpart at the other; the hot spots depend on the grid.</source>
+        <translation>Gorący węzeł znaleziony przy jednym rozmiarze woksela nie ma odpowiednika przy drugim; gorące węzły zależą od siatki.</translation>
     </message>
     <message>
-        <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid. Use the finer voxel spacing.</source>
-        <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki.</translation>
     </message>
     <message>
-        <source>When the voxel spacing is halved, the radius of a neck changes by {change} mm, more than the two voxel sizes allow; it depends on the grid. Use the finer voxel spacing.</source>
-        <translation>Po zmniejszeniu rozmiaru woksela o połowę promień przewężenia zmienia się o {change} mm, bardziej niż pozwalają oba rozmiary woksela; zależy on od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>When the voxel spacing is halved, the radius of a neck changes by {change} mm, more than the two voxel sizes allow; it depends on the grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę promień przewężenia zmienia się o {change} mm, bardziej niż pozwalają oba rozmiary woksela; zależy on od siatki.</translation>
     </message>
     <message>
-        <source>A neck with a radius of {radius} mm found at one voxel spacing does not exist at the other; the necks depend on the grid. Use the finer voxel spacing.</source>
-        <translation>Przewężenie o promieniu {radius} mm znalezione przy jednym rozmiarze woksela nie istnieje przy drugim; przewężenia zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>A neck with a radius of {radius} mm found at one voxel spacing does not exist at the other; the necks depend on the grid.</source>
+        <translation>Przewężenie o promieniu {radius} mm znalezione przy jednym rozmiarze woksela nie istnieje przy drugim; przewężenia zależą od siatki.</translation>
     </message>
     <message>
         <source>The change of the neck radius between the two voxel spacings was not checked (necks: {count}): the distances were not measured to the surface of the casting, so the uncertainty of the radius is not known.</source>
@@ -3538,6 +3554,10 @@ Są już tylko w tym oknie. Aby je zapisać, zapisz projekt. Aby pracować dalej
         <translation>Analiza nie została uruchomiona</translation>
     </message>
     <message>
+        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. To keep the analyses listed in this window, first save the project under another name (File &gt; Save as), then analyze again. Opening the project again without that drops them.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Aby zachować analizy wymienione w tym oknie, najpierw zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako), a potem uruchom analizę jeszcze raz. Ponowne otwarcie projektu bez tego je usunie.</translation>
+    </message>
+    <message>
         <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
         <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
     </message>
@@ -4811,6 +4831,18 @@ wall [mm]</source>
         <translation>Grubość masy</translation>
     </message>
     <message>
+        <source>Direction that is up</source>
+        <translation>Kierunek do góry</translation>
+    </message>
+    <message>
+        <source>{direction}, from the input file</source>
+        <translation>{direction}, z pliku danych</translation>
+    </message>
+    <message>
+        <source>{direction}, the mold top of the project</source>
+        <translation>{direction}, góra formy z projektu</translation>
+    </message>
+    <message>
         <source>Mold above the open top</source>
         <translation>Forma nad otwartą górną powierzchnią</translation>
     </message>
@@ -5334,6 +5366,14 @@ wall [mm]</source>
     <message>
         <source>Frame {index} of {count}, t = {time} s</source>
         <translation>Klatka {index} z {count}, t = {time} s</translation>
+    </message>
+    <message>
+        <source>Metal voxels in this frame: no values.</source>
+        <translation>Woksele metalu w tej klatce: brak wartości.</translation>
+    </message>
+    <message>
+        <source>Metal voxels in this frame: lowest {low} {unit}, highest {high} {unit}</source>
+        <translation>Woksele metalu w tej klatce: od {low} {unit} do {high} {unit}</translation>
     </message>
     <message>
         <source>No values to show.</source>

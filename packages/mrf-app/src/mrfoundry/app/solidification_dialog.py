@@ -22,6 +22,11 @@ open with :meth:`SolidificationDialog.set_state`, and must not delete it while
 :attr:`SolidificationDialog.is_busy`: Qt ends the process when the thread of a job is destroyed. The
 window refuses to close then, but Qt does not ask it when its parent closes.
 
+**The keyboard** reaches the line under the buttons, which says what the window does and what comes
+next. When the window disables or hides the button with the focus, the focus goes to that line and
+not to the next button, which can do the opposite. The outcome of a job then comes to that line; a
+focus that the user has put elsewhere stays there.
+
 **A saved change of the project** drops the estimate when the file is not the one that was
 estimated, because the run would refuse it. The result stays, as it can be hours of work, and the
 window says when the project would not give the same one any more. Both are compared with what the
@@ -34,6 +39,7 @@ them. Everything else is translated.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final
@@ -62,6 +68,7 @@ from mrfoundry.app.error_texts import log_error, plain_box_text
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.number_text import C_DECIMAL_POINT
 from mrfoundry.app.path_checks import path_is_file
+from mrfoundry.app.side_panel import SelectableLabel
 from mrfoundry.app.solidification_dialog_texts import (
     error_detail,
     error_message,
@@ -71,6 +78,7 @@ from mrfoundry.app.solidification_dialog_texts import (
 )
 from mrfoundry.app.solidification_job import (
     InputsChangedError,
+    ProjectMissingError,
     ResultsNotSavedError,
     SolidificationOutcome,
     SolidificationRequest,
@@ -96,6 +104,8 @@ _log = logging.getLogger(__name__)
 
 _DEFAULT_SIZE_PX: Final = (760, 640)
 RESULTS_SUFFIX: Final = ".h5"
+_READING_TIME_S: Final = 5.0
+"""How long the progress leaves the message line as it is while the line has the focus."""
 
 
 class SolidificationDialog(QWidget):
@@ -159,6 +169,7 @@ class SolidificationDialog(QWidget):
         self._is_ending = False
         self._was_refused = False
         self._close_refused = False
+        self._message_time_s = 0.0
 
         self._build()
         self._progress_reported.connect(self._on_progress)
@@ -215,9 +226,9 @@ class SolidificationDialog(QWidget):
         self.details_text.setTabChangesFocus(True)
         layout.addWidget(self.details_text, 1)
 
-    def _text_label(self) -> QLabel:
+    def _text_label(self) -> SelectableLabel:
         """A label for a text that can be long or hold a file name, which is never markup."""
-        label = QLabel(self)
+        label = SelectableLabel(self)
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
         label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
@@ -534,8 +545,20 @@ class SolidificationDialog(QWidget):
 
     def _on_progress(self, progress: object) -> None:
         if self.is_running and isinstance(progress, RunProgress):
+            is_first = self._progress is None
             self._progress = progress
-            self._update()
+            if is_first or not self._message_is_being_read():
+                self._update()
+            else:
+                self._update_progress_bar()
+
+    def _message_is_being_read(self) -> bool:
+        """Whether a new progress has to wait: a new text drops the selection and the cursor."""
+        # Not hasFocus(): a selection also has to last while the user is in another window.
+        return self.focusWidget() is self.message_label and (
+            self.message_label.hasSelectedText()
+            or time.monotonic() - self._message_time_s < _READING_TIME_S
+        )
 
     def _keep_received(self, received: object) -> None:
         """Keep what the job returned or raised until its thread has ended."""
@@ -577,7 +600,7 @@ class SolidificationDialog(QWidget):
             self._unsure_file = self._results
             if self._results is not None and _is_file(self._results):
                 self._written = self._results  # so that the user can look at it
-        if isinstance(error, InputsChangedError):
+        if isinstance(error, (InputsChangedError, ProjectMissingError)):
             self._preview = None
 
     def _request_results(self) -> None:
@@ -743,7 +766,6 @@ class SolidificationDialog(QWidget):
         ):
             label.setText(text)
             edit.setAccessibleName(text.rstrip(":"))
-            edit.setPlaceholderText(self.tr("not chosen"))
         self.inputs_button.setText(self.tr("Choose &input file..."))
         self.profile_button.setText(self.tr("Choose &profile..."))
         if not self._has_public_materials:  # else its row is hidden
@@ -768,36 +790,53 @@ class SolidificationDialog(QWidget):
             (self.results_edit, self._results),
         ):
             text = "" if path is None else str(path)
+            # Qt gives the placeholder to a screen reader as the description of the field, also
+            # when the field has a text. It goes first: the new text tells the reader to look.
+            edit.setPlaceholderText("" if text else self.tr("not chosen"))
             if edit.text() != text:
                 edit.setText(text)
                 edit.setCursorPosition(len(text))  # the name of the file, not the first folder
-        busy = self.is_busy
-        for button in (
-            self.inputs_button,
-            self.profile_button,
-            self.public_button,
-            self.results_button,
-        ):
-            button.setEnabled(not busy)
-        self.estimate_button.setEnabled(self.can_estimate)
-        self.start_button.setEnabled(self.can_start)
-        self.show_results_button.setEnabled(not busy and self._written is not None)
-        saving = self._stage == STAGE_RESULTS_FILE
-        self.end_button.setVisible(self.is_running)
-        self.end_button.setEnabled(
-            self._progress is not None and not (self._is_ending or self._is_canceling or saving)
-        )
-        self.cancel_button.setVisible(busy)
-        self.cancel_button.setEnabled(not self._is_canceling)
-        self._update_progress_bar(saving=saving)
-        self.message_label.setText(self.message_text())
+        message = self.message_text()
+        if self.message_label.text() != message:
+            self.message_label.setText(message)
+            self._message_time_s = time.monotonic()
+        self._update_buttons()
+        self._update_progress_bar()
         details = self.details()
         if self.details_text.toPlainText() != details:  # else the place in the text is lost
             self.details_text.setPlainText(details)
 
-    def _update_progress_bar(self, *, saving: bool) -> None:
+    def _update_buttons(self) -> None:
+        """Show what can be pressed; the message has its new text already."""
+        busy = self.is_busy
+        saving = self._stage == STAGE_RESULTS_FILE
+        can_end = self._progress is not None and not (
+            self._is_ending or self._is_canceling or saving
+        )
+        enabled = {
+            self.inputs_button: not busy,
+            self.profile_button: not busy,
+            self.public_button: not busy,
+            self.results_button: not busy,
+            self.estimate_button: self.can_estimate,
+            self.start_button: self.can_start,
+            self.show_results_button: not busy and self._written is not None,
+            self.end_button: self.is_running and can_end,
+            self.cancel_button: busy and not self._is_canceling,
+        }
+        # Before the button goes: Qt would give the focus to the next one.
+        focused = self.focusWidget()
+        if isinstance(focused, QPushButton) and not enabled[focused]:
+            self.message_label.setFocus(Qt.FocusReason.OtherFocusReason)
+        for button, is_enabled in enabled.items():
+            button.setEnabled(is_enabled)
+        self.end_button.setVisible(self.is_running)
+        self.cancel_button.setVisible(busy)
+
+    def _update_progress_bar(self) -> None:
         self.progress_bar.setVisible(self.is_busy)
         progress = self._progress
+        saving = self._stage == STAGE_RESULTS_FILE
         if progress is None or saving or self._is_canceling:
             self.progress_bar.setRange(0, 0)  # a busy indicator
             return

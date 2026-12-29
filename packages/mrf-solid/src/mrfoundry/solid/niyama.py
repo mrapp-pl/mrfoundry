@@ -112,6 +112,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import AlloyFamily
+from mrfoundry.core.units import cm3_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import MaterialDomain
 from mrfoundry.solid._arrays import checked_positive
@@ -598,7 +599,7 @@ class Niyama:
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=quantity,
                 value=volume_m3,
-                message=f"{volume_m3:.6g} m3 {text}",
+                message=f"{cm3_text(volume_m3)} cm3 {text}",
             )
         ]
 

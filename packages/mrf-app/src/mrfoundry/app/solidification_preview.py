@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from mrfoundry.app.child_jobs import ChildJob, _name_temporary_paths, _temporary_folder
@@ -30,7 +30,7 @@ from mrfoundry.app.solidification_job import (
 from mrfoundry.app.solidification_rows import casting_size_m
 from mrfoundry.app.solver_process import JobReport
 from mrfoundry.core.materials import ResolvedMaterial, ScalarProperty, TableProperty
-from mrfoundry.mesh import MaterialDomain
+from mrfoundry.mesh import MaterialDomain, OpenTop
 from mrfoundry.project import LoadedProject, MoldOrientation
 from mrfoundry.workflow import MissingInputsError, PreparedSolidification
 
@@ -43,6 +43,7 @@ __all__ = [
     "SimulatedCasting",
     "SolidificationPreview",
     "StartTemperature",
+    "UpDirection",
     "simulated_casting",
     "solidification_preview_job",
 ]
@@ -109,6 +110,21 @@ class StartTemperature:
 
 
 @dataclass(frozen=True)
+class UpDirection:
+    """The direction that is up in a run with an open top. It decides which surface is open.
+
+    Attributes:
+        axis: its axis in the model (0 = x, 1 = y, 2 = z).
+        upwards: up is the positive direction of that axis.
+        from_input_file: it comes from the input file; otherwise it is the mold top of the project.
+    """
+
+    axis: int
+    upwards: bool
+    from_input_file: bool
+
+
+@dataclass(frozen=True)
 class PreparedValues:
     """What is known only when no input is missing.
 
@@ -118,6 +134,7 @@ class PreparedValues:
         casting_size_m: size of the casting in voxels along x, y and z.
         spacing_m: size of a voxel along x, y and z.
         materials: the values of the materials on the grid and of the contacts there.
+        up: the direction that is up; ``None`` without an open top, where it changes nothing.
     """
 
     pour: StartTemperature
@@ -125,6 +142,7 @@ class PreparedValues:
     casting_size_m: tuple[float, float, float]
     spacing_m: tuple[float, float, float]
     materials: tuple[MaterialValues, ...]
+    up: UpDirection | None
 
 
 @dataclass(frozen=True)
@@ -231,6 +249,7 @@ def _preview_job(
             casting_size_m=casting_size_m(domain),
             spacing_m=domain.spacing_m,
             materials=_materials(read.given, domain, read.resolver.materials),
+            up=_up(read.given, prepared.domain.open_tops),
         )
     return SolidificationPreview(
         estimate=SolidificationEstimate(
@@ -251,6 +270,14 @@ def _preview_job(
 def _size_m(extent_m: Iterable[float]) -> tuple[float, float, float]:
     x, y, z = (float(length) for length in extent_m)
     return x, y, z
+
+
+def _up(given: SolidificationInputFile, open_tops: Sequence[OpenTop]) -> UpDirection | None:
+    """The direction that is up and its source, as :func:`~.cli_solidify.input_lines` tells them."""
+    if not open_tops:
+        return None
+    first = open_tops[0]  # up is the same for all of them
+    return UpDirection(first.axis, first.upwards, from_input_file=given.up is not None)
 
 
 def _materials(

@@ -310,3 +310,16 @@ def test_wrong_factors_are_refused(cells: list[int], factors: list[float], text:
         ContactAreaFactors(
             (2, 2, 2), (np.array(cells), none, none.copy()), (np.array(factors), one, one.copy())
         )
+
+
+def test_the_factors_of_some_planes_leave_out_the_faces_across_the_cuts() -> None:
+    """Each plane has 2 x 3 cells. A face belongs to the cell on its lower side."""
+    cells = (np.array([1, 7, 13]), np.array([5, 6, 12]), np.array([0, 16, 18]))
+    factors = (np.array([0.1, 0.2, 0.3]), np.array([0.4, 0.5, 0.6]), np.array([0.7, 0.8, 0.9]))
+    whole = ContactAreaFactors((4, 2, 3), cells, factors)
+
+    middle = whole.of_planes(1, 3)
+
+    assert middle.shape == (2, 2, 3)
+    assert [list(c) for c in middle.cells] == [[1], [0, 6], [10]]
+    assert [list(f) for f in middle.factors] == [[0.2], [0.5, 0.6], [0.8]]

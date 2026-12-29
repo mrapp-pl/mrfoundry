@@ -62,7 +62,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.solid.cell_box import BoxHeat, CellBox, SplitStep
-from mrfoundry.solid.conduction import AXES, ConductionProblem, cell_step_limits_s
+from mrfoundry.solid.conduction import AXES, ConductionProblem, step_limits_by_planes
 from mrfoundry.solid.update_step import ThermalState
 
 __all__ = [
@@ -161,21 +161,29 @@ def plan_long_steps(problem: ConductionProblem, metal_ids: Collection[int]) -> L
         metal_ids: the material IDs of the metal.
     """
     shape = problem.shape
-    limits_s = cell_step_limits_s(problem)
-    shortest_s = float(np.min(limits_s))
-    if not np.isfinite(shortest_s):
-        return None
-    metal = np.isin(problem.material_ids, list(metal_ids))
-    if not metal.any():
-        return None
     # Per axis and index: whether there is metal, and the smallest limit in that layer of cells.
-    layers = []
-    for axis in AXES:
-        others = tuple(other for other in AXES if other != axis)
-        layers.append((np.any(metal, axis=others), np.min(limits_s, axis=others) / shortest_s))
+    # Taken from a few planes at a time, because the limits of all cells need too much memory.
+    has_metal_at = [np.zeros(count, dtype=np.bool_) for count in shape]
+    limits_at_s = [np.full(count, np.inf) for count in shape]
+    for begin, limits_s in step_limits_by_planes(problem):
+        planes = slice(begin, begin + len(limits_s))
+        metal = np.isin(problem.material_ids[planes], list(metal_ids))
+        for axis in AXES:
+            others = tuple(other for other in AXES if other != axis)
+            here = planes if axis == 0 else slice(None)
+            has_metal_at[axis][here] |= np.any(metal, axis=others)
+            lowest_s = limits_at_s[axis][here]
+            np.minimum(lowest_s, np.min(limits_s, axis=others), out=lowest_s)
+    shortest_s = float(np.min(limits_at_s[0]))
+    if not np.isfinite(shortest_s) or not has_metal_at[0].any():
+        return None
+    layers = [
+        (has_metal, lowest_s / shortest_s)
+        for has_metal, lowest_s in zip(has_metal_at, limits_at_s, strict=True)
+    ]
     # Above the largest limit of every layer the box is the whole grid.
     largest = max(float(np.max(ratios)) for _, ratios in layers)
-    cells = limits_s.size
+    cells = problem.material_ids.size
     best: LongStepPlan | None = None
     least = 1.0 - MIN_WORK_SAVED
     for ratio in range(3, _odd(int(min(largest * (1.0 + _ROUNDING), MAX_RATIO))) + 1, 2):

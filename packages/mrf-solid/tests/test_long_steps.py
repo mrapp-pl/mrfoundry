@@ -34,10 +34,11 @@ from mrfoundry.solid import (
     SolidificationResult,
     Thermocouple,
     UpdateStep,
+    conduction,
     simulate_solidification,
 )
 from mrfoundry.solid.cell_box import CellBox
-from mrfoundry.solid.conduction import cell_step_limits_s, step_limit
+from mrfoundry.solid.conduction import step_limit, step_limits_by_planes
 from mrfoundry.solid.long_steps import (
     LONG_STEP_TIME_SHARE,
     LongStepPlan,
@@ -246,13 +247,25 @@ def test_the_box_holds_the_metal_and_every_cell_that_needs_the_short_steps(name:
     around = np.ones(problem.shape, dtype=np.bool_)
     around[plan.box.slices] = False
     assert not np.isin(case.ids[around], [*METAL_IDS, CHILL]).any()
-    limits_s = cell_step_limits_s(problem)
+    limits_s = np.concatenate([limits for _, limits in step_limits_by_planes(problem)])
     assert np.min(limits_s[around]) >= plan.ratio * step_limit(problem).time_step_s * (1 - 1e-9)
     # One layer of sand on every side of the metal that is not a side of the grid.
     metal = np.argwhere(np.isin(case.ids, METAL_IDS))
     lowest, highest = metal.min(axis=0), metal.max(axis=0)
     assert np.all(np.array(plan.box.lower) <= np.maximum(lowest - 1, 0))
     assert np.all(np.array(plan.box.upper) >= np.minimum(highest + 2, problem.shape))
+
+
+@pytest.mark.parametrize("planes_at_once", [1, 3, 8])
+@pytest.mark.parametrize("name", CASES)
+def test_the_plan_does_not_depend_on_the_planes_at_once(
+    monkeypatch: pytest.MonkeyPatch, name: str, planes_at_once: int
+) -> None:
+    problem = CASES[name].problem()
+    whole = plan_long_steps(problem, METAL_IDS)
+    _, height, depth = problem.shape
+    monkeypatch.setattr(conduction, "_LIMIT_BLOCK_CELLS", planes_at_once * height * depth)
+    assert plan_long_steps(problem, METAL_IDS) == whole
 
 
 def test_no_long_steps_where_they_save_too_little() -> None:

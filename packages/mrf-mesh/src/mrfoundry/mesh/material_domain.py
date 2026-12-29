@@ -1156,7 +1156,11 @@ def _check_cell_limit(shape: Sequence[int], max_cells: int, what: str, remedy: s
 
 
 def _fill_body(
-    body: DomainBody, lattice: _Lattice, max_cells: int, largest_coordinate_m: float
+    body: DomainBody,
+    lattice: _Lattice,
+    max_cells: int,
+    largest_coordinate_m: float,
+    check_body_cells: Callable[[str, int], None] | None,
 ) -> _Fill:
     """Voxelize one body on the lattice and check that the grid resolves it.
 
@@ -1176,6 +1180,8 @@ def _fill_body(
         else "cut the body to the region around the casting"
     )
     _check_cell_limit(shape, max_cells, f"the box of body {body.name!r}", remedy)
+    if check_body_cells is not None:
+        check_body_cells(body.name, math.prod(shape))
     try:
         filled = source.fill(lattice.layout(low, shape), largest_coordinate_m)
         thin_section_m = MIN_VOXELS_ACROSS_WALL * filled.grid.max_spacing_m
@@ -1340,6 +1346,8 @@ def generate_material_domain(
     mold_above_open_top_m: float | None = None,
     max_cells: int = MAX_CELLS,
     finer_possible: bool = True,
+    check_cell_count: Callable[[int], None] | None = None,
+    check_body_cells: Callable[[str, int], None] | None = None,
 ) -> GeneratedMaterialDomain:
     """Build the casting and mold domain of a solidification run (see the module docstring).
 
@@ -1362,6 +1370,11 @@ def generate_material_domain(
         max_cells: Software limit on the number of cells of the domain; an integer.
         finer_possible: ``False`` when a cell limit set the spacing of ``lattice``: the warnings
             about how well it resolves the bodies then do not advise a finer one.
+        check_cell_count: called with the number of cells of a domain within ``max_cells`` before
+            its cells are filled, for example to refuse it for its memory; raises to stop.
+        check_body_cells: called with the name of a body and the cells of its whole box, also of the
+            part outside the domain, before the box is filled
+            (:data:`~mrfoundry.mesh.generate.FILL_BYTES_PER_CELL`); raises to stop.
 
     Returns:
         The domain with its bodies, interface areas and warnings.
@@ -1409,7 +1422,7 @@ def generate_material_domain(
     # The metal first: its cells set the box.
     largest_m = max(max_abs_coordinate_m(body.surface_mesh.bounds_m) for body in given)
     metal = {
-        index: _fill_body(body, grid, max_cells, largest_m)
+        index: _fill_body(body, grid, max_cells, largest_m, check_body_cells)
         for index, body in enumerate(given)
         if body.category.is_metal
     }
@@ -1446,6 +1459,8 @@ def generate_material_domain(
     if mold_height is not None:
         remedy = "less sand, a smaller mold_above_open_top_m (it is in meters)"
     _check_cell_limit(shape, max_cells, "the domain", remedy)
+    if check_cell_count is not None:
+        check_cell_count(math.prod(shape))
 
     layout = grid.layout(low, shape)
     ids = np.zeros(layout.shape, dtype=np.uint8)
@@ -1475,7 +1490,11 @@ def generate_material_domain(
     order = sorted(range(len(given)), key=lambda index: CATEGORY_PRIORITY[given[index].category])
     for index in order:
         body = given[index]
-        fill = metal.pop(index) if index in metal else _fill_body(body, grid, max_cells, largest_m)
+        fill = (
+            metal.pop(index)
+            if index in metal
+            else _fill_body(body, grid, max_cells, largest_m, check_body_cells)
+        )
         number = table.material_id(body.category, body.material)
         cells[index], free = _paint(ids, np.array(low, dtype=np.int64), body, fill, number, table)
         if tags is not None and index in tag_of:

@@ -980,9 +980,9 @@ def test_the_section_shows_words_instead_of_identifiers() -> None:
         gating_ratio=GatingRatioInput(
             ratio=(2.0, 1.5, 1.0), system_type="pressurized", source_keys=("FakeRatio2000",)
         ),
-        filters=FilterInput(count=1, filter_to_choke_ratio=SourcedValue(4.0, ("FakeFilter2001",))),
+        filters=FilterInput(count=1, filter_to_choke_ratio=SourcedValue(4.0, ())),
         velocity_limit=VelocityLimitInput(
-            velocity_limit_m_per_s=SourcedValue(0.01, ()), verified=False
+            velocity_limit_m_per_s=SourcedValue(0.01, ("FakeLimit2002",)), verified=False
         ),
     )
     result = _calculate(inputs)

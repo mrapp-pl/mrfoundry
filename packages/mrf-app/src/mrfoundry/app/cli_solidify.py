@@ -297,7 +297,10 @@ def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
         "--max-memory-mb",
         type=positive_length,
         metavar="N",
-        help="do not start a run that is estimated to need more memory, in MB (10^6 bytes)",
+        help=(
+            "do not start a run that is estimated to need more memory, in MB (10^6 bytes); making "
+            "the voxel grid of thin walls can take nearly twice as much before the run is refused"
+        ),
     )
     parser.add_argument(
         "--threads",
@@ -448,6 +451,7 @@ def _prepare(
         MissingInputsError,
         RunLimits,
         RunRefusedError,
+        format_megabytes,
         prepare_solidification,
     )
 
@@ -471,6 +475,12 @@ def _prepare(
             update_step=partial(NativeUpdateStep, threads=args.threads),
             observers=() if regions is None else (regions,),
             report_stage=lambda stage: print_progress(_stage_text(stage), err),
+            report_trial=lambda estimate: print_progress(
+                "trying a few steps, which takes up to "
+                f"{format_megabytes(estimate.memory_bytes)[0]} MB of memory "
+                "(--max-memory-mb sets a limit)...",
+                err,
+            ),
         )
     except MissingInputsError as exc:
         raise ValueError(_missing_text(exc.missing, inputs_path, args)) from exc

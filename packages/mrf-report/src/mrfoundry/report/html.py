@@ -52,6 +52,7 @@ from mrfoundry.project import (
     load_project_bytes,
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
+from mrfoundry.report.digits import format_with_uncertainty_mm
 
 __all__ = ["SOURCE_KEYS", "escape_bidi_closed", "render_html", "render_project_file"]
 
@@ -242,7 +243,9 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         _document_start(f"{_e(project.name)} - mrFOUNDRY report"),
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
-        "the stored records of the project and are not recomputed. " + _units_note() + "</p>",
+        f"the stored records of the project and are not recomputed. {_NOT_STORED_NOTE} "
+        + _units_note()
+        + "</p>",
         _summary_section(loaded),
         _import_section(loaded),
     ]
@@ -264,6 +267,14 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
     parts.append(_DOCUMENT_END)
     return "\n".join(parts)
 
+
+# What the program computes and the project file has no place for (``Project`` and
+# ``AnalysisRecord`` in mrf-project). Shorten the list when a new schema stores one of them.
+_NOT_STORED_NOTE: Final = (
+    "The report holds only what the project stores: hot spots, feeding zones, necks, feeding "
+    "routes, solidification times, riser sizes, gating results and the casting yield are not "
+    "stored in the project and are therefore not in this report."
+)
 
 _DOCUMENT_END: Final = "</body></html>\n"
 
@@ -940,7 +951,8 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
         wall = _e(source)
         uncertainty = record.thinnest_wall_uncertainty_m
         if source == "estimated" and uncertainty is not None:
-            wall += f", uncertainty ± {_mm(uncertainty)}"
+            _, shown = _wall_numbers(record)
+            wall += f", uncertainty ± {_mm(uncertainty, number=shown)}"
     generation = record.grid.get("generation")
     mode = generation.get("spacing_mode") if isinstance(generation, dict) else None
     spacing = {"explicit": "explicit (given)", "auto": "automatic"}.get(str(mode), _NOT_RECORDED)
@@ -1364,8 +1376,8 @@ def _step_parameter(key: str, value: object) -> str:
     return f"{_isolated(key)}={_exact(value, '' if suffix is None else _PARAMETER_UNITS[suffix])}"
 
 
-def _mm(length_m: float) -> str:
-    return _scaled(length_m, m_to_mm(length_m), "m", "mm")
+def _mm(length_m: float, *, number: str | None = None) -> str:
+    return _scaled(length_m, m_to_mm(length_m), "m", "mm", number=number)
 
 
 def _orientation(reference: CastingModelRef) -> str:
@@ -1476,6 +1488,22 @@ def _voxel_count(voxels: float, record: AnalysisRecord) -> str:
     return text
 
 
+def _wall_numbers(record: AnalysisRecord) -> tuple[str, str] | tuple[None, None]:
+    """The numbers of an estimated thinnest wall and its uncertainty in millimeters.
+
+    Rounded to the uncertainty, as in the ``mrf`` command and the app. ``(None, None)`` keeps the
+    usual digits of the report: for a wall that is not an estimate, one without an uncertainty
+    above zero, and a length too large for millimeters.
+    """
+    wall_m, uncertainty_m = record.thinnest_wall_m, record.thinnest_wall_uncertainty_m
+    if record.thinnest_wall_source != "estimated" or wall_m is None or not uncertainty_m:
+        return None, None
+    try:
+        return format_with_uncertainty_mm(wall_m, uncertainty_m)
+    except ValueError:
+        return None, None
+
+
 def _wall(record: AnalysisRecord) -> str:
     # Only without such a warning is a missing wall "not found".
     if _wall_not_determined(record):
@@ -1488,10 +1516,11 @@ def _wall(record: AnalysisRecord) -> str:
         if voxels is None
         else f", {_exact(voxels, shown=_voxel_count(voxels, record))} voxels across"
     )
-    value = _mm(record.thinnest_wall_m)
+    wall_number, uncertainty_number = _wall_numbers(record)
+    value = _mm(record.thinnest_wall_m, number=wall_number)
     uncertainty = record.thinnest_wall_uncertainty_m
     if uncertainty is not None:
-        value = f"{value} ± {_mm(uncertainty)}"
+        value = f"{value} ± {_mm(uncertainty, number=uncertainty_number)}"
     source = record.thinnest_wall_source
     shown = _NOT_RECORDED if source is None else _e(source)
     return f"{value} ({shown}{across})"
