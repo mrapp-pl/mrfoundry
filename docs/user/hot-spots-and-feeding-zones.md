@@ -434,10 +434,10 @@ puts `at h/2:` in front of those about the finer grid. Warnings only about the c
 the result as it is, because the finer grid resolves those places; their number is given with the
 result.
 
-A converged result is no proof either. In a test with 110 made-up castings the check called 59 of
-them converged, and for 6 of these 59 a grid twice as fine again still gave another result, mostly
-more hot spots. So compare the list of hot spots with the thick sections and junctions of the
-drawing.
+A converged result is no proof either. In a test with 55 made-up castings, each at two voxel
+spacings, the check called 59 of the 110 results converged, and for 6 of these 59 a grid twice as
+fine again still gave another result, mostly more hot spots. So compare the list of hot spots with
+the thick sections and junctions of the drawing.
 
 This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
