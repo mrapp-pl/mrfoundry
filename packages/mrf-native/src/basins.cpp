@@ -310,7 +310,7 @@ std::vector<BasinPass> basin_passes(const GridShape& shape, const std::int32_t* 
                         (to.x * static_cast<std::ptrdiff_t>(shape.y) + to.y) *
                             static_cast<std::ptrdiff_t>(shape.z) +
                         to.z;
-                    const std::size_t z0 = to.z < 0 ? 1 : 0;
+                    const std::size_t z0 = to.z < 0 ? 1U : 0U;
                     const std::size_t z1 = to.z > 0 ? shape.z - 1 : shape.z;
                     const std::int32_t* here = basins + row;
                     const std::int32_t* there = here + step;

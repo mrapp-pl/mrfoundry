@@ -65,8 +65,9 @@ threads=1)` gives the highest pass between every two basins that touch. Use them
 - **The same result for every number of threads.**
 - **Only voxels inside the solid** are worked on. The codes have one byte for each of them, not for
   the whole grid.
-- **Memory:** three planes of voxels per thread for the ascent, and for the passes at most 16 bytes
-  times the larger of 65,536 and twice the number of pairs, per thread.
+- **Memory:** three planes of voxels per thread for the ascent. For the passes, each thread has a
+  list of 16 bytes per entry, which is shortened to one entry per pair of basins when it has 65,536
+  entries, or twice as many as after the last time.
 
 ## The conduction step
 
