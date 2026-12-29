@@ -1,0 +1,126 @@
+name: Temporary Visual C++ runtime check
+
+# Issue #3107. Not for main: the pull request with this file is closed without merging.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/tmp-vc-runtime.yml"
+      - ".github/tmp-vc-runtime/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tmp-vc-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Build Windows run on main whose bundle is checked, and its commit.
+  BUNDLE_RUN: "52601434513"
+  UV_PYTHON: "3.13.17"
+  UV_PYTHON_DOWNLOADS: never
+  SMOKE_TIMEOUT_MS: "300000"
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  check:
+    name: ${{ matrix.variant }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read # the artifacts of another run
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [facts, unchanged, replaced]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: b96a7310c7a7b00635c55365a101b758dfe10445
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: probe
+          persist-credentials: false
+      - name: Set up uv
+        uses: ./.github/actions/setup-uv-qt
+      - name: Install the build environment
+        run: uv sync --all-packages --locked --no-dev --group installer
+      - name: Get the bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mrfoundry-onedir-windows
+          path: dist/mrfoundry
+          run-id: ${{ env.BUNDLE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Get the inventories
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*-inventory"
+          path: inventories
+          run-id: ${{ env.BUNDLE_RUN }}
+          github-token: ${{ github.token }}
+
+      - name: Signatures and owners
+        if: matrix.variant == 'facts'
+        run: |
+          $names = '^(msvcp|vcruntime|vcomp|concrt|vccorlib|vcamp|mfc|atl)\d+'
+          $files = Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { '.exe', '.dll', '.pyd' -contains $_.Extension }
+          Write-Host "PE files: $($files.Count)"
+          foreach ($f in $files) {
+            $v = $f.VersionInfo
+            if ($f.Name -notmatch $names -and $v.CompanyName -notlike '*Microsoft*' -and $v.FileDescription -notlike '*Microsoft*') { continue }
+            $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            Write-Host "SIG|$(Resolve-Path -Relative $f.FullName)|$($v.FileVersion)|$($v.ProductName)|$($f.Length)|$((Get-FileHash $f.FullName).Hash.ToLower())|$($s.Status)|$($s.SignatureType)|$($s.SignerCertificate.Subject)|issuer $($s.SignerCertificate.Issuer)|timestamp $($s.TimeStamperCertificate.Subject)"
+          }
+          Get-ChildItem inventories -Recurse -File | ForEach-Object { Write-Host "INV-FILE|$($_.FullName)" }
+          $json = Get-ChildItem inventories -Recurse -Filter native-binaries.json | Get-Content -Raw
+          uv run --no-sync python -c "import json,re,pathlib; t=next(pathlib.Path('inventories').rglob('native-binaries.json')).read_text('utf-8'); d=json.loads(t); print('INV keys', list(d)); [print('INV', json.dumps(b)) for g in d.get('groups', d.get('distributions', [])) for b in (g.get('files') or g.get('binaries') or []) if re.search(r'(msvcp|vcruntime|vcomp|concrt|vccorlib)\d', b['path'], re.I)]"
+          Get-Content (Get-ChildItem inventories -Recurse -Filter signatures.csv).FullName | Select-String -Pattern '\\(msvcp|vcruntime|vcomp)' | ForEach-Object { Write-Host "CSV|$_" }
+
+      - name: Compare with originals from Microsoft
+        if: matrix.variant == 'facts'
+        run: |
+          Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*' | ForEach-Object { Write-Host "VS|$($_.FullName)" }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\redist" | Out-Null
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget show --id Microsoft.VCRedist.2015+.x64 --versions --source winget --accept-source-agreements --disable-interactivity
+          } else { Write-Host "no winget" }
+          Invoke-WebRequest https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile "$env:RUNNER_TEMP\redist\vs17-latest.exe"
+          Invoke-WebRequest https://aka.ms/vc14/vc_redist.x64.exe -OutFile "$env:RUNNER_TEMP\redist\vc14-latest.exe"
+          Get-ChildItem "$env:RUNNER_TEMP\redist" | ForEach-Object { $s = Get-AuthenticodeSignature $_; Write-Host "REDIST|$($_.Name)|$($_.VersionInfo.FileVersion)|$($s.Status)|$($s.SignerCertificate.Subject)" }
+          uv run --no-sync --with asn1crypto python probe\.github\tmp-vc-runtime\probe.py facts dist\mrfoundry "$env:RUNNER_TEMP\redist"
+
+      - name: Replace the DLLs with normal names
+        if: matrix.variant == 'replaced'
+        run: |
+          $src = Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT' | Sort-Object { [version]$_.Parent.Parent.Name } | Select-Object -Last 1
+          Get-ChildItem $src | ForEach-Object { $s = Get-AuthenticodeSignature $_; Write-Host "SRC|$($_.FullName)|$($_.VersionInfo.FileVersion)|$($s.Status)|$($s.SignerCertificate.Subject)" }
+          uv run --no-sync --with asn1crypto python probe\.github\tmp-vc-runtime\probe.py swap dist\mrfoundry $src.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run the steps of Build Windows on the copy
+        if: matrix.variant != 'facts'
+        run: |
+          # The steps are taken from build-windows.yml of the same commit and run unchanged.
+          # They expect the installed app in RUNNER_TEMP\installed: here a copy of the bundle.
+          Copy-Item dist\mrfoundry "$env:RUNNER_TEMP\installed" -Recurse
+          uv run --no-sync --with pyyaml --with asn1crypto python probe\.github\tmp-vc-runtime\probe.py steps .github\workflows\build-windows.yml "$env:RUNNER_TEMP\steps"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $loaded = "$env:RUNNER_TEMP\loaded.txt"
+          $watch = Start-Process pwsh -ArgumentList '-NoProfile', '-File', 'probe\.github\tmp-vc-runtime\watch.ps1', '-Out', $loaded -PassThru -WindowStyle Hidden
+          $failed = 0
+          $results = foreach ($f in Get-ChildItem "$env:RUNNER_TEMP\steps\*.ps1" | Sort-Object Name) {
+            pwsh -NoProfile -File $f.FullName | Out-Host
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+            "RESULT|exit $LASTEXITCODE|$((Select-String -Path $f -Pattern "=== (.*)'").Matches[0].Groups[1].Value)"
+          }
+          Stop-Process -Id $watch.Id
+          $results | Out-Host
+          Get-Content $loaded | Sort-Object | ForEach-Object { Write-Host "LOADED|$_" }
+          exit $failed
