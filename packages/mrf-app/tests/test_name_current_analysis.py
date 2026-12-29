@@ -37,6 +37,8 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
+pytestmark = pytest.mark.usefixtures("child_jobs_in_thread")
+
 OLD, OLD_MODULUS, OLD_GRID = "5", "9", "16"
 VERSIONS = f"(v{OLD}, current v{ANALYSIS_VERSION})"
 MODULUS_VERSIONS = f"(v{OLD_MODULUS}, current v{MODULUS_METHOD_VERSION})"

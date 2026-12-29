@@ -42,6 +42,8 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
+pytestmark = pytest.mark.usefixtures("child_jobs_in_thread")
+
 OLD_GRID = "16"
 """The last version of the grid before the import turned any triangle."""
 LAST_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)

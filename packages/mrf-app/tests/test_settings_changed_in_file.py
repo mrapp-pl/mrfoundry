@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _COARSE = AnalysisResolution(spacing_mm=5.0)
 _NAME = "box.mrcast"
@@ -198,7 +198,6 @@ def _settings_text(tr: Callable[[str], str], *changes: tuple[str, str, str]) -> 
     return "\n\n".join([tr(_INTRO).format(name=_NAME), *named, tr(_ADVICE)])
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_mold_top_set_by_another_program_during_the_analysis_is_named(
     window: "MainWindow",
     project: Path,
@@ -228,7 +227,6 @@ def test_a_mold_top_set_by_another_program_during_the_analysis_is_named(
     assert len(dialogs) == 1  # said once
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_settings_dropped_by_a_program_with_an_older_state_are_named(
     window: "MainWindow",
     project: Path,
