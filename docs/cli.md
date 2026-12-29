@@ -1605,7 +1605,8 @@ wrote cube.h5
   the run. On a terminal the command says how much before these steps. `--max-memory-mb` holds for
   the estimate too: the command stops before it fills a grid or tries steps that take more. The limit
   is not exact: while the grid of a casting with thin walls is made, the memory can reach nearly twice
-  the limit. Checks of the surface can add up to 0.3 GB, and the program itself about 0.2 GB.
+  the limit. Checks of the surface can add up to 0.3 GB, and the program itself up to about 0.4 GB, most of
+  it when the model is a STEP file.
 - **`result:`** is the first line after the run. It says `INCOMPLETE` when not all metal was solid at
   `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed

@@ -120,7 +120,8 @@ window the command says how much memory these steps can take before it starts th
 less memory add a limit in MB, for example `--max-memory-mb 4000`. If the run needs more, the command
 stops with a message. It stops as early as it can, so the message can name a part of the memory only:
 "at least". The limit is not exact: while the grid of a casting with thin walls is made, the memory can
-reach nearly twice the limit, and the program itself needs about 0.2 GB on top.
+reach nearly twice the limit, and the program itself needs up to about 0.4 GB on top, most of it when
+the model is a STEP file. The line `estimate memory` leaves out the program itself, too.
 
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
