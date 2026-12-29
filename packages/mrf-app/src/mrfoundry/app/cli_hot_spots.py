@@ -42,9 +42,11 @@ after the zones and store nothing either:
   the hot spots at the spacing h of the chosen analysis and at h/2, and their comparison. The
   grid at h/2 has about eight times as many voxels, hence the flag. Every match line gives the
   offset and its limit, and a last ``result:`` line gives the verdict of the panel
-  (``HotSpotComparison.agrees``; the shift alone does not decide). A ``neck match:`` line gives
-  both radii of a neck, the change of the widest way between its zones and its limit. From the size
-  where the window asks, a ``note:`` with the indicative cost goes to stderr before the slow run.
+  (``HotSpotComparison.agrees``; the shift alone does not decide). Where the grids agree but one of
+  them has a warning, it says "not confirmed" (``HotSpotConvergence.is_confirmed``). A ``neck
+  match:`` line gives both radii of a neck, the change of the widest way between its zones and its
+  limit. From the size where the window asks, a ``note:`` with the indicative cost goes to stderr
+  before the slow run.
   When the grid at h/2 would exceed the cell limit, everything found at h is printed first and the
   command then ends with an error (exit code 1). So it does without the check for an analysis of
   the model in another size: the check compares its field with a grid of the model.
@@ -111,6 +113,7 @@ if TYPE_CHECKING:
     from mrfoundry.analysis.hot_spots import HotSpotAnalysis, ZoneConnection
     from mrfoundry.app.feeding_zone_rows import ZoneRow
     from mrfoundry.app.hot_spot_cost import HotSpotCost
+    from mrfoundry.core.validity import RuleWarning
     from mrfoundry.geometry.surface_mesh import ImportWarning
     from mrfoundry.mesh.errors import CellLimitError
 
@@ -355,7 +358,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         ),
         imported.warnings,
         found,
-        convergence.warnings if convergence is not None else (),
+        _named_grid_warnings(convergence) if convergence is not None else (),
         routes.warnings if routes is not None else (),
         route_comparison.warnings if route_comparison is not None else (),
     )
@@ -530,7 +533,7 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
         print(line, file=out)
     for neck in comparison.necks:
         print(_neck_comparison_line(neck), file=out)
-    # the same numbers and the same rule as the feeding zone panel (HotSpotComparison.agrees)
+    # the same numbers and the same rule as the feeding zone panel (HotSpotConvergence.is_confirmed)
     offset = max((m.offset_m for m in comparison.matches), default=None)
     limit = max((m.offset_limit_m for m in comparison.matches), default=None)
     print(
@@ -539,8 +542,17 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
         file=out,
     )
     if comparison.agrees:
+        verdict = "converged"
+        if not result.is_confirmed:
+            at_h, at_half = (len(warnings) for warnings in result.grid_warnings)
+            reason = (
+                f"the warnings about the grids (at h: {at_h}, at h/2: {at_half})"
+                if at_h or at_half
+                else "the warning that the two fields are not measured to the same thing"
+            )
+            verdict = f"no difference found, but not confirmed, because of {reason}"
         print(
-            "result: converged: every hot spot has a counterpart on the other grid and its "
+            f"result: {verdict}: every hot spot has a counterpart on the other grid and its "
             "position is within its offset limit (the shift can exceed the limit where the "
             f"geometry does not fix one position){_necks_verdict(comparison)}",
             file=out,
@@ -555,6 +567,17 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
             if not agree
         ]
         print(f"result: not converged: the {' and '.join(subjects)} depend on the grid", file=out)
+
+
+def _named_grid_warnings(result: HotSpotConvergence) -> tuple[RuleWarning, ...]:
+    """The warnings of the check; those about the grid at h/2, with its own zone numbers, say so."""
+    _, fine = result.grid_warnings
+    return tuple(
+        warning.model_copy(update={"message": f"at h/2: {warning.message}"})
+        if any(warning is other for other in fine)
+        else warning
+        for warning in result.warnings
+    )
 
 
 def _undecided_lines(fine: HotSpotAnalysis) -> list[str]:

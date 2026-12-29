@@ -921,6 +921,13 @@ class FeedingZonePanel(QDockWidget):
                     "for example on the mid-plane of a plate."
                 )
             )
+            if not result.is_confirmed:
+                lines.append(
+                    self.tr(
+                        "This is not confirmed, because there are warnings about the grids: a hot "
+                        "spot that neither grid resolves is missing on both."
+                    )
+                )
         elif comparison.hot_spots_agree:
             lines.append(self.tr("Result: the necks depend on the grid."))
         else:

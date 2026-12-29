@@ -791,7 +791,10 @@ counterpart on the other grid and, for every match, the offset (the distance fro
 h to the position region at h/2) is within its limit. The shift alone does not decide it (see the
 glossary), so each `match:` line also gives the offset and its limit, and the last lines give the
 largest of each and `result: converged` or `result: not converged: the hot spots depend on the
-grid`. The necks count as well (`the necks depend on the grid`): each `neck match:` line gives the
+grid`. When the two grids agree but one of them has a warning, the line is `result: no difference
+found, but not confirmed, because of the warnings about the grids (at h: N, at h/2: N)`: a hot spot
+that neither grid resolves is missing on both. The warnings about the grid at h/2 start with `at
+h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on the grid`): each `neck match:` line gives the
 radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones
@@ -852,7 +855,7 @@ match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm,
 match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm
 neck match: zones 1-2 at h = zones 1-2 at h/2: radius 3 -> 4 mm, change 1 mm (limit 3.859 mm), true radius 0 to 6.464 mm by the grid at h, 3.606 to 5.732 mm at h/2
 largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
-result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the necks change by no more than their limits, which does not show that a radius is accurate (see the true radius that each grid allows)
+result: no difference found, but not confirmed, because of the warnings about the grids (at h: 1, at h/2: 0): every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the necks change by no more than their limits, which does not show that a radius is accurate (see the true radius that each grid allows)
 feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm

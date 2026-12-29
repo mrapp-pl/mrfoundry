@@ -425,6 +425,13 @@ and `mrf hot-spots` give next to each neck radius how much smaller or larger the
 say so when the grid cannot tell a neck from two parts that do not touch. For a neck on a feeding
 route neither is more than half a voxel diagonal, and a finer grid lowers this limit.
 
+Two grids can agree and both be wrong: a hot spot that neither grid resolves, for example a junction of
+walls next to a thicker section, is missing on both. When the comparison finds no difference but one of
+the grids has a warning, the app therefore adds "This is not confirmed, because there are warnings about
+the grids: ...", and `mrf hot-spots` prints `result: no difference found, but not confirmed` instead
+of `result: converged`. Read those warnings first; `mrf hot-spots` puts `at h/2:` in front of those about
+the finer grid.
+
 This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
 the check finds no difference. The app and `mrf hot-spots` can

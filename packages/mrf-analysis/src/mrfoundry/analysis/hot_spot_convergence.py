@@ -1134,6 +1134,37 @@ class HotSpotConvergence:
         )
 
     @property
+    def grid_warnings(self) -> tuple[tuple[RuleWarning, ...], tuple[RuleWarning, ...]]:
+        """The warnings of :attr:`warnings` about one grid: those at h and those at h/2."""
+        coarse, fine = (
+            tuple(
+                w
+                for w in grid + spots
+                if not any(w is left_out for left_out in _repeated_wall_warnings(grid, spots))
+            )
+            for grid, spots in (
+                (self.study.coarse.warnings, self.coarse.warnings),
+                (self.study.fine.warnings, self.fine.warnings),
+            )
+        )
+        return coarse, fine
+
+    @property
+    def is_confirmed(self) -> bool:
+        """Whether the comparison finds no difference and nothing makes that doubtful.
+
+        Two grids can agree and both be wrong: a hot spot that neither of them resolves is
+        missing on both, and then only a warning of one of the grids tells (issue #2208). So
+        :attr:`HotSpotComparison.agrees` alone does not show that the hot spots have converged. A
+        neck without a limit does not count here either (:attr:`HotSpotComparison.necks_agree`).
+        """
+        return (
+            self.comparison.agrees
+            and not any(self.grid_warnings)
+            and not self.study.comparison_warnings
+        )
+
+    @property
     def has_warnings(self) -> bool:
         """Whether any part of the study carries a warning."""
         return bool(self.warnings)

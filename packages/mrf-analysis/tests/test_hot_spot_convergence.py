@@ -820,3 +820,32 @@ def test_invalid_input() -> None:
     analysis = find_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.01).grid))
     with pytest.raises(TypeError, match="HotSpotAnalysis"):
         compare_hot_spots(analysis, analysis.field)  # type: ignore[arg-type]
+
+
+def test_grids_that_agree_are_confirmed_only_without_a_warning() -> None:
+    clean = hot_spot_convergence(DUMBBELL, H)
+    assert clean.comparison.agrees
+    assert clean.grid_warnings == ((), ())
+    assert clean.is_confirmed
+    # Issue #2208: a T junction beside a boss is missing on both grids, and only the one at h/2 has
+    # a warning about it.
+    junction = _boxes(
+        ((0.0, 0.0, 0.0), (0.3, 0.06, 0.02)),
+        ((0.0, 0.0, -0.01), (0.04, 0.06, 0.03)),
+        ((0.19, 0.0, 0.0), (0.21, 0.06, 0.1)),
+    )
+    missed = hot_spot_convergence(junction, H)
+    assert missed.comparison.agrees
+    coarse, fine = missed.grid_warnings
+    assert coarse == ()
+    assert [w.quantity for w in fine] == [HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
+    assert not missed.is_confirmed
+
+
+def test_grid_warnings_count_the_repeated_wall_warning_once() -> None:
+    result = hot_spot_convergence(t0.plate(0.02, 0.2, 0.2).mesh, 0.01)
+    coarse, fine = result.grid_warnings
+    assert [w.quantity for w in coarse].count(VOXELS_ACROSS_WALL_QUANTITY) == 1
+    assert (*coarse, *fine, *result.study.comparison_warnings, *result.comparison.warnings) == (
+        result.warnings
+    )
