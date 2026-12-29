@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _WAIT_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001

@@ -1,11 +1,15 @@
-"""The input file of ``mrf solidify``: what is read, and the error for every wrong value.
+"""The input file of ``mrf solidify``: what is read and written, and the error for every wrong
+value.
 
 Every value is FICTITIOUS (:mod:`fictitious_solidification`).
 """
 
 from __future__ import annotations
 
+import dataclasses
+import os
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -13,11 +17,22 @@ import trimesh
 
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.solidification_input_file import (
+    BodyFile,
+    SolidificationInputFile,
     SolidificationInputFileError,
     read_solidification_input_file,
+    write_solidification_input_file,
 )
 from mrfoundry.core.constants import TODO_SOURCE
-from mrfoundry.solid import Adiabatic, Convection, Side, SymmetryPlane
+from mrfoundry.solid import (
+    Adiabatic,
+    Convection,
+    OuterConditions,
+    PrescribedTemperature,
+    Side,
+    SymmetryPlane,
+    Thermocouple,
+)
 from mrfoundry.workflow import BodyRole, SourcedValue
 
 FULL = """
@@ -317,3 +332,253 @@ def test_a_body_of_an_unknown_format_names_its_key(tmp_path: Path) -> None:
     given = read_solidification_input_file(_write(tmp_path, BODY.replace("b.stl", "b.obj")))
     with pytest.raises(SolidificationInputFileError, match=r"bodies\[1\]\.file: "):
         given.load_bodies(build_reader_registry())
+
+
+# --- writing --------------------------------------------------------------------------------
+
+
+def _content(folder: Path, text: str = FULL, **changes: Any) -> SolidificationInputFile:
+    """The content of ``text`` with ``changes``, to be written to ``out.toml`` in ``folder``."""
+    given = read_solidification_input_file(_write(folder, text))
+    return dataclasses.replace(given, path=folder / "out.toml", **changes)
+
+
+def _written(content: SolidificationInputFile) -> str:
+    """Write ``content``, check that it reads back equal, and return the text of the file."""
+    write_solidification_input_file(content)
+    assert read_solidification_input_file(content.path) == content
+    return content.path.read_text("utf-8")
+
+
+def _body(path: Path, name: str = "b") -> BodyFile:
+    return BodyFile(name, BodyRole.RISER, path, None, None, False)
+
+
+REQUIRED = """
+end_time_s = 100.0
+sand_material = "fake_sand"
+sand_thickness_m = 0.02
+"""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        FULL,
+        FULL.replace("safety_factor = 0.25", "time_step_s = 0.125"),
+        REQUIRED,
+        "",
+        "[outer]",
+        '[outer.open_metal]\nkind = "adiabatic"',
+        "\n".join(f'[outer.sides.{side}]\nkind = "adiabatic"' for side in Side),
+    ],
+    ids=["full", "time step", "required", "empty", "empty outer", "open metal", "all sides"],
+)
+def test_a_written_file_reads_back_to_the_same_content(tmp_path: Path, text: str) -> None:
+    _written(_content(tmp_path, text))
+
+
+def test_the_full_example_sets_every_key(tmp_path: Path) -> None:
+    """So that the test above covers a key that is added later."""
+    full = _content(tmp_path)
+    empty = _content(tmp_path, "")
+    same = [
+        field.name
+        for field in dataclasses.fields(full)
+        if getattr(full, field.name) == getattr(empty, field.name)
+    ]
+    assert same == ["path", "time_step_s"]  # the time step excludes the safety factor
+
+
+def test_a_value_that_is_not_given_is_not_written(tmp_path: Path) -> None:
+    text = _written(_content(tmp_path, REQUIRED))
+    keys = [line.split(" = ")[0] for line in text.splitlines() if " = " in line]
+    assert keys == ["end_time_s", "sand_material", "sand_thickness_m"]
+
+
+def test_a_missing_source_stays_missing(tmp_path: Path) -> None:
+    outer = OuterConditions({Side.X_MIN: Convection(20.0, 310.0, TODO_SOURCE)})
+    content = _content(tmp_path, REQUIRED, outer=outer, mold_temperature_k=SourcedValue(300.0, ()))
+    text = _written(content)
+    assert TODO_SOURCE not in text
+    assert "source =" not in text
+    assert "source_keys = []" in text
+
+
+@pytest.mark.parametrize(
+    "number", [0.1 + 0.2, 1 / 3, 5e-324, 1e-7, 1e22, 1.7976931348623157e308, -1 / 3]
+)
+def test_a_number_is_written_with_all_its_digits(tmp_path: Path, number: float) -> None:
+    content = _content(
+        tmp_path,
+        REQUIRED,
+        spacing_m=number,
+        sand_thickness_m=((number, 1.0), (2.0, number), (3.0, 4.0)),
+        pour_temperature_k=SourcedValue(number, ()),
+        thermocouples=(Thermocouple("a", (number, 0.0, 1.0)),),
+    )
+    _written(content)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "a\"b'c",
+        "a\\b\\u0041",
+        "a\nb\r\nc\rd",
+        "a\x00\x01\x1b\x7f\tb",
+        "Żółć \u2028\x85 \U0001f600",
+        "# [a] = 1",
+    ],
+)
+def test_a_name_with_special_characters_survives(tmp_path: Path, name: str) -> None:
+    content = _content(
+        tmp_path,
+        REQUIRED,
+        alloy_id=name,
+        sand_material=name,
+        mold_type=name,
+        bodies=(dataclasses.replace(_body(tmp_path / name, name), material=name),),
+        thermocouples=(Thermocouple(name, (0.0, 0.0, 0.0)),),
+    )
+    _written(content)
+
+
+@pytest.mark.parametrize("key", ['a"b', "a\\b", "a\x7fb", "Żółć2000", "\U0001f600"])
+def test_every_valid_source_key_can_be_written(tmp_path: Path, key: str) -> None:
+    outer = OuterConditions(open_metal=Convection(20.0, 310.0, key))
+    _written(_content(tmp_path, pour_temperature_k=SourcedValue(1000.0, (key, "B")), outer=outer))
+
+
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [
+        ("in/b.stl", "b.stl"),
+        ("in/models/b.stl", "models/b.stl"),
+        ("in/../models/b.stl", "../models/b.stl"),
+        ("models/b.stl", None),
+        ("in2/b.stl", None),
+    ],
+)
+def test_a_body_file_is_relative_only_in_the_folder_of_the_input_file(
+    tmp_path: Path, body: str, written: str | None
+) -> None:
+    folder = tmp_path / "in"
+    folder.mkdir()
+    path = tmp_path / body
+    text = _written(_content(folder, REQUIRED, bodies=(_body(path),)))
+    assert f'file = "{written or path.as_posix()}"' in text
+
+
+def test_a_relative_path_counts_from_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "in").mkdir()
+    bodies = (_body(Path("in/b.stl")), _body(Path("c.stl")))
+    content = _content(tmp_path, REQUIRED, bodies=bodies)
+    for path in (tmp_path / "in/out.toml", Path("in/out.toml")):
+        write_solidification_input_file(dataclasses.replace(content, path=path))
+        read = read_solidification_input_file(path)
+        assert [body.path.absolute() for body in read.bodies] == [
+            tmp_path / "in/b.stl",
+            tmp_path / "c.stl",
+        ]
+        assert 'file = "b.stl"' in path.read_text("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("changes", "problem"),
+    [
+        ({"end_time_s": float("nan")}, "end_time_s: must be a finite number, not nan"),
+        ({"spacing_m": float("inf")}, "spacing_m: must be a finite number, not inf"),
+        ({"end_time_s": -1.0}, "end_time_s"),
+        ({"time_step_s": 0.1}, "give either safety_factor or time_step_s, not both"),
+        ({"sand_material": " "}, "sand_material: must not be empty"),
+        ({"sand_material": "a\ud800"}, "cannot be written as UTF-8 text: 'sand_material = "),
+        ({"sand_thickness_m": ((0.0, 1.0),)}, "sand_thickness_m: must be one number, or three"),
+        ({"spacing_m": np.float32(0.5)}, "spacing_m: np.float32(0.5) has no place in the input"),
+        ({"spacing_m": 10**400}, "spacing_m: is too large for a number"),
+        ({"spacing_m": 10**5000}, "spacing_m: "),
+        ({"up": [0.0, 0.0, 1.0]}, "up: would not be read back as it is"),
+        (
+            {"pour_temperature_k": SourcedValue(1000.0, ("two words",))},
+            "pour_temperature_k.source_keys[1]: 'two words' is not a valid source key",
+        ),
+        (
+            {"pour_temperature_k": SourcedValue(1000.0, (TODO_SOURCE,))},
+            "pour_temperature_k.source_keys[1]: leave source_keys empty",
+        ),
+        (
+            {"bodies": (BodyFile("a", BodyRole.CASTING, Path("a.stl"), None, None, False),)},
+            "bodies[1].role: must be one of riser,",
+        ),
+        (
+            {"bodies": (BodyFile("a", BodyRole.RISER, Path("a.stl"), "ft", None, False),)},
+            "bodies[1].unit: must be one of mm,",
+        ),
+        (
+            {"outer": OuterConditions({Side.X_MIN: PrescribedTemperature(300.0)})},
+            "outer.sides.x_min: the file cannot hold PrescribedTemperature(",
+        ),
+    ],
+)
+def test_what_the_format_cannot_hold_is_not_written(
+    tmp_path: Path, changes: dict[str, Any], problem: str
+) -> None:
+    content = _content(tmp_path, **changes)
+    content.path.write_text("before", "utf-8")
+    with pytest.raises(SolidificationInputFileError) as caught:
+        write_solidification_input_file(content)
+    assert caught.value.message.startswith(problem), caught.value.message
+    assert content.path.read_text("utf-8") == "before"
+
+
+def test_a_failed_write_leaves_the_old_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = _content(tmp_path)
+    content.path.write_text("before", "utf-8")
+    before = sorted(tmp_path.iterdir())
+
+    def fail(*_: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(SolidificationInputFileError) as caught:
+        write_solidification_input_file(content)
+    assert caught.value.message == "cannot write file: No space left on device"
+    assert content.path.read_text("utf-8") == "before"
+    assert sorted(tmp_path.iterdir()) == before
+
+
+def test_a_body_that_cannot_be_checked_does_not_stop_the_write(tmp_path: Path) -> None:
+    content = _content(tmp_path, bodies=(_body(tmp_path / ("a" * 5000)),))
+    content.path.write_text("before", "utf-8")
+    _written(content)
+
+
+def test_a_file_in_a_missing_folder_is_named(tmp_path: Path) -> None:
+    content = dataclasses.replace(_content(tmp_path), path=tmp_path / "missing" / "out.toml")
+    with pytest.raises(SolidificationInputFileError, match="cannot write file") as caught:
+        write_solidification_input_file(content)
+    assert caught.value.path == content.path
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_model_of_a_body_is_not_replaced(tmp_path: Path, linked: bool) -> None:
+    model = tmp_path / "b.stl"
+    model.write_bytes(b"model")
+    path = model
+    if linked:
+        path = tmp_path / "out.toml"
+        try:
+            path.symlink_to(model)
+        except OSError:
+            pytest.skip("this account may not create symbolic links")
+    bodies = (_body(tmp_path / "a.stl"), _body(model))
+    content = dataclasses.replace(_content(tmp_path, bodies=bodies), path=path)
+    with pytest.raises(SolidificationInputFileError) as caught:
+        write_solidification_input_file(content)
+    assert caught.value.message.startswith("bodies[2].file: is the input file itself")
+    assert model.read_bytes() == b"model"

@@ -32,6 +32,10 @@ estimated, because the run would refuse it. The result stays, as it can be hours
 window says when the project would not give the same one any more. Both are compared with what the
 job read and not with what the main window held then: another program can have changed the file.
 
+**The number of threads** comes from the owner and is read when a job starts. The estimated duration
+is measured with it, so another number since the estimate drops the estimate, too: the run always
+uses the number of the estimate that is shown. The result does not depend on it and stays.
+
 The warnings, the missing inputs and the reasons of errors are in English, as the command prints
 them. Everything else is translated.
 """
@@ -64,6 +68,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.background_jobs import JobWorker
 from mrfoundry.app.child_jobs import ChildJob
+from mrfoundry.app.compute_settings import ThreadChoice
 from mrfoundry.app.error_texts import log_error, plain_box_text
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.number_text import C_DECIMAL_POINT
@@ -113,7 +118,9 @@ class SolidificationDialog(QWidget):
 
     ``decimal_point`` gives the decimal separator of the language. ``has_public_materials`` tells
     whether this installation has the public materials, on which every foundry profile builds; an
-    installed program has none, and the window then asks for their folder.
+    installed program has none, and the window then asks for their folder. ``threads`` gives the
+    threads that a job started now uses (one thread by default); its warning goes to the log when a
+    job starts.
     """
 
     busy_changed = Signal()
@@ -131,11 +138,13 @@ class SolidificationDialog(QWidget):
         *,
         decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT,
         has_public_materials: bool = True,
+        threads: Callable[[], ThreadChoice] = lambda: ThreadChoice(1),
     ) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self.setObjectName("solidificationDialog")
         self._decimal_point = decimal_point
         self._has_public_materials = has_public_materials
+        self._threads = threads
 
         self._project: Path | None = None
         self._files_project: tuple[Path, object] | None = None
@@ -150,6 +159,7 @@ class SolidificationDialog(QWidget):
 
         self._preview: SolidificationPreview | None = None
         self._estimate_is_old = False
+        self._threads_changed = False
         self._public_is_empty = False
         self._outcome: SolidificationOutcome | None = None
         self._calculated: SimulatedCasting | None = None
@@ -316,6 +326,7 @@ class SolidificationDialog(QWidget):
             self._forget_results()
         self._is_modified = modified
         self._is_blocked = blocked
+        self._drop_estimate_of_other_threads(self._threads().threads)
         self._update()
 
     def _take_saved_project(self, saved: LoadedProject | None) -> None:
@@ -334,10 +345,22 @@ class SolidificationDialog(QWidget):
         elif before is None or casting != simulated_casting(before):
             self._clear_result()  # an error can be about what was changed
 
+    def _drop_estimate_of_other_threads(self, threads: int) -> None:
+        """Drop the estimate when its duration was not measured with ``threads``."""
+        estimate = None if self._preview is None else self._preview.estimate
+        if (
+            estimate is not None
+            and estimate.estimate is not None  # else it has no duration
+            and estimate.request.threads != threads
+        ):
+            self._preview = None
+            self._threads_changed = True
+
     def _forget_results(self) -> None:
         """Drop the estimate and the result: they belong to other files."""
         self._preview = None
         self._estimate_is_old = False
+        self._threads_changed = False
         self._clear_result()
 
     def _clear_result(self) -> None:
@@ -433,14 +456,23 @@ class SolidificationDialog(QWidget):
         assert self._inputs is not None  # can_estimate
         self._forget_results()
         request = SolidificationRequest(
-            self._project, self._inputs, self._profile, self._public_materials
+            self._project,
+            self._inputs,
+            self._profile,
+            self._public_materials,
+            threads=self._threads_of_job(),
         )
         self._begin(solidification_preview_job(request))
         return True
 
     def start(self) -> bool:
         """Start the run of the shown estimate, after the questions about the results file."""
-        if not self.can_start or (self._results is None and not self.choose_results()):
+        # Another copy of the program can have stored a number without a call of set_state().
+        self._drop_estimate_of_other_threads(self._threads().threads)
+        if not self.can_start:
+            self._update()
+            return False
+        if self._results is None and not self.choose_results():
             return False
         results = self._results
         assert results is not None  # chosen just now
@@ -451,6 +483,11 @@ class SolidificationDialog(QWidget):
             if not overwrite:
                 return False
         if not self.can_start:  # the main window went on while a question was open
+            return False
+        # Again: the number can have changed while a question was open.
+        self._drop_estimate_of_other_threads(self._threads_of_job())
+        if not self.can_start:
+            self._update()
             return False
         assert self._preview is not None  # can_start
         self._clear_result()
@@ -465,6 +502,13 @@ class SolidificationDialog(QWidget):
             )
         )
         return True
+
+    def _threads_of_job(self) -> int:
+        """The threads of a job that starts now, with a warning in the log for a reduced number."""
+        choice = self._threads()
+        if choice.warning is not None:
+            _log.warning("solidification simulation: %s", choice.warning)
+        return choice.threads
 
     def _files_read(self) -> tuple[Path | None, ...]:
         assert self._preview is not None  # called before a run, which needs one
@@ -680,6 +724,13 @@ class SolidificationDialog(QWidget):
                     self.tr(
                         "The project was changed after the estimate. Estimate again before you "
                         "start."
+                    )
+                )
+            elif self._threads_changed:
+                texts.append(
+                    self.tr(
+                        "The number of threads was changed after the estimate. Estimate again "
+                        "before you start."
                     )
                 )
             elif self._error is None:

@@ -323,11 +323,12 @@ When the cell limit set the spacing, the hints say that a finer one is not possi
 With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
 for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
 all when both options were given. The exception is an estimate that is unreliable only because a
-section next to a thicker one is not counted as a wall, with no warning about too few voxels. A
-finer spacing often does not remove that warning, so the hint says to keep `--spacing-mm` and to add
-the thickness of that section with `--thinnest-wall-mm`, if the section matters. Without
-`--spacing-mm` there is no hint when the grid has enough voxels across that section: the warning then
-says that the grid resolves the section.
+section next to a thicker one is not counted as a wall, or because of a narrow place that has
+enough voxels across it, with no warning about too few voxels. A finer spacing often does not remove
+that warning, so the hint says to keep `--spacing-mm` and to add the thickness of the
+section or place with `--thinnest-wall-mm`, if it matters. Without `--spacing-mm` a section or
+place with enough voxels across it brings no hint: the warning then says that the grid resolves the
+section, or is fine enough at the place.
 
 Other warnings come without a hint, even when a finer spacing would help; many of them name the
 remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives
@@ -846,8 +847,8 @@ largest of each and `result: converged` or `result: not converged: the hot spots
 grid`. When the two grids agree but the one at h/2 has a warning, the line is `result: no difference
 found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
 resolves is missing on both. A warning that some metal could belong to several zones does not count
-here, nor does one about a section thinner than the estimated thinnest wall when the grid at h/2 has
-at least 4 voxels across that section. With warnings only about the grid at h the line stays
+here, nor does one about a section or a narrow place thinner than the estimated thinnest wall when the
+grid at h/2 has at least 4 voxels across it. With warnings only about the grid at h the line stays
 `result: converged` and ends with `(the
 grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
 start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
@@ -1762,6 +1763,10 @@ nothing is written: an earlier version could read some STEP files 1000 times too
 that size, which `mrf analyze` does not replace. Create a new project from the STEP file. A solid with
 another name than the model is not compared.
 
+The `volume:` line is the volume of the exact solid, in cm3 with the same digits as in `mrf import`.
+For a part with round surfaces it is not quite the volume that `mrf import` prints, which is that of
+the surface mesh.
+
 ```text
 $ mrf export-step --help
 usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
@@ -1822,7 +1827,7 @@ solid: cad/casting.step
 schema: AP242
 validity check: passed
 read-back check: passed
-volume: 0.000384 m3
+volume: 384 cm3
 
 $ mrf export-step block.mrcast -o block.step     # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
