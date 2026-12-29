@@ -33,7 +33,8 @@
 The thinnest wall is decided here, once: :attr:`GeneratedVoxelGrid.thinnest_wall_m` is the
 given thickness, or the estimate of the grid that the search settled on, with its stated
 uncertainty (:attr:`GeneratedVoxelGrid.thinnest_wall_uncertainty_m`, two voxels of that grid,
-which is the returned one unless that is finer than the wall needs, see :mod:`mrfoundry.mesh.resolution`; a given thickness has none, and neither has an estimate
+which is the returned one unless that is finer than the wall needs,
+see :mod:`mrfoundry.mesh.resolution`; a given thickness has none, and neither has an estimate
 of fewer than four voxels, which may come from a step of the voxelized surface and comes
 with the warning that the grid is too coarse, nor an estimate with a warning that names a
 thinner section it does not count: it can be too large by far more than two voxels, issue
