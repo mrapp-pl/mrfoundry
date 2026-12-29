@@ -41,9 +41,10 @@ earlier because all metal is solid. The *memory* is that of the solver with the 
 any of it is taken, of the body numbers of the metal cells, which the domain holds already, and of
 the observers. Each observer says how much it holds at most (:class:`EstimatedObserver`). The sum
 is as a rule somewhat too high, because the solver and the observers do not need their most at the
-same time. The *duration* is that of the solver without observers. It is measured: the first
-:data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
-on what else runs on it.
+same time. The *duration* is measured: the first :data:`TRIAL_STEPS` steps are computed without
+observers, timed and thrown away. An observer with a method ``step_duration_s(domain)``, such as
+:class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
+others is not counted. The duration depends on the machine and on what else runs on it.
 
 Time step
 ---------
@@ -59,8 +60,8 @@ Cancelling
 ----------
 
 ``check_cancelled`` is called before every stage and before every time step, those of the trial
-included (ADR 0018). It raises to stop the run; the exception reaches the caller unchanged. A
-single stage or step is not interrupted.
+included (ADR 0018), and during the search for separate bodies in a riser. It raises to stop the
+run; the exception reaches the caller unchanged. Any other single stage or step is not interrupted.
 
 Progress and stopping
 ---------------------
@@ -89,7 +90,7 @@ the times and temperatures. Their warnings are in the ``warnings`` of the run, t
 provenance; their results are read from the observers once the run has returned. A run that is
 stopped finishes them. If the run raises, do not use the observers: they may be empty, hold an
 earlier run, or hold this one. The estimate and the limits count their memory, for which each needs
-the method of :class:`EstimatedObserver`, but not their time.
+the method of :class:`EstimatedObserver`, and their time as said under "Estimate".
 
 An observer that raises at the start or during the steps ends the run without a result, as in the
 solver; the error says in a note which observer it was and at what time of the run. One that raises
@@ -150,6 +151,8 @@ from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, Ther
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.separate_bodies import separate_bodies
+from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
     DomainBody,
@@ -210,6 +213,7 @@ __all__ = [
     "PROFILE_MATERIALS_QUANTITY",
     "RISER_COMPARISON_LIMITS",
     "RUN_BYTES_PER_CELL",
+    "SEPARATE_RISERS_QUANTITY",
     "STAGE_MATERIAL_DOMAIN",
     "STAGE_RUN_ESTIMATE",
     "STAGE_SOLIDIFICATION",
@@ -332,6 +336,9 @@ MOLD_HEIGHT_QUANTITY: Final = "mold_height_above_open_top_m"
 
 UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
 """Quantity of the warning that a side has no sand, but the casting does not reach it."""
+
+SEPARATE_RISERS_QUANTITY: Final = "separate_bodies_in_riser"
+"""Quantity of the warning that one riser consists of separate bodies, which share one time."""
 
 _TRACKED_DISTRIBUTIONS = (
     "mrf-core",
@@ -470,7 +477,11 @@ class RunLimits:
 
 
 class EstimatedObserver(StepObserver, Protocol):
-    """An observer that can say before the run how much memory it needs."""
+    """An observer that can say before the run how much memory it needs.
+
+    One that also has a method ``step_duration_s(domain)``, the most wall-clock time per step in
+    seconds, has it counted in :attr:`RunEstimate.duration_s`.
+    """
 
     def memory_bytes(self, domain: MaterialDomain) -> int:
         """Most memory it holds at one time during a run on ``domain``; changes nothing."""
@@ -491,8 +502,9 @@ class RunEstimate:
         time_step_s: length of a time step.
         time_steps: number of time steps up to the end time.
         limiting_material: material of the cell that sets the step limit.
-        duration_s: time these steps take on this machine without the observers; like their
-            number an upper bound when the run may stop earlier because all metal is solid.
+        duration_s: time these steps take on this machine, with the observers that say how long
+            they take at most; like the number of steps an upper bound when the run may stop
+            earlier because all metal is solid.
     """
 
     cells: int
@@ -1138,6 +1150,7 @@ def prepare_solidification(
     )
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
+    separate_risers = _separate_risers_warnings(inputs.bodies, check_cancelled)
 
     stages.start(STAGE_RUN_ESTIMATE)
     estimate, input_warnings = _estimate(
@@ -1150,6 +1163,7 @@ def prepare_solidification(
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
+        *(_rule_warning(w) for w in separate_risers),
         # Those of the solver, in its order: the result has them again, and each only once.
         *(_rule_warning(w) for w in (*domain.warnings, *input_warnings)),
     ]
@@ -1756,6 +1770,24 @@ def _observer_memory_bytes(observer: EstimatedObserver, domain: MaterialDomain) 
     return int(given)
 
 
+def _observer_step_s(observer: EstimatedObserver, domain: MaterialDomain) -> float:
+    """The most time per step that an observer says it takes; 0 for one that does not say it."""
+    measure = getattr(observer, "step_duration_s", None)
+    if measure is None:
+        return 0.0
+    try:
+        given: object = measure(domain)
+    except Exception as error:
+        _add_note(error, f"raised by step_duration_s of the observer {observer.name!r}")
+        raise
+    if isinstance(given, bool) or not isinstance(given, Real) or not 0.0 <= float(given) < math.inf:
+        raise ValueError(
+            f"step_duration_s of the observer {observer.name!r} must return a time in seconds, "
+            f"got {given!r}"
+        )
+    return float(given)
+
+
 def _check_callable(**functions: object) -> None:
     """A wrong callback is an error before the grid is made, not after it."""
     for name, function in functions.items():
@@ -1891,7 +1923,11 @@ def _estimate(
         time_step_s=trial.time_step_s,
         time_steps=steps,
         limiting_material=None if limiting is None else domain.domain.table[limiting].material,
-        duration_s=steps * trial.seconds_per_step(),
+        duration_s=steps
+        * (
+            trial.seconds_per_step()
+            + math.fsum(_observer_step_s(observer, domain.domain) for observer in observers)
+        ),
     )
     _refuse_above(estimate, limits, inputs.settings)
     return estimate, trial.input_warnings
@@ -2123,6 +2159,56 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
             ),
         ),
     )
+
+
+def _separate_risers_warnings(
+    bodies: Sequence[MoldAssemblyBody], check_cancelled: CancelCheck | None = None
+) -> tuple[RuleWarning, ...]:
+    """Risers whose surface holds more than one separate body: they get one time (#2699).
+
+    A gating system often has several bodies, so it gives no warning. Neither does a surface that
+    is not consistently oriented, because its bodies cannot be told apart reliably. A shell that
+    is on average thinner than twice the contact tolerance of ``mrf-geometry`` (a stray sheet)
+    holds no metal. It does not count, and it does not join two bodies that it touches.
+    """
+    warnings = []
+    for body in bodies:
+        if body.role is not BodyRole.RISER:
+            continue
+        if check_cancelled is not None:
+            check_cancelled()
+        mesh = body.surface_mesh
+        structure = find_shells(mesh)
+        if not structure.oriented or len(structure.shells) < 2:
+            continue
+        a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
+        triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
+        area_m2 = np.bincount(structure.face_shell, triangle_m2)
+        volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
+        # The contact tolerance on each side: a plate as thin as twice that is a sheet.
+        is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
+        if np.count_nonzero(is_metal) < 2:
+            continue
+        if not np.all(is_metal):
+            mesh = SurfaceMesh(mesh.vertices_m, mesh.faces[is_metal[structure.face_shell]])
+            structure = find_shells(mesh)
+        label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
+        count = int(label.max()) + 1
+        if count < 2:
+            continue
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=SEPARATE_RISERS_QUANTITY,
+                value=float(count),
+                message=(
+                    f"the model of riser {body.name!r} holds {count} separate bodies. They have "
+                    "one common solidification time, that of the last one, so a riser that is "
+                    "solid earlier does not show. Give each riser a file of its own"
+                ),
+            )
+        )
+    return tuple(warnings)
 
 
 def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:

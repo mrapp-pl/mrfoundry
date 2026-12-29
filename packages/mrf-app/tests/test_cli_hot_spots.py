@@ -189,6 +189,61 @@ def test_stored_warning_about_a_closed_gap_is_printed(
     assert _warning_total(captured.out) == 1
 
 
+# Meters. A block, a bar, a block and a fin of 1 mm that no voxel of 5 mm finds.
+FIN = ((0.18, 0.0, 0.0306), (0.23, 0.06, 0.0316))
+TWO_BLOCKS_AND_FIN = [
+    ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+    ((0.06, 0.02, 0.02), (0.13, 0.04, 0.04)),
+    ((0.13, 0.0, 0.0), (0.18, 0.06, 0.06)),
+    FIN,
+]
+
+
+def _surface_of(err: str) -> list[str]:
+    """What each warning about missing cooling surface is about."""
+    return re.findall(r"cooling surface of (.+?) has no voxel", err)
+
+
+def _call_the_casting_region_1(project: Path) -> None:
+    """Give the stored warnings the words of a version before issue #2641."""
+    loaded = load_project(project)
+    record = loaded.project.analyses[0]
+    warnings = tuple(
+        w.model_copy(update={"message": w.message.replace("of the casting has", "of region 1 has")})
+        for w in record.warnings
+    )
+    assert warnings != tuple(record.warnings)
+    changed = record.model_copy(update={"warnings": warnings})
+    save_project(loaded.project.model_copy(update={"analyses": [changed]}), project, loaded.files)
+
+
+def test_a_warning_about_the_modulus_names_the_casting_or_the_zone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2641: the one of the casting and that of zone 1 both said "region 1"."""
+    project = _project(tmp_path, TWO_BLOCKS_AND_FIN, "fin", spacing_mm="5")
+    assert _surface_of(capsys.readouterr().err) == ["the casting"]
+    for _old in (False, True):
+        assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+        assert _surface_of(capsys.readouterr().err) == ["the casting", "zone 1", "zone 2"]
+        if not _old:
+            _call_the_casting_region_1(project)
+
+
+def test_the_warning_of_a_casting_with_one_zone_is_printed_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _project(tmp_path, TWO_BLOCKS_AND_FIN[2:], "block", spacing_mm="5")
+    capsys.readouterr()
+    for _old in (False, True):
+        assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+        out, err = capsys.readouterr()
+        assert "zones: 1" in out
+        assert _surface_of(err) == ["the casting"]
+        if not _old:
+            _call_the_casting_region_1(project)
+
+
 def test_the_notice_of_an_old_distance_field_comes_first(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -727,7 +782,8 @@ def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
         "took about 5.0 to 41.4 s on the measurement computer for shapes with few triangles and "
         "1 million inside voxels or more at h; a model with many triangles can take longer, even "
         "with fewer voxels; memory estimate about 1.1 GiB, from the cells of the box and the "
-        "inside voxels at h; the figures come from one computer only and are a rough guide\n"
+        "inside voxels at h; each figure comes from one computer only and is a rough guide: a "
+        "slower computer takes longer\n"
     )
 
 
@@ -756,11 +812,43 @@ def test_both_checks_compare_the_routes(dumbbell: Path, capsys: pytest.CaptureFi
     assert captured.out.splitlines()[-4:] == [
         "unfed zones: none",
         "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm",
-        "route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit "
+        "route limit: zone 2: change of the max deficit up to 5.591 mm, true deficit "
         "11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2",
         "route result: converged: every zone is fed on both grids or on none, and no largest "
         "deficit changes by more than its limit",
     ]
+
+
+def test_the_route_limit_does_not_depend_on_the_unit_of_the_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #2954: the deficits are equal at h and h/2 up to the last digits. Away from the origin
+    # the rounding of the coordinates in the file, different in every unit, is the larger part.
+    boxes_mm = [
+        ((0, -22, -22), (44, 22, 22)),
+        ((44, -4, -4), (58, 4, 4)),
+        ((58, -20, -20), (98, 20, 20)),
+        ((98, -7, -7), (112, 7, 7)),
+        ((112, -16, -16), (144, 16, 16)),
+    ]
+    offset_mm = np.array([78.7, 79.0, 5.4])
+    limits = {}
+    for unit, scale in (("m", 1e-3), ("mm", 1.0), ("in", 1 / 25.4)):
+        mesh = boxes_union_mesh(boxes_mm)
+        mesh.vertices = (np.asarray(mesh.vertices) + offset_mm) * scale
+        stl, project = tmp_path / f"{unit}.stl", tmp_path / f"{unit}.mrcast"
+        mesh.export(stl, file_type="stl")
+        assert cli.main(["import", str(stl), "--unit", unit, "-o", str(project)]) == cli.EXIT_OK
+        assert cli.main(["analyze", str(project), "--spacing-mm", "4"]) == cli.EXIT_OK
+        capsys.readouterr()
+        args = ["hot-spots", str(project), "--convergence", "--riser-zone", "1"]
+        assert cli.main(args) == cli.EXIT_OK
+        printed = capsys.readouterr().out.splitlines()
+        limits[unit] = [
+            line.partition(", true")[0] for line in printed if line.startswith("route limit")
+        ]
+    assert limits["m"] == limits["mm"] == limits["in"]
+    assert "route limit: zone 2: change of the max deficit up to 5.747 mm" in limits["m"]
 
 
 def test_with_a_riser_on_every_zone_there_is_no_route_to_compare(

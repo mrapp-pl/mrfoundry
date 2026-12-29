@@ -803,8 +803,10 @@ status bar and in the project list.
   representations in the same place, which were both read. Separate bodies that only touch (a
   riser standing on a face of the casting, a sleeve around a riser) are checked for
   watertightness one by one and give no warning; the faces where they touch are not cooling
-  surface in the modulus. An inverted body that shares edges with another body, and two
-  overlapping bodies that share an edge, are still reported only as not watertight.
+  surface in the modulus. Overlapping bodies that share an edge are checked one by one, too, and
+  give the warning about bodies that overlap. The same body stored twice, an inverted body that
+  shares a whole face with another one, and overlapping bodies that share all edges around a
+  face, are still reported only as not watertight.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
   limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the

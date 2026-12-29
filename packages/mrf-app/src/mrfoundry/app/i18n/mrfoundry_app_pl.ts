@@ -249,6 +249,10 @@
         <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
     </message>
     <message>
+        <source>The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, or a part runs through itself. In CAD, join voids that overlap into one, keep every void inside its body and repair parts that run through themselves. Then import the model again.</source>
+        <translation>Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę albo część przechodzi przez samą siebie. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by każda pustka leżała wewnątrz swojej bryły, i napraw części, które przechodzą przez same siebie. Potem zaimportuj model ponownie.</translation>
+    </message>
+    <message>
         <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>
         <translation>Siatka wokselowa przekroczyłaby limit liczby komórek przy tej rozdzielczości. Podaj większy rozmiar woksela.</translation>
     </message>
@@ -640,8 +644,8 @@
         <translation>Siatka wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
     </message>
     <message>
-        <source>The figures come from one computer only and are a rough guide. Continue?</source>
-        <translation>Wartości pochodzą z jednego komputera i są tylko orientacyjne. Kontynuować?</translation>
+        <source>Each figure comes from one computer only and is a rough guide: a slower computer takes longer. Continue?</source>
+        <translation>Każda wartość pochodzi z jednego komputera i jest tylko orientacyjna: na wolniejszym komputerze trwa to dłużej. Kontynuować?</translation>
     </message>
     <message>
         <source>Zone</source>
@@ -1143,8 +1147,12 @@
         <translation>{share} % powierzchni oddawania ciepła leży w szczelinach węższych niż woksel między bryłami, które siatka wokselowa łączy. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest poprawny. Jeśli bryły stykają się w tym miejscu, jest on za mały: bez tej powierzchni wynosi {joined} mm, przy czym szersze części szczelin nadal się liczą. Połącz bryły w jedną w programie CAD albo narysuj jedną z nich tak, żeby wchodziła w drugą, bez otworu na nią. Mniejszy rozmiar woksela tego nie poprawi.</translation>
     </message>
     <message>
-        <source>Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) apart, or touch or overlap and meet in a sharp notch, so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. A finer voxel spacing may help with a gap, but not with a notch. Merge the bodies in CAD if they form one casting.</source>
-        <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+        <source>A finer voxel spacing may help with a gap, but not with a notch.</source>
+        <translation>Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie.</translation>
+    </message>
+    <message>
+        <source>Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) apart, or touch or overlap and meet in a sharp notch, so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. {finer} Merge the bodies in CAD if they form one casting.</source>
+        <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. {finer} Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>Bodies of the model that touch or overlap meet in a sharp notch or leave slits between them, narrower than one voxel diagonal ({diagonal} mm), so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. Merge the bodies in CAD if they form one casting.</source>
@@ -1235,8 +1243,28 @@
         <translation>Nie można sprawdzić modułu krzepnięcia: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana i nie ma objętości odniesienia dla objętości wokselowej. Napraw model.</translation>
     </message>
     <message>
-        <source>The solidification modulus cannot be checked: parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
-        <translation>Nie można sprawdzić modułu krzepnięcia: części modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną, niż wynosi objętość tych części, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+        <source>The solidification modulus cannot be checked: parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so the voxel volume has no reference volume.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: części modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną, niż wynosi objętość tych części, więc nie ma objętości odniesienia dla objętości wokselowej.</translation>
+    </message>
+    <message>
+        <source>Repair the model.</source>
+        <translation>Napraw model.</translation>
+    </message>
+    <message>
+        <source>Repair the model or give a finer voxel spacing.</source>
+        <translation>Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>Walls thinner than a voxel can be missing</source>
+        <translation>Może brakować ścianek cieńszych niż woksel</translation>
+    </message>
+    <message>
+        <source>A given thinnest wall must not be thicker than the model</source>
+        <translation>Podana najcieńsza ścianka nie może być grubsza niż model</translation>
+    </message>
+    <message>
+        <source>The cell limit does not allow a finer voxel spacing.</source>
+        <translation>Limit liczby komórek nie pozwala na mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
@@ -1291,6 +1319,14 @@
         <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
     </message>
     <message>
+        <source>The model of riser {name} holds {count} separate bodies. They have one common solidification time, that of the last one, so a riser that is solid earlier does not show. Give each riser a file of its own.</source>
+        <translation>Model nadlewu {name} zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać nadlewu, który zakrzepł wcześniej. Podaj każdy nadlew w osobnym pliku.</translation>
+    </message>
+    <message>
+        <source>The model of one riser holds {count} separate bodies. They have one common solidification time, that of the last one, so a riser that is solid earlier does not show. Give each riser a file of its own.</source>
+        <translation>Model jednego nadlewu zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać nadlewu, który zakrzepł wcześniej. Podaj każdy nadlew w osobnym pliku.</translation>
+    </message>
+    <message>
         <source>Calculated with the model in another size: the voxel grid measures {grid} mm, the model as it is read today {model} mm. Do not use the results. Run the analysis again.</source>
         <translation>Obliczono dla modelu w innym rozmiarze: siatka wokseli ma wymiary {grid} mm, a model wczytany dzisiaj {model} mm. Nie używaj tych wyników. Uruchom analizę ponownie.</translation>
     </message>
@@ -1327,16 +1363,16 @@
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
     </message>
     <message>
-        <source>The modulus of a feeding zone includes its thinner parts (walls, bars or a taper): the thick part alone has a modulus of about {modulus} mm. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone.</source>
-        <translation>Moduł strefy zasilania obejmuje też jej cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł około {modulus} mm. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa.</translation>
+        <source>The modulus of a feeding zone includes its thinner parts (walls, bars or a taper): the thick part alone has a modulus of about {modulus} mm. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone. Thinner parts between zones are divided among them by the voxel grid, so the volume of one zone can be too small or too large; how they are divided does not change the total volume of the zones they join.</source>
+        <translation>Moduł strefy zasilania obejmuje też jej cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł około {modulus} mm. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą.</translation>
     </message>
     <message>
         <source>{share} % of the volume of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>
         <translation>{share} % objętości strefy zasilania mogłoby równie dobrze należeć do innej strefy: siatka nie rozstrzyga, z którą jest najlepiej połączona. Jednakowe części odlewu mogą dostać różne strefy, więc nie polegaj na objętości i module tych stref. Mniejszy rozmiar woksela może tego nie zmienić.</translation>
     </message>
     <message>
-        <source>The moduli of many feeding zones include their thinner parts (walls, bars or a taper): the thick part alone has a modulus up to {percent} % higher. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone. The last column of the zone table shows the text for each zone when you point at it.</source>
-        <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
+        <source>The moduli of many feeding zones include their thinner parts (walls, bars or a taper): the thick part alone has a modulus up to {percent} % higher. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone. Thinner parts between zones are divided among them by the voxel grid, so the volume of one zone can be too small or too large; how they are divided does not change the total volume of the zones they join. The last column of the zone table shows the text for each zone when you point at it.</source>
+        <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
         <source>Up to {share} % of the volume of many feeding zones could as well belong to other zones: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>

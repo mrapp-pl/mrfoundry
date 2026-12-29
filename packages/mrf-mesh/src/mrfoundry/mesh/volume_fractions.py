@@ -28,14 +28,14 @@ projected area and its first moment in z), and it is clipped again against ``z <
 every face ``k`` it straddles.
 
 **Near-vertical facets** (issue #1070: volume off by up to 6.1e-4 unless they are
-handled). The clipping works on the 3D corners of the pieces: every new corner is
-interpolated along an edge of the piece, and the integrals come from a fan of triangles
-over the corners. Nothing divides by the z component of a normal, so a facet whose normal
-is horizontal up to rounding (the side facets of a tessellated cylinder, tilted or read
-from STEP) adds a contribution of the size of its tiny projected area, as it should. The
-form that writes each triangle as ``z = c + gx * x + gy * y`` divides by that component,
-so its gradients grow without bound on such facets; it needs a cut-off on the normal that
-this form does not.
+handled). The clipping (:class:`mrfoundry.native.ColumnPieces`) works on the 3D corners
+of the pieces: every new corner is interpolated along an edge of the piece, and the
+integrals come from a fan of triangles over the corners. Nothing divides by the z
+component of a normal, so a facet whose normal is horizontal up to rounding (the side
+facets of a tessellated cylinder, tilted or read from STEP) adds a contribution of the
+size of its tiny projected area, as it should. The form that writes each triangle as
+``z = c + gx * x + gy * y`` divides by that component, so its gradients grow without bound
+on such facets; it needs a cut-off on the normal that this form does not.
 
 **Exact 0 and 1: the coordinate band.** The fractions use the coordinate band of the
 layout and the mask (ADR 0015 decision 3): per axis,
@@ -107,8 +107,9 @@ bodies overlap. Measured (with chunks of 1024 pairs): 53.5 bytes per cell for tw
 each in about half of the grid, that overlap in a tenth of it (the shell stage), and 95.7
 for two boxes, each in about 0.92 of the grid, that overlap in 0.84 of it (the rule stage,
 9 + 105 * 0.84). Besides, the (triangle, column) pairs are processed in chunks of at most
-``_PAIR_CHUNK`` pairs, as in the mask, about 1.7 kB per pair (about 115 MB for a whole
-chunk, which adds 12 bytes per cell on 10 million cells and more on smaller grids).
+``_PAIR_CHUNK`` pairs, as in the mask, about 0.5 kB per pair (about 30 MB for a whole
+chunk; measured as the growth of the process, because ``tracemalloc`` does not see the pieces
+in the native module). Before issue #2687, with the pieces in NumPy arrays, it was 1.7 kB.
 """
 
 from __future__ import annotations
@@ -130,6 +131,7 @@ from mrfoundry.mesh.alignment import (
 )
 from mrfoundry.mesh.voxel_grid import _checked_spacing, _checked_volume_m3, _triple
 from mrfoundry.mesh.voxelization import require_watertight
+from mrfoundry.native import ColumnPieces
 
 __all__ = [
     "CutCellFractions",
@@ -144,7 +146,7 @@ Band = tuple[float, float, float]
 
 # Upper bound on (triangle, column), (strip, column) and (piece, straddled face) pairs
 # processed at once. It bounds the working memory that does not grow with the grid (about
-# 1.7 kB per pair, measured; module docstring).
+# 0.5 kB per pair, measured; module docstring).
 _PAIR_CHUNK = 65_536
 
 # Cells of a tile of :func:`cut_cell_fraction_tiles`, unless one column has more. It bounds the
@@ -654,8 +656,9 @@ def _strip_y_range(
     """The lowest and highest y of each triangle's projection within ``strip <= x <= strip + 1``.
 
     They are reached at a corner within the strip or where an edge crosses a side of the
-    strip. The crossing is interpolated as in :func:`_clip` and kept within the y range of
-    its edge. A strip that the projection does not reach gives ``(inf, -inf)``.
+    strip. The crossing is interpolated as :class:`~mrfoundry.native.ColumnPieces` does and kept
+    within the y range of its edge. A strip that the projection does not reach gives
+    ``(inf, -inf)``.
     """
     x, y = triangles[:, :, 0], triangles[:, :, 1]
     left = strip.astype(np.float64)[:, None]
@@ -724,37 +727,20 @@ def _add_pieces(
     """
     slope, constant, cut = targets
     _, ny, nz = slope.shape
-    # Column-local coordinates in x and y: the column is [0, 1] x [0, 1].
-    pieces = triangles.copy()
-    pieces[:, :, 0] -= ci[:, None]
-    pieces[:, :, 1] -= cj[:, None]
-    n = np.full(len(triangles), 3, dtype=np.int64)
-    for axis, bound, below in ((0, 0.0, False), (0, 1.0, True), (1, 0.0, False), (1, 1.0, True)):
-        pieces, n = _clip(pieces, n, axis, np.full(len(n), bound), below=below)
-    valid = np.arange(pieces.shape[1])[None, :] < n[:, None]
-    # A piece that lies in one side plane of the column does not reach into its cells.
-    inner = n > 0
-    for axis, bound in ((0, 0.0), (0, 1.0), (1, 0.0), (1, 1.0)):
-        inner &= ~np.all((pieces[:, :, axis] == bound) | ~valid, axis=1)
-    if not inner.any():
+    # The native code reads the corners in C order; an array of a caller can have another one.
+    pieces = ColumnPieces(np.ascontiguousarray(triangles), ci, cj, band[0], band[1])
+    pair = pieces.triangle
+    if not len(pair):
         return
-    pieces, n, valid = pieces[inner], n[inner], valid[inner]
-    w, ci, cj = weights[inner], ci[inner], cj[inner]
-    z = pieces[:, :, 2]
-    z_min = np.where(valid, z, np.inf).min(axis=1)
-    z_max = np.where(valid, z, -np.inf).max(axis=1)
-    column = ci * ny + cj
+    w, column = weights[pair], ci[pair] * ny + cj[pair]
+    z_min, z_max = pieces.lowest, pieces.highest
 
     # Cut cells: k + band < z_max and k + 1 - band > z_min, unless the piece lies within the
     # band of a side plane of the column.
-    in_side_band = np.zeros(len(n), dtype=bool)
-    for axis, bound in ((0, 0.0), (0, 1.0), (1, 0.0), (1, 1.0)):
-        near = np.abs(pieces[:, :, axis] - bound) <= band[axis]
-        in_side_band |= np.all(near | ~valid, axis=1)
     first_cut = np.clip(np.floor(z_min + band[2]), 0, nz).astype(np.int64)
     end_cut = np.clip(np.ceil(z_max - band[2]), 0, nz).astype(np.int64)
     flat_cut = cut.reshape(-1)
-    has_cut = (end_cut > first_cut) & ~in_side_band
+    has_cut = (end_cut > first_cut) & ~pieces.at_side
     cut_column = column[has_cut] * (nz + 1)
     ones = np.ones(int(has_cut.sum()), dtype=np.int32)
     _scatter_add(
@@ -765,7 +751,7 @@ def _add_pieces(
 
     # Whole piece below the faces from ceil(z_max) on.
     full_face = np.ceil(z_max)
-    area, moment = _area_and_moment(pieces, n, full_face)
+    area, moment = pieces.area_and_moment(full_face)
     face = np.clip(full_face, 0, nz).astype(np.int64)
     below_grid = face < nz
     flat_slope = slope.reshape(-1)
@@ -790,9 +776,7 @@ def _add_pieces(
     for owner_index, local in _ranges(straddled[owners], _PAIR_CHUNK):
         owner = owners[owner_index]
         k = first_face[owner] + local
-        part, part_n = _clip(pieces[owner], n[owner], 2, k.astype(np.float64), below=True)
-        _, value = _area_and_moment(part, part_n, k.astype(np.float64))
-        value *= w[owner]
+        value = pieces.moment_below(owner, k.astype(np.float64)) * w[owner]
         cell = column[owner] * nz + k
         above = k < nz
         lower = k >= 1
@@ -823,86 +807,3 @@ def _scatter_add(
     sorted_index = index[order]
     first = np.flatnonzero(np.concatenate(([True], sorted_index[1:] != sorted_index[:-1])))
     target[sorted_index[first]] += np.add.reduceat(values[order], first)
-
-
-def _clip(
-    polygons: NDArray[np.float64],
-    n: NDArray[np.int64],
-    axis: int,
-    bound: NDArray[np.float64],
-    *,
-    below: bool,
-) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-    """Clip convex 3D polygons to ``coordinate <= bound`` (``below``) or ``>= bound``.
-
-    ``polygons`` has shape ``(p, m, 3)`` with ``n[q]`` valid corners in polygon ``q``. A new
-    corner is interpolated along the edge it cuts, its clipped coordinate set to the bound
-    exactly and every other coordinate kept within the range of the edge's two ends, so a
-    piece never reaches beyond the triangle it came from. Returns the clipped polygons,
-    shape ``(p, m', 3)`` with ``m'`` the largest corner count (``m + 1`` for convex
-    polygons), and their corner counts (0 when nothing is left).
-    """
-    count, size, _ = polygons.shape
-    k = np.arange(size)[None, :]
-    valid = k < n[:, None]
-    following = np.where(k + 1 < n[:, None], k + 1, 0)
-    nxt = np.take_along_axis(polygons, following[:, :, None], axis=1)
-    sign = 1.0 if below else -1.0
-    s_current = sign * (polygons[:, :, axis] - bound[:, None])
-    s_next = sign * (nxt[:, :, axis] - bound[:, None])
-    current_in = s_current <= 0.0
-    keep = valid & current_in
-    crossing = valid & (current_in != (s_next <= 0.0))
-    # Every corner k emits itself if it is kept, then the crossing on its edge to k + 1.
-    emitted = np.empty((count, 2 * size, 3), dtype=np.float64)
-    emitted[:, 0::2] = polygons
-    c, d = polygons[crossing], nxt[crossing]
-    s_c = s_current[crossing]
-    t = s_c / (s_c - s_next[crossing])  # in (0, 1]: the ends lie on opposite sides
-    point = c + t[:, None] * (d - c)
-    np.clip(point, np.minimum(c, d), np.maximum(c, d), out=point)
-    point[:, axis] = np.broadcast_to(bound[:, None], crossing.shape)[crossing]
-    crossings = np.zeros((count, size, 3), dtype=np.float64)
-    crossings[crossing] = point
-    emitted[:, 1::2] = crossings
-    emit = np.empty((count, 2 * size), dtype=bool)
-    emit[:, 0::2] = keep
-    emit[:, 1::2] = crossing
-    out_n = emit.sum(axis=1).astype(np.int64)
-    width = int(out_n.max()) if count else 0
-    out = np.zeros((count, width, 3), dtype=np.float64)
-    row, _ = np.nonzero(emit)
-    position = np.cumsum(emit, axis=1)[emit] - 1
-    out[row, position] = emitted[emit]
-    return out, out_n
-
-
-def _area_and_moment(
-    polygons: NDArray[np.float64], n: NDArray[np.int64], reference: NDArray[np.float64]
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Signed projected area of planar polygons and the integral of ``z - reference``.
-
-    Both come from the fan of triangles over the corners: the signed area of each fan
-    triangle in ``(x, y)`` (counterclockwise positive) and, as z is linear over a planar
-    polygon, the mean z of its three corners. No division, so a polygon seen edge-on from
-    above (a vertical or near-vertical facet) gives its tiny area and moment without blowing
-    up.
-    """
-    count, size, _ = polygons.shape
-    rows = np.arange(count)
-    x0 = polygons[:, 0, 0]
-    y0 = polygons[:, 0, 1]
-    z0 = polygons[:, 0, 2] - reference
-    area = np.zeros(count, dtype=np.float64)
-    moment = np.zeros(count, dtype=np.float64)
-    for k in range(1, size - 1):
-        valid = k + 1 < n
-        if not valid.any():
-            break
-        b = polygons[rows, k]
-        c = polygons[rows, k + 1]
-        twice = (b[:, 0] - x0) * (c[:, 1] - y0) - (c[:, 0] - x0) * (b[:, 1] - y0)
-        twice = np.where(valid, twice, 0.0)
-        area += 0.5 * twice
-        moment += twice * (z0 + (b[:, 2] - reference) + (c[:, 2] - reference)) / 6.0
-    return area, moment

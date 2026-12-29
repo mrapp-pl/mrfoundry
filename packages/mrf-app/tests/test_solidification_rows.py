@@ -26,17 +26,20 @@ from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.solidification_rows import (
     TimeCell,
     estimate_rows,
+    pocket_rows,
     progress_row,
     solidification_rows,
     time_cell,
 )
 from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.mesh import MaterialCategory
-from mrfoundry.solid import RunSettings
+from mrfoundry.solid import IsolationCause, RunSettings
 from mrfoundry.workflow import (
     STAGE_GRID_GENERATION,
     STAGE_SOLIDIFICATION,
     BodyRole,
+    CutOffPocket,
+    CutOffPockets,
     MoldAssemblyBody,
     RunEstimate,
     RunProgress,
@@ -104,6 +107,23 @@ def switcher(qapp: QApplication) -> Iterator[LanguageSwitcher]:
     switcher = LanguageSwitcher(qapp)
     yield switcher
     switcher.set_language("en")
+
+
+def test_the_rows_of_the_pockets(solid: SolidificationRun) -> None:
+    cut = CutOffPocket(
+        IsolationCause.CUT_OFF, 90.0, (0.0125, 0.0175, 0.0225), 40, 5.0e-6, 0.0004, 120.0
+    )
+    never = CutOffPocket(IsolationCause.NO_RISER, 0.0, (0.0, 0.0, 0.0), 30, 3.75e-6, 1.0, None)
+    first, second = pocket_rows(
+        CutOffPockets(True, (cut, never), 0, 200.0), solid.result.domain, ","
+    )
+    assert first.cause is IsolationCause.CUT_OFF
+    assert first.time == TimeCell(90.0, "90", "1,5")
+    assert first.position_mm == ("12,5", "17,5", "22,5")
+    assert (first.volume_cm3, first.casting_percent) == ("5", "<0,1")
+    assert first.connected_again == TimeCell(120.0, "120", "2")
+    assert (second.time, second.connected_again) == (None, None)
+    assert (second.volume_cm3, second.casting_percent) == ("3,75", "100")
 
 
 def test_the_rows_of_a_finished_run(solid: SolidificationRun) -> None:

@@ -1,0 +1,47 @@
+"""Plates and blocks with a box riser sunk into them as a second body: sunk_risers.py MRF COUNT
+
+Invented random sizes with a fixed seed. V and A of the union by hand against ``mrf analyze`` on
+the automatic grid.
+"""
+
+import csv
+import random
+import re
+import subprocess
+import sys
+
+import castings as c
+
+MRF, COUNT = sys.argv[1], int(sys.argv[2])
+UNITS = {"cm3": 1e3, "mm3": 1.0, "m3": 1e9, "cm2": 1e2, "mm2": 1.0, "m2": 1e6}
+pick = random.Random(1)
+rows = []
+for n in range(COUNT):
+    x, y, z = pick.uniform(80, 200), pick.uniform(80, 200), pick.uniform(15, 60)
+    a, b, up = pick.uniform(20, 60), pick.uniform(20, 60), pick.uniform(30, 100)
+    sunk = pick.uniform(0.1, 0.9) * z
+    corner = (pick.uniform(5, x - a - 5), pick.uniform(5, y - b - 5), z - sunk)
+    parts = c.box((0, 0, 0), (x, y, z)), c.box(corner, (a, b, sunk + up))
+    c.join(*map(c.mesh, parts)).export("sunk.stl")
+    volume, area = x * y * z + a * b * up, 2 * (x * y + y * z + x * z) + 2 * (a + b) * up
+    imported = [MRF, "import", "sunk.stl", "--unit", "mm", "-o", "sunk", "--force"]
+    subprocess.run(imported, capture_output=True, check=True)
+    run = subprocess.run([MRF, "analyze", "sunk.mrcast"], capture_output=True, text=True)
+    text = run.stdout + run.stderr
+    m = re.search(r"modulus: (\S+) mm \(V = (\S+) (\w+), A = (\S+) (\w+)\)", text)
+    rows.append(
+        {
+            "model": n,
+            "V_%": round(100 * (float(m[2]) * UNITS[m[3]] / volume - 1), 2),
+            "A_%": round(100 * (float(m[4]) * UNITS[m[5]] / area - 1), 2),
+            "M_%": round(100 * (float(m[1]) / (volume / area) - 1), 2),
+            "warned": "is counted in whole voxels" in text,
+        }
+    )
+with open("sunk_risers.csv", "w", newline="") as file:
+    writer = csv.DictWriter(file, rows[0], lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+for warned in sorted({r["warned"] for r in rows}):
+    part = [r["M_%"] for r in rows if r["warned"] is warned]
+    print(f"warned {warned}: {len(part)} models, M {min(part)} to {max(part)} %")

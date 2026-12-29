@@ -11,12 +11,13 @@ An analysis of a newer version was stored by a later version of the program (iss
 it again here would only add a result of an older method, so the user is asked to update the
 program.
 
-An analysis of version 5 or older can also come from an older voxel grid. Since version 17 of the
-grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) the import turns single triangles that face the
-wrong way; before, the overlap of two bodies of such a model was empty in the grid
-(issue #2752). Only an analysis with the import warning about such triangles is concerned. Its
-stored warnings that come from those triangles advise to repair the model, which is needless when
-the import turns them today: :func:`without_unturned_triangles` leaves them out (issue #2774).
+An analysis can also come from an older voxel grid. Since version 17 of the grid
+(:data:`~mrfoundry.mesh.GENERATOR_VERSION`), and since version 20 where bodies share an edge, the
+import turns single triangles that face the wrong way; before, the overlap of two bodies of such a
+model was empty in the grid (issue #2752). Only an analysis with the import warning about such
+triangles is concerned. Its stored warnings that come from those triangles advise to repair the
+model, which is needless when the import turns them today: :func:`without_unturned_triangles` leaves
+them out (issue #2774).
 
 An analysis can also have been calculated in another size (issue #2907): early versions read some
 STEP files in millimeters 1000 times too small. :func:`analyzed_in_another_size` compares the voxel
@@ -29,7 +30,7 @@ This module does not import Qt, so the ``mrf`` command can use it.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import TYPE_CHECKING, Final
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
@@ -45,6 +46,8 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.stored_analysis import (
     FIRST_TRIANGLE_REPAIR_GRID_VERSION,
     IMPORT_QUANTITY,
+    OtherSize,
+    grid_of_another_size,
     predates_triangle_repair,
     turned_since_stored,
     without_unturned_triangles,
@@ -128,10 +131,6 @@ _OTHER_MODEL_ADVICE: Final = "; run the analysis again on this model"
 """The end of the warning of :mod:`mrfoundry.analysis.modulus` that the volume is counted in whole
 voxels because the grid was made from another surface."""
 
-_SIZE_MARGIN_VOXELS: Final = 1.0
-"""How many voxels a model may miss the possible sizes of a grid by (:func:`_fits_axis`). It leaves
-room for another triangulation of the same model; a wrong length unit is far outside."""
-
 _OTHER_SIZE_QUANTITIES: Final = frozenset(
     {
         MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID],
@@ -146,40 +145,6 @@ _OTHER_SIZE_QUANTITIES: Final = frozenset(
 of another size they say nothing about the casting, and a finer voxel spacing does not help."""
 
 
-@dataclass(frozen=True)
-class OtherSize:
-    """The two sizes along x, y and z, for an analysis calculated in another size."""
-
-    grid_m: tuple[float, float, float]
-    """Size of the voxel grid of the analysis, without the empty layers around the solid."""
-    model_m: tuple[float, float, float]
-    """Size of the model as it is read today."""
-
-
-def _fits_axis(cells: int, spacing_m: float, extent_m: float) -> bool:
-    """Whether a model of the size ``extent_m`` gets ``cells`` voxels on one axis.
-
-    The first and the last voxel of the solid can each reach up to one voxel beyond the model
-    (:func:`~mrfoundry.mesh.layout_voxel_grid`).
-    """
-    return (
-        (cells - 2.0 - _SIZE_MARGIN_VOXELS) * spacing_m
-        <= extent_m
-        <= (cells + _SIZE_MARGIN_VOXELS) * spacing_m
-    )
-
-
-def _inner_cells(record: AnalysisRecord) -> tuple[int, int, int] | None:
-    """The voxels of the stored grid without its empty layers, or ``None`` when not stored."""
-    shape, padding = record.grid.get("shape"), record.grid.get("padding_voxels")
-    if not isinstance(shape, list) or len(shape) != 3 or type(padding) is not int:
-        return None
-    cells = [n - 2 * padding for n in shape if type(n) is int]
-    if len(cells) != 3 or min(cells) < 1:
-        return None
-    return cells[0], cells[1], cells[2]
-
-
 def analyzed_in_another_size(
     record: AnalysisRecord | None, imported: ImportResult | None
 ) -> OtherSize | None:
@@ -190,15 +155,8 @@ def analyzed_in_another_size(
     """
     if record is None or imported is None or record.input_model.sha256 != imported.sha256:
         return None
-    cells = _inner_cells(record)
-    if cells is None:
-        return None
     x, y, z = (float(side) for side in imported.mesh.extent_m)
-    sides = tuple(zip(cells, record.spacing_m, (x, y, z), strict=True))
-    if all(_fits_axis(*side) for side in sides):
-        return None
-    grid_x, grid_y, grid_z = (count * spacing for count, spacing, _ in sides)
-    return OtherSize((grid_x, grid_y, grid_z), (x, y, z))
+    return grid_of_another_size(record, (x, y, z))
 
 
 def other_size_text(size: OtherSize) -> str:

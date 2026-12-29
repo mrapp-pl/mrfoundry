@@ -119,5 +119,6 @@ def test_the_partner_beyond_the_tip_of_a_needle_is_found() -> None:
         np.ones(1, dtype=bool),
         coincident,
         0.18,
+        np.zeros(3),
     )
     assert partners[start[2] : start[3]].tolist() == [0]

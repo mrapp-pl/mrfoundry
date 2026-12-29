@@ -18,7 +18,7 @@ from mrfoundry.mesh.boundary_surface import (
     VoxelBoundarySurface,
     voxel_boundary_surface,
 )
-from mrfoundry.mesh.errors import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import LocatedFillCheck
 from mrfoundry.mesh.generate import (
     DEFAULT_ALIGNMENT,
@@ -57,6 +57,7 @@ from mrfoundry.mesh.volume_fractions import CutCellFractions, cut_cell_fractions
 from mrfoundry.mesh.voxel_grid import (
     GENERATOR_NAME,
     GENERATOR_VERSION,
+    GRID_CHECKS_VERSION,
     VoxelGrid,
     checked_total_volume_m3,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "DEFAULT_ALIGNMENT",
     "GENERATOR_NAME",
     "GENERATOR_VERSION",
+    "GRID_CHECKS_VERSION",
     "MAX_CELLS",
     "MIN_VOXELS_ACROSS_WALL",
     "Alignment",
@@ -84,6 +86,7 @@ __all__ = [
     "MaterialEntry",
     "MaterialTable",
     "MetalInterface",
+    "NegativeMaterialError",
     "OpenSurfaceError",
     "OpenTop",
     "PlanePlacement",

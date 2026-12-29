@@ -50,8 +50,12 @@ from mrfoundry.analysis.modulus import (
     casting_modulus,
 )
 from mrfoundry.analysis.stored_analysis import (
+    IMPORT_QUANTITY,
+    grid_of_another_size,
+    predates_grid_checks,
     predates_triangle_repair,
     turned_since_stored,
+    with_casting_named,
     without_unturned_triangles,
 )
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
@@ -125,6 +129,7 @@ __all__ = [
     "CASTING_MASS",
     "FEEDING_ROUTES",
     "FEEDING_ZONES",
+    "FEWER_GRID_CHECKS_CODE",
     "GATING_CALCULATION",
     "GRID_CHECK",
     "INCONSISTENT_MODULUS_CODE",
@@ -153,6 +158,9 @@ UNTURNED_TRIANGLES_CODE: Final = "stored_before_triangle_repair"
 """Code of the warning that an analysis was stored before the import turned triangles that face the
 wrong way, and the model has such triangles."""
 
+FEWER_GRID_CHECKS_CODE: Final = "stored_before_a_grid_check"
+"""Code of the warning that an analysis was stored before a check of the voxel grid was added."""
+
 NEWER_DISTANCE_ANALYSIS_CODE: Final = "newer_distance_analysis"
 """Code of the warning that a stored distance field comes from a newer version of the analysis."""
 
@@ -174,7 +182,7 @@ ROUTES_NOT_CHECKED_CODE: Final = "feeding_routes_not_checked"
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
     | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
-    | {OLD_DISTANCE_ANALYSIS_CODE, UNTURNED_TRIANGLES_CODE}
+    | {OLD_DISTANCE_ANALYSIS_CODE, UNTURNED_TRIANGLES_CODE, FEWER_GRID_CHECKS_CODE}
     | {NEWER_DISTANCE_ANALYSIS_CODE, NEWER_MODULUS_METHOD_CODE}
     | {OTHER_VALUES_CODE, ROUTES_NOT_CHECKED_CODE}
     | {UNKNOWN_ERROR_CODE, EVEN_FLOW_CODE}
@@ -216,7 +224,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         workflow_hot_spots,
     )
     for quantity in _quantities(module)
-) | {"import", "spacing_m", "coordinate_band_voxels", "inside_cells"}
+) | {"import", "coordinate_band_voxels", "inside_cells"}
 """The names that the program gives to the quantities of its warnings: those of the modules behind
 these tools (:func:`_quantities`) and the names without a constant. A stored analysis can hold any
 other text. ``test_program_quantities.py`` finds a module that is missing here."""
@@ -234,8 +242,9 @@ def _keys(source_keys: Iterable[str]) -> SourceKeys:
 
 def _warnings(
     *steps: Iterable[ImportWarning | AnalysisWarning | RuleWarning],
+    stored: Iterable[AnalysisWarning] = (),
 ) -> tuple[LoggedWarning, ...]:
-    """The warnings of all steps in order.
+    """The warnings of all steps in order, then the ``stored`` ones, marked as from the project.
 
     A finding that an earlier step reported with the same code, message and value is left out,
     e.g. a warning of the import that the stored analysis has too. Within one step nothing is
@@ -243,11 +252,24 @@ def _warnings(
     """
     found: list[LoggedWarning] = []
     seen: set[tuple[str, str, float | None]] = set()
-    for step in steps:
-        new = [logged_warning(item) for item in step]
+    of_project = [logged_warning(item).model_copy(update={"from_project": True}) for item in stored]
+    for new in [*([logged_warning(item) for item in step] for step in steps), of_project]:
         found += [item for item in new if (item.code, item.message, item.value) not in seen]
         seen.update((item.code, item.message, item.value) for item in new)
     return tuple(found)
+
+
+def _without_repeated_import(
+    stored: Iterable[AnalysisWarning], current: Iterable[ImportWarning]
+) -> tuple[AnalysisWarning, ...]:
+    """Return ``stored`` without the import warnings that reading the model now gives again.
+
+    A stored warning has the text of the version that stored it, whose advice can be out of date,
+    so the code tells which finding it is about. One whose code does not come again stays. Two
+    findings with one code are not told apart: when only one of them comes again, the other is lost.
+    """
+    codes = {warning.code.value for warning in current}
+    return tuple(w for w in stored if w.quantity != IMPORT_QUANTITY or w.code not in codes)
 
 
 # --- Summary of the model -----------------------------------------------------------------
@@ -544,11 +566,10 @@ def _without_other_advice(
     )
 
 
-def _hot_spots(
-    inputs: AnalysisInput,
-    context: ToolContext,
-    check_grid: Callable[[VoxelGrid], None] | None = None,
-) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, float | None, tuple[LoggedWarning, ...]]:
+def _analysis_of_the_model(
+    inputs: AnalysisInput, context: ToolContext
+) -> tuple[int, AnalysisRecord]:
+    """The number and the record of the analysis, if it is one of the model as it is read today."""
     number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
     imported = context.imported
     analyzed = record.input_model
@@ -560,12 +581,31 @@ def _hot_spots(
             f"analysis {number} was made with another casting model or length unit than the one "
             f"in the project; {_new_analysis_advice(number, context)}"
         )
+    x, y, z = (float(side) for side in imported.mesh.extent_m)
+    if grid_of_another_size(record, (x, y, z)) is not None:
+        raise ToolRefusedError(
+            f"analysis {number} was calculated with the casting model in another size than the one "
+            f"it is read in today; {_stored_values_advice(number, record, context)}"
+        )
+    return number, record
+
+
+def _hot_spots(
+    inputs: AnalysisInput,
+    context: ToolContext,
+    check_grid: Callable[[VoxelGrid], None] | None = None,
+) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, float | None, tuple[LoggedWarning, ...]]:
+    number, record = _analysis_of_the_model(inputs, context)
+    imported = context.imported
     field = load_distance_field(context.loaded, record)
     if check_grid is not None:  # before the slow part
         check_grid(field.grid)
     context.raise_if_cancelled()
     result = analyze_hot_spots(field, imported.mesh)
     context.raise_if_cancelled()
+    stored = with_casting_named(
+        without_unturned_triangles(record.warnings, record, imported.warnings)
+    )
     about_version = _analysis_version_warnings(
         record, _stored_values_advice(number, record, context)
     )
@@ -576,7 +616,7 @@ def _hot_spots(
     warnings = _warnings(
         imported.warnings,
         *steps,
-        without_unturned_triangles(record.warnings, record, imported.warnings),
+        stored=_without_repeated_import(stored, imported.warnings),
     )
     last = len(context.loaded.project.analyses)
     return (
@@ -586,7 +626,8 @@ def _hot_spots(
         _max_radius_shortfall_m(field),
         (
             *_older_analysis_warnings(number, last),
-            *about_version,
+            # Another version is the more serious reason; one new analysis is enough for both.
+            *(about_version or _grid_checks_warnings(record)),
             *warnings,
         ),
     )
@@ -654,6 +695,25 @@ def _analysis_version_warnings(record: AnalysisRecord, advice: str) -> tuple[Log
             ),
         )
     return ()
+
+
+def _grid_checks_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
+    """Say that a check of the voxel grid was added after the analysis was stored.
+
+    The advice names no current analysis: one with the present versions can lack the check, too.
+    """
+    if not predates_grid_checks(record):
+        return ()
+    advice = "update mrFOUNDRY" if _is_of_newer_program(record) else "run the analysis again"
+    return (
+        LoggedWarning(
+            code=FEWER_GRID_CHECKS_CODE,
+            message=(
+                "the analysis was stored before a check of the voxel grid was added, so a warning "
+                f"can be missing; the missing check does not change the values; {advice}"
+            ),
+        ),
+    )
 
 
 def _argument_origins(inputs: AnalysisInput) -> dict[str, NumberOrigin]:
@@ -1019,7 +1079,8 @@ def _routes(result: FeedingZoneAnalysis, risers: SelectedRisers) -> FeedingAnaly
 
 def _feeding_routes(inputs: AnalysisInput, context: ToolContext) -> ToolResult[FeedingRoutes]:
     _model_reference(context)
-    number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
+    # The model first: selecting zones of an analysis that is refused would be useless work.
+    number, record = _analysis_of_the_model(inputs, context)
     risers = _risers_of(number, record, context)  # before the slow part
     _, _, result, shortfall_m, warnings = _hot_spots(inputs, context)
     feeding = _routes(result, risers)
@@ -1420,7 +1481,16 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
         *map(logged_warning, () if feeding is None else feeding.warnings),
         *map(logged_warning, () if routes is None else routes.warnings),
         *(() if routes is None else _inversion_warnings(routes)),
-        *stored_warnings,  # the stored ones last
+    ]
+    # The stored ones last, without those that the check gives again: the same text once. The bodies
+    # in the grids were checked again here, so the warning that a check was added is not needed. A
+    # new check of the wall given for the analysis or of the automatic spacing would need it
+    # (GRID_CHECKS_VERSION).
+    new += [
+        one
+        for one in stored_warnings
+        if one.code != FEWER_GRID_CHECKS_CODE
+        and one.model_copy(update={"from_project": False}) not in new
     ]
     comparison = check.comparison
     coarse_count, fine_count = len(check.coarse.hot_spots), len(check.fine.hot_spots)

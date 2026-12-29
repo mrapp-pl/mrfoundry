@@ -15,7 +15,7 @@ import re
 import shutil
 import time
 import tracemalloc
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -122,8 +122,10 @@ from mrfoundry.workflow.solidification import (
     OBSERVER_FAILED_QUANTITY,
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
+    SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
+    _separate_risers_warnings,
     _shown_height_m,
     _step_count,
 )
@@ -756,6 +758,99 @@ def test_metal_that_is_not_solid_at_the_end_has_no_last_time() -> None:
     assert region.last_solidification_time_s is None
     assert 0.0 < region.unfinished_volume_m3 <= region.volume_m3
     assert "metal_not_solid_volume_m3" in quantities(run)
+
+
+def joined(name: str, role: BodyRole, *meshes: SurfaceMesh) -> MoldAssemblyBody:
+    """One body with the surfaces of all ``meshes``, as from one file."""
+    offsets = np.cumsum([0, *(len(mesh.vertices_m) for mesh in meshes)])
+    faces = [mesh.faces + offset for mesh, offset in zip(meshes, offsets, strict=False)]
+    vertices = np.concatenate([mesh.vertices_m for mesh in meshes])
+    mesh = SurfaceMesh.from_arrays(vertices, np.concatenate(faces), merge_vertices=False)
+    return MoldAssemblyBody(name, role, mesh)
+
+
+def separate_risers(*bodies: MoldAssemblyBody) -> list[AnalysisWarning]:
+    prepared = prepare_solidification(CUBE.mesh, inputs(bodies=bodies))
+    return [w for w in prepared._warnings if w.quantity == SEPARATE_RISERS_QUANTITY]
+
+
+LEFT = box((0.0, 0.0, 0.04), (0.01, 0.04, 0.06))
+RIGHT = box((0.03, 0.0, 0.04), (0.04, 0.04, 0.06))
+
+
+def test_separate_risers_in_one_model_give_one_warning_per_model() -> None:
+    [warning] = separate_risers(joined("both", BodyRole.RISER, LEFT, RIGHT))
+    assert warning.value == 2.0
+    assert "riser 'both' holds 2 separate bodies" in warning.message
+    assert "one common solidification time, that of the last one" in warning.message
+
+
+def test_no_warning_for_risers_that_are_one_body_or_cannot_be_told_apart() -> None:
+    assert not separate_risers(
+        MoldAssemblyBody("left", BodyRole.RISER, LEFT),
+        MoldAssemblyBody("right", BodyRole.RISER, RIGHT),
+    )
+    assert not separate_risers(joined("runner", BodyRole.GATING, LEFT, RIGHT))
+    # Two shells that touch, and the wall of a cavity, are one body.
+    middle = box((0.01, 0.0, 0.04), (0.03, 0.04, 0.06))
+    assert not separate_risers(joined("touching", BodyRole.RISER, LEFT, middle))
+    hole = box((0.015, 0.01, 0.045), (0.025, 0.03, 0.055))
+    hollow = SurfaceMesh.from_arrays(hole.vertices_m, hole.faces[:, ::-1], merge_vertices=False)
+    assert not separate_risers(joined("hollow", BodyRole.RISER, middle, hollow))
+    # One triangle turned round: the orientation no longer tells metal from a cavity.
+    faces = RIGHT.faces.copy()
+    faces[0] = faces[0, ::-1]
+    turned = SurfaceMesh.from_arrays(RIGHT.vertices_m, faces, merge_vertices=False)
+    assert not separate_risers(joined("turned", BodyRole.RISER, LEFT, turned))
+
+
+def test_a_stray_sheet_is_not_a_separate_riser() -> None:
+    # A rectangle that its own back closes holds no metal.
+    corners = [(0.03, 0.0, 0.05), (0.04, 0.0, 0.05), (0.04, 0.04, 0.05), (0.03, 0.04, 0.05)]
+    faces = [(0, 1, 2), (0, 2, 3), (0, 3, 1), (1, 3, 2)]
+    sheet = SurfaceMesh.from_arrays(np.array(corners), np.array(faces), merge_vertices=False)
+    assert not separate_risers(joined("sheet", BodyRole.RISER, LEFT, sheet))
+    far = box((0.06, 0.0, 0.04), (0.07, 0.04, 0.06))
+    [warning] = separate_risers(joined("sheet and two", BodyRole.RISER, LEFT, sheet, far))
+    assert warning.value == 2.0
+    # A sheet through both of two risers does not make them one body.
+    across = SurfaceMesh.from_arrays(
+        np.array([(0.0, 0.0, 0.05), (0.04, 0.0, 0.05), (0.04, 0.04, 0.05), (0.0, 0.04, 0.05)]),
+        np.array(faces),
+        merge_vertices=False,
+    )
+    [warning] = separate_risers(joined("across", BodyRole.RISER, LEFT, across, RIGHT))
+    assert warning.value == 2.0
+    # A thin plate is metal.
+    plate = box((0.03, 0.0, 0.04), (0.0301, 0.04, 0.06))
+    [warning] = separate_risers(joined("plate", BodyRole.RISER, LEFT, plate))
+    assert warning.value == 2.0
+
+
+def test_the_search_for_separate_risers_can_be_cancelled_at_every_check() -> None:
+    class Cancelled(Exception):
+        pass
+
+    # Their boxes touch, so the triangles are compared too.
+    tilted = t0.cube(0.02).mesh
+    both = joined("both", BodyRole.RISER, tilted, box((0.0202, 0.0, 0.0), (0.04, 0.02, 0.02)))
+    checks = 0
+
+    def count() -> None:
+        nonlocal checks
+        checks += 1
+
+    assert len(_separate_risers_warnings([both], count)) == 1
+    assert checks > 1  # not only before the search
+    for passed in range(checks):
+        left = iter(range(passed))
+
+        def stop(left: Iterator[int] = left) -> None:
+            if next(left, None) is None:
+                raise Cancelled
+
+        with pytest.raises(Cancelled):
+            _separate_risers_warnings([both], stop)
 
 
 def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:

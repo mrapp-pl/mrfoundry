@@ -98,17 +98,18 @@ riser flush with a side of the casting it reaches into), both copies lie on the 
 the material, but the metal cools through that surface once. Only the copy of the shell
 that comes first in the rebuilt mesh counts; the other copy is internal surface. A sample
 point is such a second copy when it lies on the cut surface of an earlier shell whose material is
-on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal across the
-surface (and :data:`_BESIDE_FRACTION` along it). The first is some way above the offset of the
+on the same side, within :data:`_COINCIDENT_CONTACTS` contact tolerances across the surface (and
+:data:`_BESIDE_CONTACTS` along it). The first is some way above the offset of the
 material test of :func:`material_surface`, which leaves out the copies that lie deeper, so of two
 bodies one copy counts at any distance (issue #2684). Only the cut surface is looked at, so of many
-copies next to each other the first that is not inside another one always counts. Voids that
-overlap are not covered: farther apart than this, the surface of each counts (issue #2685). The
+copies next to each other the first that is not inside another one always counts. The surface of a
+void inside another void has no metal on either side and is no cut surface (issue #2685). The
 triangles of earlier shells in the same plane as a triangle are found once, from the triangles,
-allowing for the tilt that rounding gives the normal of a long, narrow triangle
-(:data:`_COPLANAR_SEARCH_RADIUS`). Example: the riser of the example above reaching 50 mm into the
-cube, its four sides flush with those of the cube: ``A`` is again 800 cm2, not the 1000 cm2 of both
-outer surfaces.
+allowing for the tilt that rounding gives the normal of a long, narrow triangle and, far from the
+origin, for the facets of a shared curved surface that do not line up
+(:data:`_COPLANAR_SEARCH_RADIUS`, :func:`_extra_tilt_rad`). Example: the riser of the example above
+reaching 50 mm into the cube, its four sides flush with those of the cube: ``A`` is again 800 cm2,
+not the 1000 cm2 of both outer surfaces.
 
 Memory
 ------
@@ -129,6 +130,7 @@ named and marked as such.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -139,7 +141,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.material_surface import CONTACT_FRACTION, material_surface
+from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.shells import (
@@ -148,7 +150,7 @@ from mrfoundry.geometry.shells import (
     find_shells,
     self_crossing_shells,
 )
-from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
+from mrfoundry.geometry.surface_mesh import CONTACT_FRACTION, SurfaceMesh, recorded_deflection_m
 from mrfoundry.geometry.turned_boxes import near_pairs_of_one_shell
 from mrfoundry.mesh.body_parts import body_parts, divides_the_casting
 from mrfoundry.mesh.voxel_grid import VoxelGrid
@@ -209,31 +211,53 @@ _INTERNAL: Final = -1
 _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) - 1
 # Distance, as a fraction of the bounding-box diagonal, within which the bounding boxes
 # of two shells are near each other, so that they can share surface. Far above the contact
-# tolerance of material_surface (1e-6 of the diagonal), so no pair that touches is missed. The
-# surface is cut only where there is such a pair. A numerical parameter, not a physical constant.
+# tolerance of material_surface (1e-6 of the diagonal near the origin) and never below it, so no
+# pair that touches is missed. The surface is cut only where there is such a pair. A numerical
+# parameter, not a physical constant.
 _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
-# Largest distance, as a fraction of the bounding-box diagonal, at which a sample point lies
+# Largest distance, in contact tolerances of the mesh, at which a sample point lies
 # on a triangle of another shell (module docstring, "Internal surface"). Of two copies farther apart
 # than the offset of the material test of material_surface, that test leaves out the deeper one. It
 # tests a piece of a triangle at its center, so where one copy is tilted, a piece that stays can be
 # a few offsets deep at a corner: up to as many as it has corners. The limit is above that
 # for the usual pieces. The price: a real sheet is taken for a copy of the face under it when the
-# sheet and the gap below it are together thinner than this (3 micrometers for a model with a
-# diagonal of 0.3 m, 60 for one of 6 m). A numerical tolerance, not a physical constant.
-_COINCIDENT_FRACTION: Final = 10.0 * CONTACT_FRACTION
-# How far beyond an edge of that triangle, along its plane, the point may lie, as a fraction of the
-# bounding-box diagonal. It only bridges the rounding between neighboring pieces (about 6e-8 of a
-# coordinate in an STL file), and must stay small: the side of a body beside a contact continues the
-# side of the other body, and is no copy of it. A numerical tolerance, not a physical constant.
-_BESIDE_FRACTION: Final = 0.5 * CONTACT_FRACTION
+# sheet and the gap below it are together thinner than this (near the origin 3 micrometers for a
+# model with a diagonal of 0.3 m, 60 for one of 6 m; for any of them about 50 at 10 m from it). A
+# numerical tolerance, not a physical constant.
+_COINCIDENT_CONTACTS: Final = 10.0
+# How far beyond an edge of that triangle, along its plane, the point may lie, in contact
+# tolerances. It only bridges the rounding between neighboring pieces, and must stay small: the
+# side of a body beside a contact continues the side of the other body, and is no copy of it. A
+# numerical tolerance, not a physical constant.
+_BESIDE_CONTACTS: Final = 0.5
 # Radius of the search for triangles of other shells in the same plane as a triangle, in the
 # space of the unit normal and the distance of the plane from the center of the bounding box
 # (as a fraction of its diagonal), and the tilt, in radians, by which the planes of two
 # coplanar triangles may differ when they are paired. Rounding the corners tilts the normal
 # of a triangle by about the rounding over its width: far less, unless a triangle with
 # single-precision corners is narrower than about 1e-4 of its largest coordinate. The
-# exact test on the points then decides. A software parameter.
+# exact test on the points then decides. For narrower triangles and for models
+# farther away :func:`_extra_tilt_rad` adds to it. A software parameter.
 _COPLANAR_SEARCH_RADIUS: Final = 1e-3
+# Extra tilt of a triangle far from the origin, in contact tolerances over its smallest altitude.
+# Two surfaces drawn over the same curve with facets that do not line up are both kept where the
+# gap between them is within the tolerance. The gap between a facet of width w and its arc is a
+# quarter of w times half the angle of the facet, so that half angle is at most 4 tolerances over w;
+# rounding the corners tilts a facet by less than half a tolerance over w (issue #2825). A software
+# parameter.
+_TILT_CONTACTS: Final = 5.0
+# Largest extra tilt, in radians: it bounds the search where a triangle is a sliver. A software
+# parameter.
+_MAX_EXTRA_TILT_RAD: Final = 0.25
+# The same near the origin, where only rounding counts, in float32 steps (2^-23) of the largest
+# coordinate over the smallest altitude (issue #2976). An STL file rounds every coordinate by up to
+# half a step, so a corner moves by up to 0.87 steps, and the plane of a triangle tilts by up to two
+# such moves over the altitude. A numerical tolerance, not a physical constant.
+_TILT_FLOAT32_STEPS: Final = 2.0
+# Largest extra tilt near the origin, in radians: only triangles narrower than 200 steps tilt by
+# more (6 micrometers where the largest coordinate is 0.3 m, 0.1 mm where it is 5 m). A wider search
+# for them would slow down models with slivers. A software parameter.
+_MAX_ROUNDING_TILT_RAD: Final = 0.01
 
 
 def joined_surface(
@@ -290,8 +314,8 @@ class SurfaceAttribution:
         border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
             :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
             regions, and around faces drawn twice in one plane, are resolved to this width.
-            1 also when one region is the whole casting, no two bodies are near each other and
-            none runs through itself, because then there is no such border.
+            1 also when one region is the whole casting, no two bodies and no two voids are near
+            each other and none runs through itself, because then there is no such border.
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
             "Internal surface"). If not, the internal surface is part of the areas above. Also
             true for bodies that are apart from each other, which have no internal surface.
@@ -761,7 +785,7 @@ class _Bodies:
         normals = normals[face]
         # Two corners of a piece can be the same point.
         normals[np.any(np.all(outer == np.roll(outer, 1, axis=1), axis=2), axis=1)] = 0.0
-        coincident = _COINCIDENT_FRACTION * mesh.diagonal_m
+        coincident = _COINCIDENT_CONTACTS * mesh.contact_tolerance_m
         partner_start, partners = _coplanar_partners(
             outer,
             normals,
@@ -772,6 +796,7 @@ class _Bodies:
             crossed | self_crossing_shells(mesh, structure),
             coincident,
             mesh.diagonal_m,
+            _extra_tilt_rad(mesh)[face],
         )
         bodies = cls(
             structure,
@@ -782,19 +807,19 @@ class _Bodies:
             partner_start,
             partners,
             coincident,
-            _BESIDE_FRACTION * mesh.diagonal_m,
+            _BESIDE_CONTACTS * mesh.contact_tolerance_m,
         )
         return bodies, True
 
     @property
     def has_borders(self) -> bool:
-        """Whether a border between cooling and internal surface is possible: two bodies are near
-        each other (their boxes meet), so that surface of one can lie inside the other, or a shell
-        runs through itself. The surface of any other void alone has none."""
+        """Whether a border between cooling and internal surface is possible: two bodies, or two
+        voids, are near each other (their boxes meet), so that surface of one can lie inside the
+        other, or a shell runs through itself. A void near a body only has none."""
         if self.crossed.any():
             return True
         body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
-        return bool(self.meeting[np.ix_(body, body)].any())
+        return bool((self.meeting & (body[:, None] == body[None, :])).any())
 
     def second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
@@ -851,6 +876,34 @@ def _outer_surface(
     )
 
 
+def _extra_tilt_rad(mesh: SurfaceMesh) -> NDArray[np.float64]:
+    """By how much more than :data:`_COPLANAR_SEARCH_RADIUS` the plane of each triangle may be
+    tilted against that of a copy.
+
+    Far from the origin :data:`_TILT_CONTACTS`. In a model whose contact tolerance is that of one
+    near the origin only the tilt from rounding (:data:`_TILT_FLOAT32_STEPS`), less half the radius
+    for each of the two triangles: zero for all but narrow triangles, so that the search of most
+    models stays as narrow and as fast as without it.
+    """
+    corners = mesh.triangles_m
+    contact_m = mesh.contact_tolerance_m
+    near_origin = contact_m <= CONTACT_FRACTION * mesh.diagonal_m
+    if near_origin:
+        step_m = float(np.finfo(np.float32).eps) * float(np.abs(corners).max(initial=0.0))
+        move_m, largest = _TILT_FLOAT32_STEPS * step_m, _MAX_ROUNDING_TILT_RAD
+    else:
+        move_m, largest = _TILT_CONTACTS * contact_m, _MAX_EXTRA_TILT_RAD
+    edges = np.roll(corners, -1, axis=1) - corners
+    longest = np.sqrt(np.einsum("ijk,ijk->ij", edges, edges).max(axis=1))
+    # Twice the area; the smallest altitude is this over the longest edge.
+    doubled = np.linalg.norm(np.cross(edges[:, 0], edges[:, 1]), axis=1)
+    tilt = np.zeros(len(corners))
+    np.divide(move_m * longest, doubled, out=tilt, where=doubled > 0.0)
+    if near_origin:
+        tilt = np.maximum(tilt - 0.5 * _COPLANAR_SEARCH_RADIUS, 0.0)
+    return np.minimum(tilt, largest)
+
+
 def _coplanar_partners(
     corners: NDArray[np.float64],
     normals: NDArray[np.float64],
@@ -861,6 +914,7 @@ def _coplanar_partners(
     self_crossing: NDArray[np.bool_],
     coincident: float,
     diagonal: float,
+    extra_tilt: NDArray[np.float64],
 ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
     """The triangles of earlier shells that a triangle can coincide with, as offsets per
     triangle and the partners (module docstring, "Internal surface").
@@ -868,13 +922,13 @@ def _coplanar_partners(
     A partner lies in a shell with a lower index whose box meets the triangle's shell, has
     the material on the same side, the plane through each corner of the triangle parallel
     to the partner's plane lies within ``coincident`` of the partner's plane, give or take a
-    tilt of :data:`_COPLANAR_SEARCH_RADIUS` over the distance from the partner's corner, and
-    the boxes of both triangles meet. The exact test is left to the points
-    (:meth:`_Bodies.second_copy`). Only the triangles with a triangle of the
-    other shell nearly in their plane (:func:`_near_plane_candidates`, one search for all
-    shells) are paired; the pairs come from k-d trees over the centroids, one per size
-    class of the partners, so that a pair is found from the distance of the centroids, at
-    most ``_CHUNK`` pairs at a time.
+    tilt of :data:`_COPLANAR_SEARCH_RADIUS` and the ``extra_tilt`` of both over the distance from
+    the partner's corner, and the boxes of both triangles meet. The exact test is left to the points
+    (:meth:`_Bodies.second_copy`). Only the triangles with a triangle of the other shell nearly in
+    their plane (:class:`_NearFaces`, one search for all shells and one more where there are narrow
+    triangles) are paired; the pairs come from k-d trees over the centroids, one per size class of
+    the partners, so that a pair is found from the distance of the centroids, at most ``_CHUNK``
+    pairs at a time.
 
     A shell that crosses itself can hold both copies. There the partners are also the earlier
     triangles of the shell itself, by the number of the ``whole`` triangle each is a part of. Of
@@ -882,7 +936,7 @@ def _coplanar_partners(
     of a bar lie closer than their radii, so these pairs come from the boxes of the triangles in a
     frame along the bar (:func:`~mrfoundry.geometry.turned_boxes.near_pairs_of_one_shell`,
     issue #2711), in the chunks of that search. A pair is lost where rounding tilts a plane by more
-    than twice :data:`_COPLANAR_SEARCH_RADIUS`; then both copies count.
+    than twice the radius of the search for its triangles; then both copies count.
 
     A partner that no point of the triangle can lie on is left out (:func:`_reaches`).
     """
@@ -900,18 +954,15 @@ def _coplanar_partners(
     low = corners.min(axis=1) - coincident
     high = corners.max(axis=1) + coincident
     with_area = np.flatnonzero(np.any(normals != 0.0, axis=1))
-    candidates = _near_plane_candidates(planes[with_area], face_shell[with_area], meeting)
-    shell_count = len(meeting)
-    # The triangles of shell k with a plane of shell j nearby, for every pair (k, j).
-    keys = face_shell[with_area[candidates[:, 0]]] * shell_count + candidates[:, 1]
-    order = np.argsort(keys, kind="stable")
-    keys, candidate_faces = keys[order], with_area[candidates[order, 0]]
-
-    def near_faces(k: int, j: int) -> NDArray[np.int64]:
-        key = k * shell_count + j
-        first, last = np.searchsorted(keys, [key, key + 1])
-        selected: NDArray[np.int64] = candidate_faces[first:last]
-        return selected
+    # The wide search is slow, so it is kept to the pairs with a triangle that needs it: one sliver
+    # would otherwise slow down the search of the whole model.
+    tilted = extra_tilt > 0.0
+    wide = _COPLANAR_SEARCH_RADIUS + 2.0 * float(extra_tilt[with_area].max(initial=0.0))
+    level = with_area[~tilted[with_area]]
+    near_level = _NearFaces(planes, face_shell, meeting, level, _COPLANAR_SEARCH_RADIUS)
+    near_any = _NearFaces(
+        planes, face_shell, meeting, with_area if len(level) < len(with_area) else level[:0], wide
+    )
 
     def add(face: NDArray[np.int64], partner: NDArray[np.int64]) -> None:
         # The quick test first: it leaves few of the pairs.
@@ -921,7 +972,8 @@ def _coplanar_partners(
         offsets = np.einsum("ikj,ij->ik", relative, normals[partner])
         # Rounding the corners tilts the normal of a narrow triangle: over the
         # length of a long triangle, far more than ``coincident``.
-        slack = coincident + _COPLANAR_SEARCH_RADIUS * np.linalg.norm(relative, axis=2)
+        tilt = _COPLANAR_SEARCH_RADIUS + extra_tilt[face] + extra_tilt[partner]
+        slack = coincident + tilt[:, None] * np.linalg.norm(relative, axis=2)
         keep = (np.einsum("ij,ij->i", away[face], away[partner]) > 0.0) & np.all(
             np.abs(offsets) <= slack, axis=1
         )
@@ -940,11 +992,17 @@ def _coplanar_partners(
             face, partner = own[row], own[other_row]
             earlier = whole[partner] < whole[face]
             face, partner = face[earlier], partner[earlier]
-            tilt = np.abs(planes[face] - planes[partner]).max(axis=1)
-            near = tilt <= 2.0 * _COPLANAR_SEARCH_RADIUS
+            apart = np.abs(planes[face] - planes[partner]).max(axis=1)
+            radius = np.where(tilted[face] | tilted[partner], wide, _COPLANAR_SEARCH_RADIUS)
+            near = apart <= 2.0 * radius
             add(face[near], partner[near])
-    for k, j in np.argwhere(np.tril(meeting, -1)).tolist():
+    for (k, j), group in itertools.product(np.argwhere(np.tril(meeting, -1)).tolist(), range(3)):
+        near_faces = near_level if group == 0 else near_any
         own, other = near_faces(k, j), near_faces(j, k)
+        if group == 1:
+            own = own[tilted[own]]
+        elif group == 2:
+            own, other = own[~tilted[own]], other[tilted[other]]
         if not len(own) or not len(other):
             continue
         # Size classes of the partners: radii within a factor of two.
@@ -1004,13 +1062,45 @@ def _reaches(
     return reaches
 
 
+class _NearFaces:
+    """The triangles of a shell with a triangle of another shell nearly in their plane, from one
+    search (:func:`_near_plane_candidates`) among the given ``faces``."""
+
+    def __init__(
+        self,
+        planes: NDArray[np.float64],
+        face_shell: NDArray[np.int64],
+        meeting: NDArray[np.bool_],
+        faces: NDArray[np.int64],
+        radius: float,
+    ) -> None:
+        self._faces = faces
+        self._shell = face_shell[faces]
+        self._shell_count = len(meeting)
+        candidates = _near_plane_candidates(planes[faces], self._shell, meeting, radius)
+        # The triangles of shell k with a plane of shell j nearby, for every pair (k, j).
+        keys = self._shell[candidates[:, 0]] * self._shell_count + candidates[:, 1]
+        order = np.argsort(keys, kind="stable")
+        self._keys, self._candidates = keys[order], faces[candidates[order, 0]]
+
+    def __call__(self, k: int, j: int) -> NDArray[np.int64]:
+        """The triangles of shell ``k`` with a plane of shell ``j`` nearby."""
+        key = k * self._shell_count + j
+        first, last = np.searchsorted(self._keys, [key, key + 1])
+        selected: NDArray[np.int64] = self._candidates[first:last]
+        return selected
+
+
 def _near_plane_candidates(
-    planes: NDArray[np.float64], face_shell: NDArray[np.int64], meeting: NDArray[np.bool_]
+    planes: NDArray[np.float64],
+    face_shell: NDArray[np.int64],
+    meeting: NDArray[np.bool_],
+    radius: float,
 ) -> NDArray[np.int64]:
     """Pairs of a triangle and a shell meeting its own with a triangle nearly in its plane,
     shape ``(pairs, 2)``: the row of the triangle in ``planes`` and the other shell.
 
-    The oriented planes fall into cells of :data:`_COPLANAR_SEARCH_RADIUS`; two planes
+    The oriented planes fall into cells of the size ``radius``; two planes
     within that radius lie in the same or neighboring cells. The triangles of one flat face
     share a cell, so one k-d tree over the distinct cells of every shell stays small, and one
     search over it finds the neighboring cells of all shells at once (a superset of the
@@ -1020,7 +1110,7 @@ def _near_plane_candidates(
 
     if not len(planes):
         return np.zeros((0, 2), dtype=np.int64)
-    cells = np.floor(planes / _COPLANAR_SEARCH_RADIUS).astype(np.int64)
+    cells = np.floor(planes / radius).astype(np.int64)
     records, record_of = np.unique(
         np.column_stack([cells, face_shell]), axis=0, return_inverse=True
     )

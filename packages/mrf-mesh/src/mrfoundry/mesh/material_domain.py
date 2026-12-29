@@ -227,7 +227,7 @@ from mrfoundry.mesh.body_contacts import (
     metal_above,
     second_tops,
 )
-from mrfoundry.mesh.errors import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import FillCheck, fill_check_warnings, thin_section_warnings
 from mrfoundry.mesh.generate import (
     MAX_CELLS,
@@ -1151,9 +1151,12 @@ def _fill_body(
         else "cut the body to the region around the casting"
     )
     _check_cell_limit(shape, max_cells, f"the box of body {body.name!r}", remedy)
-    filled = source.fill(lattice.layout(low, shape), largest_coordinate_m)
-    thin_section_m = MIN_VOXELS_ACROSS_WALL * filled.grid.max_spacing_m
-    check = source.check(filled, thin_section_m)
+    try:
+        filled = source.fill(lattice.layout(low, shape), largest_coordinate_m)
+        thin_section_m = MIN_VOXELS_ACROSS_WALL * filled.grid.max_spacing_m
+        check = source.check(filled, thin_section_m)
+    except NegativeMaterialError as error:
+        raise NegativeMaterialError(f"body {body.name!r}: {error}") from None
     mask = filled.grid.mask
     first = np.array(low, dtype=np.int64)
     if mask.any():
@@ -1508,7 +1511,8 @@ def generate_material_domain(
         top.check_uncovered(ids, corner)
     together = _lost_cells_warnings({given[i].name: (n, cells[i]) for i, n in lost.items()})
     together += _contact_warnings(
-        *check_contacts([parts[index] for index in sorted(parts)], grid.origin_m, grid.spacing_m)
+        *check_contacts([parts[index] for index in sorted(parts)], grid.origin_m, grid.spacing_m),
+        grid.spacing_m,
     )
     together += _level_warnings(
         [(top, parts[index]) for index, top in sorted(tops.items())],
@@ -1649,7 +1653,9 @@ def _lost_cells_warnings(lost: Mapping[str, tuple[int, BodyCells]]) -> list[Rule
     ]
 
 
-def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[RuleWarning]:
+def _contact_warnings(
+    gaps: Sequence[PairGap], alone: Sequence[str], spacing_m: tuple[float, float, float]
+) -> list[RuleWarning]:
     """One warning per kind: gaps opened, gaps closed, bodies without contact with metal."""
 
     def listed(opened: bool) -> tuple[int, str]:
@@ -1678,6 +1684,8 @@ def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[Rul
         )
     count, pairs = listed(False)
     if count:
+        edges = [f"{1000.0 * h:.3g}" for h in spacing_m]
+        voxel = edges[0] if len(set(edges)) == 1 else " x ".join(edges)
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -1685,9 +1693,12 @@ def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[Rul
                 value=float(count),
                 valid_range=_numbers(0.0, 0.0),
                 message="bodies touch on the grid although the model has a gap narrower than a "
-                f"voxel between them: {pairs}. Heat flows between them as if there were no gap. If "
-                "the gap is meant, use a finer grid. If a round body is meant to be sunk into the "
-                "other one by less than about three voxels, ignore this",
+                f"voxel ({voxel} mm) between them: {pairs}. The simulation treats them as joined, "
+                "two bodies of metal as one piece of metal, and heat flows between them as if "
+                "there were no gap. If they are meant to touch, close the gap in the model. If the "
+                "gap is meant, only voxels smaller than the gap are sure to show it. If a round "
+                "body is meant to be sunk into the other one by less than about three voxels, "
+                "ignore this",
             )
         )
     if alone:
