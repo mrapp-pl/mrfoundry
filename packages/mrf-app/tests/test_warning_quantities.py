@@ -662,6 +662,9 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
     finally:
         QCoreApplication.removeTranslator(translator)
     changed = {name for name in names if limited[name] != usual[name]}
+    spacing_advice = {"en": "or the voxel spacing explicitly", "pl": "albo rozmiar woksela"}
+    assert spacing_advice[language] in usual["thinnest_wall_estimate_change_voxels"]
+    assert not any(spacing_advice[language] in text for text in limited.values())
     assert changed >= field_panel._FINER_SPACING_QUANTITIES
     for name in field_panel._FINER_SPACING_QUANTITIES:
         first, _, last = usual[name].rpartition(". ")

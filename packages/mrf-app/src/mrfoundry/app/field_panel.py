@@ -1160,6 +1160,11 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == _INSIDE_CELLS_QUANTITY:
             return self.tr("No voxel center lies inside the solid; the spacing is too coarse.")
+        if warning.quantity == WALL_ESTIMATE_QUANTITY and self._at_cell_limit():
+            return self.tr(
+                "The thinnest-wall estimate is unreliable: the cell limit stopped the refinement "
+                "of the voxel grid. Give the thinnest wall thickness explicitly."
+            )
         if warning.quantity == WALL_ESTIMATE_QUANTITY:
             return self.tr(
                 "The thinnest-wall estimate is unreliable: it did not settle when the voxel "
