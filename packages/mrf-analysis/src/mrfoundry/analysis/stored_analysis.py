@@ -4,10 +4,11 @@ Several packages show a stored analysis: the application and the assistant. The 
 results are out of date stand here, so that all of them warn about the same analyses; each has its
 own words.
 
-Since version 17 of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`), and since version 20
-where bodies share an edge, the import turns single triangles that face the wrong way; before, the
-overlap of two bodies of such a model was empty in the grid (issue #2752). Only an analysis with the
-import warning about such triangles is concerned.
+Since version 17 of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`), since version 20
+where bodies share an edge, and since version 24 where bodies touch in an STL file, the import turns
+single triangles that face the wrong way; before, the overlap of two bodies of such a model was
+empty in the grid (issue #2752). Only an analysis with the import warning about such triangles is
+concerned.
 
 An analysis of the same model file can also have been calculated in another size
 (:func:`grid_of_another_size`). None of its values are of use then.
@@ -54,11 +55,12 @@ __all__ = [
     "without_unturned_triangles",
 ]
 
-FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 20
+FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 24
 """The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
 from a surface with the triangles turned at import, also where bodies share an edge (issue #2560;
-version 17 did not turn those). A grid of version 17 to 19 whose triangles still cannot be turned is
-reported as well: a new analysis usually gives it the same result, and ends the notice."""
+version 17 did not turn those) or touch in an STL file (issue #2681; version 20 left some of those
+as they were). A grid of version 17 to 23 whose triangles still cannot be turned is reported as
+well: a new analysis usually gives it the same result, and ends the notice."""
 
 IMPORT_QUANTITY: Final = "import"
 """Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
@@ -81,7 +83,7 @@ _REPAIR_FIRST_ADVICE: Final = (
     "; repair the orientation of the triangles in CAD first, because a finer voxel spacing does "
     "not fill an overlap"
 )
-"""The end of the stored warning about surface without a voxel nearby (grid version 17 to 19)."""
+"""The end of the stored warning about surface without a voxel nearby (from grid version 17 on)."""
 _TURNED_NOW_ADVICE: Final = (
     "; the triangles that faced the wrong way can be the cause, and the import turns them now: if "
     f"an analysis by this version gives this warning too, {FINER_INPUT_ADVICE}"

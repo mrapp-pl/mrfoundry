@@ -67,10 +67,10 @@ from numpy.typing import NDArray
 
 from mrfoundry.geometry.mesh_cleanup import separate_by_surface
 from mrfoundry.geometry.shells import (
-    _PIERCE_TOLERANCE_FRACTION,
     ShellRole,
     ShellStructure,
     _enclosures,
+    _pierce_tolerance_m,
     _ShellGeometry,
     _surfaces_cross,
     _test_points,
@@ -363,7 +363,7 @@ class _Relations:
 
         Shells that only touch are apart.
         """
-        tolerance = _PIERCE_TOLERANCE_FRACTION * self.diagonal_m
+        tolerance = _pierce_tolerance_m(self.mesh)
         offset = self.contact_m
         near = np.all(
             (self.low <= self.high[k] + tolerance) & (self.low[k] <= self.high + tolerance), axis=1

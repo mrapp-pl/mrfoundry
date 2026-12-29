@@ -168,6 +168,11 @@ the exact volume.
 Before modulus method version 16 the volume of such a model was a count of whole voxels, in measured
 cases up to 13 % off.
 
+Bodies that only touch on a flat face keep the exact volume, from a STEP file as from an STL file. A
+round body that lies on a flat face touches it along a line only; from an STL file, this can still
+count as an overlap, and its volume can then have an estimated part. So can any contact in a text STL
+file with few decimals (four or fewer, in mm).
+
 **Some models are still counted in whole voxels**, for all zones and for the whole casting: those
 whose surface is not closed, whose triangles do not all face the same way, or with a void that
 overlaps another void or a second body in the same voxel. A single zone can then be several percent

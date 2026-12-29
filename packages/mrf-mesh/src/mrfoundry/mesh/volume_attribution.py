@@ -89,10 +89,10 @@ turned, at 8 to 3 mm voxels:
   cylinder: mostly or always, from a STEP file as from an STL file and along the axes too.
   The triangles of two round faces do not coincide even where the faces do.
 * Bodies that only touch have none as long as their faces coincide: a riser that stands on
-  a flat face, read from a STEP file. In a file that rounds its coordinates, as a binary STL
-  file does to float32, a contact face that is tilted against the axes does not coincide: a riser
-  on a block, rounded to float32, had some in 39 of 40 random orientations, never along the
-  axes, and never without the rounding.
+  a flat face. The rounding of an STL file to float32 lets faces that are tilted against the axes
+  cross, which does not count as an overlap (:mod:`mrfoundry.geometry.shells`): a riser on a block
+  had some in none of 40 random orientations. A cylinder that lies on a plate touches it along a
+  line; there the rounding can still count as an overlap.
 
 Computed when needed
 --------------------

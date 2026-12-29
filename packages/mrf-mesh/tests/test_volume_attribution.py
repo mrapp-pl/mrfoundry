@@ -337,23 +337,18 @@ def test_another_solid_than_that_of_the_grid_is_noticed(change: tuple[float, flo
     assert attribute_volume(grid, grid.mask, other).fallback is VolumeFallback.OTHER_SOLID
 
 
-def test_a_tilted_contact_face_rounded_by_the_file_counts_as_an_overlap() -> None:
-    # Known limit: the coordinates of a binary STL file are float32, so the two faces of the
-    # contact cross by the rounding. Along the axes, and unrounded, they coincide. The volume is
-    # right in all three cases.
-    flat, volume_cm3 = MODELS_CM3["touching_riser"]
-    for mesh, rounded, sampled in (
-        (flat, True, False),
-        (_turned(flat, 1), False, False),
-        (_turned(flat, 1), True, True),
-    ):
+def test_a_tilted_contact_face_rounded_by_the_file_keeps_the_exact_volume() -> None:
+    # The coordinates of a binary STL file are float32, so the two faces of the contact cross by
+    # the rounding. Up to issue #2681 that counted as an overlap, and the voxels were counted.
+    flat = MODELS_CM3["touching_riser"][0]
+    for mesh, rounded in ((flat, True), (_turned(flat, 1), False), (_turned(flat, 1), True)):
         vertices = mesh.vertices_m.astype(np.float32) if rounded else mesh.vertices_m
         stored = SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
         grid = generate_voxel_grid(stored, 0.0037).grid
-        volumes = attribute_volume(grid, grid.mask, stored)
-        assert volumes.fallback is None
-        assert bool(volumes.uncertain_by_label) is sampled
-        assert volumes.attributed_volume_m3 == pytest.approx(volume_cm3 * 1e-6, rel=1e-4)
+        volume = attribute_volume(grid, grid.mask, stored)
+        assert volume.fallback is None
+        assert not volume.uncertain_by_label
+        assert volume.attributed_volume_m3 == pytest.approx(stored.volume_m3, rel=1e-6)
 
 
 @pytest.mark.parametrize("x_mm", [-220.0, 200.0])
