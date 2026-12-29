@@ -991,13 +991,12 @@ def test_a_shell_of_few_triangles_gives_the_same_result_without_a_grid(
 ) -> None:
     # Points in, on and around two boxes that overlap, in one shell.
     vertices, faces = _box_100mm()
-    both = np.vstack([vertices, vertices + 0.05])
+    both = np.vstack([vertices, vertices + np.array([0.02, 0.05, 0.03])])
     joined = np.vstack([faces, faces + len(vertices)])
     assert len(joined) <= shells_module._FEW_TRIANGLES
     shell = shells_module._ShellGeometry(both, joined, both[joined], 2e-3)
     random = np.random.default_rng(2711).uniform(-0.02, 0.17, (3000, 3))
-    on_corners = np.array(list(itertools.product([0.0, 0.05, 0.1, 0.15], repeat=3)))
-    points = np.concatenate([random, on_corners])
+    points = np.concatenate([random, both])
     if chunk is not None:
         monkeypatch.setattr(shells_module, "_PAIR_CHUNK", chunk)
     direct = shells_module._enclosures(points, shell, 1.0)
@@ -1022,6 +1021,18 @@ def test_the_material_count_is_the_sum_over_all_shells() -> None:
         expected += role_sign * shells_module._enclosures(points, geometry, mesh.diagonal_m)
     np.testing.assert_array_equal(boundary._material_count(points), expected)
     assert set(expected.tolist()) == {-1, 0, 1, 2}
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_a_point_that_is_not_finite_is_an_error_between_voids(value: float) -> None:
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.02] * 3, [0.06] * 3, inward=True),
+        _box([0.04] * 3, [0.08] * 3, inward=True),
+    )
+    boundary = MaterialBoundary(mesh, find_shells(mesh))
+    with pytest.raises(ValueError, match="points must be finite"):
+        boundary.between_voids(np.array([[value, 0.05, 0.05]]), np.array([12]))
 
 
 def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:

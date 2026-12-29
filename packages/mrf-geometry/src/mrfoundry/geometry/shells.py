@@ -150,8 +150,8 @@ _FIRST_POINTS: Final = 4096
 # broad phase is used. A software limit, for speed only.
 _KEPT_CANDIDATES_PER_POINT: Final = 64
 # Up to this many triangles of a shell, comparing every ray with every triangle takes less time than
-# a grid: 0.34 to 0.57 of it, measured on prisms with 1 to 100 000 rays. A software limit, for speed
-# only.
+# a grid: 0.2 to 0.8 of it, measured on prisms and boxes with 1 to 1 000 000 rays. A software limit,
+# for speed only.
 _FEW_TRIANGLES: Final = 128
 
 # First cell, cells per axis and cell count of every box of a broad phase.
@@ -574,7 +574,8 @@ class MaterialBoundary:
         the same void or another one lies behind it too. The arguments are those of a call.
 
         Only voids that overlap or touch, or run through themselves, can have such faces. A face of
-        a void inside a second body has material on both sides and is none.
+        a void inside a second body has material on both sides and is none. Never true for a point
+        that is on the boundary by a call of the object.
         """
         points = np.asarray(points_m, dtype=np.float64)
         between = np.zeros(len(points), dtype=bool)

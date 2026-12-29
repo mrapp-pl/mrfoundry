@@ -447,7 +447,8 @@ class _Boundary:
         if self._between_voids is None:
             return np.ones(len(samples), dtype=bool)
         flags = np.ones(len(samples), dtype=bool)
-        # A point on the boundary of the material has material on one side.
+        # A point on the boundary of the material has material on one side: ``between_voids`` is
+        # never true where ``on_boundary`` is.
         asked = np.flatnonzero(~(self._known[samples] & self._value[samples]))
         points = samples[asked]
         flags[asked] = ~self._between_voids(self._points[points], self._index[points])
