@@ -184,6 +184,30 @@ The columns with a number of cells are given grids; with a floor, a settled grid
 the valve, 4 or 7, is open. No floor up to 8 million cells finds all hot spots of the bracket, the wheel and the valve. The warning that maxima
 below the prominence were left out is present wherever a count is lower than on the finest grid of the row.
 
+**The thinnest wall stays that of the settled grid.** The rows for 6, 8 and 10 voxels above took a second estimate on the finer grid. That is
+no longer done. 432 of the 480 runs have a hand value:
+
+| Wall from | Right, of 432 | Wrong without a warning | Warnings about a hidden section, of 480 | Mean error | Median error |
+|---|---:|---:|---:|---:|---:|
+| main | 331 | 0 | 36 | 84.0 % | 8.8 % |
+| settled grid | 416 | 4 | 7 | 8.1 % | 7.3 % |
+| finer grid | 411 | 7 | 20 | 4.3 % | 2.8 % |
+
+The 4 cases without a warning are ribs of 4 mm at the tip with a draft of 9 or 10 degrees, given as 5.2 to 6.1 mm.
+
+The finer grid halves the mean error, but far finer than the wall it takes the slope of a drafted rib, or the edge around a round boss, for a
+thinner section. It named sections that do not exist in the demo model and in a box with a boss.
+
+**The convergence check** (`mrf hot-spots --convergence`) compares the grid with one of half its spacing, so its price follows the floor:
+
+| Casting | main | Hot spots, given and finer grid | floor 4 M | Hot spots, given and finer grid |
+|---|---:|---:|---:|---:|
+| box | 1.4 s, 0.2 GB | 1, 1 | 24.5 s, 2.3 GB | 1, 1 |
+| bearing | 5.1 s, 0.5 GB | 2, 2 | 21.1 s, 1.6 GB | 2, 2 |
+| bracket | 10.3 s, 0.8 GB | 1, 4 | 20.6 s, 1.5 GB | 1, 5 |
+| wheel | not possible, 199 M cells | - | 17.0 s, 1.4 GB | 6, 12 |
+| valve | not possible, 786 M cells | - | 27.8 s, 1.8 GB | 3, 4 |
+
 ## Older issues
 
 Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2247).
@@ -200,7 +224,7 @@ Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2
 not follow the code style of the repository. `corpus2` builds the second set, `run` measures it, `cmp` compares two results, `given` uses a given
 spacing, `hs` and `hscmp` look at the hot spots, `ordq` at the wedges, `hs4` and `hs4cmp` at more
 voxels for the hot spots, `hs6` and `hs6cmp` make and compare the runs with 4, 6, 7 and 8 voxels, `hs7cmp` compares the runs with one step, `hs9` and
-`floor` make and compare the runs with a floor, `five_cli` times the five castings, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
+`floor` make and compare the runs with a floor, `five_cli` and `conv` time the five castings, `cv` and `cvcmp` run and compare the convergence checks, `wallcmp` compares the walls, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
 results in `walls_fresh_review.csv`). The first set is built
 from the shapes in [`../automatic-grid-order-2026-12-25`](../automatic-grid-order-2026-12-25/README.md), the tests of `mrf-mesh` and the castings
 of the audit.

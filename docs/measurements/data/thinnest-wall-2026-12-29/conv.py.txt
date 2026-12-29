@@ -1,0 +1,9 @@
+import os,re,shutil,subprocess,sys,time
+def run(*c):
+    t=time.perf_counter(); q=subprocess.Popen(c,stdout=open('o.txt','w'),stderr=open('e.txt','w')); _,st,ru=os.wait4(q.pid,0)
+    return time.perf_counter()-t,ru.ru_maxrss/1048576,os.waitstatus_to_exitcode(st)
+for n in ('box','bearing','bracket','wheel','valve'):
+    for v,w in (('main','m2'),('floor','t13')):
+        m=f'/home/user/wt/{w}/.venv/bin/mrf'; shutil.copy(n+'.mrcast','tmp.mrcast'); a=run(m,'analyze','tmp.mrcast'); h=run(m,'hot-spots','tmp.mrcast'); c=run(m,'hot-spots','--convergence','tmp.mrcast')
+        note=re.search(r'and ([\d ]+) cells in the box',open('e.txt').read()+open('o.txt').read()); ans=[l for l in (open('o.txt').read()+open('e.txt').read()).splitlines() if 'number of hot spots' in l or 'confirm' in l.lower()]
+        print(n,v,'analyze %.1f s | hot-spots %.1f s %.2f GB | with check %.1f s %.2f GB'%(a[0],h[0],h[1],c[0],c[1]),'h/2 cells',note and note[1],'exit',c[2],'|',(ans or ['-'])[0][:120],flush=True)

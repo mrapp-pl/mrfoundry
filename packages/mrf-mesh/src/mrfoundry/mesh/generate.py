@@ -145,7 +145,8 @@ last try, on a coarser grid, confirms the estimate for one number and not for an
 The thinnest wall, its uncertainty and the warnings about the search and about thinner sections stay
 those of the settled grid; all other checks are those of the grid that is returned. A second
 estimate on the finer grid has a smaller error, but on a grid much finer than the wall it takes the
-slope of a draft or the edge around a round boss for a thinner section. In 480 runs it was right in
+slope of a draft or the edge around a round boss for a thinner section, and names sections that do
+not exist in the demo model and in a box with a boss. In 480 runs it was right in
 411 of 432 cases instead of 416, wrong without a warning in 7 instead of 4, and named a hidden
 section in 20 instead of 7 (``docs/measurements/data/thinnest-wall-2026-12-29``).
 

@@ -1,0 +1,31 @@
+"""cv.py OUT PART/PARTS POSES BASE...: the convergence check of given grids, finer (h, h/2) and coarser (2h, h).
+BASE: m = the automatic grid of main; else the floor in M cells (the settled grid where that is finer)."""
+import glob,json,pickle,sys,time,collections,numpy as np
+from scipy.spatial.transform import Rotation
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+p,n=map(int,sys.argv[2].split('/')); poses=eval(sys.argv[3]); out=open(sys.argv[1],'w')
+V=collections.defaultdict(dict)
+for pat in('f?.c','k?.c','l?.c','g?.c','z?.n','x?.m'):
+    for f in glob.glob(pat):
+        for r in map(json.loads,open(f)):
+            if 'spots' in r: V['m' if pat=='x?.m' else r['var']][r['name'],r['pose']]=r
+def h_of(b,k):
+    if b=='m': return V['m'][k]
+    a,c=V['n4'][k],V['n-'+b][k]; return a if a['h']<=c['h'] else c
+for i,(g,name,v,f,wall) in enumerate(pickle.load(open('corpus.pkl','rb'))):
+    if i%n!=p: continue
+    for pose in poses:
+        k=(name,pose)
+        if k not in V['n4']: continue
+        rng=np.random.default_rng([77,i,pose]); q=v@Rotation.random(random_state=rng).as_matrix().T if pose else v
+        m=SurfaceMesh.from_arrays(q,f,merge_vertices=False)
+        for b in sys.argv[4:]:
+            r=h_of(b,k)
+            for way,h in (('finer',r['h']/1e3),('coarser',2*r['h']/1e3)):
+                if b=='m' and way=='coarser': continue
+                row=dict(name=name,pose=pose,base=b,way=way,cells=r['cells'],count=len(r['spots']),ref=len(V['n-8'][k]['spots'])); t=time.perf_counter()
+                try:
+                    c=hot_spot_convergence(m,h); row|=dict(ok=c.is_confirmed,coarse=len(c.coarse.hot_spots),fine=len(c.fine.hot_spots),agrees=c.comparison.agrees)
+                except Exception as e: row['error']=repr(e)[:160]
+                row['s']=round(time.perf_counter()-t,2); out.write(json.dumps(row)+'\n'); out.flush()

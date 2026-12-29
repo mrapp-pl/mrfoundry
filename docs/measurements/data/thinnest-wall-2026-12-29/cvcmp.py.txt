@@ -1,0 +1,8 @@
+import json,glob,collections
+R=collections.defaultdict(list)
+for f in glob.glob('c[ABM]?.v'):
+    for r in map(json.loads,open(f)): R[r['base'],r['way']].append(r)
+for k,L in sorted(R.items()):
+    e=[r for r in L if 'error' in r]; L=[r for r in L if 'error' not in r]
+    w=[r for r in L if r['count']!=r['ref']]; g=[r for r in L if r['count']==r['ref']]
+    print(k,'runs',len(L),'errors',len(e),'| wrong counts',len(w),'caught',sum(not r['ok'] for r in w),'| right',len(g),'false alarms',sum(not r['ok'] for r in g),'| mean s %.1f'%(sum(r['s'] for r in L)/max(1,len(L))),'| not seen',sorted({r['name'] for r in w if r['ok']}),set(r['error'][:60] for r in e))
