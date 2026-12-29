@@ -278,8 +278,8 @@ def test_cancel_keeps_the_initial_choice(open_dialog: OpenDialog) -> None:
         ),
         (
             "pl",
-            "Pole odległości, sprawdzanie wąskich szczelin w analizie i symulacja krzepnięcia "
-            "używają tej liczby wątków; pozostałe kroki używają jednego.",
+            "Pole odległości, sprawdzanie wąskich szczelin podczas analizy i symulacja "
+            "krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.",
         ),
     ],
 )

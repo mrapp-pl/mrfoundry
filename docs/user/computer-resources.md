@@ -44,14 +44,13 @@ available memory and the names of the OpenCL devices too.
 ## Threads
 
 **What uses them.** Two parts of the analysis run on several threads. The first is the distance
-field, which measures the distance from each voxel to the surface of the casting. On a
-fine grid of a model with many triangles it is the longest step. The second is the checks for narrow
-gaps in a model of several bodies, between separate bodies and between bodies that touch or overlap.
-The convergence check uses several threads for the distance field and the gap check that belongs to
-it, but looks for separate bodies that nearly touch on one thread. The distance transforms, in the
-estimate of the thinnest wall and in the distance field of a model whose separate bodies nearly
-touch, always run on one thread, because more threads made them slower on most of the grids measured
-on one Linux computer ([measurements](../measurements/edt-threads.md)). So do not expect half the
+field, which measures the distance from each voxel to the surface of the casting. On a fine grid of a
+model with many triangles it is the longest step. The second part checks a model of several bodies
+for narrow gaps, between separate bodies and between bodies that touch or overlap. The convergence
+check runs the distance field on several threads too, but the gap checks made with the voxel grid on
+one. The distance transforms, in the estimate of the thinnest wall and in the distance field of a
+model with gaps narrower than one voxel diagonal between its bodies, always run on one thread,
+because more threads made them slower on most of the grids measured on one Linux computer ([measurements](../measurements/edt-threads.md)). So do not expect half the
 time from twice the threads. The result of the analysis does not depend on the number of threads.
 
 In the app, the [solidification simulation](solidification.md#in-the-app) runs on several threads as
