@@ -75,12 +75,6 @@ from mrfoundry.workflow.model_import import (
     import_casting_model_from_project,
     require_casting_model_file,
 )
-from mrfoundry.workflow.pockets import (
-    MIN_POCKET_CELLS,
-    CutOffPocket,
-    CutOffPockets,
-    cut_off_pockets,
-)
 from mrfoundry.workflow.project_merge import (
     MODEL_IDENTITY_FIELDS,
     MoldSetting,
@@ -105,6 +99,12 @@ if TYPE_CHECKING:
         Verdict,
         ZoneSurroundings,
         check_hot_spots,
+    )
+    from mrfoundry.workflow.pockets import (
+        MIN_POCKET_CELLS,
+        CutOffPocket,
+        CutOffPockets,
+        cut_off_pockets,
     )
     from mrfoundry.workflow.solidification import (
         RISER_COMPARISON_LIMITS,
@@ -263,6 +263,12 @@ _LAZY_NAMES = {
         "Verdict",
         "ZoneSurroundings",
         "check_hot_spots",
+    ),
+    "pockets": (
+        "MIN_POCKET_CELLS",
+        "CutOffPocket",
+        "CutOffPockets",
+        "cut_off_pockets",
     ),
     "solidification": (
         "RISER_COMPARISON_LIMITS",
