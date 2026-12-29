@@ -2251,7 +2251,8 @@ def test_the_run_stops_at_every_checkpoint(tmp_path: Path) -> None:
         STAGE_SOLIDIFICATION,
     ]
     assert list(run.timings_s) == stages
-    # Five stages, the search for separate castings, three trial steps and the twelve steps of the run.
+    # Five stages, the search for separate castings, three trial steps and the twelve steps of the
+    # run.
     assert calls == 5 + 1 + 3 + 12
 
     for last in range(1, calls + 1):
