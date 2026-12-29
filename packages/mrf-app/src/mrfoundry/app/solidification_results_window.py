@@ -437,7 +437,7 @@ class SolidificationResultsWindow(QWidget):
         player.retranslate_ui()
         self._player_place.addWidget(player)
         # A new widget is last in the Tab order, but the player is above the warnings.
-        QWidget.setTabOrder(player.speed_combo, self.warnings_text)
+        QWidget.setTabOrder(player.range_label, self.warnings_text)
         self.player = player
 
     def _remove_player(self) -> None:
