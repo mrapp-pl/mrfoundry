@@ -86,7 +86,9 @@ another reason (a full disk) is an error, for ``--help`` and ``--version`` too.
 An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
 stderr only with the global ``--verbose`` flag (``mrf --verbose analyze ...``).
 
-The model size and volume are printed in SI units (meters), the units the project stores.
+The model size is printed in millimeters, its surface area in cm2 and its volume in cm3, with the
+digits of the Casting model panel of the desktop app; the project stores them in SI units. The area
+is withheld, with the reason, when the panel withholds it (:mod:`mrfoundry.app.mesh_numbers`).
 Voxel spacing, wall thickness and distances of an analysis are printed in millimeters, the
 unit a foundry engineer reads them in; the project stores them in meters. The
 solidification modulus of the whole casting (ADR 0005) is printed in millimeters with its
@@ -144,13 +146,21 @@ from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.separate_bodies_text import separate_bodies_line
 from mrfoundry.app.version import app_version
-from mrfoundry.core.units import LENGTH_UNITS, format_significant
+from mrfoundry.core.units import (
+    LENGTH_UNITS,
+    LENGTH_ZERO_BELOW_M,
+    display_zero,
+    format_significant,
+    m2_to_cm2,
+    m3_to_cm3,
+)
 from mrfoundry.project import ProjectFileError, load_project
 
 if TYPE_CHECKING:
     # The model readers, the report and the workflow are imported in the commands that use
     # them: they load trimesh and SciPy, which ``mrf --help`` and the commands without a
     # model (``mrf profile``, ``mrf hardware``) do not need.
+    from mrfoundry.app.mesh_numbers import MeshNumbers
     from mrfoundry.geometry import ImportWarning
     from mrfoundry.geometry.model_readers import ReaderRegistry
     from mrfoundry.project import AnalysisRecord, LoadedProject
@@ -782,28 +792,43 @@ def _report(args: argparse.Namespace, out: TextIO) -> int:
 
 
 def _print_model(result: ImportResult, out: TextIO, *, unit_assumed: bool = False) -> None:
-    from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
+    from mrfoundry.app.mesh_numbers import MeshNumbers, format_quantity
+    from mrfoundry.app.wall_text import format_length_mm
 
     mesh = result.mesh
-    extent_m = mesh.extent_m
+    numbers = MeshNumbers.of(result)
     print(f"reader: {result.reader}", file=out)
     print(f"source unit: {result.source_unit}{', assumed' if unit_assumed else ''}", file=out)
-    size = " x ".join(format_significant(side) for side in extent_m[:3])
-    print(f"size: {size} m", file=out)
+    sides_m = (display_zero(side_m, LENGTH_ZERO_BELOW_M) for side_m in numbers.extent_m)
+    print(f"size: {' x '.join(format_length_mm(side_m) for side_m in sides_m)} mm", file=out)
     print(f"triangles: {len(mesh.faces)}", file=out)
-    watertight = mesh.is_watertight
-    print(f"watertight: {'yes' if watertight else 'no'}", file=out)
-    if not watertight:
+    print(f"watertight: {'yes' if numbers.is_watertight else 'no'}", file=out)
+    print(f"surface area: {_area_text(numbers)}", file=out)
+    if not numbers.is_watertight:
         return
-    if any(warning.code in VOLUME_UNRELIABLE_CODES for warning in result.warnings):
+    volume_m3 = numbers.volume_m3
+    if volume_m3 is None or volume_m3 <= 0.0:
         # The signed volume of the surface would be wrong (inverted bodies subtract, overlaps
         # count twice); the warnings say why. The model panel of the GUI withholds it too.
         print("volume: not available (see the warnings)", file=out)
     else:
-        print(f"volume: {format_significant(mesh.volume_m3)} m3", file=out)
+        print(f"volume: {format_quantity(m3_to_cm3(volume_m3))} cm3", file=out)
     bodies = separate_bodies_line(mesh, {warning.code for warning in result.warnings})
     if bodies is not None:
         print(bodies, file=out)
+
+
+def _area_text(numbers: MeshNumbers) -> str:
+    """The surface area, or why it is withheld, in the words of the model panel of the GUI."""
+    from mrfoundry.app.mesh_numbers import format_quantity
+
+    if numbers.touching_check_stopped:
+        return "not available (could not check whether separate bodies touch)"
+    if numbers.runs_through_itself:
+        return "not available (the surface runs through itself)"
+    if numbers.area_m2 is None:
+        return "not available (separate bodies touch or overlap)"
+    return f"{format_quantity(m2_to_cm2(numbers.area_m2))} cm2"
 
 
 def _print_warnings(warnings: Iterable[ImportWarning], err: TextIO) -> None:
