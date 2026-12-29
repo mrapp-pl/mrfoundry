@@ -49,6 +49,7 @@ using mrfoundry::native::MaterialCurves;
 using mrfoundry::native::NewState;
 using mrfoundry::native::OldState;
 using mrfoundry::native::OuterFaceGroup;
+using mrfoundry::native::OwnContacts;
 using mrfoundry::native::PointView;
 using mrfoundry::native::TriangleBvh;
 using mrfoundry::native::Vec3;
@@ -247,7 +248,7 @@ nb::tuple tuple_argument(nb::handle value, std::size_t size, const char* name) {
 
 ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& spacing_m,
                                      const nb::list& materials, nb::handle contact_resistance,
-                                     const nb::list& outer_faces) {
+                                     const nb::list& outer_faces, const nb::list& own_contacts) {
     const InputArray ids = array_argument(material_ids, "material_ids");
     if (ids.dtype() != nb::dtype<std::uint8_t>()) {
         throw nb::type_error("material_ids must have the dtype uint8");
@@ -269,6 +270,7 @@ ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& s
     std::vector<MaterialCurves> curves;
     const nb::tuple material_entries(materials);
     const nb::tuple outer_face_entries(outer_faces);
+    const nb::tuple own_contact_entries(own_contacts);
     for (const nb::handle item : material_entries) {
         const nb::tuple entry = tuple_argument(item, 8, "materials");
         curves.push_back({scalar_argument<std::int64_t>(entry[0], "the material ID"),
@@ -303,18 +305,30 @@ ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& s
                           number_argument(entry[2], "the temperature of outer faces"),
                           number_argument(entry[3], "the resistance of outer faces")});
     }
+    std::array<OwnContacts, 3> own;
+    for (const nb::handle item : own_contact_entries) {
+        const nb::tuple entry = tuple_argument(item, 3, "own_contacts");
+        const auto axis = scalar_argument<std::int64_t>(entry[0], "the axis of own_contacts");
+        if (axis < 0 || axis > 2 || !own[static_cast<std::size_t>(axis)].cells.empty()) {
+            throw std::invalid_argument("own_contacts must have the axes 0, 1 and 2 at most once");
+        }
+        own[static_cast<std::size_t>(axis)] = {
+            copy_values<std::int64_t>(entry[1], "the cells of own_contacts", "int64"),
+            copy_doubles(entry[2], "the resistances of own_contacts")};
+    }
     return ConductionStep({ids.shape(0), ids.shape(1), ids.shape(2)},
                           static_cast<const std::uint8_t*>(ids.data()), spacing, curves,
-                          std::move(resistances), contact.shape(0), groups);
+                          std::move(resistances), contact.shape(0), groups, own);
 }
 
 // Reading the arguments can run Python code, so another thread can get past nanobind's check
 // that the object is new. It is checked again, as in init_bvh.
 void init_conduction_step(nb::pointer_and_handle<ConductionStep> self, nb::handle material_ids,
                           const nb::tuple& spacing_m, const nb::list& materials,
-                          nb::handle contact_resistance, const nb::list& outer_faces) {
+                          nb::handle contact_resistance, const nb::list& outer_faces,
+                          const nb::list& own_contacts) {
     ConductionStep step = build_conduction_step(material_ids, spacing_m, materials,
-                                                contact_resistance, outer_faces);
+                                                contact_resistance, outer_faces, own_contacts);
     if (nb::inst_ready(self.h)) {
         throw nb::type_error("this ConductionStep was initialized by another thread");
     }
@@ -471,7 +485,7 @@ NB_MODULE(_native, m) {
                                "One explicit step of heat conduction on a grid of cells.")
         .def("__init__", &init_conduction_step, nb::arg("material_ids"), nb::arg("spacing_m"),
              nb::arg("materials"), nb::arg("contact_resistance_m2_k_per_w"),
-             nb::arg("outer_faces"))
+             nb::arg("outer_faces"), nb::arg("own_contacts") = nb::list())
         .def("advance", &advance, nb::arg("old_enthalpy_j_per_m3"), nb::arg("old_temperature_k"),
              nb::arg("new_enthalpy_j_per_m3"), nb::arg("new_temperature_k"),
              nb::arg("time_step_s"), nb::kw_only(), nb::arg("threads") = 1,

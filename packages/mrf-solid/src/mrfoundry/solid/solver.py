@@ -133,12 +133,13 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "4"
+SOLVER_VERSION: Final = "5"
 """Version of the method. Bump it whenever the same input would give other results. Since version 2
 every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
 liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
 latent heat (:data:`FREEZING_BEGUN_SHARE`). Version 4 reads a thermocouple on the contact of two
-materials in the metal, then in the chill or sleeve, then in the sand."""
+materials in the metal, then in the chill or sleeve, then in the sand. Version 5 corrects the
+contact conductance of the voxel faces of curved and oblique walls for their larger area."""
 
 FREEZING_BEGUN_SHARE: Final = 1e-6
 """Share of the latent heat that a cell must have given off to count as freezing, for an alloy
@@ -269,7 +270,8 @@ def simulate_solidification(
     observers = tuple(observers)
     observer_names = [observer.name for observer in observers]
     _require_own_names("observer", observer_names)
-    setup = set_up_run(grid, materials, initial, outer, _mold_end(domain, outer))
+    contact_area = domain.contact_area if isinstance(domain, GeneratedMaterialDomain) else None
+    setup = set_up_run(grid, materials, initial, outer, _mold_end(domain, outer), contact_area)
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
