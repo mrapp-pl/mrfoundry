@@ -168,6 +168,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Height of the mold above an open top not given | `mrfoundry.workflow.solidification` | `mold_height_above_open_top_m` | `test_the_mold_can_end_level_with_an_open_top` |
 | Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
+| The model of the casting holds several separate bodies, which get one time | `mrfoundry.workflow.solidification` | `separate_bodies_in_casting` | `test_two_castings_in_one_model_give_a_warning` |
 | The model of one riser holds several separate bodies, which get one time | `mrfoundry.workflow.solidification` | `separate_bodies_in_riser` | `test_separate_risers_in_one_model_give_one_warning_per_model` |
 | Symmetry plane in the mold, so it does not cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_in_the_mold_gives_a_warning` |
 | An observer failed after the last step, so its results are missing | `mrfoundry.workflow.solidification` | `solidification_observer_failed` | `test_an_observer_that_fails_after_the_last_step_does_not_lose_the_run` |

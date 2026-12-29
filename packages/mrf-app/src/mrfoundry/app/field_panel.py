@@ -181,6 +181,7 @@ from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     OBSERVER_FAILED_QUANTITY,
     PROFILE_MATERIALS_QUANTITY,
+    SEPARATE_CASTINGS_QUANTITY,
     SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
@@ -1356,6 +1357,13 @@ class FieldPanel(QDockWidget):
                 "the mold, the metal freezes sooner in the calculation than in reality. Give the "
                 "real height of the mold above the open top."
             ).format(height=self.mm(warning.value))
+        if warning.quantity == SEPARATE_CASTINGS_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The model of the casting holds {count} separate bodies. They have one common "
+                "solidification time, that of the last one, so a casting that is solid earlier "
+                "does not show. Do not compare its riser with this time. The results file has the "
+                "time of every voxel."
+            ).format(count=int(warning.value))
         if warning.quantity == SEPARATE_RISERS_QUANTITY and warning.value is not None:
             named = _SEPARATE_RISER_NAME_RE.match(warning.message)
             if named is not None:
