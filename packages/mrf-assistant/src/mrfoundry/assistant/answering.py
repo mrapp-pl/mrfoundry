@@ -38,7 +38,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
-from mrfoundry.analysis.stored_analysis import without_repair_advice
 from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.comparison import COMPARE_VALUES
@@ -52,7 +51,6 @@ from mrfoundry.assistant.provider import (
     UserMessage,
 )
 from mrfoundry.assistant.read_tools import CASTING_MASS, GATING_CALCULATION, GRID_CHECK
-from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
 from mrfoundry.assistant.tools import (
     Confirmation,
@@ -90,10 +88,7 @@ MAX_FILE_TEXT_LENGTH: Final = 500
 """A longer text from a file is cut, so that it cannot push the rest of the answer away."""
 
 MAX_STORED_WARNINGS: Final = 20
-"""More different warnings of the project are counted, not listed.
-
-One that the program gave again counts as stored too, but the tools name it before the others.
-"""
+"""More different warnings of the project are counted, not listed."""
 
 _INGATE_RE: Final = re.compile(
     r"/(?:(?:entered/)?ingates|sizing/ingate_areas_m2)/(?P<index>\d+)(?:/|\Z)"
@@ -246,7 +241,6 @@ def answer_question(
     wording = wording_for(language)
     user_texts = [message.text for message in conversation if isinstance(message, UserMessage)]
     first_call = _first_call(conversation, log)
-    stored = _stored_warnings(context)  # before a tool can change the project
     accepted: ResolvedAnswer | None = None
 
     def check(answer: str) -> str | None:
@@ -308,7 +302,6 @@ def answer_question(
             accepted,
             log.records[first_call:],
             stand_ins,
-            stored,
             [
                 *_moved_points(accepted, log, wording, user_texts),
                 *_radius_errors(accepted, log, wording, user_texts),
@@ -329,7 +322,6 @@ def answer_question(
 def warnings_without_an_answer(
     registry: ToolRegistry,
     log: CallLog,
-    context: ToolContext,
     conversation: Sequence[Message],
     *,
     language: str,
@@ -341,30 +333,15 @@ def warnings_without_an_answer(
     that gave no result.
 
     Call it before the next message of the engineer is added; after that it returns the warnings
-    of the new question. The other arguments are the same as before: with another project, a stored
-    warning would look like one of the program.
+    of the new question. The other arguments are the same as before.
 
     Raises:
         UnsupportedLanguageError: as :func:`answer_question`.
     """
     wording = wording_for(language)
     calls = log.records[_first_call(conversation, log) :]
-    warnings = _Warnings(calls, _stored_warnings(context), wording)
+    warnings = _Warnings(calls, wording)
     return tuple(_warning_parts(calls, warnings, _tool_names(registry), wording))
-
-
-def _stored_warnings(context: ToolContext) -> set[LoggedWarning]:
-    """Return the warnings of the analyses in the project, in every form a tool gives them.
-
-    A tool can change the advice at the end of one (:func:`without_repair_advice`). The rest is
-    still a text of the file, so it must not count as one of the program.
-    """
-    return {
-        logged_warning(form)
-        for analysis in context.loaded.project.analyses
-        for warning in analysis.warnings
-        for form in (warning, without_repair_advice(warning))
-    }
 
 
 def _tool_names(registry: ToolRegistry) -> set[str]:
@@ -443,21 +420,20 @@ def _file_text(text: str) -> str:
 class _Warnings:
     """Writes every warning of the calls once, and counts the stored ones that it leaves out.
 
-    ``stored`` has the warnings of the analyses in the project. A project can hold any text, also
-    that of a warning of the program. So a text is the program's own as soon as one call has a
-    warning with it that is not stored in the same way.
+    A project can hold any text, also that of a warning of the program. So a text is the program's
+    own as soon as one call has a warning with it that is not from the project.
     """
 
-    def __init__(
-        self, calls: Sequence[ToolCallRecord], stored: Container[LoggedWarning], wording: Wording
-    ) -> None:
+    def __init__(self, calls: Sequence[ToolCallRecord], wording: Wording) -> None:
         self._wording = wording
         self._times: Counter[str] = Counter()
         self._own: set[str] = set()
         for record in calls:  # two calls often have the same warning, which is not a second one
             self._times |= Counter(_one_line(warning.message) for warning in record.warnings)
             self._own |= {
-                _one_line(warning.message) for warning in record.warnings if warning not in stored
+                _one_line(warning.message)
+                for warning in record.warnings
+                if not warning.from_project
             }
         # A tool names its own warnings first, also those that the project has a copy of.
         ranked = sorted(
@@ -496,15 +472,14 @@ def _shown(
     resolved: ResolvedAnswer,
     calls: Sequence[ToolCallRecord],
     stand_ins: StandIns,
-    stored: Container[LoggedWarning],
     remarks: Sequence[AnswerPart],
     tool_names: Container[str],
     wording: Wording,
 ) -> Answer:
-    """Return the parts of an answer; ``stored`` has the warnings of the project."""
+    """Return the parts of an answer."""
     *segments, note = resolved.segments
     parts: list[AnswerPart | None] = []
-    warnings = _Warnings(calls, stored, wording)
+    warnings = _Warnings(calls, wording)
     for segment in segments:
         if segment.warning is not None:
             parts.append(warnings.part(segment.warning, segment.call_id))

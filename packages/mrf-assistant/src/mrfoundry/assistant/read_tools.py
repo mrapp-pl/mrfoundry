@@ -235,8 +235,9 @@ def _keys(source_keys: Iterable[str]) -> SourceKeys:
 
 def _warnings(
     *steps: Iterable[ImportWarning | AnalysisWarning | RuleWarning],
+    stored: Iterable[AnalysisWarning] = (),
 ) -> tuple[LoggedWarning, ...]:
-    """The warnings of all steps in order.
+    """The warnings of all steps in order, then the ``stored`` ones, marked as from the project.
 
     A finding that an earlier step reported with the same code, message and value is left out,
     e.g. a warning of the import that the stored analysis has too. Within one step nothing is
@@ -244,8 +245,8 @@ def _warnings(
     """
     found: list[LoggedWarning] = []
     seen: set[tuple[str, str, float | None]] = set()
-    for step in steps:
-        new = [logged_warning(item) for item in step]
+    of_project = [logged_warning(item).model_copy(update={"from_project": True}) for item in stored]
+    for new in [*([logged_warning(item) for item in step] for step in steps), of_project]:
         found += [item for item in new if (item.code, item.message, item.value) not in seen]
         seen.update((item.code, item.message, item.value) for item in new)
     return tuple(found)
@@ -591,7 +592,7 @@ def _hot_spots(
     warnings = _warnings(
         imported.warnings,
         *steps,
-        _without_repeated_import(stored, imported.warnings),
+        stored=_without_repeated_import(stored, imported.warnings),
     )
     last = len(context.loaded.project.analyses)
     return (
