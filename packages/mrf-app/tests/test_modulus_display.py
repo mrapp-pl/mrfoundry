@@ -532,7 +532,7 @@ def test_the_panel_gives_both_moduli_of_a_casting_with_gaps_that_count_as_contac
     )
     panel.set_result(_shown(_record(warnings=[warning])))
     text = _translated(
-        "{share} % of the surface of the casting lies in gaps between bodies that are no wider "
+        "{share} % of the surface lies in gaps between bodies that are no wider "
         "than the error of the facets of this model. They count as contact, so this surface is "
         "not in the cooling area. If the gaps are real, the solidification modulus of {modulus} "
         "mm is too large: with that surface it is {with_gaps} mm. Join bodies that touch into "

@@ -824,7 +824,7 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   most places there is no warning, so its absence does not prove that the bodies are joined. The
   modulus of a feeding zone next to such a gap is too small in the same way, without a warning of
   its own.
-- "N % of the surface of the casting lies in gaps between bodies that are no wider than the error of
+- "N % of the surface lies in gaps between bodies that are no wider than the error of
   the facets of this model. ..." Only for STEP models. Two bodies that touch along a curved face get
   facets that do not fit exactly, with gaps up to a thousandth of the diagonal of the model between
   them. The program takes gaps that narrow for contact, so their surface does not cool. If a gap is

@@ -1167,8 +1167,8 @@
         <translation>Cała powierzchnia w tym miejscu leży w szczelinach między bryłami, nie szerszych niż błąd siatki trójkątów tego modelu. Liczą się one jako styk, więc nie ma powierzchni oddawania ciepła ani modułu. Jeśli szczeliny są prawdziwe, moduł krzepnięcia wynosi {with_gaps} mm. Bryły, które się stykają, połącz w jedną w programie CAD.</translation>
     </message>
     <message>
-        <source>{share} % of the surface of the casting lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so this surface is not in the cooling area. If the gaps are real, the solidification modulus of {modulus} mm is too large: with that surface it is {with_gaps} mm. Join bodies that touch into one in the CAD program.</source>
-        <translation>{share} % powierzchni odlewu leży w szczelinach między bryłami, nie szerszych niż błąd siatki trójkątów tego modelu. Liczą się one jako styk, więc ta powierzchnia nie wchodzi do powierzchni oddawania ciepła. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest za duży: z tą powierzchnią wynosi {with_gaps} mm. Bryły, które się stykają, połącz w jedną w programie CAD.</translation>
+        <source>{share} % of the surface lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so this surface is not in the cooling area. If the gaps are real, the solidification modulus of {modulus} mm is too large: with that surface it is {with_gaps} mm. Join bodies that touch into one in the CAD program.</source>
+        <translation>{share} % powierzchni leży w szczelinach między bryłami, nie szerszych niż błąd siatki trójkątów tego modelu. Liczą się one jako styk, więc ta powierzchnia nie wchodzi do powierzchni oddawania ciepła. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest za duży: z tą powierzchnią wynosi {with_gaps} mm. Bryły, które się stykają, połącz w jedną w programie CAD.</translation>
     </message>
     <message>
         <source>A finer voxel spacing may help with a gap, but not with a notch.</source>

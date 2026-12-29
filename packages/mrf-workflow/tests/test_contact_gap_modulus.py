@@ -13,6 +13,7 @@ from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import contact_gap_m
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh.contact_gaps import ContactGaps
 from mrfoundry.mesh.surface_attribution import attribute_surface
 from mrfoundry.project import ProvenanceStep
 from mrfoundry.workflow.distance_analysis import CastingModelAnalysis, analyze_casting_model
@@ -203,7 +204,10 @@ def test_a_region_with_all_its_surface_in_contact_gaps_gives_a_warning() -> None
     [warning] = [w for w in result.warnings if w.quantity == MODULUS_CONTACT_GAPS_QUANTITY]
     assert warning.value == pytest.approx(inner_m / 6.0, rel=0.01)
     assert warning.valid_range is None
-    assert "has no other surface, so its modulus is undefined" in warning.message
+    assert (
+        "it has no other surface, so its modulus is undefined; if the gaps are real"
+        in warning.message
+    )
 
 
 def test_a_copy_or_a_void_near_the_face_does_not_hide_the_gap() -> None:
@@ -233,3 +237,43 @@ def test_faces_at_an_angle_to_each_other_are_no_contact() -> None:
     assert cone.bounds[0][2] == pytest.approx(0.0205)
     result = analyze_casting_model(_joined(plate, cone, deflection_m=0.002), 0.0025)
     assert result.modulus.internal_area_m2 == 0.0
+
+
+def test_a_void_alone_makes_no_border(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The box of a void meets that of its body, but there is no gap and one region."""
+    block, void = _box((0.0,) * 3, (0.05,) * 3), _box((0.01,) * 3, (0.04,) * 3)
+    void.invert()
+    monkeypatch.setattr("mrfoundry.mesh.surface_attribution.MAX_SURFACE_SAMPLES", 500)
+    hollow = _joined(block, void, deflection_m=1e-4)
+    grid = generate_voxel_grid(hollow, 0.0025, thinnest_wall_m=0.01).grid
+    assert attribute_surface(grid, grid.mask, hollow, contact_gap_m=1e-4).border_width_voxels == 1.0
+    # With a real border between cooling surface and surface in a gap the width is reported.
+    plates = _plates(0.00005, 1e-4)
+    grid = generate_voxel_grid(plates, 0.0025, thinnest_wall_m=0.02).grid
+    assert attribute_surface(grid, grid.mask, plates, contact_gap_m=1e-4).border_width_voxels > 1.0
+
+
+def test_bare_triangles_with_some_of_no_area_give_the_same_gaps() -> None:
+    gap_m = 0.004  # so wide that the bodies count as apart from each other otherwise
+    mesh = _plates(gap_m, None)
+    grid = generate_voxel_grid(mesh, 0.0025, thinnest_wall_m=0.02).grid
+    triangles_m = mesh.triangles_m
+    flat = np.repeat(triangles_m[:1, :1], 3, axis=1)
+    bare = np.concatenate([flat, triangles_m[:5], flat, flat, triangles_m[5:]])
+    split = attribute_surface(grid, grid.mask, bare, contact_gap_m=1.01 * gap_m)
+    assert split.internal_area_m2 == pytest.approx(2.0 * SIDE_M**2, rel=1e-6)
+    assert split.contact_gap_area_by_label_m2 == {1: pytest.approx(2.0 * SIDE_M**2, rel=1e-6)}
+
+
+def test_an_open_surface_has_no_contact_gaps() -> None:
+    mesh = _plates(0.00005, 1e-4)
+    assert ContactGaps.of(mesh, 1e-4) is not None
+    opened = SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[1:], merge_vertices=False)
+    assert ContactGaps.of(opened, 1e-4) is None
+
+
+def test_a_region_without_a_voxel_gives_no_gap_warning() -> None:
+    mesh = _plates(0.00005, 1e-4)
+    grid = generate_voxel_grid(mesh, 0.0025, thinnest_wall_m=0.02).grid
+    result = region_modulus(grid, grid.mask.astype(np.int64), 2, mesh)
+    assert MODULUS_CONTACT_GAPS_QUANTITY not in [w.quantity for w in result.warnings]

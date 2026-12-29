@@ -822,11 +822,18 @@ def _contact_gap_warning(
     open_m = volume_m3 / (cooling_m2 + gap_m2)
     with_gaps = format_significant(m_to_mm(open_m), 4)
     valid_range = None
-    result = "the region has no other surface, so its modulus is undefined"
+    result = (
+        f"it has no other surface, so its modulus is undefined; if the gaps are real, it is "
+        f"{with_gaps} mm"
+    )
     if cooling_m2 > 0.0:
         given_m = volume_m3 / cooling_m2
         valid_range = ValidityRange(min=given_m, max=math.inf, unit="m")
-        result = f"the modulus of {format_significant(m_to_mm(given_m), 4)} mm is too large"
+        given = format_significant(m_to_mm(given_m), 4)
+        result = (
+            f"if the gaps are real, the modulus of {given} mm is too large: with that surface it "
+            f"is {with_gaps} mm"
+        )
     return RuleWarning(
         code=WarningCode.LOW_CONFIDENCE,
         quantity=MODULUS_CONTACT_GAPS_QUANTITY,
@@ -836,9 +843,8 @@ def _contact_gap_warning(
             f"{format_significant(m2_to_cm2(gap_m2), 3)} cm2 of the surface of {name} lies in gaps "
             f"at most {format_significant(m_to_mm(attribution.contact_gap_m), 2)} mm wide between "
             f"bodies, no wider than the error of the facets of this model; they count as contact, "
-            f"so this surface is not in the cooling area; if the gaps are real, {result}: with "
-            f"that surface it is {with_gaps} mm; bodies that touch are better joined into one in "
-            f"the CAD program"
+            f"so this surface is not in the cooling area; {result}; bodies that touch are better "
+            f"joined into one in the CAD program"
         ),
     )
 

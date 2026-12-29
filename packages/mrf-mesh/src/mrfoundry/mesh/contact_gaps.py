@@ -13,7 +13,9 @@ a void behind it, with the gap to a third shell in front.
 
 A real gap that narrow is found too, and so is the strip beside a contact where the two surfaces
 part at a small angle. Metal between two voids, or a void and the outside, is no gap: the other
-surface lies behind the face there. A slot in one shell is not found.
+surface lies behind the face there. Only where a void, the metal over it and a gap to another body
+are together no wider than the width does the far side of the void count as well. A slot in one
+shell is not found.
 """
 
 from __future__ import annotations

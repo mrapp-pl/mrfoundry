@@ -1621,7 +1621,7 @@ def _attribution(
     border_width = 1.0
     if samples.edge_m > edge and (
         (bodies is not None and bodies.has_borders)
-        or gaps is not None
+        or gap_sums
         or divides_the_casting(grid, label_array)
     ):
         border_width = samples.edge_m / edge

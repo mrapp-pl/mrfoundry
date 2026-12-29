@@ -1356,7 +1356,7 @@ class FieldPanel(QDockWidget):
                 ).format(with_gaps=self.mm(warning.value))
             share = self.number(f"{100.0 * (1.0 - warning.value / given_m):.1f}")
             return self.tr(
-                "{share} % of the surface of the casting lies in gaps between bodies that are no "
+                "{share} % of the surface lies in gaps between bodies that are no "
                 "wider than the error of the facets of this model. They count as contact, so this "
                 "surface is not in the cooling area. If the gaps are real, the solidification "
                 "modulus of {modulus} mm is too large: with that surface it is {with_gaps} mm. "
