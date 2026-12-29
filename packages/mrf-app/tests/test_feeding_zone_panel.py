@@ -1131,6 +1131,41 @@ def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindo
     )
 
 
+def test_padding_comes_with_the_riser_that_does_not_touch(window: MainWindow) -> None:
+    """A cube of 60 mm is fed by one of 100 mm through a bar. Its own riser stands 20 mm above."""
+    boxes = (
+        ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)),
+        ((0.1, 0.04, 0.04), (0.2, 0.06, 0.06)),
+        ((0.2, 0.02, 0.02), (0.26, 0.08, 0.08)),
+        ((0.2, 0.02, 0.1), (0.26, 0.08, 0.18)),
+    )
+    panel = _zones_of(window, boxes, 4.0)
+    assert panel.analysis is not None
+    spots = panel.analysis.hot_spots.hot_spots
+    assert len(spots) == 3
+    small, riser = (
+        spot.zone
+        for spot in sorted(spots, key=lambda spot: spot.position_m[2])
+        if spot.position_m[0] > 0.2
+    )
+    panel.zone_table.selectAll()
+    fed = panel.zone_table.item(small - 1, 0)
+    assert fed is not None
+    fed.setSelected(False)
+    _wait_for_job(window, window.find_feeding_routes())
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith(f"Zone {small}, worst neck between zones")
+    assert (
+        f"But zone {riser}, which carries a riser, lies behind a gap of 20 mm at 230; 50; 90"
+        in item
+    )
+    assert "do not pad a neck: merge them in CAD and repeat the analysis." in item
+    window.set_language("pl")
+    assert f"Jednak strefa {riser}, na której stoi nadlew, leży za szczeliną" in (
+        panel.routes_warnings_text()
+    )
+
+
 def test_a_riser_that_does_not_touch_is_named_without_a_route(window: MainWindow) -> None:
     """Two cubes 5 mm apart, both chosen as riser zones: there is no route to check."""
     boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)))

@@ -142,7 +142,7 @@ from enum import StrEnum
 from functools import partial
 from numbers import Integral, Real
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Any, Final, Literal, Protocol
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -154,8 +154,7 @@ from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLaye
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
-from mrfoundry.geometry.separate_bodies import separate_bodies
-from mrfoundry.geometry.shells import find_shells
+from mrfoundry.geometry.separate_bodies import metal_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
     DomainBody,
@@ -179,6 +178,7 @@ from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
     HIDDEN_SECTION_QUANTITY,
+    MIN_VOXELS_ACROSS_WALL,
     hidden_section_warning_on,
     wall_count_band_voxels,
 )
@@ -219,6 +219,7 @@ from mrfoundry.workflow.model_import import (
 )
 
 __all__ = [
+    "AUTO_SPACING_CELL_BUDGET",
     "CASTING_BODY_NAME",
     "METAL_BYTES_PER_CELL",
     "MOLD_HEIGHT_QUANTITY",
@@ -258,6 +259,7 @@ __all__ = [
     "SolidificationInputs",
     "SolidificationOrder",
     "SolidificationRun",
+    "SpacingSource",
     "StopRequest",
     "compare_risers_with_casting",
     "prepare_solidification",
@@ -265,7 +267,7 @@ __all__ = [
 ]
 
 WORKFLOW_NAME: Final = "mrfoundry.workflow.run_solidification"
-WORKFLOW_VERSION: Final = "1"
+WORKFLOW_VERSION: Final = "2"
 """Version of this step. Bump it whenever the same input would give other results."""
 
 STAGE_MATERIAL_DOMAIN: Final = "material_domain"
@@ -335,6 +337,17 @@ TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
 
+AUTO_SPACING_CELL_BUDGET: Final = 500_000
+"""Cells, with the mold, that an automatic voxel spacing uses even where the thinnest wall needs
+fewer.
+
+A software parameter, not a physical constant: a compromise between error and run time, chosen from
+runs of 11 castings with invented materials. Four voxels across the thinnest wall alone gave a last
+solidification time that was up to 27 % too long on small compact castings, after less than a
+second. With this many cells it was 2 to 4 % for the same ones, in about a minute. It is a
+number of cells and not a time, so that the same input gives the same result on every computer.
+"""
+
 MIN_VOXELS_LEFT_ACROSS_WALL: Final = 2.0
 """Fewest voxels across the thinnest wall for a spacing that the cell limit sets, not the caller.
 
@@ -344,6 +357,10 @@ contact with the mold, and the grid can make the wall a third thinner or thicker
 invented materials the last solidification time of a tray with 4 mm walls was 17 % too long with 2
 voxels and 86 % with 1.5.
 """
+
+type SpacingSource = Literal["given", "thinnest_wall", "cell_budget", "cell_limit"]
+"""What set the voxel spacing: the caller, the thinnest wall, :data:`AUTO_SPACING_CELL_BUDGET` or
+the limit ``max_cells``."""
 
 PROGRESS_INTERVAL_S: Final = 0.2
 """Shortest wall-clock time between two reports of the progress. A numerical parameter: short for
@@ -449,7 +466,8 @@ class SolidificationInputs:
         bodies: the bodies besides the casting.
         materials: the resolved materials by id; from the profile when left out.
         mold_type: mold type for the parameters of the profile, if they depend on it.
-        spacing_m: voxel edge length of the grid; chosen from the thinnest wall when left out.
+        spacing_m: voxel edge length of the grid. When left out, it is chosen from the thinnest
+            wall, and finer where :data:`AUTO_SPACING_CELL_BUDGET` cells allow it.
         thinnest_wall_m: known thickness of the thinnest wall, instead of the estimate.
         outer: conditions on the outer sides of the mold box, adiabatic when left out, and on
             the open tops, which have no default. The mold beside the shaft above an open top
@@ -960,10 +978,12 @@ class PreparedSolidification:
     Attributes:
         domain: the domain of casting and mold.
         estimate: what the run will take.
+        spacing_source: what set the voxel spacing.
     """
 
     domain: GeneratedMaterialDomain
     estimate: RunEstimate
+    spacing_source: SpacingSource
     _inputs: SolidificationInputs
     _materials: Mapping[str, ResolvedMaterial]
     _pour: _Temperature
@@ -1175,7 +1195,11 @@ def prepare_solidification(
         for body in bodies
     ]
 
-    def fitting_m(which: Sequence[DomainBody] = domain_bodies) -> float | None:
+    metal = [body for body in domain_bodies if body.category.is_metal]
+
+    def fitting_m(
+        which: Sequence[DomainBody] = domain_bodies, max_cells: int = limits.max_cells
+    ) -> float | None:
         return fitting_spacing_m(
             which,
             mesh.bounds_m,
@@ -1183,7 +1207,7 @@ def prepare_solidification(
             open_tops=open_tops,
             up=up,
             mold_above_open_top_m=inputs.mold_above_open_top_m,
-            max_cells=limits.max_cells,
+            max_cells=max_cells,
         )
 
     try:
@@ -1197,7 +1221,18 @@ def prepare_solidification(
         if inputs.spacing_m is None:
             raise
         raise _with_fitting_spacing(error, fitting_m(), mesh) from None
-    if inputs.spacing_m is None and not finer_spacing_possible(grid.warnings):
+    source: SpacingSource = "given" if inputs.spacing_m is not None else "thinnest_wall"
+    if source == "thinnest_wall" and finer_spacing_possible(grid.warnings):
+        # A long core is cut off at the end of the mold, so its size does not use up the budget.
+        budget_m = fitting_m(metal, AUTO_SPACING_CELL_BUDGET)
+        limit_m = fitting_m()
+        if budget_m is not None and limit_m is not None:
+            finest_m = max(budget_m, limit_m)
+            if finest_m < grid.grid.max_spacing_m:
+                source = "cell_budget" if budget_m > limit_m else "cell_limit"
+                grid = _finer_grid(mesh, inputs, limits, finest_m, source)
+    elif source == "thinnest_wall":
+        source = "cell_limit"
         _require_two_voxels_across_wall(
             grid, f"the casting alone reaches max_cells={limits.max_cells}", "raise max_cells"
         )
@@ -1213,7 +1248,7 @@ def prepare_solidification(
             up=up,
             mold_above_open_top_m=inputs.mold_above_open_top_m,
             max_cells=limits.max_cells,
-            finer_possible=finer_spacing_possible(grid.warnings),
+            finer_possible=source != "cell_limit",
         )
 
     too_large: CellLimitError | None = None
@@ -1225,7 +1260,6 @@ def prepare_solidification(
         # Without the traceback, which would keep the arrays of the first attempt.
         too_large = error.with_traceback(None)
     if too_large is not None:
-        metal = [body for body in domain_bodies if body.category.is_metal]
         without_m = fitting_m(metal)
         # A core or chill is cut off at the end of the mold, but its whole box has to fit.
         long = [
@@ -1236,6 +1270,7 @@ def prepare_solidification(
             and ((with_m := fitting_m([*metal, body])) is None or with_m > without_m)
         ]
         grid = _coarser_grid(mesh, grid, too_large, fitting_m(), limits, long)
+        source = "cell_limit"
         domain = domain_on(grid)
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
@@ -1259,6 +1294,7 @@ def prepare_solidification(
     return PreparedSolidification(
         domain=domain,
         estimate=estimate,
+        spacing_source=source,
         _inputs=inputs,
         _materials=given.materials,
         _pour=given.pour,
@@ -1279,6 +1315,7 @@ def prepare_solidification(
             limits,
             estimate,
             resolver,
+            source,
         ),
         _timings_s=stages.timings_s,
     )
@@ -1323,6 +1360,37 @@ def _require_two_voxels_across_wall(grid: GeneratedVoxelGrid, reason: str, remed
         f"spacing needs at least {least_text} (a spacing_m that you give is used all the same); "
         f"{remedy}"
     )
+
+
+def _finer_grid(
+    mesh: SurfaceMesh,
+    inputs: SolidificationInputs,
+    limits: RunLimits,
+    spacing_m: float,
+    source: SpacingSource,
+) -> GeneratedVoxelGrid:
+    """The grid of ``spacing_m``, finer than the thinnest wall needs.
+
+    The wall is estimated again, and a thin one that the coarser grid did not show can have fewer
+    than four voxels: a warning of the grid says so. No grid is made for that wall, because it could
+    take many times the cells of the budget.
+    """
+    grid = generate_voxel_grid(
+        mesh,
+        spacing_m,
+        thinnest_wall_m=inputs.thinnest_wall_m,
+        max_cells=limits.max_cells,
+        finer_possible=source != "cell_limit",
+    )
+    # A section that is not counted as a wall matters for the spacing only. On a fine grid that is
+    # every small difference in thickness, as of a draft.
+    enough_m = MIN_VOXELS_ACROSS_WALL * grid.grid.max_spacing_m
+    warnings = tuple(
+        w
+        for w in grid.warnings
+        if w.quantity != HIDDEN_SECTION_QUANTITY or w.value is None or w.value < enough_m
+    )
+    return replace(grid, spacing_mode="auto", warnings=warnings)
 
 
 def _coarser_grid(
@@ -2372,9 +2440,8 @@ def _separate_bodies_warnings(
     """Castings and risers whose surface holds more than one separate body: they get one time.
 
     A gating system often has several bodies, so it gives no warning (#2699, #3007). Neither does a
-    surface that is not consistently oriented, because its bodies cannot be told apart reliably. A
-    shell that is on average thinner than twice the contact tolerance of ``mrf-geometry`` (a stray
-    sheet) holds no metal. It does not count, and it does not join two bodies that it touches.
+    surface that is not consistently oriented, because its bodies cannot be told apart reliably, or
+    a stray sheet without metal (:func:`~mrfoundry.geometry.separate_bodies.metal_bodies`).
     """
     warnings = []
     for body in bodies:
@@ -2382,23 +2449,7 @@ def _separate_bodies_warnings(
             continue
         if check_cancelled is not None:
             check_cancelled()
-        mesh = body.surface_mesh
-        structure = find_shells(mesh)
-        if not structure.oriented or len(structure.shells) < 2:
-            continue
-        a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
-        triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
-        area_m2 = np.bincount(structure.face_shell, triangle_m2)
-        volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
-        # The contact tolerance on each side: a plate as thin as twice that is a sheet.
-        is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
-        if np.count_nonzero(is_metal) < 2:
-            continue
-        if not np.all(is_metal):
-            mesh = SurfaceMesh(mesh.vertices_m, mesh.faces[is_metal[structure.face_shell]])
-            structure = find_shells(mesh)
-        label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
-        count = int(label.max()) + 1
+        count = len(metal_bodies(body.surface_mesh, check_cancelled=check_cancelled))
         if count < 2:
             continue
         if body.role is BodyRole.CASTING:
@@ -2496,6 +2547,7 @@ def _provenance(
     limits: RunLimits,
     estimate: RunEstimate,
     resolver: ProfileResolver | None,
+    spacing_source: SpacingSource,
 ) -> dict[str, Any]:
     model: dict[str, Any] | None = None
     if project is not None and imported is not None:
@@ -2553,6 +2605,7 @@ def _provenance(
                 for point in inputs.thermocouples
             ],
         },
+        "spacing": {"source": spacing_source, "cell_budget": AUTO_SPACING_CELL_BUDGET},
         "grid": grid.to_provenance(),
         "limits": {name: _plain(value) for name, value in asdict(limits).items()},
         "estimate": asdict(estimate),

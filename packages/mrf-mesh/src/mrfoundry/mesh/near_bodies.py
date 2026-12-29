@@ -53,6 +53,11 @@ distance analysis about bodies less than one voxel diagonal apart. Both are give
 this one does not cover, a gap within one body: a slot, or the notch where two shells meet.
 :func:`closed_gap_share_within_bodies` separates them for the fill check.
 
+**Bodies farther apart.** A riser can stand farther from its casting than two voxel edges, and the
+finer the grid, the sooner it does. The grid never joins such a pair, so it is no near one and
+gets no warning here. :func:`nearest_bodies` measures the narrowest gap between some bodies and
+some others at any width, for a caller that has a reason to ask (:mod:`mrfoundry.analysis.feeding`).
+
 Not covered. Voxels that touch only at an edge or a corner do not join two bodies, because the hot
 spot analysis does not take them for a contact (:mod:`mrfoundry.analysis.hot_spots`, "Bodies"). A
 body so thin that it has no voxel is never joined; it is listed as kept apart.
@@ -62,7 +67,8 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass, field, replace
 from itertools import product
 from typing import TYPE_CHECKING, Final
 
@@ -98,6 +104,7 @@ __all__ = [
     "closed_gap_share_within_bodies",
     "near_bodies",
     "near_bodies_warning",
+    "nearest_bodies",
     "read_near_bodies_message",
 ]
 
@@ -213,6 +220,40 @@ class NearBodies:
         return self.voxel_faces > 0 or self.joined_through_others
 
 
+@dataclass
+class _Bodies:
+    """The triangles of each body, with the box around them and a search tree made when needed."""
+
+    mesh: SurfaceMesh
+    members: list[NDArray[np.int64]]
+    low_m: NDArray[np.float64]
+    high_m: NDArray[np.float64]
+    trees: dict[int, TriangleBvh] = field(default_factory=dict)
+
+    @classmethod
+    def of(cls, mesh: SurfaceMesh, body_of_face: NDArray[np.int64]) -> _Bodies:
+        count = int(body_of_face.max(initial=0)) + 1
+        order = np.argsort(body_of_face, kind="stable")
+        starts = np.searchsorted(body_of_face[order], np.arange(count + 1))
+        members = [order[starts[body] : starts[body + 1]] for body in range(count)]
+        low_m = np.array([mesh.triangles_m[rows].min(axis=(0, 1)) for rows in members])
+        high_m = np.array([mesh.triangles_m[rows].max(axis=(0, 1)) for rows in members])
+        return cls(mesh, members, low_m, high_m)
+
+    def tree(self, body: int) -> TriangleBvh:
+        if body not in self.trees:
+            faces = self.mesh.faces[self.members[body]]
+            self.trees[body] = TriangleBvh(self.mesh.vertices_m, faces)
+        return self.trees[body]
+
+    def box_m(
+        self, a: int, b: int, near_m: float
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """The part of space in which two bodies can come closer than ``near_m``."""
+        low_m = np.maximum(self.low_m[a], self.low_m[b]) - near_m
+        return low_m, np.minimum(self.high_m[a], self.high_m[b]) + near_m
+
+
 def near_bodies(
     surface_mesh: SurfaceMesh,
     grid: VoxelGrid,
@@ -234,22 +275,11 @@ def near_bodies(
     if count < 2:
         return ()
     threads = min(parallel, _MAX_THREADS)
-    triangles_m = surface_mesh.triangles_m
-    order = np.argsort(label, kind="stable")
-    starts = np.searchsorted(label[order], np.arange(count + 1))
-    members = [order[starts[body] : starts[body + 1]] for body in range(count)]
-    low = np.array([triangles_m[rows].min(axis=(0, 1)) for rows in members])
-    high = np.array([triangles_m[rows].max(axis=(0, 1)) for rows in members])
+    bodies = _Bodies.of(surface_mesh, label)
+    members, low, high = bodies.members, bodies.low_m, bodies.high_m
     near_m = NEAR_GAP_VOXELS * grid.max_spacing_m
     reach_m = grid.max_spacing_m * (1.0 + _ROUNDING)
-    trees: dict[int, TriangleBvh] = {}
-
-    def tree(body: int) -> TriangleBvh:
-        if body not in trees:
-            trees[body] = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces[members[body]])
-        return trees[body]
-
-    shift_m = sample_shift_m(triangles_m, np.asarray(grid.spacing_m))
+    shift_m = sample_shift_m(surface_mesh.triangles_m, np.asarray(grid.spacing_m))
     first_point_m = _first_center_m(grid) + shift_m
     whole: TriangleBvh | None = None
     found = []
@@ -258,8 +288,8 @@ def near_bodies(
         meets = np.all((low[a] <= high + near_m) & (low <= high[a] + near_m), axis=1)
         for b in (a + 1 + np.flatnonzero(meets[a + 1 :])).tolist():
             pair = (a, b)
-            two = tree(a), tree(b)
-            box = np.maximum(low[a], low[b]) - near_m, np.minimum(high[a], high[b]) + near_m
+            two = bodies.tree(a), bodies.tree(b)
+            box = bodies.box_m(a, b, near_m)
             gap_m = _gap_m(surface_mesh, members[a], members[b], *two, box, threads, near_m)
             if not gap_m < near_m:
                 continue
@@ -283,6 +313,57 @@ def near_bodies(
     return tuple(
         replace(near, joined_through_others=near.bodies in through_others) for near in found
     )
+
+
+def nearest_bodies(
+    surface_mesh: SurfaceMesh,
+    grid: VoxelGrid,
+    body_of_face: NDArray[np.int64],
+    wanted: Iterable[tuple[Collection[int], Collection[int]]],
+) -> tuple[NearBodies, ...]:
+    """For each of these two sets of bodies, the pair with the narrowest gap, one body of each set.
+
+    The gap can have any width. The grid must join no body of the one set to one of the other:
+    every pair is given as kept apart.
+
+    Args:
+        surface_mesh: The watertight surface mesh the grid was generated from.
+        grid: The voxel grid.
+        body_of_face: As for :func:`near_bodies`.
+        wanted: The sets, by the labels of their bodies: none empty, and no body in both of two.
+    """
+    bodies = _Bodies.of(surface_mesh, body_of_face)
+    found = []
+    for first, second in wanted:
+        a, b = (part.ravel() for part in np.meshgrid(sorted(first), sorted(second), indexing="ij"))
+        # Two bodies are at least as far apart as their boxes.
+        between_m = np.maximum(
+            bodies.low_m[a] - bodies.high_m[b], bodies.low_m[b] - bodies.high_m[a]
+        )
+        least_m = np.linalg.norm(np.maximum(between_m, 0.0), axis=1)
+        gap_m, nearest = math.inf, (0, 0)
+        for row in np.argsort(least_m, kind="stable").tolist():
+            if least_m[row] >= gap_m:
+                break
+            one, other = int(a[row]), int(b[row])
+            measured_m = _gap_m(
+                surface_mesh,
+                bodies.members[one],
+                bodies.members[other],
+                bodies.tree(one),
+                bodies.tree(other),
+                bodies.box_m(one, other, gap_m),
+                1,
+                gap_m,
+            )
+            if measured_m < gap_m:
+                gap_m, nearest = measured_m, (min(one, other), max(one, other))
+        box_m = bodies.box_m(*nearest, gap_m)
+        two = bodies.tree(nearest[0]), bodies.tree(nearest[1])
+        places_m = _places_in_gap_m(grid, box_m, *two, gap_m, 1)
+        x, y, z = _most_central(places_m).tolist()
+        found.append(NearBodies(nearest, 0, (x, y, z), gap_m))
+    return tuple(found)
 
 
 def _joined_through_others(

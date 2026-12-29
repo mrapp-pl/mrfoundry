@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Final, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.path_checks import path_is_file
+from mrfoundry.app.separate_bodies_text import separate_bodies_line
 from mrfoundry.app.time_text import format_seconds, total_time_s
 from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm, mm_to_m
 from mrfoundry.project import AnalysisRecord
@@ -256,6 +257,10 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"analyzed {project}", file=out)
     _print_analysis(record, out, "")
     if analysis is not None and analysis.field.surface_mesh is not None:
+        codes = {warning.code for warning in record.warnings}
+        bodies = separate_bodies_line(analysis.field.surface_mesh, codes)
+        if bodies is not None:
+            print(bodies, file=out)
         for line in _flat_walls_lines(analysis.grid, analysis.field.surface_mesh):
             print(line, file=out)
     timings = ", ".join(
