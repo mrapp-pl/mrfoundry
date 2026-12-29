@@ -491,6 +491,8 @@ def _print_analysis_notes(
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
     from mrfoundry.app.analysis_version_text import (
+        GRID_CHECKS_NOTE,
+        lacks_grid_checks,
         newer_analysis_version,
         outdated_analysis_version,
         predates_triangle_repair,
@@ -527,6 +529,12 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}analysis note: computed with a newer version of mrFOUNDRY (distance analysis "
             f"v{newer_analysis}, this program v{ANALYSIS_VERSION}); update mrFOUNDRY",
+            file=out,
+        )
+    # The note about an older modulus method below asks for a new analysis, too.
+    if lacks_grid_checks(record) and outdated_modulus_version(record.modulus) is None:
+        print(
+            f"{indent}analysis note: {GRID_CHECKS_NOTE}; run the analysis again (mrf analyze)",
             file=out,
         )
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
