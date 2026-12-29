@@ -13,8 +13,12 @@ are refused.
 
 **Unsaved changes** are asked about before another file is opened and before the panel closes. Qt
 does not ask a widget when its parent closes: the owner calls
-:meth:`SolidificationInputPanel.maybe_save_changes` then. An owner that only hides the panel keeps
-the inputs.
+:meth:`SolidificationInputPanel.maybe_save_changes` or ``close()`` then. An owner that only hides
+the panel keeps the inputs.
+
+**During a calculation** with the file the owner blocks the panel
+(:meth:`SolidificationInputPanel.set_blocked`). The inputs can then be read, but not changed, saved
+or opened, and the panel closes only without unsaved changes.
 """
 
 from __future__ import annotations
@@ -89,6 +93,8 @@ class SolidificationInputPanel(QWidget):
         """The content of the file when it was opened or saved last."""
         self._changed_outside = False
         """Whether a save found the file changed by another program and has not replaced it."""
+        self._is_blocked = False
+        self._focus_before_block: QWidget | None = None
 
         self.note_label = SelectableLabel(self)
         self.note_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -158,6 +164,32 @@ class SolidificationInputPanel(QWidget):
         """Whether something was entered that is in no file."""
         return self.form.state() != self._saved_state or self._changed_outside
 
+    def set_blocked(self, blocked: bool) -> None:
+        """Forbid every change of the inputs and of their file, or allow it again."""
+        if blocked == self._is_blocked:
+            return
+        self._is_blocked = blocked
+        buttons = (self.open_button, self.save_button, self.save_as_button)
+        focused = self.focusWidget()
+        if blocked:
+            self._focus_before_block = None
+            if focused in buttons or (focused is not None and self.form.isAncestorOf(focused)):
+                # Qt would move the focus through every field that it disables.
+                self._focus_before_block = focused
+                self.status_label.setFocus(Qt.FocusReason.OtherFocusReason)
+        # Not the scroll area: the inputs can be read during a run of some hours.
+        for widget in (*buttons, self.form):
+            widget.setEnabled(not blocked)
+        if not blocked and self._focus_before_block is not None:
+            if focused is self.status_label:
+                self._focus_before_block.setFocus(Qt.FocusReason.OtherFocusReason)
+            self._focus_before_block = None
+        self._refresh()
+
+    def focus_first_field(self) -> None:
+        """Give the focus to the first field of the form."""
+        self._go_to(self.form.end_time)
+
     def _on_changed(self) -> None:
         self._refresh()
         self._focus_timer.start()
@@ -209,6 +241,17 @@ class SolidificationInputPanel(QWidget):
 
     # -- opening -----------------------------------------------------------------------
 
+    def new_file(self) -> bool:
+        """Show empty fields for a new file; return whether that was done.
+
+        Unsaved changes are offered for saving first. The first save asks for the file.
+        """
+        if self._is_blocked or not self.maybe_save_changes():
+            return False
+        self._path = self._file_bytes = None
+        self._show(empty_content(Path()))
+        return True
+
     def open_dialog(self) -> bool:
         """Let the user choose a file and open it; return whether it was opened."""
         chosen, _filter = QFileDialog.getOpenFileName(
@@ -229,7 +272,7 @@ class SolidificationInputPanel(QWidget):
         was, and a message says what the reader found.
         """
         # Before the file is read: the user may save the changes to this very file.
-        if not self.maybe_save_changes():
+        if self._is_blocked or not self.maybe_save_changes():
             return False
         # Read before the inputs: a change in between leads to a question too many, not to a loss.
         file_bytes = _present_bytes(path)
@@ -261,7 +304,7 @@ class SolidificationInputPanel(QWidget):
         chosen, _filter = QFileDialog.getSaveFileName(
             self,
             self.tr("Save the inputs of a simulation"),
-            "" if self._path is None else str(self._path),
+            self._first_place() if self._path is None else str(self._path),
             self._file_filter(),
         )
         if not chosen:
@@ -271,6 +314,11 @@ class SolidificationInputPanel(QWidget):
             return self.save_file(path)
         # The dialog asked about the name without the suffix only.
         return self._save(path.with_name(path.name + _FILE_SUFFIX), ask_if_exists=True)
+
+    def _first_place(self) -> str:
+        """Where the dialog for the first save starts: the folder of the open project."""
+        project = self.project_path()
+        return "" if project is None else str(project.parent)
 
     def save_file(self, path: Path) -> bool:
         """Save the inputs to ``path``, replacing it; return whether that was done.
@@ -306,6 +354,8 @@ class SolidificationInputPanel(QWidget):
                     break
             if self._is_refused(path):  # it may have become a link, with the same content
                 return False
+            if self._is_blocked:  # since the question was opened
+                return False
             write_solidification_input_file(content)
         except SolidificationInputFileError as error:
             _log.warning("cannot save the inputs of a solidification run: %s", error)
@@ -322,7 +372,12 @@ class SolidificationInputPanel(QWidget):
         return True
 
     def _can_save(self) -> bool:
-        """Whether no field has a problem; if one has, say so and go to it."""
+        """Whether no field has a problem; if one has, say so and go to it.
+
+        Never while the panel is blocked; :meth:`status_text` says so.
+        """
+        if self._is_blocked:
+            return False
         problems = self.form.problems()
         if not problems:
             return True
@@ -427,10 +482,13 @@ class SolidificationInputPanel(QWidget):
         """Offer to save unsaved changes; return whether the caller may go on.
 
         Inputs with a problem cannot be saved: then the question says so and offers only to discard
-        the changes. ``False`` when the user cancels, or wants to save but nothing was saved.
+        the changes. ``False`` when the user cancels, or wants to save but nothing was saved, and
+        without a question while the panel is blocked.
         """
         if not self.is_modified:
             return True
+        if self._is_blocked:
+            return False
         buttons = QMessageBox.StandardButton
         problems = self.form.problems()
         if problems:
@@ -514,7 +572,12 @@ class SolidificationInputPanel(QWidget):
         return "\n".join((name, self.tr("Unsaved changes"))) if self.is_modified else name
 
     def status_text(self) -> str:
-        """Return how many values keep the inputs from being saved."""
+        """Return what keeps the inputs from being saved: a calculation, or values."""
+        if self._is_blocked:
+            return self.tr(
+                "The simulation is calculating. Until it has finished, the inputs cannot be "
+                "changed, and this window does not close with unsaved changes."
+            )
         count = len(self.form.problems())
         return self._count_text(count) if count else self.tr("The inputs can be saved.")
 
