@@ -1173,9 +1173,10 @@ class HotSpotConvergence:
         at h/2 resolves it and finds the same hot spots. The quantities of
         :data:`_NOT_ABOUT_EXISTENCE` are left out. So is the warning that the thinnest-wall estimate
         misses a thinner section, when that section has at least
-        :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels across at h/2: only the
-        estimate is too large then, and the grid resolves the section. A riser sunk into a block
-        often gives this warning.
+        :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels across at h/2. That
+        warning is about the estimate, and a riser sunk into a block often gives it. This does not
+        show that no hot spot is missing: a grid at h/4 gave other hot spots in 4 of 42 made-up
+        castings with only this warning, and in 8 of 115 that were confirmed without it.
         """
         _, fine = self.grid_warnings
         resolved_m = MIN_VOXELS_ACROSS_WALL * max(self.study.fine.grid.spacing_m)

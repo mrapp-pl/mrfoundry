@@ -878,7 +878,7 @@ def test_a_thinner_section_that_the_finer_grid_resolves_makes_no_agreement_doubt
         np.vstack((block.vertices_m, riser.vertices_m)),
         np.vstack((block.faces, riser.faces + len(block.vertices_m))),
     )
-    sunk = hot_spot_convergence(model, 0.008)
+    sunk = hot_spot_convergence(model, (0.008, 0.008, 0.01))  # unequal: the largest edge counts
     assert sunk.comparison.agrees
     (warning,) = sunk.grid_warnings[1]
     assert warning.quantity == HIDDEN_SECTION_QUANTITY
