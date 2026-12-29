@@ -374,6 +374,25 @@ def test_cores_that_meet_are_closed_voids(name: str, rotated: bool) -> None:
     assert mesh.volume_m3 == pytest.approx(expected_m3, rel=1e-9)
 
 
+@pytest.mark.parametrize("rotated", [False, True])
+def test_bodies_and_cores_that_meet_in_one_model_are_closed(rotated: bool) -> None:
+    """A riser on a casting, and a core in each that meet: every edge needs its own rule."""
+    bodies = [CASTING, _box([0.0, 0.0, 0.1], [0.1, 0.1, 0.15])]
+    cores = [
+        _box([0.03, 0.03, 0.05], [0.07, 0.07, 0.1]),
+        _box([0.03, 0.03, 0.1], [0.07, 0.07, 0.13]),
+    ]
+    rotation = Rotation.from_euler("xyz", [20.0, 35.0, 50.0], degrees=True).as_matrix()
+    merged = _mesh(
+        *bodies, *[(v, f[:, ::-1]) for v, f in cores], rotation=rotation if rotated else None
+    )
+    mesh, _ = separate_touching_bodies(merged)
+    assert mesh.is_watertight
+    roles = [shell.role for shell in find_shells(mesh).shells]
+    assert (roles.count(ShellRole.BODY), roles.count(ShellRole.VOID)) == (2, 2)
+    assert mesh.volume_m3 == pytest.approx(0.1**2 * 0.15 - 0.04**2 * 0.08, rel=1e-9)
+
+
 def test_two_inverted_bodies_that_share_a_whole_face_are_closed() -> None:
     """Both inside out: closed with a negative volume, so the import names the real fault."""
     boxes = [_box([0.0] * 3, [0.04] * 3), _box([0.04, 0.0, 0.0], [0.09, 0.04, 0.04])]
