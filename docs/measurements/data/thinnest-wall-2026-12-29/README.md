@@ -298,6 +298,23 @@ Every count that is lower with 25 million cells than with 50 million has the war
 After a second grid, the hot spots take longer too: `mrf hot-spots` for the bracket needs 23 s and 1.7 GB instead of 1.4 s on main, and
 `mrf hot-spots --convergence` stops at the cell limit and asks for a coarser analysis.
 
+## With the search for narrow places
+
+Since #3055 main searches the mesh for places that are thinner than the estimate (`narrow_place_thickness_m`). The grids that the wall
+needs were made once more after that change, with the usual limit of 100 million cells (the tables above have a lower one):
+
+| | Wall right, of 432 | Wrong without a warning | Hidden section named, of 480 | Narrow place named, of 480 | Time, sum |
+|---|---:|---:|---:|---:|---:|
+| main d622bc25 | 340 | 0 | 25 | 82 | 1556 s |
+| this change with it | 424 | 4 | 6 | 0 | 438 s |
+
+The 4 cases are the drafted ribs from above. Main names many places that are the thinnest wall of the casting; here the estimate has them. The search
+stays, for places that are no wall on the grid, such as the metal between two small voids.
+
+This change had a measure of its own for a narrow section between two nearly parallel faces. With the search it added one warning in the 480
+runs, a false one (30 mm in two overlapping bodies that are 60 mm thick), so it was taken out. Apart from that warning, the merge changed no wall, no
+range and no grid of the 480 runs.
+
 ## Older issues
 
 Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2247).
@@ -314,7 +331,7 @@ Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2
 not follow the code style of the repository. `corpus2` builds the second set, `run` measures it, `cmp` compares two results, `given` uses a given
 spacing, `hs` and `hscmp` look at the hot spots, `ordq` at the wedges, `hs4` and `hs4cmp` at more
 voxels for the hot spots, `hs6` and `hs6cmp` make and compare the runs with 4, 6, 7 and 8 voxels, `hs7cmp` compares the runs with one step, `hs9` and
-`floor` make and compare the runs with a floor, `five_cli` and `conv` time the five castings, `cv` and `cvcmp` run and compare the convergence checks, `wallcmp` compares the walls, `c480` makes the runs of the whole analysis, `whole` those of the five castings and the finer references, `c480cmp`, `c480inv` and `c480sum` compare them, `turn` and `turnhs` turn the wheel and the valve, `varb`, `adapt`, `ribs` and `sign` are the variants and the warning for ribs that were dropped, `cv5` checks the five castings, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
+`floor` make and compare the runs with a floor, `five_cli` and `conv` time the five castings, `cv` and `cvcmp` run and compare the convergence checks, `wallcmp` compares the walls, `nar` and `narsum` do so with the search for narrow places, `c480` makes the runs of the whole analysis, `whole` those of the five castings and the finer references, `c480cmp`, `c480inv` and `c480sum` compare them, `turn` and `turnhs` turn the wheel and the valve, `varb`, `adapt`, `ribs` and `sign` are the variants and the warning for ribs that were dropped, `cv5` checks the five castings, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
 results in `walls_fresh_review.csv`). The first set is built
 from the shapes in [`../automatic-grid-order-2026-12-25`](../automatic-grid-order-2026-12-25/README.md), the tests of `mrf-mesh` and the castings
 of the audit.

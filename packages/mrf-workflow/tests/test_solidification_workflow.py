@@ -21,10 +21,12 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, cast
+from unittest.mock import patch
 
 import h5py
 import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.hot_spots import find_hot_spots
@@ -52,10 +54,19 @@ from mrfoundry.mesh import (
     DomainBody,
     MaterialCategory,
     MaterialDomain,
+    generate,
     generate_material_domain,
     generate_voxel_grid,
+    material_domain,
+    voxelization,
 )
 from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
+from mrfoundry.mesh.resolution import (
+    EXPLICIT_WALL_ADVICE,
+    MIN_VOXELS_ACROSS_WALL,
+    SECTION_RESOLVED,
+)
 from mrfoundry.project import AnalysisWarning, MoldOrientation, load_project, save_project
 from mrfoundry.solid import (
     Adiabatic,
@@ -100,6 +111,7 @@ from mrfoundry.workflow import (
     MoldAssemblyBody,
     ObserverFailedError,
     PreparedSolidification,
+    RunEstimate,
     RunLimits,
     RunProgress,
     RunRefusedError,
@@ -114,6 +126,7 @@ from mrfoundry.workflow import (
     prepare_solidification,
     run_solidification,
     save_solidification_run,
+    solidification,
 )
 from mrfoundry.workflow import solidification as module
 from mrfoundry.workflow.distance_analysis import (
@@ -909,7 +922,8 @@ def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:
         thinnest_wall_m=0.032,
         materials=MATERIALS,
     )
-    run = run_solidification(CUBE.mesh, given)
+    with patch.object(solidification, "AUTO_SPACING_CELL_BUDGET", 1):  # the wall alone counts
+        run = run_solidification(CUBE.mesh, given)
 
     grid = generate_voxel_grid(CUBE.mesh, None, thinnest_wall_m=0.032)
     assert grid.grid.spacing_m != generate_voxel_grid(CUBE.mesh, None).grid.spacing_m
@@ -2205,6 +2219,165 @@ def test_a_run_above_the_memory_limit_is_refused_before_a_step() -> None:
     assert caught.value.estimate.time_steps is None
 
 
+def ring() -> SurfaceMesh:
+    """The search for its thinnest wall takes a grid of 1.6 million cells."""
+    ring = trimesh.creation.annulus(0.051, 0.06, 0.036, sections=64)
+    return SurfaceMesh.from_arrays(ring.vertices, ring.faces, merge_vertices=False)
+
+
+def test_a_memory_limit_refuses_a_large_grid_before_it_is_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[int] = []
+    fill = voxelization.fill_material
+
+    def counted(triangles_m: Any, layout: Any, *args: Any, **kwargs: Any) -> Any:
+        made.append(layout.cell_count)
+        return fill(triangles_m, layout, *args, **kwargs)
+
+    monkeypatch.setattr(generate, "fill_material", counted)
+    limit = 35 * 10**5
+    # 0.6 m / 0.01 m and an empty layer on each side.
+    cube = t0.cube(0.6).mesh
+    with pytest.raises(RunRefusedError, match="grid of the casting has 238328 cells") as caught:
+        prepare_solidification(cube, inputs(), limits=RunLimits(max_memory_bytes=limit))
+    assert made == []
+    assert "A coarser spacing_m takes less memory" in str(caught.value)
+    assert caught.value.estimate.cells == 62**3
+    assert caught.value.estimate.memory_bytes == 16 * 62**3
+    assert caught.value.estimate.metal_cells is None
+    # The automatic spacing starts coarse and is refused at the first pass that is too large.
+    wall, limit = ring(), 25 * 10**6
+    with pytest.raises(RunRefusedError, match=r"search for the thinnest wall.*coarse enough"):
+        prepare_solidification(
+            wall, inputs(spacing_m=None), limits=RunLimits(max_memory_bytes=limit)
+        )
+    assert made
+    assert all(16 * cells <= limit for cells in made)
+
+
+def test_a_grid_for_a_known_wall_is_not_refused_as_a_search() -> None:
+    given = inputs(spacing_m=None, thinnest_wall_m=0.008)
+    with pytest.raises(RunRefusedError, match="the voxel grid of the casting has") as caught:
+        prepare_solidification(
+            t0.cube(0.3).mesh, given, limits=RunLimits(max_memory_bytes=20 * 10**6)
+        )
+    assert "search" not in str(caught.value)
+
+
+def test_a_memory_limit_refuses_a_domain_before_it_is_filled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def never(*_: Any) -> None:
+        raise AssertionError("the domain was filled")
+
+    monkeypatch.setattr(material_domain, "_paint", never)
+    # The grid of the casting has 6 cells on a side, the domain 64.
+    with pytest.raises(
+        RunRefusedError, match="at least about 19660800 bytes of memory for 262144 cells"
+    ) as caught:
+        prepare_solidification(
+            CUBE.mesh, inputs(sand_thickness_m=0.3), limits=RunLimits(max_memory_bytes=10**7)
+        )
+    assert caught.value.estimate.memory_bytes == 262_144 * module.NATIVE_RUN_BYTES_PER_CELL
+    assert "less sand" in str(caught.value)
+
+
+def test_a_memory_limit_that_the_run_keeps_does_not_change_the_grid() -> None:
+    # The search for the thinnest wall takes a grid of 1.6 million cells, and the run has 500,000.
+    wall = ring()
+    given = inputs(spacing_m=None, sand_thickness_m=0.02)
+    free = prepare_solidification(wall, given)
+    held = prepare_solidification(
+        wall, given, limits=RunLimits(max_memory_bytes=free.estimate.memory_bytes)
+    )
+    assert held.estimate.cells == free.estimate.cells
+    assert held.domain.domain.spacing_m == free.domain.domain.spacing_m
+
+
+@pytest.mark.parametrize("role", [BodyRole.RISER, BodyRole.CORE])
+def test_a_memory_limit_refuses_a_large_body_before_it_is_filled(role: BodyRole) -> None:
+    metal = role.category.is_metal
+    size_m = (0.1, 0.1, 2.0) if metal else (2.0, 2.0, 3.0)
+    body = MoldAssemblyBody(
+        "long", role, box((0.0, 0.0, 0.05), size_m), None if metal else "fictitious_core"
+    )
+    materials = by_id(
+        *MATERIALS.values(), mold("fictitious_core"), contact(500.0, "fictitious_core")
+    )
+    # The core is cut off at the end of the mold, so its box is far larger than the domain.
+    limit = 300_000 if metal else 5 * 10**7
+    tracemalloc.start()
+    try:
+        with pytest.raises(RunRefusedError, match="the box of body 'long' has"):
+            prepare_solidification(
+                CUBE.mesh,
+                inputs(bodies=(body,), materials=materials),
+                limits=RunLimits(max_memory_bytes=limit),
+            )
+        assert tracemalloc.get_traced_memory()[1] < 10**7
+    finally:
+        tracemalloc.stop()
+
+
+def test_the_preparation_takes_less_memory_than_the_run() -> None:
+    """The trial holds the states of the run, and the step limit works on a part of the grid."""
+    tracemalloc.start()
+    try:
+        prepared = prepare_solidification(
+            t0.cube(0.6).mesh,
+            inputs(sand_thickness_m=0.3, settings=RunSettings(end_time_s=10.0)),
+        )
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 0.7 * prepared.estimate.memory_bytes
+
+
+def test_the_memory_of_the_trial_is_reported_before_it_is_taken() -> None:
+    # Issue #3081: the estimate took 7.7 GB and nothing said so before.
+    events: list[object] = []
+
+    def step(problem: Any) -> NumpyUpdateStep:
+        events.append("step")
+        return NumpyUpdateStep(problem)
+
+    prepared = prepare_solidification(
+        CUBE.mesh, inputs(), update_step=step, report_trial=events.append
+    )
+    told = events[0]
+    assert isinstance(told, RunEstimate)
+    assert events[1:] == ["step"]
+    assert told.time_steps is None
+    assert (told.cells, told.metal_cells) == (
+        prepared.estimate.cells,
+        prepared.estimate.metal_cells,
+    )
+    events.clear()
+    run_solidification(CUBE.mesh, inputs(), update_step=step, report_trial=events.append)
+    assert events == [told, "step", "step"]  # the trial and the run
+    # The rest is the cooling curves, whose length the trial finds.
+    assert 0.9 * prepared.estimate.memory_bytes < told.memory_bytes
+    assert told.memory_bytes <= prepared.estimate.memory_bytes
+
+
+def test_the_report_of_the_trial_can_stop_it_and_a_refused_run_has_none() -> None:
+    def no_step(_: Any) -> NumpyUpdateStep:
+        raise AssertionError("the trial took its memory")
+
+    def stop(_: RunEstimate) -> None:
+        raise InterruptedError("not enough memory")
+
+    with pytest.raises(InterruptedError, match="not enough memory"):
+        prepare_solidification(CUBE.mesh, inputs(), update_step=no_step, report_trial=stop)
+    with pytest.raises(RunRefusedError, match="bytes of memory"):
+        prepare_solidification(
+            CUBE.mesh, inputs(), limits=RunLimits(max_memory_bytes=1000), report_trial=stop
+        )
+    with pytest.raises(TypeError, match="report_trial"):
+        prepare_solidification(CUBE.mesh, inputs(), report_trial=cast(Any, 1))
+
+
 def test_a_time_step_of_the_caller_is_named_as_the_reason() -> None:
     settings = RunSettings(end_time_s=0.25, time_step_s=0.1)
     estimate = prepare_solidification(CUBE.mesh, inputs(settings=settings)).estimate
@@ -2236,15 +2409,134 @@ def test_the_cell_limit_holds_for_the_grid_and_the_domain() -> None:
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_cells=8**3 - 1))
 
 
+def _boxes(
+    *corners_m: tuple[tuple[float, float, float], tuple[float, float, float]],
+) -> SurfaceMesh:
+    union = t0.boxes_union_mesh(list(corners_m))
+    return SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+
+
 def _automatic(mesh: SurfaceMesh, max_cells: int, **changes: Any) -> PreparedSolidification:
+    """Without the cell budget, so that only the thinnest wall and the limit count."""
     limits = RunLimits(max_cells=max_cells)
-    return prepare_solidification(mesh, inputs(spacing_m=None, **changes), limits=limits)
+    with patch.object(solidification, "AUTO_SPACING_CELL_BUDGET", 1):
+        return prepare_solidification(mesh, inputs(spacing_m=None, **changes), limits=limits)
+
+
+def test_an_automatic_spacing_uses_the_cell_budget() -> None:
+    wall = _automatic(CUBE.mesh, 100_000_000)
+    prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=None))
+    assert (wall.spacing_source, prepared.spacing_source) == ("thinnest_wall", "cell_budget")
+    cells = prepared.domain.domain.cell_count
+    assert 400_000 < cells <= solidification.AUTO_SPACING_CELL_BUDGET == 500_000
+    assert wall.domain.domain.cell_count < 0.01 * cells
+    provenance = prepared._provenance
+    assert provenance["spacing"] == {"source": "cell_budget", "cell_budget": 500_000}
+    assert provenance["grid"]["generation"]["spacing_mode"] == "auto"
+
+
+def test_the_cell_budget_makes_no_grid_coarser() -> None:
+    """Four voxels across a wall of 2 mm need more cells than the budget."""
+    thin = box((0.0, 0.0, 0.0), (0.03, 0.03, 0.002))
+    prepared = prepare_solidification(thin, inputs(spacing_m=None))
+    assert prepared.spacing_source == "thinnest_wall"
+    assert prepared.domain.domain.cell_count > solidification.AUTO_SPACING_CELL_BUDGET
+    wall = _automatic(thin, 100_000_000)
+    assert prepared.domain.domain.spacing_m == wall.domain.domain.spacing_m
+
+
+def test_the_cell_budget_stays_within_the_cell_limit() -> None:
+    limits = RunLimits(max_cells=50_000)
+    prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=None), limits=limits)
+    assert prepared.spacing_source == "cell_limit"
+    assert not any("finer voxel spacing" in w.message for w in prepared.warnings)
+    assert 30_000 < prepared.domain.domain.cell_count <= 50_000
+
+
+def test_a_long_core_does_not_use_up_the_cell_budget() -> None:
+    """The mold cuts the core off, so its length adds no cells."""
+    core = MoldAssemblyBody(
+        name="core",
+        role=BodyRole.CORE,
+        surface_mesh=box((0.04, 0.01, 0.01), (1.04, 0.03, 0.03)),
+        material=SAND,
+    )
+    plain = prepare_solidification(CUBE.mesh, inputs(spacing_m=None))
+    cored = prepare_solidification(CUBE.mesh, inputs(spacing_m=None, bodies=(core,)))
+    assert cored.spacing_source == "cell_budget"
+    assert cored.domain.domain.spacing_m == plain.domain.domain.spacing_m
+
+
+def test_a_small_difference_in_thickness_is_no_warning_on_the_grid_of_the_budget() -> None:
+    """A cube of 60 mm with a step of 5 mm: the smaller section has dozens of voxels."""
+    vertices = [
+        (x, y, z)
+        for y in (0.0, 0.06)
+        for x, z in ((0, 0), (0.06, 0), (0.06, 0.055), (0.03, 0.055), (0.03, 0.06), (0, 0.06))
+    ]
+    side = [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5)]
+    faces = [*side, *((a + 6, c + 6, b + 6) for a, b, c in side)]
+    for a in range(6):
+        b = (a + 1) % 6
+        faces += [(a, b + 6, b), (a, a + 6, b + 6)]
+    stepped = SurfaceMesh.from_arrays(np.array(vertices), np.array(faces), merge_vertices=False)
+    prepared = prepare_solidification(stepped, inputs(spacing_m=None))
+    assert prepared.spacing_source == "cell_budget"
+    raw = generate_voxel_grid(stepped, prepared.domain.domain.spacing_m)
+    quantity = "hidden_section_thickness_m"
+    assert quantity in {w.quantity for w in raw.warnings}
+    assert quantity not in {w.quantity for w in prepared.warnings}
+
+
+def test_a_narrow_place_is_named_only_when_the_grid_of_the_budget_is_too_coarse_for_it() -> None:
+    # A block of 120 x 100 x 100 mm with two round voids, 12 or 5 mm apart.
+    for gap_m, resolved in ((0.012, True), (0.005, False)):
+        parts = [trimesh.creation.box((0.12, 0.1, 0.1))]
+        for side in (-1.0, 1.0):
+            void = trimesh.creation.icosphere(subdivisions=3, radius=0.008)
+            void.apply_translation((side * (0.5 * gap_m + 0.008), 0.0, 0.0))
+            void.invert()
+            parts.append(void)
+        joined = trimesh.Trimesh(
+            *trimesh.util.append_faces(
+                [part.vertices for part in parts], [part.faces for part in parts]
+            ),
+            process=False,
+        )
+        mesh = SurfaceMesh.from_arrays(joined.vertices, joined.faces, merge_vertices=False)
+        prepared = prepare_solidification(mesh, inputs(spacing_m=None))
+        assert prepared.spacing_source == "cell_budget"
+        spacing_m = prepared.domain.domain.spacing_m
+        raw = generate_voxel_grid(mesh, spacing_m)
+        (place,) = [w for w in raw.warnings if w.quantity == NARROW_PLACE_QUANTITY]
+        assert place.value is not None
+        assert (place.value >= MIN_VOXELS_ACROSS_WALL * max(spacing_m)) == resolved
+        named = NARROW_PLACE_QUANTITY in {w.quantity for w in prepared.warnings}
+        assert named != resolved
+
+
+def test_a_wall_that_only_the_grid_of_the_budget_shows_is_named() -> None:
+    """A ledge of 3 mm on a cube of 80 mm, which the grid of the thinnest wall misses."""
+    ledge = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.03, 0.03), (0.095, 0.036, 0.033))]
+    )
+    mesh = SurfaceMesh.from_arrays(ledge.vertices, ledge.faces, merge_vertices=False)
+    prepared = prepare_solidification(mesh, inputs(spacing_m=None))
+    assert prepared.spacing_source == "cell_budget"
+    assert "voxels_across_thinnest_wall" in {w.quantity for w in prepared.warnings}
+
+
+def test_a_given_spacing_ignores_the_cell_budget() -> None:
+    prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=0.01))
+    assert prepared.spacing_source == "given"
+    assert prepared.domain.domain.spacing_m == pytest.approx((0.01, 0.01, 0.01))
 
 
 def test_an_automatic_spacing_that_fits_with_the_sand_is_kept() -> None:
     """Issue #3041: only a domain above the limit gets another grid."""
     free = _automatic(PLATE.mesh, 100_000_000)
     exact = _automatic(PLATE.mesh, free.domain.domain.cell_count)
+    assert exact.spacing_source == "thinnest_wall"
     assert exact.domain.domain.spacing_m == free.domain.domain.spacing_m
     assert "spacing_m" not in {w.quantity for w in exact.warnings}
 
@@ -2255,12 +2547,14 @@ def test_an_automatic_spacing_makes_room_for_the_sand(max_cells: int) -> None:
     free = _automatic(PLATE.mesh, 100_000_000)
     prepared = _automatic(PLATE.mesh, max_cells)
     domain = prepared.domain.domain
+    assert prepared.spacing_source == "cell_limit"
     assert domain.cell_count <= max_cells < free.domain.domain.cell_count
     (limited,) = [w for w in prepared.warnings if w.quantity == "spacing_m"]
     assert limited.value == pytest.approx(max(domain.spacing_m))
     assert limited.value is not None
     assert limited.value > max(free.domain.domain.spacing_m)
     assert "with its mold forces a voxel spacing" in limited.message
+    assert f"spacing of {1000.0 * limited.value:.6g} mm instead of" in limited.message
     left = 0.02 / max(domain.spacing_m)
     few = [w for w in prepared.warnings if w.quantity == "voxels_across_thinnest_wall"]
     assert [w.value for w in few] == ([] if left > 3.999 else [pytest.approx(left)])
@@ -2335,16 +2629,53 @@ def test_the_automatic_grid_is_not_refined_to_the_cells_of_the_analysis() -> Non
 
 
 def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
-    union = t0.boxes_union_mesh(
-        [((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.062))]
-    )
-    step = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
-    free = _automatic(step, 100_000_000)
-    limited = _automatic(step, free.domain.domain.cell_count - 1)
-    advised = ((free, "or the voxel spacing"), (limited, "wall thickness explicitly"))
-    for prepared, advice in advised:
+    boss = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.02, 0.01, 0.04), (0.04, 0.03, 0.05)))
+    free = _automatic(boss, 100_000_000)
+    # The 20 mm of the boss have 5 voxels, then 4.4, then 3.2.
+    resolved = _automatic(boss, 200_000, sand_thickness_m=0.1)
+    coarse = _automatic(boss, 80_000, sand_thickness_m=0.1)
+    for prepared, end in (
+        (free, SECTION_RESOLVED),
+        (resolved, SECTION_RESOLVED),
+        (coarse, f"if that section is relevant, {EXPLICIT_WALL_ADVICE}"),
+    ):
         (hidden,) = [w for w in prepared.warnings if w.quantity == "hidden_section_thickness_m"]
-        assert advice in hidden.message
+        assert hidden.message.endswith(end)
+        assert hidden.value is not None
+        # The voxels are counted on the grid that is used, not on the first one.
+        voxels = hidden.value / max(prepared.domain.domain.spacing_m)
+        assert (voxels >= MIN_VOXELS_ACROSS_WALL) == (end == SECTION_RESOLVED)
+        if end == SECTION_RESOLVED:
+            assert f"about {voxels:.2g} voxels across that section" in hidden.message
+
+
+def test_the_warning_about_a_narrow_place_stays_on_the_coarser_grid() -> None:
+    step = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.07, 0.04, 0.02)))
+    free = _automatic(step, 100_000_000)
+    # The 20 mm of the step have 12 voxels, then 4.5, then 3.1.
+    resolved = _automatic(step, 200_000, sand_thickness_m=0.1)
+    coarse = _automatic(step, 80_000, sand_thickness_m=0.1)
+    findings = set()
+    for prepared, end in (
+        (free, PLACE_RESOLVED),
+        (resolved, PLACE_RESOLVED),
+        (coarse, "if that place is relevant, give its thickness as the thinnest wall"),
+    ):
+        (place,) = [w for w in prepared.warnings if w.quantity == NARROW_PLACE_QUANTITY]
+        assert place.value == pytest.approx(0.02, rel=0.02)
+        finding, _, advice = place.message.rpartition("; ")
+        findings.add(finding)
+        assert advice.endswith(end)
+        # The voxels are counted on the grid that is used, not on the first one.
+        voxels = 0.02 / max(prepared.domain.domain.spacing_m)
+        assert (voxels >= MIN_VOXELS_ACROSS_WALL) == (end == PLACE_RESOLVED)
+        if end == PLACE_RESOLVED:
+            assert f"about {voxels:.2g} across that place" in advice
+    # It names a place of the model, whatever the grid.
+    assert len(findings) == 1
+    for prepared in (resolved, coarse):
+        assert prepared.spacing_source == "cell_limit"
+        assert not any("give a finer voxel spacing" in w.message for w in prepared.warnings)
 
 
 def test_a_body_in_the_wrong_unit_is_named_with_an_automatic_spacing() -> None:

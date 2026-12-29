@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QCoreApplication, QTranslator
 
@@ -13,12 +14,13 @@ from mrfoundry.app.field_panel import FieldPanel, format_mm
 from mrfoundry.app.languages import translation_binary
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import ProjectPanel
-from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.mesh.generate import generate_voxel_grid
+from mrfoundry.mesh.fill_check import sections_thinner_than
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
+    WallEstimate,
+    thinner_section_warning,
 )
 from mrfoundry.project import (
     AnalysisWarning,
@@ -205,7 +207,21 @@ def test_the_share_of_the_surface_is_read_from_the_real_warning(
     mesh = boxes_union_mesh(
         [((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.062))]
     )
-    (found,) = generate_voxel_grid(SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)).warnings
+    corners = mesh.triangles
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    inward = -normals / np.linalg.norm(normals, axis=1)[:, None]
+    # What the grid of the program asks here: it warns about the narrow place instead, with its
+    # position, but a section that is found only by its share still gets this message.
+    share = sections_thinner_than(corners, inward, 0.02593, (0.0065,) * 3, for_warning=True)
+    assert share.section_m is not None
+    estimate = WallEstimate(
+        max_distance_m=0.015,
+        spacing_m=0.0023,
+        thickness_m=0.0306,
+        hidden_max_distance_m=None,
+        hidden_thickness_m=None,
+    )
+    found = thinner_section_warning(share.section_m, estimate, share_text=share.limit_text)
     assert found.valid_range is not None
     warning = AnalysisWarning(
         code=found.code.value,

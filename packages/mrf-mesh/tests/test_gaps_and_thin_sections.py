@@ -51,6 +51,7 @@ from mrfoundry.mesh.generate import (
     EstimatePass,
     _thinner_earlier,
 )
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import (
     HIDDEN_SECTION_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
@@ -125,7 +126,7 @@ def _back_wall_warning_only(generated: GeneratedVoxelGrid) -> None:
     ``test_a_section_without_a_ridge_is_warned_about``).
     """
     (warning,) = generated.warnings
-    assert warning.quantity == HIDDEN_SECTION_QUANTITY
+    assert warning.quantity == NARROW_PLACE_QUANTITY
     assert warning.value == pytest.approx(BACK_WALL_M, rel=1e-6)
     assert generated.thinnest_wall_m is not None
     assert generated.thinnest_wall_m == pytest.approx(2.0 * SLOT_INSCRIBED_RADIUS_M, abs=0.002)
@@ -199,9 +200,9 @@ def test_an_explicit_spacing_too_coarse_for_a_web_warns() -> None:
     quantities = [w.quantity for w in generated.warnings]
     assert VOXELS_ACROSS_WALL_QUANTITY not in quantities
     # The web is thinner than the flange the estimate gives, and has too few voxels.
-    assert quantities == [HIDDEN_SECTION_QUANTITY, THIN_SECTION_QUANTITY]
-    hidden, warning = generated.warnings
-    assert hidden.value == pytest.approx(0.008, rel=1e-6)
+    assert quantities == [NARROW_PLACE_QUANTITY, THIN_SECTION_QUANTITY]
+    narrow, warning = generated.warnings
+    assert narrow.value == pytest.approx(0.008, rel=1e-6)
     assert warning.value is not None
     assert warning.value > UNRESOLVED_SURFACE_TOLERANCE
     assert FINER_INPUT_ADVICE in warning.message
@@ -335,7 +336,7 @@ def test_a_section_that_does_not_count_is_named_and_leaves_no_uncertainty() -> N
     assert generated.thinnest_wall_m is not None
     assert generated.thinnest_wall_m > 0.025
     (warning,) = generated.warnings
-    assert warning.quantity == HIDDEN_SECTION_QUANTITY
+    assert warning.quantity == NARROW_PLACE_QUANTITY
     assert warning.value == pytest.approx(0.012, rel=1e-6)
     assert warning.valid_range is not None
     assert warning.valid_range.min == generated.thinnest_wall_m
@@ -363,9 +364,8 @@ def test_the_narrow_place_between_two_round_voids_is_named() -> None:
     assert generated.thinnest_wall_m is not None
     assert generated.thinnest_wall_m > 0.012
     assert generated.thinnest_wall_uncertainty_m is None
-    (warning,) = [w for w in generated.warnings if w.quantity == HIDDEN_SECTION_QUANTITY]
-    # Between the poles 9 mm; the samples lie beside them.
-    assert warning.value == pytest.approx(0.009, abs=0.0005)
+    (warning,) = [w for w in generated.warnings if w.quantity == NARROW_PLACE_QUANTITY]
+    assert warning.value == pytest.approx(0.009, rel=0.01)
 
 
 def test_a_low_pad_on_a_thick_block_is_no_thin_section() -> None:
@@ -376,22 +376,9 @@ def test_a_low_pad_on_a_thick_block_is_no_thin_section() -> None:
             ((0.03, 0.03, 0.04), (0.045, 0.045, 0.041)),
         ]
     )
-    share = sections_thinner_than(pad.triangles_m, _inward_normals(pad), 0.03, (0.001,) * 3)
-    assert share.narrowest_m is None
     generated = generate_voxel_grid(pad, max_cells=1_000_000)
     assert not generated.warnings
     assert generated.thinnest_wall_uncertainty_m is not None
-
-
-def test_the_narrowest_section_needs_nearly_parallel_faces() -> None:
-    # Half the opening of 20 degrees has a sine of 0.17, that of 30 degrees one of 0.26.
-    for angle_deg, found in ((20.0, True), (30.0, False)):
-        wedge = _prism(math.radians(angle_deg), 0.05, 0.05)
-        share = sections_thinner_than(
-            wedge.triangles_m, _inward_normals(wedge), 0.005, (0.001, 0.001, 0.001)
-        )
-        assert share.fraction > 0.0
-        assert (share.narrowest_m is not None) is found
 
 
 def test_a_wall_that_an_earlier_pass_found_is_not_forgotten() -> None:
@@ -464,12 +451,12 @@ def test_the_order_of_the_triangles_does_not_decide_about_a_thinner_section() ->
         messages.add(warning.message)
     (message,) = messages
     found = re.search(
-        r"\(([\d.]+)% of the surface lies on sections thinner than ([\d.]+) m, at", message
+        r"\(([\d.]+)% of the surface lies on sections thinner than ([\d.]+) mm, at", message
     )
     assert found is not None, message
     # Measured: 1.4 %. The samples miss a little of the wedge at its sharp edges.
     assert float(found[1]) == pytest.approx(1.54, abs=0.2)
-    assert float(found[2]) == pytest.approx(0.03287, abs=1e-5)
+    assert float(found[2]) == pytest.approx(32.87, abs=1e-2)
     assert message.count("at most 1% is tolerated") == 1
 
 
@@ -786,9 +773,7 @@ def test_normals_that_may_be_a_right_angle_off_face_nothing() -> None:
         points = np.array([np.zeros(3), 0.001 * normal])
         normals = np.array([normal, -normal])
         for error_rad, faces in ((np.zeros(2), True), (lost, False)):
-            thin, _, _ = fill_check._section_thicknesses(
-                points, normals, error_rad, pair, pair, 0.006
-            )
+            thin, _ = fill_check._section_thicknesses(points, normals, error_rad, pair, pair, 0.006)
             assert thin.tolist() == [faces, faces]
 
 
@@ -804,9 +789,7 @@ def test_the_search_on_a_wedge_is_the_definition(angle_deg: float, float32: bool
     error_rad = fill_check._normal_error_rad(prism.triangles_m)[index]
     everything = np.arange(len(points))
     d = 0.03
-    thin, _, _ = fill_check._section_thicknesses(
-        points, normals, error_rad, everything, everything, d
-    )
+    thin, _ = fill_check._section_thicknesses(points, normals, error_rad, everything, everything, d)
     expected = []
     for i in everything:
         in_ball = np.linalg.norm(points - points[i] - 0.5 * d * normals[i], axis=1) < (
@@ -874,9 +857,7 @@ def test_the_thin_section_measure_is_its_definition(
     monkeypatch.setattr(fill_check, "_SECTION_PAIR_CHUNK", chunk)
     # Normals as exact as float64: the limit is the angle itself.
     exact = np.zeros(len(points))
-    thin, thickness, _ = fill_check._section_thicknesses(
-        points, normals, exact, everything, asked, d
-    )
+    thin, thickness = fill_check._section_thicknesses(points, normals, exact, everything, asked, d)
 
     expected_thin, expected, largest = [], [], []
     for i in asked:
@@ -962,7 +943,7 @@ def test_the_search_on_a_solid_is_the_definition(solid: t0.T0Solid) -> None:
     asked = everything[::10]
     d = 0.08
     error_rad = fill_check._normal_error_rad(triangles)[index]
-    thin, thickness, _ = fill_check._section_thicknesses(
+    thin, thickness = fill_check._section_thicknesses(
         points, normals, error_rad, everything, asked, d
     )
 
@@ -1029,9 +1010,9 @@ def _thin_section_warning(generated: GeneratedVoxelGrid) -> str:
 
 
 def _proposed_edge_m(message: str) -> float:
-    match = re.search(r"voxel edges of at most (\S+) m", message)
+    match = re.search(r"voxel edges of at most (\S+) mm", message)
     assert match is not None
-    return float(match.group(1))
+    return float(match.group(1)) / 1000.0
 
 
 @pytest.mark.parametrize("min_voxels", [3.0, 4.0, 7.0])
@@ -1161,7 +1142,7 @@ def test_the_result_carries_the_proposed_edge_of_the_warning() -> None:
     # (issue #1700).
     generated = generate_voxel_grid(_web(0.008, 0.012), 0.004)
     message = _thin_section_warning(generated)
-    assert generated.denser_spacing_m == _proposed_edge_m(message)
+    assert generated.denser_spacing_m == pytest.approx(_proposed_edge_m(message), rel=1e-12)
     assert generated.denser_spacing_confirmed is True
     assert "is within this tolerance" in message
     generation = generated.to_provenance()["generation"]
@@ -1175,7 +1156,7 @@ def test_the_result_says_that_the_proposed_edge_is_not_confirmed(
     monkeypatch.setattr(generate, "MAX_ESTIMATE_PASSES", 1)
     generated = generate_voxel_grid(_prism(math.radians(44.0), 0.05, 0.0125), 0.0015)
     message = _thin_section_warning(generated)
-    assert generated.denser_spacing_m == _proposed_edge_m(message)
+    assert generated.denser_spacing_m == pytest.approx(_proposed_edge_m(message), rel=1e-12)
     assert generated.denser_spacing_confirmed is False
     assert "may need a further refinement" in message
     assert generated.to_provenance()["generation"]["denser_spacing_confirmed"] is False
@@ -1281,7 +1262,7 @@ def test_only_a_thin_wall_is_searched(thickness_m: float, monkeypatch: pytest.Mo
 
     monkeypatch.setattr(scipy.spatial, "cKDTree", counting)
     every = np.arange(4000)
-    thin, _, _ = fill_check._section_thicknesses(points, inward, np.zeros(4000), every, every, 0.02)
+    thin, _ = fill_check._section_thicknesses(points, inward, np.zeros(4000), every, every, 0.02)
     if thickness_m < 0.02:
         assert thin.mean() > 0.9  # a few samples have no other one opposite to them
         assert searched > 0

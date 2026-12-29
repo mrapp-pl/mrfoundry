@@ -1,0 +1,21 @@
+"""nar.py OUT PART/PARTS: the automatic grid that the wall needs, without the first grid of the hot spots."""
+import sys,json,pickle,time,numpy as np
+from scipy.spatial.transform import Rotation
+from mrfoundry.geometry import SurfaceMesh
+import mrfoundry.mesh.generate as G
+p,n=map(int,sys.argv[2].split('/')); out=open(sys.argv[1],'w')
+j=0
+for i,(g,name,v,f,wall) in enumerate(pickle.load(open('corpus.pkl','rb'))):
+    if 'wedge' in name: continue
+    for pose in range(6):
+        j+=1
+        if j%n!=p: continue
+        rng=np.random.default_rng([77,i,pose]); q=v@Rotation.random(random_state=rng).as_matrix().T if pose else v
+        m=SurfaceMesh.from_arrays(q,f,merge_vertices=False); row=dict(name=name,pose=pose,hand=wall)
+        for k in ("with",):
+            t=time.perf_counter()
+            try:
+                r=G.generate_voxel_grid(m)
+                row[k]=dict(wall=r.thinnest_wall_m and 1e3*r.thinnest_wall_m,unc=r.thinnest_wall_uncertainty_m and 1e3*r.thinnest_wall_uncertainty_m,h=1e3*r.grid.max_spacing_m,w=[(x.quantity,x.value and 1e3*x.value) for x in r.warnings],s=time.perf_counter()-t)
+            except Exception as e: row[k]=dict(error=repr(e)[:100])
+        out.write(json.dumps(row)+'\n'); out.flush()

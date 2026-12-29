@@ -24,7 +24,7 @@ import trimesh
 from mrfoundry.analysis.distance_analysis import ANALYSIS_NAME, ANALYSIS_VERSION
 from mrfoundry.app.wall_text import format_length_mm, format_with_uncertainty_mm
 from mrfoundry.cad import make_box_with_cylinder, write_step
-from mrfoundry.project import load_project
+from mrfoundry.project import AnalysisWarning, load_project
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
 CLI_TIMEOUT_S = 120
@@ -107,8 +107,10 @@ def _write_open_block_mm(path: Path) -> None:
 
 
 def _size_line(stdout: str) -> list[float]:
+    """The size in meters, from the line that gives it in millimeters."""
     line = next(line for line in stdout.splitlines() if line.startswith("size: "))
-    return [float(value) for value in line.removeprefix("size: ").removesuffix(" m").split(" x ")]
+    sides_mm = line.removeprefix("size: ").removesuffix(" mm").split(" x ")
+    return [float(side_mm) / 1000.0 for side_mm in sides_mm]
 
 
 def test_cli_builds_the_registry_of_the_composition_root() -> None:
@@ -424,8 +426,8 @@ FINER_SPACING_OR_WALL_INSTEAD = (
     "wall in --thinnest-wall-mm"
 )
 ADD_SECTION_THICKNESS = (
-    "if the section next to a thicker one matters, keep --spacing-mm and add the thickness of "
-    "that section with --thinnest-wall-mm"
+    "if the thinner section or place matters, keep --spacing-mm and add its thickness with "
+    "--thinnest-wall-mm"
 )
 
 
@@ -505,6 +507,19 @@ def _write_stepped_cube_mm(path: Path, step_height_mm: float) -> None:
     )
 
 
+def _write_grooved_block_mm(path: Path) -> None:
+    """100 x 80 x 40 mm with a V groove 33 mm deep and 40 mm wide."""
+    outline = [(50, 7), (30, 40), (0, 40), (0, 0), (100, 0), (100, 40), (70, 40)]
+    n = len(outline)
+    points = [(x, y, z) for z in (0.0, 80.0) for x, y in outline]
+    faces = [(0, k + 1, k) for k in range(1, n - 1)]  # the root of the groove sees all corners
+    faces += [(n, n + k, n + k + 1) for k in range(1, n - 1)]
+    for k in range(n):
+        m = (k + 1) % n
+        faces += [(k, m, n + m), (k, n + m, n + k)]
+    trimesh.Trimesh(points, faces, process=False).export(path, file_type="stl")
+
+
 def _write_cube_with_a_30_mm_step(path: Path) -> None:
     _write_stepped_cube_mm(path, 30.0)
 
@@ -546,7 +561,7 @@ def test_too_few_voxels_across_the_section_keep_the_hint_at_a_finer_spacing(
     project = project_of("step_10.stl", _write_cube_with_a_10_mm_step, "--unit", "mm")
     done = _mrf("analyze", project, "--spacing-mm", "3", "--no-field")
     assert done.returncode == 0, done.stderr
-    assert "next to a thicker one is not counted as a wall" in done.stderr
+    assert "the metal is only about 10 mm thick at " in done.stderr
     assert "which get fewer voxels across them than required" in done.stderr
     assert _hint(done.stderr) == f"hint: {FINER_SPACING_OR_WALL_INSTEAD}"
 
@@ -558,6 +573,68 @@ def test_too_few_voxels_across_the_section_keep_the_hint_at_a_finer_spacing(
         "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
         "--spacing-mm"
     )
+
+
+def test_a_narrow_place_alone_is_answered_by_its_thickness(project_of: ProjectOf) -> None:
+    """The V groove leaves 7 mm of metal over a line that no voxel spacing shows."""
+    project = project_of("groove.stl", _write_grooved_block_mm, "--unit", "mm")
+    done = _mrf("analyze", project, "--no-field")
+    assert done.returncode == 0, done.stderr
+    assert done.stderr.count("warning:") == 1
+    assert "the metal is only about 7 mm thick at (" in done.stderr
+    assert _hint(done.stderr) == (
+        "hint: if that place matters, give its thickness with --thinnest-wall-mm"
+    )
+    done = _mrf("analyze", project, "--thinnest-wall-mm", "7", "--no-field")
+    assert done.returncode == 0, done.stderr
+    assert "warning:" not in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("spacing_mm", "hint"), [("2", FINER_SPACING_OR_WALL_INSTEAD), ("1.6", ADD_SECTION_THICKNESS)]
+)
+def test_the_hint_about_a_narrow_place_asks_for_the_spacing_it_needs(
+    project_of: ProjectOf, spacing_mm: str, hint: str
+) -> None:
+    """7 mm over a groove have 3.5 voxels of 2 mm, and 4.4 of 1.6 mm. Its thickness alone would
+    leave the grid of 2 mm as it is."""
+    project = project_of("groove.stl", _write_grooved_block_mm, "--unit", "mm")
+    done = _mrf("analyze", project, "--spacing-mm", spacing_mm, "--no-field")
+    assert done.returncode == 0, done.stderr
+    assert "the metal is only about 7 mm thick at (" in done.stderr
+    assert _hint(done.stderr) == f"hint: {hint}"
+
+
+def test_a_resolved_section_does_not_hide_the_hint_about_a_narrow_place(
+    project_of: ProjectOf,
+) -> None:
+    import argparse
+    import io
+
+    from mrfoundry.app.cli_analysis import _print_analysis_notes
+    from mrfoundry.mesh.narrow_places import PLACE_RESOLVED
+    from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, SECTION_RESOLVED
+
+    project = project_of("groove.stl", _write_grooved_block_mm, "--unit", "mm")
+    done = _mrf("analyze", project, "--no-field")
+    assert done.returncode == 0, done.stderr
+    record = load_project(project).project.analyses[0]
+    (place,) = record.warnings
+    section = place.model_copy(
+        update={"quantity": HIDDEN_SECTION_QUANTITY, "message": f"a section; {SECTION_RESOLVED}"}
+    )
+
+    def notes(*warnings: AnalysisWarning) -> str:
+        err = io.StringIO()
+        changed = record.model_copy(update={"warnings": list(warnings)})
+        _print_analysis_notes(changed, err, argparse.Namespace(spacing_mm=None))
+        return err.getvalue()
+
+    fine = place.model_copy(update={"message": f"a place; {PLACE_RESOLVED}"})
+    for resolved in ([section], [fine], [section, fine]):
+        assert "hint:" not in notes(*resolved)
+    hint = "hint: if that place matters, give its thickness with --thinnest-wall-mm"
+    assert _hint(notes(section, place)) == _hint(notes(place)) == hint
 
 
 def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) -> None:

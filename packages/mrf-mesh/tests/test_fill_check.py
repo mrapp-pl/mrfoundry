@@ -366,10 +366,7 @@ def test_every_thin_section_measure_leaves_surface_without_metal_out() -> None:
     # The section that the thinnest-wall estimate does not show.
     estimate = WallEstimate(max_distance_m=0.15, spacing_m=0.004, thickness_m=0.3)
     assert estimate.uncertainty_m is not None
-    share = all_metal.thinner_section(generated.grid, estimate, 4.0)
-    assert share is not None
-    assert share.within_tolerance  # only the plate itself, by its narrowest place
-    assert share.narrowest_m == pytest.approx(0.002)
+    assert all_metal.thinner_section(generated.grid, estimate, 4.0) is None
     bare = bare_cube.thinner_section(generated.grid, estimate, 4.0)
     assert bare is not None
     assert not bare.within_tolerance

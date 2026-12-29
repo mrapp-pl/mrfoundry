@@ -57,7 +57,7 @@ lies before it.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Final
 
@@ -248,7 +248,47 @@ class StepLimit:
 
 
 def step_limit(problem: ConductionProblem) -> StepLimit:
-    """The step limit of ``problem`` (module docstring, "Step limit")."""
+    """The step limit of ``problem`` (module docstring, "Step limit").
+
+    It works on a few planes along x at a time: its arrays would take more memory for the whole
+    grid than the time steps do.
+    """
+    planes, height, depth = problem.shape
+    at_once = max(1, _LIMIT_BLOCK_CELLS // (height * depth))
+    shortest = StepLimit(float("inf"), None)
+    for begin in range(0, planes, at_once):
+        end = min(begin + at_once, planes)
+        # With the planes next to them, whose cells take part in the conductances.
+        first, last = max(begin - 1, 0), min(end + 1, planes)
+        limits_s = _cell_step_limits_s(_planes_of(problem, first, last))
+        own_s = limits_s[begin - first : end - first].reshape(-1)
+        cell = int(np.argmin(own_s))
+        if own_s[cell] < shortest.time_step_s:
+            ids = problem.material_ids[begin:end].reshape(-1)
+            shortest = StepLimit(float(own_s[cell]), int(ids[cell]))
+    return shortest
+
+
+_LIMIT_BLOCK_CELLS: Final = 250_000
+"""Cells that :func:`step_limit` works on at a time, as far as whole planes allow. A software
+parameter: it changes the memory and no bit of the result."""
+
+
+def _planes_of(problem: ConductionProblem, begin: int, end: int) -> ConductionProblem:
+    """The problem of the planes from ``begin`` to ``end`` - 1 along x; no heat passes the cuts."""
+    if (begin, end) == (0, problem.shape[0]):
+        return problem
+    plane = problem.shape[1] * problem.shape[2]
+    low, high = begin * plane, end * plane
+    faces = []
+    for group in problem.outer_faces:
+        cells = group.cells[(group.cells >= low) & (group.cells < high)]
+        faces.append(replace(group, cells=cells - low))
+    return replace(problem, material_ids=problem.material_ids[begin:end], outer_faces=tuple(faces))
+
+
+def _cell_step_limits_s(problem: ConductionProblem) -> FloatArray:
+    """The longest step of each cell; infinite where no heat can flow."""
     low_k, high_k = problem.temperature_range_k
     capacity = problem.per_cell(
         lambda number, _: problem.enthalpy_tables[number].minimum_heat_capacity_j_per_m3_k(
@@ -270,12 +310,9 @@ def step_limit(problem: ConductionProblem) -> StepLimit:
         problem.outer_faces, problem.outer_conductances_w_per_k(conductivity), strict=True
     ):
         flat[faces.cells] += conductance
-    if not np.any(flat > 0.0):
-        return StepLimit(float("inf"), None)
-    limit = np.full(flat.shape, np.inf)
-    np.divide(problem.cell_volume_m3 * capacity.reshape(-1), flat, out=limit, where=flat > 0.0)
-    cell = int(np.argmin(limit))
-    return StepLimit(float(limit[cell]), int(problem.material_ids.reshape(-1)[cell]))
+    limits_s = np.full(problem.shape, np.inf)
+    np.divide(problem.cell_volume_m3 * capacity, total, out=limits_s, where=total > 0.0)
+    return limits_s
 
 
 def lower_cells(axis: int) -> tuple[slice, ...]:

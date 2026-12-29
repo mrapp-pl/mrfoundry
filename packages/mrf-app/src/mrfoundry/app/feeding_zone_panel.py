@@ -70,8 +70,20 @@ from mrfoundry.analysis.feeding import (
     FeedingRoute,
     deficit_error_mm,
 )
-from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, RouteComparison
-from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
+from mrfoundry.analysis.feeding_convergence import (
+    FeedingRouteComparison,
+    RouteChangeCause,
+    RouteComparison,
+)
+from mrfoundry.analysis.hot_spot_convergence import (
+    HOT_SPOT_COUNT_CHANGE_QUANTITY,
+    HOT_SPOT_POSITION_OFFSET_QUANTITY,
+    HOT_SPOT_UNMATCHED_QUANTITY,
+    NECK_RADIUS_CHANGE_QUANTITY,
+    NECK_UNMATCHED_QUANTITY,
+    HotSpotConvergence,
+    NeckComparison,
+)
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
@@ -91,6 +103,7 @@ from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     POSITION_SEPARATOR,
     ZoneRow,
+    grids_joining_bodies,
     length_mm_text,
     neck_rows,
     position_mm_texts,
@@ -142,6 +155,18 @@ _ROUTE_ARROW = " → "
 _ZONE_LIST_SEPARATOR = ", "
 _GRID_H = "h"
 _GRID_H_HALF = "h/2"
+_FINER_GRID_QUANTITIES = frozenset(
+    {
+        HOT_SPOT_COUNT_CHANGE_QUANTITY,
+        HOT_SPOT_UNMATCHED_QUANTITY,
+        HOT_SPOT_POSITION_OFFSET_QUANTITY,
+        NECK_RADIUS_CHANGE_QUANTITY,
+        NECK_UNMATCHED_QUANTITY,
+    }
+)
+"""The differences between the grids at h and h/2 that the finer grid is advised for, unless a grid
+of the check joins separate bodies."""
+
 _ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
     HOT_SPOT_UNDECIDED_ZONES_QUANTITY: HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     ZONE_BLOCK_ZONES_QUANTITY: ZONE_BLOCK_MODULUS_QUANTITY,
@@ -266,6 +291,7 @@ class FeedingZonePanel(QDockWidget):
         self._analysis: FeedingZoneAnalysis | None = None
         self._stored_warnings: tuple[AnalysisWarning, ...] = ()
         self._old_field = False
+        self._surface_turned = False
         self._convergence: HotSpotConvergence | None = None
         self._routes: FeedingAnalysis | None = None
         self._route_comparison: FeedingRouteComparison | None = None
@@ -417,6 +443,8 @@ class FeedingZonePanel(QDockWidget):
         analysis: FeedingZoneAnalysis | None,
         stored_warnings: Iterable[AnalysisWarning] = (),
         record: AnalysisRecord | None = None,
+        *,
+        surface_turned: bool = False,
     ) -> None:
         """Show ``analysis`` (or clear the panel) from the top, with no row chosen.
 
@@ -425,8 +453,11 @@ class FeedingZonePanel(QDockWidget):
         analysis, or ``None`` when it is not in a project. When its field was
         measured to the voxel centers
         (:func:`~mrfoundry.app.analysis_version_text.measured_to_voxel_centers`), the convergence
-        check and the padding advice say what that means for them. A volume check of an older
-        modulus method is not listed.
+        check and the padding advice say what that means for them. ``surface_turned`` says that the
+        import turned triangles only after that analysis was stored
+        (:func:`~mrfoundry.app.analysis_version_text.surface_turned_since_stored`): the results of
+        the convergence check then say not to take them for the zones shown. A volume check of
+        an older modulus method is not listed.
         The convergence check and the routes of the previous zones are dropped.
         """
         self._analysis = analysis
@@ -435,6 +466,7 @@ class FeedingZonePanel(QDockWidget):
             without_old_volume_check(stored_warnings, modulus)
         )
         self._old_field = measured_to_voxel_centers(record)
+        self._surface_turned = surface_turned
         self._convergence = None
         self._routes = None
         self._route_comparison = None
@@ -921,12 +953,6 @@ class FeedingZonePanel(QDockWidget):
                     "for example on the mid-plane of a plate."
                 )
             )
-            if result.grid_warnings[0]:
-                lines.append(
-                    self.tr("The grid at h has warnings: {count}.").format(
-                        count=len(result.grid_warnings[0])
-                    )
-                )
         elif comparison.agrees:
             lines.append(
                 self.tr(
@@ -939,14 +965,56 @@ class FeedingZonePanel(QDockWidget):
             lines.append(self.tr("Result: the necks depend on the grid."))
         else:
             lines.append(self.tr("Result: the hot spots depend on the grid."))
+        joining = grids_joining_bodies(result)
+        if joining:
+            lines.append(self._joined_bodies_text(joining))
+        if self._surface_turned:
+            lines.append(self._turned_surface_text())
+        if comparison.agrees and result.is_confirmed and result.grid_warnings[0]:
+            lines.append(
+                self.tr("The grid at h has warnings: {count}.").format(
+                    count=len(result.grid_warnings[0])
+                )
+            )
         if self._old_field:
             lines.append(self._new_fields_text())
         lines.append(self.stored_text())
         subjects = self._convergence_subjects(result)
+        advice = "" if joining else self.tr("Use the finer voxel spacing.")
+        advised = {id(w) for w in comparison.warnings if w.quantity in _FINER_GRID_QUANTITIES}
         lines.append(
-            self._warning_lines((analysis_warning(w), subjects.get(id(w))) for w in result.warnings)
+            self._warning_list(
+                [
+                    self._warning_line(
+                        analysis_warning(w), subjects.get(id(w)), advice if id(w) in advised else ""
+                    )
+                    for w in result.warnings
+                ]
+            )
         )
         return "\n".join(lines)
+
+    def _joined_bodies_text(self, grids: tuple[str, ...]) -> str:
+        """What the result of the check is about when ``grids`` join separate bodies."""
+        if len(grids) > 1:
+            return self.tr(
+                "Both grids join separate bodies that have a gap between them in the model, so "
+                "this result is about the joined shape. Close the gap in CAD or resolve it with "
+                "the voxel grid: see the warnings about the bodies."
+            )
+        return self.tr(
+            "The grid at {grid} joins separate bodies that have a gap between them in the model, "
+            "so this result is about the joined shape. Close the gap in CAD or resolve it with "
+            "the voxel grid: see the warning about the bodies."
+        ).format(grid=grids[0])
+
+    def _turned_surface_text(self) -> str:
+        """The note on a result of the check when the zones can be those of another shape."""
+        return self.tr(
+            "The import now turns triangles that face the wrong way, which it did not do when the "
+            "analysis was stored, so the check can be about another shape: do not take its result "
+            "for the hot spots, necks and feeding routes of the stored analysis."
+        )
 
     def _new_fields_text(self) -> str:
         """The note on the numbers of the check when the zones come from an old field."""
@@ -1048,6 +1116,8 @@ class FeedingZonePanel(QDockWidget):
                 )
             )
         lines.append(self._route_verdict(result))
+        if self._surface_turned:
+            lines.append(self._turned_surface_text())
         if self._old_field:
             lines.append(self._new_fields_text())
         lines.append(self.stored_text())
@@ -1121,9 +1191,38 @@ class FeedingZonePanel(QDockWidget):
                 lines.append(self._warning_line(analysis_warning(warning), None))
                 continue
             subject = self.tr("Zone {zone}").format(zone=route.coarse.zone)
-            note = self._passed_hot_spot_text(route)
+            notes = (self._route_change_text(route), self._passed_hot_spot_text(route))
+            note = " ".join(filter(None, notes))
             lines.append(self._warning_line(analysis_warning(warning), subject, note))
         return self._warning_list(lines)
+
+    def _route_change_text(self, route: RouteComparison) -> str:
+        """Why the route changed, built from :attr:`RouteComparison.change`; empty without it."""
+        change = route.change
+        if change is None:
+            return ""
+        if change.cause is RouteChangeCause.EQUAL_WAYS:
+            return self.tr("The route changed because two ways to a riser are nearly equally wide.")
+        if change.cause is RouteChangeCause.ONE_GRID_ZONES:
+            at_h, at_h_half = self.tr("{zone} only at h"), self.tr("[{zone} at h/2]")
+            zones = [
+                (at_h if one.grid == _GRID_H else at_h_half).format(zone=one.zone)
+                for one in change.zones
+            ]
+            return self.tr(
+                "The route changed because not every zone of the two routes exists on both grids: "
+                "{zones}."
+            ).format(zones=_ZONE_LIST_SEPARATOR.join(zones))
+        contacts = [
+            self.tr("{a} and {b} only at {grid}").format(
+                a=one.zones[0], b=one.zones[1], grid=one.grid
+            )
+            for one in change.contacts
+        ]
+        return self.tr(
+            "The route changed because not all neighboring zones of the two routes touch on both "
+            "grids: {zones}."
+        ).format(zones=_ZONE_LIST_SEPARATOR.join(contacts))
 
     def _passed_hot_spot_text(self, route: RouteComparison) -> str:
         """The hot spot on the way that the larger deficit comes from; empty when it is that of the

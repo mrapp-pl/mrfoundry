@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.project import AnalysisWarning
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _WAIT_TIMEOUT_S = 120.0
 _SPACING_MM = 5.0
@@ -130,6 +130,7 @@ def test_stage_texts_exist_for_both_stages(window: MainWindow) -> None:
     assert window.stage_text(STAGE_ZONE_MODULI) != generic
 
 
+@pytest.mark.real_child_process
 def test_rows_markers_and_notes_after_the_job(analyzed: MainWindow) -> None:
     _find(analyzed)
     panel = _panel(analyzed)
@@ -213,7 +214,6 @@ def test_a_new_analysis_or_model_clears_panel_and_markers(analyzed: MainWindow) 
     assert not analyzed.find_hot_spots_action.isEnabled()
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_failed_job_shows_the_error_dialog_and_leaves_the_panel_empty(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -544,6 +544,7 @@ def test_buttons_follow_the_zones_the_selection_and_the_job(analyzed: MainWindow
     assert panel.routes_button.isEnabled()
 
 
+@pytest.mark.real_child_process
 def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     analyzed: MainWindow,
 ) -> None:
@@ -589,6 +590,74 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     text = panel.convergence_label.text()
     assert "its position converged" in text
     assert "The grid at h has warnings: 1." in text
+
+
+_GAP_BOXES = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0403, 0.0, 0.0), (0.0803, 0.04, 0.04)))
+"""Issue #2950: two separate cubes of 40 mm, 0.3 mm apart."""
+
+
+def _check_of_the_gap(window: MainWindow, spacing_mm: float) -> tuple[FeedingZonePanel, Any]:
+    panel = _zones_of(window, _GAP_BOXES, spacing_mm)
+    _wait_for_job(window, window.check_hot_spot_convergence())
+    assert panel.convergence is not None
+    return panel, panel.convergence
+
+
+def test_the_finer_spacing_is_not_advised_when_it_joins_two_bodies(window: MainWindow) -> None:
+    panel, result = _check_of_the_gap(window, 2.8)
+    assert (result.comparison.coarse_count, result.comparison.fine_count) == (2, 1)
+    lines = panel.convergence_text().splitlines()
+    verdict = lines.index("Result: the hot spots depend on the grid.")
+    assert lines[verdict + 1] == (
+        "The grid at h/2 joins separate bodies that have a gap between them in the model, so this "
+        "result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: "
+        "see the warning about the bodies."
+    )
+    text = "\n".join(lines)
+    assert "The number of hot spots changes when the voxel spacing is halved" in text
+    assert "has no counterpart at the other; the hot spots depend on the grid." in text
+    assert "finer voxel spacing" not in text
+    window.set_language("pl")
+    text = panel.convergence_text()
+    assert "\nSiatka przy h/2 łączy osobne bryły, między którymi w modelu jest szczelina" in text
+    assert "Liczba gorących węzłów zmienia się" in text
+    assert "Użyj mniejszego rozmiaru woksela" not in text
+
+
+def test_an_agreement_on_joined_bodies_says_so_next_to_the_result(window: MainWindow) -> None:
+    panel, result = _check_of_the_gap(window, 1.4)
+    assert (result.comparison.coarse_count, result.comparison.fine_count) == (1, 1)
+    lines = panel.convergence_text().splitlines()
+    (verdict,) = (i for i, line in enumerate(lines) if line.startswith("Result: "))
+    assert lines[verdict].startswith("Result: no difference found, but not confirmed")
+    assert lines[verdict + 1].startswith(
+        "Both grids join separate bodies that have a gap between them in the model, so this result "
+        "is about the joined shape."
+    )
+    assert "converged" not in panel.convergence_text()
+    window.set_language("pl")
+    text = panel.convergence_text()
+    assert "\nWynik: nie znaleziono różnicy, ale nie jest to potwierdzone" in text
+    assert "\nObie siatki łączą osobne bryły, między którymi w modelu jest szczelina" in text
+    window.set_language("en")
+    # Joined at h only: the result is confirmed, and the note stands next to it all the same.
+    fine = replace(
+        result.study.fine, warnings=(), generated=replace(result.study.fine.generated, warnings=())
+    )
+    panel.set_convergence(replace(result, study=replace(result.study, fine=fine)))
+    lines = panel.convergence_text().splitlines()
+    (verdict,) = (i for i, line in enumerate(lines) if line.startswith("Result: "))
+    assert "its position converged" in lines[verdict]
+    assert lines[verdict + 1].startswith("The grid at h joins separate bodies")
+
+
+def test_bodies_that_both_grids_keep_apart_leave_the_result_alone(window: MainWindow) -> None:
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)))
+    panel = _zones_of(window, boxes, 4.0)
+    _wait_for_job(window, window.check_hot_spot_convergence())
+    text = panel.convergence_text()
+    assert "Separate bodies of the casting model nearly touch" in text
+    assert "about the joined shape" not in text
 
 
 def test_routes_for_riser_zone_1_fill_the_route_table(analyzed: MainWindow) -> None:
@@ -768,7 +837,6 @@ def _failed_convergence_dialogs(
     return shown
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_convergence_check_uses_the_chosen_number_of_threads(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -789,7 +857,6 @@ def test_the_convergence_check_uses_the_chosen_number_of_threads(
     assert _panel(analyzed).convergence is not None
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -810,7 +877,6 @@ def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check
     assert detail in shown[0][2]
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_other_convergence_errors_keep_the_general_error_text(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -826,7 +892,6 @@ def test_other_convergence_errors_keep_the_general_error_text(
     ]
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_cell_limit_text_of_the_convergence_check_is_translated(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1595,7 +1660,6 @@ def test_a_check_with_two_kinds_of_field_has_its_own_text(
     assert window.field_panel.warning_message(warning).startswith(start)
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_stored_warnings_come_first_and_the_same_text_once(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2162,6 +2226,11 @@ def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
         "A neck with a radius of 3.5 mm found at one voxel spacing does not exist at the other"
     )
     assert "was not checked (necks: 3)" in unchecked
+    # No grid joins separate bodies here, so the finer spacing is the advice (issue #2950).
+    advice = "depend on the grid. Use the finer voxel spacing."
+    assert unmatched.endswith(advice)
+    assert changed.endswith("it depends on the grid. Use the finer voxel spacing.")
+    assert "Use the finer voxel spacing." not in unchecked
 
     analyzed.set_language("pl")
     text = panel.convergence_label.text()

@@ -87,6 +87,7 @@ def test_step_export_error_dialog_shows_the_technical_detail(
         lambda box: boxes.append((box.windowTitle(), box.text(), box.detailedText())),
     )
     parent = QWidget()
+    setattr(parent, "_loaded_project", None)  # noqa: B010  # a window without a project
     main_window_step._show_step_export_error(
         cast("MainWindow", parent), tmp_path / "out.step", StepError("garbled")
     )

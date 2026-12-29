@@ -243,8 +243,8 @@ def test_stl_with_a_separate_inverted_body_warns(tmp_path: Path) -> None:
     assert _codes(result) == {ImportWarningCode.INVERTED}
     message = result.warnings[0].message
     assert "1 of the 2 bodies" in message
-    assert "0.000488 m3" in message
-    assert "0.001512 m3" in message
+    assert "488 cm3" in message
+    assert "1512 cm3" in message
 
 
 def test_stl_without_unit_is_rejected(tmp_path: Path) -> None:

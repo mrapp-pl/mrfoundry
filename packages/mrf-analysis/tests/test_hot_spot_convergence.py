@@ -38,6 +38,7 @@ from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import (
     HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
@@ -869,7 +870,10 @@ def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubt
     assert not with_fine_warning(VOXELS_ACROSS_WALL_QUANTITY).is_confirmed
 
 
-def test_a_thinner_section_that_the_finer_grid_resolves_makes_no_agreement_doubtful() -> None:
+@pytest.mark.parametrize("quantity", [HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY])
+def test_a_thinner_section_that_the_finer_grid_resolves_makes_no_agreement_doubtful(
+    quantity: str,
+) -> None:
     # A low boss of 30 x 30 mm on a block of 50 mm: the thinnest wall is estimated as the block,
     # and the warning names the boss, which has 6 voxels across the largest edge at h/2.
     model = _boxes(((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.062)))
@@ -884,7 +888,7 @@ def test_a_thinner_section_that_the_finer_grid_resolves_makes_no_agreement_doubt
     def with_section(value: float | None) -> HotSpotConvergence:
         section = RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
-            quantity=HIDDEN_SECTION_QUANTITY,
+            quantity=quantity,
             value=value,
             message="raw",
         )
