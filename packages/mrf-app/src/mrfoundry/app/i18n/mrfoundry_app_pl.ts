@@ -1231,6 +1231,10 @@
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
     </message>
     <message>
+        <source>The metal is only about {thickness} mm thick at ({place}) mm, a narrow place found on the surface of the model and not on the voxel grid, so the thinnest-wall estimate is too large there. If that place matters, give its thickness as the thinnest wall.</source>
+        <translation>Metal ma tylko około {thickness} mm grubości w punkcie ({place}) mm. To wąskie miejsce znaleziono na powierzchni modelu, a nie na siatce wokseli, więc szacunek najcieńszej ścianki jest tam za duży. Jeśli to miejsce jest istotne, podaj jego grubość jako najcieńszą ściankę.</translation>
+    </message>
+    <message>
         <source>{share} % of the surface lies on sections thinner than {thickness} mm; at most {limit} % is tolerated.</source>
         <translation>{share} % powierzchni leży na przekrojach cieńszych niż {thickness} mm; dopuszcza się najwyżej {limit} %.</translation>
     </message>

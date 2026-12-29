@@ -268,11 +268,18 @@ def test_an_analysis_from_before_a_grid_check_says_that_a_warning_can_be_missing
     )
 
 
-def test_a_grid_check_misses_no_check(overlapping: ToolContext) -> None:
-    """It makes and checks the grids itself."""
-    older = _with_checks_version(_record(overlapping), None)
+@pytest.mark.parametrize("source", ["estimated", "given"])
+def test_a_grid_check_misses_only_the_check_of_an_estimated_wall(
+    overlapping: ToolContext, source: str
+) -> None:
+    """It makes and checks the grids itself, but not the automatic spacing."""
+    older = _with_checks_version(_record(overlapping), None).model_copy(
+        update={"thinnest_wall_source": source}
+    )
     found = _warnings(_with_analyses(overlapping, older), "grid_check")
-    assert found == _warnings(overlapping, "grid_check")
+    others = [one for one in found if one.code != FEWER_GRID_CHECKS_CODE]
+    assert others == list(_warnings(overlapping, "grid_check"))
+    assert len(found) - len(others) == (source == "estimated")
 
 
 @pytest.mark.parametrize("version", [GRID_CHECKS_VERSION, str(int(GRID_CHECKS_VERSION) + 1)])

@@ -139,6 +139,7 @@ from mrfoundry.mesh.material_domain import (
     THIN_CUT_END_QUANTITY,
     WHOLE_BODY_QUANTITY,
 )
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, read_narrow_place_message
 from mrfoundry.mesh.near_bodies import (
     JOINED_BODIES_QUANTITY,
     NEAR_BODIES_QUANTITY,
@@ -1262,6 +1263,17 @@ class FieldPanel(QDockWidget):
                 "wall, so the thinnest-wall estimate may be too large. If that section "
                 "matters, give the thinnest wall thickness explicitly."
             ).format(thickness=self.mm(warning.value)) + self._section_share_text(warning.message)
+        if warning.quantity == NARROW_PLACE_QUANTITY and warning.value is not None:
+            place = read_narrow_place_message(warning.message)
+            return self.tr(
+                "The metal is only about {thickness} mm thick at ({place}) mm, a narrow place "
+                "found on the surface of the model and not on the voxel grid, so the "
+                "thinnest-wall estimate is too large there. If that place matters, give its "
+                "thickness as the thinnest wall."
+            ).format(
+                thickness=self.mm(warning.value),
+                place="?" if place is None else "; ".join(self.number(x) for x in place),
+            )
         if warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(

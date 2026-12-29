@@ -420,8 +420,8 @@ FINER_SPACING_OR_WALL_INSTEAD = (
     "wall in --thinnest-wall-mm"
 )
 ADD_SECTION_THICKNESS = (
-    "if the section next to a thicker one matters, keep --spacing-mm and add the thickness of "
-    "that section with --thinnest-wall-mm"
+    "if the thinner section or place matters, keep --spacing-mm and add its thickness with "
+    "--thinnest-wall-mm"
 )
 
 

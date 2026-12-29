@@ -1,0 +1,498 @@
+"""Narrow places of the metal, found on the surface mesh and not on the voxel grid.
+
+The thinnest-wall estimate reads the distance field of the voxel grid, and the thin-section measure
+of :mod:`mrfoundry.mesh.fill_check` reads samples spread evenly over the surface. Neither sees a
+place that is narrow only at a point or along a line, or whose faces are small: the metal under the
+tip of a drilled hole, at the root of a notch or a groove, beside a small pore, or in a small pin.
+The mesh itself has a corner, an edge or a triangle there, so the search starts from
+these.
+
+**What counts.** Two points of the surface with metal between them are the two sides of a narrow
+place when the ball over the line between them holds no other surface. The line then stands at a
+right angle on both faces, or ends on a corner or an edge, and its length is the diameter of the
+largest ball that fits there. The ball may be cut by :data:`BALL_TOLERANCE` of its radius, because
+the triangles of a round face lie beside the face. Two flat faces with a small angle between them
+pass, too: their ball is cut by ``1 - cos(a)`` when each leans by ``a``, so up to 11.5 degrees
+each. A ball that touches at one side only, or at the faces of a corner, is no narrow place.
+
+**Where the search starts.** The center of every triangle; the middle of every edge between two
+triangles of one plane, which is the center of a rectangle; samples along every edge that points
+into the metal, and its ends. The way into the metal is the normal there, or the mean of the normals
+around the edge or the corner.
+
+**How it goes on.** A ball as wide as the limit asked about is laid against each start. Where it
+holds no other surface, no thinner place begins, and nearly all starts of a thick casting end here.
+Elsewhere it shrinks until it is free, and the start is kept when the ball then reaches an opposite
+face. From a corner a ball also turns while it shrinks, until it touches the surface at one more
+point, because the nearest face can lie at an angle to the mean normal. Where another part of the
+surface cuts the ball over the two ends of a line, that part takes the place of the end nearer to
+it, and the line gets shorter: so the search slides to the narrowest place between two round faces,
+such as crossing bores. The starts are taken in batches, and a place found lowers the limit for the
+batches after it, so a large mesh with many narrow places costs little more than one without.
+
+Every result passes the test of the ball, so a wrong start can miss a place but cannot invent one.
+
+**Limits.** The place has to be reachable from a start: between two round faces that both have few
+triangles, or under a corner whose nearest face lies more than about 60 degrees off its mean normal,
+it can be missed. A pin or a rib lower than it is wide is narrow only near its foot, where no start
+lies: it can go unnamed, and so do raised letters and small pips, which are no walls. The sides of
+the metal must be known, so nothing is searched in a mesh whose triangles are not consistently
+oriented.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+from typing import Final
+
+import numpy as np
+from numpy.typing import NDArray
+
+from mrfoundry.core.units import format_significant, m_to_mm
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.mesh.fill_check import BoundaryTest
+from mrfoundry.native import TriangleBvh
+
+__all__ = [
+    "BALL_TOLERANCE",
+    "NARROW_PLACE_QUANTITY",
+    "NarrowPlace",
+    "narrow_place_warning",
+    "narrowest_place",
+    "read_narrow_place_message",
+]
+
+NARROW_PLACE_QUANTITY: Final = "narrow_place_thickness_m"
+"""Quantity of the warning about a narrow place that the thinnest-wall estimate leaves out."""
+
+BALL_TOLERANCE: Final = 0.02
+"""Share of its radius by which the ball of a narrow place may be cut (module docstring). A
+numerical parameter, not a physical constant."""
+
+_FLAT_COSINE: Final = 1.0 - 1e-6
+"""Cosine of the angle between two triangles from which on they count as one plane."""
+
+_SAMPLES_PER_LIMIT: Final = 4.0
+"""Samples along an edge for each length of the limit."""
+
+_MAX_EDGE_SAMPLES: Final = 50
+_TRACE_STEPS: Final = 40
+"""Steps along the end of a line to the opposite face. A line that needs more grazes the face."""
+
+_OPPOSITE_COSINE: Final = 0.9
+"""Cosine of the angle to the way into the metal up to which a surface point counts as nearly
+opposite. Two faces that lean more to each other form an edge, and the line slides into it."""
+
+_FIRST_BATCH: Final = 2048
+_BATCH_GROWTH: Final = 8
+"""The starts are taken in batches spread over the mesh, each this many times larger than the one
+before: a place found early lowers the limit for the rest."""
+
+_SHRINK_ROUNDS: Final = 12
+_SLIDE_ROUNDS: Final = 12
+_SETTLED: Final = 1e-3
+"""Relative change below which a ball or a line counts as settled."""
+
+_BOUNDARY_BATCH: Final = 256
+
+
+@dataclass(frozen=True)
+class NarrowPlace:
+    """A narrow place of the metal.
+
+    Attributes:
+        thickness_m: Distance between its two sides.
+        center_m: The point halfway between them.
+    """
+
+    thickness_m: float
+    center_m: tuple[float, float, float]
+
+
+@dataclass
+class _Starts:
+    points: NDArray[np.float64]
+    inward: NDArray[np.float64]
+    triangle: NDArray[np.int64]
+    corner: NDArray[np.bool_]
+
+    def of(self, keep: NDArray[np.bool_] | NDArray[np.int64]) -> _Starts:
+        return _Starts(self.points[keep], self.inward[keep], self.triangle[keep], self.corner[keep])
+
+
+@dataclass
+class _Lines:
+    """Lines through the metal: both ends and the triangle of each."""
+
+    start: NDArray[np.float64]
+    start_triangle: NDArray[np.int64]
+    end: NDArray[np.float64]
+    end_triangle: NDArray[np.int64]
+
+    def of(self, keep: NDArray[np.bool_] | NDArray[np.int64]) -> _Lines:
+        return _Lines(
+            self.start[keep], self.start_triangle[keep], self.end[keep], self.end_triangle[keep]
+        )
+
+    @classmethod
+    def join(cls, parts: list[_Lines]) -> _Lines:
+        return cls(
+            np.concatenate([part.start for part in parts]),
+            np.concatenate([part.start_triangle for part in parts]),
+            np.concatenate([part.end for part in parts]),
+            np.concatenate([part.end_triangle for part in parts]),
+        )
+
+    @property
+    def length(self) -> NDArray[np.float64]:
+        length: NDArray[np.float64] = np.linalg.norm(self.end - self.start, axis=1)
+        return length
+
+    @property
+    def center(self) -> NDArray[np.float64]:
+        center: NDArray[np.float64] = 0.5 * (self.start + self.end)
+        return center
+
+
+def _dot(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:
+    product: NDArray[np.float64] = np.einsum("ij,ij->i", a, b)
+    return product
+
+
+def _closest_on(points: NDArray[np.float64], triangles: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The point of each triangle that is closest to the point of the same row."""
+    normal = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    squared = _dot(normal, normal)
+    inside = squared > 0.0
+    squared[~inside] = 1.0
+    foot = points - (_dot(points - triangles[:, 0], normal) / squared)[:, None] * normal
+    nearest = np.full(len(points), np.inf)
+    closest = np.empty_like(points)
+    for k in range(3):
+        start, end = triangles[:, k], triangles[:, (k + 1) % 3]
+        edge = end - start
+        inside &= _dot(np.cross(edge, foot - start), normal) >= 0.0
+        length = _dot(edge, edge)
+        length[length == 0.0] = 1.0
+        along = np.clip(_dot(points - start, edge) / length, 0.0, 1.0)
+        on_edge = start + along[:, None] * edge
+        distance = _dot(points - on_edge, points - on_edge)
+        nearer = distance < nearest
+        nearest[nearer] = distance[nearer]
+        closest[nearer] = on_edge[nearer]
+    closest[inside] = foot[inside]
+    return closest
+
+
+class _Surface:
+    """The nearest surface point of many points at once."""
+
+    def __init__(self, mesh: SurfaceMesh, threads: int) -> None:
+        self.triangles = mesh.triangles_m
+        self._tree = TriangleBvh(mesh.vertices_m, mesh.faces)
+        self._threads = threads
+
+    def distance(self, points: NDArray[np.float64]) -> NDArray[np.float64]:
+        return self._tree.nearest(points, threads=self._threads)[0]
+
+    def nearest_triangle(
+        self, points: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+        distance, triangle = self._tree.nearest(points, threads=self._threads)
+        return distance, triangle.astype(np.int64)
+
+    def nearest(
+        self, points: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.int64]]:
+        distance, triangle = self.nearest_triangle(points)
+        return distance, _closest_on(points, self.triangles[triangle]), triangle
+
+
+def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: float) -> _Starts:
+    """The points the search starts from (module docstring)."""
+    vertices, faces = mesh.vertices_m, mesh.faces.astype(np.int64)
+    used = np.flatnonzero(_dot(inward_normals, inward_normals) > 0.0)  # those with an area
+    faces, normals = faces[used], inward_normals[used]
+    points = [vertices[faces].mean(axis=1)]
+    inward = [normals]
+    index = [used]
+
+    ends = np.concatenate([faces[:, [k, (k + 1) % 3]] for k in range(3)])
+    opposite = np.concatenate([faces[:, (k + 2) % 3] for k in range(3)])
+    owner = np.tile(np.arange(len(faces)), 3)
+    ends = np.sort(ends, axis=1)
+    order = np.lexsort((ends[:, 1], ends[:, 0]))
+    ends, opposite, owner = ends[order], opposite[order], owner[order]
+    pair = np.flatnonzero((ends[1:] == ends[:-1]).all(axis=1))
+    first, second, edge = owner[pair], owner[pair + 1], ends[pair]
+    cosine = _dot(normals[first], normals[second])
+    flat = cosine >= _FLAT_COSINE
+    points.append(vertices[edge[flat]].mean(axis=1))
+    inward.append(normals[first[flat]])
+    index.append(used[first[flat]])
+
+    # The second triangle lies on the inner side of the first one at an outer edge of the metal,
+    # and on the outer side where the edge points into it.
+    height = _dot(vertices[opposite[pair + 1]] - vertices[edge[:, 0]], normals[first])
+    mean = normals[first] + normals[second]
+    length = np.linalg.norm(mean, axis=1)
+    into = ~flat & (height < 0.0) & (length > _SETTLED)
+    edge, mean, owner_of = edge[into], mean[into] / length[into, None], first[into]
+    a, b = vertices[edge[:, 0]], vertices[edge[:, 1]]
+    count = np.clip(
+        np.ceil(np.linalg.norm(b - a, axis=1) / limit_m * _SAMPLES_PER_LIMIT), 1, _MAX_EDGE_SAMPLES
+    ).astype(np.int64)
+    row = np.repeat(np.arange(len(edge)), count)
+    along = (np.arange(len(row)) - np.repeat(np.cumsum(count) - count, count) + 0.5) / count[row]
+    points.append(a[row] + along[:, None] * (b - a)[row])
+    inward.append(mean[row])
+    index.append(used[owner_of[row]])
+
+    corners = np.unique(edge)
+    total = np.zeros_like(vertices)
+    some = np.zeros(len(vertices), dtype=np.int64)
+    for k in range(3):
+        one = vertices[faces[:, (k + 1) % 3]] - vertices[faces[:, k]]
+        two = vertices[faces[:, (k + 2) % 3]] - vertices[faces[:, k]]
+        angle = np.arctan2(np.linalg.norm(np.cross(one, two), axis=1), _dot(one, two))
+        np.add.at(total, faces[:, k], angle[:, None] * normals)
+        some[faces[:, k]] = used
+    length = np.linalg.norm(total[corners], axis=1)
+    corners, length = corners[length > _SETTLED], length[length > _SETTLED]
+    points.append(vertices[corners])
+    inward.append(total[corners] / length[:, None])
+    index.append(some[corners])
+
+    corner = np.zeros(sum(map(len, points)), dtype=bool)
+    corner[len(corner) - len(corners) :] = True
+    return _Starts(np.concatenate(points), np.concatenate(inward), np.concatenate(index), corner)
+
+
+def _straight(surface: _Surface, starts: _Starts, limit_m: float, least_m: float) -> _Lines:
+    """The lines from the starts to the opposite face.
+
+    A ball that touches the start shrinks until no surface cuts it by more than the tolerance. A
+    surface point ``q`` cuts the balls between two radii by more than that, so the next ball has the
+    smaller of the two and no free ball is jumped over. The opposite face of a narrow place then
+    stands at the far end of the ball. Where the last cut came from a point nearly opposite, the
+    line to that point is taken as well, for :func:`_free` to slide.
+    """
+    count = len(starts.points)
+    radius = np.full(count, 0.5 * limit_m)
+    contact = np.full_like(starts.points, np.nan)
+    contact_triangle = np.zeros(count, dtype=np.int64)
+    cut = BALL_TOLERANCE * (2.0 - BALL_TOLERANCE)
+    active = np.arange(count)
+    for _ in range(_SHRINK_ROUNDS):
+        if len(active) == 0:
+            break
+        center = starts.points[active] + radius[active, None] * starts.inward[active]
+        distance, triangle = surface.nearest_triangle(center)
+        inside = distance < radius[active] * (1.0 - BALL_TOLERANCE) * (1.0 - _SETTLED)
+        active, triangle = active[inside], triangle[inside]
+        touched = _closest_on(center[inside], surface.triangles[triangle])
+        contact[active], contact_triangle[active] = touched, triangle
+        line = touched - starts.points[active]
+        across = _dot(line, starts.inward[active])
+        root = np.sqrt(np.maximum(across**2 - cut * _dot(line, line), 0.0))
+        radius[active] = np.minimum(radius[active], (across - root) / cut)
+        active = active[2.0 * radius[active] > least_m]
+    # A ball that was never cut has no opposite face, or one within the tolerance of the limit.
+    large = np.isfinite(contact[:, 0]) & (2.0 * radius > least_m)
+
+    along = 2.0 * radius * (1.0 - BALL_TOLERANCE)
+    farthest = 2.0 * radius * (1.0 + BALL_TOLERANCE)
+    arrived = np.zeros(count, dtype=bool)
+    active = np.flatnonzero(large)
+    for _ in range(_TRACE_STEPS):
+        if len(active) == 0:
+            break
+        distance = surface.distance(
+            starts.points[active] + along[active, None] * starts.inward[active]
+        )
+        done = distance <= least_m
+        arrived[active[done]] = True
+        along[active[~done]] += distance[~done]
+        active = active[~done]
+        active = active[along[active] < farthest[active]]
+    row = np.flatnonzero(arrived)
+    _, end, triangle = surface.nearest(starts.points[row] + along[row, None] * starts.inward[row])
+
+    line = contact - starts.points
+    length = np.linalg.norm(line, axis=1)
+    opposite = np.flatnonzero(large & (_dot(line, starts.inward) > _OPPOSITE_COSINE * length))
+    return _Lines.join(
+        [
+            _Lines(starts.points[row], starts.triangle[row], end, triangle),
+            _Lines(
+                starts.points[opposite],
+                starts.triangle[opposite],
+                contact[opposite],
+                contact_triangle[opposite],
+            ),
+        ]
+    )
+
+
+def _shrinking(surface: _Surface, starts: _Starts, limit_m: float, least_m: float) -> _Lines:
+    """The lines from the corners to where a ball through the corner touches the surface."""
+    inward = starts.inward.copy()
+    radius = np.full(len(inward), 0.5 * limit_m)
+    end = np.full_like(starts.points, np.nan)
+    triangle = np.zeros(len(inward), dtype=np.int64)
+    active = np.arange(len(inward))
+    for step in range(_SHRINK_ROUNDS):
+        if len(active) == 0:
+            break
+        center = starts.points[active] + radius[active, None] * inward[active]
+        distance, touched, index = surface.nearest(center)
+        line = touched - starts.points[active]
+        length = np.linalg.norm(line, axis=1)
+        inside = (distance < radius[active] * (1.0 - 0.1 * _SETTLED)) & (length > least_m)
+        active, line, length = active[inside], line[inside], length[inside]
+        end[active], triangle[active] = touched[inside], index[inside]
+        across = np.maximum(_dot(line, inward[active]), np.finfo(np.float64).tiny)
+        new = 0.5 * length**2 / across
+        if step >= 2:  # by now the ball touches the face it will end on
+            inward[active] = line / length[:, None]
+            new = 0.5 * length
+        old = radius[active]
+        radius[active] = np.minimum(new, old)
+        active = active[radius[active] < old * (1.0 - _SETTLED)]
+    row = np.flatnonzero(np.isfinite(end[:, 0]))
+    return _Lines(starts.points[row], starts.triangle[row], end[row], triangle[row])
+
+
+def _free(surface: _Surface, lines: _Lines, limit_m: float, least_m: float) -> _Lines:
+    """The lines whose ball holds no other surface, after sliding to the narrowest place."""
+    found = []
+    for _ in range(_SLIDE_ROUNDS):
+        length = lines.length
+        lines = lines.of((length < limit_m) & (length > least_m))
+        if len(lines.start) == 0:
+            break
+        length, center = lines.length, lines.center
+        distance, cut, triangle = surface.nearest(center)
+        free = distance >= 0.5 * length * (1.0 - BALL_TOLERANCE)
+        found.append(lines.of(free))
+        lines, cut, triangle = lines.of(~free), cut[~free], triangle[~free]
+        nearer_start = np.linalg.norm(cut - lines.start, axis=1) < np.linalg.norm(
+            cut - lines.end, axis=1
+        )
+        lines.start = np.where(nearer_start[:, None], cut, lines.start)
+        lines.start_triangle = np.where(nearer_start, triangle, lines.start_triangle)
+        lines.end = np.where(nearer_start[:, None], lines.end, cut)
+        lines.end_triangle = np.where(nearer_start, lines.end_triangle, triangle)
+    return _Lines.join(found) if found else lines
+
+
+def narrowest_place(
+    surface_mesh: SurfaceMesh,
+    limit_m: float,
+    inward_normals: NDArray[np.float64],
+    *,
+    on_boundary: BoundaryTest | None = None,
+    threads: int = 1,
+) -> NarrowPlace | None:
+    """The narrowest place of the metal that is thinner than a limit (module docstring).
+
+    Args:
+        surface_mesh: The closed surface of the casting.
+        limit_m: Only places thinner than this are searched.
+        inward_normals: Unit normal of every triangle toward the metal, zero for one without area.
+        on_boundary: Which surface points lie on the boundary of the material; ``None`` when
+            every point does.
+        threads: Number of threads for the distances. The result does not depend on it.
+
+    Returns:
+        The place, or ``None`` when none was found.
+    """
+    if not limit_m > 0.0:
+        return None
+    surface = _Surface(surface_mesh, threads)
+    starts = _starts(surface_mesh, inward_normals, limit_m)
+    least_m = max(surface_mesh.contact_tolerance_m, limit_m * _SETTLED**2)
+    order = np.random.default_rng(0).permutation(len(starts.points))
+    place: NarrowPlace | None = None
+    first, size = 0, _FIRST_BATCH
+    while first < len(order) and limit_m > least_m:
+        # In the order of the mesh, whose neighbors lie side by side: the tree is faster so.
+        batch = starts.of(np.sort(order[first : first + size]))
+        first, size = first + size, size * _BATCH_GROWTH
+        found = _narrowest_of(surface, batch, limit_m, least_m, on_boundary)
+        if found is not None:
+            place, limit_m = found, found.thickness_m
+    return place
+
+
+def _narrowest_of(
+    surface: _Surface,
+    starts: _Starts,
+    limit_m: float,
+    least_m: float,
+    on_boundary: BoundaryTest | None,
+) -> NarrowPlace | None:
+    """The narrowest place that is thinner than the limit and found from some of the starts."""
+    corners = starts.of(starts.corner)
+    lines = _free(
+        surface,
+        _Lines.join(
+            [
+                _straight(surface, starts, limit_m, least_m),
+                _shrinking(surface, corners, limit_m, least_m),
+            ]
+        ),
+        limit_m,
+        least_m,
+    )
+    order = np.argsort(lines.length, kind="stable")
+    for first in range(0, len(order), _BOUNDARY_BATCH):
+        batch = lines.of(order[first : first + _BOUNDARY_BATCH])
+        if on_boundary is not None:
+            batch = batch.of(
+                on_boundary(batch.start, batch.start_triangle)
+                & on_boundary(batch.end, batch.end_triangle)
+            )
+        if len(batch.start):
+            x, y, z = batch.center[0].tolist()
+            return NarrowPlace(float(batch.length[0]), (x, y, z))
+    return None
+
+
+_THICKNESS_DIGITS: Final = 3
+_PLACE_DECIMALS: Final = 1
+_MESSAGE: Final = re.compile(r"only about \S+ mm thick at \((\S+), (\S+), (\S+)\) mm")
+
+
+def _coordinate_mm(coordinate_m: float) -> str:
+    text = f"{m_to_mm(coordinate_m):.{_PLACE_DECIMALS}f}".rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
+def narrow_place_warning(place: NarrowPlace, estimate_m: float) -> RuleWarning:
+    """The warning about a place thinner than the thinnest-wall estimate allows (rule 11)."""
+    where = ", ".join(_coordinate_mm(x) for x in place.center_m)
+    thickness_text = format_significant(m_to_mm(place.thickness_m), _THICKNESS_DIGITS)
+    estimate_text = format_significant(m_to_mm(estimate_m), _THICKNESS_DIGITS)
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=NARROW_PLACE_QUANTITY,
+        value=place.thickness_m,
+        valid_range=ValidityRange(min=estimate_m, max=math.inf, unit="m"),
+        message=(
+            f"the metal is only about {thickness_text} mm thick at ({where}) mm, a narrow place "
+            "found on the surface of the model and not on the voxel grid, so the thinnest-wall "
+            f"estimate ({estimate_text} mm) is too large there; if that place is relevant, give "
+            "its thickness as the thinnest wall"
+        ),
+    )
+
+
+def read_narrow_place_message(message: str) -> tuple[str, str, str] | None:
+    """The coordinates in mm in a message of :func:`narrow_place_warning`; ``None`` for any other
+    text. A stored warning keeps only its message and one value."""
+    found = _MESSAGE.search(message)
+    return None if found is None else (found[1], found[2], found[3])
