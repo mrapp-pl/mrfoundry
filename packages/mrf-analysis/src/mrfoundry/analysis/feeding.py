@@ -89,9 +89,9 @@ Method
    body that only stands beside the route is none, though a neck next to it can read too wide. The
    routes, the radii and the deficits stay the same. For an unfed zone the nearest body that the
    grid kept apart from its own is given (:attr:`FeedingRoute.kept_apart`), and for a fed zone whose
-   route crosses no gap the nearest one with a riser: its riser may be drawn already, without
-   touching, and the route then goes a long way round to another. A gap in or next to a
-   riser zone that no route and no kept-apart body names is given by
+   route crosses no gap the nearest one with a riser that stands at this zone: its riser may be
+   drawn already, without touching, and the route then goes a long way round to another. A gap in or
+   next to a riser zone that no route and no kept-apart body names is given by
    :attr:`FeedingAnalysis.riser_gaps`: that riser may not touch the casting. The gap to a riser
    is given at any width (:func:`~mrfoundry.analysis.body_gaps.with_far_risers`). All of this is
    only known on a field with its surface mesh.
@@ -351,8 +351,8 @@ class FeedingRoute:
             when no mesh tells.
         kept_apart: The nearest body that the voxel grid kept apart from that of the zone (module
             docstring, step 7). For an unfed zone, one with a riser zone first; for a fed zone,
-            only one with a riser zone, and only when ``gaps`` is empty. ``None`` when there is
-            none or when no mesh tells.
+            only one with a riser zone that stands at this zone, and only when ``gaps`` is empty.
+            ``None`` when there is none or when no mesh tells.
     """
 
     zone: int
@@ -763,17 +763,14 @@ def _body_gaps(
     body_of_zone = body_of_cells(field, body_of_face, spots)
     joined = frozenset(pair.bodies for pair in pairs if pair.joined)
     pairs = with_far_risers(field, body_of_face, pairs, body_of_zone, risers)
-    asking = [
-        zone
-        for zone in range(1, len(spots) + 1)
-        if zone not in risers and not _gaps_along(paths.get(zone, ()), after)
-    ]
-    nearest = partial(zone_nearest, field, analysis.zones)
-    kept_apart = {
-        zone: near
-        for zone, near in kept_apart_neighbors(pairs, body_of_zone, asking, risers, nearest).items()
-        if near.has_riser or zone not in paths
-    }
+    kept_apart = kept_apart_neighbors(
+        pairs,
+        body_of_zone,
+        [z for z in range(1, len(spots) + 1) if z not in risers and z not in paths],
+        risers,
+        partial(zone_nearest, field, analysis.zones),
+        fed=[zone for zone, path in paths.items() if not _gaps_along(path, after)],
+    )
     named = {gap.bodies for gaps in after.values() for gap in gaps}
     named |= {near.bodies for near in kept_apart.values()}
     at_risers = riser_gaps(field, analysis.zones, pairs, contacts, body_of_zone, risers, named)

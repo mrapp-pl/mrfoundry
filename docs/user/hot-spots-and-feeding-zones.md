@@ -473,10 +473,11 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   riser, so it is not fed. Zone N, which carries a riser, lies behind a gap of N mm at N; N;
   N mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and
   repeat the analysis. If the gap is meant, add a riser to this zone." The words about a riser are
-  left out when a body closer than two voxel edges is near and none so close has one. A body with a
-  riser is named at any distance, because a fine grid must not hide the gap: when it is another
-  casting of the same file, the last sentence holds. A body so thin that it has no feeding zone is
-  not named.
+  left out when no riser is found this way: the program looks for one among the bodies closer than
+  two voxel edges, among the bodies whose zones all carry risers and that stand nearest to this
+  part, and, when neither gives any body, among all others. So a riser is named at any distance, and
+  a fine grid does not hide the gap. When it belongs to another casting of the same file, the last
+  sentence holds. A body so thin that it has no feeding zone is not named.
 - **Route across a gap.** "The route from this feeding zone to the riser leads across a gap between
   two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and
   repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its
@@ -504,8 +505,8 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
   every fed zone whose route crosses no gap, because two touching zones are always two hot spots
   whose neck is thinner than the lower one. It is not a pass/fail test; its number is how much
-  padding the weakest neck would need. When a riser stands beside the casting without
-  touching it, the app adds: "But zone N, which carries a riser, lies behind a gap of N mm at N; N;
+  padding the weakest neck would need. When a riser stands at this zone without
+  touching the casting, the app adds: "But zone N, which carries a riser, lies behind a gap of N mm at N; N;
   N mm between two separate bodies. If it is meant to feed this casting, do not pad a neck: merge
   them in CAD and repeat the analysis." `mrf hot-spots` says the same. When a zone farther from the riser on the route is thicker
   than a zone nearer to it (a radius inversion), the app adds: "Zone A, farther from the riser, is
