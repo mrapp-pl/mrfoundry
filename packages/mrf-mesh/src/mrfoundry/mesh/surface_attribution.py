@@ -943,13 +943,14 @@ def _coplanar_partners(
 
     A shell that crosses itself can hold both copies. There the partners are also the earlier
     triangles of the shell itself, by the number of the ``whole`` triangle each is a part of. Of
-    these, any triangle has one nearly in its plane, itself, and the centroids of the long triangles
-    of a bar lie closer than their radii, so these pairs come from the boxes of the triangles in a
-    frame along the bar (:func:`~mrfoundry.geometry.turned_boxes.near_pairs_of_one_shell`,
-    issue #2711), in the chunks of that search. A pair is lost where rounding tilts a plane by more
-    than twice the radius of the search for its triangles; then both copies count.
-
-    A partner that no point of the triangle can lie on is left out (:func:`_reaches`).
+    these, any triangle has one nearly in its plane, itself, so the trees hold the centroids and the
+    planes of all of them. The centroids of the long triangles of a bar lie closer than their radii,
+    which leaves most pairs of a wall. Where that costs more, the pairs come from the boxes of the
+    triangles instead, in a frame along the bar if that is faster (:class:`_OneShellSearch`,
+    :func:`~mrfoundry.geometry.turned_boxes.near_pairs_of_one_shell`, issue #2711). These leave out
+    a partner that no point of the triangle can lie on (:func:`_reaches`). A pair is lost where
+    rounding tilts a plane by more than twice the radius of the search for its triangles; then both
+    copies count.
     """
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
