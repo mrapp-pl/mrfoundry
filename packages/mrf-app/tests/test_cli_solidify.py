@@ -321,6 +321,17 @@ def test_without_an_open_top_the_direction_that_is_up_is_not_named(bench: Bench)
     assert "input up" not in out
 
 
+def test_the_line_of_the_voxel_size_says_what_set_it(bench: Bench) -> None:
+    automatic = INPUTS.replace("spacing_m = 0.005\n", "")
+    assert automatic != INPUTS
+    bench.write(automatic)
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    text = _lines(out)["voxel size"]
+    assert text.endswith(" mm (from the cell budget: finer than the thinnest wall needs)")
+    assert "estimate duration" in _lines(out)
+
+
 # --- the values of the materials ----------------------------------------------------------
 
 TABLE_RANGE = "from 200 to 2500 K (-73.15 to 2226.85 degC)"

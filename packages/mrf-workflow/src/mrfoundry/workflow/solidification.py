@@ -142,7 +142,7 @@ from enum import StrEnum
 from functools import partial
 from numbers import Integral, Real
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Any, Final, Literal, Protocol
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -217,6 +217,7 @@ from mrfoundry.workflow.model_import import (
 )
 
 __all__ = [
+    "AUTO_SPACING_CELL_BUDGET",
     "CASTING_BODY_NAME",
     "METAL_BYTES_PER_CELL",
     "MOLD_HEIGHT_QUANTITY",
@@ -256,6 +257,7 @@ __all__ = [
     "SolidificationInputs",
     "SolidificationOrder",
     "SolidificationRun",
+    "SpacingSource",
     "StopRequest",
     "compare_risers_with_casting",
     "prepare_solidification",
@@ -263,7 +265,7 @@ __all__ = [
 ]
 
 WORKFLOW_NAME: Final = "mrfoundry.workflow.run_solidification"
-WORKFLOW_VERSION: Final = "1"
+WORKFLOW_VERSION: Final = "2"
 """Version of this step. Bump it whenever the same input would give other results."""
 
 STAGE_MATERIAL_DOMAIN: Final = "material_domain"
@@ -333,6 +335,17 @@ TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
 
+AUTO_SPACING_CELL_BUDGET: Final = 500_000
+"""Cells, with the mold, that an automatic voxel spacing uses even where the thinnest wall needs
+fewer.
+
+A software parameter, not a physical constant: a compromise between error and run time, chosen from
+runs of 11 castings with invented materials. Four voxels across the thinnest wall alone gave a last
+solidification time that was up to 27 % too long on small compact castings, after less than a
+second. With this many cells it was 2 to 4 % for the same ones, in one to two minutes. It is a
+number of cells and not a time, so that the same input gives the same result on every computer.
+"""
+
 MIN_VOXELS_LEFT_ACROSS_WALL: Final = 2.0
 """Fewest voxels across the thinnest wall for a spacing that the cell limit sets, not the caller.
 
@@ -342,6 +355,10 @@ contact with the mold, and the grid can make the wall a third thinner or thicker
 invented materials the last solidification time of a tray with 4 mm walls was 17 % too long with 2
 voxels and 86 % with 1.5.
 """
+
+type SpacingSource = Literal["given", "thinnest_wall", "cell_budget", "cell_limit"]
+"""What set the voxel spacing: the caller, the thinnest wall, :data:`AUTO_SPACING_CELL_BUDGET` or
+the limit ``max_cells``."""
 
 PROGRESS_INTERVAL_S: Final = 0.2
 """Shortest wall-clock time between two reports of the progress. A numerical parameter: short for
@@ -958,10 +975,12 @@ class PreparedSolidification:
     Attributes:
         domain: the domain of casting and mold.
         estimate: what the run will take.
+        spacing_source: what set the voxel spacing.
     """
 
     domain: GeneratedMaterialDomain
     estimate: RunEstimate
+    spacing_source: SpacingSource
     _inputs: SolidificationInputs
     _materials: Mapping[str, ResolvedMaterial]
     _pour: _Temperature
@@ -1173,7 +1192,9 @@ def prepare_solidification(
         for body in bodies
     ]
 
-    def fitting_m(which: Sequence[DomainBody] = domain_bodies) -> float | None:
+    def fitting_m(
+        which: Sequence[DomainBody] = domain_bodies, max_cells: int = limits.max_cells
+    ) -> float | None:
         return fitting_spacing_m(
             which,
             mesh.bounds_m,
@@ -1181,7 +1202,7 @@ def prepare_solidification(
             open_tops=open_tops,
             up=up,
             mold_above_open_top_m=inputs.mold_above_open_top_m,
-            max_cells=limits.max_cells,
+            max_cells=max_cells,
         )
 
     try:
@@ -1195,7 +1216,22 @@ def prepare_solidification(
         if inputs.spacing_m is None:
             raise
         raise _with_fitting_spacing(error, fitting_m(), mesh) from None
-    if inputs.spacing_m is None and not finer_spacing_possible(grid.warnings):
+    source: SpacingSource = "given" if inputs.spacing_m is not None else "thinnest_wall"
+    if source == "thinnest_wall" and finer_spacing_possible(grid.warnings):
+        budget_m = fitting_m(max_cells=min(AUTO_SPACING_CELL_BUDGET, limits.max_cells))
+        if budget_m is not None and budget_m < grid.grid.max_spacing_m:
+            source = "cell_budget"
+            grid = replace(
+                generate_voxel_grid(
+                    mesh,
+                    budget_m,
+                    thinnest_wall_m=inputs.thinnest_wall_m,
+                    max_cells=limits.max_cells,
+                ),
+                spacing_mode="auto",
+            )
+    elif source == "thinnest_wall":
+        source = "cell_limit"
         _require_two_voxels_across_wall(
             grid, f"the casting alone reaches max_cells={limits.max_cells}", "raise max_cells"
         )
@@ -1234,6 +1270,7 @@ def prepare_solidification(
             and ((with_m := fitting_m([*metal, body])) is None or with_m > without_m)
         ]
         grid = _coarser_grid(mesh, grid, too_large, fitting_m(), limits, long)
+        source = "cell_limit"
         domain = domain_on(grid)
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
@@ -1257,6 +1294,7 @@ def prepare_solidification(
     return PreparedSolidification(
         domain=domain,
         estimate=estimate,
+        spacing_source=source,
         _inputs=inputs,
         _materials=given.materials,
         _pour=given.pour,
@@ -1277,6 +1315,7 @@ def prepare_solidification(
             limits,
             estimate,
             resolver,
+            source,
         ),
         _timings_s=stages.timings_s,
     )
@@ -2490,6 +2529,7 @@ def _provenance(
     limits: RunLimits,
     estimate: RunEstimate,
     resolver: ProfileResolver | None,
+    spacing_source: SpacingSource,
 ) -> dict[str, Any]:
     model: dict[str, Any] | None = None
     if project is not None and imported is not None:
@@ -2547,6 +2587,7 @@ def _provenance(
                 for point in inputs.thermocouples
             ],
         },
+        "spacing": {"source": spacing_source, "cell_budget": AUTO_SPACING_CELL_BUDGET},
         "grid": grid.to_provenance(),
         "limits": {name: _plain(value) for name, value in asdict(limits).items()},
         "estimate": asdict(estimate),

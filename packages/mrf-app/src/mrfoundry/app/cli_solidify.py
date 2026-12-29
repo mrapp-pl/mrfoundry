@@ -97,6 +97,7 @@ if TYPE_CHECKING:
         SolidificationRun,
         SourcedValue,
     )
+    from mrfoundry.workflow.solidification import SpacingSource
 
 __all__ = [
     "add_solidify_parser",
@@ -137,6 +138,14 @@ _PROPERTIES: Final[Mapping[str, str]] = {
 
 _ONLY_CHECKED: Final = ("liquidus_temperature_k", "solidus_temperature_k")
 """Properties that a run only checks when the alloy has a ``solid_fraction`` table."""
+
+_SPACING_SOURCE_TEXTS: Final[Mapping[SpacingSource, str]] = {
+    "given": "",
+    "thinnest_wall": " (from the thinnest wall)",
+    "cell_budget": " (from the cell budget: finer than the thinnest wall needs)",
+    "cell_limit": " (from the cell limit: coarser than the thinnest wall needs)",
+}
+"""What set the voxel size, after it in its line."""
 
 _LOST_FIELDS: Final = (
     "without a results file (-o) the curves of the thermocouples and the fields at output_times_s "
@@ -366,7 +375,8 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
             *input_lines(given, bodies.bodies, prepared.domain.open_tops),
             *material_lines(given, prepared.domain.domain, resolver.materials),
             f"casting size in voxels: {_size(casting_size_m(prepared.domain.domain))}",
-            f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm",
+            f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm"
+            + _SPACING_SOURCE_TEXTS[prepared.spacing_source],
             *estimate_lines(
                 estimate_rows(prepared.estimate), may_end_earlier=given.stop_when_solid
             ),

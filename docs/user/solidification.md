@@ -163,6 +163,10 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
   sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
   first run, so that the estimate of the finer run is realistic.
+- Without `spacing_m` the program takes voxels fine enough for at least 4 across the thinnest wall, and finer ones
+  where the casting with its mold then still has at most about 500,000 of them. The line `voxel size:` says which
+  of the two it was. Four voxels across the wall can give a time that is 5 to 25 % too long, and the mean freezing
+  time is then more wrong than the last one. Thin castings gain nothing from the 500,000: there the 4 voxels need more.
 - Run the final variant with two voxel sizes. If the times differ much, both are still inexact.
 
 ### Metal that no riser reaches
@@ -261,9 +265,9 @@ profile has every material of the run. **Material > Alloy** has no alloys to off
 
 A model that is cut in half at a plane of symmetry needs about half of the time and memory **with the same
 voxel size**. So give the voxel size of the whole model as `spacing_m`. Without it the program chooses one
-from the thinnest wall, and a wall or riser that is cut along its middle counts as only half as thick. The
-voxels can then be half as large, the run can take longer than that of the whole model, and the two times
-cannot be compared.
+from the thinnest wall or from its 500,000 voxels. A wall or riser that is cut along its middle then counts as
+only half as thick, and half a model leaves room for finer voxels. The run can then take longer than that of the
+whole model, and the two times cannot be compared.
 
 To find the value, make an estimate of the whole model and look at the line `voxel size:`, which gives the
 size along x, y and z. Take the largest number, raise its last digit by one unless it is a round number,
@@ -299,7 +303,7 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 #mold_temperature_k = { value = ..., source_keys = ["..."] }  # without it: that of the profile
 #alloy_id = "..."                # without it: the alloy of the project
 #mold_type = "..."               # for values of the profile that depend on it
-#spacing_m = ...                 # voxel edge; without it: chosen from the thinnest wall and the cell limit
+#spacing_m = ...                 # voxel edge; without it: chosen by the program (see "Read the result")
 #thinnest_wall_m = ...           # a known wall, instead of the estimate of the program
 #stop_when_solid = ...           # false goes on to end_time_s when all metal is solid
 #output_times_s = [..., ...]     # times at which the fields are stored as well

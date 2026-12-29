@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, cast
+from unittest.mock import patch
 
 import h5py
 import numpy as np
@@ -114,6 +115,7 @@ from mrfoundry.workflow import (
     prepare_solidification,
     run_solidification,
     save_solidification_run,
+    solidification,
 )
 from mrfoundry.workflow import solidification as module
 from mrfoundry.workflow.distance_analysis import _rule_warning
@@ -2230,14 +2232,52 @@ def test_the_cell_limit_holds_for_the_grid_and_the_domain() -> None:
 
 
 def _automatic(mesh: SurfaceMesh, max_cells: int, **changes: Any) -> PreparedSolidification:
+    """Without the cell budget, so that only the thinnest wall and the limit count."""
     limits = RunLimits(max_cells=max_cells)
-    return prepare_solidification(mesh, inputs(spacing_m=None, **changes), limits=limits)
+    with patch.object(solidification, "AUTO_SPACING_CELL_BUDGET", 1):
+        return prepare_solidification(mesh, inputs(spacing_m=None, **changes), limits=limits)
+
+
+def test_an_automatic_spacing_uses_the_cell_budget() -> None:
+    wall = _automatic(CUBE.mesh, 100_000_000)
+    prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=None))
+    assert (wall.spacing_source, prepared.spacing_source) == ("thinnest_wall", "cell_budget")
+    cells = prepared.domain.domain.cell_count
+    assert 400_000 < cells <= solidification.AUTO_SPACING_CELL_BUDGET == 500_000
+    assert wall.domain.domain.cell_count < 0.01 * cells
+    provenance = prepared._provenance
+    assert provenance["spacing"] == {"source": "cell_budget", "cell_budget": 500_000}
+    assert provenance["grid"]["generation"]["spacing_mode"] == "auto"
+
+
+def test_the_cell_budget_makes_no_grid_coarser() -> None:
+    """Four voxels across a wall of 2 mm need more cells than the budget."""
+    thin = box((0.0, 0.0, 0.0), (0.1, 0.1, 0.002))
+    prepared = prepare_solidification(thin, inputs(spacing_m=None))
+    assert prepared.spacing_source == "thinnest_wall"
+    assert prepared.domain.domain.cell_count > solidification.AUTO_SPACING_CELL_BUDGET
+    wall = _automatic(thin, 100_000_000)
+    assert prepared.domain.domain.spacing_m == wall.domain.domain.spacing_m
+
+
+def test_the_cell_budget_stays_within_the_cell_limit() -> None:
+    limits = RunLimits(max_cells=50_000)
+    prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=None), limits=limits)
+    assert prepared.spacing_source == "cell_budget"
+    assert 30_000 < prepared.domain.domain.cell_count <= 50_000
+
+
+def test_a_given_spacing_ignores_the_cell_budget() -> None:
+    prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=0.01))
+    assert prepared.spacing_source == "given"
+    assert prepared.domain.domain.spacing_m == pytest.approx((0.01, 0.01, 0.01))
 
 
 def test_an_automatic_spacing_that_fits_with_the_sand_is_kept() -> None:
     """Issue #3041: only a domain above the limit gets another grid."""
     free = _automatic(PLATE.mesh, 100_000_000)
     exact = _automatic(PLATE.mesh, free.domain.domain.cell_count)
+    assert exact.spacing_source == "thinnest_wall"
     assert exact.domain.domain.spacing_m == free.domain.domain.spacing_m
     assert "spacing_m" not in {w.quantity for w in exact.warnings}
 
@@ -2248,6 +2288,7 @@ def test_an_automatic_spacing_makes_room_for_the_sand(max_cells: int) -> None:
     free = _automatic(PLATE.mesh, 100_000_000)
     prepared = _automatic(PLATE.mesh, max_cells)
     domain = prepared.domain.domain
+    assert prepared.spacing_source == "cell_limit"
     assert domain.cell_count <= max_cells < free.domain.domain.cell_count
     (limited,) = [w for w in prepared.warnings if w.quantity == "spacing_m"]
     assert limited.value == pytest.approx(max(domain.spacing_m))
