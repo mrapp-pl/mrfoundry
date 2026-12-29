@@ -222,7 +222,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         workflow_hot_spots,
     )
     for quantity in _quantities(module)
-) | {"import", "spacing_m", "coordinate_band_voxels", "inside_cells"}
+) | {"import", "coordinate_band_voxels", "inside_cells"}
 """The names that the program gives to the quantities of its warnings: those of the modules behind
 these tools (:func:`_quantities`) and the names without a constant. A stored analysis can hold any
 other text. ``test_program_quantities.py`` finds a module that is missing here."""
