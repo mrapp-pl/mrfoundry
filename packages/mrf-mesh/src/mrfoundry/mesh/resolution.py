@@ -412,8 +412,8 @@ def voxels_across_wall(
         value=count,
         valid_range=voxels_across_wall_range(min_voxels),
         message=(
-            f"only {count_text} voxels across a {mm_text(thickness_m)} mm "
-            f"wall (voxel {mm_text(largest)} mm); at least {min_text} are needed "
+            f"only {count_text} voxels across a wall of {mm_text(thickness_m)} "
+            f"mm (voxel {mm_text(largest)} mm); at least {min_text} are needed "
             "for a reliable distance field"
         ),
     )
@@ -1004,8 +1004,9 @@ EXPLICIT_INPUT_ADVICE = "give the thinnest wall thickness or the voxel spacing e
 EXPLICIT_WALL_ADVICE = "give the thinnest wall thickness explicitly"
 """The same on a grid at the cell limit: no voxel spacing given by hand can be finer there."""
 
-SECTION_RESOLVED = "only the estimate is concerned and the grid needs no change"
-"""End of the warning about a thinner section that the grid resolves."""
+SECTION_RESOLVED = "the grid resolves that section and only the estimate is concerned"
+"""End of the warning about a thinner section that the grid resolves. It says nothing about the rest
+of the grid: another warning can still ask for a finer one."""
 
 
 def _input_advice(finer_possible: bool) -> str:
@@ -1124,7 +1125,7 @@ def thinner_section_warning(
     """
     share_clause = f" ({share_text})" if share_text else ""
     count = section_m / estimate.spacing_m
-    if count >= min_voxels:
+    if count >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
         _, min_text = _too_few_texts(count, min_voxels)
         advice = (
             f"the grid has about {format_significant(count, 2)} voxels across that section (at "

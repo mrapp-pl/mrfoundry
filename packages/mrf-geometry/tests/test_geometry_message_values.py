@@ -26,6 +26,7 @@ def _box(diagonal_m: float) -> SurfaceMesh:
     ("diagonal_m", "text"),
     [
         (12.0, "12000"),
+        (1983.4312, "1983430"),  # a model in millimeters read in meters
         (10.0000004, "10000.0004"),
         (0.0005, "0.5"),
         (0.0009999999, "0.9999999"),

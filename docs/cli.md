@@ -282,7 +282,7 @@ section next to a thicker one is not counted as a wall, with no warning about to
 finer spacing often does not remove that warning, so the hint says to keep `--spacing-mm` and to add
 the thickness of that section with `--thinnest-wall-mm`, if the section matters. Without
 `--spacing-mm` there is no hint when the grid has enough voxels across that section: the warning then
-says that the grid needs no change.
+says that the grid resolves the section.
 
 Other warnings come without a hint, even when a finer spacing would help; many of them name the
 remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives
@@ -1120,7 +1120,7 @@ give (the feed efficiency times the riser volume) with the shrinkage of the zone
 together, and prints the smallest riser volume that is enough. That line reads
 `none (no riser volume is enough)` when the feed efficiency is not above the shrinkage. A riser
 that is too small is a warning, so the exit code is still 0. The text of that warning comes from the
-rule and gives the volumes in m3:
+rule and gives the volumes in cm3:
 
 ```text
 $ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \

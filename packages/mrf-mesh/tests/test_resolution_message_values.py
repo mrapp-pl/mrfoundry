@@ -42,7 +42,7 @@ def _messages(thickness_m: float, min_voxels: float) -> list[str]:
 
 def test_a_given_wall_just_below_the_minimum_reads_below_it() -> None:
     (warning,) = voxels_across_wall(0.003996, VOXEL_M).warnings
-    assert warning.message.startswith("only 3.996 voxels across a 3.996 mm wall")
+    assert warning.message.startswith("only 3.996 voxels across a wall of 3.996 mm")
     assert "at least 4 are needed" in warning.message
 
 
@@ -189,7 +189,9 @@ def test_a_section_thinner_than_the_estimate_reads_thinner(
     assert f"thinnest-wall estimate ({texts[1]} mm) may be" in warning.message
 
 
-@pytest.mark.parametrize(("voxels", "resolved"), [(3.9, False), (4.0, True), (24.4, True)])
+@pytest.mark.parametrize(
+    ("voxels", "resolved"), [(3.9, False), (3.9999998, True), (4.0, True), (24.4, True)]
+)
 def test_a_section_with_enough_voxels_asks_for_nothing(voxels: float, resolved: bool) -> None:
     # Issue #3044: the grid is fine enough there, so only the estimate is concerned.
     estimate = WallEstimate(

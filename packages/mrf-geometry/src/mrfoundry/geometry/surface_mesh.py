@@ -26,7 +26,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.limit_text import outside_limit_texts
-from mrfoundry.core.units import cm3_text, m_to_mm
+from mrfoundry.core.units import cm3_text, m_to_mm, mm_text
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.project import ProvenanceStep
 
@@ -362,6 +362,8 @@ def check_surface_mesh(
             if diagonal_m > limits.max
             else outside_limit_texts(m_to_mm(diagonal_m), m_to_mm(limits.min), side="below")
         )
+        if m_to_mm(diagonal_m) >= 1e6:  # six digits would have an exponent
+            diagonal_text = mm_text(diagonal_m)
         found.append(
             ImportWarning(
                 ImportWarningCode.IMPLAUSIBLE_SIZE,
@@ -554,7 +556,7 @@ def _overlap_warning(
 
     A void whose normals point the wrong way has the same triangles as a body inside another one
     (issue #2522), so the text names both. The usual case, a riser drawn as a second body, comes
-    first, but the void is excepted before the advice to merge, because merging deletes it.
+    first, and the same sentence excepts the void, because merging deletes it.
     The other way round, a body whose normals point the wrong way counts as a void when at least
     half of its test points lie in another body, and is cut out of the metal (issue #3030). A sound
     void that a body crosses is named in the same way: the shells do not tell them apart.
@@ -584,10 +586,10 @@ def _overlap_warning(
         f"(separate bodies) intersect or lie inside one another; {cut_out}the analysis uses "
         "the union of the bodies, and the volume enclosed by the surface "
         f"({cm3_text(mesh.volume_m3)} cm3) is not that of the "
-        f"{'metal' if voids else 'union'}; {first}unless one of them is meant as a "
-        "void or the space of a core, merge them in CAD if they form one casting, and import the "
-        "model again; do not merge a void, which would delete it: its normals must point into the "
-        "void, else it is filled with metal, so reverse them if they do not",
+        f"{'metal' if voids else 'union'}; {first}merge the bodies that form one "
+        "casting in CAD and import the model again, but do not merge a void or the space of a "
+        "core, which would delete it: its normals must point into the void, else it is filled "
+        "with metal, so reverse them if they do not",
     )
 
 
