@@ -95,6 +95,10 @@ def _old_modulus_unchecked(record: dict[str, Any]) -> None:
     _unchecked(record)
 
 
+def _newer_modulus(record: dict[str, Any]) -> None:
+    record["modulus"]["version"] = str(int(MODULUS_METHOD_VERSION) + 1)
+
+
 def _other_size_unchecked(record: dict[str, Any]) -> None:
     record["spacing_m"] = [edge / 1000.0 for edge in record["spacing_m"]]
     _unchecked(record)
@@ -691,7 +695,7 @@ def test_an_analysis_with_all_grid_checks_is_preferred(make: Make) -> None:
     assert checked_field_analysis(loaded) is None
 
 
-@pytest.mark.parametrize("old", [_old_distance, _unturned, _newer])
+@pytest.mark.parametrize("old", [_old_distance, _unturned, _newer, _newer_modulus])
 def test_a_notice_about_the_version_is_enough(
     make: Make, old: Edit, capsys: pytest.CaptureFixture[str]
 ) -> None:

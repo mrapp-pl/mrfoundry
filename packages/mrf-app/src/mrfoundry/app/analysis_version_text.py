@@ -59,6 +59,7 @@ from mrfoundry.analysis.stored_analysis import (
     turned_since_stored,
     without_unturned_triangles,
 )
+from mrfoundry.app.modulus_text import newer_modulus_version
 from mrfoundry.app.wall_text import format_length_mm
 from mrfoundry.geometry.surface_mesh import ImportWarning
 from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
@@ -403,10 +404,12 @@ def lacks_grid_checks(record: AnalysisRecord | None) -> bool:
     """Whether a notice has to say that ``record`` is from before a check of the voxel grid.
 
     Not when a notice about another version is there: it asks for a new analysis or, for a newer
-    version, to update the program.
+    version (also of the modulus method), to update the program.
     """
     return (
-        predates_grid_checks(record)
+        record is not None
+        and predates_grid_checks(record)
+        and newer_modulus_version(record.modulus) is None
         and outdated_analysis_version(record) is None
         and newer_analysis_version(record) is None
         and not predates_triangle_repair(record)

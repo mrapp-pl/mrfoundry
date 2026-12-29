@@ -690,11 +690,14 @@ the import could not turn them, and the results stay unreliable.
 The note "Stored before a check of the voxel grid was added, so a warning can be missing; the missing
 check does not change the numbers. Run the analysis again.", or the same as the first warning with
 the hot spots: the warnings about the voxel grid are stored with the analysis, and the program has
-learned to warn about more since. The modulus, the hot spots and the zones are the same. Run
+learned to warn about more since. The missing check does not make the stored numbers wrong. Run
 **Analysis > Analyze** again (or `mrf analyze`) to see whether the new analysis has a warning that
-this one lacks. The note names a current analysis only when that one has all checks. It is left out
-while another note about the version or the size of the analysis is there, because one new analysis
-is enough for both.
+this one lacks. Its numbers can still differ a little or, with another automatic voxel spacing, more.
+The note names a current analysis only when that one has all checks. It is left out where another
+note about the version or the size of the analysis is shown, because one new analysis is enough for
+both. The Feeding zones panel and `mrf hot-spots` have no note about an older modulus method, so they
+can show this one while the Distance field panel, `mrf info` and the report show the one about the
+modulus method.
 
 `mrf info`, `mrf hot-spots` or the report says that a result comes from a newer version of
 mrFOUNDRY: a later version of the program saved the project. Update mrFOUNDRY. To run the analysis

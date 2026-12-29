@@ -431,7 +431,7 @@ def _grid_checks_note(record: AnalysisRecord, loaded: LoadedProject) -> list[tup
         or (
             modulus is not None
             and record.modulus is not None
-            and record.modulus.is_older_than(modulus)
+            and (record.modulus.is_older_than(modulus) or record.modulus.is_newer_than(modulus))
         )
     ):
         return []
