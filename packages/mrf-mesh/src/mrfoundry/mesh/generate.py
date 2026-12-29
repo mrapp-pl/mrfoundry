@@ -1071,6 +1071,12 @@ def _auto_spacing(
     parallel: int,
 ) -> _Refinement:
     """Refine the grid until the thinnest-wall estimate settles (see the module docstring)."""
+    if min_voxels > MIN_VOXELS_ACROSS_WALL:
+        common = (fill_source, bounds, alignment)
+        base = _auto_spacing(*common, MIN_VOXELS_ACROSS_WALL, padding_voxels, max_cells, parallel)
+        if not base.stable:
+            return base
+        return _refined_to(base, *common, min_voxels, padding_voxels, max_cells, parallel)
     extents = bounds[1] - bounds[0]
     # Together the two alignments can make the voxels half as long on the axis of a plane.
     planes_shape_voxels = alignment.bounding_box and bool(alignment.planes)
@@ -1221,6 +1227,53 @@ def _auto_spacing(
         for i, record in enumerate(records)
     )
     return _Refinement(selected=selected, passes=passes, stable=stable)
+
+
+def _refined_to(
+    settled: _Refinement,
+    fill_source: _FillSource,
+    bounds: NDArray[np.float64],
+    alignment: Alignment,
+    min_voxels: float,
+    padding_voxels: int,
+    max_cells: int,
+    parallel: int,
+) -> _Refinement:
+    """The settled grid, or one finer grid with ``min_voxels`` voxels across the settled wall.
+
+    One step from the same wall whatever the number, so more voxels never give a coarser grid.
+    """
+    selected = settled.selected
+    assert selected.estimate is not None  # a settled pass has an estimate
+    spacing = selected.estimate.thickness_m / min_voxels
+    if selected.grid.max_spacing_m <= spacing * (1.0 + DISTANCE_FIELD_RTOL):
+        return settled
+    layout, used = _fit_cell_limit(bounds, spacing, alignment, padding_voxels, max_cells)
+    limited = used > spacing * (1.0 + COUNT_RTOL)
+    if not max(layout.spacing_m) < selected.grid.max_spacing_m:
+        return dataclasses.replace(
+            settled, selected=dataclasses.replace(selected, requested_m=spacing, limited=limited)
+        )
+    filled = fill_source.fill(layout)
+    estimate = fill_source.estimate(filled.grid, parallel)
+    if estimate is None:
+        return settled
+    fill = fill_source.check(filled, MIN_VOXELS_ACROSS_WALL * filled.grid.max_spacing_m)
+    index = len(settled.passes)
+    record = EstimatePass(
+        spacing_m=filled.grid.max_spacing_m,
+        shape=filled.grid.shape,
+        thinnest_wall_m=estimate.thickness_m,
+        hidden_thickness_m=estimate.hidden_thickness_m,
+        change_voxels=None,
+        fill_check=fill,
+        selected=True,
+    )
+    return _Refinement(
+        selected=_Pass(filled.grid, estimate, fill, spacing, used, limited, index),
+        passes=(*(dataclasses.replace(p, selected=False) for p in settled.passes), record),
+        stable=True,
+    )
 
 
 def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
