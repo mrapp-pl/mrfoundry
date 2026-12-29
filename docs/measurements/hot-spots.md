@@ -23,6 +23,15 @@ sections below: these changes did not make it measurably faster.
 - On this computer alone the code brought the finely divided plate from 83 to 37 s, and the plate as STEP from 24 to 22 s.
   The block and the housing changed by about 5 %, close to the spread of the runs.
 
+The time ranges that the app gives, and where each was measured (all: Linux container, Intel Xeon, 4 cores):
+
+| Range | Where it is shown | Seconds | Day | Processor |
+|---|---|---:|---|---|
+| step, window | question before "Find hot spots" | 2.9 to 35.9 | 2026-12-29 | 2.30 GHz |
+| check, window | question before "Check convergence (h/2)" | 6.3 to 52.3 | 2026-12-28 | 2.10 GHz |
+| check, one process | `mrf hot-spots --convergence` | 5.0 to 41.4 | 2026-12-25 | 2.10 GHz |
+| step, one process | not shown | 2.0 to 27.3 | 2026-12-29 | 2.30 GHz |
+
 **How.** The scripts, models, spacings and commands are those of "Times of the window (2026-12-28)" and of "Box and metal
 (2026-12-25)", 3 runs per row, one measurement at a time. During the first two rounds in the window files were read and
 edited and a few short programs ran. For the comparison both versions ran in turn, three rounds, on the

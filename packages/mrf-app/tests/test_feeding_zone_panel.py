@@ -277,6 +277,7 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
+    assert "a slower computer takes longer" in text
     assert _panel(analyzed).analysis is None
 
 
@@ -692,6 +693,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert "extrapolation" not in text
     assert "do not include that" not in text
     assert "one computer only" in text
+    assert "a slower computer takes longer" in text
     assert _panel(analyzed).convergence is None
 
 

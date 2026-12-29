@@ -554,7 +554,8 @@ dialog is titled "Find hot spots" and has the buttons Yes and No (No is the defa
   outside the measured sizes, so these figures are an extrapolation." comes for any other grid with
   more than 10 022 951 voxels in the metal, for fewer than 1 004 897, and for more than 80 760 966
   cells in the box;
-- at the end, "The figures come from one computer only and are a rough guide. Continue?".
+- at the end, "Each figure comes from one computer only and is a rough guide: a
+  slower computer takes longer. Continue?".
 
 All figures are software measurements of one Linux computer on fictitious shapes
 ([time and sizes](../measurements/hot-spots.md#box-and-metal-2026-12-25),
@@ -706,7 +707,8 @@ and has the buttons Yes and No (No is the default). Its text gives:
   the plain block comes above 1 009 714 and up to 3 000 000 voxels in the metal at h, when the box
   has at most 3 131 808 cells. Any other grid with more than 1 009 714 voxels in the metal, with fewer than
   126 440, or with more than 9 650 330 cells in the box is outside the measured sizes;
-- at the end, "The figures come from one computer only and are a rough guide. Continue?".
+- at the end, "Each figure comes from one computer only and is a rough guide: a
+  slower computer takes longer. Continue?".
 
 The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
 the hot spots on both, and the comparison

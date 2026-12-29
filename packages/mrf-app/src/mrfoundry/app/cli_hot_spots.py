@@ -469,7 +469,10 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
         parts.append(
             "the size is outside the measured sizes, so these figures are an extrapolation"
         )
-    parts.append("the figures come from one computer only and are a rough guide")
+    parts.append(
+        "each figure comes from one computer only and is a rough guide: a slower computer takes "
+        "longer"
+    )
     print("; ".join(parts), file=err)
 
 
