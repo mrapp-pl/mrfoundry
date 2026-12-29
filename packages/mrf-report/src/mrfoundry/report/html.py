@@ -824,6 +824,8 @@ _UNRESOLVED_SOLID_QUANTITIES = frozenset(
 # mrf-analysis); a test in mrf-app keeps them equal.
 _FIRST_EXACT_VOLUME_VERSION = "8"
 _VOLUME_COUNTED_QUANTITY_PREFIX = "modulus_volume_counted_"
+# Mirrors mrfoundry.analysis.modulus.MODULUS_VOLUME_SAMPLED_QUANTITY; the same test keeps it equal.
+_VOLUME_SAMPLED_QUANTITY = "modulus_volume_uncertain_share"
 # Mirrors mrfoundry.mesh.near_bodies.NEAR_BODIES_QUANTITY; a test in mrf-app keeps it equal.
 _NEAR_BODIES_QUANTITY = "near_body_pairs"
 # Mirrors mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY; a test in mrf-app keeps it
@@ -1517,11 +1519,19 @@ def _volume_is_counted(modulus: ModulusRecord, warnings: Iterable[AnalysisWarnin
 
 
 def _modulus_volume_method(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> str:
-    """Whether the stored volume is exact or counted in whole voxels, with where the reason is."""
+    """Whether the stored volume is exact, estimated in part or counted in whole voxels.
+
+    The last two say where the reason is.
+    """
     if modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION):
         return "counted in whole voxels"
     if _volume_is_counted(modulus, warnings):
         return "counted in whole voxels (the warnings give the reason)"
+    if any(w.quantity == _VOLUME_SAMPLED_QUANTITY for w in warnings):
+        return (
+            "from the part of every voxel that is metal, estimated where bodies overlap (see the "
+            "warnings)"
+        )
     return "exact, from the part of every voxel that is metal"
 
 

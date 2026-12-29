@@ -15,7 +15,8 @@ that says where an error of the modulus can come from (:mod:`mrfoundry.analysis.
 
 * From the volume fractions of the voxels ``V`` is exact. What can be missing is a part of ``A``:
   casting surface that no voxel lies near. The modulus then lies in an interval
-  (:attr:`ModulusTexts.interval`).
+  (:attr:`ModulusTexts.interval`). For a model of overlapping bodies a warning can say that
+  ``V`` is estimated in part, and how much it can be off (:func:`volume_is_sampled`).
 * Counted in whole voxels, the relative deviation of ``V`` from the volume of the model is shown
   in percent: the modulus of the whole casting carries this error, because ``A`` is the area of
   the surface mesh.
@@ -38,6 +39,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_RTOL,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
     SHAPE_FACTORS,
     Shape,
     VolumeFallback,
@@ -62,6 +64,7 @@ __all__ = [
     "outdated_modulus_version",
     "volume_count_reason",
     "volume_is_counted",
+    "volume_is_sampled",
 ]
 
 _SIGNIFICANT_DIGITS: Final = 4
@@ -196,6 +199,12 @@ def has_unresolved_walls(warnings: Iterable[AnalysisWarning]) -> bool:
     """Whether the modulus counts walls that the voxel grid does not resolve
     (:data:`~mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY`)."""
     return any(w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY for w in warnings)
+
+
+def volume_is_sampled(warnings: Iterable[AnalysisWarning]) -> bool:
+    """Whether the ``warnings`` stored with a modulus say that its volume is estimated from sample
+    lines where bodies of the model overlap."""
+    return any(warning.quantity == MODULUS_VOLUME_SAMPLED_QUANTITY for warning in warnings)
 
 
 def _interval(record: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> ModulusInterval | None:

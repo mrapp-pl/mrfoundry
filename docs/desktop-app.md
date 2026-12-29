@@ -688,11 +688,12 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
   says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
-  metal". If walls are thinner than a voxel, the line of the modulus says that it is not for a
-  riser, and a warning says why. An analysis stored before modulus method version 16 has a line with
-  the two values between which the modulus lies instead. For the other models, mostly those
-  drawn as several bodies, V is "counted in whole voxels", and a warning gives the reason and what
-  to do.
+  metal". For a model drawn as several bodies that overlap, V can be "from the part of every voxel
+  that is metal, estimated where bodies overlap (see the warnings)"; a warning then gives the
+  accuracy. In both cases, if walls are thinner than a voxel, the line of the modulus says that it is
+  not for a riser, and a warning says why. An analysis stored before modulus method version 16 has a
+  line with the two values between which the modulus lies instead. For the other models V is "counted
+  in whole voxels", and a warning gives the reason and what to do.
 - **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
   volume of the model, in percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
@@ -832,7 +833,8 @@ status bar and in the project list.
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole
-  voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
+  voxels, for example because voids overlap; bodies of the model overlap, so the volume is estimated in
+  part (the warning says how accurate it is); the surface is so large for the voxel spacing that
   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >

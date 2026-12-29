@@ -150,8 +150,9 @@ The numbers a first session needs:
   bodies touch or overlap.
   If walls are thinner than a voxel, the line says that it is not for a riser: take the value for a
   riser from the feeding zones, or give a finer voxel spacing.
-- "Volume V": exact for most models. For models
-  drawn as several bodies V is often counted in whole voxels instead. The line "Voxel volume vs
+- "Volume V": exact for most models. For models drawn as several bodies that overlap, V can be
+  estimated in part; a warning then says how accurate it is. For a few models V is counted in whole
+  voxels instead. The line "Voxel volume vs
   model volume" then says how far V is from the volume of the model, an error that the modulus
   carries, and a warning says what to do.
 

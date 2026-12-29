@@ -296,7 +296,12 @@ def _one_triangle_flipped(mesh: SurfaceMesh) -> SurfaceMesh:
 FALLBACKS = {
     VolumeFallback.OPEN_SURFACE: _open(BLOCK),
     VolumeFallback.UNKNOWN_ORIENTATION: _one_triangle_flipped(BLOCK),
-    VolumeFallback.UNDETERMINED_CELLS: _joined(BLOCK, _box((11, 11, 21), (29, 29, 80))),
+    # Two voids that overlap.
+    VolumeFallback.UNDETERMINED_CELLS: _joined(
+        BLOCK,
+        _flipped(_box((11, 11, 9), (29, 29, 23))),
+        _flipped(_box((21, 13, 7), (43, 31, 21))),
+    ),
     VolumeFallback.OTHER_SOLID: _box((0, 0, 0), (60, 50, 20)),
 }
 
@@ -343,6 +348,7 @@ def test_a_tilted_contact_face_rounded_by_the_file_keeps_the_exact_volume() -> N
         grid = generate_voxel_grid(stored, 0.0037).grid
         volume = attribute_volume(grid, grid.mask, stored)
         assert volume.fallback is None
+        assert not volume.uncertain_by_label
         assert volume.attributed_volume_m3 == pytest.approx(stored.volume_m3, rel=1e-6)
 
 
@@ -404,34 +410,26 @@ def _bodies_of_the_cubes(cut_mm: float) -> SurfaceMesh:
     )
 
 
-@pytest.mark.parametrize("weight", [0.0, 0.5, 1.0])
 @pytest.mark.parametrize("seed", [None, 1, 2])
-def test_undetermined_cells_can_be_taken_between_their_bounds(
-    monkeypatch: pytest.MonkeyPatch, seed: int | None, weight: float
-) -> None:
-    # Prepared and not used: the value of these cells is not decided (issue #1070), so the
-    # volume is a voxel count. With a weight it lies between the volumes of the two bounds.
+def test_overlapping_bodies_are_sampled_between_the_bounds(seed: int | None) -> None:
     mesh = _bodies_of_the_cubes(3.0)
     if seed is not None:
         mesh = _turned(mesh, seed)
     volume_m3 = (60**3 + 61**3 + 24 * 24 * 80) * 1e-9
     grid = generate_voxel_grid(mesh, 0.004).grid
-    counted = attribute_volume(grid, _bands(grid, 3), mesh)
-    assert volume_attribution._UNDETERMINED_WEIGHT is None
-    assert counted.fallback is VolumeFallback.UNDETERMINED_CELLS
-
     layout = GridLayout(
         grid.origin_m, grid.spacing_m, grid.shape, grid.alignment, grid.padding_voxels
     )
     bounds = cut_cell_fractions(mesh, layout)
-    monkeypatch.setattr(volume_attribution, "_UNDETERMINED_WEIGHT", weight)
+    assert len(bounds.undetermined_cells)
     volumes = attribute_volume(grid, _bands(grid, 3), mesh)
     assert volumes.method is VolumeMethod.CUT_CELL_FRACTIONS
-    low_m3, high_m3 = bounds.volume_m3, bounds.upper_volume_m3
-    assert low_m3 * (1.0 - RTOL) <= volume_m3 <= high_m3 * (1.0 + RTOL)
     taken_m3 = volumes.attributed_volume_m3
-    assert taken_m3 == pytest.approx(low_m3 + weight * (high_m3 - low_m3), rel=RTOL)
-    # The overlap is taken the same way: the reference volume stays that of the casting.
+    assert bounds.volume_m3 <= taken_m3 <= bounds.upper_volume_m3
+    assert taken_m3 == pytest.approx(volume_m3, rel=2e-4)
+    error_m3 = sum(volumes.uncertain_by_label.values()) * volumes.cell_volume_m3
+    assert abs(taken_m3 - volume_m3) <= error_m3
+    # What is metal once is not counted as overlap: the reference volume stays that of the casting.
     assert volumes.overlap_volume_m3 is not None
     assert taken_m3 + volumes.overlap_volume_m3 == pytest.approx(
         sum(shell.volume_m3 for shell in find_shells(mesh).shells), rel=RTOL

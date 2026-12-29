@@ -67,6 +67,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
     VolumeFallback,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
@@ -92,6 +93,7 @@ from mrfoundry.app.modulus_text import (
     outdated_modulus_version,
     volume_count_reason,
     volume_is_counted,
+    volume_is_sampled,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
@@ -792,6 +794,13 @@ class FieldPanel(QDockWidget):
         texts = modulus_texts(analysis.modulus, counted=counted, warnings=analysis.warnings)
         if not counted:
             lines = [self.tr("Volume V: exact, from the part of every voxel that is metal")]
+            if volume_is_sampled(analysis.warnings):
+                lines = [
+                    self.tr(
+                        "Volume V: from the part of every voxel that is metal, estimated where "
+                        "bodies overlap (see the warnings)"
+                    )
+                ]
             if texts.interval is not None:
                 lines.append(
                     self.tr(
@@ -915,8 +924,8 @@ class FieldPanel(QDockWidget):
             return f"{first} {second} {self.current_analysis_text()}"
         advice = {
             VolumeFallback.UNDETERMINED_CELLS: self.tr(
-                "The surfaces of two bodies of the model pass through the same voxel, and how "
-                "much metal it holds is not known. Join the bodies into one in the CAD program."
+                "Overlapping bodies or voids of the model have surfaces in the same voxel, and how "
+                "much metal it holds is not known. Join them into one in the CAD program."
             ),
             VolumeFallback.COUNT_OUT_OF_RANGE: self.tr(
                 "A body of the model encloses part of the space twice or inside out. Join the "
@@ -1320,6 +1329,12 @@ class FieldPanel(QDockWidget):
                 "The solidification modulus may be too large: up to {share} % of its cooling "
                 "surface has no voxel of the casting nearby and is not counted, so the modulus "
                 "can be up to {share} % lower. Give a finer voxel spacing."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == MODULUS_VOLUME_SAMPLED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The solidification modulus is typically right within {share} %, not exact: bodies "
+                "of the model overlap, and the volume where their surfaces meet is estimated. Join "
+                "the bodies into one in the CAD program for the exact volume."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if (
             warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY

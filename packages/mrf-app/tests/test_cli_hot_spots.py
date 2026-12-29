@@ -409,7 +409,7 @@ def test_stored_warnings_come_before_those_of_the_hot_spot_step(
 ) -> None:
     # The volume counted in voxels, as for a model without usable volume fractions.
     monkeypatch.setattr(
-        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        "mrfoundry.mesh.volume_attribution._fraction_source",
         lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
     )
     project = _project(tmp_path, ANGLE, "angle", spacing_mm="9")
