@@ -794,8 +794,8 @@ largest of each and `result: converged` or `result: not converged: the hot spots
 grid`. When the two grids agree but one of them has a warning, the line is `result: no difference
 found, but not confirmed, because of the warnings about the grids (at h: N, at h/2: N)`: a hot spot
 that neither grid resolves is missing on both. The warnings about the grid at h/2 start with `at
-h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on the grid`): each `neck match:` line gives the
-radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
+h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on the grid`): each
+`neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones
 meet around a point, the position of the grid decides which of them touch, so a neck on one grid
@@ -829,7 +829,9 @@ For another route it is how much more than the smaller deficit the grid with tha
 most. For two deficits that are equal apart from rounding it is the smaller of the limits for a rise
 and for a fall.
 
-The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It is
+The `route result:` line is a verdict of its own; `result:` does not depend on the risers. Where the
+routes agree but one of the grids has a warning, it is `no difference found, but not confirmed either`.
+It is
 `not converged` when a zone is fed on one grid only, or when a largest deficit changes by more than
 its limit. A warning then names the zone, the routes and the deficits, and says what to do: a riser
 of its own for a zone fed on one grid only; otherwise plan for at least the larger deficit, or check
@@ -862,7 +864,7 @@ neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464
 unfed zones: none
 route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm
 route limit: zone 2: change of the max deficit up to 5.591 mm, true deficit 11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2
-route result: converged: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit
+route result: no difference found, but not confirmed either: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit
 ```
 
 The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The

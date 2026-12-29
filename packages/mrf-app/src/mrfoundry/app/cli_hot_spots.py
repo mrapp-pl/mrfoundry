@@ -399,7 +399,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if old_padding:
             print(f"padding note: {PADDING_NOTE}", file=out)
     if route_comparison is not None:
-        _print_route_comparison(route_comparison, out)
+        _print_route_comparison(
+            route_comparison, out, confirmed=convergence is None or convergence.is_confirmed
+        )
     if old_convergence:
         # last: the comparison of the routes belongs to the check too
         print(f"convergence note: {CONVERGENCE_NOTE}", file=out)
@@ -704,7 +706,10 @@ def _route_line(route: FeedingRoute) -> str:
     return line
 
 
-def _print_route_comparison(result: FeedingRouteComparison, out: TextIO) -> None:
+def _print_route_comparison(
+    result: FeedingRouteComparison, out: TextIO, *, confirmed: bool
+) -> None:
+    """Print the routes at h and h/2. ``confirmed`` is that of the hot spots on the same grids."""
     for route in result.routes:
         for line in _route_comparison_lines(route):
             print(line, file=out)
@@ -722,8 +727,9 @@ def _print_route_comparison(result: FeedingRouteComparison, out: TextIO) -> None
     elif not result.routes:
         verdict = "no zone without a riser, so there is no route to compare"
     else:
+        found = "converged" if confirmed else "no difference found, but not confirmed either"
         verdict = (
-            "converged: every zone is fed on both grids or on none, and no largest deficit changes "
+            f"{found}: every zone is fed on both grids or on none, and no largest deficit changes "
             "by more than its limit"
         )
     print(f"route result: {verdict}", file=out)

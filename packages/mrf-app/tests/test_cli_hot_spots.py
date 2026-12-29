@@ -827,7 +827,8 @@ def test_both_checks_compare_the_routes(dumbbell: Path, capsys: pytest.CaptureFi
         "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm",
         "route limit: zone 2: change of the max deficit up to 5.591 mm, true deficit "
         "11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2",
-        "route result: converged: every zone is fed on both grids or on none, and no largest "
+        "route result: no difference found, but not confirmed either: "
+        "every zone is fed on both grids or on none, and no largest "
         "deficit changes by more than its limit",
     ]
 
@@ -908,12 +909,12 @@ def test_routes_that_cannot_be_compared_are_said_so(capsys: pytest.CaptureFixtur
     result = FeedingRouteComparison(
         riser_zones=(3,), fine=None, routes=(), unmatched_zones=(), not_compared="reason"
     )
-    _print_route_comparison(result, sys.stdout)
+    _print_route_comparison(result, sys.stdout, confirmed=True)
     assert capsys.readouterr().out == "route result: not compared: reason\n"
     result = dataclasses.replace(
         result, not_compared=None, unmatched_zones=(2,), unmatched_fine_zones=(5,)
     )
-    _print_route_comparison(result, sys.stdout)
+    _print_route_comparison(result, sys.stdout, confirmed=True)
     assert capsys.readouterr().out.splitlines() == [
         "unmatched route: zone 2 at h has no counterpart at h/2",
         "unmatched route: zone 5 at h/2 has no counterpart at h",
@@ -1218,6 +1219,27 @@ def test_undecided_lines_come_only_with_one_warning_for_all() -> None:
     assert _undecided_lines(collected) == [  # type: ignore[arg-type]
         "undecided: zone 3 at h/2: 24 % of V (could be in: 1, 2)"
     ]
+
+
+def test_fields_that_do_not_measure_the_same_are_not_called_converged(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from mrfoundry.analysis.edt_field import DistanceReference
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+    from mrfoundry.app.cli_hot_spots import _print_convergence
+    from mrfoundry.geometry import t0
+
+    result = hot_spot_convergence(t0.cube(0.06).mesh, 0.005)
+    assert result.is_confirmed
+    fine = result.study.fine
+    (other,) = set(DistanceReference) - {fine.field.reference}
+    field = dataclasses.replace(fine.field, reference=other)
+    study = dataclasses.replace(result.study, fine=dataclasses.replace(fine, field=field))
+    _print_convergence(dataclasses.replace(result, study=study), sys.stdout)
+    assert (
+        "result: no difference found, but not confirmed, because of the warning that the two "
+        "fields are not measured to the same thing: every hot spot"
+    ) in capsys.readouterr().out
 
 
 def test_grids_that_agree_but_warn_are_not_called_converged(

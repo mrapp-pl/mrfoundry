@@ -912,7 +912,7 @@ class FeedingZonePanel(QDockWidget):
                 ),
             ),
         ]
-        if comparison.agrees:
+        if comparison.agrees and result.is_confirmed:
             lines.append(
                 self.tr(
                     "Result: every hot spot has a counterpart on the other grid and its "
@@ -921,13 +921,14 @@ class FeedingZonePanel(QDockWidget):
                     "for example on the mid-plane of a plate."
                 )
             )
-            if not result.is_confirmed:
-                lines.append(
-                    self.tr(
-                        "This is not confirmed, because there are warnings about the grids: a hot "
-                        "spot that neither grid resolves is missing on both."
-                    )
+        elif comparison.agrees:
+            lines.append(
+                self.tr(
+                    "Result: no difference found, but not confirmed, because the check has "
+                    "warnings: a hot spot that neither grid resolves is missing on both. Every hot "
+                    "spot has a counterpart on the other grid, with an offset within its limit."
                 )
+            )
         elif comparison.hot_spots_agree:
             lines.append(self.tr("Result: the necks depend on the grid."))
         else:

@@ -427,10 +427,11 @@ route neither is more than half a voxel diagonal, and a finer grid lowers this l
 
 Two grids can agree and both be wrong: a hot spot that neither grid resolves, for example a junction of
 walls next to a thicker section, is missing on both. When the comparison finds no difference but one of
-the grids has a warning, the app therefore adds "This is not confirmed, because there are warnings about
-the grids: ...", and `mrf hot-spots` prints `result: no difference found, but not confirmed` instead
+the grids has a warning, the app therefore says "Result: no difference found, but not confirmed, because
+the check has warnings: ...", and `mrf hot-spots` prints `result: no difference found, but not confirmed` instead
 of `result: converged`. Read those warnings first; `mrf hot-spots` puts `at h/2:` in front of those about
-the finer grid.
+the finer grid. No warning is no proof either: a junction can be missing on both grids without one. Compare
+the list of hot spots with the thick sections and junctions of the drawing.
 
 This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
@@ -642,6 +643,7 @@ result, and a new analysis or new zones drop them.
   matched pairs, the largest shift of a matched hot spot and, next to it, the largest offset
   from the position region at h/2 and its limit (all in mm), then "Result: every hot spot has a
   counterpart on the other grid and its position converged: the offset is within its limit. ...",
+  "Result: no difference found, but not confirmed, because the check has warnings: ...",
   "Result: the hot spots depend on the grid." or "Result: the necks depend on the grid.", and
   the warnings of the comparison. The shift is the distance between the positions found on the
   two grids; whether the position

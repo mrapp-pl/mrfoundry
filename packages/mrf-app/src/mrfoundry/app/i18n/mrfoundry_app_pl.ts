@@ -512,8 +512,8 @@
         <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
     </message>
     <message>
-        <source>This is not confirmed, because there are warnings about the grids: a hot spot that neither grid resolves is missing on both.</source>
-        <translation>Nie jest to potwierdzone, ponieważ są ostrzeżenia dotyczące siatek: gorącego węzła, którego żadna z siatek nie rozróżnia, brakuje na obu.</translation>
+        <source>Result: no difference found, but not confirmed, because the check has warnings: a hot spot that neither grid resolves is missing on both. Every hot spot has a counterpart on the other grid, with an offset within its limit.</source>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, ponieważ sprawdzenie ma ostrzeżenia: gorącego węzła, którego żadna z siatek nie rozróżnia, brakuje na obu. Każdy gorący węzeł ma odpowiednik na drugiej siatce, a odsunięcie mieści się w granicy.</translation>
     </message>
     <message>
         <source>Result: the necks depend on the grid.</source>
