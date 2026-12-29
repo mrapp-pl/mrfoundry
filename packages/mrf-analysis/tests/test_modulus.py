@@ -652,6 +652,21 @@ def test_the_unattributed_surface_is_judged_for_every_region_by_itself() -> None
     assert large.warnings == ()
 
 
+def test_the_warnings_name_the_casting_and_not_a_region() -> None:
+    # Issue #2641: zone 1 of the casting has the same label as the casting.
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    wrong_m3 = 2.0 * solid.volume_m3
+    whole = casting_modulus(grid, solid.mesh, reference_volume_m3=wrong_m3)
+    (warning,) = whole.warnings
+    assert "the voxel volume of the casting differs" in warning.message
+    region = region_modulus(grid, grid.mask, 1, solid.mesh, reference_volume_m3=wrong_m3)
+    assert "the voxel volume of region 1 differs" in region.warnings[0].message
+    empty = replace(grid, mask=np.zeros_like(grid.mask))
+    messages = [w.message for w in casting_modulus(empty, solid.mesh).warnings]
+    assert "the casting has no voxel; its modulus is undefined" in messages
+
+
 def test_provenance_is_json() -> None:
     solid = t0.cube(SIZE_M)
     grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid

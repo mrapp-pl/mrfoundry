@@ -269,7 +269,7 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert title == "Find hot spots"
     assert text.startswith(
         "The grid is large: it has 20,000,000 voxels in the metal and 20,500,000 cells in the "
-        "box around the solid. Finding hot spots took about 4.0 to 100.4 s on the measurement "
+        "box around the solid. Finding hot spots took about 2.9 to 35.9 s on the measurement "
         "computer for grids large enough for this question. The longest time comes from a shape "
         "with very many triangles: a model with many triangles takes longer. "
     )
@@ -279,6 +279,7 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
+    assert "a slower computer takes longer" in text
     assert _panel(analyzed).analysis is None
 
 
@@ -694,6 +695,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert "extrapolation" not in text
     assert "do not include that" not in text
     assert "one computer only" in text
+    assert "a slower computer takes longer" in text
     assert _panel(analyzed).convergence is None
 
 
@@ -1454,6 +1456,31 @@ def _project_of(window: MainWindow, folder: Path, boxes: _Boxes, spacing_mm: flo
     _wait_idle(window)
     assert window.start_analysis(AnalysisResolution(spacing_mm=spacing_mm))
     _wait_idle(window)
+
+
+# Meters. A block with a fin of 1 mm that no voxel of 5 mm finds: one zone.
+_BLOCK_AND_FIN = (
+    ((0.0, 0.0, 0.0), (0.05, 0.06, 0.06)),
+    ((0.05, 0.0, 0.0306), (0.1, 0.06, 0.0316)),
+)
+
+
+def test_the_warning_of_a_casting_with_one_zone_is_listed_once(window: MainWindow) -> None:
+    """Also when an earlier version stored it and called the casting "region 1" (issue #2641)."""
+    panel = _zones_of(window, _BLOCK_AND_FIN, 5.0)
+    assert panel.analysis is not None
+    assert len(panel.analysis.zones) == 1
+    stored = panel._stored_warnings
+    old = tuple(
+        w.model_copy(update={"message": w.message.replace("of the casting has", "of region 1 has")})
+        for w in stored
+    )
+    assert old != stored
+    items = _warning_items(panel.warnings_label.text())
+    assert len(items) == len(stored)
+    assert not any("Zone 1" in item for item in items)
+    panel.set_analysis(panel.analysis, old)
+    assert _warning_items(panel.warnings_label.text()) == items
 
 
 def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWindow) -> None:

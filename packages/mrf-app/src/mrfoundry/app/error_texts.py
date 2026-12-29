@@ -28,7 +28,7 @@ from mrfoundry.app.report_export import (
 )
 from mrfoundry.app.solver_process import JobCrashedError
 from mrfoundry.geometry.model_readers import ModelImportError, UnsupportedFormatError
-from mrfoundry.mesh import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.project import (
     ArchiveTooLargeError,
     CorruptedProjectError,
@@ -202,6 +202,14 @@ def describe_error(
         return QCoreApplication.translate(
             "ErrorTexts",
             "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.",
+        )
+    if isinstance(error, NegativeMaterialError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The calculation stopped, because parts of the model take away more material than "
+            "there is: voids overlap, a void reaches out of its body, or a part runs through "
+            "itself. In CAD, join voids that overlap into one, keep every void inside its body "
+            "and repair parts that run through themselves. Then import the model again.",
         )
     if isinstance(error, CellLimitError) and automatic_spacing:
         return QCoreApplication.translate(

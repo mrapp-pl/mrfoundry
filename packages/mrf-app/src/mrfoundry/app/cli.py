@@ -93,8 +93,8 @@ solidification modulus of the whole casting (ADR 0005) is printed in millimeters
 volume in cm3 and cooling area in cm2 (:mod:`mrfoundry.app.modulus_text`, shared with the
 desktop app) and how the volume was taken: exactly, with the interval of the modulus where
 cooling surface is missing, estimated in part, or counted in whole voxels, with the reason and
-with the deviation from the model volume in percent, which the modulus then carries (rule 11 warns beyond the
-modulus tolerance). The shape-factor values ``r/k`` follow as a comparison only.
+with the deviation from the model volume in percent, which the modulus then carries (rule 11 warns
+beyond the modulus tolerance). The shape-factor values ``r/k`` follow as a comparison only.
 """
 
 from __future__ import annotations

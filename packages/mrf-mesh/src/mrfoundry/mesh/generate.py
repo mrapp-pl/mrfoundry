@@ -219,6 +219,7 @@ from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.shells import (
     MaterialBoundary,
     ParitySurface,
+    ShellRole,
     ShellStructure,
     find_shells,
 )
@@ -237,7 +238,7 @@ from mrfoundry.mesh.alignment import (
     layout_voxel_grid,
     max_abs_coordinate_m,
 )
-from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError
 from mrfoundry.mesh.fill_check import (
     BoundaryTest,
     FillCheck,
@@ -812,6 +813,12 @@ class _FillSource:
 
     def check(self, filled: MaterialFill, thin_section_m: float | None) -> FillCheck:
         """The fill check; ``thin_section_m`` as in :func:`check_fill`."""
+        if (
+            self.mesh_volume_m3 is not None
+            and self.mesh_volume_m3 <= 0.0
+            and any(shell.role is ShellRole.VOID for shell in self.structure.shells)
+        ):
+            raise NegativeMaterialError
         return check_fill(
             filled.grid,
             self.triangles_m,

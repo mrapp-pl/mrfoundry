@@ -71,8 +71,8 @@ DUMBBELL = [
 def _changed(
     source: Path, name: str, *, analysis: str = ANALYSIS_VERSION, modulus: str | None = None
 ) -> Path:
-    """A copy of ``source`` with other versions of its analysis; ``modulus`` also stores two warnings
-    about the volume, as a method of that version could have given them."""
+    """A copy of ``source`` with other versions of its analysis; ``modulus`` also stores two
+    warnings about the volume, as a method of that version could have given them."""
     with zipfile.ZipFile(source) as archive:
         members = {member: archive.read(member) for member in archive.namelist()}
     project = json.loads(members["project.json"])

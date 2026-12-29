@@ -296,7 +296,7 @@ thinnest wall: not found
 ...
 warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 0.01 m (voxel 0.11 m); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
 warning: no voxel center lies inside the solid; the spacing is too coarse
-warning: region 1 has no voxel; its modulus is undefined
+warning: the casting has no voxel; its modulus is undefined
 warning: the modulus may be too large: 100.0% of the casting surface has no voxel of a region within one voxel (at most 1% allowed), so its cooling area is not counted; give a finer voxel spacing
 ```
 
@@ -804,7 +804,8 @@ that a radius is accurate. A neck without a known uncertainty is listed with `no
 checked`; it does not change the verdict, but gives a warning. From 625 000 inside
 voxels or 2.5 million cells in the box around the solid, both at h, where the window asks before the
 check, a `note:` on stderr gives the size that caused it, estimated at h/2 (eight times as many), the
-indicative time and memory, and says the figures come from one computer only. The time part has the
+indicative time and memory, and says that each figure comes from one
+computer only and that a slower one takes longer. The time part has the
 meaning of the window's text: "the whole check took about L to H s on the measurement computer for
 shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles can take
 longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside
@@ -1531,7 +1532,9 @@ wrote cube.h5
   project and the profile is named in one `error:` with a line for each value. Only a missing heat
   transfer coefficient between two materials is found later, when the grid shows that they touch.
 - **The lines before the run** show the inputs of the file, the size of every body, the voxel size and
-  an estimate. Check the temperatures and lengths there: they are repeated in degC and mm. What the
+  an estimate. Check the temperatures and lengths there: they are repeated in degC and mm. With an open
+  top, `input up:` names the direction that is up and whether it comes from the input file or is the
+  mold top of the project. It decides which surface is open. What the
   program already finds wrong or doubtful is a `warning:` at this point, for example a body outside the
   mold or without contact with the casting, or a mold too hot to freeze the metal. The time steps and the duration
   are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file

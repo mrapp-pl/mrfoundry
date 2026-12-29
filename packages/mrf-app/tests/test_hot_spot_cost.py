@@ -1,6 +1,7 @@
 """Indicative cost of the hot spot step and of the convergence check
 (docs/measurements/hot-spots.md, sections "Box and metal (2026-12-25)", "The window and its
-child process (2026-12-28)" and "Times of the window (2026-12-28)")."""
+child process (2026-12-28)", "Times of the window (2026-12-28)" and "Times of the step after #2977
+and #2982 (2026-12-29)")."""
 
 import inspect
 import json
@@ -40,6 +41,7 @@ from mrfoundry.app.hot_spot_cost import (
 
 MIB = 1024 * 1024
 DATA = Path(__file__).parents[3] / "docs" / "measurements" / "data"
+STEP_TIMES = DATA / "step-times-2026-12-29"
 
 # Rows of the tables of the page: shape, voxels in the metal, cells of the box, median time in
 # s, largest added memory of the 3 runs in MiB (rounded up to 0.1).
@@ -253,12 +255,20 @@ def test_the_cells_of_the_box_have_no_default() -> None:
 
 
 def test_step_time_range_is_that_of_the_rows_from_a_limit_on() -> None:
-    times = [
-        seconds
-        for _shape, voxels, cells, seconds, _peak in STEP_ROWS
+    rows = json.loads((STEP_TIMES / "one_process.json").read_text(encoding="utf-8"))
+    times = {
+        (row["shape"], row["inside_voxels"]): statistics.median(row["seconds"])
+        for row in rows
+        if row["job"] == "hot"
+        and (row["inside_voxels"] >= WARNING_VOXELS or row["cells"] >= WARNING_CELLS)
+    }
+    # The rows of the older table at or above a limit, measured again.
+    assert set(times) == {
+        (shape, voxels)
+        for shape, voxels, cells, _seconds, _peak in STEP_ROWS
         if voxels >= WARNING_VOXELS or cells >= WARNING_CELLS
-    ]
-    assert (min(times), max(times)) == TIME_RANGE_AT_WARNING_S
+    }
+    assert (min(times.values()), max(times.values())) == TIME_RANGE_AT_WARNING_S
 
 
 def test_convergence_time_range_is_that_of_the_rows_from_1e6_at_h() -> None:
@@ -276,9 +286,11 @@ def test_convergence_time_range_is_that_of_the_rows_from_1e6_at_h() -> None:
 def _window_medians(job: str) -> tuple[list[float], list[float]]:
     """Medians of the rows under the rule of the range: of its session, and of the other one.
 
-    The other session measured the memory, on a faster computer and without the check on one thread.
+    The other session measured the memory, before the step became faster. It has no row of the
+    check on one thread.
     """
-    text = (DATA / "window-times-2026-12-28" / "times.json").read_text(encoding="utf-8")
+    folder = STEP_TIMES if job == "hot" else DATA / "window-times-2026-12-28"
+    text = (folder / "times.json").read_text(encoding="utf-8")
     session = [(row, row["seconds"]) for row in json.loads(text)]
     other = []
     for path in sorted((DATA / "window-and-child-2026-12-28").glob("*.json")):
@@ -313,6 +325,11 @@ def test_window_time_ranges_are_those_of_the_raw_data(
     session, other = _window_medians(job)
     assert (len(session), len(other)) == (rows, other_rows)
     assert (min(session), max(session)) == time_range_s
+    if job == "hot":
+        # The other session is older than the changes that made the step faster.
+        assert min(other) > time_range_s[0]
+        assert max(other) > time_range_s[1]
+        return
     # Rows of two computers are not mixed in one range. No median of the faster one is above it;
     # only the block, its shortest row, is below, by less than half a second.
     assert max(other) <= time_range_s[1]

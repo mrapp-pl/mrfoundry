@@ -51,7 +51,6 @@ from mrfoundry.assistant.provider import (
     UserMessage,
 )
 from mrfoundry.assistant.read_tools import CASTING_MASS, GATING_CALCULATION, GRID_CHECK
-from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
 from mrfoundry.assistant.tools import (
     Confirmation,
@@ -68,6 +67,7 @@ __all__ = [
     "MAX_FILE_TEXT_LENGTH",
     "MAX_SHOWN_LENGTH",
     "MAX_STORED_WARNINGS",
+    "MAX_STORED_WARNING_LENGTH",
     "Answer",
     "AnswerPart",
     "AnswerPartKind",
@@ -88,11 +88,17 @@ MAX_SHOWN_LENGTH: Final = 20_000
 MAX_FILE_TEXT_LENGTH: Final = 500
 """A longer text from a file is cut, so that it cannot push the rest of the answer away."""
 
-MAX_STORED_WARNINGS: Final = 20
-"""More different warnings of the project are counted, not listed.
+MAX_STORED_WARNING_LENGTH: Final = 2_000
+"""A longer warning of the project is cut, for the same reason.
 
-One that the program gave again counts as stored too, but the tools name it before the others.
+The longest warnings that the program stores must fit, because their advice stands at the end
+(issue #2989). They have about 1600 characters: the one about separate bodies that nearly touch
+(:mod:`mrfoundry.mesh.near_bodies`) and the one about turned triangles
+(:mod:`mrfoundry.geometry.triangle_orientation`), each with as many places as it lists.
 """
+
+MAX_STORED_WARNINGS: Final = 20
+"""More different warnings of the project are counted, not listed."""
 
 _INGATE_RE: Final = re.compile(
     r"/(?:(?:entered/)?ingates|sizing/ingate_areas_m2)/(?P<index>\d+)(?:/|\Z)"
@@ -245,7 +251,6 @@ def answer_question(
     wording = wording_for(language)
     user_texts = [message.text for message in conversation if isinstance(message, UserMessage)]
     first_call = _first_call(conversation, log)
-    stored = _stored_warnings(context)  # before a tool can change the project
     accepted: ResolvedAnswer | None = None
 
     def check(answer: str) -> str | None:
@@ -307,7 +312,6 @@ def answer_question(
             accepted,
             log.records[first_call:],
             stand_ins,
-            stored,
             [
                 *_moved_points(accepted, log, wording, user_texts),
                 *_radius_errors(accepted, log, wording, user_texts),
@@ -328,7 +332,6 @@ def answer_question(
 def warnings_without_an_answer(
     registry: ToolRegistry,
     log: CallLog,
-    context: ToolContext,
     conversation: Sequence[Message],
     *,
     language: str,
@@ -340,25 +343,15 @@ def warnings_without_an_answer(
     that gave no result.
 
     Call it before the next message of the engineer is added; after that it returns the warnings
-    of the new question. The other arguments are the same as before: with another project, a stored
-    warning would look like one of the program.
+    of the new question. The other arguments are the same as before.
 
     Raises:
         UnsupportedLanguageError: as :func:`answer_question`.
     """
     wording = wording_for(language)
     calls = log.records[_first_call(conversation, log) :]
-    warnings = _Warnings(calls, _stored_warnings(context), wording)
+    warnings = _Warnings(calls, wording)
     return tuple(_warning_parts(calls, warnings, _tool_names(registry), wording))
-
-
-def _stored_warnings(context: ToolContext) -> set[LoggedWarning]:
-    """Return the warnings of the analyses in the project."""
-    return {
-        logged_warning(warning)
-        for analysis in context.loaded.project.analyses
-        for warning in analysis.warnings
-    }
 
 
 def _tool_names(registry: ToolRegistry) -> set[str]:
@@ -428,31 +421,32 @@ def _one_line(text: str) -> str:
     return re.sub('["\u201c-\u201f\u00ab\u00bb\u2033\uff02]', "'", line)
 
 
-def _file_text(text: str) -> str:
+def _file_text(text: str, max_length: int = MAX_FILE_TEXT_LENGTH) -> str:
     """Return a text from a file as it is shown: on one line and not too long."""
     line = _one_line(text)
-    return line if len(line) <= MAX_FILE_TEXT_LENGTH else f"{line[:MAX_FILE_TEXT_LENGTH]}\u2026"
+    return line if len(line) <= max_length else f"{line[:max_length]}\u2026"
 
 
 class _Warnings:
     """Writes every warning of the calls once, and counts the stored ones that it leaves out.
 
-    ``stored`` has the warnings of the analyses in the project. A project can hold any text, also
-    that of a warning of the program. So a text is the program's own as soon as one call has a
-    warning with it that is not stored in the same way.
+    A project can hold any text, also that of a warning of the program. So a text is the program's
+    own as soon as one call has a warning with it that is not from the project.
     """
 
-    def __init__(
-        self, calls: Sequence[ToolCallRecord], stored: Container[LoggedWarning], wording: Wording
-    ) -> None:
+    def __init__(self, calls: Sequence[ToolCallRecord], wording: Wording) -> None:
         self._wording = wording
         self._times: Counter[str] = Counter()
-        self._own: set[str] = set()
+        own: Counter[str] = Counter()
         for record in calls:  # two calls often have the same warning, which is not a second one
             self._times |= Counter(_one_line(warning.message) for warning in record.warnings)
-            self._own |= {
-                _one_line(warning.message) for warning in record.warnings if warning not in stored
-            }
+            own |= Counter(
+                _one_line(warning.message)
+                for warning in record.warnings
+                if not warning.from_project
+            )
+        self._own = set(own)
+        self._times = Counter({**self._times, **own})  # without the copies in the project
         # A tool names its own warnings first, also those that the project has a copy of.
         ranked = sorted(
             (index, _one_line(warning.message))
@@ -477,7 +471,7 @@ class _Warnings:
         line = self._wording.program_warning
         if text not in self._own:
             line = self._wording.stored_warning
-            text = _file_text(warning.message)
+            text = _file_text(warning.message, MAX_STORED_WARNING_LENGTH)
         count = self._wording.times.format(times) if times > 1 else ""
         # In quotes and without its quantity: a stored warning comes from the project, and both
         # can hold any sentence.
@@ -490,15 +484,14 @@ def _shown(
     resolved: ResolvedAnswer,
     calls: Sequence[ToolCallRecord],
     stand_ins: StandIns,
-    stored: Container[LoggedWarning],
     remarks: Sequence[AnswerPart],
     tool_names: Container[str],
     wording: Wording,
 ) -> Answer:
-    """Return the parts of an answer; ``stored`` has the warnings of the project."""
+    """Return the parts of an answer."""
     *segments, note = resolved.segments
     parts: list[AnswerPart | None] = []
-    warnings = _Warnings(calls, stored, wording)
+    warnings = _Warnings(calls, wording)
     for segment in segments:
         if segment.warning is not None:
             parts.append(warnings.part(segment.warning, segment.call_id))

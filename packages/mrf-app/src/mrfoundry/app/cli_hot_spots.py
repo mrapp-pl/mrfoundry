@@ -77,7 +77,8 @@ is printed as ``-`` (``MISSING_ASCII``: the output stays ASCII for the Windows c
 pages, which have no common em dash). The shape factor ``k`` is a number for comparison only, not
 a classification. The ``volumes:`` line says whether the volumes of the zones are exact,
 estimated in part or counted in whole voxels, and why. Exit codes as for the
-other commands: 0 success (warnings allowed), 1 error, 2 invalid command line. This module does not import Qt.
+other commands: 0 success (warnings allowed), 1 error, 2 invalid command line. This module does not
+import Qt.
 """
 
 from __future__ import annotations
@@ -214,6 +215,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
     from mrfoundry.analysis.modulus import is_volume_sampled
+    from mrfoundry.analysis.stored_analysis import with_casting_named
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
         PADDING_NOTE,
@@ -313,7 +315,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
         route_comparison = compare_feeding_routes(routes, convergence.comparison)
 
-    stored = without_unturned_triangles(record.warnings, record, imported.warnings)
+    stored = with_casting_named(
+        without_unturned_triangles(record.warnings, record, imported.warnings)
+    )
     if other_size is not None:
         stored = without_past_import_warnings(stored, imported.warnings)
     turned = surface_turned_since_stored(record, imported)
@@ -474,7 +478,10 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
         parts.append(
             "the size is outside the measured sizes, so these figures are an extrapolation"
         )
-    parts.append("the figures come from one computer only and are a rough guide")
+    parts.append(
+        "each figure comes from one computer only and is a rough guide: a slower computer takes "
+        "longer"
+    )
     print("; ".join(parts), file=err)
 
 
