@@ -20,8 +20,8 @@ given with their module in `packages/mrf-solid/src/mrfoundry/solid/`.
 >   short and 62 % too long. The closer the wall is to a whole number of voxels, the larger the
 >   error can be.
 > - **Curved and oblique walls.** Their contact with the mold is too good on any grid, which makes
->   the time too short, by up to 14 % in the cases measured. Finer voxels do not help. The two
->   errors can hide each other.
+>   the time too short, by up to 24 % in the cases measured, and by up to 14 % in those without a
+>   warning. Finer voxels do not help. The two errors can hide each other.
 > - **More numbers.** The [accuracy study](../measurements/solid-convergence.md) has a table for 2
 >   to 48 voxels across a wall.
 > - **Check.** A second run with another voxel size shows the size of the grid error. It does not
@@ -507,6 +507,11 @@ t_x = t + dt * (H_old - H_x) / (H_old - H_new)
 freezing range and for a plateau, where the temperature alone could not tell when freezing starts
 and ends. A cell crosses a threshold at most once in a step, since `H` is linear, and it can cross
 both in one step.
+
+For an alloy that freezes at one temperature, the threshold of the liquidus time lies a millionth
+of the latent heat below `H_l` (`FREEZING_BEGUN_SHARE` in `solver.py`). A cell between neighbors at
+the melting temperature comes ever closer to `H_l` and never quite passes it, so with `H_l` itself
+rounding would decide the time.
 
 The interpolation adds no error of its own to the scheme. The error of the time step stays in the
 result. A cell that melts again loses its time and gets a new one when it freezes again, so the
