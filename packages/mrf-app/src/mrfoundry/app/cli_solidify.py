@@ -81,7 +81,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.solidification_input_file import SolidificationInputFile
     from mrfoundry.app.solidification_rows import EstimateRows, SolidificationRows, TimeCell
     from mrfoundry.geometry.model_readers import ReaderRegistry
-    from mrfoundry.mesh import MaterialDomain
+    from mrfoundry.mesh import MaterialDomain, OpenTop
     from mrfoundry.project import LoadedProject
     from mrfoundry.solid import OuterCondition
     from mrfoundry.workflow import (
@@ -330,7 +330,7 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
     printer = _Printer(out)
     printer.show(
         [
-            *input_lines(given, bodies.bodies),
+            *input_lines(given, bodies.bodies, prepared.domain.open_tops),
             *material_lines(given, prepared.domain.domain, resolver.materials),
             f"casting size in voxels: {_size(casting_size_m(prepared.domain.domain))}",
             f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm",
@@ -905,10 +905,15 @@ def _condition(condition: OuterCondition) -> str:
     return "plane of symmetry" if isinstance(condition, SymmetryPlane) else "adiabatic"
 
 
-def input_lines(given: SolidificationInputFile, bodies: Sequence[MoldAssemblyBody]) -> list[str]:
+def input_lines(
+    given: SolidificationInputFile,
+    bodies: Sequence[MoldAssemblyBody],
+    open_tops: Sequence[OpenTop],
+) -> list[str]:
     """The inputs of the file, before the run, so that a wrong unit shows there.
 
-    ``bodies`` are the loaded models of ``given.bodies``.
+    ``bodies`` are the loaded models of ``given.bodies``. ``open_tops`` are those of the
+    domain. They tell which direction is up; without one it changes nothing and is not named.
     """
     thickness = given.sand_thickness_m
     assert thickness is not None  # missing_inputs has named it otherwise
@@ -931,6 +936,10 @@ def input_lines(given: SolidificationInputFile, bodies: Sequence[MoldAssemblyBod
     if given.mold_above_open_top_m is not None:  # takes the place of the sand thickness there
         height = _shown(m_to_mm(given.mold_above_open_top_m))
         lines.insert(3, f"input mold above the open top: {height} mm")
+    if open_tops:
+        top = open_tops[0]  # up is the same for all of them
+        source = "the mold top of the project" if given.up is None else "from the input file"
+        lines.insert(3, f"input up: {'+' if top.upwards else '-'}{'xyz'[top.axis]}, {source}")
     if given.outer is not None:
         if given.outer.open_metal is not None:
             lines.append(f"input open metal: {_condition(given.outer.open_metal)}")
@@ -938,9 +947,9 @@ def input_lines(given: SolidificationInputFile, bodies: Sequence[MoldAssemblyBod
             lines.append(f"input side {side.value}: {_condition(condition)}")
     for body, model in zip(given.bodies, bodies, strict=True):
         material = "" if body.material is None else f", {body.material}"
-        top = ", open top" if body.open_top else ""
+        is_open = ", open top" if body.open_top else ""
         lines.append(
-            f"input body {body.name}: {body.role.value}{material}{top}, "
+            f"input body {body.name}: {body.role.value}{material}{is_open}, "
             f"{_size(model.surface_mesh.extent_m)}, {body.path}"
         )
     for point in given.thermocouples:
