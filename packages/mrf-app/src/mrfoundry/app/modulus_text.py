@@ -55,11 +55,11 @@ __all__ = [
     "comparison_mm",
     "current_modulus_version",
     "deviation_percent",
+    "has_unresolved_walls",
     "has_volume",
     "modulus_texts",
     "newer_modulus_version",
     "outdated_modulus_version",
-    "unresolved_walls_modulus_m",
     "volume_count_reason",
     "volume_is_counted",
 ]
@@ -117,9 +117,8 @@ class ModulusTexts:
         interval: The interval the modulus lies in when casting surface is missing from the
             cooling area and the volume is exact; ``None`` when its ends read the same, the
             modulus is undefined or the volume was counted.
-        riser_modulus_mm: The modulus to size a riser from, in millimeters, when a part of the
-            cooling surface is on walls that the voxel grid does not resolve: larger than
-            ``modulus_mm``, which counts that surface. ``None`` without a warning about it.
+        not_for_riser: A part of the cooling surface is on walls that the voxel grid does not
+            resolve, so a riser sized from the modulus can be too small; a warning says so.
     """
 
     modulus_mm: str | None
@@ -127,7 +126,7 @@ class ModulusTexts:
     area_cm2: str
     volume_deviation_percent: str | None = None
     interval: ModulusInterval | None = None
-    riser_modulus_mm: str | None = None
+    not_for_riser: bool = False
 
 
 def _number(value: float) -> str:
@@ -193,11 +192,10 @@ def volume_is_counted(record: ModulusRecord, warnings: Iterable[AnalysisWarning]
     return older or volume_count_reason(warnings) is not None
 
 
-def unresolved_walls_modulus_m(warnings: Iterable[AnalysisWarning]) -> float | None:
-    """The modulus to size a riser from, of the warning about walls that the grid does not resolve
-    (:data:`~mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY`), else ``None``."""
-    values = (w.value for w in warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY)
-    return next(values, None)
+def has_unresolved_walls(warnings: Iterable[AnalysisWarning]) -> bool:
+    """Whether the modulus counts walls that the voxel grid does not resolve
+    (:data:`~mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY`)."""
+    return any(w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY for w in warnings)
 
 
 def _interval(record: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> ModulusInterval | None:
@@ -235,7 +233,6 @@ def modulus_texts(
     (:func:`deviation_percent`).
     """
     warnings = tuple(warnings)
-    riser_m = unresolved_walls_modulus_m(warnings)
     reference = record.reference_volume_m3
     deviation = (
         None
@@ -248,7 +245,7 @@ def modulus_texts(
         area_cm2=_number(m2_to_cm2(record.cooling_area_m2)),
         volume_deviation_percent=deviation,
         interval=None if counted else _interval(record, warnings),
-        riser_modulus_mm=None if riser_m is None else _number(m_to_mm(riser_m)),
+        not_for_riser=has_unresolved_walls(warnings),
     )
 
 

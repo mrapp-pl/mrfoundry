@@ -741,21 +741,17 @@ def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Pa
     assert _line(analyzed.stdout, "warnings: ") == "warnings: 3"
     assert analyzed.stderr.count("warning: part of the solid is not resolved") == 2
     assert "warning: the modulus is unreliable" not in analyzed.stderr
-    # So no deviation is printed. The modulus is that of the model (issue #2528), and the larger
-    # one for a riser stands beside it.
+    # So no deviation is printed. The modulus is that of the model (issue #2528), and the
+    # line says that no riser is to be sized from it.
     assert "modulus voxel volume deviation" not in analyzed.stdout
     assert "carries this error" not in analyzed.stdout + analyzed.stderr
     mesh = trimesh.load_mesh(model, process=False)
     exact = f"{mesh.volume / mesh.area:.4g} mm"  # the file is in millimeters
     line = _line(analyzed.stdout, "modulus: ")
     assert line.startswith(f"modulus: {exact} (V = ")
-    riser = line.split("; for a riser ")[1].removesuffix(" or more, see the warning")
-    assert float(riser.removesuffix(" mm")) > 5 * float(exact.removesuffix(" mm"))
+    assert line.endswith("; not for a riser, see the warning")
     assert "modulus interval: " not in analyzed.stdout
-    assert (
-        f"warning: size a riser for the casting from {riser} or more, not from its modulus "
-        f"V/A = {exact}: "
-    ) in analyzed.stderr
+    assert "warning: size no riser from the modulus of the casting: " in analyzed.stderr
     assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
     info = _mrf("info", project)
     assert info.returncode == 0, info.stderr

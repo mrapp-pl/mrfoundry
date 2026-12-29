@@ -322,6 +322,34 @@ def test_the_first_number_for_a_riser_is_not_below_the_thick_part() -> None:
     assert raised == 2
 
 
+def test_the_first_number_for_a_riser_is_at_least_a_third_of_the_radius() -> None:
+    # Issue #2528: a cube of 60 mm with four faces full of ribs of 2 mm that have no voxel. Their
+    # roots lie near the voxels and make the modulus of the block too small. A convex body that
+    # holds a ball of radius r has V/A >= r/3; the cube alone has 10 mm.
+    side, long, thick = 0.06, 0.03, 0.002
+    ribs = []
+    for y in (0.01 * n - thick / 2 for n in range(1, 6)):
+        ribs += [
+            ((side, y, 0.0), (side + long, y + thick, side)),
+            ((-long, y, 0.0), (0.0, y + thick, side)),
+            ((0.0, y, side), (side, y + thick, side + long)),
+            ((0.0, y, -long), (side, y + thick, 0.0)),
+        ]
+    mesh = _boxes(((0.0, 0.0, 0.0), (side, side, side)), *ribs)
+    casting = analyze_casting_model(mesh, 0.01)
+    (zone,) = analyze_hot_spots(casting, mesh).zones
+    warnings = {w.quantity: w for w in zone.warnings}
+    walls = warnings[MODULUS_UNRESOLVED_WALLS_QUANTITY]
+    thick_part_m = warnings[ZONE_BLOCK_MODULUS_QUANTITY].value
+    assert thick_part_m is not None
+    assert zone.inscribed_radius_m / 3 > thick_part_m
+    assert walls.value == pytest.approx(zone.inscribed_radius_m / 3)
+    assert walls.message.startswith("size a riser for the casting from 8.333 mm or more, ")
+    # The warning of the whole casting has no other number for a riser.
+    (stored,) = (w for w in casting.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY)
+    assert stored.value is None
+
+
 def test_a_lost_fin_on_a_small_zone_is_in_its_modulus_and_warns() -> None:
     # A 60 mm boss with a 4 mm fin, joined to a large plate. On the 10 mm grid no voxel center
     # lies in the fin. Its surface is less than 1 % of that of the casting, but without it the

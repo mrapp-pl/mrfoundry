@@ -154,8 +154,8 @@ large and a modulus that was too small.
 A wall thinner than a voxel can lie between the voxel centers. If it is part of a thicker body, its
 metal and its surface go to the zone of the nearest voxel, so the modulus counts the wall. Do not size
 a riser from that modulus: the thick part beside the wall freezes later than V/A says. The program
-warns when more than 1 % of the cooling surface lies on such walls, and gives the modulus without that
-surface, which is the one for the riser (see [Warnings](#warnings)). Before modulus method version 16
+warns when more than 1 % of the cooling surface lies on such walls, and a zone then gets a larger
+modulus for its riser (see [Warnings](#warnings)). Before modulus method version 16
 the surface of such a wall was missing from the cooling area, and the modulus was too large, in our
 test cases up to about eight times. With a volume counted in whole voxels (below) it is still missing.
 
@@ -364,9 +364,12 @@ taken](#how-the-volume-is-taken).
 **Walls that the grid does not resolve.** "Size a riser from N mm or more, not from the solidification
 modulus V/A = M mm: more than 1 % of the cooling surface is on walls that the voxel grid does not
 resolve, and a thick part beside them freezes later than V/A says. Give a finer voxel spacing." M
-counts the metal and the surface of these walls, and N leaves their surface out. For a zone N is the
-modulus of its thick part, when that is larger. On a coarse grid N can still be several percent below
-the modulus of the real thick part, so take it as the least value.
+counts the metal and the surface of these walls. N is the largest of three values: the modulus
+without that surface, the modulus of the thick part of the zone, and a third of the inscribed radius
+of the hot spot, which is the least that a compact thick part can have. N can still be too small, in
+our test cases by up to 5 % beside a few walls and by up to 30 % beside many closely spaced ribs. So
+take it as the least value, and use a finer voxel spacing where there are many ribs. The modulus of
+the whole casting has the same warning without N, because it is an average of thick and thin parts.
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.

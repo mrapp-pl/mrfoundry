@@ -148,24 +148,21 @@ def _walls_warning(value: float | None) -> AnalysisWarning:
     )
 
 
-def test_the_modulus_for_a_riser_stands_beside_the_modulus() -> None:
+def test_a_modulus_with_lost_walls_is_not_for_a_riser() -> None:
     # Issue #2528: V/A counts the walls that the grid does not resolve, and a riser sized from it
     # can be too small.
-    assert modulus_texts(CUBE_MODULUS).riser_modulus_mm is None
-    assert modulus_texts(CUBE_MODULUS, warnings=[_walls_warning(None)]).riser_modulus_mm is None
-    texts = modulus_texts(CUBE_MODULUS, counted=False, warnings=[_walls_warning(0.02)])
-    assert texts.riser_modulus_mm == "20"
+    assert not modulus_texts(CUBE_MODULUS).not_for_riser
+    assert modulus_texts(CUBE_MODULUS, warnings=[_walls_warning(None)]).not_for_riser
 
 
-def test_the_report_has_the_modulus_for_a_riser_after_the_modulus() -> None:
+def test_the_report_says_beside_the_modulus_that_it_is_not_for_a_riser() -> None:
     from mrfoundry.report.html import _UNRESOLVED_WALLS_QUANTITY, _modulus_rows
 
     assert _UNRESOLVED_WALLS_QUANTITY == MODULUS_UNRESOLVED_WALLS_QUANTITY
-    names = [name for name, _ in _modulus_rows(CUBE_MODULUS, [_walls_warning(0.02)])]
-    assert names[:2] == ["Solidification modulus", "Modulus for a riser"]
-    assert "20" in dict(_modulus_rows(CUBE_MODULUS, [_walls_warning(0.02)]))["Modulus for a riser"]
-    for warnings in ([], [_walls_warning(None)]):
-        assert "Modulus for a riser" not in dict(_modulus_rows(CUBE_MODULUS, warnings))
+    rows = _modulus_rows(CUBE_MODULUS, [_walls_warning(None)])
+    assert [name for name, _ in rows][:2] == ["Solidification modulus", "Modulus for a riser"]
+    assert dict(rows)["Modulus for a riser"].startswith("not V/A")
+    assert "Modulus for a riser" not in dict(_modulus_rows(CUBE_MODULUS, []))
 
 
 def test_the_volume_method_follows_from_the_record_and_its_warnings() -> None:

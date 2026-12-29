@@ -30,7 +30,10 @@ voxel, so the block cannot leave it out. Its surface is far from every voxel and
 the block, but it does for the zone (issue #2528); its metal counts for both. On 7 made-up castings
 with walls of 3 and 4 mm and voxels of 8 to 15 mm, the modulus of the block was 4.5 % below to 5.2 %
 above that at 1.5 mm wherever both grids gave the same zones. It was three times as high for a
-housing whose floor of 6 mm had no voxel at 15 mm.
+housing whose floor of 6 mm had no voxel at 15 mm. The part of such walls near the
+voxels does count for the block: with ribs of 1.5 to 3 mm all over four faces of a 60 mm cube, its
+modulus at 10 mm was down to half of that at 1.5 to 2 mm. :func:`with_riser_moduli` limits that error
+from below.
 
 The numbers are our own choices for a numerical definition, not physical constants. Solids
 without a thin part (a cube, a plate, a disk, bars, cylinders, a prism with angles of 60 degrees,
@@ -72,7 +75,7 @@ All quantities are SI.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -91,7 +94,12 @@ from mrfoundry.analysis.hot_spots import (
     _steepest_ascent_codes,
     zone_list_text,
 )
-from mrfoundry.analysis.modulus import RegionModulus, _region_moduli
+from mrfoundry.analysis.modulus import (
+    RegionModulus,
+    _region_moduli,
+    shape_factor_modulus_m,
+    with_least_riser_modulus,
+)
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -108,6 +116,7 @@ __all__ = [
     "block_moduli",
     "block_modulus_warning",
     "blocks_modulus_warning",
+    "with_riser_moduli",
     "zone_blocks",
 ]
 
@@ -360,6 +369,30 @@ def block_moduli(
         parts.block_volumes,
         with_far_surface=False,
     )
+
+
+def with_riser_moduli(
+    analysis: HotSpotAnalysis,
+    moduli: Sequence[RegionModulus],
+    blocks: Sequence[RegionModulus],
+) -> tuple[RegionModulus, ...]:
+    """The zone ``moduli`` with the best modulus for a riser that the grid gives in their warning
+    about walls that it does not resolve (issue #2528).
+
+    That is the largest of three: the modulus of the zone without the far surface of these walls,
+    that of its block (``blocks``, :func:`block_moduli`), and a third of the inscribed radius ``r``
+    of its hot spot. A convex body that holds a ball of radius ``r`` has ``V/A >= r/3``: ``V`` is
+    the sum of the pyramids from the center of the ball to the pieces of the surface, and none is
+    lower than ``r``. The third one matters where the roots of many thin ribs, which lie near the
+    voxels, count as cooling surface of the block.
+    """
+    result = []
+    for spot, modulus, block in zip(analysis.hot_spots, moduli, blocks, strict=True):
+        least_m = shape_factor_modulus_m(spot.inscribed_radius_m, "sphere")
+        if block.modulus_m is not None:
+            least_m = max(least_m, block.modulus_m)
+        result.append(with_least_riser_modulus(modulus, least_m))
+    return tuple(result)
 
 
 _RISER_ADVICE: Final = (

@@ -1566,11 +1566,11 @@ def _modulus_rows(
     if modulus.volume_m3 > 0.0:
         volume_method.append(("Modulus volume method", _modulus_volume_method(modulus, warnings)))
     # Beside the modulus, because a riser sized from V/A alone can be too small (issue #2528).
-    riser = [
-        ("Modulus for a riser", f"{_mm(w.value)} or more, not V/A: see the warnings")
-        for w in warnings
-        if w.quantity == _UNRESOLVED_WALLS_QUANTITY and w.value is not None
-    ]
+    riser = (
+        [("Modulus for a riser", "not V/A: see the warnings")]
+        if any(w.quantity == _UNRESOLVED_WALLS_QUANTITY for w in warnings)
+        else []
+    )
     return [
         (
             "Solidification modulus",

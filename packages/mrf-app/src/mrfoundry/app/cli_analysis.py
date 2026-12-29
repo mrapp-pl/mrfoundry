@@ -485,8 +485,8 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
 
 
 def _modulus_text(record: AnalysisRecord) -> str:
-    """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus. The modulus for a
-    riser follows when V/A counts surface on walls that the grid does not resolve."""
+    """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus. With a note
+    when V/A counts surface on walls that the grid does not resolve."""
     from mrfoundry.app.modulus_text import modulus_texts
 
     if record.modulus is None:
@@ -495,8 +495,8 @@ def _modulus_text(record: AnalysisRecord) -> str:
     parts = f"(V = {texts.volume_cm3} cm3, A = {texts.area_cm2} cm2)"
     if texts.modulus_mm is None:
         return f"undefined {parts}"
-    if texts.riser_modulus_mm is not None:
-        parts += f"; for a riser {texts.riser_modulus_mm} mm or more, see the warning"
+    if texts.not_for_riser:
+        parts += "; not for a riser, see the warning"
     return f"{texts.modulus_mm} mm {parts}"
 
 

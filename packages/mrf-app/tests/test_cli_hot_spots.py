@@ -1168,6 +1168,25 @@ def test_a_zone_with_a_lost_wall_has_the_modulus_for_a_riser_beside_its_own(
         assert "warning: size a riser for " in err
 
 
+def test_one_zone_with_a_lost_wall_has_one_number_for_a_riser(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The casting and its only zone warn: the first names no number, so they cannot disagree.
+    boxes = [
+        ((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)),
+        ((0.08, 0.025, 0.025), (0.13, 0.055, 0.055)),
+        ((0.025, 0.0285, 0.08), (0.055, 0.0315, 0.2)),
+        ((0.08, 0.0385, 0.055), (0.13, 0.0415, 0.2)),
+    ]
+    project = _project(tmp_path, boxes, "one", spacing_mm="10")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "zones: 1" in out
+    assert err.count("warning: size no riser from the modulus of the casting: ") == 1
+    assert err.count("warning: size a riser for the casting from ") == 1
+
+
 def _trays(count: int) -> _Boxes:
     """Separate trays of 160 mm with four equal bosses each: the walls go to one of them."""
     boxes: _Boxes = []

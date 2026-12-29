@@ -115,7 +115,8 @@ Warnings (rule 11)
   the caller that looked for one), so a wrong volume would not be noticed.
 * The volume is counted in whole voxels (:data:`MODULUS_VOLUME_COUNTED_QUANTITIES`), with the
   reason and what to do about it.
-* Casting surface that has no labeled voxel near it (``unattributed_area_m2``, ``U``) is
+* Casting surface that belongs to no region (``unattributed_area_m2``, ``U``; with a volume
+  counted in voxels also all surface that has no labeled voxel near it) is
   missing from the cooling areas, and it could matter for this region. Nothing says how much of
   ``U`` belongs to the region, so its modulus lies between ``V/(A + U)`` and ``V/A``, and the
   warning gives both ends when ``V`` comes from the volume fractions. It is given when the lower
@@ -136,7 +137,8 @@ Warnings (rule 11)
   (:data:`MODULUS_UNRESOLVED_WALLS_QUANTITY`). ``V/A`` is right, but it is no safe basis of a riser:
   the thick part beside such a wall freezes later, and the zones and their thick parts
   (:mod:`mrfoundry.analysis.zone_block`) are found without the wall. The warning names the
-  modulus without the surface of these walls first and then ``V/A``.
+  modulus without the surface of these walls first and then ``V/A``. That of the whole casting
+  names none: it is an average, and the zones give the moduli for risers.
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
@@ -292,7 +294,7 @@ __all__ = [
     "shape_factor_modulus_m",
     "union_reference_volume_m3",
     "volume_deviation_warning",
-    "with_riser_modulus_of_thick_part",
+    "with_least_riser_modulus",
 ]
 
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
@@ -371,9 +373,10 @@ outside of its body. The value is the share of that surface alone; a finer grid 
 
 MODULUS_UNRESOLVED_WALLS_QUANTITY: Final = "modulus_unresolved_walls"
 """Quantity of the warning that the modulus counts walls that the voxel grid does not resolve. Its
-value is the modulus without the surface of these walls, the safer one for a riser, in meters (that
-of the thick part of a zone when it is larger, :func:`with_riser_modulus_of_thick_part`), and
-its range ends at the modulus ``V/A`` (module docstring, "Warnings")."""
+value is the modulus without the surface of these walls, the safer one for a riser, in meters (for
+a feeding zone at least that of its thick part,
+:func:`mrfoundry.analysis.zone_block.with_riser_moduli`), and its range ends at the modulus
+``V/A``. That of the whole casting has no value (module docstring, "Warnings")."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
@@ -593,6 +596,7 @@ def region_modulus(
         reference_volume_m3,
         finer_possible,
         name,
+        whole_casting=name == CASTING_NAME,
     )
 
 
@@ -654,6 +658,7 @@ def _region_moduli(
     results = []
     if names is None:
         names = [_region_name(region) for region in numbers]
+    complete = attribution.with_far_surface()
     for region, name in zip(numbers, names, strict=True):
         # The same sum, in the same order, as _contact_area_m2.
         contact = 0.0
@@ -670,6 +675,7 @@ def _region_moduli(
                 finer_possible,
                 name,
                 with_far_surface=with_far_surface,
+                complete=complete,
             )
         )
     return tuple(results)
@@ -728,10 +734,13 @@ def _region_result(
     name: str | None = None,
     *,
     with_far_surface: bool = True,
+    whole_casting: bool = False,
+    complete: SurfaceAttribution | None = None,
 ) -> RegionModulus:
     """The :class:`RegionModulus` of a region of ``count`` voxels, with its warnings.
 
-    The warnings call the region ``name`` (``None``: by its label).
+    The warnings call the region ``name`` (``None``: by its label). ``complete`` is
+    ``attribution.with_far_surface()``, for a caller with many regions.
 
     Raises:
         ValueError: If the volume of the region is not finite (issue #1600).
@@ -743,7 +752,7 @@ def _region_result(
     far = 0.0
     if with_far_surface and volumes.method is VolumeMethod.CUT_CELL_FRACTIONS:
         far = attribution.far_area_by_label_m2.get(region, 0.0)
-        attribution = attribution.with_far_surface()
+        attribution = attribution.with_far_surface() if complete is None else complete
     cooling = attribution.area_by_label_m2.get(region, 0.0)
 
     warnings: list[RuleWarning] = []
@@ -793,7 +802,12 @@ def _region_result(
         _unattributed_surface_warnings(name, modulus, cooling, attribution, volumes, finer_possible)
     )
     if modulus is not None and far > UNRESOLVED_SURFACE_TOLERANCE * cooling:
-        warnings.append(_unresolved_walls_warning(name, modulus, far / cooling, finer_possible))
+        share = far / cooling
+        warnings.append(
+            _unresolved_walls_of_casting_warning(share, finer_possible)
+            if whole_casting
+            else _unresolved_walls_warning(name, modulus, share, finer_possible)
+        )
     return RegionModulus(
         region=region,
         modulus_m=modulus,
@@ -916,8 +930,11 @@ def _unresolved_walls_warning(
     name: str, modulus_m: float, share: float, finer_possible: bool
 ) -> RuleWarning:
     """The warning that ``share`` of the cooling surface is far from every voxel. The first
-    number is the one for a riser, so that nobody who reads only that one is on the unsafe side."""
-    share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
+    number is the one for a riser, so that nobody who reads only that one is on the unsafe side.
+
+    The whole casting (:data:`CASTING_REGION` named :data:`CASTING_NAME` by :func:`casting_modulus`)
+    gets no number, :func:`_unresolved_walls_of_casting_warning`.
+    """
     with_walls = f"V/A = {format_significant(m_to_mm(modulus_m), 4)} mm"
     without_m = modulus_m / (1.0 - share) if share < 1.0 else math.inf
     known = math.isfinite(without_m)
@@ -933,33 +950,56 @@ def _unresolved_walls_warning(
         value=without_m if known else None,
         valid_range=ValidityRange(min=0.0, max=modulus_m, unit="m") if known else None,
         message=(
-            f"{advice}: {share_text} of its cooling surface is on walls that the voxel grid does "
-            f"not resolve (at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), and a thick part "
-            f"beside them freezes later than V/A says; {_finer_advice(finer_possible)}"
+            f"{advice}: {_walls_text(share)}; beside many such walls the first value can be too "
+            f"small as well; {_finer_advice(finer_possible)}"
+        )
+        if known
+        else f"{advice}: {_walls_text(share)}; {_finer_advice(finer_possible)}",
+    )
+
+
+def _unresolved_walls_of_casting_warning(share: float, finer_possible: bool) -> RuleWarning:
+    """The same for the whole casting. Without a value: a modulus of the whole casting is an average
+    over thick and thin parts, and also without the surface of the walls it can be far below that of
+    the thickest part (40 % in a test model of a block with a large plate)."""
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        message=(
+            f"size no riser from the modulus of {CASTING_NAME}: {_walls_text(share)}; the feeding "
+            f"zones give a modulus for each riser; {_finer_advice(finer_possible)}"
         ),
     )
 
 
-def with_riser_modulus_of_thick_part(
-    modulus: RegionModulus, thick_part_m: float | None
-) -> RegionModulus:
-    """``modulus`` with the modulus of its thick part in the warning about unresolved walls.
+def _walls_text(share: float) -> str:
+    return (
+        f"{percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)} of its cooling surface "
+        f"is on walls that the voxel grid does not resolve (at most "
+        f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), and a thick part beside them freezes later "
+        "than V/A says"
+    )
+
+
+def with_least_riser_modulus(modulus: RegionModulus, least_m: float) -> RegionModulus:
+    """``modulus`` with at least ``least_m`` as the modulus for a riser in the warning about
+    unresolved walls.
 
     The modulus without the surface of the walls still counts their metal and the part of them near
-    the voxels, so it can be below that of the thick part. Where the thick part is known
-    (:mod:`mrfoundry.analysis.zone_block`), the first number of the warning is the larger of the
-    two. Unchanged without that warning or when the thick part has no larger modulus.
+    the voxels, so it can be below that of the thick part. The feeding zones know more
+    (:func:`mrfoundry.analysis.zone_block.with_riser_moduli`). Unchanged without that warning, or
+    when its value is as large already.
     """
 
     def raised(warning: RuleWarning) -> RuleWarning:
         value = warning.value
         if warning.quantity != MODULUS_UNRESOLVED_WALLS_QUANTITY or value is None:
             return warning
-        if thick_part_m is None or thick_part_m <= value:
+        if least_m <= value:
             return warning
-        old, new = (f" from {format_significant(m_to_mm(v), 4)} mm" for v in (value, thick_part_m))
+        old, new = (f" from {format_significant(m_to_mm(v), 4)} mm" for v in (value, least_m))
         message = warning.message.replace(old, new, 1)
-        return warning.model_copy(update={"value": thick_part_m, "message": message})
+        return warning.model_copy(update={"value": least_m, "message": message})
 
     return replace(modulus, warnings=tuple(raised(w) for w in modulus.warnings))
 

@@ -528,18 +528,23 @@ def test_a_wall_without_a_voxel_is_in_the_modulus_with_its_surface() -> None:
     assert result.volume_fallback is None
     assert result.modulus_m == pytest.approx(exact, rel=AREA_RTOL)
     assert result.unattributed_area_m2 == pytest.approx(0.0, abs=AREA_RTOL * mesh.area_m2)
-    # The warning names the modulus without the surface of the flange, the safer one for a riser,
-    # before V/A.
+    # The warning of the casting names no modulus for a riser: this one is an average.
     (warning,) = result.warnings
     assert warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY
+    assert warning.value is None
+    assert warning.message.startswith("size no riser from the modulus of the casting: ")
+    # That of a zone names the modulus without the surface of the flange, before V/A.
+    region = region_modulus(grid, grid.mask.astype(np.int32), 1, mesh, name="zone 1")
+    assert region.modulus_m == result.modulus_m
+    (warning,) = region.warnings
     far_m2 = attribute_surface(grid, grid.mask, mesh).far_area_by_label_m2[1]
     without_m = mesh.volume_m3 / (mesh.area_m2 - far_m2)
     assert without_m > 1.5 * exact
     assert warning.value == pytest.approx(without_m)
     assert warning.valid_range is not None
-    assert warning.valid_range.max == result.modulus_m
+    assert warning.valid_range.max == region.modulus_m
     assert warning.message.startswith(
-        f"size a riser for the casting from {format_significant(1e3 * without_m, 4)} mm or more, "
+        f"size a riser for zone 1 from {format_significant(1e3 * without_m, 4)} mm or more, "
         f"not from its modulus V/A = {format_significant(1e3 * exact, 4)} mm: "
     )
 

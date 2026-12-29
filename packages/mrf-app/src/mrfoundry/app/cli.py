@@ -94,7 +94,8 @@ volume in cm3 and cooling area in cm2 (:mod:`mrfoundry.app.modulus_text`, shared
 desktop app) and how the volume was taken: exactly, with the interval of the modulus where
 cooling surface is missing, or counted in whole voxels, with the reason and with the deviation
 from the model volume in percent, which the modulus then carries (rule 11 warns beyond the
-modulus tolerance). The shape-factor values ``r/k`` follow as a comparison only.
+modulus tolerance). A note says when no riser may be sized from it, because it counts walls that
+the voxel grid does not resolve. The shape-factor values ``r/k`` follow as a comparison only.
 """
 
 from __future__ import annotations

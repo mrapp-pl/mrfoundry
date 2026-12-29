@@ -267,8 +267,12 @@ def zone_row(
     warned = {warning.quantity: warning.value for warning in zone.warnings}
     thick_part_m = warned.get(ZONE_BLOCK_MODULUS_QUANTITY)
     riser_m = warned.get(MODULUS_UNRESOLVED_WALLS_QUANTITY)
-    if thick_part_m is not None and riser_m is not None and _not_above(riser_m, thick_part_m):
-        riser_m = None
+    if thick_part_m is not None and riser_m is not None:
+        # One value for a riser: the larger one.
+        if _not_above(riser_m, thick_part_m):
+            riser_m = None
+        else:
+            thick_part_m = None
     undecided = warned.get(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY)
     return ZoneRow(
         zone=str(zone.zone),

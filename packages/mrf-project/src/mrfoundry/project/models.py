@@ -492,7 +492,7 @@ class ModulusRecord(_FiniteFrozenModel):
         default=0.0, description="Contact area with neighboring regions (not cooling)."
     )
     unattributed_area_m2: _NonNegativeNumber = Field(
-        default=0.0, description="Casting surface area with no region voxel near it."
+        default=0.0, description="Casting surface area that belongs to no region."
     )
     reference_volume_m3: _PositiveNumber | None = Field(
         default=None,
