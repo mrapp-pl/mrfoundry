@@ -951,6 +951,56 @@ def test_a_riser_without_a_voxel_is_no_riser(bench: Bench) -> None:
     code, out, err = bench.solidify("--no-file", "--yes", "--pockets")
     assert code == cli.EXIT_OK, err
     assert "there is no riser" in _lines(out)["pockets"]
+    bench.write(INPUTS.replace("end_time_s = 1000.0", "end_time_s = 1.0") + _riser("pin"))
+    code, out, err = bench.solidify("--no-file", "--yes", "--pockets")
+    assert code == cli.EXIT_OK, err
+    assert "there is no riser" in _lines(out)["pockets"]
+    assert "pockets after" not in out  # none is known before that either
+
+
+def test_a_run_that_ends_before_only_the_riser_is_solid_knows_all_pockets(bench: Bench) -> None:
+    trimesh.creation.box(bounds=((0, 0, EDGE_MM), (40, 40, 140))).export(bench.folder / "tall.stl")
+    for end_s, casting_is_open in ((3.0, True), (8.552, False)):
+        early = INPUTS.replace("end_time_s = 1000.0", f"end_time_s = {end_s}")
+        bench.write(early + _riser("tall"))
+        code, out, err = bench.solidify("--no-file", "--yes", "--pockets")
+        assert code == cli.EXIT_OK, err
+        lines = _lines(out)
+        assert lines["result"].startswith("INCOMPLETE")
+        assert ("not solid at the end" in lines["casting"]) is casting_is_open
+        assert ("pockets after" in out) is casting_is_open
+
+
+def test_half_a_casting_has_half_the_pocket_and_says_so(bench: Bench) -> None:
+    small = {"whole": ((10, 10, 40), (30, 30, 55)), "half": ((10, 10, 40), (20, 30, 55))}
+    for name, bounds in small.items():
+        trimesh.creation.box(bounds=bounds).export(bench.folder / f"{name}.stl")
+    bench.write(INPUTS + _riser("whole"))
+    whole = bench.solidify("--no-file", "--yes", "--pockets")[1]
+    assert "cut model" not in whole
+    trimesh.creation.box(bounds=((0, 0, 0), (20, 40, 40))).export(bench.folder / "cast.stl")
+    code, _, err = bench.main(
+        "import", bench.folder / "cast.stl", "-o", bench.project, "--unit", "mm", "--force"
+    )
+    assert code == cli.EXIT_OK, err
+    sides = "sand_thickness_m = [[0.02, 0], [0.02, 0.02], [0.02, 0.02]]"
+    bench.write(
+        f'alloy_id = "{fake.ALLOY}"\n'
+        + INPUTS.replace("sand_thickness_m = 0.02", sides)
+        + _riser("half")
+        + '[outer.sides.x_max]\nkind = "symmetry_plane"\n'
+    )
+    code, half, err = bench.solidify("--no-file", "--yes", "--pockets")
+    assert code == cli.EXIT_OK, err
+
+    def pocket(out: str) -> tuple[str, ...]:
+        found = re.search(r"pocket 1: at ([\d.]+) s, .*, ([\d.]+) cm3 not solid \(([\d.]+) %", out)
+        assert found is not None
+        return found.groups()
+
+    assert pocket(half)[::2] == pocket(whole)[::2]  # the time and the share
+    assert 2 * float(pocket(half)[1]) == pytest.approx(float(pocket(whole)[1]), rel=1e-3)
+    assert _lines(half)["pockets of a cut model"].startswith("the volumes are those of the simulat")
 
 
 def test_pockets_that_cannot_be_found_do_not_cost_the_result(
@@ -979,7 +1029,7 @@ def test_an_error_in_the_list_of_pockets_does_not_cost_the_result(
     code, out, err = bench.solidify("-o", bench.results, "--yes", "--pockets")
     assert code == cli.EXIT_OK, err
     lines = _lines(out)
-    assert lines["pockets"] == "not known, because of an unexpected RuntimeError"
+    assert lines["pockets"] == "not known, because of an unexpected RuntimeError: fictitious"
     assert "all metal solid after" in lines
     assert bench.results.exists()
 
@@ -1002,7 +1052,7 @@ def test_the_lines_of_the_pockets(bench: Bench) -> None:
     start = _pocket(IsolationCause.NO_RISER, time_s=0.0, connected_again_s=90.0)
     [_, line] = cli_solidify.pocket_lines(CutOffPockets(True, (start,), 0, 99.0), domain)
     assert line.startswith("pocket 1: from the start, near x")
-    assert line.endswith(", connected with a riser again at 90 s (1.5 min)")
+    assert line.endswith(", it or a part of it was connected with a riser again at 90 s (1.5 min)")
     [none] = cli_solidify.pocket_lines(CutOffPockets(True, (), 0, 9.0), domain)
     assert none == (
         "pockets: none was found that was cut off from every riser while not solid; this does not "
@@ -1057,7 +1107,7 @@ def test_ctrl_c_prints_the_pockets_so_far(bench: Bench, monkeypatch: pytest.Monk
     assert code == cli.EXIT_INTERRUPTED
     assert "pockets: none was found" in out
     [end] = [line for line in out.splitlines() if line.startswith("pockets after ")]
-    assert end.endswith(" are not known: metal was not solid at the end of the run")
+    assert end.endswith(" are not known: the casting was not solid at the end of the run")
 
 
 # --- Ctrl-C -------------------------------------------------------------------------------

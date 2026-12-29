@@ -490,7 +490,8 @@ class LiquidRegions:
 
         It can be more when a large part of the metal becomes solid between two labelings, above all
         with a large ``every_steps`` (module docstring, "Memory"), or when the metal is in very many
-        separate parts: 64 cells or less in each were seen to need more.
+        separate parts: 64 cells or less in each were seen to need more. A bar of one or two cells
+        across took up to five times as much, about 130 bytes per cell.
         """
         metal = np.isin(domain.material_ids, domain.table.metal_ids)
         if not np.any(metal):
@@ -791,7 +792,8 @@ def _casting_parts(
     """Of each label that ``wanted`` marks, the number of casting cells and the center of the one
     nearest to their mean; of several, the one with the lowest index.
 
-    Worked out in pieces of the box, in the order of the cells, so no index of every cell is held.
+    Worked out in pieces of the box, in the order of the cells, so no index of every cell is held
+    unless the metal is a thin bar.
     """
     found: dict[int, tuple[int, tuple[float, float, float] | None]] = {
         int(label): (0, None) for label in np.flatnonzero(wanted)

@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import logging
 import os
 import re
 import secrets
@@ -106,6 +107,8 @@ __all__ = [
     "solidification_lines",
     "warning_texts",
 ]
+
+_log = logging.getLogger(__name__)
 
 NOT_VALIDATED: Final = "simulation of the heat flow, not compared with measured castings"
 NOT_STORED: Final = "nothing is stored in the project"
@@ -386,7 +389,11 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
         run, complete = _simulate(prepared, err, interrupted)
         # The command has read the models of the bodies, so the run does not know their warnings.
         run = replace(run, warnings=(*bodies.warnings, *run.warnings))
-        pockets = _pocket_lines_of(run, regions, complete=complete) if args.pockets else []
+        pockets = (
+            _pocket_lines_of(run, regions, complete=complete, cut=_is_cut_model(given))
+            if args.pockets
+            else []
+        )
         try:
             _finish(run, shown, pockets, output, printer, err, overwrite=args.force)
         except BrokenPipeError:  # stderr has no reader
@@ -808,11 +815,20 @@ def _regions_to_follow(bodies: Sequence[MoldAssemblyBody]) -> LiquidRegions | No
     return LiquidRegions() if any(body.role is BodyRole.RISER for body in bodies) else None
 
 
+def _is_cut_model(given: SolidificationInputFile) -> bool:
+    """Whether a side of the model is a plane of symmetry."""
+    from mrfoundry.solid import SymmetryPlane
+
+    sides = {} if given.outer is None else given.outer.sides
+    return any(isinstance(condition, SymmetryPlane) for condition in sides.values())
+
+
 def _pocket_lines_of(
-    run: SolidificationRun, regions: LiquidRegions | None, *, complete: bool
+    run: SolidificationRun, regions: LiquidRegions | None, *, complete: bool, cut: bool
 ) -> list[str]:
-    """The lines for ``--pockets``."""
+    """The lines for ``--pockets``; ``cut`` says that the model ends at a plane of symmetry."""
     from mrfoundry.app.solidification_rows import time_cell
+    from mrfoundry.mesh import MaterialCategory
     from mrfoundry.workflow import cut_off_pockets
 
     if regions is None:
@@ -821,13 +837,26 @@ def _pocket_lines_of(
         return ["pockets: not known, see the warnings"]
     domain = run.result.domain
     try:
-        lines = pocket_lines(cut_off_pockets(regions.result, domain), domain)
+        found = cut_off_pockets(regions.result, domain)
+        lines = pocket_lines(found, domain)
     except Exception as exc:  # whatever it is, it must not cost the result of the run
-        return [f"pockets: not known, because of an unexpected {type(exc).__name__}"]
-    if any(region.end is None for region in regions.result.regions):
+        _log.exception("unexpected error in the list of pockets")
+        text = f": {exc}" if str(exc) else ""
+        return [f"pockets: not known, because of an unexpected {type(exc).__name__}{text}"]
+    if cut and found.pockets:
+        lines.append(
+            "pockets of a cut model: the volumes are those of the simulated part, up to the plane "
+            "of symmetry; the shares are also those of the whole casting"
+        )
+    # Once the casting is solid, only metal that melts again could make another pocket.
+    casting_is_open = any(
+        body.category is MaterialCategory.CASTING and body.unfinished_volume_m3 > 0.0
+        for body in run.bodies
+    )
+    if found.has_riser and casting_is_open:
         end = _time(time_cell(regions.result.end_time_s))
         lines.append(
-            f"pockets after {end} are not known: metal was not solid at the end of the run"
+            f"pockets after {end} are not known: the casting was not solid at the end of the run"
         )
     return lines
 
@@ -1213,7 +1242,8 @@ def pocket_lines(found: CutOffPockets, domain: MaterialDomain) -> list[str]:
         again = (
             ""
             if row.connected_again is None
-            else f", connected with a riser again at {_time(row.connected_again)}"
+            else f", it or a part of it was connected with a riser again at "
+            f"{_time(row.connected_again)}"
         )
         lines.append(
             f"pocket {number}: {when}, near x {x}, y {y}, z {z} mm, {row.volume_cm3} cm3 not solid "

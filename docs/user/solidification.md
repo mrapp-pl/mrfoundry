@@ -201,7 +201,11 @@ How to read a pocket:
   volume of the riser as well, for example with [`mrf size-riser`](../cli.md#mrf-size-riser).
 - A riser counts until its last voxel is fully solid, even when it has hardly any liquid left. The feeding
   distance and porosity along the middle of a wall are not covered.
-- When metal was not solid at the end of the run, a last line says that later pockets are not known.
+- When the casting was not solid at the end of the run, a last line says that later pockets are not known.
+- `it or a part of it was connected with a riser again` means that metal melted again. The part can be small,
+  so look at the pocket all the same.
+- In [half of a symmetric casting](#half-of-a-symmetric-casting) the volumes are those of the simulated half.
+  The shares are also those of the whole casting.
 - Do not add up the volumes. Metal that melted again can be in the list twice.
 - Without a riser in the input file the command says so and lists nothing: then all metal is without one from
   the start.

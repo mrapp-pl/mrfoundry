@@ -1116,6 +1116,7 @@ def test_an_isolation_in_a_thin_plate_stays_within_the_stated_memory(
         ThermalState(field, field)
         for field in (np.full(shape, solid + 1.0), np.where(late, solid + 1.0, solid))
     ]
+    liquid_regions.label_regions(late, 6)  # loads SciPy, which would count otherwise
     tracemalloc.start()
     try:
         observer.start(run)
