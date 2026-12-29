@@ -509,6 +509,14 @@ class MaterialBoundary:
             doubtful[k] |= np.count_nonzero(near) > 1  # it is near itself
         return doubtful
 
+    @property
+    def faces_near_voids(self) -> NDArray[np.bool_]:
+        """Per triangle, whether it belongs to a void behind whose faces can be a void too, of the
+        same shell or of another one. Only there can a face have no material on either side
+        although every shell is oriented and lies in its body."""
+        flags: NDArray[np.bool_] = self._doubtful_voids[self._structure.face_shell]
+        return flags
+
     @cached_property
     def _weights(self) -> NDArray[np.int8] | None:
         return self._structure.face_weights if self._tested else None

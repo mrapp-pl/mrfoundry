@@ -743,6 +743,7 @@ class _FillSource:
     inward_normals: NDArray[np.float64] | None
     on_boundary: BoundaryTest | None
     structure: ShellStructure
+    faces_near_voids: NDArray[np.bool_] | None = None
 
     @cached_property
     def contacts(self) -> SurfaceContacts | None:
@@ -768,13 +769,15 @@ class _FillSource:
             lengths[lengths == 0.0] = 1.0  # a triangle without area carries no sample
             inward = -weights[:, None] * normals / lengths[:, None]
         on_boundary: BoundaryTest | None = None
+        near_voids: NDArray[np.bool_] | None = None
         if weights is None:
             on_boundary = ParitySurface(surface_mesh)
         else:
             crossed = crossed_shells(surface_mesh, structure)
             if len(structure.shells) > 1 or crossed.any():
-                on_boundary = MaterialBoundary(surface_mesh, structure, self_crossing=crossed)
-        return cls(triangles, weights, volume, inward, on_boundary, structure)
+                boundary = MaterialBoundary(surface_mesh, structure, self_crossing=crossed)
+                on_boundary, near_voids = boundary, boundary.faces_near_voids
+        return cls(triangles, weights, volume, inward, on_boundary, structure, near_voids)
 
     def fill(self, layout: GridLayout, largest_coordinate_m: float = 0.0) -> MaterialFill:
         return fill_material(
@@ -808,6 +811,7 @@ class _FillSource:
             voxel_volume_m3=filled.stacked_volume_m3,
             inward_normals=self.inward_normals,
             on_boundary=self.on_boundary,
+            faces_near_voids=self.faces_near_voids,
             thin_section_m=thin_section_m,
         )
 
@@ -827,6 +831,7 @@ class _FillSource:
             self.triangles_m,
             inward_normals=self.inward_normals,
             on_boundary=self.on_boundary,
+            faces_near_voids=self.faces_near_voids,
             thin_section_m=thin_section_m,
         )
 
@@ -877,6 +882,7 @@ class _FillSource:
             lower,
             (sample_m, sample_m, sample_m),
             on_boundary=self.on_boundary,
+            faces_near_voids=self.faces_near_voids,
             for_warning=True,
         )
         return None if share.within_tolerance else share
@@ -917,6 +923,7 @@ def _denser_spacing(
             min_voxels * max(spacings),
             spacings,
             on_boundary=fill_source.on_boundary,
+            faces_near_voids=fill_source.faces_near_voids,
         )
         if share.within_tolerance:
             return spacing, True

@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation
 from mrfoundry.analysis.modulus import RegionModulus, casting_modulus
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh.generate import locate_grid_quality
 
 Part = tuple[np.ndarray, np.ndarray]
 SIDE_MM = 100.0
@@ -118,3 +119,29 @@ def test_a_thin_wall_between_voids_is_still_reported_as_lost() -> None:
     generated = generate_voxel_grid(mesh, SPACING_M)
 
     assert "unresolved_surface_fraction" in {w.quantity for w in generated.warnings}
+
+
+def _with_a_fin(*voids: Part) -> SurfaceMesh:
+    """The block with voids and a fin of 0.4 mm on its side, thinner than any voxel here."""
+    parts = [_box([0] * 3, [100] * 3), _box([99, 10, 49.8], [120, 38, 50.2])]
+    parts += [(vertices, faces[:, ::-1]) for vertices, faces in voids]
+    starts = np.cumsum([0] + [len(vertices) for vertices, _ in parts[:-1]])
+    return SurfaceMesh.from_arrays(
+        np.vstack([vertices for vertices, _ in parts]) / 1000.0,
+        np.vstack([faces + start for (_, faces), start in zip(parts, starts, strict=True)]),
+    )
+
+
+def test_voids_that_nearly_coincide_do_not_hide_a_lost_fin() -> None:
+    # The faces between the voids were left out of the lost surface, but not out of the total.
+    one = _with_a_fin(_box([10] * 3, [80, 90, 90]))
+    two = _with_a_fin(_box([10] * 3, [78, 90, 90]), _box([12, 10.01, 10.01], [80, 89.9, 89.9]))
+
+    as_one, as_two = (generate_voxel_grid(mesh, max_cells=1_000_000) for mesh in (one, two))
+
+    assert "unresolved_surface_fraction" in {w.quantity for w in as_two.warnings}
+    assert as_one.fill_check is not None
+    assert as_two.fill_check is not None
+    share = as_two.fill_check.unresolved_surface_fraction
+    assert share == pytest.approx(as_one.fill_check.unresolved_surface_fraction, rel=0.1)
+    assert locate_grid_quality(two, as_two).unresolved_surface_fraction == share

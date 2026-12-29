@@ -66,18 +66,17 @@ count only the points on the boundary of the material
 another has material on both sides and is neither a gap nor a section. The surface measure
 leaves out the other points too: a face of one void inside another has no material on either
 side, and no grid puts any there (issue #2685: two overlapping voids drove the automatic grid
-to its cell limit). Where the triangles
-are not consistently oriented, the points where the parity differs on the two sides of the
-surface count (:class:`~mrfoundry.geometry.shells.ParitySurface`), so the contact of two
-bodies is no gap either. The test casts rays
-against every shell, so it is taken only on the points where it can change a measure: the
-points without an outside or without an inside voxel nearby, and the points of the thin-section
-measure only
-when some point lies on a thin section with every point taken into account (leaving points
-out can only remove thin sections). On a body with a void it used to be taken on every
-point and made the fill check 2.5 to 4 times slower than the rest of the pass (review of
-#306: the default path on a hollow sphere of 100 mm with a 6 mm wall took 0.74 s on main,
-3.62 s with the test on every point and 1.16 s now).
+to its cell limit). Such points between voids are left out of the total of every share as well:
+with them in it, a lost fin beside two voids that nearly coincide was below the tolerance.
+Where the triangles are not consistently oriented, the points where the parity differs on the two
+sides of the surface count (:class:`~mrfoundry.geometry.shells.ParitySurface`), so the contact of
+two bodies is no gap either. The test casts rays against every shell, so it is taken only on the
+points where it can change a measure: the points without an outside or without an inside voxel
+nearby, and the points of the thin-section measure only when some point lies on a thin section with
+every point taken into account (leaving points out can only remove thin sections). On a body with a
+void it used to be taken on every point and made the fill check 2.5 to 4 times slower than the rest
+of the pass (review of #306: the default path on a hollow sphere of 100 mm with a 6 mm wall took
+0.74 s on main, 3.62 s with the test on every point and 1.16 s now).
 
 The points of the fill check depend on the order in which the triangles and their corners are
 listed, and so can the automatic grid, which is chosen with them (issue #2702). Those of
@@ -409,11 +408,16 @@ class _Boundary:
     """
 
     def __init__(
-        self, points: NDArray[np.float64], index: NDArray[np.int64], test: BoundaryTest | None
+        self,
+        points: NDArray[np.float64],
+        index: NDArray[np.int64],
+        test: BoundaryTest | None,
+        faces_near_voids: NDArray[np.bool_] | None = None,
     ) -> None:
         self._points = points
         self._index = index
         self._test = test
+        self._faces_near_voids = faces_near_voids
         self._known = np.zeros(len(points), dtype=bool)
         self._value = np.ones(len(points), dtype=bool)
 
@@ -427,6 +431,15 @@ class _Boundary:
             self._value[new] = self._test(self._points[new], self._index[new])
             self._known[new] = True
         flags: NDArray[np.bool_] = self._value[samples]
+        return flags
+
+    def in_total(self, samples: NDArray[np.int64]) -> NDArray[np.bool_]:
+        """Whether each of the given samples (indices) belongs to the total of a share: all but
+        those on a face between voids, which has no material on either side."""
+        flags = np.ones(len(samples), dtype=bool)
+        if self._faces_near_voids is not None:
+            asked = np.flatnonzero(self._faces_near_voids[self._index[samples]])
+            flags[asked] = self.of(samples[asked])
         return flags
 
 
@@ -445,12 +458,15 @@ class _NeighborhoodFlags:
     without_inside: NDArray[np.bool_]
     without_outside: NDArray[np.bool_]
     """Only the samples on the boundary of the material (see the module docstring)."""
+    in_total: NDArray[np.bool_]
+    """The samples that the shares refer to; all of them when no sample is flagged above."""
 
     def shares(self) -> _NeighborhoodShares:
         """The surface and the gap measure of the module docstring."""
-        count = len(self.without_inside)
+        count = int(np.count_nonzero(self.in_total))
+        resolved = count - int(np.count_nonzero(self.without_inside))
         return _NeighborhoodShares(
-            without_inside=float(1.0 - (~self.without_inside).mean()),
+            without_inside=float(1.0 - resolved / count),
             without_outside=int(np.count_nonzero(self.without_outside)) / count,
         )
 
@@ -490,7 +506,10 @@ def _neighborhood_flags(
     if material_known:
         lost = np.flatnonzero(without_inside)
         without_inside[lost] = boundary.of(lost)
-    return _NeighborhoodFlags(without_inside=without_inside, without_outside=closed)
+    in_total = np.ones(len(points), dtype=bool)
+    if without_inside.any() or closed.any():  # otherwise the shares are 0 with any total
+        in_total = boundary.in_total(np.arange(len(points)))
+    return _NeighborhoodFlags(without_inside, closed, in_total)
 
 
 @dataclass(frozen=True)
@@ -559,6 +578,7 @@ def _thin_sections(
     )
     if len(thickness):
         on = used[boundary.of(used)]
+        queried = queried[boundary.in_total(queried)]
         on_boundary = boundary.of(queried)
         asked_thin, thickness = _section_thicknesses(
             points, inward, normal_error_rad, on, queried[on_boundary], thin_section_m
@@ -734,6 +754,7 @@ def check_fill(
     voxel_volume_m3: float | None = None,
     inward_normals: NDArray[np.float64] | None = None,
     on_boundary: BoundaryTest | None = None,
+    faces_near_voids: NDArray[np.bool_] | None = None,
     thin_section_m: float | None = None,
 ) -> FillCheck:
     """Compare a voxel grid with the closed surface mesh it was filled from.
@@ -753,6 +774,9 @@ def check_fill(
             measure is then not taken).
         on_boundary: Which surface points lie on the boundary of the material; ``None``
             when every point does (no overlapping bodies).
+        faces_near_voids: Per triangle, whether it can lie between two voids
+            (:attr:`~mrfoundry.geometry.shells.MaterialBoundary.faces_near_voids`). Its points off
+            the boundary are left out of the total of the shares. ``None`` when none can.
         thin_section_m: Thickness below which a section has fewer voxels across it than
             required; ``None`` to leave the thin-section measure out.
 
@@ -764,7 +788,7 @@ def check_fill(
     if thin_section_m is not None and not (math.isfinite(thin_section_m) and thin_section_m > 0.0):
         raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
     samples = _Samples.of(triangles_m, grid.spacing_m)
-    boundary = _Boundary(samples.points, samples.index, on_boundary)
+    boundary = _Boundary(samples.points, samples.index, on_boundary, faces_near_voids)
     shares = _neighborhood_flags(
         grid, samples.points, boundary, material_known=inward_normals is not None
     ).shares()
@@ -842,7 +866,8 @@ class LocatedFillCheck:
     Instances compare by identity: their fields are NumPy arrays.
 
     Attributes:
-        samples: Sample points of the surface and the gap measure on each triangle.
+        samples: Sample points of the surface and the gap measure on each triangle, without those
+            that the shares leave out.
         unresolved_surface_samples: Of them, those with no inside voxel in the
             3 x 3 x 3 neighborhood of their voxel (a thin wall lost).
         unresolved_gap_samples: Of them, those on the boundary of the material with no
@@ -931,6 +956,7 @@ def locate_fill_check(
     *,
     inward_normals: NDArray[np.float64] | None = None,
     on_boundary: BoundaryTest | None = None,
+    faces_near_voids: NDArray[np.bool_] | None = None,
     thin_section_m: float | None = None,
 ) -> LocatedFillCheck:
     """The surface, gap and thin-section measures of :func:`check_fill`, per triangle.
@@ -940,6 +966,7 @@ def locate_fill_check(
         triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
         inward_normals: As in :func:`check_fill`.
         on_boundary: As in :func:`check_fill`.
+        faces_near_voids: As in :func:`check_fill`.
         thin_section_m: As in :func:`check_fill`.
 
     Returns:
@@ -950,7 +977,7 @@ def locate_fill_check(
         raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
     triangles = len(triangles_m)
     samples = _Samples.of(triangles_m, grid.spacing_m)
-    boundary = _Boundary(samples.points, samples.index, on_boundary)
+    boundary = _Boundary(samples.points, samples.index, on_boundary, faces_near_voids)
     flags = _neighborhood_flags(
         grid, samples.points, boundary, material_known=inward_normals is not None
     )
@@ -969,7 +996,7 @@ def locate_fill_check(
         queried = _per_triangle(index[thin.queried], triangles)
         hits = _per_triangle(index[thin.queried[thin.thin]], triangles)
     return LocatedFillCheck(
-        samples=_per_triangle(index, triangles),
+        samples=_per_triangle(index[flags.in_total], triangles),
         unresolved_surface_samples=_per_triangle(index[flags.without_inside], triangles),
         unresolved_gap_samples=_per_triangle(index[flags.without_outside], triangles),
         thin_section_m=None if queried is None else thin_section_m,
@@ -1018,6 +1045,7 @@ def sections_thinner_than(
     spacing_m: tuple[float, float, float],
     *,
     on_boundary: BoundaryTest | None = None,
+    faces_near_voids: NDArray[np.bool_] | None = None,
     for_warning: bool = False,
 ) -> SectionShare:
     """The thin-section measure with any threshold, sampled as on a grid of ``spacing_m``.
@@ -1035,6 +1063,7 @@ def sections_thinner_than(
         spacing_m: Voxel edges that set the sample density (as in :func:`check_fill`).
         on_boundary: Which surface points lie on the boundary of the material; ``None``
             when every point does.
+        faces_near_voids: As in :func:`check_fill`.
         for_warning: Whether the share only decides a warning. It then takes at least
             :data:`_WARNING_SAMPLES` points, and the order in which the triangles and their
             corners are listed does not matter (issue #2618). Without it the points are
@@ -1051,7 +1080,7 @@ def sections_thinner_than(
         samples.points,
         inward_normals[samples.index],
         _normal_error_rad(triangles_m)[samples.index],
-        _Boundary(samples.points, samples.index, on_boundary),
+        _Boundary(samples.points, samples.index, on_boundary, faces_near_voids),
         thickness_m,
         samples.stride,
         _WARNING_SAMPLES if for_warning else _MAX_THIN_SECTION_QUERIES,
