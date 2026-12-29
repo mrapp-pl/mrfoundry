@@ -113,6 +113,16 @@ as a latent heat in kJ/kg instead of J/kg, changes the time as much as a wrong t
 warning names it. Correct it in the profile. Of a table only the lowest and highest value and the range of
 temperatures are shown, so check its points in the profile.
 
+The estimate itself can take a minute or two and a lot of memory, because it tries a few steps on the
+whole grid. For the largest grid that the program allows, about 100 million voxels, we measured 4.3 GB;
+the run needs about 7.5 GB there. A very short run can need as much for its estimate. In a terminal
+window the command says how much memory these steps can take before it starts them. On a computer with
+less memory add a limit in MB, for example `--max-memory-mb 4000`. If the run needs more, the command
+stops with a message. It stops as early as it can, so the message can name a part of the memory only:
+"at least". The limit is not exact: while the grid of a casting with thin walls is made, the memory can
+reach nearly twice the limit, and the program itself needs up to about 0.4 GB on top, most of it when
+the model is a STEP file. The line `estimate memory` leaves out the program itself, too.
+
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
 

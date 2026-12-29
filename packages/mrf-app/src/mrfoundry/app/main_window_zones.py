@@ -43,6 +43,7 @@ from mrfoundry.app.analysis_version_text import (
     listed_warnings,
     old_distance_analysis_warnings,
     other_size_warnings,
+    surface_turned_since_stored,
     without_other_size_results,
 )
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
@@ -140,7 +141,12 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     if size is not None:
         old_version = other_size_warnings(size, shown.record)
         result = without_other_size_results(result)
-    window.feeding_zone_panel.set_analysis(result, (*old_version, *stored), shown.record)
+    window.feeding_zone_panel.set_analysis(
+        result,
+        (*old_version, *stored),
+        shown.record,
+        surface_turned=surface_turned_since_stored(shown.record, imported),
+    )
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
         window._zone_markers.clear()

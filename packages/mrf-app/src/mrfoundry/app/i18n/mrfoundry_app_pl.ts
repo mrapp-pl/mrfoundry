@@ -548,6 +548,10 @@
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
     </message>
     <message>
+        <source>The import now turns triangles that face the wrong way, which it did not do when the analysis was stored, so the check can be about another shape: do not take its result for the hot spots, necks and feeding routes of the stored analysis.</source>
+        <translation>Import odwraca teraz trójkąty o złej orientacji, czego nie robił, gdy zapisywano analizę, więc sprawdzenie może dotyczyć innego kształtu: nie odnoś jego wyniku do gorących węzłów, przewężeń i dróg zasilania z zapisanej analizy.</translation>
+    </message>
+    <message>
         <source>The check calculates new distance fields with the current version, so its numbers cannot be compared with those of the stored field.</source>
         <translation>Sprawdzenie oblicza nowe pola odległości obecną wersją, więc jego liczb nie można porównywać z liczbami z zapisanego pola.</translation>
     </message>
@@ -602,6 +606,26 @@
     <message>
         <source>Result: no difference found, but not confirmed, like the hot spots on the two grids: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
         <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>The route changed because two ways to a riser are nearly equally wide.</source>
+        <translation>Droga zmieniła się, bo dwie drogi do nadlewu są prawie równie szerokie.</translation>
+    </message>
+    <message>
+        <source>{zone} only at h</source>
+        <translation>{zone} tylko przy h</translation>
+    </message>
+    <message>
+        <source>The route changed because not every zone of the two routes exists on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie każda strefa tych dwóch dróg istnieje na obu siatkach: {zones}.</translation>
+    </message>
+    <message>
+        <source>{a} and {b} only at {grid}</source>
+        <translation>{a} i {b} tylko przy {grid}</translation>
+    </message>
+    <message>
+        <source>The route changed because not all neighboring zones of the two routes touch on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie wszystkie sąsiednie strefy tych dwóch dróg stykają się na obu siatkach: {zones}.</translation>
     </message>
     <message>
         <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>
