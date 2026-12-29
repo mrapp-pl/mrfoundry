@@ -654,6 +654,7 @@ def _require_project_file(project: str | Path) -> Path:
 
 
 def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.app.analysis_version_text import predates_grid_checks
     from mrfoundry.workflow import import_casting_model_from_project
 
     loaded = load_project(_require_project_file(args.project))
@@ -684,9 +685,14 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"provenance: {step.name} at {step.timestamp.isoformat()}", file=out)
     print(f"analyses: {len(project.analyses)}", file=out)
     current_number = _current_analysis_number(loaded, result)
+    checked = current_number is not None and not predates_grid_checks(
+        project.analyses[current_number - 1]
+    )
     for number, record in enumerate(project.analyses, start=1):
         print(f"analysis {number}:", file=out)
-        _print_stored_analysis(record, out, current_number, _size_note(record, result))
+        _print_stored_analysis(
+            record, out, current_number, _size_note(record, result), checked=checked
+        )
     _print_workflow_steps(loaded, out)
     return EXIT_OK
 
@@ -718,16 +724,25 @@ def _current_analysis_number(loaded: LoadedProject, imported: ImportResult | Non
 
 
 def _print_stored_analysis(
-    record: AnalysisRecord, out: TextIO, current_number: int | None, size_note: str
+    record: AnalysisRecord,
+    out: TextIO,
+    current_number: int | None,
+    size_note: str,
+    *,
+    checked: bool,
 ) -> None:
     """Print ``record`` for ``mrf info``; its notes name analysis ``current_number`` if given.
 
     ``size_note`` (:func:`_size_note`) comes before the other notes, after the first line.
 
     ``_print_analysis`` knows one analysis only, so its notes about an older version ask for a new
-    one. The current analysis itself has no such note. TODO: let ``_print_analysis`` take the number
-    once issue #2914, which changes its module, is done.
+    one. The current analysis itself has no such note, except the one about a check of the voxel
+    grid: that one names the current analysis only when it is ``checked``, so has all checks, and is
+    left out next to the ``size_note``, which asks for a new analysis already. TODO: let
+    ``_print_analysis`` take the number once issue #2914, which changes its module, is done.
     """
+    from mrfoundry.app.analysis_version_text import GRID_CHECKS_NOTE
+
     if current_number is None and not size_note:
         _print_analysis(record, out, _INFO_INDENT)
         return
@@ -735,8 +750,12 @@ def _print_stored_analysis(
     _print_analysis(record, printed, _INFO_INDENT)
     first, *others = printed.getvalue().splitlines(keepends=True)
     for line in (first, *([size_note] if size_note else []), *others):
+        about_checks = line.startswith(f"{_INFO_INDENT}analysis note: {GRID_CHECKS_NOTE}")
+        if about_checks and size_note:
+            continue
         if (
             current_number is not None
+            and (checked or not about_checks)
             and line.startswith(_NOTE_STARTS)
             and line.endswith(_NEW_ANALYSIS_ADVICE)
         ):
