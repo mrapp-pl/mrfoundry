@@ -617,7 +617,9 @@ class RunRefusedError(ValueError):
         estimate: the estimate.
         exceeded: one line for each limit it is above.
         domain: the domain of casting and mold.
-        warnings: what is known before the run, as in :attr:`PreparedSolidification.warnings`.
+        warnings: what is known before the run, as in :attr:`PreparedSolidification.warnings`. A
+            run refused for its memory alone has none of the solver about the inputs: they come
+            from its first steps, which take that memory.
     """
 
     def __init__(

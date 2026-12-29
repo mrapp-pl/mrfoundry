@@ -844,8 +844,12 @@ def test_a_run_above_a_limit_is_refused_after_the_lines_before_the_run(
     assert code == cli.EXIT_ERROR
     assert not bench.results.exists()
     assert warnings  # the draft profile
-    assert err.startswith(f"{warnings}error: the solidification run was not started: ")
-    error = err.removeprefix(warnings)
+    shown, _, error = err.partition("error: the solidification run was not started: ")
+    if unknown:  # the solver takes no step, so its warnings about the inputs are not known
+        assert shown
+        assert warnings.startswith(shown)
+    else:
+        assert shown == warnings
     assert len(error.splitlines()) == 1
     assert reason in error
     assert "bytes" not in error

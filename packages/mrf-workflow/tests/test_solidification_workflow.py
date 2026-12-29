@@ -2187,9 +2187,16 @@ def test_a_run_above_a_limit_is_refused_with_its_estimate() -> None:
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_duration_s=1e-9))
 
 
-@pytest.mark.parametrize("limits", [RunLimits(max_time_steps=1), RunLimits(max_memory_bytes=1000)])
+@pytest.mark.parametrize(
+    ("limits", "unknown"),
+    [
+        (RunLimits(max_time_steps=1), 0),
+        # The last two are those of the solver about the inputs, from steps that are not taken.
+        (RunLimits(max_memory_bytes=1000), 2),
+    ],
+)
 def test_a_refused_run_has_the_domain_and_the_warnings_of_the_prepared_one(
-    limits: RunLimits,
+    limits: RunLimits, unknown: int
 ) -> None:
     given = inputs(
         thinnest_wall_m=SPACING_M,  # one voxel, so the grid gives a warning
@@ -2199,7 +2206,9 @@ def test_a_refused_run_has_the_domain_and_the_warnings_of_the_prepared_one(
     assert {warning.code for warning in prepared.warnings} >= {"missing_source", "out_of_range"}
     with pytest.raises(RunRefusedError) as caught:
         prepare_solidification(CUBE.mesh, given, limits=limits)
-    assert caught.value.warnings == prepared.warnings
+    known = prepared.warnings[: len(prepared.warnings) - unknown]
+    assert caught.value.warnings == known
+    assert {warning.code for warning in known} >= {"missing_source", "out_of_range"}
     np.testing.assert_array_equal(
         caught.value.domain.domain.material_ids, prepared.domain.domain.material_ids
     )
