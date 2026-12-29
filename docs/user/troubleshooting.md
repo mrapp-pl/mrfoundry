@@ -210,7 +210,7 @@ line prints the reason itself after `error:`. The reason is one of:
 | `the STEP reader process could not start (exit code N), so the file was not read: <path>` (unless N is negative, followed by ``. In a Python script the usual cause is a missing `if __name__ == "__main__":` around the main code``) | mrFOUNDRY reads STEP files in a separate process, and that process ended before it opened the file. So the message says nothing about the file, which need not be damaged. A negative exit code (Linux and macOS) means that a signal ended the process, for example for lack of memory: close other programs and open the file again. If you call mrFOUNDRY from a Python script of your own, put the main code of the script under `if __name__ == "__main__":`. In the app and in `mrf` the sentence about a Python script does not apply. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
 | `OCCT cannot read the file (...): <path>` | OCCT reported an error of its own while it read the file, which is usually damaged. The parentheses hold the type and the text of that error. Export the file again from CAD. If the type is `Standard_OutOfMemory`, the computer ran out of memory: close other programs and open the file again. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_picklable`) |
 | `the shape read from the STEP file could not be restored (...); export the file again from CAD: <path>` or `the shape read from the STEP file could not be restored: <path>` | OCCT read the file, but the shape it made could not be passed on to the program, for example because a number in the file is damaged and extremely large. The parentheses hold the type and the text of the error of OCCT. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_shape_from_brep`) |
-| `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... m when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
+| `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... mm when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `the STEP geometry of <path> is degenerate (collapsed below the OCCT tolerance or unbounded), so it has no measurable size; ...` | The geometry is so small that OCCT cannot measure it (for example coordinates written with a wrong exponent, or a length unit with a conversion factor that is far too small), or it is unbounded. Check the length unit of the file and the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (`_bounding_box_diagonal_m`) |
 | `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 | `casting model path is a folder, not a file: <path>` | `mrf import` was given a folder. Give the path of the model file inside it, not the folder. | `mrf-app/src/mrfoundry/app/cli.py` (`_import`) |
@@ -347,17 +347,17 @@ column):
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The
   panel shows this one text for four cases. The tooltip of the warnings and the command line
   (`warning: ...`) name the case (`mrf-cad/src/mrfoundry/cad/step_reader.py`):
-  - `<file> declares no length unit; millimeters were assumed`: check "Size" in the Casting model
+  - `the model file declares no length unit; millimeters were assumed`: check "Size" in the Casting model
     panel.
-  - `<file> declares a length unit for some parts only; the parts without one were not converted
+  - `the model file declares a length unit for some parts only; the parts without one were not converted
     ...`: the numbers of the parts without a unit, or their positions, were read as meters, so
     those parts may be 1000 times too large or too far away if the author meant millimeters.
     Check their size in CAD.
-  - `<file> declares a length unit for some parts only; any numbers of the model without one, such
+  - `the model file declares a length unit for some parts only; any numbers of the model without one, such
     as the positions of parts, were read in the unit of other parts ...`: for example, an assembly
     gives no unit for the positions of its parts. Check the size of the model and the distances
     between its parts in the 3D view.
-  - `<file> declares different length units in different parts; ...`: each part was converted
+  - `the model file declares different length units in different parts; ...`: each part was converted
     with its own unit.
 
   One file can give the last case together with one of the two before it; the panel then shows
@@ -367,7 +367,7 @@ column):
   bodies that are switched off in CAD (an `INVISIBILITY` entity), for example an old version of the
   part or a tool body. The app cannot know whether such a body is material, so it keeps it: the
   volume and the modulus include it. The tooltip of the warnings and the command line give the number:
-  `<file> has bodies that are hidden in CAD (N found); ...`. Each copy in an assembly counts. Look
+  `the model file has bodies that are hidden in CAD (N found); ...`. Each copy in an assembly counts. Look
   for the bodies in the 3D view. If they belong to the casting, there is nothing to do. A file can
   mark the body itself although only one copy of the component is hidden (files written with the
   OCCT library do so); N then counts all its copies. A body hidden in only one view of a drawing gives no warning
@@ -382,7 +382,7 @@ column):
   export settings of the CAD program for the shape forms it writes, choose one, and export again. If
   the two shapes are different bodies, for example a pin in a recess, there is nothing to do. The
   tooltip of the warnings and the command line name the two:
-  `<file> has a part with two shape representations in the same place (N found, first: ... and ...); ...`
+  `the model file has a part with two shape representations in the same place (N found, first: ... and ...); ...`
   (`mrf-cad/src/mrfoundry/cad/step_repeated_shapes.py`, `overlapping_representations`).
 
 ## Opening and saving a project
@@ -1079,10 +1079,10 @@ available only when the project holds a STEP solid.
 | `error: project file already exists: <path> (use --force)` | `mrf import` does not overwrite. Choose another name, or add `--force` (it replaces the whole project, `cad/` included). | `cli.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py` |
 | `error: project file not found: <path>` | Wrong path. | `cli.py`, `step_export.py`, `report_export.py` |
 | `note: <file> carries no length unit; assuming 'mm' (use --unit)` | An STL file without `--unit`. Add `--unit` if the model is not in millimeters. | `cli.py` |
-| `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size; if the model is not in millimeters, import it again with `--unit`. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
-| `warning: <file> declares no length unit; the requested unit '<unit>' was used` | A STEP file without a unit, read in the unit given with `--unit`. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
-| `warning: <file> has bodies that are hidden in CAD (N found); they were read as part of the casting, ...` | A STEP file with bodies that are switched off in CAD. If they do not belong to the casting, delete them in CAD, export the model again and import it again; see [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
-| `warning: <file> has a part with two shape representations in the same place (N found, first: ... and ...); both were read, ...` | A STEP file that stores a part in two forms, for example exact and simplified. If both show the same part, export it again with only one of them; do not repair the model. See [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: the model file declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size; if the model is not in millimeters, import it again with `--unit`. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: the model file declares no length unit; the requested unit '<unit>' was used` | A STEP file without a unit, read in the unit given with `--unit`. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: the model file has bodies that are hidden in CAD (N found); they were read as part of the casting, ...` | A STEP file with bodies that are switched off in CAD. If they do not belong to the casting, delete them in CAD, export the model again and import it again; see [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: the model file has a part with two shape representations in the same place (N found, first: ... and ...); both were read, ...` | A STEP file that stores a part in two forms, for example exact and simplified. If both show the same part, export it again with only one of them; do not repair the model. See [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
 | `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: the project was created, but its solid could not be stored in 'cad/': the STEP model is not a closed solid` (during `mrf import`; with `: faces or shells lie outside a closed solid` at the end when a closed solid has extra faces or shells) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py` (`_store_solid`, the text up to the colon), `mrf-cad/src/mrfoundry/cad/project_solids.py` (`casting_model_to_cad`, `NotClosedSolidError`: the reason), called through `step_export.py` (`store_casting_solid`) |

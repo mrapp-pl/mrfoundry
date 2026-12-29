@@ -33,8 +33,8 @@ _POLL_INTERVAL_S = 0.001
 _ASSUMED = "Length unit: mm, assumed"
 _ASSUMED_PL = "Jednostka długości: mm, przyjęta domyślnie"
 _GIVEN = "Length unit of the file: mm"
-_STEP_ASSUMED = "block.step declares no length unit; millimeters were assumed"
-_STEP_REQUESTED = "block.step declares no length unit; the requested unit 'mm' was used"
+_STEP_ASSUMED = "the model file declares no length unit; millimeters were assumed"
+_STEP_REQUESTED = "the model file declares no length unit; the requested unit 'mm' was used"
 _GIVEN_PL = "Jednostka długości pliku: mm"
 
 
