@@ -41,6 +41,7 @@ from mrfoundry.app.solidification_preview import (
 )
 from mrfoundry.app.solidification_rows import estimate_rows
 from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts
+from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import UNLOADED_PATH_MESSAGE, MaterialLoadError
 from mrfoundry.core.profile import MATERIALS_DIR, ProfileLoadError, ProfileResolutionError
 from mrfoundry.core.units import format_significant, k_to_degc, m_to_mm
@@ -371,7 +372,7 @@ def _size(size_m: Sequence[float], decimal_point: str) -> str:
 
 def _condition(condition: OuterCondition, decimal_point: str) -> str:
     if isinstance(condition, Convection):
-        source = _sources(() if "TODO" in condition.source else (condition.source,))
+        source = _sources(() if is_placeholder_key(condition.source) else (condition.source,))
         return QCoreApplication.translate(
             "SolidificationDialog", "{coefficient} W/(m2*K), environment {temperature}, {source}"
         ).format(

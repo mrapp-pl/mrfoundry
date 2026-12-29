@@ -56,7 +56,8 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 
 A value that is missing or wrong is named below its field, and a line of the panel counts them. A
 value without a source key is accepted, but the calculation warns about it. The exception is a
-velocity limit marked "verified": it needs the key of its source.
+velocity limit marked "verified": it needs the key of its source. A key that only stands for "no
+source", such as `TODO`, `TBD`, `unknown` or `?`, counts as no key.
 
 The loss coefficient belongs to the way the effective head was determined. This calculation takes
 the effective head from the real shape of the casting, so it warns unless "Effective head that μ was
