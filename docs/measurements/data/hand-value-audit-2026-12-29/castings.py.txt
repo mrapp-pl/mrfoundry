@@ -1,0 +1,628 @@
+"""Invented castings with their volume and cooling area from closed formulas, in millimeters.
+
+``python castings.py CAD_DIR`` writes an STL and mostly a STEP file of each casting and
+``castings.json`` with the hand values. It prints how far the exact solid of the CAD kernel and the
+triangles are from the formulas; both check the formulas. Bodies that touch or overlap are counted
+twice by the triangles, so their difference is meant. Nothing of mrfoundry is imported.
+
+O01 to O24 follow the audit in issue #2540 as far as its sizes are known, N01 to N15 are new.
+"""
+
+import math, sys, json
+from pathlib import Path
+import numpy as np, trimesh
+from OCP.gp import gp_Pnt, gp_Dir, gp_Ax2, gp_Ax1, gp_Trsf, gp_Vec, gp_Circ
+from OCP.BRepPrimAPI import (
+    BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCylinder,
+    BRepPrimAPI_MakeSphere,
+    BRepPrimAPI_MakeTorus,
+    BRepPrimAPI_MakeCone,
+)
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse, BRepAlgoAPI_Cut
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
+from OCP.TopoDS import TopoDS, TopoDS_Compound
+from OCP.BRep import BRep_Tool, BRep_Builder
+from OCP.TopLoc import TopLoc_Location
+from OCP.GProp import GProp_GProps
+from OCP.BRepGProp import BRepGProp
+from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs
+from OCP.Interface import Interface_Static
+
+PI = math.pi
+
+
+def box(lo, size):
+    return BRepPrimAPI_MakeBox(gp_Pnt(*map(float, lo)), *map(float, size)).Shape()
+
+
+def cyl(p, d, r, h):
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*map(float, p)), gp_Dir(*d)), r, h).Shape()
+
+
+def sph(p, r):
+    return BRepPrimAPI_MakeSphere(gp_Pnt(*map(float, p)), r).Shape()
+
+
+def fuse(*s):
+    out = s[0]
+    for x in s[1:]:
+        out = BRepAlgoAPI_Fuse(out, x).Shape()
+    u = ShapeUpgrade_UnifySameDomain(out)
+    u.Build()
+    return u.Shape()
+
+
+def cut(a, *s):
+    for x in s:
+        a = BRepAlgoAPI_Cut(a, x).Shape()
+    return a
+
+
+def turned(shape, axis, deg, shift=(0, 0, 0)):
+    t = gp_Trsf()
+    t.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(*axis)), math.radians(deg))
+    m = gp_Trsf()
+    m.SetTranslation(gp_Vec(*map(float, shift)))
+    return BRepBuilderAPI_Transform(shape, m.Multiplied(t), True).Shape()
+
+
+def props(shape):
+    v, a = GProp_GProps(), GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, v)
+    BRepGProp.SurfaceProperties_s(shape, a)
+    return v.Mass(), a.Mass()
+
+
+def mesh(shape, tol=0.02):
+    BRepMesh_IncrementalMesh(shape, tol, False, 0.05, True)
+    vs, fs = [], []
+    n = 0
+    e = TopExp_Explorer(shape, TopAbs_FACE)
+    while e.More():
+        f = TopoDS.Face(e.Current())
+        loc = TopLoc_Location()
+        t = BRep_Tool.Triangulation_s(f, loc)
+        tr = loc.Transformation()
+        for i in range(1, t.NbNodes() + 1):
+            p = t.Node(i).Transformed(tr)
+            vs.append((p.X(), p.Y(), p.Z()))
+        for i in range(1, t.NbTriangles() + 1):
+            a, b, c = t.Triangle(i).Get()
+            if f.Orientation() == TopAbs_REVERSED:
+                b, c = c, b
+            fs.append((a - 1 + n, b - 1 + n, c - 1 + n))
+        n += t.NbNodes()
+        e.Next()
+    m = trimesh.Trimesh(np.round(vs, 9), fs, process=False)
+    m.merge_vertices()
+    return m
+
+
+def join(*ms):
+    return trimesh.util.concatenate(ms)
+
+
+def flipped(m, idx):
+    f = m.faces.copy()
+    f[idx] = f[idx][:, ::-1]
+    return trimesh.Trimesh(m.vertices, f, process=False)
+
+
+def inverted(m):
+    return trimesh.Trimesh(m.vertices, m.faces[:, ::-1], process=False)
+
+
+def sweep(path, w):
+    """One closed shell: square bar along a plane path with mitered corners."""
+    p = np.array(path, float)
+    d = np.diff(p, axis=0)
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    nrm = np.c_[-d[:, 1], d[:, 0]]
+    off = []
+    for i in range(len(p)):
+        if i == 0:
+            o = nrm[0]
+        elif i == len(p) - 1:
+            o = nrm[-1]
+        else:
+            o = (nrm[i - 1] + nrm[i]) / (1 + nrm[i - 1] @ nrm[i])
+        off.append(o * w / 2)
+    off = np.array(off)
+    rings = [[(*(q + o), 0), (*(q - o), 0), (*(q - o), w), (*(q + o), w)] for q, o in zip(p, off)]
+    v = np.array(rings).reshape(-1, 3)
+    f = [(0, 2, 1), (0, 3, 2)]
+    k = 4 * (len(p) - 1)
+    f += [(k, k + 1, k + 2), (k, k + 2, k + 3)]
+    for i in range(len(p) - 1):
+        for j in range(4):
+            a, b = 4 * i + j, 4 * i + (j + 1) % 4
+            f += [(a, b, b + 4), (a, b + 4, a + 4)]
+    m = trimesh.Trimesh(v, f, process=False)
+    return m if m.volume > 0 else inverted(m)
+
+
+C = {}
+
+
+def case(
+    name,
+    note,
+    V,
+    A,
+    shape=None,
+    stl=None,
+    thick=None,
+    unit="mm",
+    args=(),
+    old=None,
+    step=True,
+    kernel=True,
+):
+    """V in mm3, A in mm2; thick: modulus of the thick part by hand; old: numbers printed in the issues."""
+    C[name] = dict(
+        name=name,
+        note=note,
+        V=V,
+        A=A,
+        shape=shape,
+        stl=stl,
+        thick=thick,
+        unit=unit,
+        args=list(args),
+        old=old or {},
+        step=step and shape is not None,
+        kernel=kernel,
+    )
+
+
+def boxVA(a, b, c):
+    return a * b * c, 2 * (a * b + b * c + a * c)
+
+
+# ---- rebuilt from the issues of the audit #2540
+V, A = boxVA(120, 80, 40)
+b0 = box((0, 0, 0), (120, 80, 40))
+case("O01_block", "block 120x80x40", V, A, b0, old={"M": 10.91})
+V, A = PI * 625 * 40, 2 * PI * 625 + PI * 50 * 40
+case("O02_boss", "cylinder D50x40", V, A, cyl((0, 0, 0), (0, 0, 1), 25, 40), old={"M": 7.67})
+# The boss and the cube are 40 mm high with the 8 mm of the plate, but O06 (its height is not known)
+# has 40 mm above the plate. "thick" is the volume of the boss over its free surface.
+for n, (a, b), up, o in (
+    ("O03", (100, 100), 32, 5.03),
+    ("O04", (200, 200), 32, 4.18),
+    ("O05", (300, 300), 32, 4.02),
+    ("O06", (150, 100), 40, 4.86),
+):
+    case(
+        f"{n}_boss_plate_{a}x{b}",
+        f"boss D50, {up} mm above a plate {a}x{b}x8",
+        a * b * 8 + PI * 625 * up,
+        2 * a * b + 16 * (a + b) + PI * 50 * up,
+        fuse(box((-a / 2, -b / 2, 0), (a, b, 8)), cyl((0, 0, 8), (0, 0, 1), 25, up)),
+        old={"M": o},
+        thick=PI * 625 * (up + 8) / (2 * PI * 625 + PI * 50 * up),
+    )
+for n, a, o in (("O07", 100, 4.63), ("O08", 200, 4.06)):
+    case(
+        f"{n}_cube_plate_{a}",
+        f"cube 40 in a plate {a}x{a}x8, 32 mm above it",
+        a * a * 8 + 1600 * 32,
+        2 * a * a + 32 * a + 160 * 32,
+        fuse(box((-a / 2, -a / 2, 0), (a, a, 8)), box((-20, -20, 8), (40, 40, 32))),
+        old={"M": o, "thick": 7.69},
+        thick=64000 / (3200 + 160 * 32),
+        args=("--spacing-mm", "2"),
+    )
+
+
+def tray(x, y, z, w, h):
+    V = x * y * z - (x - 2 * w) * (y - 2 * w) * (z - w) + 4 * 400 * h
+    A = (
+        x * y * 2 + 2 * (x + y) * z + 2 * (x + y - 4 * w) * (z - w) + 4 * 80 * h
+    )  # rim + cavity floor + outer floor = 2xy
+    s = cut(box((0, 0, 0), (x, y, z)), box((w, w, w), (x - 2 * w, y - 2 * w, z)))
+    return (
+        V,
+        A,
+        fuse(
+            s,
+            *(
+                box((cx - 10, cy - 10, w), (20, 20, h))
+                for cx in (x / 4, 3 * x / 4)
+                for cy in (y / 4, 3 * y / 4)
+            ),
+        ),
+    )
+
+
+V, A, s = tray(200, 200, 60, 6, 30)
+case("O09_tray", "tray 200x200x60, walls 6, four bosses 20x20x30", V, A, s)
+V, A, s = tray(200, 140, 90, 6, 30)
+case("O10_housing", "housing 200x140x90, walls 6, four bosses 20x20x30", V, A, s)
+p = [(0, 0), (200, 0), (200, 120), (100, 120), (100, -120)]
+L = 200 + 120 + 100 + 240
+case(
+    "O11_crossed_bar",
+    "bar 20x20 through itself, one shell",
+    400 * L - 8000,
+    80 * L + 800 - 2400,
+    stl=sweep(p, 20),
+    old={"M": 5.0},
+)
+q = 167.5
+p = [(q / 2, 0), (q, 0), (q, q), (0, q), (0, 0), (q / 2 + 30, 0)]
+case(
+    "O12_ring_overlap",
+    "square ring of 60x60 bar whose ends overlap by 30",
+    3600 * 4 * q,
+    240 * 4 * q,
+    stl=sweep(p, 60),
+    old={"M": 13.7},
+)
+
+
+def riserblock(B, r, sunk, up):
+    V = B[0] * B[1] * B[2] + r * r * up
+    A = boxVA(*B)[1] + 4 * r * up
+    c = (B[0] / 2 - r / 2, B[1] / 2 - r / 2)
+    parts = (box((0, 0, 0), B), box((*c, B[2] - sunk), (r, r, sunk + up)))
+    return V, A, parts
+
+
+for n, B, r, sk, up, o, of in (
+    ("O13", (120, 80, 40), 60, 40, 80, 12.3, 8.0),
+    ("O14", (100, 60, 30), 30, 20, 60, 8.1, 6.6),
+):
+    V, A, ps = riserblock(B, r, sk, up)
+    m = join(*map(mesh, ps))
+    case(
+        f"{n}a_sunk_riser",
+        f"block {B} with a sunk riser {r}x{r}, two shells",
+        V,
+        A,
+        stl=m,
+        old={"M": o},
+    )
+    case(
+        f"{n}b_sunk_riser_flipped",
+        "the same with one flipped triangle",
+        V,
+        A,
+        stl=flipped(m, [1]),
+        old={"M": of},
+    )
+
+
+def sub(m):
+    return m.subdivide()
+
+
+V, A = boxVA(100, 60, 30)
+case(
+    "O15_flipped5",
+    "block 100x60x30, 5 of 48 triangles flipped",
+    V,
+    A,
+    stl=flipped(sub(mesh(box((0, 0, 0), (100, 60, 30)))), [3, 11, 19, 30, 41]),
+    old={"M": 8.33},
+)
+V, A = boxVA(120, 80, 40)
+m = sub(sub(mesh(b0)))
+case(
+    "O16_flipped10pct",
+    "block 120x80x40, 10 % of the triangles flipped",
+    V,
+    A,
+    stl=flipped(m, list(range(0, len(m.faces), 10))),
+    old={"M": 10.91},
+)
+for n, B, h, o in (
+    ("O17", (120, 80, 40), (60, 40, 20), 10.91),
+    ("O18", (100, 60, 30), (40, 20, 10), 8.33),
+):
+    Vb, Ab = boxVA(*B)
+    Vh, Ah = boxVA(*h)
+    lo = [(x - y) / 2 for x, y in zip(B, h)]
+    o1, i1 = mesh(box((0, 0, 0), B)), mesh(box(lo, h))
+    case(
+        f"{n}a_void",
+        f"block {B} with a closed void {h}",
+        Vb - Vh,
+        Ab + Ah,
+        cut(box((0, 0, 0), B), box(lo, h)),
+    )
+    case(
+        f"{n}b_void_wrong_normals",
+        "the same, normals of the void point into the metal",
+        Vb - Vh,
+        Ab + Ah,
+        stl=join(o1, i1),
+        old={"M": o},
+    )
+I = 25.4
+V, A = boxVA(6 * I, 4 * I, 1.5 * I)
+case(
+    "O19_inch_block",
+    "block 6x4x1.5 inch, STL in inches",
+    V,
+    A,
+    stl=mesh(box((0, 0, 0), (6, 4, 1.5))),
+    unit="in",
+)
+# crankshaft-like: journals D50 L60, webs 80x80x20 (centers on x), pin D40 L40 offset 0
+V = 2 * PI * 625 * 60 + 2 * 80 * 80 * 20 + PI * 400 * 40
+A = (
+    2 * (PI * 50 * 60 + PI * 625)
+    + 2 * (4 * 80 * 20 + 2 * 6400 - PI * 625 - PI * 400)
+    + PI * 40 * 40
+)
+s = fuse(
+    cyl((0, 0, 0), (0, 0, 1), 25, 60),
+    box((-40, -40, 60), (80, 80, 20)),
+    cyl((0, 0, 80), (0, 0, 1), 20, 40),
+    box((-40, -40, 120), (80, 80, 20)),
+    cyl((0, 0, 140), (0, 0, 1), 25, 60),
+)
+case("O20_crank", "journals D50x60, webs 80x80x20, pin D40x40", V, A, s)
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol
+from OCP.BRepBuilderAPI import (
+    BRepBuilderAPI_MakeEdge,
+    BRepBuilderAPI_MakeWire,
+    BRepBuilderAPI_MakeFace,
+)
+
+
+def bend(
+    r,
+):  # quarter torus, center line radius 75, bend axis = y through origin, start plane z=0 at x=75
+    c = gp_Circ(gp_Ax2(gp_Pnt(75, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)), r)
+    f = BRepBuilderAPI_MakeFace(
+        BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(c).Edge()).Wire()
+    ).Face()
+    return BRepPrimAPI_MakeRevol(f, gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, -1, 0)), PI / 2).Shape()
+
+
+def leg(r, l):
+    return cyl((75, 0, 0), (0, 0, -1), r, l), cyl((0, 0, 75), (-1, 0, 0), r, l)
+
+
+so = fuse(
+    bend(50),
+    *leg(50, 30),
+    cyl((75, 0, -30), (0, 0, -1), 90, 20),
+    cyl((-30, 0, 75), (-1, 0, 0), 90, 20),
+)
+si = fuse(bend(40), *leg(40, 50))
+arc = 75 * PI / 2
+V = PI * 900 * (arc + 60) + 2 * PI * 6500 * 20
+A = 2 * PI * 90 * (arc + 60) + 2 * (PI * 6500 + PI * 5600 + 2 * PI * 130 * 20)
+case(
+    "O21_elbow",
+    "pipe elbow 50/40, bend radius 75, two flanges R90x20",
+    V,
+    A,
+    cut(so, si),
+    args=("--spacing-mm", "2"),
+)
+V, A = PI * (100**2 - 70**2) * 40, 2 * PI * (100**2 - 70**2) + 2 * PI * 170 * 40
+case(
+    "O22_ring",
+    "ring R100/70 x 40",
+    V,
+    A,
+    cut(cyl((0, 0, 0), (0, 0, 1), 100, 40), cyl((0, 0, -1), (0, 0, 1), 70, 42)),
+)
+V = 160**3 + 120**3 + 3600 * 300 + 4900 * 70
+A = 6 * 160**2 + 6 * 120**2 - 2 * 3600 + 240 * 300 + 280 * 70 + 2 * (4900 - 3600)
+s = fuse(
+    box((-80, -80, 0), (160, 160, 160)),
+    box((-30, -30, 160), (60, 60, 370)),
+    box((-35, -35, 310), (70, 70, 70)),
+    box((-60, -60, 530), (120, 120, 120)),
+)
+case(
+    "O23_two_cubes_bar",
+    "cubes 160 and 120, bar 60x60x370 with a swelling 70x70x70",
+    V,
+    A,
+    s,
+    args=("--spacing-mm", "5"),
+    old={"zones": [23.21, 19.82]},
+)
+V, A = 200 * 120 * 30 + 60 * 60 * 50, boxVA(200, 120, 30)[1] + 240 * 50
+s24 = fuse(box((-100, -60, 0), (200, 120, 30)), box((-30, -30, 30), (60, 60, 50)))
+case(
+    "O24_plate_block",
+    "plate 200x120x30 with a block 60x60x50",
+    V,
+    A,
+    s24,
+    old={"M": 11.4},
+    args=("--spacing-mm", "2"),
+)
+
+# ---- new
+c60 = lambda *lo: box(lo, (60, 60, 60))
+
+
+def compound(*s):
+    c = TopoDS_Compound()
+    b = BRep_Builder()
+    b.MakeCompound(c)
+    [b.Add(c, x) for x in s]
+    return c
+
+
+two = compound(c60(0, 0, 0), c60(60, 0, 0))
+case("N01_touch_full", "two cubes 60, one common face", 2 * 60**3, 10 * 3600, two, kernel=False)
+pt = compound(box((0, 0, 0), (120, 80, 40)), box((40, 20, 40), (40, 40, 40)))
+V, A = boxVA(120, 80, 40)
+case(
+    "N02_touch_part",
+    "cube 40 standing on a block 120x80x40, two bodies",
+    V + 64000,
+    A + 4 * 1600,
+    pt,
+    kernel=False,
+)
+ov = (box((0, 0, 0), (100, 60, 60)), box((70, 20, 20), (100, 60, 60)))
+V = 2 * 360000 - 30 * 40 * 40
+A = 2 * boxVA(100, 60, 60)[1] - boxVA(30, 40, 40)[1]
+case(
+    "N03_overlap",
+    "two blocks 100x60x60 that overlap by 30x40x40",
+    V,
+    A,
+    compound(*ov),
+    kernel=False,
+)
+
+
+def lens(r, d):
+    h = r - d / 2
+    return 2 * PI * h * h * (
+        3 * r - h
+    ) / 3, 2 * 2 * PI * r * h  # overlap volume, area of both spheres inside the other
+
+
+cu = mesh(box((0, 0, 0), (100, 100, 100)))
+for n, a, r, d in (("N04", "voids_overlap", 30, 20), ("N05", "voids_apart", 18, 45)):
+    lv, la = lens(r, d) if d < 2 * r else (0, 0)
+    c1, c2 = (50 - d / 2, 50, 50), (50 + d / 2, 50, 50)
+    case(
+        f"{n}_{a}",
+        f"cube 100 with two spherical voids R{r}, {d} mm apart",
+        1e6 - 2 * 4 / 3 * PI * r**3 + lv,
+        6e4 + 8 * PI * r * r - la,
+        cut(
+            box((0, 0, 0), (100, 100, 100)),
+            fuse(sph(c1, r), sph(c2, r)) if lv else compound(sph(c1, r), sph(c2, r)),
+        ),
+        stl=join(cu, inverted(mesh(sph(c1, r))), inverted(mesh(sph(c2, r)))),
+    )
+far = np.array((5000.013, 3000.007, 2000.003))
+base = C["N02_touch_part"]
+m = join(mesh(box((0, 0, 0), (120, 80, 40))), mesh(box((40, 20, 40), (40, 40, 40))))
+m.apply_translation(far)
+case(
+    "N06_far_touch",
+    "N02 moved by (5.000013, 3.000007, 2.000003) m",
+    base["V"],
+    base["A"],
+    turned(pt, (0, 0, 1), 0, far),
+    stl=m,
+    kernel=False,
+)
+s = turned(C["O03_boss_plate_100x100"]["shape"], (0, 0, 1), 0, (0, 0, 0))
+m = mesh(s)
+m.apply_scale(1 / 25.4)
+case(
+    "N07_inch_boss",
+    "O03 written in inches",
+    C["O03_boss_plate_100x100"]["V"],
+    C["O03_boss_plate_100x100"]["A"],
+    s,
+    stl=m,
+    unit="in",
+)
+case(
+    "N08_half",
+    "half of O24, the cut face counted as surface",
+    450000,
+    48600,
+    cut(s24, box((-200, -200, -10), (400, 200, 200))),
+    args=("--spacing-mm", "2"),
+)
+V, A = boxVA(4000, 3000, 1.5)
+case(
+    "N09_cell_limit",
+    "sheet 4000x3000x1.5, above the cell limit",
+    V,
+    A,
+    box((0, 0, 0), (4000, 3000, 1.5)),
+    step=False,
+)
+s = fuse(c60(0, 0, 0), box((60, 15, 15), (40, 30, 30)), c60(100, 0, 0))
+case(
+    "N10_neck",
+    "two cubes 60 with a neck 30x30x40",
+    2 * 216000 + 36000,
+    12 * 3600 - 1800 + 120 * 40,
+    s,
+    args=("--spacing-mm", "3"),
+)
+g = compound(c60(0, 0, 0), c60(61, 0, 0))
+case(
+    "N11_gap",
+    "two cubes 60 with a gap of 1 mm",
+    2 * 216000,
+    12 * 3600,
+    g,
+    args=("--spacing-mm", "3"),
+)
+case(
+    "N12_tilted_cylinder",
+    "O02 tilted by 37 degrees",
+    C["O02_boss"]["V"],
+    C["O02_boss"]["A"],
+    turned(C["O02_boss"]["shape"], (1, 2, 0.5), 37),
+)
+case(
+    "N13_sphere",
+    "sphere R50",
+    4 / 3 * PI * 50**3,
+    4 * PI * 2500,
+    sph((0, 0, 0), 50),
+    old={"stepV": -0.51},
+)
+case(
+    "N14_torus",
+    "torus R100/20",
+    2 * PI**2 * 100 * 400,
+    4 * PI**2 * 2000,
+    BRepPrimAPI_MakeTorus(100, 20).Shape(),
+    old={"stepV": -1.17},
+)
+R1, R2, H = 50, 25, 80
+sl = math.hypot(R1 - R2, H)
+case(
+    "N15_frustum",
+    "truncated cone R50/25 x 80",
+    PI * H / 3 * (R1**2 + R1 * R2 + R2**2),
+    PI * (R1**2 + R2**2 + (R1 + R2) * sl),
+    BRepPrimAPI_MakeCone(R1, R2, H).Shape(),
+)
+
+
+def build(out):
+    out = Path(out)
+    rows = []
+    for c in C.values():
+        m = c["stl"] if c["stl"] is not None else mesh(c["shape"])
+        m.export(out / f"{c['name']}.stl")
+        if c["step"]:
+            w = STEPControl_Writer()
+            Interface_Static.SetCVal_s("write.step.unit", "INCH" if c["unit"] == "in" else "MM")
+            w.Transfer(c["shape"], STEPControl_AsIs)
+            w.Write(str(out / f"{c['name']}.step"))
+        kv, ka = props(c["shape"]) if c["shape"] is not None and c["kernel"] else (None, None)
+        f = 25.4 if c["unit"] == "in" else 1
+        r = {k: c[k] for k in ("name", "note", "V", "A", "unit", "args", "old", "step", "thick")}
+        r.update(
+            M=c["V"] / c["A"], kV=kv, kA=ka, mV=float(m.volume) * f**3, mA=float(m.area) * f * f
+        )
+        rows.append(r)
+        pc = lambda x, y: "     -" if x is None else f"{100 * (x / y - 1):+7.3f}"
+        print(
+            f"{c['name']:28s} V={c['V'] / 1e3:10.3f} cm3 A={c['A'] / 1e2:9.2f} cm2 M={r['M']:7.3f} | kernel {pc(kv, c['V'])} {pc(ka, c['A'])} | triangles {pc(r['mV'], c['V'])} {pc(r['mA'], c['A'])}"
+        )
+    (out / "castings.json").write_text(json.dumps(rows, indent=1))
+
+
+if __name__ == "__main__":
+    build(sys.argv[1])

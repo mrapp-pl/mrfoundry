@@ -42,6 +42,7 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from mrfoundry.core.limit_text import at_least_text, distinct_texts, value_text
 from mrfoundry.core.validity import (
     Result,
     RuleWarning,
@@ -310,7 +311,8 @@ def required_riser_modulus_m(
       the riser and the zone (same alloy and mold), ``K M_R^n >= margin * K M_C^n`` gives
       ``M_R >= margin^(1/n) * M_C``; for ``n = 2`` that is ``sqrt(margin) * M_C``, a
       smaller riser than the same margin on the modulus. The exponent ``n`` is a
-      literature number too (sources give values from 1.5 to 2), so the caller passes it.
+      literature number too (sources give values from 1.5 to 2, TODO(source)), so the caller
+      passes it.
 
     The margin is a literature or foundry number, so it has no default: pass it with the
     BibTeX keys of its source. The same holds for the exponent on the ``"time"`` basis.
@@ -660,11 +662,13 @@ def riser_feed_volume_check(
         # finite.
         if minimum is None:
             remedy = (
-                f"no riser volume is enough with feed_efficiency = {feed_efficiency} "
-                f"not above shrinkage = {shrinkage}"
+                "no riser volume is enough with feed_efficiency = "
+                f"{value_text(efficiency, beta)} not above shrinkage = "
+                f"{value_text(beta, efficiency)}"
             )
         else:
-            remedy = f"the riser needs at least {minimum} m3"
+            remedy = f"the riser needs at least {at_least_text(minimum)} m3"
+        available_text, required_text = distinct_texts(available, required)
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -672,8 +676,8 @@ def riser_feed_volume_check(
                 value=available / required,
                 valid_range=FEED_VOLUME_RATIO_RANGE,
                 message=(
-                    f"the riser can give {available} m3 but the fed zone and the riser need "
-                    f"{required} m3; {remedy}"
+                    f"the riser can give {available_text} m3 but the fed zone and the riser "
+                    f"need {required_text} m3; {remedy}"
                 ),
             )
         )

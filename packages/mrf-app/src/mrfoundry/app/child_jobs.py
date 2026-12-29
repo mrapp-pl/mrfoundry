@@ -32,8 +32,10 @@ from pathlib import Path
 from typing import Any, cast
 
 from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.analysis.feeding import FeedingAnalysis
+from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, compare_feeding_routes
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, hot_spot_convergence
-from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_readers
 from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
 from mrfoundry.app.solver_process import (
     JobCancelledError,
@@ -45,6 +47,7 @@ from mrfoundry.core.current_folder import absolute_path
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (
+    STAGE_MODEL_IMPORT,
     STAGE_RESULTS_FILE,
     CastingModelAnalysis,
     DistanceAnalysisRun,
@@ -59,6 +62,7 @@ from mrfoundry.workflow import (
 
 __all__ = [
     "ChildJob",
+    "compared_convergence_in_child",
     "convergence_in_child",
     "feeding_zones_in_child",
     "model_analysis_in_child",
@@ -248,6 +252,9 @@ def _analyze_and_store_job(
     _name_temporary_paths(report, project)
 
     def report_stage(stage: str) -> None:
+        if stage != STAGE_MODEL_IMPORT:
+            # The model is read, and this process reads no other: free the memory of the reader.
+            close_idle_step_readers()
         if stage == STAGE_RESULTS_FILE:
             report.wait_for_go_ahead()
         report(stage)
@@ -379,13 +386,44 @@ def _convergence_job(
     stage: str,
 ) -> HotSpotConvergence:
     report(stage)
-    # The result holds the mesh. Its arrays lost their read-only flag on the way to this process;
-    # making the mesh again sets it.
-    mesh = replace(mesh)
     return hot_spot_convergence(
         mesh, spacing_m, min_prominence_m=min_prominence_m, parallel=threads
     )
 
 
-def _unchanged(result: HotSpotConvergence) -> HotSpotConvergence:
+def _unchanged[T](result: T) -> T:
     return result
+
+
+def compared_convergence_in_child(
+    mesh: SurfaceMesh,
+    spacing_m: tuple[float, float, float],
+    min_prominence_m: float | None,
+    threads: int,
+    stage: str,
+    routes: FeedingAnalysis,
+) -> ChildJob[tuple[HotSpotConvergence, FeedingRouteComparison]]:
+    """:func:`convergence_in_child`, and ``routes`` compared with the routes at h/2.
+
+    ``routes`` are the routes at h on the zones that the check is made for. The comparison reads
+    the zones and the distances of both grids, which the child has.
+    """
+    # The comparison takes the distances at h from the check, so those of ``routes`` stay here.
+    without_field = replace(routes.analysis, field=cast(DistanceField, None))
+    slim = replace(routes, analysis=without_field)
+    args = (mesh, spacing_m, min_prominence_m, threads, stage, slim)
+    return ChildJob(_compared_convergence_job, args, _unchanged)
+
+
+def _compared_convergence_job(
+    report: JobReport,
+    mesh: SurfaceMesh,
+    spacing_m: tuple[float, float, float],
+    min_prominence_m: float | None,
+    threads: int,
+    stage: str,
+    routes: FeedingAnalysis,
+) -> tuple[HotSpotConvergence, FeedingRouteComparison]:
+    result = _convergence_job(report, mesh, spacing_m, min_prominence_m, threads, stage)
+    # Sent in one message, so the two share the arrays of the grid at h/2.
+    return result, compare_feeding_routes(routes, result.comparison)

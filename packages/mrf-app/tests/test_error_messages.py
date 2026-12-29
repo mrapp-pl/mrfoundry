@@ -148,9 +148,10 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         PdfFontsMissingError,
         ProjectReplacedError,
     )
+    from mrfoundry.app.solver_process import JobCrashedError
     from mrfoundry.cad import StepVerificationError
     from mrfoundry.geometry.model_readers import ModelImportError
-    from mrfoundry.mesh import CellLimitError, OpenSurfaceError
+    from mrfoundry.mesh import CellLimitError, NegativeMaterialError, OpenSurfaceError
     from mrfoundry.project import (
         CorruptedProjectError,
         NewerSchemaVersionError,
@@ -164,6 +165,11 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         (
             MemoryError("English detail"),
             "Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.",
+        ),
+        (
+            JobCrashedError("English detail", -9),
+            "Proces obliczeń zakończył się nieoczekiwanie. Możliwą przyczyną jest brak pamięci. "
+            "W takim przypadku może pomóc mniejsza rozdzielczość lub zamknięcie innych programów.",
         ),
         (
             NewerSchemaVersionError("English detail"),
@@ -192,6 +198,16 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
             OpenSurfaceError("English detail"),
             "Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. "
             "Najpierw napraw go w programie CAD.",
+        ),
+        (
+            NegativeMaterialError("English detail"),
+            "Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, "
+            "niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę, część "
+            "przechodzi przez samą siebie albo bryła jest wywrócona na drugą stronę i liczy się "
+            "jak pustka. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by "
+            "każda pustka leżała wewnątrz swojej bryły, napraw części, które przechodzą przez "
+            "same siebie, i odwróć bryły wywrócone na drugą stronę. Potem zaimportuj model "
+            "ponownie.",
         ),
         (
             CellLimitError("English detail"),

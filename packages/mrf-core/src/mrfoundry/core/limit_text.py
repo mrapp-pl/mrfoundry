@@ -12,15 +12,27 @@ from __future__ import annotations
 
 import math
 import re
-from decimal import Decimal
+from decimal import ROUND_CEILING, Context, Decimal
 from typing import Final, Literal
 
 from mrfoundry.core.units import format_significant
 
-__all__ = ["outside_limit_texts", "percent_above_limit_text"]
+__all__ = [
+    "at_least_text",
+    "distinct_texts",
+    "outside_limit_texts",
+    "percent_above_limit_text",
+    "value_text",
+]
 
 _SPEC: Final = re.compile(r"\.(\d+)([fg])")
 """The format specs the functions can extend: a precision and the type ``f`` or ``g``."""
+
+_USUAL_DIGITS: Final = 6
+"""Significant digits of a number in a message, as :func:`format_significant` has them."""
+
+_ALL_DIGITS: Final = 17
+"""Significant digits that tell any two different floats apart."""
 
 _SMALL_VALUE_DIGITS: Final = 3
 """Significant digits of a value that its usual decimals would write as zero."""
@@ -32,6 +44,46 @@ def _with_digits(number: float, spec: str, extra: int) -> str:
     if match is None:
         raise ValueError(f"the format spec must be like '.2f' or '.6g', got {spec!r}")
     return f"{number:.{int(match[1]) + extra}{match[2]}}"
+
+
+def distinct_texts(*values: float) -> tuple[str, ...]:
+    """Numbers of one message that are compared with each other, as written there.
+
+    All have six significant digits (:func:`~mrfoundry.core.units.format_significant`), or the
+    fewest more with which numbers that differ also read as different. All are rounded in the same
+    way, so the larger one also reads as the larger one. For more numbers than a value and its
+    limit, or where :func:`outside_limit_texts` would write an exponent.
+
+    Args:
+        values: The numbers, in one unit; finite.
+
+    Returns:
+        Their texts, in the same order.
+    """
+    for digits in range(_USUAL_DIGITS, _ALL_DIGITS):
+        texts = tuple(format_significant(value, digits) for value in values)
+        # As numbers: one number can be written with an exponent and without one.
+        if len({Decimal(text) for text in texts}) >= len(set(values)):
+            return texts
+    return tuple(format_significant(value, _ALL_DIGITS) for value in values)
+
+
+def at_least_text(minimum: float) -> str:
+    """A calculated minimum with six significant digits, rounded up, so that the text is enough."""
+    rounded = Context(prec=_USUAL_DIGITS, rounding=ROUND_CEILING).create_decimal(repr(minimum))
+    return format_significant(float(rounded))
+
+
+def value_text(value: float, *limits: float) -> str:
+    """A number of a message, without the needless digits of a calculated one.
+
+    A number with at most six significant digits is written as Python does (``1.0``). A longer one
+    is rounded as by :func:`distinct_texts`, so it never reads as one of the ``limits`` or as on
+    their other side, also when they are written with all their digits. A number on a limit is
+    written in full.
+    """
+    text = distinct_texts(value, *limits)[0]
+    return str(value) if float(text) == value or value in limits else text
 
 
 def outside_limit_texts(

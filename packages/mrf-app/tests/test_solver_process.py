@@ -14,7 +14,8 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from multiprocessing import util
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -61,6 +62,24 @@ def _received_result(connection: Any) -> tuple[str, Any]:
     kind, sizes = connection.recv()
     assert len(sizes) == 1
     return kind, pickle.loads(connection.recv_bytes())
+
+
+def _start_thread(target: Callable[[], object]) -> threading.Event:
+    """Run ``target`` in a thread; the event is set when it has ended.
+
+    Not a timed ``Thread.join``: on Windows with Python 3.13 it can block until the thread ends
+    (#2794), so a test of a thread that hangs would hang too.
+    """
+    ended = threading.Event()
+
+    def run() -> None:
+        try:
+            target()
+        finally:
+            ended.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    return ended
 
 
 @pytest.fixture(autouse=True)
@@ -209,15 +228,13 @@ def test_cancel_ends_the_child_within_a_bounded_time() -> None:
             except BaseException as error:
                 outcome.append(error)
 
-        waiter = threading.Thread(target=wait_for_job)
-        waiter.start()
+        ended = _start_thread(wait_for_job)
         assert started.wait(CANCEL_LIMIT_S * 6)
         begin = time.monotonic()
         process.cancel()
-        waiter.join(CANCEL_LIMIT_S)
+        assert ended.wait(CANCEL_LIMIT_S)
         elapsed_s = time.monotonic() - begin
 
-        assert not waiter.is_alive()
         assert elapsed_s < CANCEL_LIMIT_S
         assert not process.is_alive()
         assert len(outcome) == 1
@@ -299,16 +316,24 @@ def test_a_close_survives_a_child_reaped_by_another_thread(
 def test_a_runner_that_cannot_be_closed_does_not_stop_the_exit_handler(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    broken = SolverProcess(jobs.sleep_quietly)
-    other = SolverProcess(jobs.sleep_quietly)
+    for _ in range(2):
+        SolverProcess(jobs.sleep_quietly)
+    close = SolverProcess.close
+    closed: list[SolverProcess[Any]] = []
 
-    def fail() -> None:
-        raise OSError("cannot end it")
+    def fail_the_first(process: SolverProcess[Any]) -> None:
+        # The first, because the order of the set of runners is not known.
+        closed.append(process)
+        if len(closed) == 1:
+            raise RuntimeError("cannot end it")
+        close(process)
 
-    monkeypatch.setattr(broken, "cancel", fail)
+    monkeypatch.setattr(SolverProcess, "close", fail_the_first)
     solver_process._end_live_processes()
 
-    assert not other.is_alive()
+    assert len(closed) == 2
+    broken = closed[0]
+    assert _solver_children() == [broken._process]
     monkeypatch.undo()
     broken.close()
 
@@ -444,6 +469,261 @@ def test_the_interpreter_exits_with_a_dropped_unclosed_runner(tmp_path: Path) ->
     assert completed.returncode == 0, completed.stderr
 
 
+# The child imports this script as ``__mp_main__`` before it runs any code of mrFOUNDRY. It then
+# sends itself the SIGINT that a Ctrl-C in a terminal sends to all processes of a program. The
+# handler is set because a process started with SIGINT ignored (``pytest &``) hands that on.
+INTERRUPT_THE_CHILD_DURING_ITS_START = """
+import os
+import signal
+import sys
+import threading
+
+sys.path.append(sys.argv[1])
+import solver_process_jobs
+from mrfoundry.app.solver_process import run_in_child_process
+
+if __name__ == "__mp_main__":
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    os.kill(os.getpid(), signal.SIGINT)
+    print("the child goes on", flush=True)
+
+
+def run():
+    print(run_in_child_process(solver_process_jobs.count_to, (3,)), flush=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[2] == "main-thread":
+        run()
+    else:
+        # Joined: Python forgets the path of a script that has ended, and the child needs it.
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join()
+"""
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signal mask")
+
+
+@posix_only
+@pytest.mark.parametrize("started_in", ["main-thread", "worker-thread"])
+def test_a_ctrl_c_during_its_start_does_not_reach_the_child(
+    tmp_path: Path, started_in: str
+) -> None:
+    script = tmp_path / "interrupt_the_child.py"
+    script.write_text(INTERRUPT_THE_CHILD_DURING_ITS_START, encoding="utf-8")
+
+    completed = subprocess.run(
+        [sys.executable, str(script), _TESTS_DIRECTORY, started_in],
+        timeout=60.0,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.stderr == ""
+    assert completed.stdout == "the child goes on\ncounted to 3\n"
+    assert completed.returncode == 0
+
+
+# With the default action SIGINT ends the program at once, here by a signal to another thread right
+# after the child was created, when the child still waits for the data it starts with.
+END_THE_PROGRAM_DURING_A_START = """
+import signal
+import sys
+import threading
+from multiprocessing import util
+
+sys.path.append(sys.argv[1])
+import solver_process_jobs
+from mrfoundry.app.solver_process import SolverProcess
+
+spawn = util.spawnv_passfds
+
+
+def spawn_then_interrupt(path, args, descriptors):
+    pid = spawn(path, args, descriptors)
+    if any("spawn_main" in str(arg) for arg in args):  # not the resource tracker
+        signal.pthread_kill(thread.ident, signal.SIGINT)
+    return pid
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    thread = threading.Thread(target=threading.Event().wait, daemon=True)
+    thread.start()
+    util.spawnv_passfds = spawn_then_interrupt
+    SolverProcess(solver_process_jobs.sleep_quietly)
+"""
+
+
+@posix_only
+def test_a_ctrl_c_that_ends_the_program_during_a_start_prints_nothing(tmp_path: Path) -> None:
+    script = tmp_path / "end_the_program.py"
+    script.write_text(END_THE_PROGRAM_DURING_A_START, encoding="utf-8")
+
+    # Returns once the child has ended too, because it holds the output pipes open.
+    completed = subprocess.run(
+        [sys.executable, str(script), _TESTS_DIRECTORY],
+        timeout=60.0,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.stderr == ""
+    assert completed.returncode == -signal.SIGINT
+
+
+# The signal arrives while the handler that notes it is replaced by the default action: too late for
+# the note, too early for the default action. Calling the C function that Python had set for SIGINT
+# right after the change is that moment, without the need to hit it.
+INTERRUPT_AT_THE_END_OF_A_START = """
+import ctypes
+import signal
+import sys
+
+sys.path.append(sys.argv[1])
+import solver_process_jobs
+from mrfoundry.app.solver_process import SolverProcess
+
+set_handler = signal.signal
+get_action = ctypes.pythonapi.PyOS_getsig
+get_action.restype = ctypes.c_void_p
+get_action.argtypes = [ctypes.c_int]
+
+
+def interrupt_during_the_change(signum, handler):
+    action = get_action(signum)
+    previous = set_handler(signum, handler)
+    if handler is signal.SIG_DFL:
+        ctypes.CFUNCTYPE(None, ctypes.c_int)(action)(signum)
+    return previous
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal = interrupt_during_the_change
+    SolverProcess(solver_process_jobs.sleep_quietly)
+    print("the program goes on")
+"""
+
+
+@posix_only
+def test_a_ctrl_c_at_the_very_end_of_a_start_is_not_lost(tmp_path: Path) -> None:
+    script = tmp_path / "interrupt_at_the_end.py"
+    script.write_text(INTERRUPT_AT_THE_END_OF_A_START, encoding="utf-8")
+
+    completed = subprocess.run(
+        [sys.executable, str(script), _TESTS_DIRECTORY],
+        timeout=60.0,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.stderr == ""
+    assert completed.stdout == ""
+    assert completed.returncode == -signal.SIGINT
+
+
+@posix_only
+def test_only_the_report_of_a_lost_ctrl_c_is_kept_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    reported: list[type[BaseException]] = []
+
+    def report(unraisable: Any) -> None:
+        reported.append(unraisable.exc_type)
+
+    class FailsWhenDeleted:
+        def __del__(self) -> None:
+            raise ValueError
+
+    set_handler = signal.signal
+
+    def fail_during_the_change(signum: int, handler: Any) -> Any:
+        FailsWhenDeleted()
+        return set_handler(signum, handler)
+
+    monkeypatch.setattr(sys, "unraisablehook", report)
+    monkeypatch.setattr(signal, "signal", fail_during_the_change)
+
+    previous = signal.getsignal(signal.SIGINT)
+    try:
+        assert not solver_process._restore_sigint_handler(signal.SIG_IGN)
+    finally:
+        set_handler(signal.SIGINT, previous)
+
+    assert reported == [ValueError]
+    assert sys.unraisablehook is report
+
+
+@pytest.fixture
+def default_sigint() -> Iterator[None]:
+    """SIGINT raises ``KeyboardInterrupt``, also when the tests were started with it ignored."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, previous)
+
+
+@pytest.fixture
+def other_thread() -> Iterator[int]:
+    """The id of a waiting thread, which does not block SIGINT."""
+    end = threading.Event()
+    thread = threading.Thread(target=end.wait)
+    thread.start()
+    assert thread.ident is not None
+    yield thread.ident
+    end.set()
+    thread.join()
+
+
+@posix_only
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize("taken_by_another_thread", [False, True])
+def test_a_ctrl_c_while_a_child_starts_interrupts_the_caller_and_leaves_no_child(
+    monkeypatch: pytest.MonkeyPatch, other_thread: int, taken_by_another_thread: bool
+) -> None:
+    """The system gives the signal to any thread that does not block it."""
+    if sys.platform == "win32":  # for mypy
+        return
+    pids: list[int] = []
+    spawn = util.spawnv_passfds
+
+    def interrupt_from_another_thread() -> None:
+        noted, note = os.pipe()
+        os.set_blocking(note, False)
+        previous = signal.set_wakeup_fd(note)
+        try:
+            signal.pthread_kill(other_thread, signal.SIGINT)
+            os.read(noted, 1)  # Python has the signal and runs its handler next, in this thread
+        finally:
+            signal.set_wakeup_fd(previous)
+            os.close(noted)
+            os.close(note)
+
+    def spawn_then_interrupt(path: bytes, args: list[str], descriptors: list[int]) -> int:
+        pid = spawn(path, args, descriptors)
+        if any("spawn_main" in str(arg) for arg in args):  # not the resource tracker
+            pids.append(pid)
+            if taken_by_another_thread:
+                interrupt_from_another_thread()
+            else:
+                signal.raise_signal(signal.SIGINT)
+        return pid
+
+    monkeypatch.setattr(util, "spawnv_passfds", spawn_then_interrupt)
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    with pytest.raises(KeyboardInterrupt):
+        SolverProcess(jobs.sleep_quietly)
+
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, ()) == mask
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    assert list(solver_process._live_processes) == []
+    (pid,) = pids
+    with pytest.raises(ProcessLookupError):  # ended, and its exit code was fetched
+        os.kill(pid, 0)
+
+
 def test_close_ends_a_running_child() -> None:
     process = SolverProcess(jobs.sleep_quietly)
     assert process.is_alive()
@@ -514,13 +794,11 @@ def test_close_from_another_thread_while_waiting_reports_a_cancel() -> None:
         except BaseException as error:
             outcome.append(error)
 
-    waiter = threading.Thread(target=wait_for_job)
-    waiter.start()
+    ended = _start_thread(wait_for_job)
     assert started.wait(CANCEL_LIMIT_S * 6)
     process.close()
-    waiter.join(CANCEL_LIMIT_S)
 
-    assert not waiter.is_alive()
+    assert ended.wait(CANCEL_LIMIT_S)
     assert len(outcome) == 1
     assert isinstance(outcome[0], JobCancelledError)
     with pytest.raises(RuntimeError, match="closed"):
@@ -594,14 +872,11 @@ def test_a_close_from_another_thread_lets_the_final_step_finish(tmp_path: Path) 
     process = SolverProcess(jobs.save_slowly, (str(target), 0.5))
     saving = threading.Event()
     outcome: list[str] = []
-    waiter = threading.Thread(
-        target=lambda: outcome.append(process.wait(lambda message: saving.set()))
-    )
-    waiter.start()
+    ended = _start_thread(lambda: outcome.append(process.wait(lambda message: saving.set())))
     assert saving.wait(CANCEL_LIMIT_S * 6)
     process.close()
-    waiter.join(CANCEL_LIMIT_S)
 
+    assert ended.wait(CANCEL_LIMIT_S)
     assert outcome == ["saved"]
     assert target.read_text(encoding="utf-8") == "complete"
 
@@ -835,13 +1110,14 @@ def test_the_priority_option_is_honored(
     lowered: list[bool] = []
     monkeypatch.setattr(solver_process, "_lower_priority", lambda: lowered.append(True))
     here, there = multiprocessing.Pipe(duplex=False)
+    child_end: Any = there  # ``Any`` for mypy on Windows, as in the test of the closed parent end
     # In a thread: the job runner ignores SIGINT only in a main thread.
-    runner = threading.Thread(
-        target=solver_process._run_job,
-        args=(there, jobs.count_to, (1,), below_normal_priority, there),
+    ended = _start_thread(
+        lambda: solver_process._run_job(
+            child_end, jobs.count_to, (1,), below_normal_priority, child_end
+        )
     )
-    runner.start()
-    runner.join(CANCEL_LIMIT_S)
+    assert ended.wait(CANCEL_LIMIT_S)
     messages = [here.recv(), _received_result(here)]
     here.close()
 
@@ -864,10 +1140,9 @@ def test_an_answer_for_a_parent_that_closed_its_end_is_dropped() -> None:
             errors.append(error)
 
     # In a thread: the job runner ignores SIGINT only in a main thread.
-    runner = threading.Thread(target=run)
-    runner.start()
-    runner.join(CANCEL_LIMIT_S)
+    ended = _start_thread(run)
 
+    assert ended.wait(CANCEL_LIMIT_S)
     assert errors == []
 
 
@@ -879,12 +1154,12 @@ def test_a_failed_priority_change_is_sent_to_the_parent_as_a_warning(
 
     monkeypatch.setattr(solver_process, "_lower_priority", fail)
     here, there = multiprocessing.Pipe(duplex=False)
+    child_end: Any = there  # ``Any`` for mypy on Windows, as in the test of the closed parent end
     # In a thread: the job runner ignores SIGINT only in a main thread.
-    runner = threading.Thread(
-        target=solver_process._run_job, args=(there, jobs.count_to, (0,), True, there)
+    ended = _start_thread(
+        lambda: solver_process._run_job(child_end, jobs.count_to, (0,), True, child_end)
     )
-    runner.start()
-    runner.join(CANCEL_LIMIT_S)
+    assert ended.wait(CANCEL_LIMIT_S)
     messages = [here.recv(), _received_result(here)]
     here.close()
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import math
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
@@ -25,12 +26,15 @@ from typing import TYPE_CHECKING, Final, TextIO
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.time_text import format_seconds, total_time_s
-from mrfoundry.core.units import format_significant, mm_to_m
+from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm, mm_to_m
 from mrfoundry.project import AnalysisRecord
 
 if TYPE_CHECKING:
     # The modules of the analysis are imported in the functions that use them: they load
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
+    from mrfoundry.analysis.distance_analysis import DistanceAnalysis
+    from mrfoundry.geometry.surface_mesh import SurfaceMesh
+    from mrfoundry.mesh import FlatWall, VoxelGrid
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.mesh.volume_attribution import VolumeFallback
 
@@ -127,19 +131,20 @@ def add_grid_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def print_progress(message: str, err: TextIO | None) -> None:
+def print_progress(message: str, err: TextIO | None, *, end: str = "\n") -> None:
     """Print ``message`` on stderr at once, if stderr is a terminal.
 
     Logs and scripts that capture stderr get no progress lines. The terminal is checked for
     every line, because it can go away during a long run. A line that cannot be written is
     dropped: unlike a warning, it carries no result, so it does not stop the command.
-    ``err`` is ``None`` when ``mrf`` runs without a console (``pythonw``).
+    ``err`` is ``None`` when ``mrf`` runs without a console (``pythonw``). ``end`` is that of
+    :func:`print`.
     """
     if err is None:
         return
     try:
         if err.isatty():
-            print(message, file=err, flush=True)
+            print(message, end=end, file=err, flush=True)
     except (OSError, ValueError):  # a closed or broken stderr
         with contextlib.suppress(OSError, ValueError):  # no file descriptor: nothing to drop
             _drop_unwritten(err)
@@ -182,14 +187,23 @@ def _stage_text(stage: str) -> str:
     return texts.get(stage, f"{stage.replace('_', ' ')}...")
 
 
-def _run_analysis_step(args: argparse.Namespace, err: TextIO | None) -> tuple[Path, AnalysisRecord]:
+def _run_analysis_step(
+    args: argparse.Namespace, err: TextIO | None
+) -> tuple[Path, AnalysisRecord, DistanceAnalysis | None]:
     """Run the distance-field analysis on ``args.project`` and store it in the project.
 
-    Each stage is named on ``err`` when it starts (:func:`print_progress`).
+    Each stage is named on ``err`` when it starts (:func:`print_progress`). The analysis with its
+    grid comes back too, for the lines that are printed but not stored.
     """
-    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_readers
     from mrfoundry.mesh.errors import CellLimitError
-    from mrfoundry.workflow import run_distance_analysis
+    from mrfoundry.workflow import STAGE_MODEL_IMPORT, run_distance_analysis
+
+    def report_stage(stage: str) -> None:
+        if stage != STAGE_MODEL_IMPORT:
+            # The model is read, and the command reads no other: free the memory of the reader.
+            close_idle_step_readers()
+        print_progress(_stage_text(stage), err)
 
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there), as in cli_hot_spots.run_hot_spots.
@@ -206,11 +220,11 @@ def _run_analysis_step(args: argparse.Namespace, err: TextIO | None) -> tuple[Pa
             registry=build_reader_registry(),
             thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
             parallel=analysis_threads(),
-            report_stage=lambda stage: print_progress(_stage_text(stage), err),
+            report_stage=report_stage,
         )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
-    return project, run.record
+    return project, run.record, run.analysis
 
 
 def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
@@ -228,7 +242,7 @@ def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
 def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.workflow import ANALYSIS_STEP_NAME
 
-    project, record = _run_analysis_step(args, err)
+    project, record, _ = _run_analysis_step(args, err)
     print(f"pipeline: {ANALYSIS_STEP_NAME}", file=out)
     print(f"ran {project}", file=out)
     _print_analysis(record, out, "")
@@ -238,9 +252,12 @@ def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    project, record = _run_analysis_step(args, err)
+    project, record, analysis = _run_analysis_step(args, err)
     print(f"analyzed {project}", file=out)
     _print_analysis(record, out, "")
+    if analysis is not None and analysis.field.surface_mesh is not None:
+        for line in _flat_walls_lines(analysis.grid, analysis.field.surface_mesh):
+            print(line, file=out)
     timings = ", ".join(
         f"{stage} {format_seconds(seconds)} s" for stage, seconds in record.timings_s.items()
     )
@@ -248,6 +265,85 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
     _print_analysis_notes(record, err, args)
     return EXIT_OK
+
+
+def _flat_walls_lines(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> list[str]:
+    """The thickness of the flat walls on the grid (:mod:`mrfoundry.mesh.wall_thickness`).
+
+    A number without a limit, so no warning. The first line says how much of the surface it covers,
+    so that a model with curved or oblique walls is not taken for an exact one. A second line names
+    the walls that the grid misses, when there are any.
+    """
+    from mrfoundry.app.wall_text import format_length_mm
+    from mrfoundry.mesh import better_spacing, flat_walls
+
+    def place_text(wall: FlatWall) -> str:
+        start, end = format_length_mm(wall.start_m), format_length_mm(wall.end_m)
+        return f"from {'xyz'[wall.axis]} = {start} to {end} mm"
+
+    def area_text(area_m2: float) -> str:
+        return f"{format_significant(m2_to_cm2(area_m2), 3)} cm2"
+
+    title = "flat walls along the grid axes"
+    walls = flat_walls(grid, surface_mesh)
+    lines = []
+    if not walls.on_grid:
+        lines.append(f"{title}: none found, so no thickness error is stated")
+    elif (wall := walls.worst) is None:
+        lines.append(
+            f"{title}: no thickness error on the grid; these walls make up about "
+            f"{_percent(walls.surface_share)} of the surface"
+        )
+    else:
+        true_text, grid_text = map(format_length_mm, (wall.thickness_m, wall.grid_thickness_m))
+        if true_text == grid_text:
+            true_text, grid_text = (
+                format_significant(m_to_mm(value), _MORE_DIGITS)
+                for value in (wall.thickness_m, wall.grid_thickness_m)
+            )
+        line = (
+            f"{title}: largest thickness error {_percent(abs(wall.error))}: the wall "
+            f"{place_text(wall)} is too {'thin' if wall.error < 0 else 'thick'} on the grid "
+            f"({true_text} mm thick, {grid_text} mm on the grid = {wall.voxels} "
+            f"voxel{'' if wall.voxels == 1 else 's'}, area {area_text(wall.area_m2)}); these walls "
+            f"make up about {_percent(walls.surface_share)} of the surface"
+        )
+        better = better_spacing(walls, grid, surface_mesh)
+        if better is not None:
+            left = (
+                "no error"
+                if better.error == 0.0
+                else f"at most {_percent(better.error, up=True)} error"
+            )
+            cells = format_significant(better.cell_count / grid.mask.size, 2)
+            line += (
+                f"; --spacing-mm {format_length_mm(better.spacing_m)} would leave {left} on them, "
+                f"with {cells} times as many voxels"
+            )
+        lines.append(line)
+    if walls.missing:
+        largest = walls.missing[0]
+        thickness = f"{format_length_mm(largest.thickness_m)} mm thick"
+        lines.append(
+            f"flat walls missing on the grid: {len(walls.missing)}, the one with the largest area "
+            f"{place_text(largest)} ({thickness}, area {area_text(largest.area_m2)})"
+        )
+    return lines
+
+
+_MORE_DIGITS = 8
+"""Significant digits of two thicknesses that are the same text with fewer (not a physical
+constant)."""
+
+
+def _percent(share: float, *, up: bool = False) -> str:
+    """A share with two digits, without decimals from 10 % on; with ``up`` never below ``share``."""
+    percent = 100.0 * share
+    digits = 0 if percent >= 10.0 or percent <= 0.0 else 1 - math.floor(math.log10(percent))
+    if up:
+        # A value that is exact but for rounding keeps its text.
+        percent = math.ceil(percent * 10.0**digits * (1.0 - 1e-9)) / 10.0**digits
+    return f"{percent:.0f} %" if percent >= 10.0 else f"{format_significant(percent, 2)} %"
 
 
 def _spacing_given(args: argparse.Namespace | None) -> bool:
@@ -267,11 +363,13 @@ def _print_analysis_notes(
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
     from mrfoundry.mesh.fill_check import (
+        FINER_NOT_POSSIBLE,
         SURFACE_ORIENTATION_QUANTITY,
         THIN_SECTION_QUANTITY,
         UNRESOLVED_GAP_QUANTITY,
     )
-    from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
         VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
@@ -299,6 +397,7 @@ def _print_analysis_notes(
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
+    at_cell_limit = CELL_LIMIT_QUANTITY in quantities
     if SURFACE_ORIENTATION_QUANTITY in quantities:
         print(
             "hint: repair the orientation of the triangles in CAD first; no voxel spacing fills "
@@ -306,15 +405,23 @@ def _print_analysis_notes(
             file=err,
         )
     elif UNRESOLVED_GAP_QUANTITY in quantities:
+        remedy = (
+            f"{FINER_NOT_POSSIBLE} for this model"
+            if at_cell_limit
+            else "if it is real, give a finer voxel spacing with --spacing-mm (the thinnest wall "
+            "does not change this)"
+        )
         print(
-            "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
-            "spacing with --spacing-mm (the thinnest wall does not change this)",
+            f"hint: a gap narrower than a voxel is closed on the voxel grid; {remedy}; if "
+            "separate bodies touch there, join them in the CAD program",
             file=err,
         )
     elif quantities & UNRESOLVED_SOLID_QUANTITIES:
         spacing_given = _spacing_given(args)
         wall_given = record.thinnest_wall_source == "given"
-        if spacing_given and wall_given:
+        if at_cell_limit:
+            remedy = f"{FINER_NOT_POSSIBLE} for this model"
+        elif spacing_given and wall_given:
             remedy = "give a finer voxel spacing with --spacing-mm"
         elif spacing_given:
             remedy = finer_spacing_or_wall_instead
@@ -329,8 +436,29 @@ def _print_analysis_notes(
                 "--thinnest-wall-mm"
             )
         print(f"hint: part of the solid is missing from the voxel grid; {remedy}", file=err)
+    elif (
+        NEAR_BODIES_QUANTITY in quantities
+        and record.thinnest_wall_source == "estimated"
+        and record.thinnest_wall_m is None
+    ):
+        otherwise = (
+            f"{FINER_NOT_POSSIBLE} for this model"
+            if at_cell_limit
+            else "otherwise give a voxel spacing smaller than the narrowest gap with --spacing-mm "
+            "(the thinnest wall does not change this)"
+        )
+        print(
+            "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
+            f"them in CAD; {otherwise}",
+            file=err,
+        )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
-        if not _spacing_given(args):
+        if at_cell_limit:
+            remedy = (
+                f"{FINER_NOT_POSSIBLE} for this model; if you know its thinnest wall, give it "
+                "with --thinnest-wall-mm"
+            )
+        elif not _spacing_given(args):
             remedy = (
                 "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
                 "--spacing-mm"
@@ -348,10 +476,15 @@ def _print_analysis_notes(
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
-    from mrfoundry.app.analysis_version_text import outdated_analysis_version
+    from mrfoundry.app.analysis_version_text import (
+        newer_analysis_version,
+        outdated_analysis_version,
+        predates_triangle_repair,
+    )
     from mrfoundry.app.modulus_text import (
         comparison_mm,
         current_modulus_version,
+        newer_modulus_version,
         outdated_modulus_version,
     )
     from mrfoundry.app.wall_text import (
@@ -366,6 +499,20 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}analysis note: computed with an older distance analysis (v{stored_analysis}, "
             f"current v{ANALYSIS_VERSION}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    if predates_triangle_repair(record):
+        print(
+            f"{indent}analysis note: stored before the program turned triangles that face the "
+            "wrong way at import; the modulus, the hot spots and the necks can be wrong; run the "
+            "analysis again (mrf analyze)",
+            file=out,
+        )
+    newer_analysis = newer_analysis_version(record)
+    if newer_analysis is not None:
+        print(
+            f"{indent}analysis note: computed with a newer version of mrFOUNDRY (distance analysis "
+            f"v{newer_analysis}, this program v{ANALYSIS_VERSION}); update mrFOUNDRY",
             file=out,
         )
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
@@ -405,6 +552,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}modulus note: computed with an older modulus method (v{stored_version}, "
             f"current v{current_modulus_version()}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    newer_modulus = newer_modulus_version(record.modulus)
+    if newer_modulus is not None:
+        print(
+            f"{indent}modulus note: computed with a newer version of mrFOUNDRY (modulus method "
+            f"v{newer_modulus}, this program v{current_modulus_version()}); update mrFOUNDRY",
             file=out,
         )
     _print_modulus_volume(record, out, indent)
@@ -458,7 +612,8 @@ def _print_modulus_volume(record: AnalysisRecord, out: TextIO, indent: str) -> N
     counted = volume_is_counted(record.modulus, record.warnings)
     text = volume_method_text(counted, volume_count_reason(record.warnings))
     print(f"{indent}modulus volume: {text}", file=out)
-    interval = modulus_texts(record.modulus, counted=counted).interval
+    texts = modulus_texts(record.modulus, counted=counted, warnings=record.warnings)
+    interval = texts.interval
     if interval is not None:
         print(
             f"{indent}modulus interval: {interval.low_mm} mm to {interval.high_mm} mm "

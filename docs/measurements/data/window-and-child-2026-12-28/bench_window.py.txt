@@ -1,0 +1,179 @@
+"""Memory a hot spot job adds to the window and its child process together.
+
+Usage: python bench_window.py.txt <project.mrcast> <hot|conv> <runs> <out.json> [--thread]
+
+Starts the real window offscreen, without the 3D view, opens the project, shows its stored
+analysis and runs "Find hot spots", and with ``conv`` then "Check convergence (h/2)". A second
+process reads the resident memory of the window and all its child processes every 10 ms from
+/proc. Added = highest sum during the job minus the sum just before it. Shared libraries count once per process,
+and a peak shorter than the interval can be missed. ``--thread``: the job runs in a thread of
+the window instead of the child process (the control).
+"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+PAGE = os.sysconf("SC_PAGE_SIZE")
+MIB = 2**20
+
+
+def window(project, job, in_thread):
+    from mrfoundry.app import child_jobs
+    from mrfoundry.app.main import create_main_window
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    if in_thread:
+
+        class Report:
+            def __init__(self, report):
+                self.report = report
+
+            def __call__(self, stage):
+                self.report(stage)
+
+        child_jobs.ChildJob._run = lambda self, report: self._job(Report(report), *self._args)
+    app = QApplication([])
+    settings = QSettings(str(project.with_suffix(".ini")), QSettings.Format.IniFormat)
+    main = create_main_window(app, settings, language="en", view_3d=False)
+    main.show()
+    asked = []
+
+    def question(*args):
+        asked.append(args[2])
+        return QMessageBox.StandardButton.Yes
+
+    QMessageBox.question = staticmethod(question)
+
+    def run(name, start):
+        time.sleep(0.5)
+        begin = time.monotonic()
+        assert start(), name
+        while main.is_busy:
+            app.processEvents()
+            time.sleep(0.001)
+        end = time.monotonic()
+        app.processEvents()
+        print("@" + json.dumps({"step": name, "begin": begin, "end": end}), flush=True)
+
+    run("open", lambda: main.open_project(project))
+    main.show_stored_analysis(0)
+    app.processEvents()
+    shown = main._shown
+    run("hot", main.find_hot_spots)
+    assert main.feeding_zone_panel.analysis is not None
+    if job == "conv":
+        run("conv", main.check_hot_spot_convergence)
+        assert main.feeding_zone_panel.convergence is not None
+    counts = {
+        "inside_voxels": int(shown.inside_count),
+        "cells": int(shown.field.grid.cell_count),
+        "triangles": len(main._surface_mesh.faces),
+        "asked": asked,
+    }
+    print("@" + json.dumps(counts), flush=True)
+    os._exit(0)
+
+
+def children(pid):
+    found = []
+    try:
+        for task in os.listdir(f"/proc/{pid}/task"):
+            text = Path(f"/proc/{pid}/task/{task}/children").read_text()
+            found += [int(child) for child in text.split()]
+    except OSError:
+        pass
+    return found
+
+
+def command_line(pid):
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return b""
+
+
+def resident(pid):
+    """Resident bytes of ``pid`` and of all processes below it.
+
+    A process that was forked and has not started its own program yet shares every page with the
+    one that forked it. It is left out: it would count the whole window twice.
+    """
+
+    def own(one):
+        try:
+            return int(Path(f"/proc/{one}/statm").read_text().split()[1]) * PAGE
+        except OSError:
+            return 0
+
+    below, todo = 0, [(pid, child) for child in children(pid)]
+    while todo:
+        parent, one = todo.pop()
+        command, memory = command_line(one), own(one)  # in this order: it may start in between
+        if command and command != command_line(parent):
+            below += memory
+            todo += [(one, child) for child in children(one)]
+    return own(pid), below
+
+
+def measure(project, job, in_thread):
+    command = [sys.executable, __file__, "--window", str(project), job, str(int(in_thread))]
+    environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=environment)
+    samples, stop = [], threading.Event()
+
+    def sample():
+        while not stop.is_set():
+            samples.append((time.monotonic(), *resident(process.pid)))
+            stop.wait(0.01)
+
+    thread = threading.Thread(target=sample)
+    thread.start()
+    lines = process.stdout.read().splitlines()
+    code = process.wait()
+    stop.set()
+    thread.join()
+    records = [json.loads(line[1:]) for line in lines if line.startswith("@")]
+    assert code == 0, lines
+    step = next(record for record in records if record.get("step") == job)
+    during = [s for s in samples if step["begin"] <= s[0] <= step["end"]]
+    before = [s[1] + s[2] for s in samples if step["begin"] - 0.3 <= s[0] < step["begin"]]
+    base = sorted(before)[len(before) // 2]
+    peak = max(during, key=lambda s: s[1] + s[2])
+    if os.environ.get("BENCH_TIMELINE"):
+        rows = [[round(s[0] - step["begin"], 3), s[1] // MIB, s[2] // MIB] for s in during]
+        Path(os.environ["BENCH_TIMELINE"]).write_text(json.dumps(rows))
+    return records[-1], {
+        "seconds": round(step["end"] - step["begin"], 2),
+        "before_mib": round(base / MIB, 1),
+        "added_mib": round((peak[1] + peak[2] - base) / MIB, 1),
+        "peak_at_seconds": round(peak[0] - step["begin"], 2),
+        "window_at_peak_mib": round(peak[1] / MIB, 1),
+        "child_at_peak_mib": round(peak[2] / MIB, 1),
+        "child_peak_mib": round(max(s[2] for s in during) / MIB, 1),
+        "samples": len(during),
+    }
+
+
+def main(arguments):
+    in_thread = "--thread" in arguments
+    project, job, runs, out = [a for a in arguments if a != "--thread"]
+    results = []
+    for _ in range(int(runs)):
+        counts, run = measure(Path(project), job, in_thread)
+        results.append(run)
+        print(Path(project).stem, job, run, flush=True)
+    record = {"model": Path(project).stem, "job": job, "in_thread": in_thread, **counts}
+    Path(out).write_text(json.dumps({**record, "runs": results}, indent=1) + "\n")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--window":
+        window(Path(sys.argv[2]), sys.argv[3], sys.argv[4] == "1")
+    else:
+        main(sys.argv[1:])

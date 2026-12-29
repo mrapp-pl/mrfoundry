@@ -17,7 +17,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from mrfoundry.core.validity import ValidityRange, WarningCode
+from mrfoundry.core.validity import Result, ValidityRange, WarningCode
 from mrfoundry.rules.riser import (
     CHVORINOV_EXPONENT_QUANTITY,
     FEED_EFFICIENCY_QUANTITY,
@@ -689,6 +689,50 @@ def test_feed_volume_insufficient_warns() -> None:
     # The volumes balance at a ratio of 1; anything above is enough.
     assert warning.valid_range == ValidityRange(min=1.0, max=math.inf, unit="1")
     assert "at least" in warning.message
+
+
+def test_the_volumes_of_the_warning_have_no_needless_digits() -> None:
+    # Issue #2990. By hand: 0.3 * pi/4 * 0.11^3 = 3.13609e-4 m3, 0.1 * (5e-3 + V_R) = 6.04536e-4 m3,
+    # 0.1 * 5e-3 / (0.3 - 0.1) = 2.5e-3 m3.
+    def message(riser_volume_m3: float) -> str:
+        return (
+            riser_feed_volume_check(
+                riser_volume_m3,
+                5e-3,
+                feed_efficiency=0.3,
+                feed_efficiency_source_keys=KEY,
+                shrinkage=0.1,
+                shrinkage_source_keys=OTHER_KEY,
+            )
+            .warnings[0]
+            .message
+        )
+
+    assert message(math.pi / 4 * 0.11**3) == (
+        "the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; "
+        "the riser needs at least 0.0025 m3"
+    )
+    # A riser just too small: the volume it needs does not read as the one it has.
+    assert "needs at least 0.0025 m3" in message(0.0025 * (1 - 1e-8))
+    assert "0.000749999" in message(0.0025 * (1 - 1e-8))
+
+
+def test_the_volume_that_the_warning_names_is_enough() -> None:
+    def check(riser_volume_m3: float) -> Result[FeedVolumeCheck]:
+        return riser_feed_volume_check(
+            riser_volume_m3,
+            0.2636121050707155,
+            feed_efficiency=0.8819824761466344,
+            feed_efficiency_source_keys=KEY,
+            shrinkage=0.1,
+            shrinkage_source_keys=OTHER_KEY,
+        )
+
+    # 0.1 * 0.2636121... / (0.8819825... - 0.1) = 0.03371074; 0.0337107 would not be enough.
+    (warning,) = check(0.029).warnings
+    assert "needs at least 0.0337108 m3" in warning.message
+    assert check(0.0337108).value.sufficient
+    assert not check(0.0337107).value.sufficient
 
 
 def test_minimum_riser_volume_is_the_balance_point() -> None:

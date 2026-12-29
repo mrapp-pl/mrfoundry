@@ -33,6 +33,8 @@ from typing import Final, get_args
 
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_RTOL,
     SHAPE_FACTORS,
@@ -54,6 +56,7 @@ __all__ = [
     "deviation_percent",
     "has_volume",
     "modulus_texts",
+    "newer_modulus_version",
     "outdated_modulus_version",
     "volume_count_reason",
     "volume_is_counted",
@@ -184,23 +187,35 @@ def volume_is_counted(record: ModulusRecord, warnings: Iterable[AnalysisWarning]
     return older or volume_count_reason(warnings) is not None
 
 
-def _interval(record: ModulusRecord) -> ModulusInterval | None:
-    missing_m2 = record.unattributed_area_m2
-    possible_m2 = record.cooling_area_m2 + missing_m2
-    if record.modulus_m is None or possible_m2 <= 0.0:
+def _interval(record: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> ModulusInterval | None:
+    shares = {w.quantity: w.value for w in warnings}
+    # Surface with no metal on either side is not missing from A. The warning about lost surface
+    # leaves it out of its share, the stored area does not.
+    missing = shares.get(MODULUS_UNATTRIBUTED_SURFACE_QUANTITY)
+    if missing is None:
+        if MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY in shares:
+            return None
+        possible_m2 = record.cooling_area_m2 + record.unattributed_area_m2
+        if possible_m2 <= 0.0:
+            return None
+        missing = record.unattributed_area_m2 / possible_m2
+    if record.modulus_m is None:
         return None
-    low = _number(m_to_mm(record.modulus_m * (record.cooling_area_m2 / possible_m2)))
+    low = _number(m_to_mm(record.modulus_m * (1.0 - missing)))
     high = _number(m_to_mm(record.modulus_m))
     if low == high:
         return None
-    return ModulusInterval(low, high, format_significant(100.0 * missing_m2 / possible_m2, 2))
+    return ModulusInterval(low, high, format_significant(100.0 * missing, 2))
 
 
-def modulus_texts(record: ModulusRecord, *, counted: bool = True) -> ModulusTexts:
+def modulus_texts(
+    record: ModulusRecord, *, counted: bool = True, warnings: Iterable[AnalysisWarning] = ()
+) -> ModulusTexts:
     """Return the modulus, volume, cooling area and voxel volume deviation as texts.
 
     With ``counted`` false (:func:`volume_is_counted`) there is no deviation, but the interval of
-    the modulus where casting surface is missing from the cooling area.
+    the modulus where casting surface is missing from the cooling area. The ``warnings`` of the
+    analysis say how much is missing: surface that has no metal on either side is not.
 
     The deviation is shown on the right side of the modulus tolerance
     :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL`
@@ -217,7 +232,7 @@ def modulus_texts(record: ModulusRecord, *, counted: bool = True) -> ModulusText
         volume_cm3=_number(m3_to_cm3(record.volume_m3)),
         area_cm2=_number(m2_to_cm2(record.cooling_area_m2)),
         volume_deviation_percent=deviation,
-        interval=None if counted else _interval(record),
+        interval=None if counted else _interval(record, warnings),
     )
 
 
@@ -234,6 +249,17 @@ def outdated_modulus_version(record: ModulusRecord | None) -> str | None:
     analysis again. ``None`` for a current record and for an analysis without a modulus.
     """
     if record is None or not record.is_older_than(MODULUS_METHOD_VERSION):
+        return None
+    return record.version
+
+
+def newer_modulus_version(record: ModulusRecord | None) -> str | None:
+    """The stored method version when it is newer than the current one, else ``None``.
+
+    A later version of the program stored such a modulus. It is shown with a notice to update the
+    program: running the analysis again here would only add a result of an older method.
+    """
+    if record is None or not record.is_newer_than(MODULUS_METHOD_VERSION):
         return None
     return record.version
 

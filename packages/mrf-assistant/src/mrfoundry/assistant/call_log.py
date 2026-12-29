@@ -418,6 +418,10 @@ class LoggedWarning(_FrozenModel):
     unit: _SiUnit | None = None
     """SI unit of :attr:`value`, ``None`` when the warning does not state one."""
     valid_range: _Range | None = None
+    from_project: bool = False
+    """Whether the text comes from the project file, which can hold any text, and not from the
+    program. The code that takes the warning from the project says so, also when it changes the
+    text: the wording cannot tell the two apart."""
 
     @model_validator(mode="after")
     def _same_unit(self) -> Self:

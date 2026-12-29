@@ -20,6 +20,8 @@ dependencies = [
     "mrf-analysis",
     "mrf-rules",
     "mrf-cad",
+    # With h5py, for the results file of ``mrf solidify``.
+    "mrf-solid[results]",
     "mrf-workflow",
     "mrf-report",
 ]

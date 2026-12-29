@@ -11,6 +11,9 @@ Everything that can be wrong with the inputs of a run is found here, before the 
   :mod:`mrfoundry.solid.conduction`), so this one check replaces every later one;
 * an open metal surface has no condition.
 
+The same lowest temperature tells whether the metal can become solid at all; if not, the run has a
+warning (:data:`COLDEST_TEMPERATURE_QUANTITY`).
+
 Not decided yet, and therefore refused: a heat transfer coefficient given as a table over
 temperature. The materials format does not say yet which temperature its axis means, that of
 the casting surface, of the mold surface or of the contact (TODO(source), issue #720).
@@ -26,6 +29,7 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import (
     AlloyFamily,
     MaterialKind,
@@ -58,6 +62,7 @@ from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
 
 __all__ = [
     "ALLOY_FAMILY_QUANTITY",
+    "COLDEST_TEMPERATURE_QUANTITY",
     "MOISTURE_QUANTITY",
     "OPEN_METAL_QUANTITY",
     "SLEEVE_HEAT_QUANTITY",
@@ -71,6 +76,9 @@ ALLOY_FAMILY_QUANTITY: Final = "solidification_alloy_family"
 
 SOLID_FRACTION_QUANTITY: Final = "solid_fraction"
 """Quantity of the warning that the alloy has no solid fraction to report."""
+
+COLDEST_TEMPERATURE_QUANTITY: Final = "coldest_temperature_k"
+"""Quantity of the warning that nothing in the run is cold enough for the metal to become solid."""
 
 MOISTURE_QUANTITY: Final = "sand_moisture_evaporation_heat"
 """Quantity of the warning that the evaporation of moisture is not modeled."""
@@ -185,6 +193,9 @@ def set_up_run(
             range_k,
         )
 
+    has_mold = any(not entry.category.is_metal for entry in present)
+    mold_k = initial.mold_temperature_k if has_mold else None
+    _warn_if_never_solid(notes, alloy, tables[alloy.id], range_k[0], mold_k)
     _add_model_warnings(notes, domain, used, alloy, tables[alloy.id], open_metal_m2)
     by_id = {entry.material_id: entry.material for entry in present}
     return RunSetup(
@@ -452,13 +463,55 @@ def _faces(
 
 
 def _note_source(condition: OuterCondition, notes: _Notes) -> None:
-    if isinstance(condition, Convection) and "TODO(source)" in condition.source:
+    if isinstance(condition, Convection) and is_placeholder_key(condition.source):
         notes.warn(
             WarningCode.MISSING_SOURCE,
             _HEAT_TRANSFER,
             "the heat transfer coefficient to the environment has no source yet (TODO(source))",
             condition.heat_transfer_coefficient_w_per_m2_k,
         )
+
+
+def _warn_if_never_solid(
+    notes: _Notes,
+    alloy: ResolvedMaterial,
+    table: EnthalpyTable,
+    coldest_k: float,
+    mold_k: float | None,
+) -> None:
+    """The metal cannot become solid when nothing is colder than the end of its freezing (#2842).
+
+    No cell gets colder than the coldest initial or outer temperature (module docstring), so this
+    is an exact comparison. Sides that let no heat pass do not count in ``coldest_k``. ``mold_k``
+    is ``None`` without mold cells.
+    """
+    liquid, solid = table.fully_liquid_enthalpy_j_per_m3, table.fully_solid_enthalpy_j_per_m3
+    assert liquid is not None  # both checked by _require_liquid
+    assert solid is not None
+    liquidus_k, solidus_k = float(table.temperature_k(liquid)), float(table.temperature_k(solid))
+
+    def reaches(limit_k: float) -> bool:
+        return coldest_k >= limit_k or math.isclose(coldest_k, limit_k, rel_tol=_ROUNDING_RTOL)
+
+    if not reaches(solidus_k):
+        return
+    if reaches(liquidus_k):
+        below, cannot = f"the liquidus of {alloy.id} ({liquidus_k:.10g} K)", "freeze"
+    else:
+        below = f"the solidus of {alloy.id} ({solidus_k:.10g} K; its liquidus: {liquidus_k:.10g} K)"
+        cannot = "become fully solid"
+    mold, check = "", "Give"
+    if mold_k is not None:
+        mold = f"the mold starts at {mold_k:.10g} K, and "
+        check = "Check the mold temperature, or give"
+    notes.warn(
+        WarningCode.OUT_OF_RANGE,
+        COLDEST_TEMPERATURE_QUANTITY,
+        f"the metal cannot {cannot}, however long the run is: {mold}nothing in the run, the outer "
+        f"sides included, is colder than {coldest_k:.10g} K, which is not below {below}. "
+        f"{check} an outer side a condition with a lower temperature",
+        coldest_k,
+    )
 
 
 def _add_model_warnings(

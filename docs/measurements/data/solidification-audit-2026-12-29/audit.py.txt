@@ -1,0 +1,629 @@
+"""Audit of ``mrf solidify`` on invented castings, 2026-12-29 (issue #2559).
+
+Every casting and every material value here is made up. Run from the root of a checkout:
+
+    cp docs/measurements/data/solidification-audit-2026-12-29/audit.py.txt /tmp/audit.py
+    uv run python /tmp/audit.py WORK_FOLDER [part ...]
+
+Parts: plate, steep, estimate, open, bodies, half, files, pockets, stop. Without a part all of them run.
+
+It uses the program like a person does: it writes models, a foundry profile and input files, calls
+``mrf`` as a separate process, and reads the printed lines and the results file. The references
+share no code with ``mrfoundry`` (the second takes its enthalpy table from the first):
+
+* ``tools/radial_solidification.py``: one-dimensional, implicit in time, graded shells;
+* ``reference_3d`` below: three-dimensional. It builds its own grid from the boxes of the model.
+  It solves the same balance with the same formula of the heat between two cells, so it can show
+  an error of the program but not an error of the physical model or of the grid;
+* the closed formula for a body of one temperature that cools through an open top.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import pty
+import re
+import select
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import h5py
+import numpy as np
+import trimesh
+
+ROOT = Path.cwd()
+sys.path.insert(0, str(ROOT / "tools"))
+import radial_solidification as radial  # noqa: E402
+
+MRF = str(Path(sys.executable).parent / "mrf")
+POUR_K, MOLD_K, AIR_K = 1800.0, 300.0, 300.0
+# FICTITIOUS materials of the size of steel, sand and an iron chill.
+METAL = radial.Medium(
+    7000.0, (300.0, 1700.0, 1750.0, 1800.0), (500.0, 800.0, 850.0, 850.0),
+    (45.0, 28.0, 25.0, 25.0), 250e3, 1700.0, 1750.0,
+)  # fmt: skip
+SAND = radial.Medium(1600.0, (300.0, 800.0, 1800.0), (800.0, 1100.0, 1200.0), (0.8, 0.6, 1.4))
+CHILL = radial.Medium(7200.0, (300.0, 1000.0, 1800.0), (480.0, 700.0, 800.0), (48.0, 30.0, 28.0))
+H_SAND, H_CHILL, H_AIR = 800.0, 1500.0, 60.0
+
+
+# --- files ------------------------------------------------------------------------------------
+def write_profile(folder: Path, metal: radial.Medium, sand: radial.Medium) -> None:
+    def entry(name: str, unit: str, body: str, kind: str, conf: str = "medium") -> str:
+        return (
+            f'\n[[{kind}]]\nproperty = "{name}"\nunit = "{unit}"\n{body}\ndescription = "FICTITIOUS."\n'
+            f'confidence = "{conf}"\norigin = "literature"\n'
+            'source = { bibtex_key = "Fake2000", page = "1" }\n'
+        )
+
+    def scalar(name: str, unit: str, value: float, extra: str = "", conf: str = "medium") -> str:
+        body = f'value = {value}\nvalid_range = {{ min = 0.0, max = 1.0e12, unit = "{unit}" }}{extra}'
+        return entry(name, unit, body, "properties", conf)
+
+    def table(name: str, unit: str, at: object, values: object, extra: str = "") -> str:
+        body = f"temperature_k = {list(at)}\nvalues = {list(values)}{extra}"  # type: ignore[call-overload]
+        return entry(name, unit, body, "tables")
+
+    def medium(m: radial.Medium) -> str:
+        return (
+            scalar("density_solid_kg_per_m3", "kg/m3", m.density_kg_per_m3, "\nat_temperature_k = 300.0")
+            + table("specific_heat_j_per_kg_k", "J/(kg*K)", m.temperature_k, m.specific_heat_j_per_kg_k)
+            + table("thermal_conductivity_w_per_m_k", "W/(m*K)", m.temperature_k, m.conductivity_w_per_m_k)
+        )
+
+    (folder / "materials").mkdir(parents=True)
+    (folder / "profile.toml").write_text(
+        'id = "audit"\nname = "FICTITIOUS audit"\nschema_version = 1\nrevision = 1\nstatus = "draft"\n'
+        'date = "2026-12-01"\nauthors = ["Audit"]\n[[changelog]]\nrevision = 1\ndate = "2026-12-01"\n'
+        'author = "Audit"\nsummary = "FICTITIOUS."\n'
+    )
+    (folder / "refs.bib").write_text("@misc{Fake2000,\n  title = {FICTITIOUS},\n  year = {2000},\n}\n")
+    head = 'id = "{}"\ndescription = "FICTITIOUS."\n'
+    ends = (metal.temperature_k[0], metal.solidus_k, metal.liquidus_k, metal.temperature_k[-1])
+    files = {
+        "alloy": head.format("alloy")
+        + 'kind = "alloy"\nfamily = "cast_steel"\nthermal_model = "cp_latent"\n'
+        + medium(metal)
+        + scalar("latent_heat_j_per_kg", "J/kg", metal.latent_heat_j_per_kg)
+        + table("solid_fraction", "1", ends, (1.0, 1.0, 0.0, 0.0), '\nbasis = "mass"'),
+        "sand": head.format("sand") + 'kind = "mold"\n' + medium(sand),
+        "iron": head.format("iron") + 'kind = "mold"\n' + medium(CHILL),
+    }
+    for mold, h in (("sand", H_SAND), ("iron", H_CHILL)):
+        files[f"contact_{mold}"] = (
+            head.format(f"contact_{mold}")
+            + f'kind = "interface"\nalloy_id = "alloy"\nmold_id = "{mold}"\n'
+            + scalar("heat_transfer_coefficient_w_per_m2_k", "W/(m2*K)", h, conf="low")
+        )
+    for name, text in files.items():
+        (folder / "materials" / f"{name}.toml").write_text(text)
+
+
+Box = tuple[tuple[float, float, float], tuple[float, float, float]]  # corners in mm
+
+
+def write_boxes(path: Path, boxes: list[Box]) -> None:
+    """One closed body: the union of boxes that lie on a common grid, from the faces of its cells."""
+    lines = [np.unique([c[a] for b in boxes for c in b]) for a in range(3)]
+    mids = np.meshgrid(*[(x[1:] + x[:-1]) / 2 for x in lines], indexing="ij")
+    full = np.zeros(mids[0].shape, bool)
+    for low, high in boxes:
+        full |= np.all([(m > lo) & (m < hi) for m, lo, hi in zip(mids, low, high, strict=True)], 0)
+    if path.suffix in (".step", ".stp"):
+        return write_step(path, boxes)
+    full = np.pad(full, 1)
+    tris = []
+    for axis in range(3):
+        for sign in (-1, 1):
+            for cell in np.argwhere(full & ~np.roll(full, -sign, axis)) - 1:
+                u, v = (axis + 1) % 3, (axis + 2) % 3
+                corners = np.empty((4, 3))
+                corners[:, axis] = lines[axis][cell[axis] + (sign > 0)]
+                corners[:, u] = lines[u][cell[u] + np.array([0, 1, 1, 0])]
+                corners[:, v] = lines[v][cell[v] + np.array([0, 0, 1, 1])]
+                quad = corners if sign > 0 else corners[::-1]
+                tris += [quad[[0, 1, 2]], quad[[0, 2, 3]]]
+    mesh = trimesh.Trimesh(**trimesh.triangles.to_kwargs(np.array(tris)))
+    assert mesh.is_watertight and mesh.volume > 0, path
+    mesh.export(path)
+
+
+def write_step(path: Path, boxes: list[Box]) -> None:
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Message import Message, Message_PrinterOStream
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    solids = [BRepPrimAPI_MakeBox(gp_Pnt(*low), gp_Pnt(*high)).Shape() for low, high in boxes]
+    shape = solids[0]
+    for other in solids[1:]:
+        shape = BRepAlgoAPI_Fuse(shape, other).Shape()
+    Message.DefaultMessenger_s().RemovePrinters(Message_PrinterOStream.get_type_descriptor_s())
+    writer = STEPControl_Writer()
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
+def mrf(*args: object, cwd: Path) -> tuple[int, str]:
+    done = subprocess.run(
+        [MRF, *map(str, args)], cwd=cwd, capture_output=True, text=True, check=False
+    )
+    return done.returncode, done.stdout + done.stderr
+
+
+class Case:
+    """A casting, its bodies and the input file, in one folder."""
+
+    def __init__(self, folder: Path, casting: list[Box], metal: radial.Medium = METAL,
+                 sand: radial.Medium = SAND, suffix: str = ".stl") -> None:  # fmt: skip
+        self.dir, self.casting = folder, casting
+        self.bodies: list[tuple[str, str, list[Box], bool]] = []
+        folder.mkdir(parents=True)
+        write_profile(folder / "profile", metal, sand)
+        write_boxes(folder / f"casting{suffix}", casting)
+        for step in (
+            ("import", f"casting{suffix}", "-o", "c.mrcast"),
+            ("set-mold", "c.mrcast", "--top", "+z"),
+            ("set-alloy", "c.mrcast", "--alloy", "alloy", "--profile", "profile"),
+        ):
+            code, text = mrf(*step, cwd=folder)
+            assert code == 0, text
+        self.suffix = suffix
+
+    def add(self, name: str, role: str, boxes: list[Box], open_top: bool = False) -> Case:
+        self.bodies.append((name, role, boxes, open_top))
+        return self
+
+    def write(self, spacing_mm: float, sand_mm: object, end_s: float = 9000.0, more: str = "",
+              tables: str = "", name: str = "in.toml", files: str = "") -> None:  # fmt: skip
+        """``sand_mm``: one thickness, or the six of the sides."""
+        sand = np.broadcast_to(np.asarray(sand_mm, float), (3, 2)) / 1e3
+        text = (
+            f'end_time_s = {end_s}\nsand_material = "sand"\nspacing_m = {spacing_mm / 1e3}\n'
+            f"sand_thickness_m = {sand.tolist()}\n"
+            f'pour_temperature_k = {{ value = {POUR_K}, source_keys = ["Fake2000"] }}\n'
+            f'mold_temperature_k = {{ value = {MOLD_K}, source_keys = ["Fake2000"] }}\n{more}\n'
+        )
+        for body, role, boxes, open_top in self.bodies:
+            file = f"{body}{files or self.suffix}"
+            write_boxes(self.dir / file, boxes)
+            text += f'[[bodies]]\nname = "{body}"\nrole = "{role}"\nfile = "{file}"\n'
+            text += 'unit = "mm"\n' if file.endswith(".stl") else ""
+            text += "open_top = true\n" if open_top else ""
+            text += 'material = "iron"\n' if role == "chill" else ""
+        (self.dir / name).write_text(text + tables)
+
+    def run(self, out: str = "r.h5", *more: str, name: str = "in.toml") -> Printed:
+        where = ["--no-file"] if not out else ["-o", out, "--force"]
+        begin = time.perf_counter()
+        code, text = mrf("solidify", "c.mrcast", "--inputs", name, "--profile", "profile", "--yes",
+                         *where, *more, cwd=self.dir)  # fmt: skip
+        assert code == 0, text
+        return Printed(text, time.perf_counter() - begin, self.dir / out if out else None)
+
+
+class Printed:
+    """What the command printed, and its results file."""
+
+    def __init__(self, text: str, wall_s: float, file: Path | None) -> None:
+        self.text, self.wall_s, self.file = text, wall_s, file
+        self.times = {
+            name.removeprefix("body "): float(value)
+            for name, value in re.findall(
+                r"^(casting|body [^:]+):.*?solid after ([\d.e+]+) s", text, re.M
+            )
+        }
+        found = re.search(r"^all metal solid after: ([\d.e+]+) s", text, re.M)
+        self.last = float(found[1]) if found else math.nan
+        self.warnings = re.findall(r"^warning: (.*)$", text, re.M)
+
+    def array(self, name: str) -> np.ndarray:
+        assert self.file
+        with h5py.File(self.file) as f:
+            return np.asarray(f[name][()])
+
+
+# --- the independent three-dimensional reference -------------------------------------------------
+def reference_3d(case: Case, spacing_mm: float, sand_mm: object, *, symmetry: str = "",
+                 open_level_mm: float | None = None,
+                 metal: radial.Medium = METAL) -> tuple[dict[str, float], np.ndarray]:  # fmt: skip
+    """Solidification time of every metal body, and the material numbers of the cells (z last).
+
+    ``symmetry`` is only documentation: a side without sand is adiabatic, the same as a plane of
+    symmetry. ``open_level_mm`` cuts the mold off at that height and lets metal and sand there
+    lose heat to the air.
+    """
+    metals = [("casting", case.casting)] + [(n, b) for n, r, b, _ in case.bodies if r == "riser"]
+    chills = [b for _, r, b, _ in case.bodies if r == "chill"]
+    corners = np.array([c for _, bs in metals for b in bs for c in b], float)
+    sand = np.broadcast_to(np.asarray(sand_mm, float), (3, 2))
+    low, high = corners.min(0) - sand[:, 0], corners.max(0) + sand[:, 1]
+    if open_level_mm is not None:
+        high[2] = open_level_mm
+    shape = np.rint((high - low) / spacing_mm).astype(int)
+    centers = np.meshgrid(
+        *[lo + (np.arange(n) + 0.5) * spacing_mm for lo, n in zip(low, shape, strict=True)],
+        indexing="ij",
+    )
+    part = np.full(shape, -1)  # -1 sand, -2 chill, 0.. the metal bodies
+
+    def inside(box: Box) -> np.ndarray:
+        return np.all([(c > a) & (c < b) for c, a, b in zip(centers, *box, strict=True)], 0)
+
+    for boxes in chills:
+        for box in boxes:
+            part[inside(box)] = -2
+    for number, (_, boxes) in reversed(list(enumerate(metals))):
+        for box in boxes:
+            part[inside(box)] = number
+    d = spacing_mm / 1e3
+    kinds = [(part >= 0, metal), (part == -1, SAND), (part == -2, CHILL)]
+    curves = [(m, *medium.enthalpy_table(), medium) for m, medium in kinds]
+    h_cell = np.zeros(shape)
+    for mask, at, heat, medium in curves:
+        h_cell[mask] = np.interp(POUR_K if medium is metal else MOLD_K, at, heat)
+    solid = float(np.interp(metal.solidus_k, curves[0][1], curves[0][2]))
+    # Resistance of the contact on each inner face: only between metal and mold.
+    contacts = []
+    for axis in range(3):
+        a, b = _pair(part, axis)
+        r = np.zeros(a.shape)
+        r[((a >= 0) & (b == -1)) | ((b >= 0) & (a == -1))] = 1 / H_SAND
+        r[((a >= 0) & (b == -2)) | ((b >= 0) & (a == -2))] = 1 / H_CHILL
+        contacts.append(r)
+    dt = 0.35 * min(
+        m.density_kg_per_m3 * min(m.specific_heat_j_per_kg_k) * d * d / (6 * max(m.conductivity_w_per_m_k))
+        for m in (metal, SAND, CHILL)
+    )  # fmt: skip
+    freeze, t = np.where(part >= 0, np.nan, 0.0), 0.0
+    temperature, k = np.zeros(shape), np.zeros(shape)
+    while np.isnan(freeze).any():
+        for mask, at, heat, medium in curves:
+            values = np.interp(h_cell[mask], heat, at)
+            temperature[mask] = values
+            k[mask] = np.interp(values, medium.temperature_k, medium.conductivity_w_per_m_k)
+        gain = np.zeros(shape)
+        for axis in range(3):
+            t1, t2 = _pair(temperature, axis)
+            k1, k2 = _pair(k, axis)
+            q = (t2 - t1) / (d / (2 * k1) + d / (2 * k2) + contacts[axis])
+            g1, g2 = _pair(gain, axis)
+            g1 += q
+            g2 -= q
+        if open_level_mm is not None:
+            top = (temperature[:, :, -1] - AIR_K) / (d / (2 * k[:, :, -1]) + 1 / H_AIR)
+            gain[:, :, -1] -= top
+        new = h_cell + dt / d * gain
+        now = np.isnan(freeze) & (new <= solid)
+        freeze[now] = t + dt * (h_cell[now] - solid) / (h_cell[now] - new[now])
+        h_cell, t = new, t + dt
+        assert t < 20000
+    return {n: float(freeze[part == i].max()) for i, (n, _) in enumerate(metals)}, part
+
+
+def _pair(a: np.ndarray, axis: int) -> tuple[np.ndarray, np.ndarray]:
+    b = np.moveaxis(a, axis, 0)
+    return b[:-1], b[1:]
+
+
+def heat_balance(run: Printed) -> tuple[float, float, float]:
+    """From the stored temperatures at the end: heat that left the metal, heat that the mold took,
+    and the heat that left the box by the file, all in kJ."""
+    ids, t = run.array("material_ids"), run.array("temperature_k")[-1]
+    liquid = 1.0 - run.array("solid_fraction")[-1]
+    volume = float(np.prod(run.array("spacing_m")))
+    text = run.array("run_json").item().decode()
+    lost = taken = 0.0
+    for number, name in re.findall(r'"material_id":(\d+),"material":"(\w+)"', text):
+        m = {"alloy": METAL, "sand": SAND, "iron": CHILL}[name]
+        here = ids == int(number)
+        # Sensible heat by the trapezoidal rule on the points of the table.
+        at = np.linspace(m.temperature_k[0], m.temperature_k[-1], 20001)
+        cp = np.interp(at, m.temperature_k, m.specific_heat_j_per_kg_k)
+        heat = np.concatenate([[0.0], np.cumsum((cp[1:] + cp[:-1]) / 2 * np.diff(at))])
+        start = np.interp(POUR_K if name == "alloy" else MOLD_K, at, heat)
+        change = np.interp(t[here], at, heat) - start
+        if name == "alloy":
+            change += m.latent_heat_j_per_kg * (liquid[here] - 1.0)
+            lost -= change.sum() * m.density_kg_per_m3 * volume
+        else:
+            taken += change.sum() * m.density_kg_per_m3 * volume
+    return lost / 1e3, taken / 1e3, abs(float(run.array("outer_heat_j")[-1])) / 1e3
+
+
+# --- the parts --------------------------------------------------------------------------------
+def percent(value: float, reference: float) -> str:
+    return f"{100 * (value / reference - 1):+.2f} %"
+
+
+ONE_CELL_SIDES = "".join(
+    f'[outer.sides.{side}]\nkind = "symmetry_plane"\n' for side in ("x_min", "x_max", "y_min", "y_max")
+)
+
+
+def plate(work: Path) -> None:
+    print("\n## plate: endless plate of 20 mm in 100 mm of sand, four sides are planes of symmetry")
+    case = radial.RadialCase("plate", 0.01, 0.1, H_SAND, POUR_K, MOLD_K)
+    solution = radial.solve(case, METAL, SAND, radial.graded_edges_m(0, 0.01, 200, 0.05),
+                            radial.graded_edges_m(0.01, 0.11, 200, 200.0), end_time_s=5000)  # fmt: skip
+    print(f"one-dimensional reference: {solution.solidification_time_s:.2f} s")
+    c = Case(work / "plate", [((0, 0, 0), (20, 20, 20))])
+    for voxel in (5.0, 2.5, 1.25):
+        c.write(voxel, [[0, 0], [0, 0], [100, 100]], tables=ONE_CELL_SIDES)
+        run = c.run()
+        coarse = [w[:60] for w in run.warnings if "coarse" in w]
+        print(f"{voxel} mm: {run.last} s, {percent(run.last, solution.solidification_time_s)};"
+              f" grid warning: {'yes' if coarse else 'no'}")  # fmt: skip
+
+
+def steep(work: Path) -> None:
+    print("\n## steep: the same plate, sand whose conductivity rises steeply near the pouring temperature")
+    for k_hot in (3.0, 4.0):
+        sand = radial.Medium(1600.0, (300.0, 1000.0, 1800.0), (800.0, 1100.0, 1200.0), (0.8, 0.6, k_hot))
+        case = radial.RadialCase("plate", 0.01, 0.1, H_SAND, POUR_K, MOLD_K)
+        reference = radial.solve(case, METAL, sand, radial.graded_edges_m(0, 0.01, 200, 0.05),
+                                 radial.graded_edges_m(0.01, 0.11, 200, 200.0),
+                                 end_time_s=5000).solidification_time_s  # fmt: skip
+        print(f"{k_hot} W/(m K) at 1800 K, one-dimensional reference: {reference:.2f} s")
+        c = Case(work / f"steep-{k_hot}", [((0, 0, 0), (20, 20, 20))], sand=sand)
+        for voxel in (5.0, 20 / 6, 2.5, 1.25):
+            c.write(voxel, [[0, 0], [0, 0], [100, 100]], tables=ONE_CELL_SIDES)
+            run = c.run()
+            said = [re.search(r"up to [\d.]+ %", w) for w in run.warnings if "coarse for the heat" in w]
+            text = (said[0][0] if said[0] else "yes") if said else "none"
+            print(f"  {20 / voxel:.0f} voxels: {run.last} s, {percent(run.last, reference)}; grid warning: {text}")
+
+
+def open_(work: Path) -> None:
+    print("\n## open: plate that loses heat only through its open top, against a closed formula")
+    # One temperature in the whole plate: conductivity x 1000. Melting within 0.2 K, constant cp.
+    m = radial.Medium(7000.0, (300.0, 1800.0), (700.0, 700.0), (3e4, 3e4), 250e3, 1699.9, 1700.1)
+    c = Case(work / "open", [((0, 0, 0), (20, 20, 20))], m)
+    exact = 7000 * 0.02 / H_AIR * (
+        700 * math.log((POUR_K - AIR_K) / (1700 - AIR_K)) + 250e3 / (1700 - AIR_K)
+    )  # fmt: skip
+    print(f"closed formula: {exact:.2f} s")
+    tables = ONE_CELL_SIDES + '[outer.sides.z_min]\nkind = "symmetry_plane"\n' + AIR
+    for voxel in (5.0, 2.5):
+        c.write(voxel, [[0, 0], [0, 0], [0, 20]], more="open_casting_top = true\nmold_above_open_top_m = 0.0", tables=tables)
+        run = c.run()
+        print(f"{voxel} mm: {run.last} s, {percent(run.last, exact)}")
+
+
+AIR = "".join(
+    f'[outer.{where}]\nkind = "convection"\nheat_transfer_coefficient_w_per_m2_k = {H_AIR}\n'
+    f'environment_temperature_k = {AIR_K}\nsource = "Fake2000"\n'
+    for where in ("open_metal", "sides.z_max")
+)
+SAND_MM = 60
+PLATE: list[Box] = [((0, 0, 0), (240, 120, 30))]
+RISERS: dict[str, list[Box]] = {
+    "riser 1": [((40, 40, 30), (90, 80, 90))], "riser 2": [((150, 40, 30), (200, 80, 90))],
+}
+LOW_RISER: list[Box] = [((150, 40, 30), (200, 80, 70))]  # closed, below the open top of the first  # fmt: skip
+CHILLS: dict[str, list[Box]] = {
+    "chill 1": [((100, 40, -20), (140, 80, 0))],
+    "chill 2": [((-20, 40, 0), (0, 80, 30))], "chill 3": [((240, 40, 0), (260, 80, 30))],
+}  # fmt: skip
+
+
+def assembly(folder: Path, open_top: bool = False, **more: str) -> Case:
+    c = Case(folder, PLATE, **more)  # type: ignore[arg-type]
+    for name, boxes in RISERS.items():
+        first = name == "riser 1"
+        c.add(name, "riser", LOW_RISER if open_top and not first else boxes, open_top and first)
+    for name, boxes in CHILLS.items():
+        c.add(name, "chill", boxes)
+    return c
+
+
+def shown(times: dict[str, float]) -> str:
+    return ", ".join(f"{n} {t:.4g} s" for n, t in times.items())
+
+
+def largest(a: dict[str, float], b: dict[str, float]) -> str:
+    assert a.keys() == b.keys(), (a, b)
+    return f"{max(100 * abs(a[n] / b[n] - 1) for n in a):.3f} %"
+
+
+def bodies(work: Path) -> None:
+    for open_top in (False, True):
+        title = "risers, the first with an open top" if open_top else "closed risers"
+        print(f"\n## bodies: plate 240 x 120 x 30 mm, two {title}, three chills")
+        c = assembly(work / f"bodies-{'open' if open_top else 'closed'}", open_top)
+        extra = {"more": "mold_above_open_top_m = 0.0", "tables": AIR} if open_top else {}
+        for voxel in (5.0, 2.5):
+            c.write(voxel, SAND_MM, **extra)  # type: ignore[arg-type]
+            run = c.run()
+            print(f"{voxel} mm: {shown(run.times)}; {run.wall_s:.0f} s of work")
+            if voxel == 5.0:
+                level = 90.0 if open_top else None
+                times, part = reference_3d(c, voxel, SAND_MM, open_level_mm=level)
+                stored = run.array("material_ids").transpose(2, 1, 0)  # the file has z first
+                text = run.array("run_json").item().decode()
+                names = dict(re.findall(r'"material_id":(\d+),"material":"(\w+)"', text))
+                same = part.shape == stored.shape
+                for n in np.unique(part) if same else ():
+                    material = {-1: "sand", -2: "iron"}.get(int(n), "alloy")
+                    same = same and {names[str(k)] for k in np.unique(stored[part == n])} == {material}
+                print(f"  separate 3D program: {shown(times)}; largest difference"
+                      f" {largest(run.times, times)}; same material in every cell: {same}")  # fmt: skip
+                lost, taken, out = heat_balance(run)
+                print(f"  heat at the end, from the fields: metal lost {lost:.2f} kJ, mold took {taken:.2f} kJ,"
+                      f" left through the open sides {out:.2f} kJ; sum off by {lost - taken - out:+.3f} kJ")  # fmt: skip
+            print("  warnings: " + "; ".join(w[:90] for w in run.warnings if "FICT" not in w))
+
+
+def half(work: Path) -> None:
+    print("\n## half: the same plate cut at one and at two planes of symmetry")
+    full = assembly(work / "whole")
+    full.write(5.0, SAND_MM)
+    whole = full.run()
+
+    def cut(boxes: list[Box], x: bool) -> list[Box]:
+        limit = np.array([120.0 if x else 1e9, 60.0, 1e9])
+        kept = [(lo, tuple(np.minimum(hi, limit))) for lo, hi in boxes if all(np.array(lo) < limit)]
+        return kept  # type: ignore[return-value]
+
+    for name, x in (("half", False), ("quarter", True)):
+        c = Case(work / name, cut(PLATE, x))
+        for role, group in (("riser", RISERS), ("chill", CHILLS)):
+            for body, boxes in group.items():
+                if cut(boxes, x):
+                    c.add(body, role, cut(boxes, x))
+        sides = '[outer.sides.y_max]\nkind = "symmetry_plane"\n'
+        sides += '[outer.sides.x_max]\nkind = "symmetry_plane"\n' if x else ""
+        sand = [[SAND_MM, 0 if x else SAND_MM], [SAND_MM, 0], [SAND_MM, SAND_MM]]
+        c.write(5.0, sand, tables=sides)
+        run = c.run()
+        there = {n: whole.times[n] for n in run.times}
+        print(f"{name}: {shown(run.times)}; largest difference from the whole {largest(run.times, there)};"
+              f" {run.wall_s:.0f} s instead of {whole.wall_s:.0f} s of work")  # fmt: skip
+    print("the quarter with smaller voxels:")
+    for voxel in (5.0, 2.5, 1.25):
+        c.write(voxel, sand, 400.0, tables=sides)
+        run = c.run("", "--threads", "4")
+        grid = "yes" if any("coarse for the heat" in w for w in run.warnings) else "no"
+        print(f"  {voxel} mm: {shown(run.times)}; grid warning: {grid}; {run.wall_s:.0f} s of work")
+
+
+def files(work: Path) -> None:
+    print("\n## files: STEP instead of STL, order of the bodies, two risers in one file, threads")
+    base = assembly(work / "stl")
+    base.write(5.0, 40)
+    first = base.run()
+    step = assembly(work / "step", suffix=".step")
+    step.write(5.0, 40)
+    print("STEP against STL:", largest(step.run().times, first.times))
+    base.bodies.reverse()
+    base.write(5.0, 40)
+    print("bodies in reverse order:", largest(base.run().times, first.times))
+    print("the same command again:", largest(base.run("s.h5").times, first.times))
+    print("three threads:", largest(base.run("t.h5", "--threads", "3").times, first.times))
+    one = Case(work / "one-file", PLATE)
+    one.add("risers", "riser", [b for boxes in RISERS.values() for b in boxes])
+    for name, boxes in CHILLS.items():
+        one.add(name, "chill", boxes)
+    one.write(5.0, 40)
+    run = one.run()
+    print(f"two risers in one file: {shown(run.times)}; separate: {shown(first.times)}")
+    print("  warning:", next((w for w in run.warnings if "riser" in w), "NONE"))
+    two = Case(work / "two-castings", [*PLATE, ((0, 200, 0), (60, 260, 60))])
+    two.write(5.0, 40)
+    run = two.run()
+    times, _ = reference_3d(two, 5.0, 40)
+    print(f"casting file with two solids: {shown(run.times)}; separate 3D program {shown(times)}")
+    print("  warnings: " + "; ".join(w[:140] for w in run.warnings))
+
+
+def pockets(work: Path) -> None:
+    print("\n## pockets: two blocks with a thin link, a riser on the first only")
+    boxes: list[Box] = [((0, 0, 0), (60, 60, 60)), ((60, 20, 20), (120, 40, 40)),
+                        ((120, 0, 0), (180, 60, 60))]  # fmt: skip
+    c = Case(work / "pockets", boxes)
+    c.add("riser 1", "riser", [((0, 0, 60), (60, 60, 140))])
+    for voxel in (5.0, 2.5):
+        c.write(voxel, 40)
+        without, with_ = c.run(), c.run("p.h5", "--pockets")
+        print(f"{voxel} mm: {shown(with_.times)}; times with and without the option:"
+              f" {largest(with_.times, without.times)}")  # fmt: skip
+        print("\n".join("  " + x for x in with_.text.splitlines() if x.startswith("pocket")))
+        print("  same warnings in both:", with_.warnings == without.warnings)
+    times, _ = reference_3d(c, 5.0, 40)
+    c.write(5.0, 40)
+    print("separate 3D program at 5 mm:", shown(times), largest(c.run().times, times))
+
+
+def stop(work: Path) -> None:
+    print("\n## stop: Ctrl-C, the results file afterwards, a second run")
+    c = assembly(work / "stop")
+    c.write(2.5, 40)
+    whole = c.run("whole.h5")
+    command = [MRF, "solidify", "c.mrcast", "--inputs", "in.toml", "--profile", "profile", "-o", "part.h5"]
+    text, code = on_a_terminal(command, c.dir, "y", 8.0)
+    print(f"Ctrl-C after 8 s: exit code {code}")
+    print("\n".join("  " + x for x in text.splitlines() if re.match(r"result|stopped|wrote|error|casting:|body|all metal", x)))
+    part = Printed(text, 0, c.dir / "part.h5")
+    a, b = part.array("solidification_time_s"), whole.array("solidification_time_s")
+    done = np.isfinite(a)
+    print(f"  cells solid at the stop: {done.sum()} of {np.isfinite(b).sum()};"
+          f" largest difference from the whole run {np.abs(a[done] - b[done]).max():.1e} s")  # fmt: skip
+    for args, what in ((["-o", "part.h5"], "the same name"), (["-o", "c.mrcast"], "the project"),
+                       (["-o", "c.mrcast", "--force"], "the project with --force"), (["-o", "in.toml"], "the input file"),
+                       (["-o", "in.toml", "--force"], "the input file with --force"), (["-o", "no/r.h5"], "a missing folder")):  # fmt: skip
+        begin = time.perf_counter()
+        code, out = mrf("solidify", "c.mrcast", "--inputs", "in.toml", "--profile", "profile", "--yes", *args, cwd=c.dir)
+        print(f"  results to {what}: exit code {code} after {time.perf_counter() - begin:.1f} s: {out.strip().splitlines()[-1][:150]}")
+    printed = max(whole.times.values())
+    stored = float(np.nanmax(b))
+    print(f"  last time printed {printed} s, in the file {stored:.6g} s")
+    from mrfoundry.solid import load_solidification_result
+
+    again = load_solidification_result(c.dir / "whole.h5")
+    kept = [w.message for w in again.warnings]
+    word_for_word = sum(w in kept for w in whole.warnings)
+    print(f"  opened again: {len(kept)} warnings in the file, {len(whole.warnings)} printed,"
+          f" {word_for_word} of them word for word the same")  # fmt: skip
+
+
+def estimate(work: Path) -> None:
+    print("\n## estimate: memory and duration before the run against the run, end time near the freezing time")
+    c = assembly(work / "estimate")
+    for voxel, end in ((5.0, 340.0), (2.5, 330.0), (2.0, 330.0)):
+        c.write(voxel, 40, end)
+        begin = time.perf_counter()
+        run = subprocess.Popen(
+            [MRF, "solidify", "c.mrcast", "--inputs", "in.toml", "--profile", "profile", "--yes", "-o", "r.h5", "--force"],
+            cwd=c.dir, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )  # fmt: skip
+        assert run.stdout
+        text, peak_kb = "", 0
+        # The peak memory from the process itself: ru_maxrss would start with that of this script.
+        while run.poll() is None:
+            if select.select([run.stdout], [], [], 0.05)[0]:
+                text += os.read(run.stdout.fileno(), 65536).decode()
+            found = re.search(r"VmHWM:\s+(\d+)", Path(f"/proc/{run.pid}/status").read_text())
+            peak_kb = max(peak_kb, int(found[1]) if found else 0)
+        text += run.stdout.read().decode()
+        lines = " | ".join(re.findall(r"^estimate (.*)$", text, re.M))
+        print(f"{voxel} mm: {lines}")
+        print(f"  measured: {time.perf_counter() - begin:.1f} s for the whole command, {peak_kb * 1024 / 1e6:.0f} MB for the whole program")
+
+
+def on_a_terminal(command: list[str], cwd: Path, answer: str, stop_after_s: float) -> tuple[str, int]:
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(cwd)
+        os.execv(command[0], command)
+    text, answered = b"", math.inf
+    while True:
+        try:
+            if select.select([fd], [], [], 0.2)[0]:
+                text += os.read(fd, 65536)
+        except OSError:
+            break
+        if answered == math.inf and b"[y/N]" in text:
+            os.write(fd, answer.encode() + b"\n")
+            answered = time.monotonic()
+        elif time.monotonic() - answered > stop_after_s:
+            os.write(fd, b"\x03")
+            answered = 1e18  # once
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    return text.decode().replace("\r", "\n"), code
+
+
+PARTS = {"plate": plate, "steep": steep, "estimate": estimate, "open": open_, "bodies": bodies, "half": half, "files": files,
+         "pockets": pockets, "stop": stop}  # fmt: skip
+
+if __name__ == "__main__":
+    target = Path(sys.argv[1]).resolve()
+    cpu = re.search(r"model name\s*: (.*)", Path("/proc/cpuinfo").read_text())
+    print(f"Python {sys.version.split()[0]}, {os.cpu_count()} processor threads, {cpu[1] if cpu else 'processor unknown'}")
+    begin = time.perf_counter()
+    for part_name in sys.argv[2:] or PARTS:
+        PARTS[part_name](target)
+    print(f"\n{(time.perf_counter() - begin) / 60:.0f} minutes")

@@ -15,14 +15,17 @@ from collections.abc import Iterator
 import edt
 import numpy as np
 import pytest
+import scipy.spatial
 import trimesh
 from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.shells import find_shells, on_material_boundary
 from mrfoundry.mesh import (
     MIN_VOXELS_ACROSS_WALL,
     Alignment,
+    CellLimitError,
     GeneratedVoxelGrid,
     ReferencePlane,
     fill_check,
@@ -101,7 +104,7 @@ def _slot_is_open(grid: VoxelGrid, slot_m: float) -> bool:
     free_end = x > BACK_WALL_M
     if not in_slot.any():
         return False
-    return not grid.mask[np.ix_(free_end, np.arange(grid.shape[1]), in_slot)].any()
+    return not grid.mask[free_end][:, :, in_slot].any()
 
 
 def _back_wall_warning_only(generated: GeneratedVoxelGrid) -> None:
@@ -1020,12 +1023,16 @@ def test_a_proposal_the_alignment_cannot_take_is_not_an_error() -> None:
     assert not confirmed
 
 
-def test_the_warning_of_a_stopped_refinement_proposes_a_denser_grid() -> None:
-    # The cell limit stops the automatic spacing before the web has its voxels.
-    generated = generate_voxel_grid(_web(0.008, 0.012), max_cells=20_000)
-    edge = _proposed_edge_m(_thin_section_warning(generated))
-    assert edge == pytest.approx(0.002, rel=1e-5)
-    assert edge < generated.grid.max_spacing_m
+def test_the_warning_of_a_stopped_refinement_proposes_no_denser_grid() -> None:
+    # The cell limit stops the automatic spacing before the web has its voxels. The spacing of
+    # 2 mm that would give them is refused when it is given by hand (issue #2681).
+    web = _web(0.008, 0.012)
+    generated = generate_voxel_grid(web, max_cells=20_000)
+    assert "the cell limit does not allow a finer voxel spacing" in _thin_section_warning(generated)
+    assert generated.denser_spacing_m is None
+    assert generated.grid.max_spacing_m > 0.002
+    with pytest.raises(CellLimitError):
+        generate_voxel_grid(web, 0.002, max_cells=20_000)
 
 
 @pytest.mark.parametrize(
@@ -1092,3 +1099,75 @@ def test_without_a_thin_section_warning_the_result_proposes_no_edge(
     generation = generated.to_provenance()["generation"]
     assert generation["denser_spacing_m"] is None
     assert generation["denser_spacing_confirmed"] is None
+
+
+@pytest.mark.parametrize("offset_m", [0.0, 1000.0])
+def test_no_ball_and_no_target_in_it_is_ruled_out(offset_m: float) -> None:
+    # Samples of a turned plate as the targets, balls anywhere around it.
+    rng = np.random.default_rng(3)
+    kept_balls = kept_targets = 0
+    for _ in range(40):
+        turn = Rotation.random(random_state=rng).as_matrix()
+        targets = rng.uniform(-0.05, 0.05, (400, 3)) * [0.0, 1.0, 1.0] @ turn.T + offset_m
+        at = rng.uniform(-0.1, 0.1, (300, 3)) + offset_m
+        normals = rng.normal(size=(300, 3))
+        normals /= np.linalg.norm(normals, axis=1)[:, None]
+        radius_m = 0.01
+        centers = at + radius_m * normals
+        distance_m = np.linalg.norm(centers[:, None] - targets[None], axis=2)
+        # The farthest ball that still holds a target holds it on its border.
+        ball, target = np.nonzero(distance_m <= radius_m)
+        near = fill_check._within_reach(at, normals, radius_m, targets, turn[:, 0])
+        assert near is not None
+        balls, left = near
+        assert set(ball.tolist()) <= set(balls.tolist())
+        assert set(target.tolist()) <= set(left.tolist())
+        kept_balls += len(balls)
+        kept_targets += len(left)
+        # A copy of the balls out of reach along the normal of the plate leaves nothing to search.
+        away = at + 0.3 * turn[:, 0]
+        assert fill_check._within_reach(away, normals, radius_m, targets, turn[:, 0]) is None
+    assert kept_balls < 0.15 * 40 * 300
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("side", [-1.0, 1.0])
+def test_a_ball_that_just_reaches_a_target_is_kept(axis: int, side: float) -> None:
+    direction = side * np.eye(3)[axis]
+    normals, radius_m = direction[None], 0.01
+    # Far from the origin, where the products are rounded, too.
+    for at_m in np.linspace(0.0, 1000.0, 30):
+        at = np.full((1, 3), at_m)
+        for reach, kept in ((2.0 * radius_m, True), (2.0 * radius_m * (1.0 + 1e-6), False)):
+            near = fill_check._within_reach(
+                at, normals, radius_m, at + reach * direction, direction
+            )
+            assert (near is not None) == kept
+
+
+@pytest.mark.parametrize("thickness_m", [0.1, 0.012])
+def test_only_a_thin_wall_is_searched(thickness_m: float, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The two faces of a thick plate are out of reach of each other: nothing to look for.
+    side_m = 0.3
+    rng = np.random.default_rng(4)
+    points = rng.uniform(0.0, side_m, (4000, 3))
+    points[:2000, 2], points[2000:, 2] = 0.0, thickness_m
+    inward = np.zeros((4000, 3))
+    inward[:2000, 2], inward[2000:, 2] = 1.0, -1.0
+    searched = 0
+    real = scipy.spatial.cKDTree
+
+    def counting(data: NDArray[np.float64]) -> object:
+        nonlocal searched
+        searched += len(data)
+        return real(data)
+
+    monkeypatch.setattr(scipy.spatial, "cKDTree", counting)
+    every = np.arange(4000)
+    thin, _ = fill_check._section_thicknesses(points, inward, np.zeros(4000), every, every, 0.02)
+    if thickness_m < 0.02:
+        assert thin.mean() > 0.9  # a few samples have no other one opposite to them
+        assert searched > 0
+    else:
+        assert not thin.any()
+        assert searched == 0
