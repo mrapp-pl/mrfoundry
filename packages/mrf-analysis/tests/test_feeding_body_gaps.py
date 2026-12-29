@@ -442,6 +442,36 @@ def test_only_the_missing_pairs_are_added_to_the_near_ones() -> None:
     assert added[0].gap_m == pytest.approx(0.025, rel=0.01)
 
 
+def test_two_castings_with_a_riser_each_do_not_name_each_other() -> None:
+    moved = tuple(((x, y + 0.13, z), (u, v + 0.13, w)) for (x, y, z), (u, v, w) in DUMBBELL)
+    analysis = _analyze(DUMBBELL, moved)
+    risers = [_zone_near(analysis, (0.05, y, 0.05)) for y in (0.05, 0.18)]
+    feeding = feeding_routes(analysis, risers)
+    assert len(feeding.routes) == 2
+    assert all(route.fed and route.kept_apart is None for route in feeding.routes)
+    assert feeding.riser_gaps == ()
+
+
+def test_a_thin_plate_does_not_hide_the_riser_behind_it() -> None:
+    """The plate next to the unfed cube has no voxel and so no zone."""
+    analysis = _analyze(
+        (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),),
+        (((0.0, 0.0, 0.0445), (0.04, 0.04, 0.045)),),
+        (
+            ((0.1, 0.0, 0.0), (0.14, 0.04, 0.04)),
+            ((0.14, 0.01, 0.01), (0.24, 0.03, 0.03)),
+            ((0.24, -0.01, -0.01), (0.3, 0.05, 0.05)),
+        ),
+    )
+    cube = _zone_near(analysis, (0.02, 0.02, 0.02))
+    riser = _zone_near(analysis, (0.27, 0.02, 0.02))
+    route = feeding_routes(analysis, [riser]).route(cube)
+    assert route is not None
+    assert route.kept_apart is not None
+    assert (route.kept_apart.zone, route.kept_apart.has_riser) == (riser, True)
+    assert route.kept_apart.gap_m == pytest.approx(0.06, rel=0.01)
+
+
 def test_the_zone_nearest_to_a_place_is_that_of_a_full_search() -> None:
     analysis = _analyze(DUMBBELL, (((0.1, 0.0, 0.12), (0.2, 0.06, 0.18)),))
     grid = analysis.field.grid
