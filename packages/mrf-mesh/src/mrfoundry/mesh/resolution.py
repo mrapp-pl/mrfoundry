@@ -197,6 +197,7 @@ __all__ = [
     "check_edt_float32_range",
     "estimate_thinnest_wall",
     "given_wall_exceeds_extent",
+    "hidden_section_warning_on",
     "hidden_section_warnings",
     "model_extent_warnings",
     "thinner_section_warning",
@@ -1100,6 +1101,50 @@ def hidden_section_warnings(
     ]
 
 
+def _section_advice(
+    section_m: float, spacing_m: float, min_voxels: float, finer_possible: bool
+) -> str:
+    """The end of the message of :func:`thinner_section_warning`, after its last semicolon."""
+    count = section_m / spacing_m
+    if count < min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
+        return f"if that section is relevant, {_input_advice(finer_possible)}"
+    _, min_text = _too_few_texts(count, min_voxels)
+    return (
+        f"the grid has about {format_significant(count, 2)} voxels across that section (at "
+        f"least {min_text} are needed), so {SECTION_RESOLVED}"
+    )
+
+
+def hidden_section_warning_on(
+    warning: RuleWarning,
+    spacing_m: float | tuple[float, float, float],
+    *,
+    min_voxels: float = MIN_VOXELS_ACROSS_WALL,
+    finer_possible: bool = True,
+) -> RuleWarning:
+    """A warning of :func:`thinner_section_warning` for another grid than that of the estimate.
+
+    The section, the estimate and the share stay those of the first grid. Whether the grid resolves
+    the section is told for the other one.
+
+    Args:
+        warning: The warning of the grid that the estimate comes from.
+        spacing_m: Voxel edge length of the other grid, one value or one per axis (the largest is
+            used).
+        min_voxels: As in :func:`thinner_section_warning`.
+        finer_possible: As in :func:`wall_resolution_check`, for the other grid.
+
+    Raises:
+        ValueError: For a warning about another quantity or without a section.
+    """
+    if warning.quantity != HIDDEN_SECTION_QUANTITY or warning.value is None:
+        raise ValueError(f"not a warning about a hidden section: {warning.quantity!r}")
+    largest_m = float(np.max(np.asarray(spacing_m, dtype=np.float64)))
+    finding, _, _ = warning.message.rpartition("; ")
+    advice = _section_advice(warning.value, largest_m, min_voxels, finer_possible)
+    return warning.model_copy(update={"message": f"{finding}; {advice}"})
+
+
 def thinner_section_warning(
     section_m: float,
     estimate: WallEstimate,
@@ -1124,15 +1169,7 @@ def thinner_section_warning(
         finer_possible: As in :func:`wall_resolution_check`.
     """
     share_clause = f" ({share_text})" if share_text else ""
-    count = section_m / estimate.spacing_m
-    if count >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
-        _, min_text = _too_few_texts(count, min_voxels)
-        advice = (
-            f"the grid has about {format_significant(count, 2)} voxels across that section (at "
-            f"least {min_text} are needed), so {SECTION_RESOLVED}"
-        )
-    else:
-        advice = f"if that section is relevant, {_input_advice(finer_possible)}"
+    advice = _section_advice(section_m, estimate.spacing_m, min_voxels, finer_possible)
     section_text, estimate_text = outside_limit_texts(
         m_to_mm(section_m), m_to_mm(estimate.thickness_m), side="below"
     )

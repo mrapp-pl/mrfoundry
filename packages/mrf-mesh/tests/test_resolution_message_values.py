@@ -7,11 +7,14 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, voxels_across_wall
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
     SECTION_RESOLVED,
     WallEstimate,
+    hidden_section_warning_on,
     hidden_section_warnings,
     model_extent_warnings,
     thinner_section_warning,
@@ -209,3 +212,29 @@ def test_a_section_with_enough_voxels_asks_for_nothing(voxels: float, resolved: 
     # A caller that asks for more voxels gets the advice again.
     (stricter,) = hidden_section_warnings(estimate, min_voxels=25.0)
     assert EXPLICIT_INPUT_ADVICE in stricter.message
+
+
+@pytest.mark.parametrize("share_text", ["", "at 3.1 % of the surface; more than 1 %"])
+def test_the_warning_for_another_grid_counts_its_voxels(share_text: str) -> None:
+    def warning(spacing_m: float, finer_possible: bool = True) -> RuleWarning:
+        estimate = WallEstimate(max_distance_m=0.02, spacing_m=spacing_m, thickness_m=0.04)
+        return thinner_section_warning(
+            0.02, estimate, share_text=share_text, finer_possible=finer_possible
+        )
+
+    first = warning(0.002)
+    assert "about 10 voxels across that section" in first.message
+    # The largest edge counts: 5 voxels, then 2.
+    assert hidden_section_warning_on(first, (0.004, 0.002, 0.002)) == warning(0.004)
+    coarse = hidden_section_warning_on(first, 0.01, finer_possible=False)
+    assert coarse == warning(0.01, finer_possible=False)
+    assert coarse.message.endswith(EXPLICIT_WALL_ADVICE)
+    assert SECTION_RESOLVED not in coarse.message
+    # And back from the advice to the note.
+    assert hidden_section_warning_on(coarse, 0.002) == first
+
+
+def test_only_a_warning_about_a_hidden_section_is_told_for_another_grid() -> None:
+    (other,) = voxels_across_wall(0.002, VOXEL_M).warnings
+    with pytest.raises(ValueError, match="not a warning about a hidden section"):
+        hidden_section_warning_on(other, VOXEL_M)
