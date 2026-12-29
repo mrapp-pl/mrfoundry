@@ -1065,7 +1065,7 @@ def _coplanar_partners(
         if long:
             keep = _reaches(pieces[piece], corners[partner], normals[partner], coincident)
             piece, partner = piece[keep], partner[keep]
-        found.append((piece, partner))
+        found.append(piece * len(corners) + partner)
 
     # The pieces of each triangle follow each other.
     first_piece = np.searchsorted(part_of, np.arange(len(corners) + 1))
@@ -1085,7 +1085,8 @@ def _coplanar_partners(
             add(piece[with_partner], np.repeat(partner[start:stop], counts)[with_partner], True)
             start = stop
 
-    found: list[tuple[NDArray[np.int64], NDArray[np.int64]]] = []
+    # One number per pair, by which they are sorted: large models have many millions of pairs.
+    found: list[NDArray[np.int64]] = []
     by_centroids = self_crossing.copy()
     for k in np.flatnonzero(self_crossing).tolist():
         own = with_area[face_shell[with_area] == k]
@@ -1157,17 +1158,12 @@ def _coplanar_partners(
                     members[np.concatenate([np.asarray(n, dtype=np.int64) for n in near])],
                 )
                 start = stop
-    faces = np.concatenate([f for f, _ in found]) if found else np.zeros(0, dtype=np.int64)
-    partners = np.concatenate([p for _, p in found]) if found else np.zeros(0, dtype=np.int64)
-    # Sorted, and each pair once: the search by boxes can find it twice. np.unique would hash the
-    # keys, which takes many times longer than to sort them.
-    count = len(corners)
-    keys = np.sort(faces * count + partners)
-    keys = keys[np.r_[True, keys[1:] != keys[:-1]]] if len(keys) else keys
-    faces, partners = keys // count, keys % count
-    start_of = np.zeros(len(pieces) + 1, dtype=np.int64)
-    np.cumsum(np.bincount(faces, minlength=len(pieces)), out=start_of[1:])
-    return start_of, partners
+    pairs_found = np.concatenate([np.zeros(0, dtype=np.int64), *found])
+    del found[:]
+    pairs_found.sort()
+    start_of = np.searchsorted(pairs_found, np.arange(len(pieces) + 1) * len(corners))
+    pairs_found %= len(corners)
+    return start_of, pairs_found
 
 
 @dataclass(frozen=True)

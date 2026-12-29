@@ -18,7 +18,7 @@ import pytest
 
 from mrfoundry.app import cli, cli_size_riser
 from mrfoundry.core.units import format_significant
-from mrfoundry.core.validity import Result, RuleWarning
+from mrfoundry.core.validity import Result, RuleWarning, WarningCode
 from mrfoundry.rules.riser import (
     MarginBasis,
     required_riser_modulus_m,
@@ -65,8 +65,31 @@ def _values(text: str) -> dict[str, str]:
     return dict(line.split(": ", 1) for line in text.splitlines())
 
 
+_WITHOUT_SOURCE = {
+    "riser_modulus_margin": "margin (--margin-source)",
+    "riser_time_margin": "margin (--margin-source)",
+    "chvorinov_exponent": "Chvorinov exponent (--chvorinov-exponent-source)",
+    "riser_height_to_diameter": "height-to-diameter ratio (--height-to-diameter-source)",
+    "riser_feed_efficiency": "feed efficiency (--feed-efficiency-source)",
+    "shrinkage": "shrinkage (--shrinkage-source)",
+}
+
+
 def _warning_lines(*groups: tuple[RuleWarning, ...]) -> list[str]:
-    return [f"warning: {warning.message}" for group in groups for warning in group]
+    """The printed lines: the values without a source share one, where the first of them was."""
+    warnings = [warning for group in groups for warning in group]
+    missing = [w for w in warnings if w.code is WarningCode.MISSING_SOURCE]
+    names = ", ".join(_WITHOUT_SOURCE[warning.quantity] for warning in missing)
+    given = "this value was" if len(missing) == 1 else f"these {len(missing)} values were"
+    line = (
+        f"warning: {given} given without a source, so the result has low confidence: {names}; "
+        "give the BibTeX key of the source with the option in parentheses"
+    )
+    return [
+        line if warning in missing else f"warning: {warning.message}"
+        for warning in warnings
+        if warning not in missing[1:]
+    ]
 
 
 def _mm(length_m: float) -> str:
@@ -305,25 +328,26 @@ def test_a_key_that_stands_for_no_source_is_no_key(capsys: pytest.CaptureFixture
 
 
 @pytest.mark.parametrize(
-    ("source", "quantity"),
+    ("source", "name"),
     [
-        ("--margin-source", "riser_time_margin"),
-        ("--chvorinov-exponent-source", "chvorinov_exponent"),
-        ("--height-to-diameter-source", "riser_height_to_diameter"),
-        ("--feed-efficiency-source", "riser_feed_efficiency"),
+        ("--margin-source", "margin"),
+        ("--chvorinov-exponent-source", "Chvorinov exponent"),
+        ("--height-to-diameter-source", "height-to-diameter ratio"),
+        ("--feed-efficiency-source", "feed efficiency"),
         ("--shrinkage-source", "shrinkage"),
     ],
 )
 def test_each_source_option_belongs_to_its_own_value(
-    source: str, quantity: str, capsys: pytest.CaptureFixture[str]
+    source: str, name: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     basis = {"--margin-basis": "time", "--chvorinov-exponent": "1.9"}
     sources = {**SOURCES, "--chvorinov-exponent-source": "key_exponent"}
     assert cli.main(_argv(SIZING, basis, CHECK, _without(sources, source))) == cli.EXIT_OK
     captured = capsys.readouterr()
     (warning,) = captured.err.splitlines()
-    assert warning.startswith(f"warning: {quantity} = ")
-    assert "without a source" in warning
+    assert warning.startswith("warning: this value was given without a source")
+    assert f": {name} ({source}); " in warning
+    assert f"input {name}: " in captured.out
     assert sources[source] not in captured.out
 
 

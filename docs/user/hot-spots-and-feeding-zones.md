@@ -432,7 +432,9 @@ confirmed, because the check has warnings: ...", and `mrf hot-spots` prints `res
 found, but not confirmed` instead of `result: converged`. Read those warnings first; `mrf hot-spots`
 puts `at h/2:` in front of those about the finer grid. Warnings only about the coarser grid leave
 the result as it is, because the finer grid resolves those places; their number is given with the
-result.
+result. A warning that the thinnest wall may be estimated too large does not count either when the
+finer grid has enough voxels across the thinner section that it names, as is common with a riser that
+is sunk into a block.
 
 A converged result is no proof either. In a test with 55 made-up castings, each at two voxel
 spacings, the check called 59 of the 110 results converged, and for 6 of these 59 a grid twice as

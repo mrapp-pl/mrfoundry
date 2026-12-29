@@ -675,7 +675,7 @@ def test_half_a_casting_with_a_plane_of_symmetry_keeps_the_time_of_the_whole(ben
     half = _lines(bench.solidify("--no-file", "--yes")[1])
     assert half["all metal solid after"] == whole["all metal solid after"]
     assert half["casting"].endswith("volume 32 cm3")
-    assert half["casting size in voxels"] == "20 x 40 x 40 mm"
+    assert half["casting size on the voxel grid"] == "20 x 40 x 40 mm"
     assert half["input side x_max"] == "plane of symmetry"
     assert half["input sand"] == (
         f"{fake.SAND}, x 20 / 0, y 20 / 20, z 20 / 20 mm (minimum / maximum side)"
@@ -795,6 +795,16 @@ def test_files_that_cannot_be_read(bench: Bench) -> None:
 def test_a_damaged_project_is_one_error(bench: Bench) -> None:
     bench.project.write_bytes(bench.project.read_bytes()[:200])
     assert len(bench.error("--no-file", "--yes").splitlines()) == 1
+
+
+def test_the_temperatures_without_a_source_share_one_line(bench: Bench) -> None:
+    bench.write(INPUTS.replace('["FakePour2000"]', "[]").replace('["FakeMold2000"]', "[]"))
+    code, out, err = bench.solidify("-o", bench.results, "--yes")
+    assert code == cli.EXIT_OK, err
+    (line,) = [line for line in err.splitlines() if "without a source" in line]
+    assert "these 2 values were given" in line
+    assert "pour temperature (pour_temperature_k), mold temperature (mold_temperature_k)" in line
+    assert _lines(out)["warnings"].split(",")[0] == str(len(err.splitlines()))
 
 
 def test_the_estimate_alone_starts_nothing(bench: Bench) -> None:

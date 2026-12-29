@@ -1223,6 +1223,7 @@ def generate_voxel_grid(
     max_cells: int = MAX_CELLS,
     parallel: int = 1,
     locate_quality: bool = False,
+    finer_possible: bool = True,
 ) -> GeneratedVoxelGrid:
     """Generate a voxel grid of a closed surface mesh (see the module docstring).
 
@@ -1247,6 +1248,8 @@ def generate_voxel_grid(
             taken from the surface data the generator has already prepared: the shell
             search and the watertightness check are not repeated (issue #1433). Every
             other field of the result is the same as without it.
+        finer_possible: ``False`` when a limit of the caller allows no finer spacing than the
+            given one: no warning then advises it, as when ``max_cells`` sets the spacing.
 
     Returns:
         The grid with its generation parameters, thinnest wall and warnings.
@@ -1367,7 +1370,7 @@ def generate_voxel_grid(
         thin = None if source == "given" else min_voxels_across_wall * grid.max_spacing_m
         fill = fill_source.check(filled, thin)
     # A grid at the cell limit cannot be refined, so no warning may advise that.
-    finer_possible = finer_spacing_possible(warnings)
+    finer_possible = finer_possible and finer_spacing_possible(warnings)
     uncertainty: float | None = None
     if estimate is not None:
         source = "estimated"
