@@ -676,6 +676,16 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   surface. It can be up to half a voxel diagonal below the radius of the largest inscribed sphere.
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
+- **Flat walls along the grid axes**: how thick the grid makes the walls between two flat faces along
+  its axes. The line names the wall with the largest relative thickness error, with its true
+  thickness, the thickness on the grid and its area, and says how much of the surface these walls
+  make up. Curved and oblique walls are not compared. It is information, not a warning: there is no
+  limit for it. Another line can propose an "Explicit voxel spacing" that fits these walls better, and
+  one that starts with "Flat walls missing on the grid" names walls that lie between two voxel
+  centers. The figures are those of [`mrf analyze`](cli.md#mrf-analyze), which has more about them.
+  A project does not store them, so they are there only right after an analysis; a stored analysis
+  says "thickness error not known (calculated only during an analysis, not stored)". Run the analysis
+  again to see them.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
   \<A> cm²)": V is the volume of the casting in cm³ (see [How the volume is
   taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A is the cooling area,

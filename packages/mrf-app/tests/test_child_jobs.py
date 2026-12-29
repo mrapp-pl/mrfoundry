@@ -230,6 +230,8 @@ def test_the_analysis_of_a_project_is_the_same(
         import_result=dataclasses.replace(child.run.import_result, source_path=source_path),
     )
     _assert_same(thread.run, same_paths)
+    assert child.flat_walls is not None
+    assert child.flat_walls == thread.flat_walls
     # The project read back: its analysis with the stored field, byte for byte.
     _assert_same(thread.loaded, child.loaded)
     assert len(child.loaded.project.analyses) == 1
@@ -245,10 +247,14 @@ def test_the_analysis_of_a_model_without_a_project_is_the_same() -> None:
         partial(analyze_model, DUMBBELL, COARSE), model_analysis_job(DUMBBELL, COARSE)
     )
 
-    _assert_same(thread, child)
+    _assert_same(thread.result, child.result)
     # The mesh of the window, not a copy of it.
-    assert child.analysis.field.surface_mesh is DUMBBELL
-    assert child.analysis.generated.surface_mesh is DUMBBELL
+    assert child.result.analysis.field.surface_mesh is DUMBBELL
+    assert child.result.analysis.generated.surface_mesh is DUMBBELL
+    # A dumbbell of boxes: its walls are flat.
+    assert child.flat_walls is not None
+    assert child.flat_walls.share_percent is not None
+    assert child.flat_walls == thread.flat_walls
 
 
 @pytest.mark.parametrize("with_mesh", [True, False], ids=["computed", "stored"])

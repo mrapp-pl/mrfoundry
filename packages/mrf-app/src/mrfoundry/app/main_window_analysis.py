@@ -46,6 +46,7 @@ from mrfoundry.app.analysis_version_text import (
     surface_turned_since_stored,
 )
 from mrfoundry.app.analysis_worker import (
+    ModelAnalysis,
     ProjectAnalysis,
     model_analysis_job,
     project_analysis_job,
@@ -84,7 +85,6 @@ from mrfoundry.workflow import (
     STAGE_MODEL_IMPORT,
     STAGE_RESULTS_FILE,
     AnalysisTooLargeToStoreError,
-    CastingModelAnalysis,
     format_megabytes,
     load_distance_field,
 )
@@ -186,7 +186,7 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
     if window._modified:
         return window.save_current_project(then=partial(window.start_analysis, resolution))
     threads = chosen_threads(window)
-    job: ChildJob[ProjectAnalysis] | ChildJob[CastingModelAnalysis]
+    job: ChildJob[ProjectAnalysis] | ChildJob[ModelAnalysis]
     if window._project_path is not None and window._loaded_project is not None:
         job = project_analysis_job(
             window._project_path, window._loaded_project, resolution, threads=threads
@@ -211,8 +211,9 @@ def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
     if isinstance(result, ProjectAnalysis):
         _on_project_analyzed(window, result)
         return
-    if isinstance(result, CastingModelAnalysis):
-        window._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
+    if isinstance(result, ModelAnalysis):
+        shown = ShownAnalysis.from_model_analysis(result.result)
+        window._show_analysis(replace(shown, flat_walls=result.flat_walls), stored=False)
     main_window_camera.refit_untouched_view(window)
 
 
@@ -223,7 +224,9 @@ def _on_project_analyzed(window: "MainWindow", result: ProjectAnalysis) -> None:
     # and wrote it afterwards has dropped the analysis.
     overwritten = record not in analyses
     shown = replace(
-        ShownAnalysis.from_record(record, result.run.analysis.field), overwritten=overwritten
+        ShownAnalysis.from_record(record, result.run.analysis.field),
+        overwritten=overwritten,
+        flat_walls=result.flat_walls,
     )
     window._show_analysis(shown, stored=False)
     shown_mold = (window.mold_orientation, window.parting_plane)
