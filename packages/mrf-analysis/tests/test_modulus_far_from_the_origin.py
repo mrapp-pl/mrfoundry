@@ -138,8 +138,8 @@ def test_a_shared_curved_surface_with_other_facets_counts_once_near_the_origin(
     turned_deg: float,
 ) -> None:
     # Two bars of 2/3 of the length, one reaching halfway into the other and turned about its own
-    # axis (issue #3001). The arc is less than the contact tolerance above the facet, so both
-    # surfaces are kept. Both counted near the origin: 28 to 33 % too much area.
+    # axis (issue #3001). The arc is at most about the contact tolerance above the facet, so both
+    # surfaces are kept. Both counted near the origin: 33 % too much area.
     third_mm = length_mm / 3.0
     bars = [
         trimesh.creation.cylinder(radius=radius_mm, height=2.0 * third_mm, sections=sections)
@@ -156,6 +156,34 @@ def test_a_shared_curved_surface_with_other_facets_counts_once_near_the_origin(
     # The smooth cylinder; its facets take off less than 0.02 %.
     exact_m2 = 2.0 * math.pi * radius_mm * (length_mm + radius_mm) * 1e-6
     assert modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=1e-3)
+
+
+def test_the_walls_of_long_narrow_ribs_count_in_full(tmp_path: Path) -> None:
+    # Two separate ribs on a plate, 3 m long, 3 mm high, 1 mm wide at the foot, with a draft of 1
+    # degree. The tilt allowed over the length of their triangles took a strip of a wall beside each
+    # edge for a copy of the plate: 0.08 % too little area.
+    length_mm, height_mm, pitch_mm, count = 3000.0, 3.0, 3.0, 2
+    draft_mm = height_mm * math.tan(math.radians(1.0))
+    parts = [
+        trimesh.creation.box(bounds=[[0.0, 0.0, -5.0], [pitch_mm * count, length_mm, 0.0]]),
+    ]
+    for number in range(count):
+        rib = trimesh.creation.box(bounds=[[-0.5, 0.0, 0.0], [0.5, length_mm, height_mm]])
+        vertices = np.array(rib.vertices)
+        vertices[:, 0] -= np.sign(vertices[:, 0]) * draft_mm * (vertices[:, 2] / height_mm)
+        vertices[:, 0] += pitch_mm * (number + 0.5)
+        parts.append(trimesh.Trimesh(vertices, rib.faces, process=False))
+    mesh = _read_stl(tmp_path, parts, 0.0, 0.0)
+
+    modulus = casting_modulus(generate_voxel_grid(mesh, 0.5e-3).grid, mesh)
+
+    top_mm = 1.0 - 2.0 * draft_mm
+    wall_mm = math.hypot(height_mm, draft_mm)
+    width_mm = pitch_mm * count
+    plate_mm2 = 2.0 * width_mm * length_mm + 2.0 * 5.0 * (width_mm + length_mm)
+    rib_mm2 = (2.0 * wall_mm + top_mm - 1.0) * length_mm + (1.0 + top_mm) * height_mm
+    exact_m2 = (plate_mm2 + count * rib_mm2) * 1e-6
+    assert modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=1e-4)
 
 
 @pytest.mark.parametrize("strip_first", [True, False])

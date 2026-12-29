@@ -266,6 +266,11 @@ _TILT_CONTACTS: Final = 5.0
 # Largest extra tilt, in radians: it bounds the search where a triangle is a sliver. A software
 # parameter.
 _MAX_EXTRA_TILT_RAD: Final = 0.25
+# Least cosine of the angle between the normals of a pair: that of the largest tilt that the two
+# parameters above and the search radius allow. Over the length of a long triangle that tilt reaches
+# far across the surface, and without this test the first strip of a wall beside an edge of a
+# long, narrow rib counted as a copy of the face next to it. It follows from the parameters above.
+_LEAST_COSINE: Final = math.cos(_COPLANAR_SEARCH_RADIUS + 2.0 * _MAX_EXTRA_TILT_RAD)
 
 
 def joined_surface(
@@ -937,8 +942,8 @@ def _extra_tilt_rad(mesh: SurfaceMesh) -> NDArray[np.float64]:
     tilted against that of a copy.
 
     That is :data:`_TILT_CONTACTS`. In a model whose contact tolerance is that of one near the
-    origin it is less half the radius for each of the two triangles: zero for all but narrow
-    triangles, so that the search of most models stays as narrow and as fast as without it.
+    origin it is less half the radius for each of the two triangles: zero for a triangle wider than
+    1 % of the diagonal. So the search stays narrow for the pairs of such triangles.
     """
     corners = mesh.triangles_m
     contact_m = mesh.contact_tolerance_m
@@ -975,16 +980,17 @@ def _coplanar_partners(
     triangle it is ``part_of``, a rising array; its corners and its box are its own. Without
     ``pieces`` the triangles are not cut.
 
-    A partner lies in a shell with a lower index whose box meets the triangle's shell, has
-    the material on the same side, the plane through each corner of the triangle parallel
-    to the partner's plane lies within ``coincident`` of the partner's plane, give or take a
-    tilt of :data:`_COPLANAR_SEARCH_RADIUS` and the ``extra_tilt`` of both over the distance from
-    the partner's corner, and the boxes of both triangles meet. The exact test is left to the points
-    (:meth:`_Bodies.second_copy`). Only the triangles with a triangle of the other shell nearly in
-    their plane (:class:`_NearFaces`, one search for all shells and one more where there are narrow
-    triangles) are paired; the pairs come from k-d trees over the centroids, one per size class of
-    the partners, so that a pair is found from the distance of the centroids, at most ``_CHUNK``
-    pairs at a time.
+    A partner lies in a shell with a lower index whose box meets the triangle's shell, has the
+    material on the same side, the plane through each corner of the triangle parallel to the
+    partner's plane lies within ``coincident`` of the partner's plane, give or take a tilt of
+    :data:`_COPLANAR_SEARCH_RADIUS` and the ``extra_tilt`` of both over the distance from the
+    partner's corner, their normals are no farther apart than the largest such tilt
+    (:data:`_LEAST_COSINE`), and the boxes of both triangles meet. The exact test is left to the
+    points (:meth:`_Bodies.second_copy`). Only the triangles with a triangle of the other shell
+    nearly in their plane (:class:`_NearFaces`, one search for all shells and one more where there
+    are narrow triangles) are paired; the pairs come from k-d trees over the centroids, one per size
+    class of the partners, so that a pair is found from the distance of the centroids, at most
+    ``_CHUNK`` pairs at a time.
 
     A shell that crosses itself can hold both copies. There the partners are also the earlier
     triangles of the shell itself, by the number of the ``whole`` triangle each is a part of. Of
@@ -1042,7 +1048,7 @@ def _coplanar_partners(
         # length of a long triangle, far more than ``coincident``.
         tilt = _COPLANAR_SEARCH_RADIUS + extra_tilt[face] + extra_tilt[partner]
         slack = coincident + tilt[:, None] * np.linalg.norm(relative, axis=2)
-        keep = (np.einsum("ij,ij->i", away[face], away[partner]) > 0.0) & np.all(
+        keep = (np.einsum("ij,ij->i", away[face], away[partner]) >= _LEAST_COSINE) & np.all(
             np.abs(offsets) <= slack, axis=1
         )
         piece, partner = piece[keep], partner[keep]
