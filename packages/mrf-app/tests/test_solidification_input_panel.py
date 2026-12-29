@@ -984,10 +984,18 @@ def test_every_choice_has_its_own_word(shown: _Window, language: str) -> None:
         assert form.up.box.currentText() == word
 
 
-@pytest.mark.parametrize("language", ["en", "pl"])
-def test_a_narrow_form_is_not_cut_off(shown: _Window, tmp_path: Path, language: str) -> None:
-    shown.set_language(language)
+def test_a_new_row_with_a_wide_text_is_not_cut_off(
+    shown: _Window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     panel = shown.panel
+    label_rows = SolidificationInputForm._retranslate_rows
+
+    def with_wide_text(form: SolidificationInputForm) -> None:
+        label_rows(form)
+        for row in form.bodies.rows:
+            row.open_top.box.setText("wide " * 20)  # a check box does not wrap
+
+    monkeypatch.setattr(SolidificationInputForm, "_retranslate_rows", with_wide_text)
     panel.resize(320, 700)
     panel.show()
     shown.settle()
@@ -995,6 +1003,7 @@ def test_a_narrow_form_is_not_cut_off(shown: _Window, tmp_path: Path, language: 
     shown.settle()
     assert panel.form.width() <= panel.scroll_area.viewport().width()
     width = panel.width()
+    assert width > 320
     panel.form.spacing.edit.setText("6")
     shown.settle()
     assert panel.width() == width
