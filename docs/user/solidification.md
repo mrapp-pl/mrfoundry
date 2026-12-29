@@ -113,6 +113,11 @@ as a latent heat in kJ/kg instead of J/kg, changes the time as much as a wrong t
 warning names it. Correct it in the profile. Of a table only the lowest and highest value and the range of
 temperatures are shown, so check its points in the profile.
 
+The estimate itself can take a minute or two, and nearly as much memory as the run: about 8 GB for the
+largest grid that the program chooses. The reason is that it tries a few steps on the whole grid. On a
+computer with less memory add a limit in MB, for example `--max-memory-mb 4000`. If the run needs more,
+the command then stops before these steps and says how much it needs.
+
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
 
