@@ -1478,12 +1478,13 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
         *(() if routes is None else _inversion_warnings(routes)),
     ]
     # The stored ones last, without those that the check gives again: the same text once. The bodies
-    # in the grids were checked again here, so the warning that a check was added is only needed for
-    # an estimated thinnest wall: that check needs the automatic spacing (GRID_CHECKS_VERSION).
+    # in the grids were checked again here, so the warning that a check was added is not needed. A
+    # new check of the wall given for the analysis or of the automatic spacing would need it
+    # (GRID_CHECKS_VERSION).
     new += [
         one
         for one in stored_warnings
-        if (one.code != FEWER_GRID_CHECKS_CODE or record.thinnest_wall_source == "estimated")
+        if one.code != FEWER_GRID_CHECKS_CODE
         and one.model_copy(update={"from_project": False}) not in new
     ]
     comparison = check.comparison

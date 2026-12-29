@@ -841,7 +841,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The metal is only about T mm thick at (x; y; z) mm ..." The voxel grid does not show that place,
   for example the metal under the tip of a drilled hole, between two crossing holes or in a small
   pin. Look at it in the model. Give T as the thinnest wall if the place matters; the grid gets finer
-  then. Otherwise nothing needs to be done.
+  then. If it does not, look for other thin places before you trust the estimate: the message names
+  one place, not every one. A wall that tapers can be thinner beside the place, and where bodies
+  overlap a thinner place can go unnamed.
 
 All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnings),
 [report.md](../report.md).

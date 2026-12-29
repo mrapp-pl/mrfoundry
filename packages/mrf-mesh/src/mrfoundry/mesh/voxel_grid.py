@@ -39,9 +39,9 @@ warnings are stored with an analysis and not found again, so this number tells t
 missing there (issue #2678). Another wording needs no new version. Grids from before this number
 existed have none.
 
-The assistant checks the grids of a grid check again. That check does not know a given thinnest wall
-or that the spacing was automatic, so the notice stays there for an estimated thinnest wall, which
-version 3 checks more closely. A new check of a given wall needs it, too."""
+The assistant checks the grids of a grid check again and leaves the notice out there. That check
+does not know a given thinnest wall or that the spacing was automatic: a new check of these needs
+the notice there, too."""
 
 
 _NO_ALIGNMENT = Alignment()

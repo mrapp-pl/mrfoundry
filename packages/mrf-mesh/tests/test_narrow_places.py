@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import trimesh
 from numpy.typing import NDArray
+from scipy.optimize import nnls
 
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry import SurfaceMesh, t0
@@ -54,8 +55,8 @@ def turned(profile: Sequence[tuple[float, float]], sections: int = 48) -> trimes
     return mesh
 
 
-def drilled_cylinder() -> trimesh.Trimesh:
-    """100 mm in diameter and 80 mm tall, with a hole of 16 mm whose cone ends 12 mm above the
+def drilled_cylinder(tip_m: float = DRILL_TIP_M) -> trimesh.Trimesh:
+    """100 mm in diameter and 80 mm tall, with a hole of 16 mm whose cone ends ``tip_m`` above the
     lower face."""
     return turned(
         [
@@ -63,8 +64,8 @@ def drilled_cylinder() -> trimesh.Trimesh:
             (0.05, 0.0),
             (0.05, 0.08),
             (0.008, 0.08),
-            (0.008, DRILL_TIP_M + 0.0048),
-            (0.0, DRILL_TIP_M),
+            (0.008, tip_m + 0.0048),
+            (0.0, tip_m),
         ]
     )
 
@@ -145,6 +146,32 @@ def test_the_search_slides_to_the_narrowest_place_between_two_round_faces() -> N
     assert place.thickness_m == pytest.approx(0.004, rel=0.05)
 
 
+def distance_of_hulls(first: trimesh.Trimesh, second: trimesh.Trimesh) -> float:
+    """Exact distance of two convex bodies: the point nearest to 0 of all vertex differences."""
+    apart = (np.asarray(first.vertices)[:, None] - np.asarray(second.vertices)[None]).reshape(-1, 3)
+    weights, _ = nnls(np.vstack([apart.T, np.ones(len(apart))]), np.array([0.0, 0.0, 0.0, 1.0]))
+    return float(np.linalg.norm(weights @ apart / weights.sum()))
+
+
+@pytest.mark.parametrize("seed", [33, 41, 43])
+def test_the_search_slides_along_coarse_faces(seed: int) -> None:
+    # Of 43 random pairs none came out more than 2.6 % too thick. These need the slide, or the line
+    # to a face that is only nearly opposite: without it they are 4 % to 10 % too thick.
+    rng = np.random.default_rng(seed)
+    voids = []
+    for radius_m in (0.02, 0.015):
+        void = trimesh.creation.icosahedron()
+        void.apply_scale(radius_m)  # type: ignore[no-untyped-call]
+        turn = trimesh.transformations.random_rotation_matrix(rng.random(3))
+        void.apply_transform(turn)
+        voids.append(void)
+    voids[1].apply_translation((0.03, 0.022 * rng.random(), 0.022 * rng.random()))
+    expected_m = distance_of_hulls(*voids)
+    place = place_in(with_voids(trimesh.creation.box((0.3, 0.2, 0.2)), *voids), 0.02)
+    assert place is not None
+    assert place.thickness_m == pytest.approx(expected_m, rel=0.03)
+
+
 def on_a_block(width_m: float, height_m: float) -> SurfaceMesh:
     """A square pin on a block of 120 x 120 x 50 mm."""
     low, high = 0.06 - 0.5 * width_m, 0.06 + 0.5 * width_m
@@ -169,22 +196,109 @@ def test_a_raised_mark_is_no_narrow_place() -> None:
     assert place_in(on_a_block(0.002, 0.001), 0.03) is None
 
 
-def test_the_metal_under_the_root_of_a_groove_is_found() -> None:
-    outline = [(0.05, 0.007), (0.045, 0.04), (0.0, 0.04), (0.0, 0.0), (0.1, 0.0), (0.1, 0.04)]
-    outline.append((0.055, 0.04))
+def prism(
+    outline: Sequence[tuple[float, float]], cap: Sequence[tuple[int, int, int]], depth_m: float
+) -> SurfaceMesh:
+    """The outline, listed counterclockwise and split into the triangles ``cap``, drawn along z."""
     count = len(outline)
-    points = [(x, y, z) for z in (0.0, 0.08) for x, y in outline]
-    faces = [(0, k + 1, k) for k in range(1, count - 1)]  # the root sees the whole outline
-    faces += [(count, count + k, count + k + 1) for k in range(1, count - 1)]
+    points = [(x, y, z) for z in (0.0, depth_m) for x, y in outline]
+    faces = [(a, c, b) for a, b, c in cap]
+    faces += [(count + a, count + b, count + c) for a, b, c in cap]
     for k in range(count):
         n = (k + 1) % count
         faces += [(k, n, count + n), (k, count + n, count + k)]
     mesh = trimesh.Trimesh(points, faces, process=False)
     assert mesh.is_watertight
     assert mesh.volume > 0.0
-    place = place_in(mesh, 0.03)
+    return surface(mesh)
+
+
+def test_the_metal_under_the_root_of_a_groove_is_found() -> None:
+    outline = [(0.05, 0.007), (0.045, 0.04), (0.0, 0.04), (0.0, 0.0), (0.1, 0.0), (0.1, 0.04)]
+    outline.append((0.055, 0.04))
+    # The root sees the whole outline.
+    place = place_in(prism(outline, [(0, k, k + 1) for k in range(1, 6)], 0.08), 0.03)
     assert place is not None
     assert place.thickness_m == pytest.approx(0.007, rel=1e-3)
+
+
+def test_the_metal_between_the_roots_of_two_grooves_that_do_not_face_each_other_is_found() -> None:
+    # The roots are 4 mm apart sideways and 3 mm in height, so 5 mm: far off both mean normals.
+    lower, upper = (0.044, 0.05), (0.04, 0.053)
+    outline = [(0.0, 0.0), (0.034, 0.0), lower, (0.054, 0.0), (0.16, 0.0)]
+    outline += [(0.16, 0.1), (0.05, 0.1), upper, (0.03, 0.1), (0.0, 0.1)]
+    cap = [(7, 9, 0), (7, 0, 1), (7, 1, 2), (7, 8, 9), (2, 3, 4), (2, 4, 5), (2, 5, 7), (7, 5, 6)]
+    place = place_in(prism(outline, cap, 0.04), 0.025)
+    assert place is not None
+    assert place.thickness_m == pytest.approx(0.005, rel=1e-3)
+    assert place.center_m[:2] == pytest.approx((0.042, 0.0515), abs=1e-5)
+
+
+@pytest.mark.parametrize(("lean_deg", "found"), [(5.0, True), (10.0, True), (15.0, False)])
+def test_faces_that_lean_to_each_other_count_up_to_the_tolerance_of_the_ball(
+    lean_deg: float, found: bool
+) -> None:
+    # 30 mm thick in the middle; the ball there is cut by 1 - cos(lean): 0.4 %, 1.5 % and 3.4 %.
+    step = 0.015 * math.tan(math.radians(lean_deg))
+    outline = [(0.0, step - 0.015), (0.03, -step - 0.015), (0.03, step + 0.015)]
+    outline.append((0.0, 0.015 - step))
+    place = place_in(prism(outline, [(0, 1, 2), (0, 2, 3)], 0.2), 0.034)
+    assert (place is not None) == found
+    if place is not None:
+        assert place.thickness_m == pytest.approx(0.03, rel=1e-6)
+
+
+def test_a_small_void_under_one_of_many_triangles_is_found() -> None:
+    # The starts are taken in batches, and hardly any of the first one lies near the void.
+    block = trimesh.creation.box((0.1, 0.1, 0.1))
+    for _ in range(6):
+        block = block.subdivide()
+    void = trimesh.creation.icosahedron()
+    void.apply_scale(0.002)  # type: ignore[no-untyped-call]
+    void.apply_translation((0.0113, 0.0071, 0.045))
+    thickness_m = 0.05 - float(void.vertices[:, 2].max())
+    place = place_in(with_voids(block, void), 0.05)
+    assert place is not None
+    assert place.thickness_m == pytest.approx(thickness_m, rel=1e-3)
+
+
+def crossing_bores(angle: float) -> SurfaceMesh:
+    """Two bores of 20 mm whose axes are 23 mm apart, in a block."""
+    bores = []
+    for turn, height_m, sections in ((0.0, 0.0, 24), (angle, 0.023, 20)):
+        bore = trimesh.creation.cylinder(radius=0.01, height=0.08, sections=sections)
+        bore.apply_transform(
+            trimesh.transformations.euler_matrix(0.0, 0.5 * math.pi, turn)  # type: ignore[no-untyped-call]
+        )
+        bore.apply_translation((0.0, 0.0, height_m))
+        bores.append(bore)
+    return with_voids(trimesh.creation.box((0.2, 0.2, 0.1)), *bores)
+
+
+@pytest.mark.parametrize("angle", [0.5, 1.0, 1.57])
+def test_the_metal_between_two_crossing_bores_is_found(angle: float) -> None:
+    place = place_in(crossing_bores(angle), 0.015)
+    assert place is not None
+    # 3 mm between the round bores; the flat facets take away up to 0.22 mm more metal.
+    assert 0.003 <= place.thickness_m <= 0.00325
+
+
+def closed_core_on_its_corner() -> SurfaceMesh:
+    """A cube of 40 mm inside a cube of 100 mm, its lowest corner 5 mm above the lower face."""
+    core = trimesh.creation.box((0.04, 0.04, 0.04))
+    down = -np.ones(3) / math.sqrt(3.0)
+    core.apply_transform(
+        trimesh.geometry.align_vectors(down, (0.0, 0.0, -1.0))  # type: ignore[no-untyped-call]
+    )
+    core.apply_translation((0.0, 0.0, 0.005 + 0.02 * math.sqrt(3.0) - 0.05))
+    return with_voids(trimesh.creation.box((0.1, 0.1, 0.1)), core)
+
+
+def test_a_sharp_corner_of_a_closed_core_lies_on_the_boundary_of_the_metal() -> None:
+    # One step off its faces the corner already has the metal behind it.
+    warning = warning_of(generate_voxel_grid(closed_core_on_its_corner(), 0.004))
+    assert warning is not None
+    assert warning.value == pytest.approx(0.005, rel=1e-3)
 
 
 @pytest.mark.parametrize(
@@ -233,6 +347,15 @@ def test_the_warning_names_thickness_and_place_and_the_estimate_loses_its_uncert
     assert generated.thinnest_wall_uncertainty_m is None
 
 
+def test_a_place_is_named_when_it_is_thinner_than_the_estimate_less_its_uncertainty() -> None:
+    for tip_m, named in ((0.028, True), (0.0295, False)):
+        generated = generate_voxel_grid(surface(drilled_cylinder(tip_m)), 0.005)
+        estimate_m = generated.thinnest_wall_m
+        assert estimate_m is not None
+        assert (tip_m < estimate_m - 2.0 * 0.005) == named
+        assert (warning_of(generated) is not None) == named
+
+
 def test_a_right_estimate_keeps_its_uncertainty() -> None:
     generated = generate_voxel_grid(surface(t0.l_junction(0.02, 0.1, 0.08).mesh))
     assert warning_of(generated) is None
@@ -258,6 +381,25 @@ def test_the_narrow_place_replaces_a_hidden_section_that_is_not_thinner() -> Non
     assert warning is not None
     assert warning.value == pytest.approx(0.012, rel=1e-6)
     assert HIDDEN_SECTION_QUANTITY not in {w.quantity for w in generated.warnings}
+
+
+def test_a_hidden_section_of_another_thickness_keeps_its_warning() -> None:
+    # The web of 12 mm, and 1 mm of metal over a pore of 3 mm in the upper flange.
+    mesh = t0.boxes_union_mesh(
+        [
+            ((-0.05, -0.05, 0.0), (0.05, 0.05, 0.03)),
+            ((-0.006, -0.05, 0.03), (0.006, 0.05, 0.036)),
+            ((-0.05, -0.05, 0.036), (0.05, 0.05, 0.066)),
+        ]
+    )
+    pore = ball(0.0015, 0.0)
+    pore.apply_translation((0.03, 0.03, 0.0635))
+    generated = generate_voxel_grid(with_voids(mesh, pore), 0.0025)
+    narrow = warning_of(generated)
+    assert narrow is not None
+    assert narrow.value == pytest.approx(0.001, rel=0.02)
+    (hidden,) = (w for w in generated.warnings if w.quantity == HIDDEN_SECTION_QUANTITY)
+    assert hidden.value == pytest.approx(0.012, abs=0.0025)  # a voxel
 
 
 @pytest.mark.parametrize("depth_m", [0.001, 0.005])

@@ -371,6 +371,11 @@ def _print_analysis_notes(
                 f"{FINER_NOT_POSSIBLE} for this model; if you know its thinnest wall, give it "
                 "with --thinnest-wall-mm"
             )
+        elif not _spacing_given(args) and quantities & (
+            estimate_quantities | coarse_grid_quantities
+        ) == {NARROW_PLACE_QUANTITY}:
+            # No spacing makes the grid show such a place.
+            remedy = "if that place matters, give its thickness with --thinnest-wall-mm"
         elif not _spacing_given(args):
             remedy = (
                 "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "

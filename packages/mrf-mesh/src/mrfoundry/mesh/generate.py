@@ -1417,13 +1417,15 @@ def generate_voxel_grid(
                     )
             narrow = fill_source.narrow_place(estimate, parallel)
             if narrow is not None:
-                # One warning says it: the one that names the thinner place, and where it is.
+                # A section of the same thickness is the same place: the warning that also says
+                # where it is replaces the other one. Any other section keeps its warning.
+                same_m = WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
                 warnings = [
                     w
                     for w in warnings
                     if w.quantity != HIDDEN_SECTION_QUANTITY
                     or w.value is None
-                    or w.value < narrow.thickness_m
+                    or abs(w.value - narrow.thickness_m) > same_m
                 ]
                 warnings.append(narrow_place_warning(narrow, estimate.thickness_m))
                 uncertainty = None

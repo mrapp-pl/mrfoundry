@@ -23,21 +23,26 @@ around the edge or the corner.
 **How it goes on.** A ball as wide as the limit asked about is laid against each start. Where it
 holds no other surface, no thinner place begins, and nearly all starts of a thick casting end here.
 Elsewhere it shrinks until it is free, and the start is kept when the ball then reaches an opposite
-face. From a corner a ball also turns while it shrinks, until it touches the surface at one more
-point, because the nearest face can lie at an angle to the mean normal. Where another part of the
-surface cuts the ball over the two ends of a line, that part takes the place of the end nearer to
-it, and the line gets shorter: so the search slides to the narrowest place between two round faces,
-such as crossing bores. The starts are taken in batches, and a place found lowers the limit for the
-batches after it, so a large mesh with many narrow places costs little more than one without.
+face. From an edge or a corner a ball also turns while it shrinks, until it touches the surface at
+one more point, because the nearest face can lie at an angle to the mean normal. Where another part
+of the surface cuts the ball over the two ends of a line, that part takes the place of the end
+nearer to it, and the line gets shorter: so the search slides to the narrowest place between two
+round faces, such as crossing bores. The starts are taken in batches, and a place found lowers the
+limit for the batches after it, so a large mesh with many narrow places costs little more than one
+without.
 
 Every result passes the test of the ball, so a wrong start can miss a place but cannot invent one.
 
 **Limits.** The place has to be reachable from a start: between two round faces that both have few
 triangles, or under a corner whose nearest face lies more than about 60 degrees off its mean normal,
 it can be missed. A pin or a rib lower than it is wide is narrow only near its foot, where no start
-lies: it can go unnamed, and so do raised letters and small pips, which are no walls. The sides of
-the metal must be known, so nothing is searched in a mesh whose triangles are not consistently
-oriented.
+lies: it can go unnamed, and so do raised letters and small pips, which are no walls. The faces of a
+wall that tapers get a line where a start lies, not at the thin end. Where bodies overlap, the faces
+of one inside the other still cut the balls, so a thinner place there can go unnamed, or a thicker
+one is named. On a rough scanned surface a place can be a tip of the roughness. The sides of the
+metal must be known, so nothing is searched in a mesh whose triangles are not consistently oriented.
+A large mesh that is round about one point and wavy costs most, because every ball then ends near
+that point, equally far from all triangles.
 """
 
 from __future__ import annotations
@@ -86,6 +91,11 @@ _OPPOSITE_COSINE: Final = 0.9
 """Cosine of the angle to the way into the metal up to which a surface point counts as nearly
 opposite. Two faces that lean more to each other form an edge, and the line slides into it."""
 
+_EDGE_MARGIN: Final = math.radians(0.1)
+"""A line from an edge stays this far inside the angle between the normals of its two faces. A line
+along one of these normals is found from that face, and around the foot of a raised mark it runs in
+the plane the mark stands on. A numerical parameter."""
+
 _FIRST_BATCH: Final = 2048
 _BATCH_GROWTH: Final = 8
 """The starts are taken in batches spread over the mesh, each this many times larger than the one
@@ -117,10 +127,19 @@ class _Starts:
     points: NDArray[np.float64]
     inward: NDArray[np.float64]
     triangle: NDArray[np.int64]
-    corner: NDArray[np.bool_]
+    pointed: NDArray[np.bool_]
+    """Whether the start lies on an edge or a corner, which has no normal of its own."""
+    least_cosine: NDArray[np.float64]
+    """How far a line may turn away from ``inward``, as the cosine of the angle."""
 
     def of(self, keep: NDArray[np.bool_] | NDArray[np.int64]) -> _Starts:
-        return _Starts(self.points[keep], self.inward[keep], self.triangle[keep], self.corner[keep])
+        return _Starts(
+            self.points[keep],
+            self.inward[keep],
+            self.triangle[keep],
+            self.pointed[keep],
+            self.least_cosine[keep],
+        )
 
 
 @dataclass
@@ -187,6 +206,22 @@ def _closest_on(points: NDArray[np.float64], triangles: NDArray[np.float64]) -> 
     return closest
 
 
+def _off_the_edge(
+    points: NDArray[np.float64], triangles: NDArray[np.float64], length_m: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Points on triangles, moved a little toward the middle of their triangle.
+
+    The test of the material boundary steps off the triangle at a right angle. From the tip of a
+    sharp notch or core corner that step ends in the metal behind the other face.
+    """
+    way = triangles.mean(axis=1) - points
+    distance = np.linalg.norm(way, axis=1)
+    distance[distance == 0.0] = 1.0
+    share = np.minimum(0.5 * BALL_TOLERANCE * length_m / distance, 0.5)
+    moved: NDArray[np.float64] = points + share[:, None] * way
+    return moved
+
+
 class _Surface:
     """The nearest surface point of many points at once."""
 
@@ -241,6 +276,8 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
     length = np.linalg.norm(mean, axis=1)
     into = ~flat & (height < 0.0) & (length > _SETTLED)
     edge, mean, owner_of = edge[into], mean[into] / length[into, None], first[into]
+    # The mean encloses half the angle between the two normals with each of them.
+    widest = np.arccos(np.minimum(0.5 * length[into], 1.0)) - _EDGE_MARGIN
     a, b = vertices[edge[:, 0]], vertices[edge[:, 1]]
     count = np.clip(
         np.ceil(np.linalg.norm(b - a, axis=1) / limit_m * _SAMPLES_PER_LIMIT), 1, _MAX_EDGE_SAMPLES
@@ -266,9 +303,17 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
     inward.append(total[corners] / length[:, None])
     index.append(some[corners])
 
-    corner = np.zeros(sum(map(len, points)), dtype=bool)
-    corner[len(corner) - len(corners) :] = True
-    return _Starts(np.concatenate(points), np.concatenate(inward), np.concatenate(index), corner)
+    on_faces = len(points[0]) + len(points[1])
+    count_all = sum(map(len, points))
+    least_cosine = np.zeros(count_all)
+    least_cosine[on_faces : on_faces + len(row)] = np.cos(np.maximum(widest, 0.0))[row]
+    return _Starts(
+        np.concatenate(points),
+        np.concatenate(inward),
+        np.concatenate(index),
+        np.arange(count_all) >= on_faces,
+        least_cosine,
+    )
 
 
 def _straight(surface: _Surface, starts: _Starts, limit_m: float, least_m: float) -> _Lines:
@@ -338,7 +383,7 @@ def _straight(surface: _Surface, starts: _Starts, limit_m: float, least_m: float
 
 
 def _shrinking(surface: _Surface, starts: _Starts, limit_m: float, least_m: float) -> _Lines:
-    """The lines from the corners to where a ball through the corner touches the surface."""
+    """The lines from edges and corners to where a ball through the start touches the surface."""
     inward = starts.inward.copy()
     radius = np.full(len(inward), 0.5 * limit_m)
     end = np.full_like(starts.points, np.nan)
@@ -362,7 +407,9 @@ def _shrinking(surface: _Surface, starts: _Starts, limit_m: float, least_m: floa
         old = radius[active]
         radius[active] = np.minimum(new, old)
         active = active[radius[active] < old * (1.0 - _SETTLED)]
-    row = np.flatnonzero(np.isfinite(end[:, 0]))
+    line = end - starts.points
+    turned = _dot(line, starts.inward) > starts.least_cosine * np.linalg.norm(line, axis=1)
+    row = np.flatnonzero(turned)  # false without an end
     return _Lines(starts.points[row], starts.triangle[row], end[row], triangle[row])
 
 
@@ -436,13 +483,12 @@ def _narrowest_of(
     on_boundary: BoundaryTest | None,
 ) -> NarrowPlace | None:
     """The narrowest place that is thinner than the limit and found from some of the starts."""
-    corners = starts.of(starts.corner)
     lines = _free(
         surface,
         _Lines.join(
             [
                 _straight(surface, starts, limit_m, least_m),
-                _shrinking(surface, corners, limit_m, least_m),
+                _shrinking(surface, starts.of(starts.pointed), limit_m, least_m),
             ]
         ),
         limit_m,
@@ -453,8 +499,16 @@ def _narrowest_of(
         batch = lines.of(order[first : first + _BOUNDARY_BATCH])
         if on_boundary is not None:
             batch = batch.of(
-                on_boundary(batch.start, batch.start_triangle)
-                & on_boundary(batch.end, batch.end_triangle)
+                on_boundary(
+                    _off_the_edge(
+                        batch.start, surface.triangles[batch.start_triangle], batch.length
+                    ),
+                    batch.start_triangle,
+                )
+                & on_boundary(
+                    _off_the_edge(batch.end, surface.triangles[batch.end_triangle], batch.length),
+                    batch.end_triangle,
+                )
             )
         if len(batch.start):
             x, y, z = batch.center[0].tolist()
