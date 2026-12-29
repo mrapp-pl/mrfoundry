@@ -22,6 +22,7 @@ from mrfoundry.analysis.modulus import (
     VolumeFallback,
 )
 from mrfoundry.analysis.stored_analysis import FIRST_TRIANGLE_REPAIR_GRID_VERSION
+from mrfoundry.assistant import read_tools
 from mrfoundry.assistant.answering import MAX_STORED_WARNINGS, answer_question
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning
 from mrfoundry.assistant.provider import (
@@ -298,6 +299,38 @@ def test_a_stored_warning_with_changed_advice_is_still_one_of_the_file(
     for text in shown:
         assert text.startswith("Warning stored in the project: ")
         assert len(text) < 5_000
+
+
+def test_a_reworded_text_of_the_file_stays_one_of_the_file(
+    current: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # However a tool changes a stored text, now or later.
+    def reworded(stored: Any, *_: object) -> tuple[AnalysisWarning, ...]:
+        return tuple(w.model_copy(update={"message": f"new: {w.message}"}) for w in stored)
+
+    monkeypatch.setattr(read_tools, "without_unturned_triangles", reworded)
+    context = _with_analyses(
+        current, _record(current).model_copy(update={"warnings": [_forged(1, 100)]})
+    )
+    for tool in STORED_ANALYSIS_TOOLS:
+        (warning,) = (w for w in _warnings(context, tool) if "pour now" in w.message)
+        assert warning.message.startswith("new: ")
+        assert warning.from_project
+
+
+def test_a_comparison_keeps_the_origin_of_the_warnings(unturned: ToolContext) -> None:
+    # The project has changed since the first call, so its texts cannot tell the origin.
+    record = _record(unturned)
+    old = _with_analyses(unturned, record.model_copy(update={"warnings": [_forged(1, 3_000)]}))
+    log = CallLog()
+    registry = read_only_registry(log)
+    execute(registry, log, old, "feeding_zones", {})
+    references = [f"[[call-1:/zones/{index}/volume_m3]]" for index in range(2)]
+    compared = execute(registry, log, unturned, "compare_values", {"references": references})
+    assert compared.error is None, compared.error
+    (warning,) = (w for w in compared.warnings if "pour now" in w.message)
+    assert warning.from_project
+    assert CallLog.from_json(log.to_json()).records == log.records
 
 
 def _about_the_surface(warnings: tuple[LoggedWarning, ...]) -> str:
