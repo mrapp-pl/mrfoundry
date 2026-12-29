@@ -843,6 +843,19 @@ class _Bodies:
         either side."""
         return ~self._boundary.has_material(points, self.whole[faces])
 
+    @cached_property
+    def _inward(self) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+        """The unit vectors in the plane of a triangle that point from its edges into it, shape
+        ``(rows, 3, 3)``, for the triangles in :attr:`partners` only, and the row of each."""
+        used = np.unique(self.partners)
+        row = np.full(len(self.corners), -1, dtype=np.int64)
+        row[used] = np.arange(len(used))
+        corners = self.corners[used]
+        sides = np.roll(corners, -1, axis=1) - corners
+        inward = np.cross(self.normals[used, None, :], sides)
+        inward /= np.linalg.norm(inward, axis=2, keepdims=True)
+        return row, inward
+
     def second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
     ) -> NDArray[np.bool_]:
@@ -857,6 +870,7 @@ class _Bodies:
         counts = self.partner_start[faces + 1] - self.partner_start[faces]
         paired = np.flatnonzero(counts)
         cumulative = np.cumsum(counts[paired])
+        row, inward = self._inward
         start = 0
         while start < len(paired):
             before = int(cumulative[start - 1]) if start > 0 else 0
@@ -869,18 +883,22 @@ class _Bodies:
                 np.cumsum(part_counts) - part_counts, part_counts
             )
             partner = self.partners[np.repeat(self.partner_start[faces[part]], part_counts) + rank]
-            corners = self.corners[partner]
-            normal = self.normals[partner]
-            relative = points[point, None, :] - corners
-            hit = np.abs(np.einsum("ij,ij->i", relative[:, 0], normal)) <= self.coincident
+            # First the plane, then one edge after the other, each only for the pairs still left.
+            relative = points[point] - self.corners[partner, 0]
+            left = np.abs(_dot(relative, self.normals[partner])) <= self.coincident
             for edge in range(3):
-                side = corners[:, (edge + 1) % 3] - corners[:, edge]
-                inward = np.cross(normal, side)
-                inward /= np.linalg.norm(inward, axis=1)[:, None]
-                hit &= np.einsum("ij,ij->i", relative[:, edge], inward) >= -self.beside
-            result[point[hit]] = True
+                point, partner = point[left], partner[left]
+                relative = points[point] - self.corners[partner, edge]
+                left = _dot(relative, inward[row[partner], edge]) >= -self.beside
+            result[point[left]] = True
             start = stop
         return result
+
+
+def _dot(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The scalar product of each row of ``a`` with that row of ``b``."""
+    product: NDArray[np.float64] = np.einsum("ij,ij->i", a, b)
+    return product
 
 
 def _outer_surface(
