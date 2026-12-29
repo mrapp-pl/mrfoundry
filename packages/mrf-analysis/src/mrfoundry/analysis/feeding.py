@@ -541,7 +541,7 @@ def _neck_voxels(
 ) -> dict[tuple[int, int], tuple[int, int]]:
     """For every neck ``(a, b)`` (``a < b``), the flat grid indices of the voxel pair in
     zones ``a`` and ``b`` whose smaller distance is the neck radius (module docstring,
-    step 5)."""
+    step 6)."""
     if not necks:
         return {}
     zones = analysis.zones
@@ -633,7 +633,7 @@ def _neck_geometry(
     far_zones: list[int],
 ) -> dict[int, _NeckGeometry]:
     """For every zone of ``far_zones``, the neck to its parent on the feeding routes with its
-    voxels and position (module docstring, step 5). Every neck is located once, however many
+    voxels and position (module docstring, step 6). Every neck is located once, however many
     routes pass it."""
     if not far_zones:
         return {}
