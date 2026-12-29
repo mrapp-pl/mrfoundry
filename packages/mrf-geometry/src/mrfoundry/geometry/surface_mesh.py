@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cached_property
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -174,6 +174,13 @@ class SurfaceMesh:
         _validate_arrays(self.vertices_m, self.faces)
         # The dataclass is frozen; make the arrays read-only too. The constructor takes
         # ownership of the arrays it is given.
+        self.vertices_m.setflags(write=False)
+        self.faces.setflags(write=False)
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # Deep copies and ordinary pickles lose the flag. Without it, results that are kept with the
+        # mesh are not used again (find_shells), as in the child processes of the app (#2894).
+        self.__dict__.update(state)
         self.vertices_m.setflags(write=False)
         self.faces.setflags(write=False)
 
