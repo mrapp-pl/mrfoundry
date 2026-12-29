@@ -80,7 +80,11 @@ or were read right.
 
 
 def describe_error(
-    error: BaseException, *, automatic_spacing: bool = False, opening_project: bool = False
+    error: BaseException,
+    *,
+    automatic_spacing: bool = False,
+    opening_project: bool = False,
+    window_holds_analyses: bool = False,
 ) -> str:
     """Return a short description of ``error`` in the current UI language.
 
@@ -93,6 +97,9 @@ def describe_error(
     that made the project, and so the results stored in it are wrong (#2165). For the reasons in
     :data:`_REFUSED_WRONG_SHAPE` they may be wrong (#2792), and so they may be when the model is
     read with another scale than the project stores (#2820).
+    ``window_holds_analyses`` tells that the window lists analyses of its project: after a
+    :class:`~mrfoundry.app.report_export.ProjectReplacedError` only the window has them, so the
+    text advises to save them in a new file instead of opening the project again (#3063).
     """
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
@@ -187,6 +194,13 @@ def describe_error(
         return QCoreApplication.translate(
             "ErrorTexts",
             "The file on disk now holds another casting model, so it was not overwritten.",
+        )
+    if isinstance(error, ProjectReplacedError) and window_holds_analyses:
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The project file was replaced by another program. To keep the analyses listed in "
+            "this window, first save the project under another name (File > Save as), then export "
+            "again. Opening the project again without that drops them.",
         )
     if isinstance(error, ProjectReplacedError):
         return QCoreApplication.translate(
