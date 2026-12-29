@@ -26,7 +26,7 @@ and a cavity that cuts its body in two, count as one body.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Final
 
@@ -156,16 +156,19 @@ class MetalBody:
             overlap counts more than once: then only ``max_volume_m3`` says something.
         max_volume_m3: Volume of its shells without taking its voids away. It is never less than
             the volume of the metal, however the shells overlap.
-        shell_count: Number of its shells, with those of its voids.
+        overlaps: Whether one of its shells is among those named as overlapping.
     """
 
     volume_m3: float
     max_volume_m3: float
-    shell_count: int
+    overlaps: bool
 
 
 def metal_bodies(
-    mesh: SurfaceMesh, *, check_cancelled: Callable[[], None] | None = None
+    mesh: SurfaceMesh,
+    *,
+    overlapping: Collection[int] = (),
+    check_cancelled: Callable[[], None] | None = None,
 ) -> tuple[MetalBody, ...]:
     """The connected bodies of a surface mesh that holds more than one, else an empty tuple.
 
@@ -175,6 +178,8 @@ def metal_bodies(
     Args:
         mesh: A watertight surface mesh. For one that is not consistently oriented the result is
             empty, because its bodies cannot be told apart reliably.
+        overlapping: Indices of the shells that overlap, from
+            :func:`~mrfoundry.geometry.shells.overlapping_shells`, for :attr:`MetalBody.overlaps`.
         check_cancelled: As for :func:`separate_bodies`.
 
     Returns:
@@ -191,7 +196,9 @@ def metal_bodies(
     is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
     if np.count_nonzero(is_metal) < 2:
         return ()
+    overlaps = np.isin(np.arange(len(structure.shells)), list(overlapping))
     if not np.all(is_metal):
+        overlaps = overlaps[is_metal]
         mesh = SurfaceMesh(mesh.vertices_m, mesh.faces[is_metal[structure.face_shell]])
         structure = find_shells(mesh)
     label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
@@ -205,11 +212,11 @@ def metal_bodies(
         shell.material_volume_m3 if shell.role is ShellRole.BODY else 0.0 for shell in shells
     ]
     return tuple(
-        MetalBody(float(volume), float(largest), int(number))
+        MetalBody(float(volume), float(largest), bool(number))
         for volume, largest, number in zip(
             np.bincount(of_shell, signed_m3),
             np.bincount(of_shell, bodies_m3),
-            np.bincount(of_shell),
+            np.bincount(of_shell, overlaps),
             strict=True,
         )
     )

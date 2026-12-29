@@ -49,6 +49,16 @@ def _line(boxes: Sequence[Box], voids: Sequence[Box] = ()) -> str | None:
         ([BLOCK, ON_TOP, FRAGMENT], [], "separate bodies: 2, of 328 cm3 and 0.027 cm3"),
         # The overlap of 4 cm3 counts twice in the sum of 332 cm3.
         ([BLOCK, SUNK, FRAGMENT], [], "separate bodies: 2, of at most 332 cm3 and 0.027 cm3"),
+        # Only the body whose parts overlap has a limit, the hollow one has its volume.
+        (
+            [
+                BLOCK,
+                ((130.0, 0.0, 0.0), (140.0, 10.0, 10.0)),
+                ((135.0, 0.0, 0.0), (145.0, 10.0, 10.0)),
+            ],
+            [VOID],
+            "separate bodies: 2, of 319 cm3 and at most 2 cm3",
+        ),
     ],
 )
 def test_bodies_that_touch_or_overlap_count_as_one(
@@ -63,6 +73,28 @@ def test_with_more_than_four_only_the_largest_and_the_smallest_are_listed() -> N
     ]
     assert _line(cubes[:4]) == "separate bodies: 4, of 4 cm3, 3 cm3, 2 cm3 and 1 cm3"
     assert _line(cubes) == "separate bodies: 5, the largest of 5 cm3 and the smallest of 1 cm3"
+
+
+def test_limits_do_not_name_the_wrong_body_as_the_largest() -> None:
+    # Four bars of 10 cm3, and two cubes of 8 cm3 that nearly coincide: together 8.4 cm3.
+    bars: list[Box] = [((0.0, 50.0 * k, 0.0), (100.0, 50.0 * k + 10.0, 10.0)) for k in range(4)]
+    cubes: list[Box] = [((200.0 + x, 0.0, 0.0), (220.0 + x, 20.0, 20.0)) for x in (0.0, 1.0)]
+    assert _line(bars + cubes) == (
+        "separate bodies: 5, the largest of at most 16 cm3 and the smallest of at most 10 cm3"
+    )
+
+
+def test_the_overlaps_are_searched_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    real = shells._overlapping_shells
+
+    def counted(mesh: SurfaceMesh, structure: shells.ShellStructure) -> tuple[int, ...]:
+        calls.append(len(structure.shells))
+        return real(mesh, structure)
+
+    monkeypatch.setattr(shells, "_overlapping_shells", counted)
+    assert _line([BLOCK, SUNK, FRAGMENT]) is not None
+    assert calls == [3]
 
 
 def test_an_open_surface_has_no_line() -> None:

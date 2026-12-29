@@ -13,7 +13,6 @@ from mrfoundry.core.units import format_significant, m3_to_cm3
 
 if TYPE_CHECKING:
     from mrfoundry.geometry import SurfaceMesh
-    from mrfoundry.geometry.separate_bodies import MetalBody
 
 __all__ = ["separate_bodies_line"]
 
@@ -37,30 +36,33 @@ def separate_bodies_line(mesh: SurfaceMesh, warning_codes: Collection[str]) -> s
     """
     from mrfoundry.geometry import ImportWarningCode
     from mrfoundry.geometry.separate_bodies import metal_bodies
-    from mrfoundry.geometry.shells import count_shells
+    from mrfoundry.geometry.shells import count_shells, find_shells, overlapping_shells
 
     # The shells are known, so most models end here at once.
     if count_shells(mesh) < 2 or not mesh.is_watertight:
         return None
-    bodies = metal_bodies(mesh)
+    # The import has searched the overlaps and kept them with the shells.
+    overlap = ImportWarningCode.OVERLAPPING_SHELLS in warning_codes
+    bodies = metal_bodies(
+        mesh, overlapping=overlapping_shells(mesh, find_shells(mesh)) if overlap else ()
+    )
     if not bodies:
         return None
     start = f"separate bodies: {len(bodies)}"
     if ImportWarningCode.SELF_CROSSING in warning_codes:
         return f"{start}, volumes not available (see the warnings)"
-    overlapping = ImportWarningCode.OVERLAPPING_SHELLS in warning_codes
-    listed = sorted((_volume(body, overlapping) for body in bodies), reverse=True)
-    texts = [
-        f"{'at most ' if at_most else ''}{format_significant(m3_to_cm3(volume_m3), _DIGITS)} cm3"
-        for volume_m3, at_most in listed
-    ]
-    if len(texts) > _MAX_LISTED:
-        return f"{start}, the largest of {texts[0]} and the smallest of {texts[-1]}"
+    listed = sorted(
+        ((b.max_volume_m3, True) if b.overlaps else (b.volume_m3, False) for b in bodies),
+        reverse=True,
+    )
+    if len(listed) > _MAX_LISTED:
+        # A limit does not tell which body is the largest. As limits, both numbers are right.
+        at_most = any(limit for _, limit in listed)
+        largest, smallest = (_text(listed[k][0], at_most) for k in (0, -1))
+        return f"{start}, the largest of {largest} and the smallest of {smallest}"
+    texts = [_text(volume_m3, at_most) for volume_m3, at_most in listed]
     return f"{start}, of {', '.join(texts[:-1])} and {texts[-1]}"
 
 
-def _volume(body: MetalBody, overlapping: bool) -> tuple[float, bool]:
-    """The volume of ``body`` and whether it is only an upper limit."""
-    if overlapping and body.shell_count > 1:
-        return body.max_volume_m3, True
-    return body.volume_m3, False
+def _text(volume_m3: float, at_most: bool) -> str:
+    return f"{'at most ' if at_most else ''}{format_significant(m3_to_cm3(volume_m3), _DIGITS)} cm3"

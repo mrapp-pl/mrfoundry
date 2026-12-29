@@ -154,8 +154,8 @@ It is not a warning, because several castings in one file are allowed. But a sma
 forgotten beside the casting, as in this example, makes the voxels of the automatic grid so small that
 the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one. With
 `at most` before a volume the body consists of overlapping parts, and the overlap is counted more
-than once. With more than four bodies the line has only the largest and the smallest volume. It gives
-no volumes when a body runs through itself. There is no line when the surface is not watertight or
+than once. With more than four bodies the line has only the largest and the smallest volume. A closed
+sheet without a thickness holds no metal and is not counted. The line gives no volumes when a body runs through itself. There is no line when the surface is not watertight or
 its triangles are not consistently oriented.
 
 ### `mrf analyze`

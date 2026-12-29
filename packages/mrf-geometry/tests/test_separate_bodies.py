@@ -254,6 +254,5 @@ def test_metal_bodies_have_their_volume_without_voids_and_sheets() -> None:
     first, second = bodies(block, cube, void, sheet)
     assert first.volume_m3 == pytest.approx(1e-3 - 8e-6)
     assert first.max_volume_m3 == pytest.approx(1e-3)
-    assert first.shell_count == 2
     assert second.volume_m3 == second.max_volume_m3 == pytest.approx(1e-6)
-    assert second.shell_count == 1
+    assert not first.overlaps and not second.overlaps
