@@ -46,9 +46,9 @@ An observer with a method ``step_duration_s(domain)``, such as
 :class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
 others is not counted. The duration depends on the machine and on what else runs on it.
 
-This trial is on the whole domain, so the preparation itself takes up to the memory of the run; output
-times add memory in the run only. ``report_trial`` of :func:`prepare_solidification` is told the
-memory before the trial starts. A run above ``max_memory_bytes`` is refused as early as that is
+This trial is on the whole domain, so the preparation itself takes up to the memory of the run;
+output times add memory in the run only. ``report_trial`` of :func:`prepare_solidification` is told
+the memory before the trial starts. A run above ``max_memory_bytes`` is refused as early as that is
 known: before a pass of the grid of the casting that could take more
 (:data:`~mrfoundry.mesh.generate.PEAK_BYTES_PER_CELL`), before the cells of the domain are filled,
 and before the trial.
