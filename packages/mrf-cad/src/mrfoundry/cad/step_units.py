@@ -41,9 +41,10 @@ from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m, m_to_mm, 
 _SHAPE_UNIT_MM = m_to_mm(1.0)
 # Relative tolerance for recognizing a declared unit as one of the known length units.
 _UNIT_MATCH_RTOL = 1e-9
-# A name of a unit that a message may quote: at most 20 letters, digits and blanks, a letter first.
-# Enough for a real unit ("us survey foot"), too short for a sentence. Not a physical constant.
-_PLAIN_UNIT_NAME = re.compile(r"[a-z][a-z0-9 ]{0,19}")
+# A name of a unit that a message may quote: at most 20 letters and blanks, a letter first.
+# Enough for a real unit ("us survey foot"), too short for a sentence. No digits: a message must
+# not show a number that only the file states (#3080). Not a physical constant.
+_PLAIN_UNIT_NAME = re.compile(r"[a-z][a-z ]{0,19}")
 
 # The OCCT classes of a geometric context that assigns units: with an uncertainty block
 # (``GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT``, as OCCT itself writes) and without one.
@@ -95,10 +96,10 @@ class StepLengthUnit:
     def message_name(self) -> str:
         """The unit for a message: ``name`` when it is short and plain, else the scale.
 
-        The limit keeps long texts and punctuation of the file out of a message (#2994); a few
-        plain words still pass. The scale is also given when the file calls a unit of another
-        size ``MM``, for example. ``name`` itself stays as it is, because a project stores it and
-        is refused when reading its model again gives another one.
+        The limit keeps long texts, punctuation (#2994) and digits (#3080) of the file out of a
+        message; a few plain words without a number still pass. The scale is also given when the
+        file calls a unit of another size ``MM``, for example. ``name`` itself stays as it is,
+        because a project stores it and is refused when reading its model again gives another one.
         """
         if not _PLAIN_UNIT_NAME.fullmatch(self.name):
             return _scale_name(self.scale_to_m)
