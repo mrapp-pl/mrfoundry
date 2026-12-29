@@ -23,6 +23,12 @@ feeding 4. All castings, densities and process values are invented. No measured 
   The user guide says so.
 - **Masses, yield, pour time, effective head and choke** (33 models): at most 0.05 %.
 - **Riser diameter, height, volume and feed volume check** (43 sizes): no difference beyond the printed digits.
+- **Hot spots and necks** agree with the values by hand within the ranges that the program or the user guide gives. On the
+  automatic grid these ranges are wide (see below).
+- **Thinnest wall:** right within its uncertainty in 68 of 69 runs on the automatic grid. A short thin section next to a
+  thick one can be missed, more easily on a finer grid. Where the result was outside its uncertainty, a warning named the
+  thin section. This is known (issue #1060).
+- **The HTML report** shows the same analysis numbers as `mrf analyze`.
 - **One half casting** cut at its plane of symmetry freezes in `mrf solidify` in the same time as the whole one.
 
 ## Modulus where the difference is above 0.1 %
@@ -90,17 +96,58 @@ The same castings were also run on an older state: commit 06531399 of a branch, 
   in a tray 406 cm³ and the others 45 cm³. Each of these runs warns that the grid cannot decide where the metal belongs,
   and the moduli of the thick parts agree within 1.3 %. This is known (#2518, #2209).
 
+## Thinnest wall, hot spots, finer grid and report
+
+72 of the 74 runs of the first part were repeated with `mrf hot-spots --convergence` and `mrf report`. The two others would
+need more cells at half the voxel edge than the limit allows.
+
+| What | Compared | Result |
+|---|---:|---|
+| Thinnest wall, automatic grid | 68 | all within the printed uncertainty |
+| Thinnest wall, half the voxel edge | 68 | 65 within the printed uncertainty, 3 too large, with a warning |
+| Radius of a neck, at h and at h/2 | 48 | all within the printed range, on both grids |
+| Radius of a hot spot against the largest sphere that fits there | 81 | 0 to 0.34 voxel diagonals too small |
+| Numbers in the HTML report against `mrf analyze` | 432 | all the same |
+
+- **Thinnest wall:** the uncertainty is often a third of the value, for example 40 ± 13 mm for a block of 40 mm. The
+  estimate itself is at most 12.5 % off in the 68 runs on the automatic grid, except for the 40 mm block with a sunk riser
+  (56 ± 16 mm).
+- **Where the thinnest wall is wrong:** a short thin section next to a thick one is not counted as a wall.
+
+  | Casting | By hand | Automatic grid | Half the voxel edge |
+  |---|---:|---:|---:|
+  | Cube with two separate voids, STEP | 9 mm | 10.0 ± 2.2 mm | **48.3 ± 1.1 mm** |
+  | The same, STL (not among the 68) | 9 mm | **48.3 ± 0.5 mm** | not run |
+  | Block with a sunk riser, triangles right or flipped | 40 mm | 56 ± 16 mm | **60 ± 8 mm** |
+
+  With each of the bold values comes a warning that a section of about 9 to 10 mm or of 40 mm is not counted, so that the estimate
+  may be too large. The two runs of the block on the automatic grid do not have that warning.
+- **Radius of a hot spot:** it is measured at a voxel center, so it is never above the largest sphere and at most half a
+  voxel diagonal below it. The user guide says so, but `mrf hot-spots` does not print it. **On the coarse automatic grid
+  that is a lot:** 16.7 mm instead of 20 mm for a block of 120 x 80 x 40 mm, and 29.3 mm instead of 36.8 mm for a
+  truncated cone.
+- **Next to the gap of 1 mm** the printed radius is 29.5 mm, but the distance at that point is 28.0 mm. The grid keeps the
+  two bodies apart, but distances next to such a narrow gap can be too large. The program warns about it.
+- **Finer grid:** 67 of 72 runs converged. The other five are right to say that they did not. Two are the gap of 1 mm. Two
+  are the bar with a slight swelling, which only the finer grid lists as a hot spot of its own. The last is the cube with
+  overlapping voids as STL, where 4 hot spots become 8. Its STEP file stays at 4 and "converged": its hot spots stand out
+  by almost exactly the threshold at h/2, and a warning says that there may be more of them.
+- **Not compared:** hot spots of models whose bodies touch, overlap or are damaged; hot spot radii at h/2; necks across the
+  middle of the cubes with voids, where four zones meet in one point; the wall of the truncated cone and of the two blocks
+  whose void is filled with metal; hot spots, necks and routes in the report.
+
 ## Known limits that showed up
 
 - **The automatic grid can be far too fine.** A cube with two separate spherical voids got 0.26 mm voxels as STL and 1.1 mm as
   STEP, and the analysis took about 100 s instead of 3 s. The modulus is right, but the thinnest wall is given as 48.3 mm
-  instead of the 9 mm between the voids. A warning names the 9 mm section. It looks like #2702.
+  instead of the 9 mm between the voids. A warning names the 9 mm section. The cause is #2702: some orders of the same triangles give this grid for
+  the STEP file too.
 - **At the cell limit,** two warnings about the estimated wall still tell the user to give the voxel spacing, although a
   finer one is not possible (#2681, in a comment).
 
 ## Not covered
 
-The desktop app, the report, Windows, `--convergence`, the thinnest wall, and STEP models far from the origin or with a finer
+The desktop app, the PDF report, Windows, and STEP models far from the origin or with a finer
 mesh, except for one casting 6 m away. Solidification times were not compared with hand values: both runs warn that 5 mm
 voxels are far too coarse for the sand, so only the equality of half and whole counts.
 
@@ -117,9 +164,14 @@ python run_mrf.py PATH_TO_MRF cad out 1 N09_cell_limit   # several minutes and G
 python check.py cad out results.csv
 python check_riser.py PATH_TO_MRF cad
 python sunk_risers.py PATH_TO_MRF 60      # writes sunk_risers.csv
+python run_more.py PATH_TO_MRF cad more 3 # finer grid and report, about 4 minutes
+python run_walls.py PATH_TO_MRF cad more half 3
+python check_more.py cad more half hot_spots.csv   # writes hot_spots.csv
+python check_report.py more
 ```
 
-Compare `results.csv` with `results_320743d2.csv`. The formulas were checked with the exact solids of the CAD kernel and
+The last two scripts stop with an error when a run is missing. Compare the new `results.csv` and `hot_spots.csv` with
+`results_320743d2.csv` and the `hot_spots.csv` in the folder. The formulas were checked with the exact solids of the CAD kernel and
 with the triangles; both agree within 0.05 %, except where bodies touch or overlap and in the models that are damaged on
 purpose.
 
