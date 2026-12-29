@@ -400,16 +400,18 @@ column):
 ### Solid not stored
 
 - **The dialog shows:** "Solid not stored" after **File > New project from model...** with a STEP
-  file: "The project \<name> was created, but the solid of the STEP model could not be stored in it,
-  so the project cannot be exported to a STEP file:\n\<reason>". `mrf import` prints it as a
-  `warning:`, see [STEP and the command line](#step-and-the-command-line).
+  file, or after **File > Save as...** of a STEP model opened with **File > Open model...**: "The
+  project \<name> was created, but the solid of the STEP model could not be stored in it, so the
+  project cannot be exported to a STEP file:\n\<reason>". `mrf import` prints it as a `warning:`, see
+  [STEP and the command line](#step-and-the-command-line).
 - **Cause:** mostly the reason "The model is not a closed solid (an open shell or a surface)." The
   same reason appears when faces or shells lie outside a closed solid.
-- **What to do:** the project is complete except for the solid. You can go on without it if you do
-  not need **File > Export STEP...**. Otherwise make one closed solid in CAD, export it again and
-  create a new project from the new file. If the Casting model panel also says that the surface is
-  open, the model cannot be analyzed either, see
-  [The surface is not watertight](#the-surface-is-not-watertight).
+- **What to do:** look at the warnings in the Casting model panel first. With this reason the surface
+  is usually open too, and then the model cannot be analyzed either, see
+  [The surface is not watertight](#the-surface-is-not-watertight). In CAD, make every body a closed
+  solid and delete loose faces and shells, then export the model again and create a new project from
+  the new file. You can go on without the solid only if the panel does not say that the surface is
+  open and you do not need **File > Export STEP...**.
 - **Code:** `mrf-app/src/mrfoundry/app/main_window_project.py` (`on_project_created`).
 
 ## Opening and saving a project
@@ -587,7 +589,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   leaves it as it is (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
 - **What to do:** it depends on the reason.
   - "The file was not found.": the file was removed or moved. Use **File > Save** first: it writes
-    the project of the window to the same place again. Then run the analysis again.
+    the project of the window to the same place again. If the folder is gone too, use **File > Save
+    as...**. Then run the analysis again. A file that was only moved or renamed stays at its new
+    place, so you then have two copies.
   - "The file is damaged or is not a valid mrFOUNDRY project.": use **File > Save as...** with a new
     file name first, as in [The project file is damaged](#the-project-file-is-damaged). Then run the
     analysis again.
@@ -795,7 +799,7 @@ be stored" instead; see
 | "The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void. In CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out. Then import the model again." | `parts of the model take away more material than there is on this voxel grid: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void; in CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out, then import the model again` | Every void takes its volume away once, so the overlap of two voids is taken away twice. In a part with thin walls this can be more than all its metal. A body whose normals point inwards and that lies half or more in another body counts as a void of it, and takes its volume away too. Another voxel spacing can avoid the message, but the volume is wrong at every spacing. | `mrf-mesh/src/mrfoundry/mesh/errors.py` (`NegativeMaterialError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
-| "The file was not found." | `[Errno 2] No such file or directory: '<path>'` | The project file was moved, renamed or deleted while the window had it open. **Analyze** reads the model from this file. Use **File > Save**: it writes the project of the window, with its analyses, to the same place again. If the folder is gone too, use **File > Save as...**. Then analyze again. | `mrf-project/src/mrfoundry/project/archive.py` (`load_project`) |
+| "The file was not found." | `[Errno 2] No such file or directory: '<path>'` (`mrf analyze` prints `project file not found: <path>` instead) | The project file was moved, renamed or deleted while the window had it open. **Analyze** reads the model from this file. Use **File > Save**: it writes the project of the window, with its analyses, to the same place again. If the folder is gone too, use **File > Save as...**. Then analyze again. A file that was only moved or renamed stays at its new place, so you then have two copies; or open the project from there instead, but then analyses that only the window holds are lost. | `mrf-project/src/mrfoundry/project/archive.py` (`load_project`) |
 | "The file is damaged or is not a valid mrFOUNDRY project." | one of the messages under [The project file is damaged](#the-project-file-is-damaged) | The project file was damaged or overwritten while the window had it open. **File > Save** fails with the same reason. Use **File > Save as...** with a new file name, then analyze again. | `archive.py` (`CorruptedProjectError`) |
 
 Not an "Analysis failed" reason: if a field of the "Analysis resolution" dialog is not a
