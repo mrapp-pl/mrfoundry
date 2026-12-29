@@ -96,7 +96,12 @@ the fused 100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
 Where the faces of two overlapping bodies coincide with the material on the same side (a
 riser flush with a side of the casting it reaches into), both copies lie on the boundary of
 the material, but the metal cools through that surface once. Only the copy of the shell
-that comes first in the rebuilt mesh counts; the other copy is internal surface. A sample
+that comes first in the rebuilt mesh counts; the other copy is internal surface. The triangles are
+cut where a copy ends (:meth:`~mrfoundry.geometry.material_surface.MaterialSurface.cut_at_copies`),
+so that none of them lies partly on one, and the area does not depend on the voxel size
+(issue #3014). Not cut are facets tilted against each other by more than 0.01, as those of two
+curved surfaces that do not line up; and copies tilted by about one contact tolerance over their
+length can be cut in the wrong place. There the samples resolve the border. A sample
 point is such a second copy when it lies on the cut surface of an earlier shell whose material is
 on the same side, within :data:`_COINCIDENT_CONTACTS` contact tolerances across the surface (and
 :data:`_BESIDE_CONTACTS` along it). The first is some way above the offset of the
@@ -328,7 +333,7 @@ class SurfaceAttribution:
             surface.
         border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
             :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
-            regions, and around faces drawn twice in one plane, are resolved to this width.
+            regions, and around curved faces that are there twice, are resolved to this width.
             1 also when one region is the whole casting, no two bodies and no two voids are near
             each other and none runs through itself, because then there is no such border.
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
@@ -733,14 +738,20 @@ class _Bodies:
     ``(triangles, 3, 3)``."""
     whole: NDArray[np.int64]
     """The triangle of :attr:`mesh` each of these is a part of."""
+    sampled: NDArray[np.float64]
+    """The same surface, cut where a copy of a part of a triangle ends: the triangles that carry the
+    samples."""
+    sampled_part_of: NDArray[np.int64]
+    """The triangle of :attr:`corners` each of these is a part of."""
     normals: NDArray[np.float64]
     """Unit normal of every triangle of that surface, zero for one without area."""
     partner_start: NDArray[np.int64]
-    """Where the earlier coplanar triangles of each triangle begin in ``partners``
-    (one more entry than triangles)."""
+    """Where the earlier coplanar triangles of each triangle of :attr:`sampled` begin in
+    ``partners`` (one more entry than triangles)."""
     partners: NDArray[np.int64]
-    """For every triangle, the triangles of earlier shells in its plane with the material on
-    the same side whose boxes meet its own (:func:`_coplanar_partners`). In a self-crossing
+    """For every triangle of :attr:`sampled`, the triangles of :attr:`corners` of earlier shells in
+    its plane with the material on the same side whose boxes meet its own
+    (:func:`_coplanar_partners`). In a self-crossing
     shell, also its own earlier triangles."""
     coincident: float
     """Distance from the plane within which a point lies on a triangle of another shell."""
@@ -795,7 +806,7 @@ class _Bodies:
         # A shell that is near no other one and does not run through itself keeps all of its
         # triangles: no surface of it lies inside a body.
         near = (meeting.any(axis=1) | crossed)[structure.face_shell]
-        outer, face = _outer_surface(mesh, structure, near, deflection_m)
+        outer, face, sampled, sampled_part_of = _outer_surface(mesh, structure, near, deflection_m)
         # The normals are those of the whole triangles, because a piece can be very narrow.
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         lengths = np.linalg.norm(normals, axis=1)
@@ -817,6 +828,8 @@ class _Bodies:
             coincident,
             mesh.diagonal_m,
             _extra_tilt_rad(mesh)[face],
+            sampled,
+            sampled_part_of,
         )
         bodies = cls(
             mesh,
@@ -825,6 +838,8 @@ class _Bodies:
             crossed,
             outer,
             face,
+            sampled,
+            sampled_part_of,
             normals,
             partner_start,
             partners,
@@ -847,17 +862,26 @@ class _Bodies:
     def _boundary(self) -> MaterialBoundary:
         return MaterialBoundary(self.mesh, self.structure, self_crossing=self.crossed)
 
+    @cached_property
+    def _inward(self) -> NDArray[np.float64]:
+        """For the three edges of every triangle of :attr:`corners` the unit vector in its plane
+        that points into it, zero for a triangle without area."""
+        sides = np.roll(self.corners, -1, axis=1) - self.corners
+        inward = np.cross(self.normals[:, None, :], sides)
+        lengths = np.linalg.norm(inward, axis=2)[:, :, None]
+        return np.divide(inward, lengths, out=np.zeros_like(inward), where=lengths > 0.0)
+
     def without_metal(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
     ) -> NDArray[np.bool_]:
-        """Whether each point, on the triangles ``faces`` of :attr:`corners`, has no metal on
+        """Whether each point, on the triangles ``faces`` of :attr:`sampled`, has no metal on
         either side."""
-        return ~self._boundary.has_material(points, self.whole[faces])
+        return ~self._boundary.has_material(points, self.whole[self.sampled_part_of[faces]])
 
     def second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
     ) -> NDArray[np.bool_]:
-        """Whether each point, on the triangles ``faces`` of :attr:`corners`, lies on a triangle of
+        """Whether each point, on the triangles ``faces`` of :attr:`sampled`, lies on a triangle of
         an earlier shell that coincides with its own, the material on the same side (module
         docstring, "Internal surface").
 
@@ -880,32 +904,40 @@ class _Bodies:
                 np.cumsum(part_counts) - part_counts, part_counts
             )
             partner = self.partners[np.repeat(self.partner_start[faces[part]], part_counts) + rank]
-            corners = self.corners[partner]
-            normal = self.normals[partner]
-            relative = points[point, None, :] - corners
-            hit = np.abs(np.einsum("ij,ij->i", relative[:, 0], normal)) <= self.coincident
+            relative = points[point] - self.corners[partner, 0]
+            offset = np.einsum("ij,ij->i", relative, self.normals[partner])
+            hit = np.abs(offset) <= self.coincident
+            point, partner = point[hit], partner[hit]
             for edge in range(3):
-                side = corners[:, (edge + 1) % 3] - corners[:, edge]
-                inward = np.cross(normal, side)
-                inward /= np.linalg.norm(inward, axis=1)[:, None]
-                hit &= np.einsum("ij,ij->i", relative[:, edge], inward) >= -self.beside
-            result[point[hit]] = True
+                relative = points[point] - self.corners[partner, edge]
+                within = np.einsum("ij,ij->i", relative, self._inward[partner, edge])
+                hit = within >= -self.beside
+                point, partner = point[hit], partner[hit]
+            result[point] = True
             start = stop
         return result
 
 
 def _outer_surface(
     mesh: SurfaceMesh, structure: ShellStructure, near: NDArray[np.bool_], deflection_m: float
-) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-    """The triangles of the surface of the union (:func:`material_surface`), and the triangle of
-    ``mesh`` each is a part of. The triangles that are not ``near`` another body stay whole."""
+) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.float64], NDArray[np.int64]]:
+    """The triangles of the surface of the union (:func:`material_surface`) and the triangle of
+    ``mesh`` each is a part of; then the same surface cut where a copy of a part of a triangle ends,
+    and the row in the first of the triangle each is a part of. The triangles that are not ``near``
+    another body stay whole."""
     outer = material_surface(mesh, structure, deflection_m=deflection_m)
+    pieces, row = outer.cut_at_copies()
     if near.all():
-        return outer.triangles_m, outer.face_index
+        return outer.triangles_m, outer.face_index, pieces, row
     kept, alone = near[outer.face_index], np.flatnonzero(~near)
+    kept_piece = kept[row]
+    new_row = np.cumsum(kept) - 1
+    count = int(np.count_nonzero(kept))
     return (
         np.concatenate([outer.triangles_m[kept], mesh.triangles_m[alone]]),
         np.concatenate([outer.face_index[kept], alone]),
+        np.concatenate([pieces[kept_piece], mesh.triangles_m[alone]]),
+        np.concatenate([new_row[row[kept_piece]], count + np.arange(len(alone))]),
     )
 
 
@@ -948,9 +980,16 @@ def _coplanar_partners(
     coincident: float,
     diagonal: float,
     extra_tilt: NDArray[np.float64],
+    pieces: NDArray[np.float64] | None = None,
+    part_of: NDArray[np.int64] | None = None,
 ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-    """The triangles of earlier shells that a triangle can coincide with, as offsets per
-    triangle and the partners (module docstring, "Internal surface").
+    """The triangles of earlier shells that each of the ``pieces`` of the triangles can coincide
+    with, as offsets per piece and the partners (module docstring, "Internal surface").
+
+    The partners are whole triangles, not pieces: where many faces overlap in one plane, the pairs
+    of two pieces are many times more. The plane, the shell and the tilt of a piece are those of the
+    triangle it is ``part_of``, a rising array; its corners and its box are its own. Without
+    ``pieces`` the triangles are not cut.
 
     A partner lies in a shell with a lower index whose box meets the triangle's shell, has
     the material on the same side, the plane through each corner of the triangle parallel
@@ -976,7 +1015,8 @@ def _coplanar_partners(
     """
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
-    count = len(corners)
+    if pieces is None or part_of is None:
+        pieces, part_of = corners, np.arange(len(corners))
     # The direction away from the material of each triangle's shell, as in the material test.
     away = weights[:, None].astype(np.float64) * normals
     centroids = corners.mean(axis=1)
@@ -987,6 +1027,12 @@ def _coplanar_partners(
     radii = np.linalg.norm(corners - centroids[:, None, :], axis=2).max(axis=1)
     low = corners.min(axis=1) - coincident
     high = corners.max(axis=1) + coincident
+    piece_centroids = pieces.mean(axis=1)
+    piece_radii = np.linalg.norm(pieces - piece_centroids[:, None, :], axis=2).max(axis=1)
+    piece_low = pieces.min(axis=1) - coincident
+    piece_high = pieces.max(axis=1) + coincident
+    # Two corners of a piece can be the same point.
+    piece_with_area = ~np.any(np.all(pieces == np.roll(pieces, 1, axis=1), axis=2), axis=1)
     with_area = np.flatnonzero(np.any(normals != 0.0, axis=1))
     # The wide search is slow, so it is kept to the pairs with a triangle that needs it: one sliver
     # would otherwise slow down the search of the whole model.
@@ -998,12 +1044,15 @@ def _coplanar_partners(
         planes, face_shell, meeting, with_area if len(level) < len(with_area) else level[:0], wide
     )
 
-    def add(face: NDArray[np.int64], partner: NDArray[np.int64], long: bool = False) -> None:
+    def add(piece: NDArray[np.int64], partner: NDArray[np.int64], long: bool = False) -> None:
         # The quick test first: it leaves few of the pairs.
-        meet = np.all((low[face] <= high[partner]) & (low[partner] <= high[face]), axis=1)
+        face = part_of[piece]
+        meet = np.all(
+            (piece_low[piece] <= high[partner]) & (low[partner] <= piece_high[piece]), axis=1
+        )
         meet &= (face_shell[face] != face_shell[partner]) | (whole[partner] < whole[face])
-        face, partner = face[meet], partner[meet]
-        relative = corners[face] - corners[partner, :1]
+        piece, face, partner = piece[meet], face[meet], partner[meet]
+        relative = pieces[piece] - corners[partner, :1]
         offsets = np.einsum("ikj,ij->ik", relative, normals[partner])
         # Rounding the corners tilts the normal of a narrow triangle: over the
         # length of a long triangle, far more than ``coincident``.
@@ -1012,11 +1061,29 @@ def _coplanar_partners(
         keep = (np.einsum("ij,ij->i", away[face], away[partner]) > 0.0) & np.all(
             np.abs(offsets) <= slack, axis=1
         )
-        face, partner = face[keep], partner[keep]
+        piece, partner = piece[keep], partner[keep]
         if long:
-            keep = _reaches(corners[face], corners[partner], normals[partner], coincident)
-            face, partner = face[keep], partner[keep]
-        found.append((face, partner))
+            keep = _reaches(pieces[piece], corners[partner], normals[partner], coincident)
+            piece, partner = piece[keep], partner[keep]
+        found.append((piece, partner))
+
+    # The pieces of each triangle follow each other.
+    first_piece = np.searchsorted(part_of, np.arange(len(corners) + 1))
+    piece_count = np.diff(first_piece)
+
+    def add_pieces(face: NDArray[np.int64], partner: NDArray[np.int64]) -> None:
+        """:func:`add` for every piece of the triangles, some ``_CHUNK`` pairs at a time."""
+        cumulative = np.cumsum(piece_count[face])
+        start = 0
+        while start < len(face):
+            before = int(cumulative[start - 1]) if start > 0 else 0
+            stop = max(int(np.searchsorted(cumulative, before + _CHUNK, side="right")), start + 1)
+            counts = piece_count[face[start:stop]]
+            rank = np.arange(int(counts.sum())) - np.repeat(np.cumsum(counts) - counts, counts)
+            piece = np.repeat(first_piece[face[start:stop]], counts) + rank
+            with_partner = piece_with_area[piece]
+            add(piece[with_partner], np.repeat(partner[start:stop], counts)[with_partner], True)
+            start = stop
 
     found: list[tuple[NDArray[np.int64], NDArray[np.int64]]] = []
     by_centroids = self_crossing.copy()
@@ -1032,7 +1099,7 @@ def _coplanar_partners(
             continue
         by_centroids[k] = False
         for row, other_row in pairs:
-            add(own[row], own[other_row], long=True)
+            add_pieces(own[row], own[other_row])
     for (k, j), group in itertools.product(
         np.argwhere(np.tril(meeting, -1) | np.diag(by_centroids)).tolist(), range(3)
     ):
@@ -1047,32 +1114,36 @@ def _coplanar_partners(
             own, other = own[~tilted[own]], other[tilted[other]]
         if not len(own) or not len(other):
             continue
+        chosen = np.zeros(len(corners), dtype=bool)
+        chosen[own] = True
+        own = np.flatnonzero(chosen[part_of] & piece_with_area)
         # Size classes of the partners: radii within a factor of two.
         size_class = np.floor(np.log2(radii[other]))
         searches = [(own, size) for size in np.unique(size_class)]
         if k == j:
-            own_class = np.floor(np.log2(radii[own]))
+            own_class = np.floor(np.log2(piece_radii[own]))
             searches = [
                 (own[own_class == own_size], size)
                 for own_size, (_, size) in itertools.product(np.unique(own_class), searches)
             ]
         for own, size in searches:
             members = other[size_class == size]
-            reach = radii[own] + radii[members].max() + coincident
-            places = centroids
+            reach = piece_radii[own] + radii[members].max() + coincident
+            places, own_places = centroids[members], piece_centroids[own]
             if k == j:
                 # One radius for all of them, and planes as near as in _near_plane_candidates.
                 reach[:] = reach.max()
                 scale = reach[0] / (2.0 * near_faces.radius)
-                places = np.column_stack([centroids, planes * scale])
+                places = np.column_stack([places, planes[members] * scale])
+                own_places = np.column_stack([own_places, planes[part_of[own]] * scale])
             norm = 2.0 if k != j else np.inf
-            tree = cKDTree(places[members])
+            tree = cKDTree(places)
             counts = np.asarray(
-                tree.query_ball_point(places[own], reach, p=norm, return_length=True),
+                tree.query_ball_point(own_places, reach, p=norm, return_length=True),
                 dtype=np.int64,
             )
             hit = counts > 0
-            faces, reach, counts = own[hit], reach[hit], counts[hit]
+            faces, reach, counts, own_places = own[hit], reach[hit], counts[hit], own_places[hit]
             cumulative = np.cumsum(counts)
             start = 0
             while start < len(faces):
@@ -1080,7 +1151,7 @@ def _coplanar_partners(
                 stop = max(
                     int(np.searchsorted(cumulative, before + _CHUNK, side="right")), start + 1
                 )
-                near = tree.query_ball_point(places[faces[start:stop]], reach[start:stop], p=norm)
+                near = tree.query_ball_point(own_places[start:stop], reach[start:stop], p=norm)
                 add(
                     np.repeat(faces[start:stop], counts[start:stop]),
                     members[np.concatenate([np.asarray(n, dtype=np.int64) for n in near])],
@@ -1090,11 +1161,12 @@ def _coplanar_partners(
     partners = np.concatenate([p for _, p in found]) if found else np.zeros(0, dtype=np.int64)
     # Sorted, and each pair once: the search by boxes can find it twice. np.unique would hash the
     # keys, which takes many times longer than to sort them.
+    count = len(corners)
     keys = np.sort(faces * count + partners)
     keys = keys[np.r_[True, keys[1:] != keys[:-1]]] if len(keys) else keys
     faces, partners = keys // count, keys % count
-    start_of = np.zeros(count + 1, dtype=np.int64)
-    np.cumsum(np.bincount(faces, minlength=count), out=start_of[1:])
+    start_of = np.zeros(len(pieces) + 1, dtype=np.int64)
+    np.cumsum(np.bincount(faces, minlength=len(pieces)), out=start_of[1:])
     return start_of, partners
 
 
@@ -1412,7 +1484,7 @@ def _attribute(
     edge = min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE
     total_area = float(math.fsum(_Slenderness.of(triangles).areas))
     if bodies is not None:
-        triangles = bodies.corners
+        triangles = bodies.sampled
     samples = _SurfaceSamples.of(triangles, edge)
     # The sum of the pieces of a cut triangle can exceed its area by rounding.
     cut_away = max(total_area - math.fsum(samples.areas), 0.0)
