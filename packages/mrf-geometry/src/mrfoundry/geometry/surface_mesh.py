@@ -231,9 +231,15 @@ class SurfaceMesh:
     def with_import(self, source_unit: str, provenance: ProvenanceStep) -> SurfaceMesh:
         """Return this surface with the source unit and provenance of its import.
 
-        The coordinate arrays are shared, not copied (they are read-only).
+        The coordinate arrays are shared, not copied (they are read-only), and so are the shells
+        if the check of the import has found them.
         """
-        return replace(self, source_unit=source_unit, provenance=provenance)
+        # Imported here: the shells module builds on SurfaceMesh.
+        from mrfoundry.geometry.shells import with_known_shells
+
+        return with_known_shells(
+            self, lambda: replace(self, source_unit=source_unit, provenance=provenance)
+        )
 
     def to_trimesh(self) -> trimesh.Trimesh:
         """Return a trimesh copy of this surface (in meters)."""
@@ -408,8 +414,9 @@ def _inverted_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWar
 
     The advice for the whole surface would turn the correct bodies inside out when only some
     are inverted, even if those are larger and the signed volume of the surface is negative
-    (issue #2252). The whole surface is also named when no body is inverted but the surface
-    encloses no volume, for example because its voids are larger than the bodies.
+    (issue #2252). When no body is inverted but the surface encloses no volume, its voids are
+    larger than its bodies. One of them can be a body that faces inwards and lies partly in
+    another one: turning the whole surface would make a void of the correct body (issue #3030).
 
     A shell that faces inwards and lies inside no body is an inverted body, not a void
     (:mod:`mrfoundry.geometry.shells`), so the signed volume of the surface subtracts it.
@@ -422,7 +429,15 @@ def _inverted_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWar
         if shell.role is ShellRole.BODY and shell.volume_m3 <= 0.0
     ]
     bodies = sum(shell.role is ShellRole.BODY for shell in structure.shells)
-    if len(inverted) == bodies or (not inverted and mesh.volume_m3 <= 0.0):
+    if not inverted and mesh.volume_m3 <= 0.0:
+        return ImportWarning(
+            ImportWarningCode.INVERTED,
+            "the voids of the surface enclose at least as much volume as its bodies (the volume is "
+            "not positive), for example because voids overlap, or because a body whose normals "
+            "point inwards counts as a void: if one is meant as a body, reverse the normals of "
+            "that body in CAD, not those of the whole surface",
+        )
+    if len(inverted) == bodies:
         return ImportWarning(
             ImportWarningCode.INVERTED,
             "the surface is closed but its normals point inwards (volume is not positive)",
@@ -536,6 +551,9 @@ def _overlap_warning(
 
     A void whose normals point the wrong way has the same triangles as a body inside another one
     (issue #2522), so the text names both. The void comes first: merging the bodies deletes it.
+    The other way round, a body whose normals point the wrong way counts as a void when at least
+    half of its test points lie in another body, and is cut out of the metal (issue #3030). A sound
+    void that a body crosses is named in the same way: the shells do not tell them apart.
     """
     # Imported here: the shells module builds on SurfaceMesh.
     from mrfoundry.geometry.shells import ShellRole
@@ -544,12 +562,25 @@ def _overlap_warning(
     shells = [structure.shells[k] for k in overlapping]
     inverted = any(s.role is ShellRole.BODY and s.volume_m3 < 0.0 for s in shells)
     first = "first correct the bodies whose normals point inwards; then, " if inverted else ""
+    voids = sum(s.role is ShellRole.VOID for s in shells)
+    cut_out = ""
+    if voids:
+        what = (
+            "1 of them counts as a void because of the direction of its normals"
+            if voids == 1
+            else f"{voids} of them count as voids because of the direction of their normals"
+        )
+        cut_out = (
+            f"; {what}, and the analysis cuts {'it' if voids == 1 else 'them'} out of the metal "
+            "where no other body fills it: if one is meant as a body, reverse its normals"
+        )
     return ImportWarning(
         ImportWarningCode.OVERLAPPING_SHELLS,
         f"{len(overlapping)} of the {len(structure.shells)} closed shells of the surface "
-        "(separate bodies) intersect or lie inside one another; the analysis uses their "
-        "union, so a void whose normals point the wrong way is filled with metal, and the volume "
-        f"enclosed by the surface ({mesh.volume_m3:.6g} m3) is not that of the union; {first}if "
+        f"(separate bodies) intersect or lie inside one another{cut_out}; the analysis uses "
+        "the union of the bodies, so a void whose normals point the wrong way is filled with "
+        f"metal, and the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) is not that of "
+        f"the {'metal' if voids else 'union'}; {first}if "
         "one of them is meant as a void or the space of a core, its normals must point into the "
         "void: reverse them if they do not, and do not merge it, which would delete it; merge the "
         "other bodies in CAD if they form one casting, and import the model again",

@@ -791,8 +791,13 @@ counterpart on the other grid and, for every match, the offset (the distance fro
 h to the position region at h/2) is within its limit. The shift alone does not decide it (see the
 glossary), so each `match:` line also gives the offset and its limit, and the last lines give the
 largest of each and `result: converged` or `result: not converged: the hot spots depend on the
-grid`. The necks count as well (`the necks depend on the grid`): each `neck match:` line gives the
-radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
+grid`. When the two grids agree but the one at h/2 has a warning, the line is `result: no difference
+found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
+resolves is missing on both. A warning that some metal could belong to several zones does not count
+here. With warnings only about the grid at h the line stays `result: converged` and ends with `(the
+grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
+start with `at h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on
+the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones
 meet around a point, the position of the grid decides which of them touch, so a neck on one grid
@@ -826,7 +831,8 @@ For another route it is how much more than the smaller deficit the grid with tha
 most. For two deficits that are equal apart from rounding it is the smaller of the limits for a rise
 and for a fall.
 
-The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It is
+The `route result:` line is a verdict of its own; `result:` does not depend on the risers. Where the
+routes agree but `result:` is not `converged`, it is `no difference found, but not confirmed`. It is
 `not converged` when a zone is fed on one grid only, or when a largest deficit changes by more than
 its limit. A warning then names the zone, the routes and the deficits, and says what to do: a riser
 of its own for a zone fed on one grid only; otherwise plan for at least the larger deficit, or check
@@ -852,7 +858,7 @@ match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm,
 match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm
 neck match: zones 1-2 at h = zones 1-2 at h/2: radius 3 -> 4 mm, change 1 mm (limit 3.859 mm), true radius 0 to 6.464 mm by the grid at h, 3.606 to 5.732 mm at h/2
 largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
-result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the necks change by no more than their limits, which does not show that a radius is accurate (see the true radius that each grid allows)
+result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the necks change by no more than their limits, which does not show that a radius is accurate (see the true radius that each grid allows) (the grid at h has 1 warning)
 feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm
@@ -1570,6 +1576,8 @@ wrote cube.h5
 - **`note on body ...:`** comes for each riser that was solid before the last voxel of the casting. It
   compares the calculated times, without a threshold, and is no verdict: another riser may feed the
   part that freezes later, and a small difference can come from the voxels.
+  If the model of the casting holds separate bodies, the note adds that the riser is compared with all
+  of them together.
 - **`thermocouple ...:`** has the material that the point lies in, its highest temperature and that at
   the end. The whole curve is only in the results file; a `note:` says so when there is none.
 - **A model whose surface runs through itself**, or that has overlapping bodies in one file, is

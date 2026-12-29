@@ -547,6 +547,8 @@ def test_buttons_follow_the_zones_the_selection_and_the_job(analyzed: MainWindow
 def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     analyzed: MainWindow,
 ) -> None:
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
     _find(analyzed)
     panel = _panel(analyzed)
     _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
@@ -569,6 +571,24 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     assert "the offset is within its limit" in text
     assert "Not stored in the project" in text
     assert "No warnings." in text
+    assert "not confirmed" not in text
+    # a warning of the grid at h/2 makes the agreement doubtful, one at h is only counted (#2208)
+    warning = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity="hot_spot_unresolved_prominence",
+        value=0.0025,
+        message="raw",
+    )
+    doubtful = replace(comparison, fine=replace(comparison.fine, warnings=(warning,)))
+    panel.set_convergence(replace(result, comparison=doubtful))
+    text = panel.convergence_label.text()
+    assert "Result: no difference found, but not confirmed, because the check has" in text
+    assert "converged" not in text
+    coarse = replace(comparison, coarse=replace(comparison.coarse, warnings=(warning,)))
+    panel.set_convergence(replace(result, comparison=coarse))
+    text = panel.convergence_label.text()
+    assert "its position converged" in text
+    assert "The grid at h has warnings: 1." in text
 
 
 def test_routes_for_riser_zone_1_fill_the_route_table(analyzed: MainWindow) -> None:

@@ -741,7 +741,7 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   a result line. The result is that every hot spot has a counterpart on the other grid
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
-  that the hot spots depend on the grid, or that only the necks do. From 625 000 voxels in
+  that no difference was found but the finer grid has warnings, that the hot spots depend on the grid, or that only the necks do. From 625 000 voxels in
   the metal or 2.5 x 10^6 cells in the box around the solid, both at h, a question "Check
   convergence (h/2)" asks first. The
   check [can be canceled](#canceling-a-job) while it runs.

@@ -1242,6 +1242,27 @@ def test_the_html_page_has_the_section_of_the_printed_result(
     assert "not stored in the project" in page
 
 
+def test_a_placeholder_source_key_is_no_source_in_every_output(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #246: the page compares the keys of the inputs with those of the result.
+    given = ("FakeSolid2000", "FakeRatio2000")
+    texts = []
+    for name, keys in (("none", "[]"), ("todo", '["TODO"]')):
+        changes = _changed(*((f'["{key}"]', keys) for key in given))
+        inputs = _write(project, changes + FILTERS)
+        page, data = project.with_name(f"{name}.html"), project.with_name(f"{name}.json")
+        code, out, err = _main(
+            capsys, "gating", project, "--inputs", inputs, "--html", page, "--json", data
+        )
+        assert code == cli.EXIT_OK, err
+        written = json.loads(data.read_text("utf-8"))
+        assert written["inputs"]["density_solid"]["source_keys"] == []
+        assert "TODO</code>" not in page.read_text("utf-8")
+        texts.append((out.replace(name, ""), err))
+    assert texts[0] == texts[1]
+
+
 def test_the_html_page_says_that_the_gate_level_is_that_of_the_parting_plane(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

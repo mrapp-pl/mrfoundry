@@ -64,6 +64,7 @@ from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE, positive_len
 from mrfoundry.app.cli_gating import _require_replaceable, _same_file
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import (
     MaterialLoadError,
     ResolvedMaterial,
@@ -1002,7 +1003,11 @@ def _condition(condition: OuterCondition) -> str:
         return (
             f"{_shown(condition.heat_transfer_coefficient_w_per_m2_k)} W/(m2*K), environment "
             f"{_temperature(condition.environment_temperature_k)}, "
-            + ("no source" if "TODO" in condition.source else f"source {condition.source}")
+            + (
+                "no source"
+                if is_placeholder_key(condition.source)
+                else f"source {condition.source}"
+            )
         )
     return "plane of symmetry" if isinstance(condition, SymmetryPlane) else "adiabatic"
 
@@ -1169,6 +1174,7 @@ def _outcome(rows: SolidificationRows) -> str:
 def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> list[str]:
     """The printed lines of a result, without its warnings and the voxel size."""
     from mrfoundry.workflow import compare_risers_with_casting
+    from mrfoundry.workflow.solidification import SEPARATE_CASTINGS_QUANTITY
 
     inputs = run.provenance["inputs"]
     lines = [
@@ -1205,8 +1211,9 @@ def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> li
         else:
             text = f"{body.unfinished_percent} % not solid at the end"
         lines.append(f"{label} {text}, volume {body.volume_cm3} cm3")
+    separate = any(w.quantity == SEPARATE_CASTINGS_QUANTITY for w in run.warnings)
     for comparison in compare_risers_with_casting(run.bodies, run.result.end_time_s):
-        early = comparison.describe_early()
+        early = comparison.describe_early(separate_castings=separate)
         if early is not None:
             lines.append(f"note on body {comparison.name}: {early}")
     if rows.last_place is not None:
