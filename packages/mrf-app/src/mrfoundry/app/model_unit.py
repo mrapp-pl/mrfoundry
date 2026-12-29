@@ -73,7 +73,7 @@ def _no_unit_texts(imported: ImportResult) -> tuple[str, str]:
 
     The code of the warning is not enough: a file with units for some parts only has the same one.
     """
-    start = f"{imported.source_path.name} declares no length unit; "
+    start = "the model file declares no length unit; "
     return (
         f"{start}millimeters were assumed",
         f"{start}the requested unit '{imported.source_unit}' was used",
