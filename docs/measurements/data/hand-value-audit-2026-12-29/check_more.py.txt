@@ -1,0 +1,131 @@
+"""Hot spots, thinnest wall and report against own values: check_more.py CAD_DIR OUT_DIR HOT_SPOTS.csv
+
+The radius of a hot spot is that of the largest sphere that fits into the metal there. Here it
+comes from the exact distance to the triangles of the STL file, climbed to its nearest peak.
+``at_point`` is that distance at the printed position. Models with overlapping or damaged bodies
+are left out, because some of their triangles are not a surface of the metal.
+"""
+
+import csv
+import json
+import math
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+import trimesh
+
+CAD, OUT = Path(sys.argv[1]), Path(sys.argv[2])
+LEFT_OUT = re.compile(r"O1[1-8]b?|N03|N04|N01|N02|N06|N09")
+PER_UNIT_MM = {"mm": 1.0, "in": 25.4}
+
+
+def distance(points, a, b, c):
+    """Smallest distance of each point to the triangles a, b, c."""
+    result = []
+    ab, ac, normal = b - a, c - a, np.cross(b - a, c - a)
+    square = np.einsum("ij,ij->i", normal, normal)
+    for p in points:
+        ap = p - a
+        w = np.einsum("ij,ij->i", np.cross(ab, ap), normal) / square
+        v = np.einsum("ij,ij->i", np.cross(ap, ac), normal) / square
+        flat = np.abs(np.einsum("ij,ij->i", ap, normal)) / np.sqrt(square)
+        best = np.min(flat, where=(v >= 0) & (w >= 0) & (v + w <= 1), initial=np.inf)
+        for start, edge in ((a, ab), (a, ac), (b, c - b)):
+            along = np.einsum("ij,ij->i", p - start, edge) / np.einsum("ij,ij->i", edge, edge)
+            off = p - start - np.clip(along, 0, 1)[:, None] * edge
+            best = min(best, np.sqrt(np.einsum("ij,ij->i", off, off).min()))
+        result.append(best)
+    return np.array(result)
+
+
+def climb(point, triangles, reach):
+    """The peak of the distance near a point, by a random search with shrinking steps."""
+    random = np.random.default_rng(0)
+    best, step = distance([point], *triangles)[0], reach
+    while step > 1e-4:
+        trial = point + random.normal(size=(60, 3)) * step
+        value = distance(trial, *triangles)
+        if value.max() > best + 1e-9:
+            point, best = trial[value.argmax()], value.max()
+        else:
+            step /= 1.5
+    return best
+
+
+rows = []
+for row in json.loads((CAD / "castings.json").read_text()):
+    log = OUT / f"{row['name']}.stl.log"
+    if LEFT_OUT.match(row["name"]) or not log.exists():
+        continue
+    text = log.read_text()
+    mesh = trimesh.load(CAD / f"{row['name']}.stl")
+    points = mesh.triangles * PER_UNIT_MM[row["unit"]]
+    points = points[
+        np.linalg.norm(np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]), axis=1)
+        > 0
+    ]
+    triangles = points[:, 0], points[:, 1], points[:, 2]
+    edges = [float(e) for e in re.search(r"^spacing: (.*) mm", text, re.M)[1].split(" x ")]
+    diagonal = float(np.linalg.norm(edges if len(edges) == 3 else edges * 3))
+    zone = r"^zone (\d+): position \((\S+), (\S+), (\S+)\) mm, r = (\S+) mm"
+    for number, *position, radius in re.findall(zone, text, re.M):
+        place, radius = np.array([float(q) for q in position]), float(radius)
+        here = distance([place], *triangles)[0]
+        peak = climb(place, triangles, diagonal / 2)
+        rows.append(
+            {
+                "casting": row["name"],
+                "zone": number,
+                "r_mm": radius,
+                "at_point_mm": round(here, 3),
+                "peak_mm": round(peak, 3),
+                "low_by_diagonals": round((peak - radius) / diagonal, 3),
+            }
+        )
+# Thinnest wall by hand. N15 is left out: a cone has no single wall. In the others it is the
+# thickness of a plate or bar, the diameter of a round part or the metal between two surfaces.
+WALLS_MM = {
+    "O01": 40, "O02": 40, "O03": 8, "O04": 8, "O05": 8, "O06": 8, "O07": 8, "O08": 8, "O09": 6,
+    "O10": 6, "O11": 20, "O12": 60, "O13a": 40, "O13b": 40, "O14a": 30, "O14b": 30, "O15": 30, "O16": 40, "O17a": 10,
+    "O18a": 10, "O19": 38.1, "O20": 20, "O21": 10, "O22": 30, "O23": 60, "O24": 30, "N01": 60,
+    "N02": 40, "N03": 60, "N04": 10, "N05": 9, "N06": 40, "N07": 8, "N08": 30, "N10": 30,
+    "N11": 60, "N12": 40, "N13": 100, "N14": 40,
+}  # fmt: skip
+# Radius of the neck by hand. In N04 and N05 it lies in the middle of an edge of the cube, where a
+# sphere touches two faces and the voids: (40 - r)^2 + (50 - r)^2 = (30 + r)^2 for N04 and
+# 22.5^2 + (50 - r)^2 = (18 + r)^2 for N05, in mm. Necks across the middle are left out.
+NECKS_MM = {
+    "N04": 120 - math.sqrt(11200), "N05": 2682.25 / 136, "N10": 15, "O09": 3, "O10": 3,
+    "O17a": 10, "O18a": 10, "O20": 20, "O21": 5, "O23": 30,
+}  # fmt: skip
+ACROSS_THE_MIDDLE = {("N04", "1-4"), ("N04", "2-3"), ("N05", "1-4"), ("N05", "2-3")}
+
+walls, necks = [], []
+for log in sorted(OUT.glob("*.log")):
+    name, text = log.name.split("_")[0], log.read_text()
+    wall = re.search(r"^thinnest wall: (\S+) mm ± (\S+) mm", text, re.M)
+    if name in WALLS_MM and wall:
+        value, band = float(wall[1]), float(wall[2])
+        # The printed digits are rounded, so half of the last one is allowed.
+        last = 0.5 * 10.0 ** -len(wall[1].partition(".")[2])
+        walls.append((log.stem, WALLS_MM[name], value, abs(value - WALLS_MM[name]) <= band + last))
+    line = r"^neck match: zones (\S+) at h.*?true radius (\S+) to (\S+) mm by .*?, (\S+) to (\S+) mm at"
+    for pair, low, high, fine_low, fine_high in re.findall(line, text, re.M):
+        if name in NECKS_MM and (name, pair) not in ACROSS_THE_MIDDLE:
+            r = NECKS_MM[name]
+            inside = float(low) <= r <= float(high), float(fine_low) <= r <= float(fine_high)
+            necks.append((log.stem, pair, round(r, 2), low, high, fine_low, fine_high, *inside))
+print(f"thinnest wall: {sum(w[-1] for w in walls)} of {len(walls)} within the printed range")
+print(*[w for w in walls if not w[-1]], sep="\n")
+print(
+    f"necks: {sum(n[-2] for n in necks)} at h and {sum(n[-1] for n in necks)} at h/2 of {len(necks)}"
+)
+print(*[n for n in necks if not (n[-1] and n[-2])], sep="\n")
+with open(sys.argv[3], "w", newline="") as file:
+    writer = csv.DictWriter(file, rows[0], lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+for r in rows:
+    print(*r.values(), sep=" | ")

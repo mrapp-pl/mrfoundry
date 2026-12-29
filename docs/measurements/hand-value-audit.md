@@ -23,6 +23,9 @@ feeding 4. All castings, densities and process values are invented. No measured 
   The user guide says so.
 - **Masses, yield, pour time, effective head and choke** (33 models): at most 0.05 %.
 - **Riser diameter, height, volume and feed volume check** (43 sizes): no difference beyond the printed digits.
+- **Thinnest wall, hot spots, necks and the comparison with a finer grid** also agree with the values by hand, within the
+  ranges that the program or the user guide gives. On the automatic grid these ranges are wide (see below).
+- **The HTML report** shows the same numbers as the command line.
 - **One half casting** cut at its plane of symmetry freezes in `mrf solidify` in the same time as the whole one.
 
 ## Modulus where the difference is above 0.1 %
@@ -90,6 +93,31 @@ The same castings were also run on an older state: commit 06531399 of a branch, 
   in a tray 406 cm³ and the others 45 cm³. Each of these runs warns that the grid cannot decide where the metal belongs,
   and the moduli of the thick parts agree within 1.3 %. This is known (#2518, #2209).
 
+## Thinnest wall, hot spots, finer grid and report
+
+72 of the 74 runs of the first part were repeated with `mrf hot-spots --convergence` and `mrf report`. The two others would
+need more cells at half the voxel edge than the limit allows.
+
+| What | Compared | Result |
+|---|---:|---|
+| Thinnest wall | 68 | all within the printed uncertainty |
+| Radius of a neck, at h and at h/2 | 48 | all within the printed range, on both grids |
+| Radius of a hot spot against the largest sphere that fits there | 35 | 0 to 0.34 voxel diagonals too small |
+| Numbers in the HTML report against `mrf analyze` | 432 | all the same |
+
+- **Thinnest wall:** the uncertainty is often a third of the value, for example 40 ± 13 mm for a block of 40 mm. The
+  estimate itself is at most 12.5 % off, with one exception: the 40 mm block with a sunk riser gets 56 ± 16 mm, which just
+  reaches the true value.
+- **Radius of a hot spot:** it is measured at a voxel center, so it is never too large and at most half a voxel diagonal too
+  small. The user guide says so, but `mrf hot-spots` does not print it. **On the coarse automatic grid that is a lot:** 16.7 mm
+  instead of 20 mm for a block of 120 x 80 x 40 mm, and 29.3 mm instead of 36.8 mm for a truncated cone. The exception is
+  the gap of 1 mm, which the grid closes: there the radius belongs to the joined body.
+- **Finer grid:** 67 of 72 runs converged. The other five are right to say that they did not. Two are the gap of 1 mm. Two
+  are the bar with a slight swelling, which only the finer grid lists as a hot spot of its own. The last is the cube with
+  overlapping voids as STL, where 4 hot spots become 8.
+- **Not compared:** the necks across the middle of the cubes with voids, where four zones meet in one point, the wall of
+  the truncated cone, and the hot spots of models whose bodies touch, overlap or are damaged.
+
 ## Known limits that showed up
 
 - **The automatic grid can be far too fine.** A cube with two separate spherical voids got 0.26 mm voxels as STL and 1.1 mm as
@@ -100,7 +128,7 @@ The same castings were also run on an older state: commit 06531399 of a branch, 
 
 ## Not covered
 
-The desktop app, the report, Windows, `--convergence`, the thinnest wall, and STEP models far from the origin or with a finer
+The desktop app, the PDF report, Windows, and STEP models far from the origin or with a finer
 mesh, except for one casting 6 m away. Solidification times were not compared with hand values: both runs warn that 5 mm
 voxels are far too coarse for the sand, so only the equality of half and whole counts.
 
@@ -117,6 +145,9 @@ python run_mrf.py PATH_TO_MRF cad out 1 N09_cell_limit   # several minutes and G
 python check.py cad out results.csv
 python check_riser.py PATH_TO_MRF cad
 python sunk_risers.py PATH_TO_MRF 60      # writes sunk_risers.csv
+python run_more.py PATH_TO_MRF cad more 3 # finer grid and report, about 4 minutes
+python check_more.py cad more hot_spots.csv
+python check_report.py more
 ```
 
 Compare `results.csv` with `results_320743d2.csv`. The formulas were checked with the exact solids of the CAD kernel and
