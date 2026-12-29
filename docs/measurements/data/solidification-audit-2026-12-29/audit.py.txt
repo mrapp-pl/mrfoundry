@@ -9,7 +9,7 @@ Parts: plate, steep, estimate, open, bodies, half, files, pockets, stop. Without
 
 It uses the program like a person does: it writes models, a foundry profile and input files, calls
 ``mrf`` as a separate process, and reads the printed lines and the results file. The references
-share no code with ``mrfoundry``:
+share no code with ``mrfoundry`` (the second takes its enthalpy table from the first):
 
 * ``tools/radial_solidification.py``: one-dimensional, implicit in time, graded shells;
 * ``reference_3d`` below: three-dimensional. It builds its own grid from the boxes of the model.
@@ -444,9 +444,12 @@ def bodies(work: Path) -> None:
                 level = 90.0 if open_top else None
                 times, part = reference_3d(c, voxel, SAND_MM, open_level_mm=level)
                 stored = run.array("material_ids").transpose(2, 1, 0)  # the file has z first
-                same = part.shape == stored.shape and all(
-                    len(np.unique(stored[part == n])) == 1 for n in np.unique(part)
-                )
+                text = run.array("run_json").item().decode()
+                names = dict(re.findall(r'"material_id":(\d+),"material":"(\w+)"', text))
+                same = part.shape == stored.shape
+                for n in np.unique(part) if same else ():
+                    material = {-1: "sand", -2: "iron"}.get(int(n), "alloy")
+                    same = same and {names[str(k)] for k in np.unique(stored[part == n])} == {material}
                 print(f"  separate 3D program: {shown(times)}; largest difference"
                       f" {largest(run.times, times)}; same material in every cell: {same}")  # fmt: skip
                 lost, taken, out = heat_balance(run)
@@ -549,8 +552,9 @@ def stop(work: Path) -> None:
     done = np.isfinite(a)
     print(f"  cells solid at the stop: {done.sum()} of {np.isfinite(b).sum()};"
           f" largest difference from the whole run {np.abs(a[done] - b[done]).max():.1e} s")  # fmt: skip
-    for args, what in ((["-o", "part.h5"], "the same name"), (["-o", "c.mrcast", "--force"], "the project"),
-                       (["-o", "in.toml", "--force"], "the input file"), (["-o", "no/r.h5"], "a missing folder")):  # fmt: skip
+    for args, what in ((["-o", "part.h5"], "the same name"), (["-o", "c.mrcast"], "the project"),
+                       (["-o", "c.mrcast", "--force"], "the project with --force"), (["-o", "in.toml"], "the input file"),
+                       (["-o", "in.toml", "--force"], "the input file with --force"), (["-o", "no/r.h5"], "a missing folder")):  # fmt: skip
         begin = time.perf_counter()
         code, out = mrf("solidify", "c.mrcast", "--inputs", "in.toml", "--profile", "profile", "--yes", *args, cwd=c.dir)
         print(f"  results to {what}: exit code {code} after {time.perf_counter() - begin:.1f} s: {out.strip().splitlines()[-1][:150]}")
@@ -560,7 +564,10 @@ def stop(work: Path) -> None:
     from mrfoundry.solid import load_solidification_result
 
     again = load_solidification_result(c.dir / "whole.h5")
-    print(f"  opened again: {len(again.warnings)} warnings in the file, {len(whole.warnings)} printed")
+    kept = [w.message for w in again.warnings]
+    word_for_word = sum(w in kept for w in whole.warnings)
+    print(f"  opened again: {len(kept)} warnings in the file, {len(whole.warnings)} printed,"
+          f" {word_for_word} of them word for word the same")  # fmt: skip
 
 
 def estimate(work: Path) -> None:
@@ -571,15 +578,20 @@ def estimate(work: Path) -> None:
         begin = time.perf_counter()
         run = subprocess.Popen(
             [MRF, "solidify", "c.mrcast", "--inputs", "in.toml", "--profile", "profile", "--yes", "-o", "r.h5", "--force"],
-            cwd=c.dir, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            cwd=c.dir, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )  # fmt: skip
         assert run.stdout
-        text = run.stdout.read()
-        _, status, usage = os.wait4(run.pid, 0)
-        run.returncode = os.waitstatus_to_exitcode(status)
+        text, peak_kb = "", 0
+        # The peak memory from the process itself: ru_maxrss would start with that of this script.
+        while run.poll() is None:
+            if select.select([run.stdout], [], [], 0.05)[0]:
+                text += os.read(run.stdout.fileno(), 65536).decode()
+            found = re.search(r"VmHWM:\s+(\d+)", Path(f"/proc/{run.pid}/status").read_text())
+            peak_kb = max(peak_kb, int(found[1]) if found else 0)
+        text += run.stdout.read().decode()
         lines = " | ".join(re.findall(r"^estimate (.*)$", text, re.M))
         print(f"{voxel} mm: {lines}")
-        print(f"  measured: {time.perf_counter() - begin:.1f} s for the whole command, {usage.ru_maxrss * 1024 / 1e6:.0f} MB for the whole program")
+        print(f"  measured: {time.perf_counter() - begin:.1f} s for the whole command, {peak_kb * 1024 / 1e6:.0f} MB for the whole program")
 
 
 def on_a_terminal(command: list[str], cwd: Path, answer: str, stop_after_s: float) -> tuple[str, int]:
@@ -609,5 +621,9 @@ PARTS = {"plate": plate, "steep": steep, "estimate": estimate, "open": open_, "b
 
 if __name__ == "__main__":
     target = Path(sys.argv[1]).resolve()
+    cpu = re.search(r"model name\s*: (.*)", Path("/proc/cpuinfo").read_text())
+    print(f"Python {sys.version.split()[0]}, {os.cpu_count()} processor threads, {cpu[1] if cpu else 'processor unknown'}")
+    begin = time.perf_counter()
     for part_name in sys.argv[2:] or PARTS:
         PARTS[part_name](target)
+    print(f"\n{(time.perf_counter() - begin) / 60:.0f} minutes")

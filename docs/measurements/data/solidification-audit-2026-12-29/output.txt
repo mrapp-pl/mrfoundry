@@ -1,3 +1,5 @@
+$ python audit.py WORK plate steep open bodies half files pockets stop
+Python 3.13.18, 4 processor threads, Intel(R) Xeon(R) Processor @ 2.30GHz
 
 ## plate: endless plate of 20 mm in 100 mm of sand, four sides are planes of symmetry
 one-dimensional reference: 187.36 s
@@ -17,14 +19,6 @@ one-dimensional reference: 187.36 s
   8 voxels: 148.6 s, +5.05 %; grid warning: up to 27 %
   16 voxels: 143.4 s, +1.38 %; grid warning: none
 
-## estimate: memory and duration before the run against the run, end time near the freezing time
-5.0 mm: cells: 87040, 8832 of them metal | memory: 6.9 MB | time steps: at most 2267 of 0.15 s | duration: at most about 1.847 s on this computer
-  measured: 3.7 s for the whole command, 214 MB for the whole program
-2.5 mm: cells: 696320, 70656 of them metal | memory: 55.1 MB | time steps: at most 8800 of 0.0375 s | duration: at most about 53.81 s on this computer
-  measured: 54.7 s for the whole command, 214 MB for the whole program
-2.0 mm: cells: 1360000, 138000 of them metal | memory: 107.4 MB | time steps: at most 13750 of 0.024 s | duration: at most about 166.3 s (2.772 min) on this computer
-  measured: 170.1 s for the whole command, 244 MB for the whole program
-
 ## open: plate that loses heat only through its open top, against a closed formula
 closed formula: 529.36 s
 5.0 mm: 529.5 s, +0.03 %
@@ -35,7 +29,7 @@ closed formula: 529.36 s
   separate 3D program: casting 336.6 s, riser 1 324.7 s, riser 2 324.7 s; largest difference 0.016 %; same material in every cell: True
   heat at the end, from the fields: metal lost 3494.42 kJ, mold took 3494.42 kJ, left through the open sides 0.00 kJ; sum off by -0.000 kJ
   warnings: the materials come from the foundry profile 'audit' r1, which is a draft: its values are n; contact_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature); contact_iron.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature); the heat that evaporates moisture in sand is not modeled; it counts only if the specific h; the outer mold cells warmed by up to 33.0376 K before all metal was solid, more than the a; the grid is coarse for the heat that sand takes up: its heated layer was about 2.6 voxels ; 0.000747 m3 of the solid metal (67.7%) froze in a zone less than 4 voxels wide. The time b
-2.5 mm: casting 324.5 s, riser 1 313.7 s, riser 2 313.7 s; 88 s of work
+2.5 mm: casting 324.5 s, riser 1 313.7 s, riser 2 313.7 s; 102 s of work
   warnings: the materials come from the foundry profile 'audit' r1, which is a draft: its values are n; contact_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature); contact_iron.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature); the heat that evaporates moisture in sand is not modeled; it counts only if the specific h; the outer mold cells warmed by up to 28.4828 K before all metal was solid, more than the a; 0.000333313 m3 of the solid metal (30.2%) froze in a zone less than 4 voxels wide. The tim
 
 ## bodies: plate 240 x 120 x 30 mm, two risers, the first with an open top, three chills
@@ -43,16 +37,16 @@ closed formula: 529.36 s
   separate 3D program: casting 340.5 s, riser 1 333.7 s, riser 2 288.4 s; largest difference 0.011 %; same material in every cell: True
   heat at the end, from the fields: metal lost 3387.42 kJ, mold took 3291.73 kJ, left through the open sides 95.69 kJ; sum off by -0.000 kJ
   warnings: the materials come from the foundry profile 'audit' r1, which is a draft: its values are n; contact_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature); contact_iron.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature); the heat that evaporates moisture in sand is not modeled; it counts only if the specific h; 0.002 m2 of metal surface is open; insulating and exothermic covers are not modeled, only ; the outer mold cells warmed by up to 34.081 K before all metal was solid, more than the ac; the grid is coarse for the heat that sand takes up: its heated layer was about 2.6 voxels ; 0.00072275 m3 of the solid metal (67.9%) froze in a zone less than 4 voxels wide. The time
-2.5 mm: casting 329.4 s, riser 1 323.6 s, riser 2 278.9 s; 67 s of work
+2.5 mm: casting 329.4 s, riser 1 323.6 s, riser 2 278.9 s; 68 s of work
   warnings: the materials come from the foundry profile 'audit' r1, which is a draft: its values are n; contact_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature); contact_iron.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature); the heat that evaporates moisture in sand is not modeled; it counts only if the specific h; 0.002 m2 of metal surface is open; insulating and exothermic covers are not modeled, only ; the outer mold cells warmed by up to 29.7598 K before all metal was solid, more than the a; 0.000314625 m3 of the solid metal (29.6%) froze in a zone less than 4 voxels wide. The tim
 
 ## half: the same plate cut at one and at two planes of symmetry
-half: casting 336.6 s, riser 1 324.6 s, riser 2 324.6 s; largest difference from the whole 0.000 %; 3 s instead of 5 s of work
-quarter: casting 336.6 s, riser 1 324.6 s; largest difference from the whole 0.000 %; 2 s instead of 5 s of work
+half: casting 336.6 s, riser 1 324.6 s, riser 2 324.6 s; largest difference from the whole 0.000 %; 3 s instead of 4 s of work
+quarter: casting 336.6 s, riser 1 324.6 s; largest difference from the whole 0.000 %; 2 s instead of 4 s of work
 the quarter with smaller voxels:
   5.0 mm: casting 336.6 s, riser 1 324.6 s; grid warning: yes; 2 s of work
-  2.5 mm: casting 324.5 s, riser 1 313.7 s; grid warning: no; 15 s of work
-  1.25 mm: casting 320.8 s, riser 1 311 s; grid warning: no; 263 s of work
+  2.5 mm: casting 324.5 s, riser 1 313.7 s; grid warning: no; 16 s of work
+  1.25 mm: casting 320.8 s, riser 1 311 s; grid warning: no; 327 s of work
 
 ## files: STEP instead of STL, order of the bodies, two risers in one file, threads
 STEP against STL: 0.000 %
@@ -78,17 +72,34 @@ separate 3D program at 5 mm: casting 379.6 s, riser 1 391.6 s 0.011 %
 ## stop: Ctrl-C, the results file afterwards, a second run
 Ctrl-C after 8 s: exit code -2
   result: INCOMPLETE, stopped by Ctrl-C before all metal was solid
-  stopped by Ctrl-C at: 49.2 s
-  all metal solid after: not reached; 86.0 % of the metal was not solid at 49.2 s
-  casting: 85.5 % not solid at the end, volume 864 cm3
-  body riser 1: riser, 87.8 % not solid at the end, volume 120 cm3
-  body riser 2: riser, 87.8 % not solid at the end, volume 120 cm3
+  stopped by Ctrl-C at: 51.34 s
+  all metal solid after: not reached; 85.4 % of the metal was not solid at 51.34 s
+  casting: 84.9 % not solid at the end, volume 864 cm3
+  body riser 1: riser, 87.4 % not solid at the end, volume 120 cm3
+  body riser 2: riser, 87.4 % not solid at the end, volume 120 cm3
   wrote part.h5
   error: interrupted
-  cells solid at the stop: 9900 of 70656; largest difference from the whole run 0.0e+00 s
+  cells solid at the stop: 10284 of 70656; largest difference from the whole run 0.0e+00 s
   results to the same name: exit code 1 after 0.4 s: error: results file already exists: part.h5 (use --force)
   results to the project: exit code 1 after 0.4 s: error: the results file must differ from the project file: c.mrcast
+  results to the project with --force: exit code 1 after 0.4 s: error: the results file must differ from the project file: c.mrcast
   results to the input file: exit code 1 after 0.4 s: error: the results file must differ from the input file: in.toml
+  results to the input file with --force: exit code 1 after 0.4 s: error: the results file must differ from the input file: in.toml
   results to a missing folder: exit code 1 after 0.4 s: error: output folder not found: no
   last time printed 324.5 s, in the file 324.465 s
-  opened again: 6 warnings in the file, 6 printed
+  opened again: 6 warnings in the file, 6 printed, 5 of them word for word the same
+
+19 minutes
+
+$ python audit.py WORK estimate
+Python 3.13.18, 4 processor threads, Intel(R) Xeon(R) Processor @ 2.30GHz
+
+## estimate: memory and duration before the run against the run, end time near the freezing time
+5.0 mm: cells: 87040, 8832 of them metal | memory: 6.9 MB | time steps: at most 2267 of 0.15 s | duration: at most about 1.843 s on this computer
+  measured: 3.5 s for the whole command, 142 MB for the whole program
+2.5 mm: cells: 696320, 70656 of them metal | memory: 55.1 MB | time steps: at most 8800 of 0.0375 s | duration: at most about 51.86 s on this computer
+  measured: 53.8 s for the whole command, 191 MB for the whole program
+2.0 mm: cells: 1360000, 138000 of them metal | memory: 107.4 MB | time steps: at most 13750 of 0.024 s | duration: at most about 161.8 s (2.696 min) on this computer
+  measured: 173.3 s for the whole command, 246 MB for the whole program
+
+4 minutes
