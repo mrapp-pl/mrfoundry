@@ -727,7 +727,8 @@ def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
         "took about 5.0 to 41.4 s on the measurement computer for shapes with few triangles and "
         "1 million inside voxels or more at h; a model with many triangles can take longer, even "
         "with fewer voxels; memory estimate about 1.1 GiB, from the cells of the box and the "
-        "inside voxels at h; the figures come from one computer only and are a rough guide\n"
+        "inside voxels at h; each figure comes from one computer only and is a rough guide: a "
+        "slower computer takes longer\n"
     )
 
 

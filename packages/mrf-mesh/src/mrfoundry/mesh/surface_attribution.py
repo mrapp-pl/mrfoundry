@@ -102,8 +102,8 @@ on the same side, within :data:`_COINCIDENT_CONTACTS` contact tolerances across 
 :data:`_BESIDE_CONTACTS` along it). The first is some way above the offset of the
 material test of :func:`material_surface`, which leaves out the copies that lie deeper, so of two
 bodies one copy counts at any distance (issue #2684). Only the cut surface is looked at, so of many
-copies next to each other the first that is not inside another one always counts. Voids that
-overlap are not covered: farther apart than this, the surface of each counts (issue #2685). The
+copies next to each other the first that is not inside another one always counts. The surface of a
+void inside another void has no metal on either side and is no cut surface (issue #2685). The
 triangles of earlier shells in the same plane as a triangle are found once, from the triangles,
 allowing for the tilt that rounding gives the normal of a long, narrow triangle and, far from the
 origin, for the facets of a shared curved surface that do not line up
@@ -304,8 +304,8 @@ class SurfaceAttribution:
         border_width_voxels: Largest edge of a sub-triangle in smallest voxel edges, where
             :data:`MAX_SURFACE_SAMPLES` makes it larger than one: the borders between the
             regions, and around faces drawn twice in one plane, are resolved to this width.
-            1 also when one region is the whole casting, no two bodies are near each other and
-            none runs through itself, because then there is no such border.
+            1 also when one region is the whole casting, no two bodies and no two voids are near
+            each other and none runs through itself, because then there is no such border.
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
             "Internal surface"). If not, the internal surface is part of the areas above. Also
             true for bodies that are apart from each other, which have no internal surface.
@@ -803,13 +803,13 @@ class _Bodies:
 
     @property
     def has_borders(self) -> bool:
-        """Whether a border between cooling and internal surface is possible: two bodies are near
-        each other (their boxes meet), so that surface of one can lie inside the other, or a shell
-        runs through itself. The surface of any other void alone has none."""
+        """Whether a border between cooling and internal surface is possible: two bodies, or two
+        voids, are near each other (their boxes meet), so that surface of one can lie inside the
+        other, or a shell runs through itself. A void near a body only has none."""
         if self.crossed.any():
             return True
         body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
-        return bool(self.meeting[np.ix_(body, body)].any())
+        return bool((self.meeting & (body[:, None] == body[None, :])).any())
 
     def second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
