@@ -752,9 +752,7 @@ panel says so.
 **A question before a large convergence check.** The check at h/2 builds a grid with about
 eight times as many cells (the cube of the refinement factor, 2). The app asks first when the grid
 at h has at least 625 000 voxels in the metal or at least 2.5 x 10^6 cells in the box around the
-solid: the limits of the step above, divided by 8. When the grid at h/2 would have more than 100 million
-cells, the check cannot run: the app then says so at once ("Convergence check failed") and does not ask.
-The dialog is titled "Check convergence (h/2)"
+solid: the limits of the step above, divided by 8. The dialog is titled "Check convergence (h/2)"
 and has the buttons Yes and No (No is the default). Its text gives:
 
 - the size that caused the question: "At h/2 the solid has about N voxels: M at h times 8, the cube
@@ -779,6 +777,9 @@ and has the buttons Yes and No (No is the default). Its text gives:
   126 440, or with more than 9 650 330 cells in the box is outside the measured sizes;
 - at the end, "Each figure comes from one computer only and is a rough guide: a
   slower computer takes longer. Continue?".
+
+When the grid at h/2 would have more than 100 million cells, the check cannot run. The app then does
+not ask: it says so at once, in a message titled "Convergence check failed".
 
 The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
 the hot spots on both, and the comparison

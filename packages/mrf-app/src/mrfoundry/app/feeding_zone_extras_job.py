@@ -55,11 +55,11 @@ def convergence_cell_limit_error(
     """The error of a convergence check whose grid at h/2 is over the cell limit, else ``None``.
 
     ``spacing_m`` is the voxel spacing h of the shown analysis. Only the layout of the finer grid is
-    calculated, as the grid generator does it for :func:`run_hot_spot_convergence`, so this takes no
-    time and can come before any question about the cost. Eight times the cells at h is not the
-    number at h/2: the empty layers around the solid do not grow with it (issue #3065). The text is
-    that of the generator. A grid that cannot be laid out at all gives ``None``: the check itself
-    then says why.
+    calculated, as the grid generator does it for :func:`run_hot_spot_convergence`, so this takes
+    well under a second and can come before any question about the cost. Eight times the cells at h
+    is not the number at h/2: the empty layers around the solid do not grow with it (issue #3065).
+    The text is that of the generator. A grid that cannot be laid out at all gives ``None``: the
+    check itself then says why.
     """
     corners_m = mesh.triangles_m.reshape(-1, 3)
     fine_spacing_m = [step / REFINEMENT_FACTOR for step in spacing_m]
