@@ -1,0 +1,8 @@
+import sys,time,json,pickle,collections,numpy as np
+sys.path.insert(0,'.'); from tips import narrow
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.shells import find_shells
+from mrfoundry.mesh.generate import _FillSource
+def tips(V,F,below,grow=(2,)):
+    src=_FillSource.of(SurfaceMesh.from_arrays(V,F,merge_vertices=False)); t=time.perf_counter()
+    return *narrow(np.asarray(src.triangles_m),below,grow=grow,inward=src.inward_normals,on_boundary=src.on_boundary),time.perf_counter()-t

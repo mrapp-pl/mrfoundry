@@ -1,0 +1,10 @@
+import sys; sys.path.insert(0,'.'); src=open('thin.py').read().split("out=[]")[0]; exec(src)
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone as Cone
+from tips import narrow
+for w in(0,15,30,45,60):
+    a=np.radians(w); d=(np.sin(a),0,-np.cos(a)); tip=np.array([0,0,6.]); r=5; h=r/np.tan(np.radians(59)); b=tip-np.array(d)*h
+    cone=Cone(gp_Ax2(gp_Pnt(*b),gp_Dir(*d)),r,0,h).Shape(); hole=Fuse(cyl(*b,r,200,tuple(-np.array(d))),cone).Shape()
+    m=mesh(cut(box(-60,-60,0,120,120,40),hole)); T=m.triangles*1e-3
+    # by hand: 6 below the tip, or less where the shoulder of the drill is lower
+    low=min(6,m.vertices[(m.vertices[:,2]>.01)&(m.vertices[:,2]<39)][:,2].min())
+    print('tilt',w,'by hand %.2f'%low,{str(g):(lambda L:round(L.min()*1e3,2) if len(L) else None)(narrow(T,.027,grow=g)[0]) for g in((),(1,2),(2,))})

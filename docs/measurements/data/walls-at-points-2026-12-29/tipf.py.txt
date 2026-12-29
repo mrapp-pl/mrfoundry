@@ -1,0 +1,23 @@
+import sys,time,json,pickle,collections,numpy as np
+sys.path.insert(0,"."); from tipf2 import tips
+from scipy.spatial.transform import Rotation
+import re
+seed2=re.search(r'default_rng\(\[(\d+)',open('run2.py').read()).group(1)
+for corp,res,sd in (('corpus.pkl','v8.jsonl',2702),('corpus2.pkl','n8.jsonl',int(seed2))):
+    R=collections.defaultdict(dict)
+    for r in map(json.loads,open(res)): R[r['name']][r['pose']]=r
+    C=collections.Counter(); by=collections.defaultdict(list); tt=0; mx=(0,)
+    for i,(g,name,v,f,wall) in enumerate(pickle.load(open(corp,'rb'))):
+        for pose in (0,2,3,4):
+            r=R[name].get(pose)
+            if not r or r.get('wall') is None: continue
+            v=np.asarray(v); f=np.asarray(f); rot=Rotation.random(random_state=pose).as_matrix() if pose else np.eye(3)
+            u=r['unc'] if r['unc'] is not None else 2*r['h']; below=(r['wall']-u)*1e-3
+            if below<=0: continue
+            L,p,q,k,n,s=tips(v@rot.T,f,below); tt+=s; mx=max(mx,(s,name,len(f)))
+            right=wall is not None and abs(r['wall']-wall)<=u+1e-3; st=('right' if right else 'wrong' if wall else 'no hand')+(', warned' if r['warnings'] else ', silent')
+            C[st,'tips' if len(L) else '-']+=1
+            if len(L): by[st,name].append((round(L.min()*1e3,2),'t%.1f±%.1f'%(r['wall'],u),wall,int(k[L.argmin()]),len(L)))
+    print(corp,'time %.0f s'%tt,'slowest',mx)
+    for x in sorted(C.items()): print('  ',x)
+    for x,y in sorted(by.items()): print('     ',x,y[:2],len(y))

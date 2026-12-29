@@ -1,0 +1,91 @@
+"""Prototype: narrow places under the points, the inward edges and the triangles of a mesh, whatever their share of the surface.
+
+From a point p of the surface a ball grows into the metal (shrinking-ball method) until it touches the surface at q. If p and q are
+opposite each other, that is if the ball over pq holds no other surface, |pq| is a wall. At an edge or a point of the mesh the
+direction is free, so it turns toward q."""
+import numpy as np
+LEAF=8
+class Tree:
+    """Boxes over triangles, halved at the median; asked with many balls at once."""
+    def __init__(s,T):
+        n=len(T); order=np.arange(n); c=T.mean(1); s.start=[0]; s.end=[n]; s.kid=[-1]; k=0
+        while k<len(s.start):
+            a,b=s.start[k],s.end[k]
+            if b-a>LEAF:
+                i=order[a:b]; ax=np.ptp(c[i],axis=0).argmax(); m=(b-a)//2; order[a:b]=i[np.argpartition(c[i,ax],m)]
+                s.kid[k]=len(s.start); s.start+=[a,a+m]; s.end+=[a+m,b]; s.kid+=[-1,-1]
+            k+=1
+        s.start,s.end,s.kid=map(np.array,(s.start,s.end,s.kid)); s.order=order; s.T=T[order]; lo,hi=s.T.min(1),s.T.max(1)
+        s.lo=np.empty((len(s.start),3)); s.hi=s.lo.copy()
+        for k in range(len(s.start)-1,-1,-1):
+            if s.kid[k]<0: s.lo[k]=lo[s.start[k]:s.end[k]].min(0); s.hi[k]=hi[s.start[k]:s.end[k]].max(0)
+            else: j=s.kid[k]; s.lo[k]=np.minimum(s.lo[j],s.lo[j+1]); s.hi[k]=np.maximum(s.hi[j],s.hi[j+1])
+    def nearest(s,P,R,chunk=4000):
+        from scipy.spatial import cKDTree
+        if not hasattr(s,'kd'): s.kd=cKDTree(s.T.reshape(-1,3))
+        if not len(P): return np.zeros(0),P.copy(),np.zeros(0,bool),np.zeros(0,int)
+        R=np.minimum(R,s.kd.query(P)[0]*(1+1e-9)+1e-15) if len(P) else R
+        o=[s._nearest(P[i:i+chunk],R[i:i+chunk]) for i in range(0,len(P),chunk)]
+        return tuple(np.concatenate(x) for x in zip(*o))
+    def ray(s,P,D,far,chunk=4000): return tuple(np.concatenate(x) for x in zip(*[s._ray(P[i:i+chunk],D[i:i+chunk],far) for i in range(0,len(P),chunk)]))
+    def _nearest(s,P,R):
+        """Closest surface point within R of each P (R, P itself where none is)."""
+        best=np.array(R,float)**2; at=P.copy(); hit=np.zeros(len(P),bool); tri=np.zeros(len(P),int); q=np.arange(len(P)); node=np.zeros(len(P),int)
+        while len(q):
+            d=((np.maximum(np.maximum(s.lo[node]-P[q],P[q]-s.hi[node]),0))**2).sum(1); keep=d<best[q]; q,node,d=q[keep],node[keep],d[keep]
+            leaf=s.kid[node]<0
+            if leaf.any():
+                ql,nl=q[leaf],node[leaf]; c=s.end[nl]-s.start[nl]; qq=np.repeat(ql,c); tt=np.repeat(s.start[nl],c)+np.arange(c.sum())-np.repeat(np.cumsum(c)-c,c)
+                x=closest(P[qq],s.T[tt]); dd=((x-P[qq])**2).sum(1); o=np.lexsort((dd,qq)); f=o[np.r_[True,qq[o][1:]!=qq[o][:-1]]]; f=f[dd[f]<best[qq[f]]]
+                best[qq[f]]=dd[f]; at[qq[f]]=x[f]; hit[qq[f]]=True; tri[qq[f]]=s.order[tt[f]]
+            q,node=q[~leaf],s.kid[node[~leaf]]; q=np.repeat(q,2); node=np.repeat(node,2); node[1::2]+=1
+        return np.sqrt(best),at,hit,tri
+    def _ray(s,P,D,far):
+        """First surface point on each ray beyond ``skip`` of its start, within ``far``."""
+        best=np.full(len(P),far); tri=np.zeros(len(P),int); skip=1e-5*far; q=np.arange(len(P)); node=np.zeros(len(P),int); hit=np.zeros(len(P),bool); inv=1/np.where(np.abs(D)<1e-12,1e-12,D)
+        while len(q):
+            a,b=(s.lo[node]-P[q])*inv[q],(s.hi[node]-P[q])*inv[q]; near=np.minimum(a,b).max(1); fa=np.maximum(a,b).min(1); keep=(near<=fa+1e-9*far)&(fa>=0)&(near<best[q]); q,node=q[keep],node[keep]; leaf=s.kid[node]<0
+            if leaf.any():
+                ql,nl=q[leaf],node[leaf]; c=s.end[nl]-s.start[nl]; qq=np.repeat(ql,c); tt=np.repeat(s.start[nl],c)+np.arange(c.sum())-np.repeat(np.cumsum(c)-c,c)
+                T=s.T[tt]; e1,e2=T[:,1]-T[:,0],T[:,2]-T[:,0]; d=D[qq]; h=np.cross(d,e2); dot=lambda u,v:np.einsum('ij,ij->i',u,v); det=dot(e1,h); ok=np.abs(det)>1e-14*0+1e-300; det[~ok]=1
+                w=P[qq]-T[:,0]; u=dot(w,h)/det; g=np.cross(w,e1); v=dot(d,g)/det; t=dot(e2,g)/det; ok&=(u>=-1e-7)&(v>=-1e-7)&(u+v<=1+1e-7)&(t>skip); qk,tk,ik=qq[ok],t[ok],s.order[tt[ok]]; o=np.lexsort((tk,qk)); o=o[np.r_[True,qk[o][1:]!=qk[o][:-1]][:len(o)]]; o=o[tk[o]<best[qk[o]]]; best[qk[o]]=tk[o]; tri[qk[o]]=ik[o]
+            q,node=q[~leaf],s.kid[node[~leaf]]; q=np.repeat(q,2); node=np.repeat(node,2); node[1::2]+=1
+        return best,tri
+def closest(P,T):
+    a,b,c=T[:,0],T[:,1],T[:,2]; dot=lambda u,v:np.einsum('ij,ij->i',u,v); n=np.cross(b-a,c-a); nn=dot(n,n); ok=nn>0; nn[~ok]=1
+    w=P-a; x=P-(dot(w,n)/nn)[:,None]*n; ins=ok.copy()
+    for u,v in((a,b),(b,c),(c,a)): ins&=dot(np.cross(v-u,x-u),n)>=0
+    best=np.full(len(P),np.inf); y=x.copy()
+    for u,v in((a,b),(b,c),(c,a)):
+        e=v-u; l=dot(e,e); l[l==0]=1; z=u+np.clip(dot(P-u,e)/l,0,1)[:,None]*e; d=dot(P-z,P-z); m=d<best; best[m]=d[m]; y[m]=z[m]
+    x[~ins]=y[~ins]; return x
+def starts(T,below,flat=1e-3,inward=None):
+    """Points and inward directions: triangle centers, and samples of the inward edges with their ends."""
+    V,I=np.unique(T.reshape(-1,3),axis=0,return_inverse=True); F=I.reshape(-1,3); n=np.cross(T[:,1]-T[:,0],T[:,2]-T[:,0]); l=np.linalg.norm(n,axis=1); good=l>0; ids=np.flatnonzero(good); F,T,n=F[good],T[good],(-n[good]/l[good,None] if inward is None else inward[good])
+    P=[T.mean(1)]; D=[n]; K=[np.zeros(len(T),int)]; W=[ids]
+    E=np.concatenate([F[:,[0,1]],F[:,[1,2]],F[:,[2,0]]]); f=np.tile(np.arange(len(F)),3); op=np.concatenate([F[:,2],F[:,0],F[:,1]]); key=np.sort(E,1); o=np.lexsort((key[:,1],key[:,0])); key,f,op=key[o],f[o],op[o]
+    p=np.flatnonzero((key[1:]==key[:-1]).all(1)); f1,f2,e=f[p],f[p+1],key[p]
+    # the edge points into the metal when the second face lies on the outer side of the first
+    out=np.einsum('ij,ij->i',V[op[p+1]]-V[e[:,0]],-n[f1]); r=(out>0)&(np.einsum('ij,ij->i',n[f1],n[f2])<1-flat); e,f1,f2=e[r],f1[r],f2[r]
+    if len(e):
+        d=n[f1]+n[f2]; dl=np.linalg.norm(d,axis=1); k=dl>1e-3; e,d,f1=e[k],d[k]/dl[k,None],f1[k]; a,b=V[e[:,0]],V[e[:,1]]; c=np.clip(np.ceil(np.linalg.norm(b-a,axis=1)/(below/4)),1,50).astype(int)
+        i=np.repeat(np.arange(len(e)),c); t=(np.arange(c.sum())-np.repeat(np.cumsum(c)-c,c)+.5)/c[i]; P.append(a[i]+t[:,None]*(b-a)[i]); D.append(d[i]); K.append(np.ones(len(i),int)); W.append(ids[f1[i]])
+        vs=np.unique(e); s=np.zeros((len(V),3)); w=np.arccos(np.clip(np.stack([np.einsum('ij,ij->i',*(lambda u,v:(u/np.linalg.norm(u,axis=1)[:,None],v/np.linalg.norm(v,axis=1)[:,None]))(V[F[:,(j+1)%3]]-V[F[:,j]],V[F[:,(j+2)%3]]-V[F[:,j]])) for j in range(3)],1),-1,1))
+        for j in range(3): np.add.at(s,F[:,j],n*w[:,j,None])
+        sl=np.linalg.norm(s[vs],axis=1); k=sl>1e-6; P.append(V[vs[k]]); D.append(s[vs[k]]/sl[k,None]); K.append(np.full(k.sum(),2)); some=np.zeros(len(V),int); some[F.ravel()]=np.repeat(ids,3); W.append(some[vs[k]])
+    return tuple(map(np.concatenate,(P,D,K,W)))
+def narrow(T,below,tol=.02,rounds=12,grow=(2,),inward=None,on_boundary=None):
+    """The walls thinner than ``below``: thickness, both ends and the kind of the start (0 triangle, 1 edge, 2 point)."""
+    P,D,K,W=starts(T,below,inward=inward); tree=Tree(T); D0=D.copy(); far,ft=tree.ray(P,D0,below); X=np.zeros(len(P),int); r=np.full(len(P),below/2*1.0); act=np.flatnonzero(np.isin(K,grow)); Q=np.full_like(P,np.nan); eps=1e-6*np.ptp(T.reshape(-1,3),axis=0).max()
+    for it in range(rounds):
+        if not len(act): break
+        p,d,ra=P[act],D[act],r[act]; dist,q,hit,qt=tree.nearest(p+d*ra[:,None],ra*(1-1e-4)-0*eps)
+        # nothing inside: the ball stands
+        g=np.flatnonzero(hit); pq=q[g]-p[g]; l=np.linalg.norm(pq,axis=1); ok=l>10*eps; g,pq,l=g[ok],pq[ok],l[ok]; ids=act[g]; Q[ids]=q[g]; X[ids]=qt[g]
+        free=K[ids]>0; u=pq/l[:,None]; new=l*l/(2*np.maximum(np.einsum('ij,ij->i',pq,D[ids]),1e-30))
+        turn=free&(it>=2); D[ids[turn]]=u[turn]; new[turn]=l[turn]/2; old=r[ids]; r[ids]=np.minimum(new,old); act=ids[(r[ids]>10*eps)&(r[ids]<old*(1-1e-3))]
+    R=np.where((far<below)[:,None],P+far[:,None]*D0,np.nan); P2,K2=P,K; P=np.concatenate([P,P]); K=np.concatenate([K,K]); Q=np.concatenate([Q,R]); W=np.concatenate([W,W]); X=np.concatenate([X,ft])
+    have=np.flatnonzero(~np.isnan(Q[:,0])); L=np.linalg.norm(Q[have]-P[have],axis=1); c=(P[have]+Q[have])/2; keep=(L<below)&(L>20*eps); have,L,c=have[keep],L[keep],c[keep]
+    _,_,cut,_=tree.nearest(c,L/2*(1-tol)); have,L=have[~cut],L[~cut]
+    if on_boundary is not None and len(have): ok=on_boundary(P[have],W[have])&on_boundary(Q[have],X[have]); have,L=have[ok],L[ok]
+    return L,P[have],Q[have],K[have],len(P2)

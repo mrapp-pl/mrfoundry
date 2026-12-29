@@ -1,0 +1,20 @@
+import json,pickle,collections,sys,time; sys.path.insert(0,'.'); import numpy as np
+from tipf2 import tips
+for s in('f','g'):
+    C=collections.Counter(); ex={}
+    R={(r['n'],r['p']):r for r in map(json.loads,open(f'../review_wall/r2/{s}.v7.jsonl'))}
+    for n,pose,true,kind,V,F in [x[:6] for x in pickle.load(open(f'../review_wall/r2/{s}.pkl','rb'))]:
+        r=R.get((n,pose)); 
+        if not r or r.get('w') is None: continue
+        u=r['u'] if r['u'] is not None else 2*r['h']; below=(r['w']-u)*1e-3
+        if below<=0: continue
+        L,p,q,k,_,sec=tips(np.asarray(V,float),np.asarray(F),below); m=L.min()*1e3 if len(L) else None
+        right=true is not None and abs(r['w']-true)<=u+1e-3; st=('right' if right else 'wrong')+(' warned' if r['warn'] else ' silent'); C[st,'tips' if m else '-']+=1
+        if m and st in('right silent','right warned'): ex.setdefault((st,n),[]).append((round(m,2),'printed %.1f±%.1f'%(r['w'],u),'hand',true))
+    print(s,sorted(C.items())); [print('   ',k,len(v),v[0]) for k,v in sorted(ex.items())]
+import trimesh
+for sub in (5,6,7):
+    a=trimesh.creation.icosphere(sub,.08); b=trimesh.creation.icosphere(sub-1,.02); b.apply_translation((.03,0,0)); b.invert(); m=trimesh.util.concatenate([a,b]); L,*_,sec=tips(m.vertices,m.faces,.02); print('ball with a void, triangles',len(m.faces),'%.1f s'%sec,len(L))
+b=trimesh.creation.box((.3,.2,.1)); 
+for i in range(7): b=b.subdivide()
+L,*_,sec=tips(b.vertices,b.faces,.09); print('box, triangles',len(b.faces),'%.1f s'%sec,len(L))

@@ -1,0 +1,10 @@
+import sys,time,json,pickle; sys.path.insert(0,'/tmp/claude-0/s/823108257127/scratchpad/wall')
+import numpy as np, collections
+from tips import narrow
+ce=pickle.load(open('/tmp/claude-0/s/823108257127/scratchpad/review_fresh/ce.pkl','rb')); res=[json.loads(l) for l in open('/tmp/claude-0/s/823108257127/scratchpad/review_fresh/ce_2e6.jsonl')]
+C=collections.Counter(); G=eval(sys.argv[1]); X=0
+for c,r in zip(ce,res):
+    T=np.asarray(c['V'],float)[np.asarray(c['F'])]*(1 if np.ptp(np.asarray(c['V']),axis=0).max()<5 else 1e-3); below=(r['t']-r['u'])*1e-3; t=time.perf_counter(); L,p,q,k,n=narrow(T,below,grow=G); s=time.perf_counter()-t
+    X+=s; m=L.min()*1e3 if len(L) else None; ok='found' if m and abs(m-c['lo'])<.1*c['lo']+.05 else 'other' if m else 'missed'; C[ok]+=1
+    if ok!='found': print(ok,c['cls'],c['name'],'true',c['lo'],'printed %.1f ± %.1f'%(r['t'],r['u']),'tips',m and round(m,2),'kind',k[L.argmin()] if m else '', 'tri',len(T),'pts',n,'%.2f s'%s)
+print(G,C,'%.1f s'%X)

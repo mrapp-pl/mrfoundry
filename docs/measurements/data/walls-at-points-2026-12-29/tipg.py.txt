@@ -1,0 +1,18 @@
+import json,pickle,collections,sys; sys.path.insert(0,'.'); import numpy as np
+from tipf2 import tips
+C=collections.Counter(); ex=[]; tt=0
+P='../review_fresh/'; fix={'120x100x60 d8,20 gap10':5,'200x150x100 d40,30 gap8':6,'200x200x20 stroke2 s10 floor8':5,'150x100x20 stroke3 s20 floor12':10}
+for s in(1,2,4):
+    for c,l in zip(pickle.load(open(P+f'set{s}.pkl','rb')),open(P+f'new{s}.jsonl')):
+        r=json.loads(l)
+        if r.get('t') is None: continue
+        u=r['u'] if r['u'] is not None else 2*r['h']; lo=fix.get(r['name'],r['lo']); hi=fix.get(r['name'],r['hi']); below=(r['t']-u)*1e-3
+        if below<=0: continue
+        L,p,q,k,n,sec=tips(np.asarray(c['V'],float),np.asarray(c['F']),below); tt+=sec; m=L.min()*1e3 if len(L) else None
+        right=lo-u-1e-3<=r['t']<=hi+u+1e-3; st=('right' if right else 'wrong')+(' warned' if r['w'] else ' silent')
+        v='-' if m is None else 'true value' if .9*lo-.05<=m<=1.1*hi+.05 else 'below true' if m<lo else 'above true'
+        C[st,v]+=1
+        if v=='below true' or (right and m) or (not right and v!='true value'): ex.append((st,v,r['cls'],r['name'],r['pose'][0],'true',lo,hi,'printed %.1f±%.1f'%(r['t'],u),'tips',m and round(m,2)))
+print('time %.0f'%tt); [print(' ',x) for x in sorted(C.items())]; seen=set()
+for e in ex:
+    if e[:4] not in seen: seen.add(e[:4]); print('   ',*e)
