@@ -240,8 +240,9 @@ def _keys(source_keys: Iterable[str]) -> SourceKeys:
 
 def _warnings(
     *steps: Iterable[ImportWarning | AnalysisWarning | RuleWarning],
+    stored: Iterable[AnalysisWarning] = (),
 ) -> tuple[LoggedWarning, ...]:
-    """The warnings of all steps in order.
+    """The warnings of all steps in order, then the ``stored`` ones, marked as from the project.
 
     A finding that an earlier step reported with the same code, message and value is left out,
     e.g. a warning of the import that the stored analysis has too. Within one step nothing is
@@ -249,8 +250,8 @@ def _warnings(
     """
     found: list[LoggedWarning] = []
     seen: set[tuple[str, str, float | None]] = set()
-    for step in steps:
-        new = [logged_warning(item) for item in step]
+    of_project = [logged_warning(item).model_copy(update={"from_project": True}) for item in stored]
+    for new in [*([logged_warning(item) for item in step] for step in steps), of_project]:
         found += [item for item in new if (item.code, item.message, item.value) not in seen]
         seen.update((item.code, item.message, item.value) for item in new)
     return tuple(found)
@@ -596,7 +597,7 @@ def _hot_spots(
     warnings = _warnings(
         imported.warnings,
         *steps,
-        _without_repeated_import(stored, imported.warnings),
+        stored=_without_repeated_import(stored, imported.warnings),
     )
     last = len(context.loaded.project.analyses)
     return (
@@ -1460,10 +1461,16 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
         *map(logged_warning, () if feeding is None else feeding.warnings),
         *map(logged_warning, () if routes is None else routes.warnings),
         *(() if routes is None else _inversion_warnings(routes)),
-        # The stored ones last. The bodies in the grids were checked again here, so the warning that
-        # a check was added is not needed. A new check of the wall given for the analysis or of the
-        # automatic spacing would need it (GRID_CHECKS_VERSION).
-        *(one for one in stored_warnings if one.code != FEWER_GRID_CHECKS_CODE),
+    ]
+    # The stored ones last, without those that the check gives again: the same text once. The bodies
+    # in the grids were checked again here, so the warning that a check was added is not needed. A
+    # new check of the wall given for the analysis or of the automatic spacing would need it
+    # (GRID_CHECKS_VERSION).
+    new += [
+        one
+        for one in stored_warnings
+        if one.code != FEWER_GRID_CHECKS_CODE
+        and one.model_copy(update={"from_project": False}) not in new
     ]
     comparison = check.comparison
     coarse_count, fine_count = len(check.coarse.hot_spots), len(check.fine.hot_spots)
