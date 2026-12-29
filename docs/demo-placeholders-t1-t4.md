@@ -56,8 +56,7 @@ wrote demo-placeholders/t4_placeholder.step
 
 Import the STEP file. It declares its unit, and its solid is stored in the project (`cad/`),
 which is what the STEP export needs. The `volume:` line is that of the triangle mesh; the
-export below reports the exact solid's volume, in m3, which is slightly larger for the round T1
-(0.00329867 m3 is 3298.67 cm3).
+export below reports the exact solid's volume, which is slightly larger for the round T1.
 
 ```console
 $ uv run mrf import demo-placeholders/t1_placeholder.step -o demo-placeholders/t1.mrcast
@@ -128,7 +127,7 @@ solid: cad/t1_placeholder.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.00329867 m3
+volume: 3299 cm3
 ```
 
 ## 2. T4 (PLACEHOLDER): the same chain
@@ -172,7 +171,7 @@ solid: cad/t4_placeholder.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.009024 m3
+volume: 9024 cm3
 ```
 
 Open `demo-placeholders/t1.html` and `t4.html` in a browser and the exported STEP files in a

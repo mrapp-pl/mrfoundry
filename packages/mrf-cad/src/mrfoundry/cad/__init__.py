@@ -48,7 +48,12 @@ from mrfoundry.cad.step_io import (
 from mrfoundry.cad.step_read_process import close_idle_step_readers
 from mrfoundry.cad.step_reader import StepReader, register_step_reader
 from mrfoundry.cad.t0_solids import T0_SOLID_NAMES, make_t0_solid
-from mrfoundry.cad.tessellation import Tessellation, TessellationError, tessellate
+from mrfoundry.cad.tessellation import (
+    Tessellation,
+    TessellationError,
+    UntriangulatedFaceError,
+    tessellate,
+)
 
 __all__ = [
     "STEP_READ_TIMEOUT_S",
@@ -67,6 +72,7 @@ __all__ = [
     "StepVerificationError",
     "Tessellation",
     "TessellationError",
+    "UntriangulatedFaceError",
     "Vector3",
     "add_cad_solid",
     "area_m2",

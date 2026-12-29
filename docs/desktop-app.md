@@ -338,22 +338,21 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   [same entry](user/troubleshooting.md#analysis-not-run) covers this case.
 
 After "Cannot show analysis" and "Analysis may not be stored", the app does not know what the
-project file holds. If another program replaced it by an older state, only the window still holds the
-earlier analyses, and opening the project again without saving drops them without a question: the
-app does not count them as unsaved changes, because normally the file has them. **File > Save** adds
-the ones that the file lacks and keeps the new one, so save first, then open the project again.
-What kept the app from reading the file can also make the save fail. The app then counts the earlier
-analyses as unsaved changes: until a save works, it asks "Unsaved changes" before it opens a project,
-creates a new one or closes. Choose Cancel there, remove the cause and save again; Discard drops the
-analyses that the file lacks. It may not ask if you did something else with analyses between the
-dialog and the failed save: started or showed one, or ran Find hot spots, Check convergence (h/2) or
-Feeding routes.
+project file holds. If another program replaced it by an older state, only the window still holds
+the earlier analyses. **File > Save** adds the ones that the file lacks and keeps the new one, so
+save first, then open the project again. If the window lists earlier analyses, the app asks "Unsaved
+changes" before it opens a project or a model, creates a new project or closes, until a save works
+or another analysis ends with all of them in the file. Save keeps the earlier analyses; Discard
+drops the ones that the file lacks. What kept the app from reading the file can also make the save
+(or **Save as**) fail. The title bar then marks the project as changed. Choose Cancel when the app
+asks, remove the cause and save again.
 
 After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses, and opening the project again drops them
-without a question. **File > Save as...** with a new name keeps them: the window then holds the new
-file, so analyze again there. "Analyses not merged" says that the analyses of the other casting
-model are not in the new file; the other file stays as it is.
+without a question, unless one of the two dialogs above came before and nothing was saved since.
+**File > Save as...** with a new name keeps them: the window then holds the new file, so analyze
+again there. "Analyses not merged" says that the analyses of the other casting model are not in the
+new file; the other file stays as it is.
 
 After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
 status bar then says what happened to the new analysis:
@@ -663,8 +662,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxel grid**: the number of cells along x, y and z.
 - **Voxels inside the solid**: how many voxels lie inside the casting.
 - **Thinnest wall**: shown as "(estimate)" when the app estimated it, with a plus-minus uncertainty
-  unless the estimate is fewer than four voxels across, or "(given)" when a thickness was supplied (in
-  the dialog "Analysis resolution", or with `mrf analyze`). Without a given thickness, it reads "not
+  unless the estimate is fewer than four voxels across or a warning names a narrow place, or
+  "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
+  `mrf analyze`). Without a given thickness, it reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
   solid or closes a gap between two parts of it, because then no reliable figure exists, and
   "not found" when no voxel center lies inside the solid, because the voxels are too large. The
@@ -776,7 +776,8 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   radius at h and h/2, the change, its limit and whether the grids agree. From 625 000 voxels in
   the metal or 2.5 x 10^6 cells in the box around the
   solid, both at h, a question "Check
-  convergence (h/2)" asks first. The
+  convergence (h/2)" asks first. When the grid at h/2 would exceed the cell limit, the message
+  "Convergence check failed" says so at once, without the question. The
   check [can be canceled](#canceling-a-job) while it runs.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
@@ -852,7 +853,8 @@ status bar and in the project list.
   gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
-  them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
+  them (the thin-section check); a section next to a thicker one is not counted as a wall; the metal
+  has a narrow place that the thinnest-wall estimate misses, given with its thickness and coordinates; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 WaitUntil = Callable[[Callable[[], bool]], bool]
 
@@ -314,7 +314,6 @@ def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
     assert not window.is_modified
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_closing_during_an_analysis_is_refused_until_the_job_finishes(
     window: "MainWindow",
     tmp_path: Path,

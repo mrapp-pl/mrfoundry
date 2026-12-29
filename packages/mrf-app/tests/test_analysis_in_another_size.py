@@ -45,6 +45,8 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
+pytestmark = pytest.mark.usefixtures("child_jobs_in_thread")
+
 SIDES_MM = (60.0, 40.0, 30.0)
 SIZES = (
     "the voxel grid measures 0.06 x 0.04 x 0.03 mm, the model as it is read today 60 x 40 x 30 mm"

@@ -498,7 +498,7 @@ found, but not confirmed` instead of `result: converged`. Read those warnings fi
 puts `at h/2:` in front of those about the finer grid. Warnings only about the coarser grid leave
 the result as it is, because the finer grid resolves those places; their number is given with the
 result. A warning that the thinnest wall may be estimated too large does not count either when the
-finer grid has enough voxels across the thinner section that it names, as is common with a riser that
+finer grid has enough voxels across the thinner section or narrow place that it names, as is common with a riser that
 is sunk into a block.
 
 A converged result is no proof either. In a test with 55 made-up castings, each at two voxel
@@ -842,6 +842,9 @@ and has the buttons Yes and No (No is the default). Its text gives:
   126 440, or with more than 9 650 330 cells in the box is outside the measured sizes;
 - at the end, "Each figure comes from one computer only and is a rough guide: a
   slower computer takes longer. Continue?".
+
+When the grid at h/2 would have more than 100 million cells, the check cannot run. The app then does
+not ask: it says so at once, in a message titled "Convergence check failed".
 
 The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
 the hot spots on both, and the comparison

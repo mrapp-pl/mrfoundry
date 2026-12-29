@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.project import AnalysisWarning
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _WAIT_TIMEOUT_S = 120.0
 _SPACING_MM = 5.0
@@ -130,6 +130,7 @@ def test_stage_texts_exist_for_both_stages(window: MainWindow) -> None:
     assert window.stage_text(STAGE_ZONE_MODULI) != generic
 
 
+@pytest.mark.real_child_process
 def test_rows_markers_and_notes_after_the_job(analyzed: MainWindow) -> None:
     _find(analyzed)
     panel = _panel(analyzed)
@@ -213,7 +214,6 @@ def test_a_new_analysis_or_model_clears_panel_and_markers(analyzed: MainWindow) 
     assert not analyzed.find_hot_spots_action.isEnabled()
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_failed_job_shows_the_error_dialog_and_leaves_the_panel_empty(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -544,6 +544,7 @@ def test_buttons_follow_the_zones_the_selection_and_the_job(analyzed: MainWindow
     assert panel.routes_button.isEnabled()
 
 
+@pytest.mark.real_child_process
 def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     analyzed: MainWindow,
 ) -> None:
@@ -785,6 +786,60 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert _panel(analyzed).convergence is None
 
 
+@pytest.mark.parametrize("over_the_limit", [True, False])
+def test_a_check_over_the_cell_limit_is_refused_without_the_question(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch, over_the_limit: bool
+) -> None:
+    """Issue #3065: the window asked for time and memory and then refused the check."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost
+    from mrfoundry.mesh import generate_voxel_grid
+
+    _find(analyzed)
+    shown = analyzed.shown_analysis
+    assert shown is not None
+    fine = generate_voxel_grid(_dumbbell(), [step / 2 for step in shown.spacing_m])
+    limit = fine.grid.cell_count - (1 if over_the_limit else 0)
+    monkeypatch.setattr("mrfoundry.app.feeding_zone_extras_job.MAX_CELLS", limit)
+
+    def large_cost(_count: int, *, cells_at_h: int, in_child_process: bool) -> object:
+        return convergence_check_cost(
+            1_000_000, cells_at_h=4_000_000, in_child_process=in_child_process
+        )
+
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.convergence_check_cost", large_cost)
+    asked: list[str] = []
+
+    def decline(_parent: object, title: str, *_rest: object) -> object:
+        asked.append(title)
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", decline)
+    failed: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda box: failed.append((box.windowTitle(), box.text(), box.detailedText())),
+    )
+    assert not analyzed.check_hot_spot_convergence()
+    assert not analyzed.is_busy
+    if not over_the_limit:
+        assert asked == ["Check convergence (h/2)"]
+        assert failed == []
+        return
+    assert asked == []
+    [(title, text, detail)] = failed
+    assert title == "Convergence check failed"
+    assert text == (
+        "The convergence of the hot spots could not be checked:\n"
+        "The finer voxel grid of the check (half the voxel spacing of the shown analysis) "
+        "would exceed the cell limit. Run the analysis with a coarser resolution first, "
+        "then check the convergence again."
+    )
+    assert f"the grid would have {limit + 1} cells, more than max_cells={limit}" in detail
+
+
 def test_closing_the_window_during_the_convergence_check_is_refused(
     analyzed: MainWindow,
 ) -> None:
@@ -836,7 +891,6 @@ def _failed_convergence_dialogs(
     return shown
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_convergence_check_uses_the_chosen_number_of_threads(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -857,7 +911,6 @@ def test_the_convergence_check_uses_the_chosen_number_of_threads(
     assert _panel(analyzed).convergence is not None
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -878,7 +931,6 @@ def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check
     assert detail in shown[0][2]
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_other_convergence_errors_keep_the_general_error_text(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -894,7 +946,6 @@ def test_other_convergence_errors_keep_the_general_error_text(
     ]
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_cell_limit_text_of_the_convergence_check_is_translated(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1669,7 +1720,6 @@ def test_a_check_with_two_kinds_of_field_has_its_own_text(
     assert window.field_panel.warning_message(warning).startswith(start)
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_stored_warnings_come_first_and_the_same_text_once(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
