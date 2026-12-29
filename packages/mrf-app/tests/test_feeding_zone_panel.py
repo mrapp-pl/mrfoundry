@@ -2444,9 +2444,11 @@ def test_the_neck_table_shows_the_uncertainty_of_the_command(analyzed: MainWindo
     assert _neck_cells(panel, 2)[-1].startswith("Niepewność nie jest znana")
 
 
-def test_the_tool_tip_of_the_volume_fits_both_ways_to_take_it(analyzed: MainWindow) -> None:
+def test_the_tool_tip_of_the_volume_fits_every_way_to_take_it(analyzed: MainWindow) -> None:
     panel = _panel(analyzed)
     header = panel.zone_table.horizontalHeaderItem(4)
     assert header is not None
     assert header.text() == "V (cm³)"
-    assert header.toolTip().startswith("Volume of the zone, exact or counted in whole voxels")
+    assert header.toolTip().startswith(
+        "Volume of the zone, exact, estimated in part or counted in whole voxels"
+    )
