@@ -335,7 +335,8 @@ def register_step_reader(registry: ReaderRegistry, reader: StepReader | None = N
 def _solids_and_loose_faces(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
     """The solids of ``shape``, then one compound of the faces outside every solid, if any.
 
-    The loose faces stay together, because nothing says which of them form one body.
+    The loose faces stay together, also when the file groups them into closed shells: a shell can
+    be the wall of a cavity as well as a body, so two shells that share edges stay as they were.
     """
     parts: list[TopoDS_Shape] = []
     solids = TopExp_Explorer(shape, TopAbs_SOLID)

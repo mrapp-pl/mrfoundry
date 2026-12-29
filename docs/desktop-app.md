@@ -818,7 +818,8 @@ status bar and in the project list.
   stored twice and for overlapping bodies that share all edges around a face, when at least one of
   the two is a solid. In an STL file, and between two STEP bodies stored as loose surfaces, these
   two cases and an inverted body that shares a whole face with another one are still reported only
-  as not watertight.
+  as not watertight. So are two voids of one solid that lie in the same place or overlap and share
+  all edges around a face.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
   limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
