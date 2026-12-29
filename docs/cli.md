@@ -152,7 +152,8 @@ separate bodies: 2, of 320 cm3 and 0.027 cm3
 
 It is not a warning, because several castings in one file are allowed. But a small fragment that was
 forgotten beside the casting, as in this example, makes the voxels of the automatic grid so small that
-the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one. With
+the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one, and
+so do bodies of a STEP model whose gap is no wider than the error of its facets. With
 `at most` before a volume the body consists of overlapping parts, and the overlap is counted more
 than once. With more than four bodies the line has only the largest and the smallest volume. A closed
 sheet without a thickness holds no metal and is not counted. The line gives no volumes when a body runs through itself. There is no line when the surface is not watertight or
