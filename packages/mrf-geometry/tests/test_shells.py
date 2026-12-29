@@ -642,6 +642,31 @@ def test_the_rounded_volume_of_a_flat_shell_says_nothing_about_its_normals(
     assert "first correct the bodies" not in text
 
 
+def test_a_sheet_alone_is_flat_when_only_the_whole_surface_rounds_to_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mesh = _mesh(_double_triangle([[8, 0, 0], [12, 0, 0], [8, 2, 1]]))
+    assert mesh.volume_m3 <= 0.0
+    found = find_shells(mesh)
+    above = dataclasses.replace(found.shells[0], volume_m3=1e-22)
+    rounded = dataclasses.replace(found, shells=(above,))
+    monkeypatch.setattr(shells_module, "find_shells", lambda mesh: rounded)
+    messages = [found.message for found in check_surface_mesh(mesh, source_unit="m")]
+    assert any(text.startswith("the surface is closed but flat") for text in messages)
+
+
+def test_a_flat_shell_beside_an_inverted_body_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    turned = _box([0.0, 0.0, 0.0], [0.1, 0.1, 0.1], inward=True)
+    mesh = _mesh(turned, _double_triangle([[8, 0, 0], [12, 0, 0], [8, 2, 1]]))
+    found = find_shells(mesh)
+    above = dataclasses.replace(found.shells[1], volume_m3=1e-22)
+    rounded = dataclasses.replace(found, shells=(found.shells[0], above))
+    monkeypatch.setattr(shells_module, "find_shells", lambda mesh: rounded)
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.message.startswith("1 of the 2 closed shells of the surface is flat")
+    assert "1 other body has normals pointing inwards" in warning.message
+
+
 def test_every_flat_shell_is_counted_whatever_the_rounding_of_its_volume(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

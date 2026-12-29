@@ -399,7 +399,9 @@ def check_surface_mesh(
         # The flat shells change only the texts, so they are looked for only where there is one.
         flat = (
             _flat_shells(mesh, structure)
-            if overlapping or any(shell.volume_m3 <= 0.0 for shell in structure.shells)
+            if overlapping
+            or mesh.volume_m3 <= 0.0
+            or any(shell.volume_m3 <= 0.0 for shell in structure.shells)
             else frozenset[int]()
         )
         inverted = _inverted_warning(mesh, structure, flat)
@@ -439,7 +441,8 @@ def _inverted_warning(
         if shell.role is ShellRole.BODY and shell.volume_m3 <= 0.0
     ]
     bodies = sum(shell.role is ShellRole.BODY for shell in structure.shells)
-    if not flat.isdisjoint(inverted):
+    only_flat = len(flat) == len(structure.shells) and mesh.volume_m3 <= 0.0
+    if flat and (inverted or only_flat):
         turned = sum(index not in flat for index in inverted)
         return _flat_warning(len(flat), len(structure.shells), turned)
     if not inverted and mesh.volume_m3 <= 0.0:
