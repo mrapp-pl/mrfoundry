@@ -20,7 +20,7 @@ from mrfoundry.mesh.boundary_surface import (
 )
 from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import LocatedFillCheck
-from mrfoundry.mesh.flat_walls import FlatWall, FlatWalls, better_spacing, flat_walls
+from mrfoundry.mesh.flat_walls import BetterSpacing, FlatWall, FlatWalls, better_spacing, flat_walls
 from mrfoundry.mesh.generate import (
     DEFAULT_ALIGNMENT,
     MAX_CELLS,
@@ -72,6 +72,7 @@ __all__ = [
     "MAX_CELLS",
     "MIN_VOXELS_ACROSS_WALL",
     "Alignment",
+    "BetterSpacing",
     "CellLimitError",
     "CutCellFractions",
     "CutFace",

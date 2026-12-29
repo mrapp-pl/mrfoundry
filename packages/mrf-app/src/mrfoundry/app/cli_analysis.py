@@ -25,12 +25,15 @@ from typing import TYPE_CHECKING, Final, TextIO
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.time_text import format_seconds, total_time_s
-from mrfoundry.core.units import format_significant, mm_to_m
+from mrfoundry.core.units import format_significant, m2_to_cm2, mm_to_m
 from mrfoundry.project import AnalysisRecord
 
 if TYPE_CHECKING:
     # The modules of the analysis are imported in the functions that use them: they load
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
+    from mrfoundry.analysis.distance_analysis import DistanceAnalysis
+    from mrfoundry.geometry.surface_mesh import SurfaceMesh
+    from mrfoundry.mesh import VoxelGrid
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.mesh.volume_attribution import VolumeFallback
 
@@ -183,10 +186,13 @@ def _stage_text(stage: str) -> str:
     return texts.get(stage, f"{stage.replace('_', ' ')}...")
 
 
-def _run_analysis_step(args: argparse.Namespace, err: TextIO | None) -> tuple[Path, AnalysisRecord]:
+def _run_analysis_step(
+    args: argparse.Namespace, err: TextIO | None
+) -> tuple[Path, AnalysisRecord, DistanceAnalysis | None]:
     """Run the distance-field analysis on ``args.project`` and store it in the project.
 
-    Each stage is named on ``err`` when it starts (:func:`print_progress`).
+    Each stage is named on ``err`` when it starts (:func:`print_progress`). The analysis with its
+    grid comes back too, for the lines that are printed but not stored.
     """
     from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_readers
     from mrfoundry.mesh.errors import CellLimitError
@@ -217,7 +223,7 @@ def _run_analysis_step(args: argparse.Namespace, err: TextIO | None) -> tuple[Pa
         )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
-    return project, run.record
+    return project, run.record, run.analysis
 
 
 def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
@@ -235,7 +241,7 @@ def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
 def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.workflow import ANALYSIS_STEP_NAME
 
-    project, record = _run_analysis_step(args, err)
+    project, record, _ = _run_analysis_step(args, err)
     print(f"pipeline: {ANALYSIS_STEP_NAME}", file=out)
     print(f"ran {project}", file=out)
     _print_analysis(record, out, "")
@@ -245,9 +251,11 @@ def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    project, record = _run_analysis_step(args, err)
+    project, record, analysis = _run_analysis_step(args, err)
     print(f"analyzed {project}", file=out)
     _print_analysis(record, out, "")
+    if analysis is not None and analysis.field.surface_mesh is not None:
+        print(_flat_walls_line(analysis.grid, analysis.field.surface_mesh), file=out)
     timings = ", ".join(
         f"{stage} {format_seconds(seconds)} s" for stage, seconds in record.timings_s.items()
     )
@@ -255,6 +263,53 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
     _print_analysis_notes(record, err, args)
     return EXIT_OK
+
+
+def _flat_walls_line(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> str:
+    """The largest thickness error of a flat wall on the grid (:mod:`mrfoundry.mesh.flat_walls`).
+
+    A number without a limit, so no warning. It says how much of the surface it covers, so that
+    a model with curved or oblique walls is not taken for an exact one.
+    """
+    from mrfoundry.app.wall_text import format_length_mm
+    from mrfoundry.mesh import better_spacing, flat_walls
+
+    title = "flat walls along the grid axes"
+    walls = flat_walls(grid, surface_mesh)
+    if not walls.walls:
+        return f"{title}: none found, so no thickness error is stated"
+    covered = f"these walls make up about {_percent(walls.surface_share)} of the surface"
+    wall = walls.worst
+    if wall is None:
+        return f"{title}: every one has its true thickness on the grid; {covered}"
+    start, end = format_length_mm(wall.start_m), format_length_mm(wall.end_m)
+    where = f"the wall from {'xyz'[wall.axis]} = {start} to {end} mm"
+    thickness = f"{format_length_mm(wall.thickness_m)} mm thick"
+    area = f"area {format_significant(m2_to_cm2(wall.area_m2), 3)} cm2"
+    if wall.voxels == 0:
+        error = f"{where} is missing on the grid ({thickness}, {area})"
+    else:
+        layers = f"{wall.voxels} voxel{'' if wall.voxels == 1 else 's'}"
+        error = (
+            f"largest thickness error {_percent(abs(wall.error))}: {where} is too "
+            f"{'thin' if wall.error < 0 else 'thick'} on the grid ({thickness}, "
+            f"{format_length_mm(wall.grid_thickness_m)} mm on the grid = {layers}, {area})"
+        )
+    better = better_spacing(walls, grid, surface_mesh)
+    if better is None:
+        return f"{title}: {error}; {covered}"
+    left = "no error" if better.error == 0.0 else f"at most {_percent(better.error)} error"
+    cells = format_significant(better.cell_count / grid.mask.size, 2)
+    return (
+        f"{title}: {error}; {covered}; --spacing-mm {format_length_mm(better.spacing_m)} would "
+        f"leave {left} on them, with {cells} times as many voxels"
+    )
+
+
+def _percent(share: float) -> str:
+    """A share with two digits; from 10 % on without decimals."""
+    percent = 100.0 * share
+    return f"{percent:.0f} %" if percent >= 10.0 else f"{format_significant(percent, 2)} %"
 
 
 def _spacing_given(args: argparse.Namespace | None) -> bool:

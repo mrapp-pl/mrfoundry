@@ -40,7 +40,7 @@ from mrfoundry.mesh.generate import MAX_CELLS
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 from mrfoundry.mesh.voxelization import sample_shift_m
 
-__all__ = ["FlatWall", "FlatWalls", "better_spacing", "flat_walls"]
+__all__ = ["BetterSpacing", "FlatWall", "FlatWalls", "better_spacing", "flat_walls"]
 
 
 @dataclass(frozen=True)
@@ -115,6 +115,24 @@ class FlatWalls:
         )
 
 
+@dataclass(frozen=True)
+class BetterSpacing:
+    """A voxel spacing that fits the flat walls better than that of a grid.
+
+    Attributes:
+        spacing_m: The requested voxel edge length, with :data:`_SPACING_DIGITS` digits.
+        error: The largest absolute relative thickness error of a wall with it.
+        cell_count: Cells of the grid it gives, padding included.
+    """
+
+    spacing_m: float
+    error: float
+    cell_count: int
+
+
+_SPACING_DIGITS = 4
+"""Significant digits of a proposed spacing, so that it can be typed (not a physical constant)."""
+
 _SAME_ERROR = 1e-6
 """Relative difference below which two thickness errors count as the same (not a physical
 constant): the errors of two equal walls differ by the rounding of their coordinates."""
@@ -159,17 +177,16 @@ def flat_walls(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> FlatWalls:
 
 def better_spacing(
     walls: FlatWalls, grid: VoxelGrid, surface_mesh: SurfaceMesh
-) -> tuple[float, float] | None:
-    """The spacing near that of ``grid`` that fits all of ``walls`` best, with the error left.
+) -> BetterSpacing | None:
+    """The spacing near that of ``grid`` that fits all of ``walls`` best.
 
     Only the spacings that divide an extent of the bounding box evenly are tried, from the largest
     voxel edge of ``grid`` down to half of it (at most about eight times as many voxels). The voxels
     across each wall follow from the layout alone, so no grid is generated.
 
     Returns:
-        The voxel edge in meters and the largest absolute relative error of a wall with it; the
-        coarsest of several with the same error. ``None`` when no spacing has a smaller error than
-        ``grid``, or only one with more than ``MAX_CELLS`` cells.
+        The coarsest of several spacings with the same largest error. ``None`` when no spacing has
+        a smaller error than ``grid``, or only one with more than ``MAX_CELLS`` cells.
     """
     worst = walls.worst
     if worst is None:
@@ -179,14 +196,14 @@ def better_spacing(
     faces = np.array([(wall.start_m, wall.end_m) for wall in walls.walls])
     largest = max(grid.spacing_m)
     tried = {
-        float(extent) / cells
+        _rounded_up(float(extent) / cells)
         for extent in bounds[1] - bounds[0]
         for cells in range(
             math.floor(extent / largest) + 1,
             math.floor(2.0 * extent / largest * (1.0 + _SAME_ERROR)) + 1,
         )
     }
-    best: tuple[float, float] | None = None
+    best: BetterSpacing | None = None
     least = abs(worst.error)
     for spacing_m in sorted(tried, reverse=True):
         layout = layout_voxel_grid(
@@ -201,8 +218,14 @@ def better_spacing(
         wrong = np.abs(difference) > walls.tolerance_m
         error = float(np.max(np.abs(difference) / np.ptp(faces, axis=1), where=wrong, initial=0.0))
         if error < least * (1.0 - _SAME_ERROR):
-            best, least = (spacing_m, error), error
+            best, least = BetterSpacing(spacing_m, error, layout.cell_count), error
     return best
+
+
+def _rounded_up(spacing_m: float) -> float:
+    """``spacing_m`` rounded up to :data:`_SPACING_DIGITS`, so that it still gives as few cells."""
+    step = 10.0 ** (math.floor(math.log10(spacing_m)) + 1 - _SPACING_DIGITS)
+    return float(f"{math.ceil(spacing_m / step * (1.0 - _SAME_ERROR)) * step:.{_SPACING_DIGITS}g}")
 
 
 def _walls_along(
@@ -238,15 +261,38 @@ def _walls_along(
     starts = np.flatnonzero(entering & ~below)
     if len(ends) == 0 or len(starts) == 0:
         return []
-    # A wall that the grid has ends at the first end above its start, and one that it misses too.
+    enclosing = np.cumsum(np.where(entering, 1, -1))
+    outside = enclosing - np.where(entering, 1, -1)
+    # The next end above every start, in the same column.
     following = np.searchsorted(ends, starts)
     starts, following = starts[following < len(ends)], following[following < len(ends)]
+    kept = column[starts] == column[ends[following]]
+    starts, following = starts[kept], following[kept]
+    if len(starts) == 0:
+        return []
+    # Overlapping bodies can begin in the same voxel: the metal begins at the first of them.
+    new = np.diff(following, prepend=-1).astype(bool) | np.diff(first[starts], prepend=-1).astype(
+        bool
+    )
+    lowest = starts[np.flatnonzero(new)[np.cumsum(new) - 1]]
+    kept = outside[starts] <= outside[lowest]
+    starts, following = starts[kept], following[kept]
+    # Of several starts below one end the last one: the metal of the others ends at a surface that
+    # is not flat.
+    kept = np.diff(following, append=-1) != 0
+    starts, following = starts[kept], following[kept]
+    # They can end in the same voxel as well: the metal ends at the last of them.
+    while True:
+        after = np.minimum(following + 1, len(ends) - 1)
+        inner = enclosing[ends[following]] > outside[starts]
+        inner &= (after > following) & (column[ends[after]] == column[starts])
+        inner &= first[ends[after]] == first[ends[following]]
+        if not inner.any():
+            break
+        following = np.where(inner, after, following)
     end = ends[following]
-    last = np.searchsorted(starts, end) - 1  # of several starts below one end, the last one
-    kept = (column[starts] == column[end]) & (starts[last] == starts)
-    starts, end = starts[kept], end[kept]
     kept = _is_metal(columns, column[starts], first[starts], first[end])
-    kept &= _stays_inside(np.where(entering, 1, -1), starts, end)
+    kept &= _stays_inside(enclosing, outside[starts], starts, end)
     starts, end = starts[kept], end[kept]
     groups, counts = np.unique(
         np.stack([level[starts], level[end], first[end] - first[starts]], axis=1),
@@ -341,15 +387,16 @@ def _is_metal(
 
 
 def _stays_inside(
-    steps: NDArray[np.int64], start: NDArray[np.int64], end: NDArray[np.int64]
+    enclosing: NDArray[np.int64],
+    outside: NDArray[np.int64],
+    start: NDArray[np.int64],
+    end: NDArray[np.int64],
 ) -> NDArray[np.bool_]:
     """Whether the metal that begins at face ``start`` does not end before face ``end``.
 
-    ``steps`` is +1 for a face where metal begins and -1 for one where it ends. A gap between two
-    walls that no voxel center resolves ends the first wall.
+    ``enclosing`` counts the bodies above every face and ``outside`` those below ``start``. A gap
+    between two walls that the grid closes ends the first wall.
     """
-    enclosing = np.cumsum(steps)
-    outside = enclosing[start] - steps[start]
     inside = np.ones(len(start), dtype=bool)
     for offset in range(1, int((end - start).max(initial=0))):
         between = np.flatnonzero(inside & (start + offset < end))

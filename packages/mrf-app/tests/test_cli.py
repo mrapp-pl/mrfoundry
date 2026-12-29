@@ -542,6 +542,41 @@ def test_too_few_voxels_across_the_section_keep_the_hint_at_a_finer_spacing(
     )
 
 
+def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) -> None:
+    from mrfoundry.geometry import t0
+
+    def write_u_profile(path: Path) -> None:
+        t0.boxes_union_mesh(
+            (
+                ((0.0, 0.0, 0.0), (80.0, 60.0, 12.0)),
+                ((0.0, 0.0, 0.0), (9.0, 60.0, 50.0)),
+                ((71.0, 0.0, 0.0), (80.0, 60.0, 50.0)),
+            )
+        ).export(path)
+
+    # Issue #2480: 6 voxels of 1.6 mm make 9.6 mm of a wall 9 mm thick, and no warning says so.
+    project = project_of("u_profile.stl", write_u_profile, "--unit", "mm")
+    done = _mrf("analyze", project, "--spacing-mm", "1.6", "--no-field")
+    assert done.returncode == 0, done.stderr
+    title = "flat walls along the grid axes: "
+    line = _line(done.stdout, title)
+    assert line.startswith(
+        f"{title}largest thickness error 6.7 %: the wall from x = 0 to 9 mm is too thick on the "
+        "grid (9 mm thick, 9.6 mm on the grid = 6 voxels, area "
+    )
+    assert "; these walls make up about " in line
+    assert line.endswith(
+        " % of the surface; --spacing-mm 1 would leave no error on them, with 3.7 times as many "
+        "voxels"
+    )
+    # The advice holds, and the line is not stored.
+    done = _mrf("analyze", project, "--spacing-mm", "1", "--no-field")
+    assert _line(done.stdout, title).startswith(
+        f"{title}every one has its true thickness on the grid; these walls make up about "
+    )
+    assert title not in _mrf("info", project).stdout
+
+
 def test_without_the_grid_options_the_hint_names_both(project_of: ProjectOf) -> None:
     import argparse
     import io
