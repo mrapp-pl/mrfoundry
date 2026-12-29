@@ -25,16 +25,24 @@ _NORMAL_CELL: Final = 0.02
 
 
 def near_pairs_of_one_shell(
-    triangles_m: NDArray[np.float64], normals: NDArray[np.float64], distance_m: float
+    triangles_m: NDArray[np.float64],
+    normals: NDArray[np.float64],
+    distance_m: float,
+    reach_m: NDArray[np.float64] | None = None,
 ) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
     """Pairs of triangles that can be closer than a distance, in chunks.
 
     Every pair that is closer comes, both ways round, and each triangle with itself; so do pairs
     that are farther apart but whose boxes (:func:`turned_boxes`) are not. A pair can come more than
-    once. The arguments are those of :func:`turned_boxes`.
+    once. The first two arguments are those of :func:`turned_boxes`.
+
+    With ``reach_m``, points of shape ``(n, k, 3)``, the second triangle of a pair stands for the
+    box of its own points there: every pair comes whose first triangle is closer than the distance
+    to the convex hull of the points of the second.
     """
-    boxes = turned_boxes(triangles_m, normals)
-    return _box_pairs(boxes, boxes, distance_m)
+    frame = _tighter_frame(triangles_m, normals)
+    boxes = _boxes(triangles_m, frame)
+    return _box_pairs(boxes, boxes if reach_m is None else _boxes(reach_m, frame), distance_m)
 
 
 def turned_boxes(
@@ -50,15 +58,22 @@ def turned_boxes(
         Lowest and highest corner of each box, shape ``(n, 2, 3)``, all in the same frame. Two
         triangles closer than a distance have boxes closer than it on every axis, up to rounding.
     """
-    boxes = _boxes(triangles_m)
+    return _boxes(triangles_m, _tighter_frame(triangles_m, normals))
+
+
+def _tighter_frame(
+    triangles_m: NDArray[np.float64], normals: NDArray[np.float64]
+) -> NDArray[np.float64] | None:
+    """The turned frame, or ``None`` when the boxes along the axes are as tight."""
     frame = _frame(triangles_m, normals)
-    if frame is None:
-        return boxes
-    turned = _boxes(triangles_m @ frame)
-    return turned if _size(turned) < _size(boxes) else boxes
+    if frame is None or _size(_boxes(triangles_m, frame)) >= _size(_boxes(triangles_m, None)):
+        return None
+    return frame
 
 
-def _boxes(corners: NDArray[np.float64]) -> NDArray[np.float64]:
+def _boxes(corners: NDArray[np.float64], frame: NDArray[np.float64] | None) -> NDArray[np.float64]:
+    if frame is not None:
+        corners = corners @ frame
     return np.stack([corners.min(axis=1), corners.max(axis=1)], axis=1)
 
 

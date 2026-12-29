@@ -986,19 +986,29 @@ def _coplanar_partners(
         own = with_area[face_shell[with_area] == k]
         if not len(own):
             continue
-        # The centroids of a pair lie no farther apart than the radii allow, each rounded up to the
-        # largest of its size class. A needle seems to hold points far beyond its tip.
-        _, size_class = np.unique(np.floor(np.log2(radii[own])), return_inverse=True)
-        largest = np.zeros(size_class.max() + 1)
-        np.maximum.at(largest, size_class, radii[own])
-        reach = largest[size_class]
-        # Boxes along the axes, each larger by ``coincident``, meet up to 2 * sqrt(3) times that
-        # distance. A little more finds every such pair in the turned frame too.
-        for row, other_row in near_pairs_of_one_shell(corners[own], normals[own], 4.0 * coincident):
+        # The centroids of a pair lie no farther apart than the sum of the radii, each rounded up to
+        # the largest of its size class among the triangles of its search: the tilted ones, those
+        # that are not, or all of them as partners of a tilted one. It matters for the needles, on
+        # which points far beyond their tip can seem to lie.
+        among_all = _largest_of_size_class(radii[own])
+        among_kind = among_all.copy()
+        for kind in (tilted[own], ~tilted[own]):
+            among_kind[kind] = _largest_of_size_class(radii[own[kind]])
+        region = _region_of_hits(
+            corners[own],
+            normals[own],
+            2.0 * coincident * _BESIDE_CONTACTS / _COINCIDENT_CONTACTS,
+            diagonal,
+        )
+        for row, other_row in near_pairs_of_one_shell(
+            corners[own], normals[own], 2.0 * coincident, region
+        ):
             face, partner = own[row], own[other_row]
             between = np.abs(centroids[face] - centroids[partner]).max(axis=1)
-            close = between <= reach[row] + reach[other_row] + coincident
-            earlier = close & (whole[partner] < whole[face])
+            other_radius = np.where(tilted[face], among_all[other_row], among_kind[other_row])
+            earlier = (whole[partner] < whole[face]) & (
+                between <= among_kind[row] + other_radius + coincident
+            )
             face, partner = face[earlier], partner[earlier]
             apart = np.abs(planes[face] - planes[partner]).max(axis=1)
             radius = np.where(tilted[face] | tilted[partner], wide, _COPLANAR_SEARCH_RADIUS)
@@ -1047,6 +1057,46 @@ def _coplanar_partners(
     start_of = np.zeros(count + 1, dtype=np.int64)
     np.cumsum(np.bincount(faces, minlength=count), out=start_of[1:])
     return start_of, partners
+
+
+def _largest_of_size_class(radii: NDArray[np.float64]) -> NDArray[np.float64]:
+    """For each radius the largest one of its size class (within a factor of two)."""
+    _, size_class = np.unique(np.floor(np.log2(radii)), return_inverse=True)
+    largest = np.zeros(len(radii))
+    np.maximum.at(largest, size_class, radii)
+    result: NDArray[np.float64] = largest[size_class]
+    return result
+
+
+def _region_of_hits(
+    corners: NDArray[np.float64], normals: NDArray[np.float64], beside: float, farthest: float
+) -> NDArray[np.float64]:
+    """Points around the part of the plane of each triangle where :meth:`_Bodies.second_copy` takes
+    a point for one of the triangle, shape ``(n, 6, 3)``: that part lies within ``beside`` of their
+    convex hull, as far as ``farthest`` from the triangle.
+
+    The part is the triangle with each side moved out by ``beside``. A corner then moves out by
+    ``beside`` over the sine of half its angle, for the tip of a needle many times its width. The
+    points are the corners, in the plane through the first one, and the moved corners.
+    """
+    relative = corners - corners[:, :1]
+    flat = corners - np.einsum("ikj,ij->ik", relative, normals)[..., None] * normals[:, None, :]
+    moved = np.empty_like(flat)
+    for corner in range(3):
+        ahead = flat[:, (corner + 1) % 3] - flat[:, corner]
+        behind = flat[:, (corner + 2) % 3] - flat[:, corner]
+        ahead /= np.linalg.norm(ahead, axis=1)[:, None]
+        behind /= np.linalg.norm(behind, axis=1)[:, None]
+        outward = -(ahead + behind)
+        sine = np.linalg.norm(np.cross(ahead, behind), axis=1)
+        length = np.linalg.norm(outward, axis=1)
+        # At a corner of 180 degrees both vanish: the side, and the margin around it, is all.
+        scale = np.zeros(len(flat))
+        limited = beside * length >= farthest * sine
+        np.divide(farthest, length, out=scale, where=limited & (length > 0.0))
+        np.divide(beside, sine, out=scale, where=~limited)
+        moved[:, corner] = flat[:, corner] + scale[:, None] * outward
+    return np.concatenate([flat, moved], axis=1)
 
 
 def _reaches(

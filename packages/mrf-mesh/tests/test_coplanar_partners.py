@@ -122,3 +122,68 @@ def test_the_partner_beyond_the_tip_of_a_needle_is_found() -> None:
         np.zeros(3),
     )
     assert partners[start[2] : start[3]].tolist() == [0]
+
+
+def test_a_partner_far_beyond_the_tip_of_a_needle_is_found() -> None:
+    # The side of the needle is moved out by 0.05 mm, so its tip by 50 mm. The long triangle crosses
+    # that part 30 mm from the tip; the boxes of both along the axes meet at the tip.
+    coincident = 1e-3
+    along, across = np.array([1.0, 1.0, 0.0]) / np.sqrt(2.0), np.array([-1.0, 1.0, 0.0]) / 2**0.5
+    up = np.array([0.0, 0.0, 1.0])
+    needle = np.array([0.0 * along, -0.1 * along - 1e-4 * across, -0.1 * along + 1e-4 * across])
+    needle = needle[[0, 2, 1]]
+    crossing = np.array([[0.045, 0.0, 0.0], [0.05, 0.0, 0.0], [0.0, 0.045, 0.0]])
+    wall = np.array([0.0 * along, 0.2 * across, 0.2 * across - 0.2 * up]) - 0.1 * along
+    corners = np.array([needle, wall, crossing])
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normals /= np.linalg.norm(normals, axis=1)[:, None]
+    assert normals[0] @ normals[2] > 0.999
+    start, partners = surface_attribution._coplanar_partners(
+        corners,
+        normals,
+        np.ones(3, dtype=np.int8),
+        np.zeros(3, dtype=np.int64),
+        np.arange(3),
+        np.zeros((1, 1), dtype=bool),
+        np.ones(1, dtype=bool),
+        coincident,
+        0.3,
+        np.zeros(3),
+    )
+    assert partners[start[2] : start[3]].tolist() == [0]
+
+
+@pytest.mark.parametrize("width", [1.0, 1e-2, 1e-4, 1e-6])
+def test_the_region_of_hits_holds_every_point_that_counts_as_on_the_triangle(width: float) -> None:
+    rng = np.random.default_rng(3)
+    beside, farthest = 1e-3, 2.0
+    corners = rng.uniform(-0.5, 0.5, (300, 3, 3))
+    # Every kind of narrow triangle: the third corner beyond, between or at the other two.
+    line = corners[:, 0] + rng.uniform(-0.5, 1.5, 300)[:, None] * (corners[:, 1] - corners[:, 0])
+    corners[:, 2] = line + width * (corners[:, 2] - line)
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normals /= np.linalg.norm(normals, axis=1)[:, None]
+    region = surface_attribution._region_of_hits(corners, normals, beside, farthest)
+    found = 0
+    for triangle, normal, hull in zip(corners, normals, region, strict=True):
+        # Points in the plane, most of them near the line of the longest side.
+        sides = np.roll(triangle, -1, axis=0) - triangle
+        longest = int(np.argmax(np.linalg.norm(sides, axis=1)))
+        axis = sides[longest] / np.linalg.norm(sides[longest])
+        points = (
+            triangle[longest]
+            + rng.uniform(-1.0, 2.0, 2000)[:, None] * axis
+            + (rng.normal(size=2000) * 10.0 ** rng.uniform(-4.0, 0.0, 2000))[:, None]
+            * np.cross(normal, axis)
+        )
+        inward = np.cross(normal, sides)
+        inward /= np.linalg.norm(inward, axis=1)[:, None]
+        heights = np.einsum("pej,ej->pe", points[:, None] - triangle, inward)
+        hits = points[np.all(heights >= -beside, axis=1)]
+        found += len(hits)
+        # Within the margin of the hull, seen from any direction.
+        directions = rng.normal(size=(40, 3))
+        directions /= np.linalg.norm(directions, axis=1)[:, None]
+        limit = (hull @ directions.T).max(axis=0) + beside * (1.0 + 1e-6)
+        assert np.all(hits @ directions.T <= limit)
+    assert found > 1000
