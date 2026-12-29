@@ -499,6 +499,88 @@ def test_a_ctrl_c_that_ends_the_program_during_a_start_prints_nothing(tmp_path: 
     assert completed.returncode == -signal.SIGINT
 
 
+# The signal arrives while the handler that notes it is replaced by the default action: too late for
+# the note, too early for the default action. Calling the C function that Python had set for SIGINT
+# right after the change is that moment, without the need to hit it.
+INTERRUPT_AT_THE_END_OF_A_START = """
+import ctypes
+import signal
+import sys
+
+sys.path.append(sys.argv[1])
+import solver_process_jobs
+from mrfoundry.app.solver_process import SolverProcess
+
+set_handler = signal.signal
+get_action = ctypes.pythonapi.PyOS_getsig
+get_action.restype = ctypes.c_void_p
+get_action.argtypes = [ctypes.c_int]
+
+
+def interrupt_during_the_change(signum, handler):
+    action = get_action(signum)
+    previous = set_handler(signum, handler)
+    if handler is signal.SIG_DFL:
+        ctypes.CFUNCTYPE(None, ctypes.c_int)(action)(signum)
+    return previous
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal = interrupt_during_the_change
+    SolverProcess(solver_process_jobs.sleep_quietly)
+    print("the program goes on")
+"""
+
+
+@posix_only
+def test_a_ctrl_c_at_the_very_end_of_a_start_is_not_lost(tmp_path: Path) -> None:
+    script = tmp_path / "interrupt_at_the_end.py"
+    script.write_text(INTERRUPT_AT_THE_END_OF_A_START, encoding="utf-8")
+
+    completed = subprocess.run(
+        [sys.executable, str(script), _TESTS_DIRECTORY],
+        timeout=60.0,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.stderr == ""
+    assert completed.stdout == ""
+    assert completed.returncode == -signal.SIGINT
+
+
+@posix_only
+def test_only_the_report_of_a_lost_ctrl_c_is_kept_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    reported: list[type[BaseException]] = []
+
+    def report(unraisable: Any) -> None:
+        reported.append(unraisable.exc_type)
+
+    class FailsWhenDeleted:
+        def __del__(self) -> None:
+            raise ValueError
+
+    set_handler = signal.signal
+
+    def fail_during_the_change(signum: int, handler: Any) -> Any:
+        FailsWhenDeleted()
+        return set_handler(signum, handler)
+
+    monkeypatch.setattr(sys, "unraisablehook", report)
+    monkeypatch.setattr(signal, "signal", fail_during_the_change)
+
+    previous = signal.getsignal(signal.SIGINT)
+    try:
+        assert not solver_process._restore_sigint_handler(signal.SIG_IGN)
+    finally:
+        set_handler(signal.SIGINT, previous)
+
+    assert reported == [ValueError]
+    assert sys.unraisablehook is report
+
+
 @pytest.fixture
 def default_sigint() -> Iterator[None]:
     """SIGINT raises ``KeyboardInterrupt``, also when the tests were started with it ignored."""
