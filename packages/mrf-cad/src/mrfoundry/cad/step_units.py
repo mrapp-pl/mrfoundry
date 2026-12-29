@@ -95,13 +95,18 @@ class StepLengthUnit:
     def message_name(self) -> str:
         """The unit for a message: ``name`` when it is short and plain, else the scale.
 
-        A message must not carry a sentence that somebody wrote into the file (#2994). ``name``
-        itself stays as it is, because a project stores it and is refused when reading its model
-        again gives another one.
+        The limit keeps long texts and punctuation of the file out of a message (#2994); a few
+        plain words still pass. The scale is also given when the file calls a unit of another
+        size ``MM``, for example. ``name`` itself stays as it is, because a project stores it and
+        is refused when reading its model again gives another one.
         """
-        if _PLAIN_UNIT_NAME.fullmatch(self.name):
-            return self.name
-        return _scale_name(self.scale_to_m)
+        if not _PLAIN_UNIT_NAME.fullmatch(self.name):
+            return _scale_name(self.scale_to_m)
+        if self.name in LENGTH_UNITS and not math.isclose(
+            self.scale_to_m, length_unit_scale_to_m(self.name), rel_tol=_UNIT_MATCH_RTOL
+        ):
+            return _scale_name(self.scale_to_m)
+        return self.name
 
 
 def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:

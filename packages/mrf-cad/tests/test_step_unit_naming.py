@@ -236,7 +236,8 @@ def test_an_import_warning_gives_the_scale_instead_of_a_long_unit_name(
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        ("mm", "mm"),
+        ("foot", "foot"),
+        ("mm", "0.3048 m"),  # another size than its name says
         ("us survey foot", "us survey foot"),
         ("a" * 20, "a" * 20),
         ("a" * 21, "0.3048 m"),
