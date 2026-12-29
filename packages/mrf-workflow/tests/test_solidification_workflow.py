@@ -57,7 +57,7 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
 )
 from mrfoundry.mesh.errors import CellLimitError
-from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.resolution import (
     EXPLICIT_WALL_ADVICE,
     MIN_VOXELS_ACROSS_WALL,
@@ -2476,16 +2476,27 @@ def test_the_warning_about_a_narrow_place_stays_on_the_coarser_grid() -> None:
     step = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02)))
     free = _automatic(step, 100_000_000)
     # The 20 mm of the step have 16 voxels, then 4.5, then 3.
-    limited = [_automatic(step, cells, sand_thickness_m=0.1) for cells in (200_000, 80_000)]
-    named = [
-        [w for w in prepared.warnings if w.quantity == NARROW_PLACE_QUANTITY]
-        for prepared in (free, *limited)
-    ]
-    # One warning each, and the same one: it names a place of the model, whatever the grid.
-    assert [len(found) for found in named] == [1, 1, 1]
-    assert named[0] == named[1] == named[2]
-    assert named[0][0].value == pytest.approx(0.02, rel=0.02)
-    for prepared in limited:
+    resolved = _automatic(step, 200_000, sand_thickness_m=0.1)
+    coarse = _automatic(step, 80_000, sand_thickness_m=0.1)
+    findings = set()
+    for prepared, end in (
+        (free, PLACE_RESOLVED),
+        (resolved, PLACE_RESOLVED),
+        (coarse, "if that place is relevant, give its thickness as the thinnest wall"),
+    ):
+        (place,) = [w for w in prepared.warnings if w.quantity == NARROW_PLACE_QUANTITY]
+        assert place.value == pytest.approx(0.02, rel=0.02)
+        finding, _, advice = place.message.rpartition("; ")
+        findings.add(finding)
+        assert advice.endswith(end)
+        # The voxels are counted on the grid that is used, not on the first one.
+        voxels = 0.02 / max(prepared.domain.domain.spacing_m)
+        assert (voxels >= MIN_VOXELS_ACROSS_WALL) == (end == PLACE_RESOLVED)
+        if end == PLACE_RESOLVED:
+            assert f"about {voxels:.2g} across that place" in advice
+    # It names a place of the model, whatever the grid.
+    assert len(findings) == 1
+    for prepared in (resolved, coarse):
         assert prepared.spacing_source == "cell_limit"
         assert not any("give a finer voxel spacing" in w.message for w in prepared.warnings)
 

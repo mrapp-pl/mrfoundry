@@ -18,11 +18,13 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.narrow_places import (
     NARROW_PLACE_QUANTITY,
+    PLACE_RESOLVED,
     NarrowPlace,
     _Lines,
     _shortest,
     _Surface,
     narrow_place_warning,
+    narrow_place_warning_on,
     narrowest_place,
     read_narrow_place_message,
 )
@@ -512,8 +514,23 @@ def test_the_overlap_of_two_bodies_is_no_narrow_place(depth_m: float) -> None:
 
 
 def test_the_message_gives_the_place_back() -> None:
-    warning = narrow_place_warning(NarrowPlace(0.0049996, (0.1, -0.00004, 0.03852)), 0.08)
+    warning = narrow_place_warning(NarrowPlace(0.0049996, (0.1, -0.00004, 0.03852)), 0.08, 0.002)
     assert "only about 5 mm thick at (100, 0, 38.5) mm" in warning.message
     assert "(80 mm)" in warning.message
     assert read_narrow_place_message(warning.message) == ("100", "0", "38.5")
     assert read_narrow_place_message("another text") is None
+
+
+def test_a_place_with_enough_voxels_across_it_asks_for_nothing() -> None:
+    place = NarrowPlace(0.02, (0.065, 0.013, 0.01))
+    coarse = narrow_place_warning(place, 0.04, 0.0051)
+    fine = narrow_place_warning(place, 0.04, 0.005)
+    assert coarse.message.endswith("give its thickness as the thinnest wall")
+    assert "about 4 across that place (at least 4 are needed)" in fine.message
+    assert fine.message.endswith(PLACE_RESOLVED)
+    # The same warning for another grid is that of the other grid.
+    assert narrow_place_warning_on(coarse, 0.005) == fine
+    assert narrow_place_warning_on(fine, 0.0051) == coarse
+    other = coarse.model_copy(update={"quantity": HIDDEN_SECTION_QUANTITY})
+    with pytest.raises(ValueError, match="not a warning about a narrow place"):
+        narrow_place_warning_on(other, 0.005)

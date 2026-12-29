@@ -391,7 +391,9 @@ def test_a_coordinate_band_barely_above_the_limit_is_not_shown_as_the_limit() ->
 @pytest.mark.gui
 @pytest.mark.usefixtures("qapp")
 def test_a_narrow_place_is_shown_with_thickness_and_place() -> None:
-    warning = narrow_place_warning(NarrowPlace(0.0122, (0.1, -0.075, 0.0061)), 0.08)
+    place = NarrowPlace(0.0122, (0.1, -0.075, 0.0061))
+    warning = narrow_place_warning(place, 0.08, 0.02)
+    fine = narrow_place_warning(place, 0.08, 0.002)
 
     def shown(message: str) -> str:
         return _panel().warning_message(
@@ -404,7 +406,12 @@ def test_a_narrow_place_is_shown_with_thickness_and_place() -> None:
         )
 
     assert "only about 12.2 mm thick at (100; -75; 6.1) mm" in shown(warning.message)
+    assert "give its thickness" in shown(warning.message)
     assert "at (?) mm" in shown("another text")
+    # Voxels small enough for the place: a thickness could only make the grid coarser.
+    assert "only about 12.2 mm thick at (100; -75; 6.1) mm" in shown(fine.message)
+    assert "nothing has to be done for the grid" in shown(fine.message)
+    assert "give its thickness" not in shown(fine.message)
 
 
 @pytest.mark.gui

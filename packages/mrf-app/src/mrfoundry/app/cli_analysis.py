@@ -376,7 +376,7 @@ def _print_analysis_notes(
         UNRESOLVED_GAP_QUANTITY,
     )
     from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
-    from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
+    from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
     from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
@@ -464,11 +464,13 @@ def _print_analysis_notes(
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
         doubts = quantities & (estimate_quantities | coarse_grid_quantities)
-        if not _spacing_given(args) and any(
-            w.message.endswith(SECTION_RESOLVED) for w in record.warnings
-        ):
-            # That warning asks for nothing, so the hint is about the others, if there are any.
-            doubts = doubts - {HIDDEN_SECTION_QUANTITY}
+        if not _spacing_given(args):
+            # These two ask for nothing, so the hint is about the others, if there are any.
+            doubts -= {
+                w.quantity
+                for w in record.warnings
+                if w.message.endswith((SECTION_RESOLVED, PLACE_RESOLVED))
+            }
             if not doubts:
                 return
         if at_cell_limit:
@@ -477,7 +479,7 @@ def _print_analysis_notes(
                 "with --thinnest-wall-mm"
             )
         elif not _spacing_given(args) and doubts == {NARROW_PLACE_QUANTITY}:
-            # No spacing makes the grid show such a place.
+            # A finer spacing often leaves the estimate as it is; the thickness sets the spacing.
             remedy = "if that place matters, give its thickness with --thinnest-wall-mm"
         elif not _spacing_given(args):
             remedy = (

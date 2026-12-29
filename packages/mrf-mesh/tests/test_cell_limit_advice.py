@@ -23,7 +23,7 @@ from mrfoundry.mesh.fill_check import (
     thin_section_warnings,
 )
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
@@ -185,9 +185,9 @@ def test_a_section_that_is_not_counted_at_the_cell_limit_does_not_ask_for_a_fine
     messages = {w.quantity: w.message for w in limited.warnings}
     assert set(messages) == {CELL_LIMIT_QUANTITY, quantity}
     advice = {
-        # 16 voxels across the section, so the warning asks for nothing (issue #3044).
+        # 16 and 5 voxels across them, so the warnings ask for nothing (issue #3044).
         HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED,
-        NARROW_PLACE_QUANTITY: "give its thickness as the thinnest wall",
+        NARROW_PLACE_QUANTITY: PLACE_RESOLVED,
     }
     assert messages[quantity].endswith(advice[quantity])
     assert _advises_finer(limited.warnings) == set()

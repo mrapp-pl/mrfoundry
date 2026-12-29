@@ -64,19 +64,27 @@ from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh.fill_check import BoundaryTest
+from mrfoundry.mesh.resolution import DISTANCE_FIELD_RTOL, MIN_VOXELS_ACROSS_WALL
 from mrfoundry.native import TriangleBvh
 
 __all__ = [
     "BALL_TOLERANCE",
     "NARROW_PLACE_QUANTITY",
+    "PLACE_RESOLVED",
     "NarrowPlace",
     "narrow_place_warning",
+    "narrow_place_warning_on",
     "narrowest_place",
     "read_narrow_place_message",
 ]
 
 NARROW_PLACE_QUANTITY: Final = "narrow_place_thickness_m"
 """Quantity of the warning about a narrow place that the thinnest-wall estimate leaves out."""
+
+PLACE_RESOLVED: Final = "the grid is fine enough there and only the estimate is concerned"
+"""End of the warning about a narrow place with enough voxels across it. As with
+:data:`~mrfoundry.mesh.resolution.SECTION_RESOLVED`, nothing has to be done: its thickness as the
+thinnest wall could even make the grid coarser."""
 
 BALL_TOLERANCE: Final = 0.02
 """Share of its radius by which the ball of a narrow place may be cut (module docstring). A
@@ -640,8 +648,33 @@ def _coordinate_mm(coordinate_m: float) -> str:
     return "0" if text == "-0" else text
 
 
-def narrow_place_warning(place: NarrowPlace, estimate_m: float) -> RuleWarning:
-    """The warning about a place thinner than the thinnest-wall estimate allows (rule 11)."""
+def _place_advice(thickness_m: float, spacing_m: float, min_voxels: float) -> str:
+    """The end of the message of :func:`narrow_place_warning`, after its last semicolon."""
+    count = thickness_m / spacing_m
+    if count < min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
+        return "if that place is relevant, give its thickness as the thinnest wall"
+    return (
+        f"the voxels are small enough for about {format_significant(count, 2)} across that place "
+        f"(at least {format_significant(min_voxels)} are needed), so {PLACE_RESOLVED}"
+    )
+
+
+def narrow_place_warning(
+    place: NarrowPlace,
+    estimate_m: float,
+    spacing_m: float,
+    *,
+    min_voxels: float = MIN_VOXELS_ACROSS_WALL,
+) -> RuleWarning:
+    """The warning about a place thinner than the thinnest-wall estimate allows (rule 11).
+
+    Args:
+        place: The place.
+        estimate_m: The estimate that is too large there.
+        spacing_m: Largest voxel edge of the grid. With ``min_voxels`` of them across the place the
+            message says that the grid is fine enough, instead of asking for the thickness.
+        min_voxels: Required voxels across a wall.
+    """
     where = ", ".join(_coordinate_mm(x) for x in place.center_m)
     thickness_text = format_significant(m_to_mm(place.thickness_m), _THICKNESS_DIGITS)
     estimate_text = format_significant(m_to_mm(estimate_m), _THICKNESS_DIGITS)
@@ -653,10 +686,26 @@ def narrow_place_warning(place: NarrowPlace, estimate_m: float) -> RuleWarning:
         message=(
             f"the metal is only about {thickness_text} mm thick at ({where}) mm, a narrow place "
             "found on the surface of the model and not on the voxel grid, so the thinnest-wall "
-            f"estimate ({estimate_text} mm) is too large there; if that place is relevant, give "
-            "its thickness as the thinnest wall"
+            f"estimate ({estimate_text} mm) is too large there; "
+            f"{_place_advice(place.thickness_m, spacing_m, min_voxels)}"
         ),
     )
+
+
+def narrow_place_warning_on(
+    warning: RuleWarning, spacing_m: float, *, min_voxels: float = MIN_VOXELS_ACROSS_WALL
+) -> RuleWarning:
+    """A warning of :func:`narrow_place_warning` for a grid with the largest voxel edge
+    ``spacing_m``, other than that of the estimate. The place and the estimate stay the same.
+
+    Raises:
+        ValueError: For a warning about another quantity or without a thickness.
+    """
+    if warning.quantity != NARROW_PLACE_QUANTITY or warning.value is None:
+        raise ValueError(f"not a warning about a narrow place: {warning.quantity!r}")
+    finding, _, _ = warning.message.rpartition("; ")
+    advice = _place_advice(warning.value, spacing_m, min_voxels)
+    return warning.model_copy(update={"message": f"{finding}; {advice}"})
 
 
 def read_narrow_place_message(message: str) -> tuple[str, str, str] | None:

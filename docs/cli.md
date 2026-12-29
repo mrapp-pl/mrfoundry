@@ -326,8 +326,9 @@ all when both options were given. The exception is an estimate that is unreliabl
 section next to a thicker one is not counted as a wall, or because of a narrow place that is named
 with its thickness and coordinates, with no warning about too few voxels. A finer spacing often does
 not remove that warning, so the hint says to keep `--spacing-mm` and to add the thickness of the
-section or place with `--thinnest-wall-mm`, if it matters. Without `--spacing-mm` a section that has
-enough voxels across it brings no hint: the warning then says that the grid resolves the section.
+section or place with `--thinnest-wall-mm`, if it matters. Without `--spacing-mm` a section or
+place with enough voxels across it brings no hint: the warning then says that the grid resolves the
+section, or is fine enough at the place.
 
 Other warnings come without a hint, even when a finer spacing would help; many of them name the
 remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives

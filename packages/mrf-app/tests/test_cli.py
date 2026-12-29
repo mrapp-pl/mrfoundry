@@ -579,6 +579,7 @@ def test_a_resolved_section_does_not_hide_the_hint_about_a_narrow_place(
     import io
 
     from mrfoundry.app.cli_analysis import _print_analysis_notes
+    from mrfoundry.mesh.narrow_places import PLACE_RESOLVED
     from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, SECTION_RESOLVED
 
     project = project_of("groove.stl", _write_grooved_block_mm, "--unit", "mm")
@@ -596,7 +597,9 @@ def test_a_resolved_section_does_not_hide_the_hint_about_a_narrow_place(
         _print_analysis_notes(changed, err, argparse.Namespace(spacing_mm=None))
         return err.getvalue()
 
-    assert "hint:" not in notes(section)
+    fine = place.model_copy(update={"message": f"a place; {PLACE_RESOLVED}"})
+    for resolved in ([section], [fine], [section, fine]):
+        assert "hint:" not in notes(*resolved)
     hint = "hint: if that place matters, give its thickness with --thinnest-wall-mm"
     assert _hint(notes(section, place)) == _hint(notes(place)) == hint
 

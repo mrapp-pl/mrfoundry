@@ -1435,7 +1435,14 @@ def generate_voxel_grid(
                     or w.value is None
                     or abs(w.value - narrow.thickness_m) > same_m
                 ]
-                warnings.append(narrow_place_warning(narrow, estimate.thickness_m))
+                warnings.append(
+                    narrow_place_warning(
+                        narrow,
+                        estimate.thickness_m,
+                        grid.max_spacing_m,
+                        min_voxels=min_voxels_across_wall,
+                    )
+                )
                 uncertainty = None
     count: float | None = None
     band_voxels = wall_count_band_voxels(grid)
