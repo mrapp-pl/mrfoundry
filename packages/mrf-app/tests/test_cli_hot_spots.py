@@ -827,7 +827,7 @@ def test_both_checks_compare_the_routes(dumbbell: Path, capsys: pytest.CaptureFi
         "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm",
         "route limit: zone 2: change of the max deficit up to 5.591 mm, true deficit "
         "11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2",
-        "route result: no difference found, but not confirmed either: "
+        "route result: no difference found, but not confirmed: "
         "every zone is fed on both grids or on none, and no largest "
         "deficit changes by more than its limit",
     ]

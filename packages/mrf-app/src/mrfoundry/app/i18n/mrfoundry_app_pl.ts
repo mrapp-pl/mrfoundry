@@ -513,7 +513,7 @@
     </message>
     <message>
         <source>Result: no difference found, but not confirmed, because the check has warnings: a hot spot that neither grid resolves is missing on both. Every hot spot has a counterpart on the other grid, with an offset within its limit.</source>
-        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, ponieważ sprawdzenie ma ostrzeżenia: gorącego węzła, którego żadna z siatek nie rozróżnia, brakuje na obu. Każdy gorący węzeł ma odpowiednik na drugiej siatce, a odsunięcie mieści się w granicy.</translation>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, ponieważ sprawdzenie ma ostrzeżenia: na obu siatkach może brakować gorącego węzła, którego żadna z nich nie rozróżnia. Każdy gorący węzeł ma odpowiednik na drugiej siatce, a odsunięcie mieści się w granicy.</translation>
     </message>
     <message>
         <source>Result: the necks depend on the grid.</source>
@@ -574,6 +574,10 @@
     <message>
         <source>Result: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
         <translation>Wynik: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>Result: no difference found, but not confirmed, like the hot spots on the two grids: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
     </message>
     <message>
         <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>

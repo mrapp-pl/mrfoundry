@@ -1075,6 +1075,12 @@ class FeedingZonePanel(QDockWidget):
             )
         if not result.routes:
             return self.tr("Result: every zone carries a riser, so there is no route to compare.")
+        if self._convergence is not None and not self._convergence.is_confirmed:
+            return self.tr(
+                "Result: no difference found, but not confirmed, like the hot spots on the two "
+                "grids: every zone is fed on both grids or on none, and no largest deficit changes "
+                "by more than its limit."
+            )
         return self.tr(
             "Result: every zone is fed on both grids or on none, and no largest deficit changes "
             "by more than its limit."

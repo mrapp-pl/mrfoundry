@@ -727,7 +727,7 @@ def _print_route_comparison(
     elif not result.routes:
         verdict = "no zone without a riser, so there is no route to compare"
     else:
-        found = "converged" if confirmed else "no difference found, but not confirmed either"
+        found = "converged" if confirmed else "no difference found, but not confirmed"
         verdict = (
             f"{found}: every zone is fed on both grids or on none, and no largest deficit changes "
             "by more than its limit"
