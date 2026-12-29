@@ -60,6 +60,9 @@ at h/2 as well. A ``route match:`` line gives both routes of a zone and their la
 each grid allows, an ``unmatched route:`` line a zone that exists on one grid only. The
 ``route result:`` line is a verdict of its own next to that of the hot spots and necks.
 
+The ``radii:`` line below the zones says how much larger than the printed ``r`` the radius of the
+largest inscribed sphere can be because of the voxel grid
+(:func:`~mrfoundry.analysis.hot_spots.max_radius_shortfall_m`), or that this is not known.
 Every neck line says how much smaller and larger than the printed radius the true one can be
 because of the voxel grid (:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.
 neck_radius_uncertainty_m`), or that this is not known.
@@ -97,6 +100,7 @@ from mrfoundry.project import AnalysisRecord, AnalysisWarning, load_project
 if TYPE_CHECKING:
     # Imported in the functions that run the command: they load trimesh and SciPy, which
     # ``mrf --help`` and the commands without a model do not need.
+    from mrfoundry.analysis.edt_field import DistanceField
     from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, NeckCheck
     from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, RouteComparison
     from mrfoundry.analysis.hot_spot_convergence import (
@@ -355,6 +359,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     spacing_m = result.hot_spots.field.grid.spacing_m
     for row in zone_rows(result.zones, spacing_m, missing=MISSING_ASCII):
         print(_zone_line(row), file=out)
+    print(f"radii: {_radius_uncertainty(result.hot_spots.field)}", file=out)
     print(f"necks: {len(result.necks)}", file=out)
     for neck, neck_row in zip(
         result.necks, neck_rows(result.necks, missing=MISSING_ASCII), strict=True
@@ -601,6 +606,18 @@ def _neck_comparison_line(neck: NeckComparison) -> str:
 
 def _zones(zones: tuple[int, int]) -> str:
     return f"{zones[0]}-{zones[1]}"
+
+
+def _radius_uncertainty(field: DistanceField) -> str:
+    """How far the true radius r of a zone can be from the printed one."""
+    from mrfoundry.analysis.hot_spots import max_radius_shortfall_m
+
+    shortfall_m = max_radius_shortfall_m(field)
+    if shortfall_m is None:
+        return "uncertainty of r not known: the distances were not measured to the surface"
+    return (
+        f"the true r of a zone can be up to {_mm(shortfall_m)} mm larger because of the voxel grid"
+    )
 
 
 def _uncertainty(neck: ZoneConnection | NeckCheck) -> str:

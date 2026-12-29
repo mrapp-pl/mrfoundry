@@ -35,6 +35,7 @@ from mrfoundry.app.cli_hot_spots import (
     _print_convergence,
     _print_convergence_cost,
     _print_route_comparison,
+    _radius_uncertainty,
     _spacing,
     _uncertainty,
     _undecided_lines,
@@ -149,6 +150,7 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
         "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, "
         "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
+        "radii: the true r of a zone can be up to 3.464 mm larger because of the voxel grid",
         "necks: 1",
         f"neck: zones 1-2, radius 3 mm {NECK_UNCERTAINTY}",
         "volumes: exact, from the part of every voxel that is metal",
@@ -1088,6 +1090,24 @@ def test_necks_without_a_known_uncertainty_are_said_to_be_unchecked() -> None:
     )
     assert _uncertainty(coarse.connections[0]) == (
         "(uncertainty not known: the distances were not measured to the surface)"
+    )
+    assert _radius_uncertainty(coarse.field) == (
+        "uncertainty of r not known: the distances were not measured to the surface"
+    )
+
+
+def test_the_limit_of_the_radii_holds_for_a_plate_with_an_even_number_of_voxels(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 40 mm on 10 mm voxels: the centers next to the middle are 15 mm from the surface, and the
+    # largest sphere has a radius of 20 mm.
+    project = _project(tmp_path, [((0.0, 0.0, 0.0), (0.04, 0.12, 0.12))], "plate", spacing_mm="10")
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert " r = 15 mm" in out
+    # Half of sqrt(3) * 10 mm.
+    assert (
+        "radii: the true r of a zone can be up to 8.66 mm larger because of the voxel grid" in out
     )
 
 
