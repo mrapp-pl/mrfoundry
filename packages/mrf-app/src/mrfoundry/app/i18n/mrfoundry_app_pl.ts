@@ -640,8 +640,8 @@
         <translation>Siatka wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
     </message>
     <message>
-        <source>The figures come from one computer only and are a rough guide. Continue?</source>
-        <translation>Wartości pochodzą z jednego komputera i są tylko orientacyjne. Kontynuować?</translation>
+        <source>Each figure comes from one computer only and is a rough guide: a slower computer takes longer. Continue?</source>
+        <translation>Każda wartość pochodzi z jednego komputera i jest tylko orientacyjna: na wolniejszym komputerze trwa to dłużej. Kontynuować?</translation>
     </message>
     <message>
         <source>Zone</source>

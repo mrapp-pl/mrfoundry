@@ -18,9 +18,12 @@ to a cell of the other. Points where a third body holds a cell on that line do n
 points where one of the two has no cell. Then the grid
 
 * *opened* the gap where the line crosses mold. Bodies that touch in the model count here too;
-* *closed* it where the line does not, and the gap is wider than :data:`MIN_GAP_VOXELS` voxels.
-  Narrower gaps are not reported, because two bodies that touch on a curved face have such slits
-  between their facets.
+* *closed* it where the line does not, and the gap is one of the model. Two bodies that touch on a
+  curved face have slits between their facets, which are none. A gap wider than
+  :data:`MIN_GAP_VOXELS` voxels always counts. A narrower one counts where it is wider than the
+  facets there can leave (:func:`_facet_slit_m`): between flat faces that is nothing, so a gap
+  above :data:`ROUNDING_GAP_VOXELS` voxels counts. A flat face counts as a facet of a curve when it
+  meets one of similar size at a small angle, and a narrow gap beside it is then not reported.
 
 The gap is reported when both together hold for more than :data:`GAP_AREA_SHARE` of the area where
 the bodies face each other, and of the voxel faces they share: as the larger of the two, and as the
@@ -67,6 +70,7 @@ from mrfoundry.native import TriangleBvh
 __all__ = [
     "GAP_AREA_SHARE",
     "MIN_GAP_VOXELS",
+    "ROUNDING_GAP_VOXELS",
     "BodyPart",
     "PairGap",
     "check_contacts",
@@ -79,8 +83,26 @@ GAP_AREA_SHARE: Final = 0.25
 a physical constant."""
 
 MIN_GAP_VOXELS: Final = 0.1
-"""Width, in voxels across the gap, below which a closed gap is not reported. A numerical parameter,
-not a physical constant."""
+"""Width, in voxels across the gap, below which a closed gap can be a slit between the facets of a
+curved contact. A numerical parameter, not a physical constant."""
+
+ROUNDING_GAP_VOXELS: Final = 0.002
+"""Width, in voxels across the gap, below which a closed gap is never reported: 0.01 mm for voxels
+of 5 mm. Files with coordinates rounded to 0.001 mm have such gaps between bodies that touch. A
+numerical parameter, not a physical constant."""
+
+_ROUNDED_ANGLE_RAD: Final = 0.05
+"""Neighboring triangles with a smaller angle between their normals are parts of one flat facet,
+where the rounding of their corners can explain the angle. A numerical parameter."""
+
+_CURVED_ANGLE_RAD: Final = math.radians(41.0)
+"""Neighboring facets with a smaller angle between their normals can stand for a curved surface: a
+cylinder of 9 facets or more. It leaves out a chamfer of 45 degrees, and with it a cylinder of 8
+facets. A numerical parameter."""
+
+_CURVED_AREA_RATIO: Final = 5.0
+"""Neighboring facets of one curved surface have areas within this ratio. A flat face beside a
+fillet or a narrow bevel is larger. A numerical parameter."""
 
 _MAX_LINES: Final = 50_000
 """Lines across the gap of one pair of bodies that are followed through the grid: more change the
@@ -110,6 +132,27 @@ class BodyPart:
     triangles_m: NDArray[np.float64] | None
     low: NDArray[np.int64]
     cells: NDArray[np.bool_]
+
+
+@dataclass(frozen=True, eq=False)
+class _Facing:
+    """Where two bodies face each other within a voxel.
+
+    Attributes:
+        swapped: Whether the points lie on the second body.
+        points: The points.
+        normals: The normal of the body they do not lie on, at its nearest point.
+        distance_m: The distance to it.
+        area_m2: The area of each point.
+        rows: For each point its triangle, and the nearest one of the other body.
+    """
+
+    swapped: bool
+    points: NDArray[np.float64]
+    normals: NDArray[np.float64]
+    distance_m: NDArray[np.float64]
+    area_m2: float
+    rows: tuple[NDArray[np.int64], NDArray[np.int64]]
 
 
 @dataclass(frozen=True)
@@ -206,18 +249,29 @@ def _pair_gaps(
     found = _facing(parts[i], parts[j], spacing)
     if found is None:
         return []
-    swapped, points, normals, distance_m, area_m2 = found
+    points, normals, distance_m = found.points, found.normals, found.distance_m
+    area_m2, rows = found.area_m2, found.rows
     if len(points) > _MAX_LINES:
         every = np.linspace(0, len(points) - 1, _MAX_LINES).astype(np.int64)
         area_m2 *= len(points) / _MAX_LINES
         points, normals, distance_m = points[every], normals[every], distance_m[every]
+        rows = rows[0][every], rows[1][every]
     # From the point on the one body along the normal of the other one, which points to it.
-    ends = (j, i) if swapped else (i, j)
+    ends = (j, i) if found.swapped else (i, j)
     counts, mold = _across(parts, ends, points, normals, distance_m, lattice)
     if not counts.any():
         return []
     facing_m2 = area_m2 * int(np.count_nonzero(counts))
-    wide = distance_m > MIN_GAP_VOXELS * (np.abs(normals) @ spacing)
+    across_m = np.abs(normals) @ spacing
+    wide = distance_m > MIN_GAP_VOXELS * across_m
+    narrow = ~wide & (distance_m > ROUNDING_GAP_VOXELS * across_m) & counts & ~mold
+    if narrow.any():
+        slit_m = np.zeros(len(points))
+        for k, row in zip(ends, rows, strict=True):
+            triangles_m = parts[k].triangles_m
+            assert triangles_m is not None
+            slit_m += _facet_slit_m(triangles_m, ROUNDING_GAP_VOXELS * float(spacing.min()))[row]
+        wide |= narrow & (distance_m > slit_m)
     names = (parts[i].name, parts[j].name)
     kinds: list[tuple[float, bool, NDArray[np.bool_]]] = [
         (area_m2 * int(np.count_nonzero(where)), opened, where)
@@ -313,29 +367,23 @@ def _shared_area_m2(one: BodyPart, other: BodyPart, spacing_m: tuple[float, floa
     return total
 
 
-def _facing(
-    one: BodyPart, other: BodyPart, spacing: NDArray[np.float64]
-) -> tuple[bool, NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], float] | None:
-    """Where two bodies face each other within a voxel.
-
-    Returns:
-        Whether the points lie on ``other``; the points; the normal of the body they do not lie on,
-        at its nearest point; the distance; and the area of each point.
-    """
+def _facing(one: BodyPart, other: BodyPart, spacing: NDArray[np.float64]) -> _Facing | None:
+    """Where two bodies face each other within a voxel; ``None`` if they do not."""
     if one.triangles_m is None or other.triangles_m is None:
         return None
     if not (one.cells.any() and other.cells.any()):
         return None
     diagonal_m = float(np.linalg.norm(spacing))
-    near = [
-        _near(mine, theirs, diagonal_m)
+    near_rows = [
+        np.flatnonzero(_near(mine, theirs, diagonal_m))
         for mine, theirs in (
             (one.triangles_m, other.triangles_m),
             (other.triangles_m, one.triangles_m),
         )
     ]
-    if not (len(near[0]) and len(near[1])):
+    if not (len(near_rows[0]) and len(near_rows[1])):
         return None
+    near = [one.triangles_m[near_rows[0]], other.triangles_m[near_rows[1]]]
     areas = [0.5 * float(np.linalg.norm(_cross(t), axis=1).sum()) for t in near]
     if min(areas) <= 0.0:
         return None
@@ -359,16 +407,100 @@ def _facing(
         return None
     # Below the contact tolerance the distance is rounding.
     distance_m = np.where(distance_m <= contact_m, 0.0, distance_m)
-    return swapped, points[hit], facing[hit], distance_m[hit], min(areas) / count
+    return _Facing(
+        swapped=swapped,
+        points=points[hit],
+        normals=facing[hit],
+        distance_m=distance_m[hit],
+        area_m2=min(areas) / count,
+        rows=(near_rows[swapped][face[hit]], near_rows[not swapped][nearest[hit]]),
+    )
+
+
+def _facet_slit_m(triangles_m: NDArray[np.float64], rounding_m: float) -> NDArray[np.float64]:
+    """How far the curved surface that each triangle of a body stands for can lie from it.
+
+    Triangles in one plane, up to a rounding of the corners by ``rounding_m``, are first put
+    together to a facet, and slivers no deeper than that to the facet across their longest side.
+    Two facets stand for a curved surface when the angle ``a`` between them is below
+    :data:`_CURVED_ANGLE_RAD` and their areas ``A`` and ``B`` are within
+    :data:`_CURVED_AREA_RATIO`. With the length ``l`` of their common edge, the width of the first
+    is at most ``w = 2 A / l`` (a triangle; a strip is half as wide). It is the chord of an arc of
+    ``2 a A / (A + B)``, whose height is ``w / 2 * tan(arc / 4)``. A facet without such a neighbor
+    is flat: 0. So is a wide facet of a curve between two that are narrower by more than the ratio.
+
+    Staying silent beside every curved facet would need no width and no arc, but it would hide the
+    real gaps there: around a round neck, or under a chill on a crowned face.
+    """
+    from scipy import sparse  # heavy: keep it off the import path of the CLI
+
+    count = len(triangles_m)
+    # Adding 0 makes -0 equal to 0 for the comparison by bytes.
+    corners = np.ascontiguousarray(triangles_m.reshape(-1, 3) + 0.0)
+    _, corner = np.unique(corners.view(np.dtype((np.void, 24))).ravel(), return_inverse=True)
+    faces = corner.reshape(-1, 3).astype(np.int64)
+    cross = _cross(triangles_m)
+    normals, double_area = _unit(cross), np.linalg.norm(cross, axis=1)
+    sides_m = np.linalg.norm(np.roll(triangles_m, -1, axis=1) - triangles_m, axis=2)
+    longest = np.argmax(sides_m, axis=1)
+    contact_m = contact_tolerance_m(corners)
+    longest_m = sides_m.max(axis=1)
+    height_m = double_area / np.where(longest_m == 0.0, 1.0, longest_m)
+    sliver = height_m <= max(contact_m, rounding_m)
+
+    # Pairs of triangles that share an edge.
+    ends = np.sort(np.stack([faces, np.roll(faces, -1, axis=1)], axis=2).reshape(-1, 2), axis=1)
+    key = ends[:, 0] * (int(faces.max()) + 1) + ends[:, 1]
+    order = np.argsort(key, kind="stable")
+    same = np.flatnonzero(key[order[1:]] == key[order[:-1]])
+    a, b = order[same], order[same + 1]
+    one, other, length_m = a // 3, b // 3, sides_m.ravel()[a]
+
+    in_plane = np.einsum("ij,ij->i", normals[one], normals[other])
+    between = np.arccos(np.clip(in_plane, -1.0, 1.0))
+    # Rounding tilts each of the two by up to its depth over its height. This can also join a curve
+    # of large radius cut into layers thinner than about 0.4 mm: its slits are then reported.
+    joined = (between <= _ROUNDED_ANGLE_RAD) & (
+        between * np.minimum(height_m[one], height_m[other]) <= 2.0 * rounding_m
+    )
+    joined &= ~(sliver[one] | sliver[other])
+    joined |= sliver[one] & (longest[one] == a % 3)
+    joined |= sliver[other] & (longest[other] == b % 3)
+    graph = sparse.coo_array(
+        (np.ones(np.count_nonzero(joined)), (one[joined], other[joined])), shape=(count, count)
+    )
+    facets, facet = sparse.csgraph.connected_components(graph, directed=False)
+    normal = np.column_stack([np.bincount(facet, cross[:, k], facets) for k in range(3)])
+    area_m2 = 0.5 * np.linalg.norm(normal, axis=1)
+    normal = _unit(normal)
+
+    # Pairs of facets, with the length of their common edge.
+    low = np.minimum(facet[one], facet[other]).astype(np.int64)
+    high = np.maximum(facet[one], facet[other]).astype(np.int64)
+    apart = low != high
+    pairs, pair = np.unique(low[apart] * facets + high[apart], return_inverse=True)
+    edge_m = np.bincount(pair, length_m[apart], len(pairs))
+    low, high = pairs // facets, pairs % facets
+    angle = np.arccos(np.clip(np.einsum("ij,ij->i", normal[low], normal[high]), -1.0, 1.0))
+    small, large = np.minimum(area_m2[low], area_m2[high]), np.maximum(area_m2[low], area_m2[high])
+    curved = (angle < _CURVED_ANGLE_RAD) & (large <= _CURVED_AREA_RATIO * small) & (edge_m > 0.0)
+    low, high, angle, edge_m = low[curved], high[curved], angle[curved], edge_m[curved]
+    slit_m = np.zeros(facets)
+    for mine, theirs in ((low, high), (high, low)):
+        arc = 2.0 * angle * area_m2[mine] / (area_m2[mine] + area_m2[theirs])
+        np.maximum.at(slit_m, mine, area_m2[mine] / edge_m * np.tan(0.25 * arc))
+    result: NDArray[np.float64] = slit_m[facet]
+    return result
 
 
 def _near(
     mine: NDArray[np.float64], theirs: NDArray[np.float64], width_m: float
-) -> NDArray[np.float64]:
-    """The triangles of ``mine`` within ``width_m`` of the box of ``theirs``."""
+) -> NDArray[np.bool_]:
+    """Which triangles of ``mine`` lie within ``width_m`` of the box of ``theirs``."""
     low, high = theirs.min(axis=(0, 1)) - width_m, theirs.max(axis=(0, 1)) + width_m
     meet = (mine.min(axis=1) <= high) & (mine.max(axis=1) >= low)
-    return mine[meet.all(axis=1)]
+    near: NDArray[np.bool_] = meet.all(axis=1)
+    return near
 
 
 def _cross(triangles_m: NDArray[np.float64]) -> NDArray[np.float64]:

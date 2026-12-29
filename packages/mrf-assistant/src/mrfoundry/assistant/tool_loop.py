@@ -337,7 +337,7 @@ def reply_content(record: ToolCallRecord, stand_ins: StandIns) -> str:
     if record.error is not None:
         content["error"] = _shown_error(record.error, hidden, repeats_model=record.inputs is None)
     content["warnings"] = [
-        warning
+        {name: value for name, value in warning.items() if name != "from_project"}
         | {
             "code": known(warning["code"], PROGRAM_WARNING_CODES),
             "message": hidden(warning["message"]),

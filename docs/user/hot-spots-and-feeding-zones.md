@@ -559,10 +559,10 @@ dialog is titled "Find hot spots" and has the buttons Yes and No (No is the defa
   it has N voxels in the metal and C cells in the box around the solid.";
 - the time: "Finding hot spots took about L to H s on the measurement computer for grids large
   enough for this question." and "The longest time comes from a shape with very many triangles: a
-  model with many triangles takes longer." The range is 4.0 to 100.4 s, from the
+  model with many triangles takes longer." The range is 2.9 to 35.9 s, from the
   click to the result in the panel, without the drawing of the 3D view. The upper end is a plate cut into
-  1 290 432 triangles; the same plate with 8 332 triangles took 31 s, and the longest time with at most
-  8 332 triangles was 39 s;
+  1 290 432 triangles; the same plate with 8 332 triangles took 21 s, and the longest time with at most
+  8 332 triangles was 29 s;
 - the memory: "The memory estimate is about M GiB, from the cells of the box and the voxels in the
   metal." It is what the window and the child process that runs the step need together: 164 MiB plus
   36 bytes per cell of the box plus 19 bytes per voxel in the metal. No measured run needed more, but
@@ -573,12 +573,14 @@ dialog is titled "Find hot spots" and has the buttons Yes and No (No is the defa
   outside the measured sizes, so these figures are an extrapolation." comes for any other grid with
   more than 10 022 951 voxels in the metal, for fewer than 1 004 897, and for more than 80 760 966
   cells in the box;
-- at the end, "The figures come from one computer only and are a rough guide. Continue?".
+- at the end, "Each figure comes from one computer only and is a rough guide: a
+  slower computer takes longer. Continue?".
 
-All figures are software measurements of one Linux computer on fictitious shapes
+All figures are software measurements on fictitious shapes, each on one of two Linux computers
 ([time and sizes](../measurements/hot-spots.md#box-and-metal-2026-12-25),
 [memory](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28),
-[times of the window](../measurements/hot-spots.md#times-of-the-window-2026-12-28)). Below both limits the
+[time of the step](../measurements/hot-spots.md#times-of-the-step-after-2977-and-2982-2026-12-29),
+[time of the check](../measurements/hot-spots.md#times-of-the-window-2026-12-28)). Below both limits the
 app does not ask.
 
 **The panel.** When the step finishes, the **Feeding zones** panel (Polish: "Strefy zasilania")
@@ -715,7 +717,7 @@ and has the buttons Yes and No (No is the default). Its text gives:
   longer, even with fewer voxels." The range is 6.3 to 52.3 s, on four threads and on one, with at
   most 8 332 triangles. The note of `mrf hot-spots --convergence` gives 5.0 to 41.4 s, because the
   command runs the check in its own process. Measured in that way, a plate with 1 290 432 triangles
-  took 46.5 s at only 638 611 voxels at h, and a thin turned housing with only 126 440 to 302 727
+  took 46.5 s at only 638 611 voxels at h (30.4 s later, on a faster computer), and a thin turned housing with only 126 440 to 302 727
   voxels in the metal at h, but 3.5 x 10^6 to 8.3 x 10^6 cells in its box, took 11 to 27 s;
 - the memory: "The memory estimate for the whole check is about G GiB, from the cells of the box and
   the voxels in the metal at h." It is for the window and its child process together: 149 MiB plus
@@ -725,7 +727,8 @@ and has the buttons Yes and No (No is the default). Its text gives:
   the plain block comes above 1 009 714 and up to 3 000 000 voxels in the metal at h, when the box
   has at most 3 131 808 cells. Any other grid with more than 1 009 714 voxels in the metal, with fewer than
   126 440, or with more than 9 650 330 cells in the box is outside the measured sizes;
-- at the end, "The figures come from one computer only and are a rough guide. Continue?".
+- at the end, "Each figure comes from one computer only and is a rough guide: a
+  slower computer takes longer. Continue?".
 
 The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
 the hot spots on both, and the comparison
@@ -758,11 +761,12 @@ lines: [measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-20
 - Thin housing turned out of the axes, 1.6 x 10^6 voxels in the metal, 4.2 x 10^7 cells in the box:
   17 s, 693 MiB.
 - Plate with 80 bosses, 5.0 x 10^6 voxels in the metal, 4.7 x 10^7 cells in the box: 24 s with 8 332
-  triangles and 82 s with 1 290 432.
+  triangles and 82 s with 1 290 432. Since then the step became faster for models with many triangles:
+  on a faster computer the two took 19 and 27 s, and 20 and 34 s in a second measurement.
 - The memory follows the cells of the box and the voxels in the metal together, not the metal alone.
 - These figures are for the step inside one process. The desktop app runs it in a child process and
-  needs more: 31 s and 100 s for the plate with 80 bosses
-  ([times](../measurements/hot-spots.md#times-of-the-window-2026-12-28)), and 1.3 to 1.5 GiB, window and
+  needs a little more: 21 s and 36 s for the plate with 80 bosses, on the faster computer
+  ([times](../measurements/hot-spots.md#times-of-the-step-after-2977-and-2982-2026-12-29)), and 1.3 to 1.5 GiB, window and
   child together
   ([measurement](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28)).
 - Windows and real castings were not measured this time.
