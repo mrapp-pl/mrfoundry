@@ -10,8 +10,8 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.model_readers import StlReader
 from mrfoundry.mesh import (
     Alignment,
+    NegativeMaterialError,
     OpenSurfaceError,
-    OverlappingVoidsError,
     ReferencePlane,
     generate_voxel_grid,
     layout_voxel_grid,
@@ -106,7 +106,21 @@ def test_voids_that_take_away_more_metal_than_there_is_are_named(spacing_m: floa
     faces = [boxes[0].faces, boxes[1].faces[:, ::-1] + 8, boxes[2].faces[:, ::-1] + 16]
     mesh = SurfaceMesh.from_arrays(np.vstack([b.vertices for b in boxes]), np.vstack(faces))
 
-    with pytest.raises(OverlappingVoidsError, match=r"voids overlap.*join voids.*in CAD"):
+    with pytest.raises(NegativeMaterialError, match=r"voids overlap.*in CAD, join voids"):
+        generate_voxel_grid(mesh, spacing_m)
+
+
+@pytest.mark.parametrize("spacing_m", [0.004, 0.0125, None])
+def test_a_void_drawn_twice_that_leaves_no_volume_is_named(spacing_m: float | None) -> None:
+    # The counts of the voxels add up to a positive number at these spacings, but the volume of the
+    # mesh is negative.
+    boxes = [
+        trimesh.creation.box(bounds=[[low] * 3, [0.1 - low] * 3]) for low in (0.0, 0.01, 0.0105)
+    ]
+    faces = [boxes[0].faces, boxes[1].faces[:, ::-1] + 8, boxes[2].faces[:, ::-1] + 16]
+    mesh = SurfaceMesh.from_arrays(np.vstack([b.vertices for b in boxes]), np.vstack(faces))
+
+    with pytest.raises(NegativeMaterialError, match="voids overlap"):
         generate_voxel_grid(mesh, spacing_m)
 
 

@@ -32,6 +32,7 @@ from mrfoundry.mesh import (
     MaterialDomain,
     MaterialEntry,
     MaterialTable,
+    NegativeMaterialError,
     OpenSurfaceError,
     OpenTop,
     PlanePlacement,
@@ -1191,6 +1192,13 @@ def test_bodies_are_checked() -> None:
     hole = SurfaceMesh.from_arrays(np.asarray(cube.vertices_m), cube.faces[1:])
     with pytest.raises(OpenSurfaceError, match="body 'cube'"):
         _domain(_body("cube", CASTING, hole))
+    # A void drawn twice takes away more than the whole cube.
+    void = _box((0.2, 0.2, 0.2), (3.8, 3.8, 3.8))
+    vertices = [np.asarray(mesh.vertices_m) for mesh in (cube, void, void)]
+    faces = [cube.faces, void.faces[:, ::-1] + 8, void.faces[:, ::-1] + 16]
+    twice = SurfaceMesh.from_arrays(np.vstack(vertices), np.vstack(faces), merge_vertices=False)
+    with pytest.raises(NegativeMaterialError, match="body 'cube': parts of the model take away"):
+        _domain(_body("cube", CASTING, twice))
 
 
 def test_cell_limit_holds_for_the_domain_and_for_each_body() -> None:

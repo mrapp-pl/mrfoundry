@@ -18,7 +18,7 @@ from mrfoundry.mesh.boundary_surface import (
     VoxelBoundarySurface,
     voxel_boundary_surface,
 )
-from mrfoundry.mesh.errors import CellLimitError, OpenSurfaceError, OverlappingVoidsError
+from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import LocatedFillCheck
 from mrfoundry.mesh.generate import (
     DEFAULT_ALIGNMENT,
@@ -84,9 +84,9 @@ __all__ = [
     "MaterialEntry",
     "MaterialTable",
     "MetalInterface",
+    "NegativeMaterialError",
     "OpenSurfaceError",
     "OpenTop",
-    "OverlappingVoidsError",
     "PlanePlacement",
     "ReferencePlane",
     "SurfaceAttribution",

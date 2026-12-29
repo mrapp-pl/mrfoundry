@@ -97,7 +97,7 @@ from mrfoundry.mesh.alignment import (
     coordinate_band_voxels,
     max_abs_coordinate_m,
 )
-from mrfoundry.mesh.errors import OpenSurfaceError, OverlappingVoidsError
+from mrfoundry.mesh.errors import NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.voxel_grid import (
     GENERATOR_NAME,
     VoxelGrid,
@@ -251,16 +251,12 @@ def fill_material(
             y, such as one with corners at +-1e300 m and 2 mm cells) overflows them, which
             would otherwise give a wrong grid with numpy warnings and no error (issue
             #1656).
-        OverlappingVoidsError: If the material counts of all voxels add up to less than zero
+        NegativeMaterialError: If the material counts of all voxels add up to less than zero
             (issue #2966).
     """
     grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights, largest_coordinate_m)
     if stacked < 0:
-        raise OverlappingVoidsError(
-            "the voids of the model take away more metal than its bodies have on this voxel grid: "
-            "voids overlap, or a void reaches out of its body; join voids that overlap into one in "
-            "CAD, keep every void inside its body, and import the model again"
-        )
+        raise NegativeMaterialError
     stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
     return MaterialFill(grid=grid, stacked_volume_m3=stacked_volume_m3)
 
