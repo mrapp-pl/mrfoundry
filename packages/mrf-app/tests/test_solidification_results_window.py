@@ -1179,6 +1179,23 @@ def test_the_camera_keys_of_the_main_window_move_the_camera(
 
 
 @_needs_opengl
+def test_a_held_zoom_key_stops_at_the_limits_for_the_casting(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window(view_3d=True)
+    _shown(qapp, window)
+    assert _open(qapp, window, results)
+    assert window.plotter is not None
+    diagonal_m = float(np.linalg.norm((0.040, 0.030, 0.035)))
+    for keys, limit in (("+", 5e-3), ("-", 1e2)):
+        for _ in range(100):
+            _press(qapp, window.plotter, keys)
+        pose = _camera(window)
+        distance_m = np.linalg.norm(pose.position_m - pose.focal_point_m)
+        assert distance_m == pytest.approx(limit * diagonal_m), keys
+
+
+@_needs_opengl
 def test_the_standard_views_work_anywhere_in_the_window(
     qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], stopped: Path
 ) -> None:
@@ -1238,6 +1255,36 @@ def test_f_zooms_to_the_point_under_the_cursor(
     distance_m = np.linalg.norm(before.position_m - before.focal_point_m)
     distance_m += 0.0175 - 0.020  # from the center of the casting to its top
     assert np.linalg.norm(after.position_m - after.focal_point_m) < distance_m
+
+    # Held, F zooms only once; the other keys repeat.
+    repeating = {
+        action.shortcut().toString(): action.autoRepeat()
+        for action in plotter.actions()
+        if not action.shortcut().isEmpty()
+    }
+    assert not repeating.pop("F")
+    assert repeating
+    assert all(repeating.values())
+
+
+def test_another_file_does_not_move_the_focus_to_the_warnings(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    stopped: Path,
+    unfinished: Path,
+) -> None:
+    window = make_window(view_3d=False)
+    _shown(qapp, window)
+    assert _open(qapp, window, stopped)
+    for path in (unfinished, stopped):
+        assert window.player is not None
+        window.player.slider.setFocus()
+        assert _open(qapp, window, path)
+        assert window.focusWidget() is window.open_button
+    # A focus outside the player stays where it is.
+    window.quantity_combo.setFocus()
+    assert _open(qapp, window, unfinished)
+    assert window.focusWidget() is window.quantity_combo
 
 
 @_needs_opengl

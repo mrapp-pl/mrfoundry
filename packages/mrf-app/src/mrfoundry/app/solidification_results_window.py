@@ -444,6 +444,10 @@ class SolidificationResultsWindow(QWidget):
         if self.player is None:
             return
         self.player.clear()
+        focused = self.focusWidget()
+        if focused is not None and self.player.isAncestorOf(focused):
+            # Qt would move the focus on to the warnings when the player is hidden.
+            self.open_button.setFocus()
         self._player_place.removeWidget(self.player)
         self.player.hide()
         self.player.deleteLater()

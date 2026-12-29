@@ -137,7 +137,8 @@ the entry was.
 ### The solidification results window
 
 The window that plays a solidification results file has no menu, but its 3D view has the keys that
-move the camera in the main window. Press Tab until the 3D view has the focus, or click it.
+move the camera in the main window. Press Tab until the 3D view has the focus, or click it. The keys
+do nothing until a result is shown.
 
 - Ctrl+0 (the whole model) and Ctrl+1 to Ctrl+7 (the standard views) work wherever the focus is in
   this window. The file does not say where the mold top is, so +Z is always up.

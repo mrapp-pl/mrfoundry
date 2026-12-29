@@ -507,6 +507,10 @@ def add_view_keys(window: QWidget, plotter: "QtInteractor") -> dict[str, QAction
     renderer = plotter.renderer
     up = np.asarray(_DEFAULT_UP, dtype=np.float64)
 
+    def reset(_diagonal_m: float) -> None:
+        renderer.reset_camera(render=False)
+        plotter.render()
+
     def turn(_diagonal_m: float, view: StandardView) -> None:
         _turn_to_view(plotter, view, up)
 
@@ -526,7 +530,7 @@ def add_view_keys(window: QWidget, plotter: "QtInteractor") -> dict[str, QAction
             _apply_move(plotter, partial(pose_at_point, point_m=point_m, diagonal_m=diagonal_m))
 
     runs: dict[str, Callable[[float], None]] = {
-        "reset_view_action": lambda _diagonal_m: renderer.reset_camera(),
+        "reset_view_action": reset,
         "zoom_in_action": partial(zoom, zoom_in=True),
         "zoom_out_action": partial(zoom, zoom_in=False),
         "zoom_to_point_action": zoom_to_point,
