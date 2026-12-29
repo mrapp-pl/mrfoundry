@@ -108,7 +108,7 @@ class ImportWarningCode(StrEnum):
     (:mod:`mrfoundry.geometry.triangle_orientation`)."""
     INVERTED = "inverted"
     """The surface, or one of its separate bodies, is closed but its normals point inwards
-    (negative volume)."""
+    (negative volume), or it encloses no volume at all."""
     OVERLAPPING_SHELLS = "overlapping_shells"
     """Closed shells (separate bodies) intersect or lie inside one another."""
     SELF_CROSSING = "self_crossing"
@@ -392,12 +392,20 @@ def check_surface_mesh(
         )
     else:
         # Imported here: the shells module builds on SurfaceMesh.
-        from mrfoundry.geometry.shells import find_shells, overlapping_shells
+        from mrfoundry.geometry.shells import find_shells, overlapping_shells, sheet_shells
 
         structure = find_shells(mesh)
-        inverted = _inverted_warning(mesh, structure)
-        if inverted is not None:
-            found.append(inverted)
+        sheets = sheet_shells(mesh, structure)
+        reversed_or_flat = [
+            warning.message
+            for warning in (
+                _sheet_warning(sheets),
+                _inverted_warning(mesh, structure, sheets),
+            )
+            if warning is not None
+        ]
+        if reversed_or_flat:
+            found.append(ImportWarning(ImportWarningCode.INVERTED, "; ".join(reversed_or_flat)))
         overlapping = overlapping_shells(mesh, structure)
         if deflection_m is None:
             deflection_m = recorded_deflection_m(mesh)
@@ -405,11 +413,39 @@ def check_surface_mesh(
         if crossing is not None:
             found.append(crossing)
         if overlapping:
-            found.append(_overlap_warning(mesh, structure, overlapping))
+            found.append(_overlap_warning(mesh, structure, overlapping, sheets))
     return found
 
 
-def _inverted_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWarning | None:
+def _sheet_warning(sheets: NDArray[np.bool_]) -> ImportWarning | None:
+    """Warning that closed shells enclose no volume (issue #3081).
+
+    Such a shell has no inside, so its normals cannot be corrected, and the sign of its volume is
+    rounding.
+    """
+    count = int(np.count_nonzero(sheets))
+    if not count:
+        return None
+    example = "for example two equal triangles back to back"
+    if len(sheets) == 1:
+        text = f"the surface is closed but flat ({example}), so it encloses no volume"
+    else:
+        are, them, they = (
+            ("is flat and encloses", "it", "it")
+            if count == 1
+            else ("are flat and enclose", "them", "they")
+        )
+        text = (
+            f"{count} of the {len(sheets)} closed shells of the surface {are} no volume "
+            f"({example}); delete {them} in CAD and import the model again, because {they} can "
+            "still be reported as crossing the other bodies"
+        )
+    return ImportWarning(ImportWarningCode.INVERTED, text)
+
+
+def _inverted_warning(
+    mesh: SurfaceMesh, structure: ShellStructure, sheets: NDArray[np.bool_]
+) -> ImportWarning | None:
     """Warning that the bodies of a closed surface, all or some of them, are inverted.
 
     The advice for the whole surface would turn the correct bodies inside out when only some
@@ -420,15 +456,15 @@ def _inverted_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWar
 
     A shell that faces inwards and lies inside no body is an inverted body, not a void
     (:mod:`mrfoundry.geometry.shells`), so the signed volume of the surface subtracts it.
+    The ``sheets`` have no inside and are left to :func:`_sheet_warning`.
     """
     from mrfoundry.geometry.shells import ShellRole
 
-    inverted = [
-        shell
-        for shell in structure.shells
-        if shell.role is ShellRole.BODY and shell.volume_m3 <= 0.0
-    ]
-    bodies = sum(shell.role is ShellRole.BODY for shell in structure.shells)
+    solid = [shell for shell, sheet in zip(structure.shells, sheets, strict=True) if not sheet]
+    if not solid:
+        return None
+    inverted = [shell for shell in solid if shell.role is ShellRole.BODY and shell.volume_m3 <= 0.0]
+    bodies = sum(shell.role is ShellRole.BODY for shell in solid)
     if not inverted and mesh.volume_m3 <= 0.0:
         return ImportWarning(
             ImportWarningCode.INVERTED,
@@ -545,7 +581,10 @@ def _self_crossing_warning(
 
 
 def _overlap_warning(
-    mesh: SurfaceMesh, structure: ShellStructure, overlapping: tuple[int, ...]
+    mesh: SurfaceMesh,
+    structure: ShellStructure,
+    overlapping: tuple[int, ...],
+    sheets: NDArray[np.bool_],
 ) -> ImportWarning:
     """Warning that closed shells overlap, for a watertight, consistently oriented mesh.
 
@@ -554,12 +593,13 @@ def _overlap_warning(
     The other way round, a body whose normals point the wrong way counts as a void when at least
     half of its test points lie in another body, and is cut out of the metal (issue #3030). A sound
     void that a body crosses is named in the same way: the shells do not tell them apart.
+    The ``sheets`` have no inside, so nothing is said about their normals.
     """
     # Imported here: the shells module builds on SurfaceMesh.
     from mrfoundry.geometry.shells import ShellRole
 
     # With the outer body turned inside out, the normals of a sound void look wrong as well.
-    shells = [structure.shells[k] for k in overlapping]
+    shells = [structure.shells[k] for k in overlapping if not sheets[k]]
     inverted = any(s.role is ShellRole.BODY and s.volume_m3 < 0.0 for s in shells)
     first = "first correct the bodies whose normals point inwards; then, " if inverted else ""
     voids = sum(s.role is ShellRole.VOID for s in shells)

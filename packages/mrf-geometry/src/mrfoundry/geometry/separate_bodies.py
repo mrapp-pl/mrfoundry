@@ -40,6 +40,7 @@ from mrfoundry.geometry.shells import (
     _enclosures,
     _ShellGeometry,
     find_shells,
+    sheet_shells,
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
@@ -172,8 +173,8 @@ def metal_bodies(
 ) -> tuple[MetalBody, ...]:
     """The connected bodies of a surface mesh that holds more than one, else an empty tuple.
 
-    A shell that is on average thinner than twice the contact tolerance (a stray sheet) holds no
-    metal. It does not count, and it does not join two bodies that it touches.
+    A stray sheet (:func:`~mrfoundry.geometry.shells.sheet_shells`) holds no metal. It does not
+    count, and it does not join two bodies that it touches.
 
     Args:
         mesh: A watertight surface mesh. For one that is not consistently oriented the result is
@@ -188,12 +189,7 @@ def metal_bodies(
     structure = find_shells(mesh)
     if not structure.oriented or len(structure.shells) < 2:
         return ()
-    a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
-    triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
-    area_m2 = np.bincount(structure.face_shell, triangle_m2)
-    volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
-    # The contact tolerance on each side: a plate as thin as twice that is a sheet.
-    is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
+    is_metal = ~sheet_shells(mesh, structure)
     if np.count_nonzero(is_metal) < 2:
         return ()
     overlaps = np.isin(np.arange(len(structure.shells)), list(overlapping))

@@ -116,6 +116,7 @@ __all__ = [
     "on_material_boundary",
     "overlapping_shells",
     "self_crossing_shells",
+    "sheet_shells",
 ]
 
 # Numerical tolerances, not physical constants.
@@ -869,6 +870,28 @@ def self_crossing_shells(mesh: SurfaceMesh, structure: ShellStructure) -> NDArra
     covered = covered_by_own_shell(mesh, structure, points, face)
     crossing[structure.face_shell[face[covered]]] = True
     return crossing
+
+
+def sheet_shells(mesh: SurfaceMesh, structure: ShellStructure) -> NDArray[np.bool_]:
+    """Which shells are stray sheets: closed, but without a volume to hold metal.
+
+    A sheet is on average thinner than twice the contact tolerance, for example two equal
+    triangles back to back. The sign of its volume, and so its role, is only rounding.
+
+    Args:
+        mesh: The surface mesh.
+        structure: Its shells, from :func:`find_shells`.
+
+    Returns:
+        One value for each shell of ``structure``.
+    """
+    a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
+    triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
+    area_m2 = np.bincount(structure.face_shell, triangle_m2, minlength=len(structure.shells))
+    volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
+    # The contact tolerance on each side: a plate as thin as twice that is a sheet.
+    sheets: NDArray[np.bool_] = ~(volume_m3 > mesh.contact_tolerance_m * area_m2)
+    return sheets
 
 
 def _edge_connected_components(faces: NDArray[np.int64]) -> NDArray[np.int64]:

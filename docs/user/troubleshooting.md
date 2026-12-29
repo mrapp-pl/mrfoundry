@@ -299,7 +299,10 @@ column):
   metal, so analyze such a project again. If only some of the bodies are inverted, or if a cavity
   reaches out of its body, the cavity of an inverted body can still be filled with metal. A
   separate body that lies wholly inside a larger inverted one is taken for a cavity. In these
-  cases correct the orientation before you use the results.
+  cases correct the orientation before you use the results. The program shows the same text when the
+  model holds flat remains without any volume, for example two equal triangles back to back. The
+  tooltip of the warnings and the command line then say that such a part "is flat and encloses no
+  volume": its normals cannot be corrected, so delete it in CAD and import the model again.
 - "Separate bodies of the model overlap; ..." The analysis uses the union of the bodies, but the volume of
   the surface counts the overlap more than once. There is one exception: a body whose normals point
   inwards counts as a void when about half of its triangles or more lie in another body. It is then

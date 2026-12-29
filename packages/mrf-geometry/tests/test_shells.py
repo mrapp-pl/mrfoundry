@@ -583,7 +583,48 @@ def test_a_surface_without_thickness_is_reported_whatever_the_rounding_of_its_vo
         for found in check_surface_mesh(mesh, source_unit="m")
         if found.code is ImportWarningCode.INVERTED
     ]
-    assert warning.message.startswith("the surface is closed but its normals point inwards")
+    assert warning.message.startswith("the surface is closed but flat")
+    assert "normals" not in warning.message
+
+
+def _double_triangle(corners_m: list[list[float]]) -> Part:
+    return np.array(corners_m), np.array([[0, 1, 2], [0, 2, 1]])
+
+
+def test_flat_shells_are_to_be_deleted_not_turned() -> None:
+    # Issue #3081: an STL file of a sound part held triangles back to back. The import said that
+    # their normals point inwards, which no change of the normals can correct.
+    beside = _double_triangle([[0.2, 0.0, 0.0], [0.3, 0.0, 0.0], [0.2, 0.05, 0.02]])
+    (warning,) = check_surface_mesh(_mesh(_box_100mm(), beside), source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith("1 of the 2 closed shells of the surface is flat")
+    assert "delete it in CAD" in warning.message
+    assert "normals" not in warning.message
+
+    turned = _box([0.4, 0.0, 0.0], [0.45, 0.05, 0.05], inward=True)
+    (both,) = check_surface_mesh(_mesh(_box_100mm(), beside, turned), source_unit="m")
+    assert "1 of the 3 closed shells of the surface is flat" in both.message
+    assert "1 of the 2 bodies (closed shells) of the surface has normals" in both.message
+
+
+def test_flat_shells_that_cross_a_body_are_not_called_voids() -> None:
+    first = _double_triangle([[0.05, 0.05, 0.05], [0.15, 0.05, 0.05], [0.05, 0.08, 0.06]])
+    second = _double_triangle([[0.05, 0.02, 0.05], [0.15, 0.02, 0.05], [0.05, 0.04, 0.09]])
+    flat, overlap = check_surface_mesh(_mesh(_box_100mm(), first, second), source_unit="m")
+    assert flat.message.startswith("2 of the 3 closed shells of the surface are flat")
+    assert overlap.code is ImportWarningCode.OVERLAPPING_SHELLS
+    assert "counts as a void" not in overlap.message
+    assert "count as voids" not in overlap.message
+
+
+def test_a_thin_plate_is_not_a_flat_shell() -> None:
+    # 0.01 mm of foil next to a block of 100 mm is thin, but it is metal.
+    foil = _box([0.2, 0.0, 0.0], [0.3, 0.1, 1e-5])
+    assert check_surface_mesh(_mesh(_box_100mm(), foil), source_unit="m") == []
+    inverted = _box([0.2, 0.0, 0.0], [0.3, 0.1, 1e-5], inward=True)
+    (warning,) = check_surface_mesh(_mesh(_box_100mm(), inverted), source_unit="m")
+    assert "has normals" in warning.message
+    assert "flat" not in warning.message
 
 
 def test_void_is_not_an_inverted_body() -> None:
