@@ -42,8 +42,8 @@ _SHAPE_UNIT_MM = m_to_mm(1.0)
 # Relative tolerance for recognizing a declared unit as one of the known length units.
 _UNIT_MATCH_RTOL = 1e-9
 # A name of a unit that a message may quote: at most 20 letters and blanks, a letter first.
-# Enough for a real unit ("us survey foot"), too short for a sentence. No digits: a message must
-# not show a number that only the file states (#3080). Not a physical constant.
+# Enough for a real unit ("us survey foot"), too short for a sentence. No digits: a number in
+# the name would look like one of the program (#3080). Not a physical constant.
 _PLAIN_UNIT_NAME = re.compile(r"[a-z][a-z ]{0,19}")
 
 # The OCCT classes of a geometric context that assigns units: with an uncertainty block
