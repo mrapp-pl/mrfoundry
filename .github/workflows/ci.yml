@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   checks:
-    name: checks (${{ matrix.os }}) replica ${{ matrix.replica }}
+    name: checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # On a slow Windows runner the fast tests alone take more than 41 minutes: on 2026-12-27 the
     # former limit of 45 minutes canceled three of five merge queue runs while no test had failed
@@ -32,7 +32,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        replica: [1, 2, 3]  # TEMPORARY, for the measurement of #2804
     env:
       UV_PYTHON_DOWNLOADS: automatic
     steps:
@@ -190,15 +189,6 @@ jobs:
           uv run pytest -m "not slow" --collect-only > "$logs/all.log" 2>&1 &
           pids+=($!)
 
-          # TEMPORARY, for the measurement of #2804: the processor and the free memory.
-          echo "MEASURE cpu $(grep -m1 'model name' /proc/cpuinfo) cores $(nproc)"
-          grep -E '^(MemTotal|MemAvailable|MemFree)' /proc/meminfo | sed 's/^/MEASURE start /'
-          (while sleep 15; do
-            grep -E '^(MemAvailable|MemFree)' /proc/meminfo | tr -s ' \n' ' ' | sed 's/^/MEASURE mem /'
-            echo
-          done) &
-          sampler=$!
-
           rc=0
           : > "$logs/report.md"
           for i in "${!pids[@]}"; do
@@ -222,7 +212,6 @@ jobs:
             fi
           done
 
-          kill "$sampler" || true
           all=$(selected "$logs/all.log")
           parts=0
           for name in app-1-solid app-2 app-3-mesh others; do
