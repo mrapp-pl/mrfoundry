@@ -227,7 +227,7 @@ from mrfoundry.mesh.body_contacts import (
     metal_above,
     second_tops,
 )
-from mrfoundry.mesh.errors import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import FillCheck, fill_check_warnings, thin_section_warnings
 from mrfoundry.mesh.generate import (
     MAX_CELLS,
@@ -1151,9 +1151,12 @@ def _fill_body(
         else "cut the body to the region around the casting"
     )
     _check_cell_limit(shape, max_cells, f"the box of body {body.name!r}", remedy)
-    filled = source.fill(lattice.layout(low, shape), largest_coordinate_m)
-    thin_section_m = MIN_VOXELS_ACROSS_WALL * filled.grid.max_spacing_m
-    check = source.check(filled, thin_section_m)
+    try:
+        filled = source.fill(lattice.layout(low, shape), largest_coordinate_m)
+        thin_section_m = MIN_VOXELS_ACROSS_WALL * filled.grid.max_spacing_m
+        check = source.check(filled, thin_section_m)
+    except NegativeMaterialError as error:
+        raise NegativeMaterialError(f"body {body.name!r}: {error}") from None
     mask = filled.grid.mask
     first = np.array(low, dtype=np.int64)
     if mask.any():

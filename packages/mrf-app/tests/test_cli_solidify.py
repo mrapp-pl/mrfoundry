@@ -274,6 +274,7 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
     assert lines["body riser 1"] == (
         f"riser, solid after {riser.last_solidification_time_s:.4g} s, volume 8 cm3"
     )
+    assert lines["input up"] == "+z, the mold top of the project"
     assert lines["input mold above the open top"] == "0 mm"
     assert lines["input body riser 1"].startswith("riser, open top, 20 x 20 x 20 mm, ")
     assert lines["input body chill 1"].startswith(f"chill, {fake.CHILL}, 10 x 20 x 20 mm, ")
@@ -283,6 +284,41 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
     # The warning about the warm outer sides, in the words of the input file, not of Python.
     assert 'give that side as a condition of kind "symmetry_plane"' in err
     assert "SymmetryPlane" not in err
+
+
+@pytest.mark.parametrize(
+    ("mold_top", "up", "expected"),
+    [
+        ("+z", "", "+z, the mold top of the project"),
+        ("-x", "", "-x, the mold top of the project"),
+        (None, "up = [0, 0, 2]\n", "+z, from the input file"),
+        ("-y", "up = [0, -1, 0]\n", "-y, from the input file"),
+    ],
+)
+def test_the_direction_that_is_up_is_named_with_its_source(
+    bench: Bench, mold_top: str | None, up: str, expected: str
+) -> None:
+    args: list[str | Path]
+    if mold_top is None:  # a project without a mold top
+        bench.project = bench.folder / "new.mrcast"
+        args = ["import", bench.folder / "cube.stl", "-o", bench.project, "--unit", "mm"]
+        up = f'alloy_id = "{fake.ALLOY}"\n{up}'
+    else:
+        args = ["set-mold", bench.project, f"--top={mold_top}"]
+    code, _, err = bench.main(*args)
+    assert code == cli.EXIT_OK, err
+    # The top of the casting itself is open: it is a cube, so every direction will do.
+    bench.write(up + "open_casting_top = true\nmold_above_open_top_m = 0\n" + INPUTS + OPEN_METAL)
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["input up"] == expected
+
+
+def test_without_an_open_top_the_direction_that_is_up_is_not_named(bench: Bench) -> None:
+    bench.write("up = [0, 0, 1]\n" + INPUTS + RISER)
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    assert "input up" not in out
 
 
 # --- the values of the materials ----------------------------------------------------------
