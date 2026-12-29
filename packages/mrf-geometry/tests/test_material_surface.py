@@ -138,6 +138,46 @@ def test_flush_faces_of_overlapping_bodies_stay_twice() -> None:
     assert _area(surface) == pytest.approx(0.08 + 4 * 0.1 * 0.05)
 
 
+@pytest.mark.parametrize("seed", [None, 1, 2])
+def test_cut_at_copies_cuts_flush_faces_where_the_overlap_ends(seed: int | None) -> None:
+    sunk = 0.023
+    mesh = _bodies(CUBE, _box((0.0, 0.0, 0.1 - sunk), (0.1, 0.1, 0.15)))
+    if seed is not None:
+        mesh = _rotated(mesh, seed)
+    surface = material_surface(mesh)
+    triangles, row = surface.cut_at_copies()
+
+    # Only the sides of the two bodies, two triangles each, hold a part of a copy.
+    assert set(surface.piece_face_index.tolist()) <= set(surface.face_index.tolist())
+    assert len(set(surface.piece_face_index.tolist())) == 16
+    assert np.all(np.diff(row) >= 0)
+    assert _areas(triangles).sum() == pytest.approx(_area(surface), rel=1e-12)
+    np.testing.assert_allclose(
+        np.bincount(row, _areas(triangles)),
+        _areas(surface.triangles_m),
+        atol=1e-15,
+    )
+    if seed is None:
+        # No triangle reaches across an end of the overlap.
+        for level in (0.1 - sunk, 0.1):
+            height = triangles[:, :, 2] - level
+            assert not np.any((height.min(axis=1) < -1e-12) & (height.max(axis=1) > 1e-12))
+    # The surface for the distances is not cut there.
+    assert len(surface.triangles_m) == len(np.unique(surface.face_index)) == 24 - 4
+    np.testing.assert_array_equal(mesh.triangles_m[surface.face_index], surface.triangles_m)
+
+
+def test_cut_at_copies_changes_nothing_without_flush_faces() -> None:
+    for riser in (
+        _box((0.03, 0.03, 0.08), (0.07, 0.07, 0.15)),  # reaches into the top
+        _box((0.0, 0.0, 0.1), (0.1, 0.1, 0.15)),  # stands on it
+    ):
+        surface = material_surface(_bodies(CUBE, riser))
+        triangles, row = surface.cut_at_copies()
+        assert triangles is surface.triangles_m
+        np.testing.assert_array_equal(row, np.arange(len(triangles)))
+
+
 @pytest.mark.parametrize("sections", [7, 64, 257])
 def test_a_round_riser_on_a_block(sections: int) -> None:
     riser = trimesh.creation.cylinder(radius=0.02, height=0.05, sections=sections)

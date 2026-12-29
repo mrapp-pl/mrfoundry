@@ -54,28 +54,49 @@ def _bar_that_turns_back(seed: int) -> SurfaceMesh:
     return SurfaceMesh.from_arrays(vertices @ turn.T, np.array(faces), merge_vertices=False)
 
 
+def _with_area(pieces: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Whether the three corners of each piece are three points."""
+    same: NDArray[np.bool_] = np.all(pieces == np.roll(pieces, 1, axis=1), axis=2)
+    return ~np.any(same, axis=1)
+
+
 def _all_partners(
     bodies: _Bodies, whole: NDArray[np.int64]
 ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-    """Every piece of an earlier triangle in the plane of each piece that faces the same way."""
-    faces, partners = np.nonzero(whole[:, None] > whole[None, :])
+    """For each triangle that carries samples, every piece of an earlier triangle in its plane that
+    faces the same way."""
+    part_of = bodies.sampled_part_of
+    faces, partners = np.nonzero(whole[part_of][:, None] > whole[None, :])
     normals = bodies.normals
-    relative = bodies.corners[faces] - bodies.corners[partners, :1]
+    relative = bodies.sampled[faces] - bodies.corners[partners, :1]
     height = np.abs(np.einsum("ikj,ij->ik", relative, normals[partners])).max(axis=1)
     # A piece of no width on an edge also lies in the plane of the wall across that edge.
-    keep = (np.einsum("ij,ij->i", normals[faces], normals[partners]) > 0.5) & (
+    keep = (np.einsum("ij,ij->i", normals[part_of[faces]], normals[partners]) > 0.5) & (
         height <= bodies.coincident
     )
+    # A piece with two corners at one point has no area, so no sample lies on it.
+    keep &= _with_area(bodies.sampled)[faces]
     # The sides of a piece of no width have no direction, so points far from it seem to lie on it.
     low, high = bodies.corners.min(axis=1), bodies.corners.max(axis=1)
-    gap = np.maximum(low[faces] - high[partners], low[partners] - high[faces]).max(axis=1)
+    own_low, own_high = bodies.sampled.min(axis=1), bodies.sampled.max(axis=1)
+    gap = np.maximum(own_low[faces] - high[partners], low[partners] - own_high[faces]).max(axis=1)
     keep &= gap <= 2.0 * bodies.coincident
-    counts = np.bincount(faces[keep], minlength=len(bodies.corners))
+    counts = np.bincount(faces[keep], minlength=len(bodies.sampled))
     return np.concatenate([[0], np.cumsum(counts)]), partners[keep]
 
 
+def _use(monkeypatch: pytest.MonkeyPatch, *, boxes: bool) -> None:
+    """Take one of the two searches for the pairs of one shell, whatever they cost."""
+    for cost in ("_TESTS_PER_PAIR", "_TESTS_PER_TRIANGLE"):
+        monkeypatch.setattr(surface_attribution, cost, np.inf if boxes else 0.0)
+
+
+@pytest.mark.parametrize("boxes", [True, False])
 @pytest.mark.parametrize("seed", range(6))
-def test_the_second_copies_are_those_of_a_test_against_every_triangle(seed: int) -> None:
+def test_the_second_copies_are_those_of_a_test_against_every_triangle(
+    seed: int, boxes: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use(monkeypatch, boxes=boxes)
     mesh = _bar_that_turns_back(seed)
     bodies, _ = _Bodies.of(mesh, 0.0)
     assert bodies is not None
@@ -87,10 +108,10 @@ def test_the_second_copies_are_those_of_a_test_against_every_triangle(seed: int)
     start, partners = _all_partners(bodies, outer.face_index)
     assert len(bodies.partners) > 0
     rng = np.random.default_rng(seed)
-    faces = rng.integers(0, len(bodies.corners), 20_000)
+    faces = rng.choice(np.flatnonzero(_with_area(bodies.sampled)), 20_000)
     shares = rng.dirichlet([0.3, 0.3, 0.3], len(faces))
     shares[::7] = np.eye(3)[rng.integers(0, 3, len(shares[::7]))]  # at the corners too
-    points = np.einsum("ij,ijk->ik", shares, bodies.corners[faces])
+    points = np.einsum("ij,ijk->ik", shares, bodies.sampled[faces])
     found = bodies.second_copy(points, faces)
     complete = dataclasses.replace(bodies, partner_start=start, partners=partners)
     np.testing.assert_array_equal(found, complete.second_copy(points, faces))
@@ -231,12 +252,6 @@ def _pairs(
 
 
 TRIANGLE_M = np.array([[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]])
-
-
-def _use(monkeypatch: pytest.MonkeyPatch, *, boxes: bool) -> None:
-    """Take one of the two searches for the pairs of one shell, whatever they cost."""
-    for cost in ("_TESTS_PER_PAIR", "_TESTS_PER_TRIANGLE"):
-        monkeypatch.setattr(surface_attribution, cost, np.inf if boxes else 0.0)
 
 
 @pytest.mark.parametrize("seed", range(8))
