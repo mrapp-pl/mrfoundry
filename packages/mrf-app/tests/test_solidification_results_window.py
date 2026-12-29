@@ -1073,7 +1073,12 @@ def test_tab_goes_down_the_window(
         player = window.player
         assert player is not None
         view = [] if window.plotter is None else [window.plotter]
-        controls: list[QWidget] = [player.slider, player.play_button, player.speed_combo]
+        controls: list[QWidget] = [
+            player.slider,
+            player.frame_values_label,
+            player.play_button,
+            player.speed_combo,
+        ]
         assert player.range_label.text()  # with a text it is a Tab stop
         controls.append(player.range_label)
         top: list[QWidget] = [window.file_label, window.quantity_combo]

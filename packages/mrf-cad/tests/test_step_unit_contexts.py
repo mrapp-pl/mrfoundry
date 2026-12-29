@@ -327,7 +327,7 @@ def test_a_body_without_a_unit_is_read_as_meters_not_millimeters(tmp_path: Path)
 def test_step_reader_message_for_parts_without_a_unit_says_meters(tmp_path: Path) -> None:
     result = StepReader().read(_two_bodies(tmp_path, "no_unit.step", no_unit=True), None)
     (message,) = [w.message for w in result.warnings if w.code == ImportWarningCode.UNIT_UNKNOWN]
-    assert "some parts only" in message
+    assert message.startswith("the model file declares a length unit for some parts only; ")
     assert "read as meters" in message
     assert "millimeters" not in message
 

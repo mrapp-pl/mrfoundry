@@ -251,7 +251,8 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
    window.
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
-   [step 3](#step-3-look-at-the-estimate).
+   [step 3](#step-3-look-at-the-estimate). With an open top, check the line "Direction that is up" too: it
+   says whether the direction comes from the input file or is the mold top of the project.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
    begins, which can take some seconds.
 5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
@@ -259,6 +260,8 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
 6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
    them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
    of the run only, unless the input file asks for more times with `output_times_s`.
+   The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
+   at the time shown. It also works on a computer that cannot show the 3D view.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare

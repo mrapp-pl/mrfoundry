@@ -116,7 +116,7 @@ def test_a_hidden_body_stays_in_the_casting_with_a_warning(tmp_path: Path) -> No
     assert result.mesh.volume_m3 == pytest.approx(2 * BOX_M3)
     (warning,) = result.warnings
     assert warning.code is ImportWarningCode.HIDDEN_BODIES
-    assert warning.message.startswith("two.step has bodies that are hidden in CAD (1 found);")
+    assert warning.message.startswith("the model file has bodies that are hidden in CAD (1 found);")
 
 
 @pytest.mark.parametrize(

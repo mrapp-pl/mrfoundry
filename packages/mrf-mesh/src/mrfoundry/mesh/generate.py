@@ -217,7 +217,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.limit_text import outside_limit_texts
-from mrfoundry.core.units import PLAIN_DECIMAL_MAX
+from mrfoundry.core.units import PLAIN_DECIMAL_MAX, m_to_mm, mm_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.separate_bodies import separate_bodies
@@ -1133,8 +1133,8 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
     else:
         stop = f"it did not settle in {len(refinement.passes)} grid refinement passes"
     details = [
-        f"the thinnest-wall estimate ({estimate.thickness_m:.6g} m on {estimate.spacing_m:.6g} m "
-        f"voxels) is unreliable: {stop}"
+        f"the thinnest-wall estimate ({mm_text(estimate.thickness_m)} mm on "
+        f"{mm_text(estimate.spacing_m)} mm voxels) is unreliable: {stop}"
     ]
     if change is not None:
         change_text, allowed_text = outside_limit_texts(
@@ -1146,7 +1146,7 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
     hidden = estimate.hidden_thickness_m
     if hidden is not None and _hidden_ridge_open(estimate):
         details.append(
-            f"a section of about {hidden:.6g} m next to a thicker one is resolved by too "
+            f"a section of about {mm_text(hidden)} mm next to a thicker one is resolved by too "
             "few voxels to tell whether it is a thinner wall"
         )
     return RuleWarning(
@@ -1186,7 +1186,7 @@ def finer_spacing_possible(warnings: Iterable[_Warning]) -> bool:
 
 
 def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleWarning:
-    used_text, target_text = outside_limit_texts(used_m, target_m, side="above")
+    used_text, target_text = outside_limit_texts(m_to_mm(used_m), m_to_mm(target_m), side="above")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=CELL_LIMIT_QUANTITY,
@@ -1194,7 +1194,7 @@ def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleW
         valid_range=ValidityRange(min=0.0, max=target_m, unit="m"),
         message=(
             f"the cell limit of {max_cells} cells forces a voxel spacing of "
-            f"{used_text} m instead of {target_text} m; {_NO_FINER_ONE}"
+            f"{used_text} mm instead of {target_text} mm; {_NO_FINER_ONE}"
         ),
     )
 
@@ -1213,8 +1213,8 @@ def _coordinate_band_warning(
         value=band,
         valid_range=ValidityRange(min=0.0, max=MAX_COORDINATE_BAND_VOXELS, unit="1"),
         message=(
-            f"the model reaches {largest:.6g} m from the origin, which is large compared "
-            f"with the voxel spacing of {min(spacing_m):.6g} m: rounding its coordinates to "
+            f"the model reaches {mm_text(largest)} mm from the origin, which is large compared "
+            f"with the voxel spacing of {mm_text(min(spacing_m))} mm: rounding its coordinates to "
             "float32 (as an STL file stores them) may move a face to the other side of a "
             "voxel center, so the same model stored with other precision may give a "
             "different mask; move the model nearer the origin"
@@ -1396,7 +1396,11 @@ def generate_voxel_grid(
             thickness, uncertainty = estimate.thickness_m, estimate.uncertainty_m
             # An unsettled automatic estimate already names a shallow hidden ridge.
             if not (stable is False and _hidden_ridge_open(estimate)):
-                warnings.extend(hidden_section_warnings(estimate, finer_possible=finer_possible))
+                warnings.extend(
+                    hidden_section_warnings(
+                        estimate, min_voxels=min_voxels_across_wall, finer_possible=finer_possible
+                    )
+                )
             # A section without a ridge of its own; an unsettled estimate is already
             # reported as unreliable.
             if stable is not False and not any(
@@ -1410,6 +1414,7 @@ def generate_voxel_grid(
                             share.section_m,
                             estimate,
                             share_text=share.limit_text,
+                            min_voxels=min_voxels_across_wall,
                             finer_possible=finer_possible,
                         )
                     )

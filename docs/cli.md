@@ -105,9 +105,9 @@ The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as 
 `note:` on stderr says so. The project records that this unit was assumed: `mrf info`, the
 [report](report.md#assumptions) and the page of `mrf gating` then say `mm, assumed`. A STEP file declares its own unit, and
 `--unit` is then ignored with a `warning:` if it differs. A STEP file that declares no length unit
-is read in the `--unit` given, and a `warning:` on stderr reads `<file> declares no length unit; the
+is read in the `--unit` given, and a `warning:` on stderr reads `the model file declares no length unit; the
 requested unit '<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
-`<file> declares no length unit; millimeters were assumed`. `mrf info`, `mrf mesh`, `mrf analyze`,
+`the model file declares no length unit; millimeters were assumed`. `mrf info`, `mrf mesh`, `mrf analyze`,
 `mrf hot-spots` and `mrf gating` read the stored model again and repeat that warning, and `mrf info` and the page of `mrf gating` then say `mm, assumed` too.
 
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
@@ -131,13 +131,20 @@ created block.mrcast
 project: block
 reader: stl
 source unit: mm
-size: 0.12 x 0.08 x 0.04 m
+size: 120 x 80 x 40 mm
 triangles: 12
 watertight: yes
-volume: 0.000384 m3
+surface area: 352 cm2
+volume: 384 cm3
 ```
 
-The size and volume are printed in meters and cubic meters, the units the project stores.
+The size is printed in mm, the surface area in cm2 and the volume in cm3, with the same digits as in
+the [Casting model panel](desktop-app.md) of the desktop app; the project stores them in SI units.
+The area counts every triangle of the surface. It is not printed when some of them lie inside the
+metal, or may do so, and the line then gives the reason, as the panel does:
+`surface area: not available (separate bodies touch or overlap)`, `... (the surface runs through
+itself)` or `... (could not check whether separate bodies touch)`. Bodies that overlap or touch are
+not looked for when the surface is not watertight, so its area may count such triangles.
 There is no volume line when the surface is not watertight, and the line reads
 `volume: not available (see the warnings)` when an import warning says that the volume
 enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
@@ -318,7 +325,9 @@ for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacemen
 all when both options were given. The exception is an estimate that is unreliable only because a
 section next to a thicker one is not counted as a wall, with no warning about too few voxels. A
 finer spacing often does not remove that warning, so the hint says to keep `--spacing-mm` and to add
-the thickness of that section with `--thinnest-wall-mm`, if the section matters.
+the thickness of that section with `--thinnest-wall-mm`, if the section matters. Without
+`--spacing-mm` there is no hint when the grid has enough voxels across that section: the warning then
+says that the grid resolves the section.
 
 Other warnings come without a hint, even when a finer spacing would help; many of them name the
 remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives
@@ -330,7 +339,7 @@ $ mrf analyze gap.mrcast --spacing-mm 1000
 ...
 thinnest wall: not found
 ...
-warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 0.01 m (voxel 0.11 m); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
+warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 10 mm (voxel 110 mm); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
 warning: no voxel center lies inside the solid; the spacing is too coarse
 warning: the casting has no voxel; its modulus is undefined
 warning: the modulus may be too large: 100.0% of the casting surface has no voxel of a region within one voxel (at most 1% allowed), so its cooling area is not counted; give a finer voxel spacing
@@ -511,11 +520,12 @@ scale to m: 0.001
 mold top: not set
 parting plane: not set
 reader: stl
-source unit: mm
-size: 0.12 x 0.08 x 0.04 m
+source unit: mm, assumed
+size: 120 x 80 x 40 mm
 triangles: 12
 watertight: yes
-volume: 0.000384 m3
+surface area: 352 cm2
+volume: 384 cm3
 provenance: import at 2026-12-07T00:24:46.907844+00:00
 analyses: 0
 workflow step 1 import: done
@@ -807,7 +817,7 @@ volumes: exact, from the part of every voxel that is metal
 k = r / M is a number for comparison only, not a classification
 warnings: 1
 total time: 0.012 s
-warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
+warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 8 mm, voxel 4 mm; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
 
 Each neck line says how much smaller and how much larger than the printed radius the true one can be
@@ -836,7 +846,10 @@ here, nor does one about a section thinner than the estimated thinnest wall when
 at least 4 voxels across that section. With warnings only about the grid at h the line stays
 `result: converged` and ends with `(the
 grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
-start with `at h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on
+start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
+separate bodies that have a gap between them in the model, a `result note:` line after the result
+says which grid does and that the result is about the joined shape: close the gap or resolve it
+with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. The necks count as well (`the necks depend on
 the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones
@@ -1158,7 +1171,7 @@ give (the feed efficiency times the riser volume) with the shrinkage of the zone
 together, and prints the smallest riser volume that is enough. That line reads
 `none (no riser volume is enough)` when the feed efficiency is not above the shrinkage. A riser
 that is too small is a warning, so the exit code is still 0. The text of that warning comes from the
-rule and gives the volumes in m3:
+rule and gives the volumes in cm3:
 
 ```text
 $ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
@@ -1184,7 +1197,7 @@ feed volume required: 604.536 cm3
 minimum riser volume: 2500 cm3
 source keys: FakeMargin2000, FakeShrinkage2000
 warning: these 2 values were given without a source, so the result has low confidence: height-to-diameter ratio (--height-to-diameter-source), feed efficiency (--feed-efficiency-source); give the BibTeX key of the source with the option in parentheses
-warning: the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; the riser needs at least 0.0025 m3
+warning: the riser can give 313.609 cm3 but the fed zone and the riser need 604.536 cm3; the riser needs at least 2500 cm3
 ```
 
 The results go to stdout and the warnings to stderr. Zero, a negative number, NaN and infinity are

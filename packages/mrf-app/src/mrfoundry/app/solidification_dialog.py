@@ -766,7 +766,6 @@ class SolidificationDialog(QWidget):
         ):
             label.setText(text)
             edit.setAccessibleName(text.rstrip(":"))
-            edit.setPlaceholderText(self.tr("not chosen"))
         self.inputs_button.setText(self.tr("Choose &input file..."))
         self.profile_button.setText(self.tr("Choose &profile..."))
         if not self._has_public_materials:  # else its row is hidden
@@ -791,6 +790,9 @@ class SolidificationDialog(QWidget):
             (self.results_edit, self._results),
         ):
             text = "" if path is None else str(path)
+            # Qt gives the placeholder to a screen reader as the description of the field, also
+            # when the field has a text. It goes first: the new text tells the reader to look.
+            edit.setPlaceholderText("" if text else self.tr("not chosen"))
             if edit.text() != text:
                 edit.setText(text)
                 edit.setCursorPosition(len(text))  # the name of the file, not the first folder

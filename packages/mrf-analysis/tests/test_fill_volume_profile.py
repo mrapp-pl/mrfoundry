@@ -1057,7 +1057,7 @@ def test_a_bound_above_the_limit_gives_one_warning_that_names_the_metal_level() 
     (warning,) = result.warnings
     assert warning.code is WarningCode.LOW_CONFIDENCE
     assert warning.quantity == FILL_HEAD_ERROR_QUANTITY
-    assert "at the given metal level, 0.050202 m along up and 0.016902 m above the gate" in (
+    assert "at the given metal level, 50.202 mm along up and 16.902 mm above the gate" in (
         warning.message
     )
     assert "too high or too low by up to" in warning.message
