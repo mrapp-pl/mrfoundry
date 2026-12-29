@@ -271,6 +271,8 @@ def _print_analysis_notes(
     the grid comes from that value alone, so a thinnest wall helps only instead of it. The
     exception is a section next to a thicker one that has enough voxels: a finer spacing often
     does not remove that warning, and the thickness of the section does next to ``--spacing-mm``.
+    Without ``--spacing-mm`` such a section needs no hint: its thickness would change the grid,
+    which the warning calls fine enough.
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
     from mrfoundry.mesh.fill_check import (
@@ -283,6 +285,7 @@ def _print_analysis_notes(
     from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
+        SECTION_RESOLVED,
         VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
     )
@@ -364,6 +367,13 @@ def _print_analysis_notes(
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
+        only_section = not quantities & coarse_grid_quantities  # only HIDDEN_SECTION_QUANTITY
+        if (
+            only_section
+            and not _spacing_given(args)
+            and any(w.message.endswith(SECTION_RESOLVED) for w in record.warnings)
+        ):
+            return
         if at_cell_limit:
             remedy = (
                 f"{FINER_NOT_POSSIBLE} for this model; if you know its thinnest wall, give it "
@@ -374,8 +384,7 @@ def _print_analysis_notes(
                 "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
                 "--spacing-mm"
             )
-        elif not quantities & coarse_grid_quantities:
-            # Only HIDDEN_SECTION_QUANTITY is left.
+        elif only_section:
             remedy = (
                 "if the section next to a thicker one matters, keep --spacing-mm and add the "
                 "thickness of that section with --thinnest-wall-mm"

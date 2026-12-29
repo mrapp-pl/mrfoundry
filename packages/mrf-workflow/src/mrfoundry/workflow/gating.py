@@ -118,7 +118,7 @@ from mrfoundry.analysis.gating_inputs import (
 from mrfoundry.core.limit_text import distinct_texts
 from mrfoundry.core.profile import EffectiveHeadMethod
 from mrfoundry.core.tables import PiecewiseLinearTable
-from mrfoundry.core.units import format_significant, m2_to_cm2
+from mrfoundry.core.units import format_significant, m2_to_cm2, mm_text
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.rules.fill_profile import FillProfileHead, effective_head_from_fill_profile
@@ -894,10 +894,9 @@ def _level_warnings(
             0.0 if abs(level) <= tolerance_m else level for level in (min(levels), max(levels))
         )
         where = (
-            f"at {format_significant(farthest)} m"
+            f"at {mm_text(farthest)} mm"
             if high - low <= tolerance_m
-            else f"at several levels, from {format_significant(low)} m to "
-            f"{format_significant(high)} m"
+            else f"at several levels, from {mm_text(low)} mm to {mm_text(high)} mm"
         )
         warnings.append(
             RuleWarning(
@@ -926,8 +925,8 @@ def _level_warnings(
             ),
             message=(
                 f"ingate {number} of {len(placements)} lies "
-                f"{format_significant(placement.level_above_gate_m)} m above the reference gate "
-                f"level, at or above the metal level, {format_significant(head_m)} m above it: no "
+                f"{mm_text(placement.level_above_gate_m)} mm above the reference gate "
+                f"level, at or above the metal level, {mm_text(head_m)} mm above it: no "
                 f"metal flows through this ingate, so it is left out, and {effect}; the pour "
                 "time, the choke and the element areas from the gating ratio do not take this into "
                 "account"

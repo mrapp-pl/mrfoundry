@@ -455,6 +455,7 @@ from mrfoundry.analysis.modulus import (
     volume_deviation_warning,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.units import mm_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -1436,7 +1437,8 @@ def _thin_wall_warnings(
             valid_range=voxels_across_wall_range(MIN_VOXELS_ACROSS_WALL),
             message=(
                 f"only about {count_text} voxels across the thinnest wall of the casting "
-                f"(estimated {estimate.thickness_m:.6g} m, voxel {grid.max_spacing_m:.6g} m; "
+                f"(estimated {mm_text(estimate.thickness_m)} mm, "
+                f"voxel {mm_text(grid.max_spacing_m)} mm; "
                 f"at least {min_text} are needed): the distance field in "
                 "that wall is unreliable, so the hot spots, feeding zones and necks in it "
                 "and next to it depend on the grid; "

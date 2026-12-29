@@ -125,13 +125,14 @@ One block per stored analysis, numbered in storage order. With no analysis the r
 the model hash differs.
 
 **Warnings.** Either a green "No warnings." or a red-framed box "Warnings (n)". Every warning
-shows its machine-readable code (for example `out_of_range`), its message and, in small print,
+shows its machine-readable code (for example `out_of_range`), its message (lengths in mm and
+volumes in cm3; in m and m3 when an earlier version stored it) and, in small print,
 the values it refers to **as stored, in SI units and not converted**: the quantity name, the
 value and the valid range as `[low, high]` (`-inf` / `+inf` for an open end). Example from the
 same block analyzed at a coarse 30 mm spacing:
 
-> **out_of_range**: only about 1.33 voxels across the thinnest wall (estimated 0.04 m, voxel
-> 0.03 m); at least 4 are needed, so the distance field and the thinnest-wall estimate are
+> **out_of_range**: only about 1.33 voxels across the thinnest wall (estimated 40 mm, voxel
+> 30 mm); at least 4 are needed, so the distance field and the thinnest-wall estimate are
 > unreliable; give the thinnest wall thickness or the voxel spacing explicitly
 > quantity voxels_across_thinnest_wall; value 1.33333; valid range [4, +inf]
 

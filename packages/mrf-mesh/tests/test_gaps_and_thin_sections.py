@@ -376,12 +376,12 @@ def test_the_order_of_the_triangles_does_not_decide_about_a_thinner_section() ->
         messages.add(warning.message)
     (message,) = messages
     found = re.search(
-        r"\(([\d.]+)% of the surface lies on sections thinner than ([\d.]+) m, at", message
+        r"\(([\d.]+)% of the surface lies on sections thinner than ([\d.]+) mm, at", message
     )
     assert found is not None, message
     # Measured: 1.4 %. The samples miss a little of the wedge at its sharp edges.
     assert float(found[1]) == pytest.approx(1.54, abs=0.2)
-    assert float(found[2]) == pytest.approx(0.03287, abs=1e-5)
+    assert float(found[2]) == pytest.approx(32.87, abs=1e-2)
     assert message.count("at most 1% is tolerated") == 1
 
 
@@ -928,9 +928,9 @@ def _thin_section_warning(generated: GeneratedVoxelGrid) -> str:
 
 
 def _proposed_edge_m(message: str) -> float:
-    match = re.search(r"voxel edges of at most (\S+) m", message)
+    match = re.search(r"voxel edges of at most (\S+) mm", message)
     assert match is not None
-    return float(match.group(1))
+    return float(match.group(1)) / 1000.0
 
 
 @pytest.mark.parametrize("min_voxels", [3.0, 4.0, 7.0])
@@ -1060,7 +1060,7 @@ def test_the_result_carries_the_proposed_edge_of_the_warning() -> None:
     # (issue #1700).
     generated = generate_voxel_grid(_web(0.008, 0.012), 0.004)
     message = _thin_section_warning(generated)
-    assert generated.denser_spacing_m == _proposed_edge_m(message)
+    assert generated.denser_spacing_m == pytest.approx(_proposed_edge_m(message), rel=1e-12)
     assert generated.denser_spacing_confirmed is True
     assert "is within this tolerance" in message
     generation = generated.to_provenance()["generation"]
@@ -1074,7 +1074,7 @@ def test_the_result_says_that_the_proposed_edge_is_not_confirmed(
     monkeypatch.setattr(generate, "MAX_ESTIMATE_PASSES", 1)
     generated = generate_voxel_grid(_prism(math.radians(44.0), 0.05, 0.0125), 0.0015)
     message = _thin_section_warning(generated)
-    assert generated.denser_spacing_m == _proposed_edge_m(message)
+    assert generated.denser_spacing_m == pytest.approx(_proposed_edge_m(message), rel=1e-12)
     assert generated.denser_spacing_confirmed is False
     assert "may need a further refinement" in message
     assert generated.to_provenance()["generation"]["denser_spacing_confirmed"] is False

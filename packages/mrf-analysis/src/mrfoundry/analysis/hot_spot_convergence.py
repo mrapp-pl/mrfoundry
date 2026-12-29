@@ -204,6 +204,7 @@ from mrfoundry.analysis.hot_spots import (
     find_hot_spots,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.units import m_to_mm, mm_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
 from mrfoundry.mesh.alignment import FLOAT32_EPS
@@ -664,7 +665,7 @@ def _positions(spots: tuple[HotSpot, ...]) -> np.ndarray[Any, np.dtype[np.float6
 
 
 def _position_text(position_m: tuple[float, float, float]) -> str:
-    return "(" + ", ".join(f"{v:.6g}" for v in position_m) + ") m"
+    return "(" + ", ".join(mm_text(v) for v in position_m) + ") mm"
 
 
 def _unmatched(
@@ -685,22 +686,22 @@ def _unmatched(
         nearest_tolerance = reach_m + other_reach_m[j]
     where = (
         f"hot spot {spot.zone} on the {grid} grid at {_position_text(spot.position_m)} "
-        f"(inscribed radius {spot.inscribed_radius_m:.6g} m)"
+        f"(inscribed radius {mm_text(spot.inscribed_radius_m)} mm)"
     )
     if nearest_distance is None or nearest_tolerance is None:
         why = f"the {other} grid has no hot spot"
     elif nearest_distance > nearest_tolerance:
         distance_text, tolerance_text = outside_limit_texts(
-            nearest_distance, nearest_tolerance, side="above"
+            m_to_mm(nearest_distance), m_to_mm(nearest_tolerance), side="above"
         )
         why = (
             f"the nearest hot spot on the {other} grid ({nearest_zone}) is "
-            f"{distance_text} m away, beyond the match tolerance of {tolerance_text} m"
+            f"{distance_text} mm away, beyond the match tolerance of {tolerance_text} mm"
         )
     else:
         why = (
             f"every hot spot on the {other} grid within the match tolerance, the nearest "
-            f"({nearest_zone}) {nearest_distance:.6g} m away, is matched to another one, so "
+            f"({nearest_zone}) {mm_text(nearest_distance)} mm away, is matched to another one, so "
             f"the {grid} grid has more hot spots here"
         )
     warning = RuleWarning(
@@ -798,7 +799,7 @@ def _position_warning(
 ) -> RuleWarning | None:
     if offset_m <= limit_m:
         return None
-    offset_text, limit_text = outside_limit_texts(offset_m, limit_m, side="above")
+    offset_text, limit_text = outside_limit_texts(m_to_mm(offset_m), m_to_mm(limit_m), side="above")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=HOT_SPOT_POSITION_OFFSET_QUANTITY,
@@ -808,8 +809,8 @@ def _position_warning(
             f"hot spot {coarse_spot.zone} on the coarse grid at "
             f"{_position_text(coarse_spot.position_m)} is matched to hot spot "
             f"{fine_spot.zone} on the fine grid at {_position_text(fine_spot.position_m)} "
-            f"({shift_m:.6g} m away), but lies {offset_text} m from the position region of "
-            f"the fine hot spot, beyond the {limit_text} m that the two voxel sizes allow; "
+            f"({mm_text(shift_m)} mm away), but lies {offset_text} mm from the position region of "
+            f"the fine hot spot, beyond the {limit_text} mm that the two voxel sizes allow; "
             "the position of the hot spot depends on the grid"
         ),
     )
@@ -866,14 +867,17 @@ def _neck_warning(neck: NeckComparison) -> RuleWarning | None:
             quantity=NECK_UNMATCHED_QUANTITY,
             value=radius_m,
             message=(
-                f"the neck between zones {a} and {b} on the {grid} grid (radius {radius_m:.6g} m) "
+                f"the neck between zones {a} and {b} on the {grid} grid "
+                f"(radius {mm_text(radius_m)} mm) "
                 f"does not exist on the {other} grid, and nothing else joins their hot spots there "
                 f"(zones {c} and {d}); the necks depend on the grid"
             ),
         )
     assert neck.limit_m is not None  # without a limit the neck is unchecked
     change_m = abs(neck.way_change_m)
-    change_text, limit_text = outside_limit_texts(change_m, neck.limit_m, side="above")
+    change_text, limit_text = outside_limit_texts(
+        m_to_mm(change_m), m_to_mm(neck.limit_m), side="above"
+    )
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=NECK_RADIUS_CHANGE_QUANTITY,
@@ -881,9 +885,11 @@ def _neck_warning(neck: NeckComparison) -> RuleWarning | None:
         valid_range=ValidityRange(min=0.0, max=neck.limit_m, unit="m"),
         message=(
             f"the narrowest neck on the widest way between zones {a} and {b} on the coarse grid "
-            f"has a radius of {neck.coarse_way_m:.6g} m, but {neck.fine_way_m:.6g} m on the fine "
-            f"grid (zones {c} and {d}): the change of {change_text} m is beyond the {limit_text} m "
-            "that the two voxel sizes allow; the radius of the neck depends on the grid"
+            f"has a radius of {mm_text(neck.coarse_way_m)} mm, but "
+            f"{mm_text(neck.fine_way_m)} mm on the fine "
+            f"grid (zones {c} and {d}): the change of {change_text} mm is beyond the "
+            f"{limit_text} mm that the two voxel sizes allow; the radius of the neck depends "
+            "on the grid"
         ),
     )
 
@@ -1020,8 +1026,8 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
                 valid_range=ValidityRange(min=0.0, max=0.0, unit="1"),
                 message=(
                     f"the number of hot spots changes from {coarse_count} on the coarse grid "
-                    f"(voxel diagonal {_voxel_diagonal_m(coarse):.6g} m) to {fine_count} on "
-                    f"the fine grid (voxel diagonal {_voxel_diagonal_m(fine):.6g} m); the "
+                    f"(voxel diagonal {mm_text(_voxel_diagonal_m(coarse))} mm) to {fine_count} on "
+                    f"the fine grid (voxel diagonal {mm_text(_voxel_diagonal_m(fine))} mm); the "
                     "hot-spot set depends on the grid"
                 ),
             )
