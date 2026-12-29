@@ -693,8 +693,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   also holds a current analysis with a distance field, the panel and the tooltip name its row in the
   Project panel instead of asking for a new one. An analysis calculated with the model in another size
   gets a line with both sizes, and only that line asks for a new analysis ([Old
-  analyses](user/troubleshooting.md#old-analyses)). The modulus of such an
-  analysis has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
+  analyses](user/troubleshooting.md#old-analyses)). An analysis from before a check of the voxel grid
+  was added gets a line when none of the others is there: "Stored before a check of the voxel grid
+  was added, so a warning can be missing; the missing check does not change the numbers. Run the
+  analysis again." The modulus of an analysis in another size
+  has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
   wrong. Use the model of the whole casting: [the modulus of a half model is too
   small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
   says so.
@@ -828,9 +831,12 @@ status bar and in the project list.
   riser standing on a face of the casting, a sleeve around a riser) are checked for
   watertightness one by one and give no warning; the faces where they touch are not cooling
   surface in the modulus. Overlapping bodies that share an edge are checked one by one, too, and
-  give the warning about bodies that overlap. The same body stored twice, an inverted body that
-  shares a whole face with another one, and overlapping bodies that share all edges around a
-  face, are still reported only as not watertight.
+  give the warning about bodies that overlap. In a STEP file the same holds for a body that is
+  stored twice and for overlapping bodies that share all edges around a face, when at least one of
+  the two is a solid. In an STL file, and between two STEP bodies stored as loose surfaces, these
+  two cases and an inverted body that shares a whole face with another one are still reported only
+  as not watertight. So are two voids of one solid that lie in the same place or overlap and share
+  all edges around a face.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
   limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the

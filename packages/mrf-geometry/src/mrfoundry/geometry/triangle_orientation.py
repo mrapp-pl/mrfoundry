@@ -65,12 +65,13 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.core.units import mm_text
 from mrfoundry.geometry.mesh_cleanup import separate_by_surface
 from mrfoundry.geometry.shells import (
-    _PIERCE_TOLERANCE_FRACTION,
     ShellRole,
     ShellStructure,
     _enclosures,
+    _pierce_tolerance_m,
     _ShellGeometry,
     _surfaces_cross,
     _test_points,
@@ -138,8 +139,8 @@ class RepairedShell:
 
     def description(self) -> str:
         """The shell, what it was taken for and what to check."""
-        center = ", ".join(f"{x:.4g}" for x in self.center_m)
-        extent = " x ".join(f"{x:.4g}" for x in self.extent_m)
+        center = ", ".join(mm_text(x, 4) for x in self.center_m)
+        extent = " x ".join(mm_text(x, 4) for x in self.extent_m)
         void = self.role is ShellRole.VOID
         taken, other = ("a cavity", "a body") if void else ("a body", "a cavity")
         found = []
@@ -172,7 +173,7 @@ class RepairedShell:
                 "whole model count as inverted (check that the cavities of the other shells are "
                 "empty)"
             )
-        return f"the shell of {extent} m around ({center}) m {', and '.join(found)}"
+        return f"the shell of {extent} mm around ({center}) mm {', and '.join(found)}"
 
 
 @dataclass(frozen=True, eq=False)
@@ -363,7 +364,7 @@ class _Relations:
 
         Shells that only touch are apart.
         """
-        tolerance = _PIERCE_TOLERANCE_FRACTION * self.diagonal_m
+        tolerance = _pierce_tolerance_m(self.mesh)
         offset = self.contact_m
         near = np.all(
             (self.low <= self.high[k] + tolerance) & (self.low[k] <= self.high + tolerance), axis=1

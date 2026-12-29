@@ -22,6 +22,7 @@ from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.units import (
     cm2_to_m2,
     cm_to_m,
+    format_significant,
     g_per_cm3_to_kg_per_m3,
     is_si_unit,
     m2_to_cm2,
@@ -280,9 +281,9 @@ def test_a_metal_level_below_the_casting_top_gives_the_head_of_the_part_that_fil
     assert warning.value == head_m
     assert warning.valid_range == ValidityRange(min=above_m, max=math.inf, unit="m")
     assert "cannot fill" in warning.message
-    stated = re.search(r"fills up to (\S+) m of its height", warning.message)
+    stated = re.search(r"fills up to (\S+) mm of its height", warning.message)
     assert stated is not None
-    assert float(stated.group(1)) == pytest.approx(filled_m, rel=5e-6)  # six digits
+    assert float(stated.group(1)) == pytest.approx(1000.0 * filled_m, rel=5e-6)  # six digits
     # The low-head warning uses the given P, and so does the one about the gate level.
     low_head = warning_on(result, HEAD_RATIO_QUANTITY)
     assert low_head.value == head_m / above_m
@@ -320,7 +321,8 @@ def test_a_metal_level_just_above_the_casting_bottom_is_calculated() -> None:
     # #1674). It does not model that this layer, above the gate, has almost no head over it.
     assert result.value == pytest.approx(0.25, rel=1e-15)
     message = warning_on(result, HEAD_QUANTITY).message
-    assert f"fills up to {head_m - 0.25:.6g} m of its height of 0.5 m" in message
+    filled = format_significant(1000.0 * (head_m - 0.25))
+    assert f"fills up to {filled} mm of its height of 500 mm" in message
 
 
 def test_the_height_that_fills_is_rounded_once() -> None:
@@ -328,7 +330,7 @@ def test_the_height_that_fills_is_rounded_once() -> None:
     # gives 0, which would wrongly mean that no metal reaches the casting.
     result = effective_head_m(1e-20, casting_height_above_gate_m=1.0, casting_height_m=1.0)
     assert result.value == pytest.approx(5e-21, rel=1e-15)
-    assert "fills up to 1e-20 m" in warning_on(result, HEAD_QUANTITY).message
+    assert "fills up to 1e-17 mm" in warning_on(result, HEAD_QUANTITY).message
 
 
 @pytest.mark.parametrize(("above_m", "height_m"), [(0.2, 0.2), (0.1, 1.0), (0.25, 0.2)])
@@ -1795,20 +1797,22 @@ def test_the_heights_of_a_warning_are_rounded_but_differ_where_they_do() -> None
         0.05, casting_height_above_gate_m=0.07 + noise, casting_height_m=0.1 + noise
     )
     message = warning_on(result, HEAD_QUANTITY).message
-    assert "H = 0.05 m is below the casting height above the gate level P = 0.07 m" in message
-    assert "fills up to 0.08 m of its height of 0.1 m" in message
+    assert "H = 50 mm is below the casting height above the gate level P = 70 mm" in message
+    assert "fills up to 80 mm of its height of 100 mm" in message
     assert "H / P = 0.714286, is below 1.5" in warning_on(result, HEAD_RATIO_QUANTITY).message
 
     close = effective_head_m(
         0.07, casting_height_above_gate_m=0.07 + noise, casting_height_m=0.07 + noise / 2
     )
     message = warning_on(close, HEAD_QUANTITY).message
-    shown = [float(text) for text in re.findall(r"(\d\.\d+) m\b", message)]
+    shown = [float(text) for text in re.findall(r"(\d+(?:\.\d+)?) mm\b", message)]
     head, above, filled, height = shown
     assert head < above
     assert filled < height
     message = warning_on(close, CASTING_HEIGHT_ABOVE_GATE_QUANTITY).message
-    found = re.search(r"level, (\S+) m, is outside \[0, (\S+)\] m .* clamped to (\S+) m", message)
+    found = re.search(
+        r"level, (\S+) mm, is outside \[0, (\S+)\] mm .* clamped to (\S+) mm", message
+    )
     assert found is not None
     above, height, clamped = map(float, found.groups())
     assert clamped < height < above
@@ -1831,8 +1835,8 @@ def test_a_riser_top_just_above_the_metal_level_does_not_read_as_level_with_it()
         )
         return warning_on(result, RISER_TOP_QUANTITY).message
 
-    assert "H = 0.5 m does not exceed the highest riser top, 0.5 m above" in message(0.5)
-    assert "riser top, 0.500000001 m above" in message(0.500000001)
+    assert "H = 500 mm does not exceed the highest riser top, 500 mm above" in message(0.5)
+    assert "riser top, 500.000001 mm above" in message(0.500000001)
 
 
 def test_an_accepted_flow_split_is_renormalized() -> None:
@@ -1927,12 +1931,10 @@ def test_an_ingate_sized_for_the_nominal_mass_of_an_stl_cube_does_not_exceed_the
 def test_an_unverified_limit_without_source_warns() -> None:
     # The velocity is 1 m/s.
     result = velocities((1e-3,), limit=2.0, keys=(), verified=False)
-    assert codes(result) == {
-        (WarningCode.UNVERIFIED_THRESHOLD, VELOCITY_LIMIT_QUANTITY),
-        (WarningCode.MISSING_SOURCE, VELOCITY_LIMIT_QUANTITY),
-    }
-    # Both warnings and the result name the limit itself, not the velocity.
-    assert [warning.value for warning in result.warnings] == [2.0, 2.0]
+    # One warning is enough: a limit without a source has no verified one either (issue #3044).
+    assert codes(result) == {(WarningCode.MISSING_SOURCE, VELOCITY_LIMIT_QUANTITY)}
+    # The warning and the result name the limit itself, not the velocity.
+    assert [warning.value for warning in result.warnings] == [2.0]
     assert result.value.velocity_limit_m_per_s == 2.0
 
 

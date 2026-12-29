@@ -164,8 +164,9 @@ the case in practice:
 - where bodies meet on a round face, for example a neck cut to the round of a cylinder: from a STEP
   file as from an STL file, and however the model lies.
 
-Bodies that only touch on a flat face keep the exact volume from a STEP file. From an STL file, which
-rounds the coordinates, they mostly lose it when the contact face is tilted against the axes.
+Bodies that only touch on a flat face keep the exact volume, from a STEP file as from an STL file. A
+round body that lies on a flat face touches it along a line only; from an STL file, this can still
+count as an overlap. So can any contact in a text STL file with few decimals (four or fewer, in mm).
 
 Models whose surface is not closed or whose triangles do not all face the same way are counted in
 whole voxels too. A single zone can then be several percent off, in measured cases up to 10 %, and
@@ -209,8 +210,13 @@ The warning names what can be wrong, also the moduli of the zones, from which a 
 body that runs through itself, a field from before version 6 can give zones that do not exist, with
 moduli that are far too large.
 
+An analysis of the present version can still be from before a check of the voxel grid was added. The
+first warning then says: "Stored before a check of the voxel grid was added, so a warning can be
+missing; the missing check does not change the numbers. Run the analysis again." The hot spots,
+zones and moduli in the list stay as they are.
+
 For an analysis from before the program turned triangles that face the wrong way at import, of a
-model that has such triangles, the same warning gives this as a second cause: the overlap of two
+model that has such triangles, the warning about the old distance field gives this as a second cause: the overlap of two
 bodies was then empty in the voxel grid, so the necks, the radii and the modulus can be much too
 small.
 
@@ -731,8 +737,13 @@ background. It shows:
   with its number there. A route is "unfed" when no riser reaches the zone on that grid;
 - the warnings; one about a single zone has that zone in front. When the larger deficit comes from
   another hot spot on the way, the app adds: "The larger deficit comes from hot spot N on the way,
-  so a riser there can be an alternative." The warning of `mrf hot-spots` also names the cause of a
-  changed route when the grids show it.
+  so a riser there can be an alternative." When the grids show why the route changed, the warning
+  names the cause, as `mrf hot-spots` does:
+  - "The route changed because two ways to a riser are nearly equally wide.";
+  - "The route changed because not every zone of the two routes exists on both grids: ...", with
+    each such zone as "\<zone> only at h" or "[\<zone> at h/2]";
+  - "The route changed because not all neighboring zones of the two routes touch on both grids:
+    ...", with each such pair as "\<a> and \<b> only at \<grid>". Both numbers are those at `h`.
 
 Choosing other rows in the zone table removes the routes and the comparison, because both are for
 the riser zones chosen before; click **Feeding routes** again for the new ones. The same happens

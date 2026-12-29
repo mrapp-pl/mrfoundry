@@ -338,7 +338,7 @@ def test_a_reworded_import_warning_is_printed_once_in_the_words_of_today(
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
     new = capsys.readouterr()
     (today,) = _warning_lines(new.err)
-    assert "do not merge it, which would delete it" in today
+    assert "do not merge a void or the space of a core, which would delete it" in today
 
     loaded = load_project(project)
     (record,) = loaded.project.analyses
@@ -446,7 +446,7 @@ def test_given_wall_equal_to_the_estimate_is_printed_once(
 ) -> None:
     """Issue #2317: the counts 2.0 (given) and 2.0000000949949026 (estimate) both read 2.00."""
     stored, walls = _wall_warnings_of_the_bar(tmp_path, capsys, "8")
-    assert "only 2.00 voxels across a 0.008 m wall" in stored
+    assert "only 2.00 voxels across a wall of 8 mm" in stored
     (line,) = walls
     assert "only about 2.00 voxels across the thinnest wall of the casting" in line
 
@@ -455,7 +455,7 @@ def test_given_wall_that_reads_differently_from_the_estimate_is_printed_too(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stored, walls = _wall_warnings_of_the_bar(tmp_path, capsys, "7")
-    assert "only 1.75 voxels across a 0.007 m wall" in stored
+    assert "only 1.75 voxels across a wall of 7 mm" in stored
     assert walls[0] == stored
     (line,) = walls[1:]
     assert "only about 2.00 voxels across the thinnest wall of the casting" in line
@@ -1313,4 +1313,5 @@ def test_grids_that_agree_but_warn_are_not_called_converged(
         "result: no difference found, but not confirmed, because of 1 warning about the grid at "
         "h/2: every hot spot has a counterpart"
     )
-    assert "warning: at h/2: the zone of hot spot 1 holds 1 maxima" in printed.err
+    assert "warning: at h/2: the zone of hot spot 1 holds 1 maximum with a" in printed.err
+    assert "; it may be a separate hot spot that the grid does not resolve: " in printed.err
