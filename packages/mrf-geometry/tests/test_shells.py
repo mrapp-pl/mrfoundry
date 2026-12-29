@@ -709,7 +709,8 @@ def test_two_voids_that_overlap_are_named_as_such() -> None:
 
 
 def test_an_inverted_body_larger_than_the_correct_one_does_not_blame_the_whole_surface() -> None:
-    # Like the boxes of issue #2964, without common edges. Turning the whole surface would cut the first box out instead.
+    # Like the boxes of issue #2964, without common edges. Turning the whole surface would cut the
+    # first box out instead.
     mesh = _mesh(
         _box([0.0, 0.02, 0.03], [0.01, 0.05, 0.05]),
         _box([0.001, 0.029, 0.031], [0.021, 0.049, 0.049], inward=True),
