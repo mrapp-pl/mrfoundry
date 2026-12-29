@@ -21,7 +21,7 @@ from mrfoundry.core.units import format_significant
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.self_crossing import crossed_shells
-from mrfoundry.geometry.shells import MaterialBoundary, find_shells
+from mrfoundry.geometry.shells import MaterialBoundary, ShellRole, find_shells
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
@@ -409,6 +409,19 @@ def test_lost_surface_and_surface_without_metal_each_have_a_warning_with_their_s
     assert bare.value == pytest.approx(void_m2 / total_m2, rel=0.2)
     low_mm = format_significant(1e3 * modulus.modulus_m * (1.0 - lost.value), 4)
     assert f"V/(A+U) = {low_mm} mm" in lost.message
+
+
+def test_a_point_on_an_edge_of_a_sound_body_has_metal() -> None:
+    # Its test points lie in the plane of the face beyond the edge, where a ray can miss the metal.
+    mesh = _block_with_crossing_voids()
+    structure = find_shells(mesh)
+    boundary = MaterialBoundary(mesh, structure, self_crossing=crossed_shells(mesh, structure))
+    corners = mesh.triangles_m
+    middles = (corners + np.roll(corners, 1, axis=1)) / 2
+    faces = np.repeat(np.arange(len(corners)), 3)
+    block = faces < 12
+    assert structure.shells[structure.face_shell[0]].role is ShellRole.BODY
+    assert boundary.has_material(middles.reshape(-1, 3)[block], faces[block]).all()
 
 
 def test_only_the_inside_out_part_has_no_metal_on_either_side() -> None:

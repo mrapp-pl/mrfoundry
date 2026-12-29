@@ -623,7 +623,28 @@ class MaterialBoundary:
         off = self._off_the_material(points, face_index, weights)
         empty = np.flatnonzero(self._material_count(2.0 * points - off) <= 0)
         found[empty] = self._material_count(off[empty]) > 0
+        # The test point of a point on an edge of a body lies on the face beyond the edge, and its
+        # ray can miss the metal: what is known without a ray holds.
+        empty = np.flatnonzero(~found)
+        found[empty] = self._metal_behind(points[empty], face_index[empty])
         return found
+
+    def _metal_behind(
+        self, points: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """Whether each point lies on a body that does not run through itself, away from the
+        bounding box of every void: such a face has the metal of the body behind it."""
+        shell = self._structure.face_shell[face_index]
+        if self._self_crossing is None:
+            return np.zeros(len(points), dtype=bool)
+        bodies = np.array([s.role is ShellRole.BODY for s in self._structure.shells], dtype=bool)
+        behind: NDArray[np.bool_] = (bodies & ~self._self_crossing)[shell]
+        reach_m = self._mesh.contact_tolerance_m
+        for role_sign, geometry in self._shells:
+            if role_sign < 0 and behind.any():
+                low, high = geometry.bounds
+                behind &= np.any((points < low - reach_m) | (points > high + reach_m), axis=1)
+        return behind
 
     def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
         count = np.zeros(len(points), dtype=np.int64)
