@@ -362,11 +362,11 @@ makes the error smaller but does not remove it. See [How the volume is
 taken](#how-the-volume-is-taken).
 
 **Walls that the grid does not resolve.** "Size a riser from N mm or more, not from the solidification
-modulus V/A = M mm: P % of the cooling surface is on walls that the voxel grid does not resolve, and a
-thick part beside them freezes later than V/A says. Give a finer voxel spacing." M counts the metal and
-the surface of these walls, and N leaves their surface out. Size the riser from N, or from the modulus
-of the thick part when the zone warns about that too and it is larger. N can be several percent below
-the modulus of the thick part alone, so take it as the least value. The warning appears above 1 %.
+modulus V/A = M mm: more than 1 % of the cooling surface is on walls that the voxel grid does not
+resolve, and a thick part beside them freezes later than V/A says. Give a finer voxel spacing." M
+counts the metal and the surface of these walls, and N leaves their surface out. For a zone N is the
+modulus of its thick part, when that is larger. On a coarse grid N can still be several percent below
+the modulus of the real thick part, so take it as the least value.
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.

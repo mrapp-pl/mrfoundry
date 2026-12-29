@@ -249,6 +249,10 @@ def undecided_percent_text(share: float, decimal_point: str = C_DECIMAL_POINT) -
     return localize_number(text, decimal_point)
 
 
+def _not_above(value: float, other: float) -> bool:
+    return value <= other or math.isclose(value, other)
+
+
 def zone_row(
     zone: FeedingZone,
     spacing_m: tuple[float, float, float],
@@ -263,7 +267,7 @@ def zone_row(
     warned = {warning.quantity: warning.value for warning in zone.warnings}
     thick_part_m = warned.get(ZONE_BLOCK_MODULUS_QUANTITY)
     riser_m = warned.get(MODULUS_UNRESOLVED_WALLS_QUANTITY)
-    if riser_m is not None and thick_part_m is not None and thick_part_m >= riser_m:
+    if thick_part_m is not None and riser_m is not None and _not_above(riser_m, thick_part_m):
         riser_m = None
     undecided = warned.get(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY)
     return ZoneRow(

@@ -793,8 +793,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   entered in "Analysis resolution" is larger than the smallest dimension of the model.
 - "The solidification modulus is unreliable: the voxel volume differs from the volume of the
   model by P % ..." Give a finer spacing.
-- "Size a riser from N mm or more, not from the solidification modulus V/A = M mm: P % of the cooling
-  surface is on walls that the voxel grid does not resolve ..." Walls thinner than a voxel are in the
+- "Size a riser from N mm or more, not from the solidification modulus V/A = M mm: more than 1 % of
+  the cooling surface is on walls that the voxel grid does not resolve ..." Walls thinner than a voxel are in the
   modulus with their metal and their surface, and a thick part beside them freezes later than that
   modulus says. Size the riser from N, or give a finer spacing.
 - "The solidification modulus may be too large: up to N % of its cooling surface has no voxel of the

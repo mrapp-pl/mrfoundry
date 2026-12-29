@@ -31,6 +31,7 @@ from mrfoundry.analysis.modulus import (
     Shape,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
+from mrfoundry.core.units import format_significant
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VolumeFallback, VoxelGrid, generate_voxel_grid
@@ -291,6 +292,33 @@ def test_modulus_warnings_are_propagated() -> None:
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
     for zone, stored in zip(result.zones, record["zones"], strict=True):
         assert stored["warnings"] == [w.model_dump(mode="json") for w in zone.warnings]
+
+
+def test_the_first_number_for_a_riser_is_not_below_the_thick_part() -> None:
+    # Issue #2528: two blocks of 90 and 80 mm and a web of 4 mm between them that has no voxel. The
+    # near surface of the web still counts, so the modulus without the far surface is below that of
+    # the thick part alone.
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (0.09, 0.09, 0.09)),
+        ((0.09, 0.044, 0.0), (0.18, 0.048, 0.08)),
+        ((0.18, 0.005, 0.0), (0.26, 0.085, 0.08)),
+    )
+    result = analyze_hot_spots(analyze_casting_model(mesh, 0.01), mesh)
+    raised = 0
+    for zone in result.zones:
+        warnings = {w.quantity: w for w in zone.warnings}
+        walls = warnings.get(MODULUS_UNRESOLVED_WALLS_QUANTITY)
+        thick = warnings.get(ZONE_BLOCK_MODULUS_QUANTITY)
+        if walls is None:  # the block that got nothing of the web
+            continue
+        assert walls.value is not None
+        assert zone.modulus_m is not None
+        assert walls.value > zone.modulus_m
+        if thick is not None and thick.value is not None:
+            raised += 1
+            assert walls.value >= thick.value
+            assert f" from {format_significant(1e3 * walls.value, 4)} mm or more" in walls.message
+    assert raised > 0
 
 
 def test_a_lost_fin_on_a_small_zone_is_in_its_modulus_and_warns() -> None:

@@ -1555,8 +1555,8 @@
         <translation>Nie dobieraj nadlewu według modułu krzepnięcia: zbyt duża część powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
-        <source>Size a riser from {without} mm or more, not from the solidification modulus V/A = {modulus} mm: {share} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. Give a finer voxel spacing.</source>
-        <translation>Dobierz nadlew według {without} mm lub więcej, a nie według modułu krzepnięcia V/A = {modulus} mm: {share} % powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później, niż wynika z V/A. Podaj mniejszy rozmiar woksela.</translation>
+        <source>Size a riser from {without} mm or more, not from the solidification modulus V/A = {modulus} mm: more than {limit} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. Give a finer voxel spacing.</source>
+        <translation>Dobierz nadlew według {without} mm lub więcej, a nie według modułu krzepnięcia V/A = {modulus} mm: ponad {limit} % powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później, niż wynika z V/A. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>

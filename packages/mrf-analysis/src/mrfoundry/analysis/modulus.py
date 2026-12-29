@@ -229,7 +229,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, Literal
 
 import numpy as np
@@ -292,6 +292,7 @@ __all__ = [
     "shape_factor_modulus_m",
     "union_reference_volume_m3",
     "volume_deviation_warning",
+    "with_riser_modulus_of_thick_part",
 ]
 
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
@@ -370,7 +371,8 @@ outside of its body. The value is the share of that surface alone; a finer grid 
 
 MODULUS_UNRESOLVED_WALLS_QUANTITY: Final = "modulus_unresolved_walls"
 """Quantity of the warning that the modulus counts walls that the voxel grid does not resolve. Its
-value is the modulus without the surface of these walls, the safer one for a riser, in meters, and
+value is the modulus without the surface of these walls, the safer one for a riser, in meters (that
+of the thick part of a zone when it is larger, :func:`with_riser_modulus_of_thick_part`), and
 its range ends at the modulus ``V/A`` (module docstring, "Warnings")."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
@@ -936,6 +938,30 @@ def _unresolved_walls_warning(
             f"beside them freezes later than V/A says; {_finer_advice(finer_possible)}"
         ),
     )
+
+
+def with_riser_modulus_of_thick_part(
+    modulus: RegionModulus, thick_part_m: float | None
+) -> RegionModulus:
+    """``modulus`` with the modulus of its thick part in the warning about unresolved walls.
+
+    The modulus without the surface of the walls still counts their metal and the part of them near
+    the voxels, so it can be below that of the thick part. Where the thick part is known
+    (:mod:`mrfoundry.analysis.zone_block`), the first number of the warning is the larger of the
+    two. Unchanged without that warning or when the thick part has no larger modulus.
+    """
+
+    def raised(warning: RuleWarning) -> RuleWarning:
+        value = warning.value
+        if warning.quantity != MODULUS_UNRESOLVED_WALLS_QUANTITY or value is None:
+            return warning
+        if thick_part_m is None or thick_part_m <= value:
+            return warning
+        old, new = (f" from {format_significant(m_to_mm(v), 4)} mm" for v in (value, thick_part_m))
+        message = warning.message.replace(old, new, 1)
+        return warning.model_copy(update={"value": thick_part_m, "message": message})
+
+    return replace(modulus, warnings=tuple(raised(w) for w in modulus.warnings))
 
 
 def _without_metal_warning(name: str, modulus_m: float | None, share: float) -> RuleWarning:

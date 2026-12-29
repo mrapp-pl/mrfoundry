@@ -145,6 +145,7 @@ from mrfoundry.analysis.modulus import (
     RegionModulus,
     VolumeAttribution,
     region_reference_volume_m3,
+    with_riser_modulus_of_thick_part,
 )
 from mrfoundry.analysis.zone_block import (
     ZONE_BLOCK_MODULUS_QUANTITY,
@@ -398,9 +399,14 @@ def analyze_hot_spots(
         attribution=parts.zone_surface,
         volumes=volumes,
     )
+    blocks = block_moduli(hot_spots, mesh, parts)
+    moduli = tuple(
+        with_riser_modulus_of_thick_part(modulus, block.modulus_m)
+        for modulus, block in zip(moduli, blocks, strict=True)
+    )
     thick_parts: dict[int, RuleWarning] = {}
     thick_moduli_m: dict[int, tuple[float, float]] = {}
-    for modulus, block in zip(moduli, block_moduli(hot_spots, mesh, parts), strict=True):
+    for modulus, block in zip(moduli, blocks, strict=True):
         zone_m, block_m = modulus.modulus_m, block.modulus_m
         warning = block_modulus_warning(modulus.region, zone_m, block_m)
         if warning is not None and zone_m is not None and block_m is not None:

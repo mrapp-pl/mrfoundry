@@ -119,6 +119,7 @@ from mrfoundry.mesh.fill_check import (
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
+    UNRESOLVED_SURFACE_TOLERANCE,
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
@@ -1324,13 +1325,13 @@ class FieldPanel(QDockWidget):
         ):
             return self.tr(
                 "Size a riser from {without} mm or more, not from the solidification modulus "
-                "V/A = {modulus} mm: {share} % of the cooling surface is on walls that the voxel "
-                "grid does not resolve, and a thick part beside them freezes later than V/A says. "
-                "Give a finer voxel spacing."
+                "V/A = {modulus} mm: more than {limit} % of the cooling surface is on walls that "
+                "the voxel grid does not resolve, and a thick part beside them freezes later than "
+                "V/A says. Give a finer voxel spacing."
             ).format(
                 without=self.mm(warning.value),
                 modulus=self.mm(warning.valid_max),
-                share=self.number(f"{100.0 * (1.0 - warning.valid_max / warning.value):.1f}"),
+                limit=self.number(format_significant(100.0 * UNRESOLVED_SURFACE_TOLERANCE)),
             )
         if warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY:
             return self.tr(
