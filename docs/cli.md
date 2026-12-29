@@ -105,9 +105,9 @@ The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as 
 `note:` on stderr says so. The project records that this unit was assumed: `mrf info`, the
 [report](report.md#assumptions) and the page of `mrf gating` then say `mm, assumed`. A STEP file declares its own unit, and
 `--unit` is then ignored with a `warning:` if it differs. A STEP file that declares no length unit
-is read in the `--unit` given, and a `warning:` on stderr reads `<file> declares no length unit; the
+is read in the `--unit` given, and a `warning:` on stderr reads `the model file declares no length unit; the
 requested unit '<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
-`<file> declares no length unit; millimeters were assumed`. `mrf info`, `mrf mesh`, `mrf analyze`,
+`the model file declares no length unit; millimeters were assumed`. `mrf info`, `mrf mesh`, `mrf analyze`,
 `mrf hot-spots` and `mrf gating` read the stored model again and repeat that warning, and `mrf info` and the page of `mrf gating` then say `mm, assumed` too.
 
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
@@ -836,7 +836,10 @@ here, nor does one about a section thinner than the estimated thinnest wall when
 at least 4 voxels across that section. With warnings only about the grid at h the line stays
 `result: converged` and ends with `(the
 grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
-start with `at h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on
+start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
+separate bodies that have a gap between them in the model, a `result note:` line after the result
+says which grid does and that the result is about the joined shape: close the gap or resolve it
+with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. The necks count as well (`the necks depend on
 the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones

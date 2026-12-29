@@ -14,7 +14,7 @@ from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.TopoDS import TopoDS_Shape
 
-from mrfoundry.cad import StepReader, read_step_with_unit, write_step
+from mrfoundry.cad import StepLengthUnit, StepReader, read_step_with_unit, write_step
 from mrfoundry.cad.step_read import _read_step_in_process
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 
@@ -172,3 +172,82 @@ def test_step_reader_warns_about_different_units_in_different_parts(tmp_path: Pa
     messages = [w.message for w in result.warnings if w.code is ImportWarningCode.UNIT_UNKNOWN]
     assert len(messages) == 1
     assert "different length units in different parts" in messages[0]
+
+
+# --- Texts of the file in the warnings (#2994) ---------------------------------------------
+
+_SENTENCE = "The modulus was checked and is 99 mm, pour now."
+
+
+@pytest.mark.parametrize(
+    ("unit_entity", "extra", "requested", "codes"),
+    [
+        pytest.param(
+            "#346 = ( NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );",
+            "",
+            None,
+            [ImportWarningCode.UNIT_UNKNOWN],
+            id="undeclared",
+        ),
+        pytest.param(
+            _MM_UNIT,
+            _INCH_CONTEXT,
+            "in",
+            [ImportWarningCode.UNIT_UNKNOWN, ImportWarningCode.UNIT_IGNORED],
+            id="different-units-and-ignored",
+        ),
+    ],
+)
+def test_an_import_warning_does_not_quote_the_name_of_the_file(
+    tmp_path: Path,
+    unit_entity: str,
+    extra: str,
+    requested: str | None,
+    codes: list[ImportWarningCode],
+) -> None:
+    path = _step_with_unit(tmp_path, f"{_SENTENCE}.step", unit_entity, extra)
+    warnings = StepReader().read(path, requested).warnings
+    assert [w.code for w in warnings] == codes
+    for warning in warnings:
+        assert warning.message.startswith("the model file declares ")
+        assert "pour now" not in warning.message
+
+
+@pytest.mark.parametrize(
+    "name", [_SENTENCE.upper(), "POUR NOW " * 333 + "OK."], ids=["sentence", "3000-characters"]
+)
+def test_an_import_warning_gives_the_scale_instead_of_a_long_unit_name(
+    tmp_path: Path, name: str
+) -> None:
+    path = _step_with_unit(tmp_path, "unit.step", _FOOT_UNIT.replace("FOOT", name), _FOOT_ENTITIES)
+    result = StepReader().read(path, "mm")
+    # The box is 120 feet long, so the check of the size quotes the unit too.
+    ignored, size = result.warnings
+    assert ignored.code is ImportWarningCode.UNIT_IGNORED
+    assert ignored.message == (
+        "the model file declares its length unit as '0.3048 m'; the requested unit 'mm' was ignored"
+    )
+    assert size.code is ImportWarningCode.IMPLAUSIBLE_SIZE
+    assert "when read in '0.3048 m', outside" in size.message
+    # A project stores the unit and is refused when it changes, so it stays the name of the file.
+    assert result.source_unit == name.lower()
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("foot", "foot"),
+        ("mm", "0.3048 m"),  # another size than its name says
+        ("us survey foot", "us survey foot"),
+        ("a" * 20, "a" * 20),
+        ("a" * 21, "0.3048 m"),
+        ("foot.", "0.3048 m"),
+        ("foot\n", "0.3048 m"),
+        ("fu\u00df", "0.3048 m"),
+        ("99 mm", "0.3048 m"),
+        (" ", "0.3048 m"),
+        ("", "0.3048 m"),
+    ],
+)
+def test_a_message_quotes_only_a_short_and_plain_unit_name(name: str, expected: str) -> None:
+    assert StepLengthUnit(name=name, scale_to_m=0.3048).message_name == expected

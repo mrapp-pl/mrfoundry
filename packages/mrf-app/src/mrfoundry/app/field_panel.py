@@ -1541,32 +1541,32 @@ class FieldPanel(QDockWidget):
                 "The change of the feeding between the two voxel spacings was not checked "
                 "(zones: {count})."
             ).format(count=self.number(f"{warning.value:.0f}"))
+        # The panel of the hot spots adds the advice: it knows whether a grid joins separate bodies.
         if warning.quantity == HOT_SPOT_COUNT_CHANGE_QUANTITY:
             return self.tr(
                 "The number of hot spots changes when the voxel spacing is halved; the "
-                "hot spots depend on the grid. Use the finer voxel spacing."
+                "hot spots depend on the grid."
             )
         if warning.quantity == HOT_SPOT_UNMATCHED_QUANTITY:
             return self.tr(
                 "A hot spot found at one voxel spacing has no counterpart at the other; the "
-                "hot spots depend on the grid. Use the finer voxel spacing."
+                "hot spots depend on the grid."
             )
         if warning.quantity == HOT_SPOT_POSITION_OFFSET_QUANTITY and warning.value is not None:
             return self.tr(
                 "When the voxel spacing is halved, a hot spot lies {offset} mm from where the "
                 "finer grid places it, more than the two voxel sizes allow; its position "
-                "depends on the grid. Use the finer voxel spacing."
+                "depends on the grid."
             ).format(offset=self.mm(warning.value))
         if warning.quantity == NECK_RADIUS_CHANGE_QUANTITY and warning.value is not None:
             return self.tr(
                 "When the voxel spacing is halved, the radius of a neck changes by {change} mm, "
-                "more than the two voxel sizes allow; it depends on the grid. Use the finer voxel "
-                "spacing."
+                "more than the two voxel sizes allow; it depends on the grid."
             ).format(change=self.mm(warning.value))
         if warning.quantity == NECK_UNMATCHED_QUANTITY and warning.value is not None:
             return self.tr(
                 "A neck with a radius of {radius} mm found at one voxel spacing does not exist at "
-                "the other; the necks depend on the grid. Use the finer voxel spacing."
+                "the other; the necks depend on the grid."
             ).format(radius=self.mm(warning.value))
         if warning.quantity == NECK_RADIUS_UNCHECKED_QUANTITY and warning.value is not None:
             return self.tr(

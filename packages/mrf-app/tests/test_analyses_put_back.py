@@ -73,6 +73,17 @@ _SAVE_AND_REOPEN = {
     ),
 }
 
+_NOT_RUN = "Analysis not run"
+_NO_REPORT = "Cannot export report"
+_NOT_MERGED = "Analyses not merged"
+_REPORT_NOT_WRITTEN = "The report {name} could not be written:\n{reason}"
+_OTHER_MODEL = (
+    "The project file now holds another casting model than the one shown, so the analysis was not "
+    "stored."
+)
+_FILE_REPLACED = "The project file was replaced by another program."
+_DROPS_THEM = "Opening the project again without that drops them."
+
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
@@ -180,6 +191,44 @@ def _spacings_mm(loaded: LoadedProject) -> list[float]:
 
 def _rows(window: "MainWindow") -> int:
     return window.project_panel.analyses_list.topLevelItemCount()
+
+
+def _replace_by_another_model(project: Path) -> bytes:
+    """Another program writes a project of another casting model; return its bytes."""
+    stl = project.with_name("b.stl")
+    trimesh.creation.box(extents=(80.0, 50.0, 20.0)).export(stl, file_type="stl")
+    command = ["import", str(stl), "--unit", "mm", "-o", str(project), "--force"]
+    assert cli.main(command) == cli.EXIT_OK
+    return project.read_bytes()
+
+
+def _start_refused(window: "MainWindow", title: str, report: Path) -> None:
+    """Start the job that the replaced file refuses with the dialog ``title``."""
+    if title == _NOT_RUN:
+        assert window.start_analysis(_COARSE)
+    else:
+        assert window.export_report(report)
+    _finish_job(window)
+
+
+def _replaced_text(tr: Callable[[str], str], title: str, report: Path, *, analyses: bool) -> str:
+    """The text of the dialog ``title``, with or without analyses listed in the window."""
+    from PySide6.QtCore import QCoreApplication
+
+    keep = (
+        " To keep the analyses listed in this window, first save the project under another name "
+        "(File > Save as), then {again} again. " + _DROPS_THEM
+    )
+    if title == _NOT_RUN:
+        advice = (
+            keep.format(again="analyze")
+            if analyses
+            else (" Reopen the project, then analyze again.")
+        )
+        return tr(_OTHER_MODEL + advice)
+    advice = keep.format(again="export") if analyses else " Reopen it, then export again."
+    reason = QCoreApplication.translate("ErrorTexts", _FILE_REPLACED + advice)
+    return tr(_REPORT_NOT_WRITTEN).format(name=report.name, reason=reason)
 
 
 def _fail_to_write(monkeypatch: pytest.MonkeyPatch, project: Path) -> None:
@@ -486,3 +535,60 @@ def test_without_earlier_analyses_the_advice_is_only_to_open_the_project_again(
     window.maybe_save_changes(lambda: window.open_project(project))
     _finish_job(window)
     assert _rows(window) == 1
+
+
+@pytest.mark.parametrize("title", [_NOT_RUN, _NO_REPORT])
+def test_the_advice_after_another_model_replaced_the_file_keeps_the_analyses(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    tr: Callable[[str], str],
+    title: str,
+) -> None:
+    """Issue #3063: opening the project again drops them without a question, and Save is refused."""
+    _analyze(window, _COARSE)
+    _analyze(window, _FINE)
+    other = _replace_by_another_model(project)
+    report = project.with_name("r.html")
+
+    _start_refused(window, title, report)
+
+    assert dialogs == [(tr(title), _replaced_text(tr, title, report, analyses=True))]
+    assert not report.exists()
+    assert _rows(window) == 2
+    assert not window.is_modified  # so opening the project again would not ask
+
+    # The advice of the dialog: save under another name, then do the step again.
+    kept = project.with_name("kept.mrcast")
+    assert window.save_project_as(kept)
+    _finish_job(window)
+    assert [shown for shown, _text in dialogs[1:]] == [tr(_NOT_MERGED)]
+    stored = load_project(kept)
+    assert _spacings_mm(stored) == [5.0, 4.0]
+    for record in stored.project.analyses:
+        assert load_distance_field(stored, record).grid.spacing_m == record.spacing_m
+    assert project.read_bytes() == other  # the file of the other program stays as it is
+
+    if title == _NOT_RUN:
+        _analyze(window, AnalysisResolution(spacing_mm=3.0))
+        assert _spacings_mm(load_project(kept)) == [5.0, 4.0, 3.0]
+    else:
+        _start_refused(window, title, report)  # not refused any more
+        assert report.exists()
+    assert len(dialogs) == 2
+
+
+@pytest.mark.parametrize("title", [_NOT_RUN, _NO_REPORT])
+def test_without_analyses_the_replaced_file_is_only_to_be_opened_again(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    tr: Callable[[str], str],
+    title: str,
+) -> None:
+    _replace_by_another_model(project)
+    report = project.with_name("r.html")
+
+    _start_refused(window, title, report)
+
+    assert dialogs == [(tr(title), _replaced_text(tr, title, report, analyses=False))]

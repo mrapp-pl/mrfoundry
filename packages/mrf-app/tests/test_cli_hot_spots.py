@@ -1052,6 +1052,7 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
         study=SimpleNamespace(coarse=study(0.002), fine=study(0.001)),
         fine=SimpleNamespace(warnings=()),
         warnings=(),
+        grid_warnings=((), ()),
     )
     out = io.StringIO()
     _print_convergence(result, out)  # type: ignore[arg-type]
@@ -1223,6 +1224,49 @@ def test_undecided_lines_come_only_with_one_warning_for_all() -> None:
     assert _undecided_lines(collected) == [  # type: ignore[arg-type]
         "undecided: zone 3 at h/2: 24 % of V (could be in: 1, 2)"
     ]
+
+
+@pytest.mark.parametrize(
+    ("spacing_mm", "result", "grids", "see"),
+    [
+        (
+            "2.8",
+            "result: not converged: the hot spots depend on the grid",
+            "grid at h/2 joins",
+            "warning",
+        ),
+        (
+            "1.4",
+            "result: no difference found, but not confirmed",
+            "grids at h and h/2 join",
+            "warnings",
+        ),
+    ],
+)
+def test_a_result_about_joined_bodies_says_so(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    spacing_mm: str,
+    result: str,
+    grids: str,
+    see: str,
+) -> None:
+    # Issue #2950: two separate cubes of 40 mm, 0.3 mm apart.
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0403, 0.0, 0.0), (0.0803, 0.04, 0.04)))
+    model, project = tmp_path / "gap.stl", tmp_path / "gap.mrcast"
+    boxes_union_mesh(boxes).export(model)
+    assert cli.main(["import", str(model), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", spacing_mm]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    lines = capsys.readouterr().out.splitlines()
+    (verdict,) = (i for i, line in enumerate(lines) if line.startswith("result: "))
+    assert lines[verdict].startswith(result)
+    assert lines[verdict + 1] == (
+        f"result note: the {grids} separate bodies that have a gap between them in the model, so "
+        "this result is about the joined shape; close the gap in CAD or resolve it with the voxel "
+        f"grid (see the {see} about the bodies)"
+    )
 
 
 def test_fields_that_do_not_measure_the_same_are_not_called_converged(

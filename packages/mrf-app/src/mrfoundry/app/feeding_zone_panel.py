@@ -75,7 +75,15 @@ from mrfoundry.analysis.feeding_convergence import (
     RouteChangeCause,
     RouteComparison,
 )
-from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
+from mrfoundry.analysis.hot_spot_convergence import (
+    HOT_SPOT_COUNT_CHANGE_QUANTITY,
+    HOT_SPOT_POSITION_OFFSET_QUANTITY,
+    HOT_SPOT_UNMATCHED_QUANTITY,
+    NECK_RADIUS_CHANGE_QUANTITY,
+    NECK_UNMATCHED_QUANTITY,
+    HotSpotConvergence,
+    NeckComparison,
+)
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
@@ -95,6 +103,7 @@ from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     POSITION_SEPARATOR,
     ZoneRow,
+    grids_joining_bodies,
     length_mm_text,
     neck_rows,
     position_mm_texts,
@@ -146,6 +155,18 @@ _ROUTE_ARROW = " → "
 _ZONE_LIST_SEPARATOR = ", "
 _GRID_H = "h"
 _GRID_H_HALF = "h/2"
+_FINER_GRID_QUANTITIES = frozenset(
+    {
+        HOT_SPOT_COUNT_CHANGE_QUANTITY,
+        HOT_SPOT_UNMATCHED_QUANTITY,
+        HOT_SPOT_POSITION_OFFSET_QUANTITY,
+        NECK_RADIUS_CHANGE_QUANTITY,
+        NECK_UNMATCHED_QUANTITY,
+    }
+)
+"""The differences between the grids at h and h/2 that the finer grid is advised for, unless a grid
+of the check joins separate bodies."""
+
 _ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
     HOT_SPOT_UNDECIDED_ZONES_QUANTITY: HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     ZONE_BLOCK_ZONES_QUANTITY: ZONE_BLOCK_MODULUS_QUANTITY,
@@ -925,12 +946,6 @@ class FeedingZonePanel(QDockWidget):
                     "for example on the mid-plane of a plate."
                 )
             )
-            if result.grid_warnings[0]:
-                lines.append(
-                    self.tr("The grid at h has warnings: {count}.").format(
-                        count=len(result.grid_warnings[0])
-                    )
-                )
         elif comparison.agrees:
             lines.append(
                 self.tr(
@@ -943,14 +958,46 @@ class FeedingZonePanel(QDockWidget):
             lines.append(self.tr("Result: the necks depend on the grid."))
         else:
             lines.append(self.tr("Result: the hot spots depend on the grid."))
+        joining = grids_joining_bodies(result)
+        if joining:
+            lines.append(self._joined_bodies_text(joining))
+        if comparison.agrees and result.is_confirmed and result.grid_warnings[0]:
+            lines.append(
+                self.tr("The grid at h has warnings: {count}.").format(
+                    count=len(result.grid_warnings[0])
+                )
+            )
         if self._old_field:
             lines.append(self._new_fields_text())
         lines.append(self.stored_text())
         subjects = self._convergence_subjects(result)
+        advice = "" if joining else self.tr("Use the finer voxel spacing.")
+        advised = {id(w) for w in comparison.warnings if w.quantity in _FINER_GRID_QUANTITIES}
         lines.append(
-            self._warning_lines((analysis_warning(w), subjects.get(id(w))) for w in result.warnings)
+            self._warning_list(
+                [
+                    self._warning_line(
+                        analysis_warning(w), subjects.get(id(w)), advice if id(w) in advised else ""
+                    )
+                    for w in result.warnings
+                ]
+            )
         )
         return "\n".join(lines)
+
+    def _joined_bodies_text(self, grids: tuple[str, ...]) -> str:
+        """What the result of the check is about when ``grids`` join separate bodies."""
+        if len(grids) > 1:
+            return self.tr(
+                "Both grids join separate bodies that have a gap between them in the model, so "
+                "this result is about the joined shape. Close the gap in CAD or resolve it with "
+                "the voxel grid: see the warnings about the bodies."
+            )
+        return self.tr(
+            "The grid at {grid} joins separate bodies that have a gap between them in the model, "
+            "so this result is about the joined shape. Close the gap in CAD or resolve it with "
+            "the voxel grid: see the warning about the bodies."
+        ).format(grid=grids[0])
 
     def _new_fields_text(self) -> str:
         """The note on the numbers of the check when the zones come from an old field."""
