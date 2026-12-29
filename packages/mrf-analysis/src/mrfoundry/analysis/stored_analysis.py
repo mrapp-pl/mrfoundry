@@ -8,11 +8,15 @@ Since version 17 of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`), 
 where bodies share an edge, the import turns single triangles that face the wrong way; before, the
 overlap of two bodies of such a model was empty in the grid (issue #2752). Only an analysis with the
 import warning about such triangles is concerned.
+
+An analysis of the same model file can also have been calculated in another size
+(:func:`grid_of_another_size`). None of its values are of use then.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Final
 
 from mrfoundry.analysis.modulus import (
@@ -34,6 +38,8 @@ from mrfoundry.project import AnalysisRecord, AnalysisWarning
 __all__ = [
     "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
     "IMPORT_QUANTITY",
+    "OtherSize",
+    "grid_of_another_size",
     "predates_grid_checks",
     "predates_triangle_repair",
     "turned_since_stored",
@@ -73,6 +79,64 @@ _TURNED_NOW_ADVICE: Final = (
     f"an analysis by this version gives this warning too, {FINER_INPUT_ADVICE}"
 )
 """What stands instead of it when the import turns the triangles today."""
+
+
+_SIZE_MARGIN_VOXELS: Final = 1.0
+"""How many voxels a model may miss the possible sizes of a grid by (:func:`_fits_axis`). It leaves
+room for another triangulation of the same model; a wrong length unit is far outside."""
+
+
+@dataclass(frozen=True)
+class OtherSize:
+    """The two sizes along x, y and z, for an analysis calculated in another size."""
+
+    grid_m: tuple[float, float, float]
+    """Size of the voxel grid of the analysis, without the empty layers around the solid."""
+    model_m: tuple[float, float, float]
+    """Size of the model as it is read today."""
+
+
+def _fits_axis(cells: int, spacing_m: float, extent_m: float) -> bool:
+    """Whether a model of the size ``extent_m`` gets ``cells`` voxels on one axis.
+
+    The first and the last voxel of the solid can each reach up to one voxel beyond the model
+    (:func:`~mrfoundry.mesh.layout_voxel_grid`).
+    """
+    return (
+        (cells - 2.0 - _SIZE_MARGIN_VOXELS) * spacing_m
+        <= extent_m
+        <= (cells + _SIZE_MARGIN_VOXELS) * spacing_m
+    )
+
+
+def _inner_cells(record: AnalysisRecord) -> tuple[int, int, int] | None:
+    """The voxels of the stored grid without its empty layers, or ``None`` when not stored."""
+    shape, padding = record.grid.get("shape"), record.grid.get("padding_voxels")
+    if not isinstance(shape, list) or len(shape) != 3 or type(padding) is not int:
+        return None
+    cells = [n - 2 * padding for n in shape if type(n) is int]
+    if len(cells) != 3 or min(cells) < 1:
+        return None
+    return cells[0], cells[1], cells[2]
+
+
+def grid_of_another_size(
+    record: AnalysisRecord, extent_m: tuple[float, float, float]
+) -> OtherSize | None:
+    """Both sizes when the grid of ``record`` does not fit a model of ``extent_m``, else ``None``.
+
+    Call it with the size of the analyzed model file as it is read today. An early version read
+    some STEP files in millimeters 1000 times too small (issue #2907), and unit and scale match
+    today.
+    """
+    cells = _inner_cells(record)
+    if cells is None:
+        return None
+    sides = tuple(zip(cells, record.spacing_m, extent_m, strict=True))
+    if all(_fits_axis(*side) for side in sides):
+        return None
+    grid_x, grid_y, grid_z = (count * spacing for count, spacing, _ in sides)
+    return OtherSize((grid_x, grid_y, grid_z), extent_m)
 
 
 def _grid_version(record: AnalysisRecord) -> int | None:
