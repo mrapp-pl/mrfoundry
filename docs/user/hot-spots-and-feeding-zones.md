@@ -475,8 +475,11 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   repeat the analysis. If the gap is meant, add a riser to this zone." The words about a riser are
   left out when no riser is found this way: the program looks for one among the bodies closer than
   two voxel edges, among the bodies whose zones all carry risers and that stand nearest to this
-  part, and, when neither gives any body, among all others. So a riser is named at any distance, and
-  a fine grid does not hide the gap. When it belongs to another casting of the same file, the last
+  part, and, when neither gives any body, among all others. So a riser
+  whose zones are all marked as carrying a riser is named at any distance, and a fine grid does not
+  hide the gap. Mark all zones of a riser drawn as a separate body: with one left unmarked it looks
+  like another casting with its own riser, and a fed zone then names it only when the gap is below
+  two voxel edges. When the riser belongs to another casting of the same file, the last
   sentence holds. A body so thin that it has no feeding zone is not named.
 - **Route across a gap.** "The route from this feeding zone to the riser leads across a gap between
   two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and

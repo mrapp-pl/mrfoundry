@@ -610,6 +610,15 @@ def kept_apart_neighbors(
     group, zones_of = _groups(pairs, body_of_zone)
     found: dict[int, KeptApartBody] = {}
     fed = set(fed)
+    at_gap: dict[tuple[int, NearBodies, bool], int] = {}
+
+    def zone_at(piece: int, pair: NearBodies, wanted: Collection[int], risers_only: bool) -> int:
+        """The zone of a piece at the gap of a pair, looked up once for all zones that ask."""
+        key = (piece, pair, risers_only)
+        if key not in at_gap:
+            at_gap[key] = nearest(wanted, pair.place_m)
+        return at_gap[key]
+
     for zone in (*unfed, *sorted(fed)):
         own = int(group[body_of_zone[zone - 1]])
         near: list[KeptApartBody] = []
@@ -618,12 +627,15 @@ def kept_apart_neighbors(
             if first == second or own not in (first, second):
                 continue
             # A body too thin for a voxel has no zone.
-            others = zones_of.get(second if first == own else first)
+            other_piece = second if first == own else first
+            others = zones_of.get(other_piece)
             if others:
                 carriers = [other for other in others if other in risers]
-                if zone in fed and not (carriers and nearest(zones_of[own], pair.place_m) == zone):
+                if zone in fed and not (
+                    carriers and zone_at(own, pair, zones_of[own], False) == zone
+                ):
                     continue
-                named = nearest(carriers or others, pair.place_m)
+                named = zone_at(other_piece, pair, carriers or others, True)
                 near.append(
                     KeptApartBody(named, named in risers, pair.gap_m, pair.place_m, pair.bodies)
                 )

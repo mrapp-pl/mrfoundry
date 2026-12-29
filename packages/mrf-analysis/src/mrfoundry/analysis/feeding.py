@@ -92,9 +92,10 @@ Method
    route crosses no gap the nearest one with a riser that stands at this zone: its riser may be
    drawn already, without touching, and the route then goes a long way round to another. A gap in or
    next to a riser zone that no route and no kept-apart body names is given by
-   :attr:`FeedingAnalysis.riser_gaps`: that riser may not touch the casting. The gap to a riser
-   is given at any width (:func:`~mrfoundry.analysis.body_gaps.with_far_risers`). All of this is
-   only known on a field with its surface mesh.
+   :attr:`FeedingAnalysis.riser_gaps`: that riser may not touch the casting. The gap to a
+   body with nothing but riser zones is given at any width
+   (:func:`~mrfoundry.analysis.body_gaps.with_far_risers`). All of this is only known on a field
+   with its surface mesh.
 
 Every zone without a riser is an isolated hot spot
 --------------------------------------------------
