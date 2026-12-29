@@ -540,10 +540,10 @@ dialog is titled "Find hot spots" and has the buttons Yes and No (No is the defa
   it has N voxels in the metal and C cells in the box around the solid.";
 - the time: "Finding hot spots took about L to H s on the measurement computer for grids large
   enough for this question." and "The longest time comes from a shape with very many triangles: a
-  model with many triangles takes longer." The range is 4.0 to 100.4 s, from the
+  model with many triangles takes longer." The range is 2.9 to 35.9 s, from the
   click to the result in the panel, without the drawing of the 3D view. The upper end is a plate cut into
-  1 290 432 triangles; the same plate with 8 332 triangles took 31 s, and the longest time with at most
-  8 332 triangles was 39 s;
+  1 290 432 triangles; the same plate with 8 332 triangles took 21 s, and the longest time with at most
+  8 332 triangles was 29 s;
 - the memory: "The memory estimate is about M GiB, from the cells of the box and the voxels in the
   metal." It is what the window and the child process that runs the step need together: 164 MiB plus
   36 bytes per cell of the box plus 19 bytes per voxel in the metal. No measured run needed more, but
@@ -739,7 +739,8 @@ lines: [measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-20
 - Thin housing turned out of the axes, 1.6 x 10^6 voxels in the metal, 4.2 x 10^7 cells in the box:
   17 s, 693 MiB.
 - Plate with 80 bosses, 5.0 x 10^6 voxels in the metal, 4.7 x 10^7 cells in the box: 24 s with 8 332
-  triangles and 82 s with 1 290 432.
+  triangles and 82 s with 1 290 432. Since then the step became faster for models with many triangles:
+  on a faster computer the two took 19 and 27 s.
 - The memory follows the cells of the box and the voxels in the metal together, not the metal alone.
 - These figures are for the step inside one process. The desktop app runs it in a child process and
   needs more: 31 s and 100 s for the plate with 80 bosses
