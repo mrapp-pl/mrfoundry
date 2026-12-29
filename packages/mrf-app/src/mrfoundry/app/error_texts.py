@@ -28,7 +28,7 @@ from mrfoundry.app.report_export import (
 )
 from mrfoundry.app.solver_process import JobCrashedError
 from mrfoundry.geometry.model_readers import ModelImportError, UnsupportedFormatError
-from mrfoundry.mesh import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.project import (
     ArchiveTooLargeError,
     CorruptedProjectError,
@@ -37,7 +37,7 @@ from mrfoundry.project import (
     UnsafeArchiveError,
     UnsupportedSchemaVersionError,
 )
-from mrfoundry.workflow import ProjectMismatchError
+from mrfoundry.workflow import ProjectMismatchError, StoredModelScaleError
 
 __all__ = [
     "describe_error",
@@ -91,7 +91,8 @@ def describe_error(
     ``opening_project`` tells that the error stopped the opening of a project: a STEP model
     with a placement that is refused today was then read with a wrong shape by the version
     that made the project, and so the results stored in it are wrong (#2165). For the reasons in
-    :data:`_REFUSED_WRONG_SHAPE` they may be wrong (#2792).
+    :data:`_REFUSED_WRONG_SHAPE` they may be wrong (#2792), and so they may be when the model is
+    read with another scale than the project stores (#2820).
     """
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
@@ -162,6 +163,19 @@ def describe_error(
             "Export the model again from CAD, as STL if STEP does not work, and create a new "
             "project from it. See the details.",
         )
+    if opening_project and isinstance(error, StoredModelScaleError):
+        # Before #352 a STEP file could be read 1000 times too small, with millimeters stored as
+        # its unit. A project file changed by another program gives the same error, so the text
+        # names both causes.
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The STEP model in the project gives another length unit or scale today than the one "
+            "stored in the project. An earlier version of mrFOUNDRY may have read the model in "
+            "the wrong size, or another program may have changed the project file. Any results "
+            "stored in the project may have been calculated in the wrong size: do not use them. "
+            "Create a new project from the STEP file, check the size of the model there and run "
+            "the analysis again. See the details.",
+        )
     if isinstance(error, ModelImportError):
         # Not only damaged files raise it: also an STL without a stated unit, a file that
         # changed while it was read, an unreadable file or a re-import in another scale.
@@ -188,6 +202,15 @@ def describe_error(
         return QCoreApplication.translate(
             "ErrorTexts",
             "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.",
+        )
+    if isinstance(error, NegativeMaterialError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The calculation stopped, because parts of the model take away more material than "
+            "there is: voids overlap, a void reaches out of its body, a part runs through itself, "
+            "or a body is turned inside out and counts as a void. In CAD, join voids that overlap "
+            "into one, keep every void inside its body, repair parts that run through themselves "
+            "and turn bodies that are inside out. Then import the model again.",
         )
     if isinstance(error, CellLimitError) and automatic_spacing:
         return QCoreApplication.translate(
@@ -250,6 +273,15 @@ def _describe_step_error(error: BaseException) -> str | None:
             "ErrorTexts",
             "The exported STEP file failed the read-back check, so it was discarded and "
             "an existing file was kept.",
+        )
+    if isinstance(error, step_export.StoredSolidSizeError):
+        # Before #352 a STEP file could be read 1000 times too small, and so was its solid.
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The solid stored in the project does not have the size of its STEP model. An "
+            "earlier version of mrFOUNDRY may have stored it in the wrong size, or another "
+            "program may have changed the project file. Create a new project from the STEP file, "
+            "check the size of the model there and export the solid again. See the details.",
         )
     if isinstance(error, step_export.StepError):
         return QCoreApplication.translate(

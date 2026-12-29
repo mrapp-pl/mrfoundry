@@ -30,14 +30,13 @@ __all__ = [
 # Numerical tolerances of the touching-face test (:func:`check_touching_faces`), not physical
 # constants. Two triangles count as lying in one plane when their unit normals fall in one
 # cell of a grid of _SAME_PLANE_NORMAL per component, and their distances from the center of
-# the bounding box in one cell of a grid of _SAME_PLANE_FRACTION of the diagonal. They touch
-# when their outlines overlap by more than _SAME_PLANE_FRACTION of the diagonal across every
-# edge, so faces that meet only along an edge or at a corner do not count. The distance
-# tolerance is the offset of the material-boundary test of ``mrfoundry.geometry.shells``;
-# both lie far above the rounding of the coordinates (single precision in an STL file, about
-# 1e-7 of the diagonal) and far below any wall of a casting model.
+# the bounding box in one cell of a grid of the contact tolerance of the mesh
+# (``SurfaceMesh.contact_tolerance_m``). They touch when their outlines overlap by more than
+# that tolerance across every edge, so faces that meet only along an edge or at a corner do not
+# count. It is the offset of the material-boundary test of ``mrfoundry.geometry.shells``;
+# both lie above the rounding of the coordinates (single precision in an STL file) and far
+# below any wall of a casting model.
 _SAME_PLANE_NORMAL = 2e-4
-_SAME_PLANE_FRACTION = 1e-6
 # Limits on the work of the touching-face test (software limits, not physical constants). A
 # region of a plane is halved until comparing all its pairs costs at most _PAIRS_PER_TRIANGLE
 # per triangle in it. Pairs are compared in chunks of about _PAIR_CHUNK (more only when one
@@ -52,7 +51,8 @@ _WORK_PER_TRIANGLE = 10
 # Bits of one integer that holds a cell of the plane grid: each normal component in units
 # of _SAME_PLANE_NORMAL (at most 1 / 2e-4 = 5000 from zero, fits 14 bits with its sign
 # offset) and the plane offset from the bounding-box center in units of
-# _SAME_PLANE_FRACTION of the diagonal (at most half a diagonal, 500000, fits 22 bits).
+# the contact tolerance, at least 1e-6 of the diagonal (at most half a diagonal, 500000, fits
+# 22 bits).
 _NORMAL_BITS = 14
 _OFFSET_BITS = 22
 
@@ -104,7 +104,7 @@ def check_touching_faces(mesh: SurfaceMesh) -> TouchingFaces:
     unit = normals[kept] / lengths[kept, None]
     center = mesh.bounds_m.mean(axis=0)
     offset = np.einsum("ij,ij->i", unit, corners.mean(axis=1) - center)
-    tolerance = _SAME_PLANE_FRACTION * mesh.diagonal_m
+    tolerance = mesh.contact_tolerance_m
     count = len(corners)
     both_unit = np.concatenate([unit, -unit]) / _SAME_PLANE_NORMAL
     both_offset = np.concatenate([offset, -offset]) / tolerance
@@ -376,13 +376,14 @@ def precompute_touching_faces(result: ImportResult) -> None:
 def warnings_settle_the_area(result: ImportResult) -> bool:
     """Whether the import warnings make :func:`check_touching_faces` needless or meaningless.
 
-    An overlap warning withholds the area anyway, and the test means nothing for normals that
-    are not consistently outwards.
+    A warning about bodies that overlap, or about a surface that runs through itself, withholds
+    the area anyway, and the test means nothing for normals that are not consistently outwards.
     """
     return any(
         w.code
         in (
             ImportWarningCode.OVERLAPPING_SHELLS,
+            ImportWarningCode.SELF_CROSSING,
             ImportWarningCode.INCONSISTENT_WINDING,
             ImportWarningCode.INVERTED,
         )

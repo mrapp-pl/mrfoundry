@@ -1,8 +1,8 @@
 # Solidification simulation
 
 This page explains how to simulate the freezing of a casting for the first time, from an STL file to
-the result. It is done with the command `mrf solidify` in a terminal; the window does not offer it
-yet. [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
+the result, with the command `mrf solidify` in a terminal. The app does the same steps with the same
+input file: see [In the app](#in-the-app). [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
 
 Read this first:
 
@@ -22,7 +22,7 @@ Terms follow the [glossary](../GLOSSARY.md).
    separate files in the same coordinates.
 2. A [foundry profile](../foundry-profile.md) with the thermal data of the alloy, of the sand and of
    every chill, sleeve or core, and with the heat transfer coefficient between the metal and each of
-   them.
+   them. [Material files](../foundry-profile.md#material-files) lists what to write, with an example.
 3. The temperature of the metal when the mold is full, and the temperature of the mold.
 
 ## Step 1: make the project
@@ -71,6 +71,26 @@ open_top = false            # true when its top is open to the air
   gating system have the alloy of the casting.
 - With `open_top = true` the program also needs the condition of the open surface in a block
   `[outer.open_metal]`, and the height of the mold above it; see [All keys](#all-keys).
+- **When the mold ends level with the open top**, or only a little above it, also give the condition of
+  the upper side of the mold: `[outer.sides.z_max]` when up is +z. Without it that side gives off no
+  heat. The calculated times are then too long, so the riser looks better than it is. Write
+  `mold_above_open_top_m` above the first `[[bodies]]`, 0 when they are level or else the height in
+  meters, and these blocks at the end of the file:
+
+  ```toml
+  [outer.open_metal]            # the open top of the riser
+  kind = "convection"
+  heat_transfer_coefficient_w_per_m2_k = ...
+  environment_temperature_k = ...
+  source = "..."
+
+  [outer.sides.z_max]           # the upper side of the mold
+  kind = "convection"
+  heat_transfer_coefficient_w_per_m2_k = ...
+  environment_temperature_k = ...
+  source = "..."
+  ```
+
 - `end_time_s` only has to be long enough: the run stops as soon as all metal is solid. Do not make it
   a hundred times too long, because the estimated duration grows with it.
 - Leave out `source_keys` when you have no source. The run then warns that the value has none.
@@ -104,7 +124,7 @@ mrf solidify casting.mrcast --inputs solidify.toml --profile PROFILE_DIR -o cast
 
 The program asks whether to start and then shows the progress. Ctrl-C stops the run after the
 current time step and keeps the result up to that time. To print only the summary, use `--no-file`
-instead of `-o casting.h5`.
+instead of `-o casting.h5`. An existing results file is not replaced: give another name, or add `--force`.
 
 ## Read the result
 
@@ -112,8 +132,13 @@ instead of `-o casting.h5`.
   of the whole casting.
 - `all metal solid after:` is the time from the full mold until the last metal is solid.
 - `casting:` and a line `body ...:` for each riser and the gating system have the time of that body. A
-  riser that is solid before the casting can no longer feed it. **Give each riser a model file of its
-  own:** two risers in one file have one time, that of the last one of them.
+  riser that is solid before the casting can no longer feed it, and a line `note on body ...:` says so. It
+  is no error by itself: with several risers, one may rightly be solid before a part that another one feeds.
+  Times that are nearly equal can change places with the voxel size. A riser that is solid after the casting
+  may still not [reach all of it](#metal-that-no-riser-reaches). **Give each riser a model file of its
+  own:** two risers in one file have one time, that of the last one of them. The same holds for two castings in one
+  model: a riser can then be called solid before the casting although its own casting was solid first. A
+  warning before the run and the note say so.
 - `last place to freeze:` gives a point in the coordinates of the model. In the casting it is a place
   that the riser may not feed; in a riser it is where you want it.
 - A chill changes the time of the casting only if it cools the place that freezes last. To see what it
@@ -121,18 +146,137 @@ instead of `-o casting.h5`.
   there. A thermocouple in the metal above the chill shows the difference as a curve.
 - `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
   coarse.
+- A warning such as `the voxel faces between the riser and the mold have 1.2 times the area of its
+  surface` comes with most round or inclined bodies. The grid shows such a surface as stairs, which have a
+  larger area, so the contact between metal and mold passes too much heat, by at most this factor. Smaller
+  voxels do not help against stairs. A factor very close to 1, above or below it, can also come from a
+  flat wall that lies between two layers of voxels; it matters little, and there smaller voxels do help.
+- How much the time changes depends on what limits the heat flow, the sand or the contact. In an example
+  with made-up materials and a factor of 1.2 it was 2 % with a high heat transfer coefficient and 9 % with
+  one ten times lower. To see it for your casting, copy the profile, divide the heat transfer coefficient
+  between the alloy and the sand by the factor (the largest one, when several bodies are named), run again
+  and compare the times. The coefficient holds for all metal in that sand, also where the area is right,
+  so the real effect is normally smaller than this difference. Use the copy only for this comparison.
+- When the warning says `the ratio cannot be told from 1`, the bodies meet inside a voxel and the area is
+  not known exactly. There, smaller voxels do help.
 - **Read every warning.** The most important one says that the grid is coarse for the heat that the
   sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
   first run, so that the estimate of the finer run is realistic.
 - Run the final variant with two voxel sizes. If the times differ much, both are still inexact.
 
+### Metal that no riser reaches
+
+The times say which body was solid last. They do not say whether the riser could reach the metal: a thin
+section between them can be solid long before. Add `--pockets` to the command to list the pockets of metal
+that were cut off from **every** riser while they were not solid. The run then takes longer; the estimate
+counts it. The window of the app does not show them yet.
+
+All values below are fictitious, so only compare the lines with each other. First a cube of 60 mm with a
+riser of 40 x 40 x 50 mm on it, which is too small:
+
+```text
+casting: solid after 11.64 s, volume 216 cm3
+body riser: riser, solid after 8.937 s, volume 80 cm3
+pockets: 1 cut off from every riser while not solid; places to look at, not a verdict
+pocket 1: at 8.938 s, near x 28.75, y 28.75, z 36.25 mm, 14.25 cm3 not solid (6.6 % of the casting), the riser it was connected to was solid first
+```
+
+The times say the same here: the riser is solid before the casting. Now two blocks of 40 mm, joined by a
+bar of 20 x 20 x 40 mm, with one riser of 40 x 40 x 60 mm on the first block:
+
+```text
+casting: solid after 7.41 s, volume 144 cm3
+body riser: riser, solid after 7.511 s, volume 96 cm3
+last place to freeze: x 21.25, y 18.75, z 46.25 mm, in the riser
+pockets: 1 cut off from every riser while not solid; places to look at, not a verdict
+pocket 1: at 2.667 s, near x 98.75, y 18.75, z 18.75 mm, 22.88 cm3 not solid (15.9 % of the casting), the metal between it and the riser was solid
+```
+
+The times look fine: the riser is solid last. But the bar was solid after 2.7 s, and the second block had to
+freeze without the riser. A larger riser on the first block does not help it. A riser of its own, a thicker
+bar or a chill on the second block can.
+
+How to read a pocket:
+
+- **It is a place to look at, not a defect.** How much metal it lacks depends on the shrinkage of the
+  alloy, which the simulation does not use.
+- The volume is that of the voxels that were not **fully** solid at that time, also where they were nearly
+  solid. It is not the size of a cavity. Metal of the gating system is not counted.
+- The times are those of the simulation, so all its warnings hold for the pockets too. **Repeat the run with
+  a smaller voxel**: the pocket of the cube above has 19.5 cm3 with voxels of 5 mm, 14.25 cm3 with 2.5 mm and
+  12.48 cm3 with 1.25 mm. Pockets of fewer than 27 voxels are only counted. A larger one that is only one or
+  two voxels thick is listed, but the grid does not resolve it either.
+- **An empty list does not mean that the casting is fed.** The simulation does not know how much metal a riser
+  holds, so a riser can run empty while it is still connected. Example: a plate of 150 x 150 x 20 mm with an
+  insulated open riser of 50 x 50 mm that is only 10 mm high. The riser is solid last and no pocket is
+  listed. But it holds 25 cm3, and with a shrinkage of 5.5 % (a fictitious value) the plate and the riser
+  need 26 cm3. The same can happen when a part of the casting is as high as the riser or higher. Check the
+  volume of the riser as well, for example with [`mrf size-riser`](../cli.md#mrf-size-riser).
+- A riser counts until its last voxel is fully solid, even when it has hardly any liquid left. The feeding
+  distance and porosity along the middle of a wall are not covered.
+- When the casting was not solid at the end of the run, a last line says that later pockets are not known.
+- `it or a part of it was connected with a riser again` means that metal melted again. The part can be small,
+  so look at the pocket all the same.
+- In [half of a symmetric casting](#half-of-a-symmetric-casting) the volumes are those of the simulated half.
+  The shares are also those of the whole casting.
+- Do not add up the volumes. Metal that melted again can be in the list twice.
+- Without a riser in the input file the command says so and lists nothing: then all metal is without one from
+  the start.
+
+## In the app
+
+**Analysis > Solidification simulation** opens a window for the run. It has no fields for temperatures
+or materials: they stay in the input file of [step 2](#step-2-write-the-input-file). Make the project
+([step 1](#step-1-make-the-project)) and the input file first, then:
+
+1. Open the project. Set the alloy with **Material > Alloy** and, for an open top, the mold top with
+   **Orientation > Mold top**, if the project does not have them yet. Save the project.
+2. Choose the input file. The foundry profile is the one of the app; you can choose another one for this
+   window.
+3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
+   your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
+   [step 3](#step-3-look-at-the-estimate).
+4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
+   begins, which can take some seconds.
+5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
+   Ctrl-C in the terminal. **Cancel without a result** writes nothing.
+6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
+   them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
+   of the run only, unless the input file asks for more times with `output_times_s`.
+
+To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
+solidification results**. It needs no project, and each file gets a window of its own, so you can compare
+two runs. It is not available while the app works.
+
+The curves of thermocouples are only in the results file.
+
+**In the installed program** the window also asks for the folder of the public materials that a foundry
+profile builds on, because the installation does not contain them. Press **Choose public materials...** and
+take the folder that you give to the commands with `--public-materials`; an empty one is enough when your
+profile has every material of the run. **Material > Alloy** has no alloys to offer there, so set the alloy with
+`mrf set-alloy` as in [step 1](#step-1-make-the-project). [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
+
 ## Half of a symmetric casting
 
-A model that is cut in half at a plane of symmetry needs a fraction of the time. Give the cut side
-**both** of these settings, here for a model that is cut at its largest x:
+A model that is cut in half at a plane of symmetry needs about half of the time and memory **with the same
+voxel size**. So give the voxel size of the whole model as `spacing_m`. Without it the program chooses one
+from the thinnest wall, and a wall or riser that is cut along its middle counts as only half as thick. The
+voxels can then be half as large, the run can take longer than that of the whole model, and the two times
+cannot be compared.
+
+To find the value, make an estimate of the whole model and look at the line `voxel size:`, which gives the
+size along x, y and z. Take the largest number, raise its last digit by one unless it is a round number,
+and divide it by 1000: for 5 mm write `spacing_m = 0.005`, for 3.333 mm write `spacing_m = 0.003334`. The
+program makes the voxels a little smaller where a whole number of them does not fit. The line `voxel
+size:` of both estimates should then be nearly the same. Without a model of the whole casting, write
+`thinnest_wall_m = ...` instead, with the thinnest wall of the whole casting in meters, not halved.
+
+Also give the cut side **both** of these settings, no sand and the plane of symmetry, here for a model
+that is cut at its largest x:
 
 ```toml
+spacing_m = ...                                          # the voxel size of the whole model
 sand_thickness_m = [[..., 0], [..., ...], [..., ...]]    # no sand on the cut side
 
 [outer.sides.x_max]
@@ -155,7 +299,7 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 #mold_temperature_k = { value = ..., source_keys = ["..."] }  # without it: that of the profile
 #alloy_id = "..."                # without it: the alloy of the project
 #mold_type = "..."               # for values of the profile that depend on it
-#spacing_m = ...                 # voxel edge; without it: chosen from the thinnest wall
+#spacing_m = ...                 # voxel edge; without it: chosen from the thinnest wall and the cell limit
 #thinnest_wall_m = ...           # a known wall, instead of the estimate of the program
 #stop_when_solid = ...           # false goes on to end_time_s when all metal is solid
 #output_times_s = [..., ...]     # times at which the fields are stored as well
@@ -194,8 +338,13 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 | `inputs are missing in ...` | Each line below it is one value for the input file, or material data for the profile. |
 | `... the run goes from ... K; nothing is extrapolated` | A temperature is outside the material tables of the profile. Often it was written in °C. |
 | `the pouring temperature ... must be above the liquidus` | The same, or the wrong alloy is set in the project. |
-| `... would have ... cells` | The voxels are too small, the sand thickness was written in mm, or a body or the casting has the wrong unit. |
+| `... would have ... cells` | The voxels are too small, the sand thickness was written in mm, or a body or the casting has the wrong unit. If all of them are right, give the `spacing_m` that the message names, or a larger one. |
+| `the cell limit ... forces a voxel spacing of ...` | A warning: with the mold, the voxel size that suits the thinnest wall needs more voxels than the program allows, so it took about the finest that fits. Such a run can take hours: look at the estimate, and give a larger `spacing_m` if it is too long. |
+| `... the finest spacing that fits ... leaves only ... voxels across the thinnest wall` | The casting is large for its thin walls. Less sand helps a little. If the message calls the wall an estimate and you know the wall, give it as `thinnest_wall_m`. If it names a core or a chill, cut that body to the region around the casting. With a `spacing_m` of your own the run starts, but thin walls can then be missing on the grid. |
 | `the domain cuts off ... cells` | A chill, a sleeve or a core is thicker than the sand. `sand_thickness_m` is measured from the metal: make it larger than the thickest of them. |
 | `body '...' has no cell in the domain` | The body lies outside the mold: its `unit` is wrong, or it has other coordinates than the casting. |
-| `the outer mold cells warmed by up to ... K` | The sand around the metal is too thin: give a larger `sand_thickness_m`. |
-| `all metal solid after: not reached` | The run ended first: give a larger `end_time_s`. |
+| `on the grid these bodies have no contact with the casting` | The `unit` or the coordinates of the body are wrong, or the drawing leaves a gap. A riser that does not touch the casting cannot feed it. |
+| `bodies touch on the grid although the model has a gap` | The drawing leaves a gap that is narrower than a voxel, and the simulation closes it: a riser above it feeds the casting as if they were one piece. The message gives the width of the gap. If the bodies are meant to touch, close the gap in the drawing. |
+| `the metal cannot freeze` or `the metal cannot become fully solid` | The mold starts so hot that nothing can take the heat of the metal away. Often the pouring temperature was written in `mold_temperature_k`. A larger `end_time_s` does not help. If the mold really is that hot, give the side that cools it its condition (`[outer.sides...]`). |
+| `the outer mold cells warmed by up to ... K` | There are two reasons. With an open top, check first that the upper side of the mold has its condition ([step 2](#step-2-write-the-input-file)): a larger `sand_thickness_m` does not help there, because `mold_above_open_top_m` replaces it on that side. Otherwise the sand around the metal is too thin: give a larger `sand_thickness_m`. |
+| `all metal solid after: not reached` | The run ended first: give a larger `end_time_s`, unless a warning says that the metal cannot freeze. |

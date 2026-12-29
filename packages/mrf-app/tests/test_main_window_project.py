@@ -323,16 +323,20 @@ def test_a_refresh_updates_the_panels_and_keeps_the_selection_silently(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, shown: str | None, index: int | None
 ) -> None:
     calls: list[tuple[object, ...]] = []
-    project = SimpleNamespace(analyses=("first", "second"))
+    project = SimpleNamespace(casting_model=None, analyses=("first", "second"))
     loaded: Any = SimpleNamespace(project=project)
     with monkeypatch.context() as patch:
         patch.setattr(window, "_loaded_project", None)
         patch.setattr(window, "_saved_project", None)
         patch.setattr(window, "_project_path", _PROJECT)
-        patch.setattr(window, "_shown", None if shown is None else SimpleNamespace(record=shown))
+        analysis = SimpleNamespace(record=shown, overwritten=False)
+        patch.setattr(window, "_shown", None if shown is None else analysis)
         panel, steps = window.project_panel, window.workflow_steps_panel
         patch.setattr(panel, "set_project", lambda *args: calls.append(("panel", *args)))
         patch.setattr(steps, "set_project", lambda *args: calls.append(("steps", *args)))
+        patch.setattr(
+            window.model_panel, "set_project", lambda *args: calls.append(("model", *args))
+        )
         patch.setattr(panel, "select", lambda row, *, notify: calls.append(("select", row, notify)))
         window._refresh_project(loaded)
         assert window._loaded_project is loaded
@@ -340,6 +344,7 @@ def test_a_refresh_updates_the_panels_and_keeps_the_selection_silently(
     assert calls == [
         ("panel", project, _PROJECT),
         ("steps", loaded),
+        ("model", loaded),
         ("select", index, False),
     ]
 

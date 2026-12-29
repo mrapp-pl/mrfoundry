@@ -48,7 +48,7 @@ carries it already (see below).
 **Junctions of bars can be missed.** A place where several bars meet can freeze last although it is
 no thicker than the bars. The analysis may then find no hot spot there, and it gives no warning.
 Look for such junctions yourself, or check them with a
-[solidification simulation](solidification.md) (`mrf solidify`; the window does not offer one yet). A junction of walls is thicker than the walls, but a coarse
+[solidification simulation](solidification.md). A junction of walls is thicker than the walls, but a coarse
 grid can miss it; a finer voxel spacing finds it more reliably.
 
 **The modulus of a zone includes its thinner parts.** Thin walls and bars pull it down, so a riser
@@ -124,12 +124,32 @@ of them.
 
 Bodies that overlap and share a curved surface, each with its own triangles, cool through it once.
 Before modulus method version 10 the program lost or doubled a part of that surface: a ball of 30 mm
-radius drawn twice, one copy turned by 90°, had a modulus of about 24 mm instead of 10 mm.
+radius drawn twice, one copy turned by 90°, had a modulus of about 24 mm instead of 10 mm. Before
+version 12, copies a few micrometers apart or less could both count, or both be left out; the
+modulus of one box drawn twice came out 43 % too small. A sheet that is real, but so thin that it
+lies with its gap within 0.001 % of the size of the model (3 micrometers for a casting of 0.3 m),
+counts as such a copy. Far from the origin this limit is larger, about 0.05 mm at 10 m.
+
+An STL file stores coordinates less precisely the farther the model lies from the origin: to about
+0.001 mm at 10 m. Bodies that touch are therefore taken as touching up to about 0.005 mm apart at
+that distance, and a narrower gap is closed, also in a STEP model. Place a model with finer gaps
+near the origin. A text STL file with only seven significant digits rounds more, so touching bodies
+can still come apart. Before modulus method version 13 this limit followed only the size of the
+model. Two cubes of 60 mm side by side some meters from the origin could be refused as not
+watertight, or have a modulus of 10 mm instead of 12 mm and an automatic grid with voxels of about
+0.2 mm.
 
 The same holds for one body that runs through itself, such as a swept bar whose last arm passes
 through its first: the faces inside the metal do not cool. Before modulus method version 11 they
 counted, and the modulus was too small. The import warns about such a body, because its volume is
 wrong.
+
+Voids that overlap or touch, such as a cavity drawn from two shells, cool the metal around them only.
+Two voids that touch on a curved face whose facets do not match are an exception, as for bodies: the
+narrow slits between the facets count in part.
+Before modulus method version 14 the surface of one void inside the other counted too: a void of 30 mm
+radius drawn twice in a cube of 100 mm, one copy turned by 90°, gave a cooling area that was 16 % too
+large and a modulus that was too small.
 
 The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
 between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
@@ -172,10 +192,27 @@ against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels 
 the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
 high, by up to one voxel diagonal. The Feeding zones panel and `mrf hot-spots` then list a warning
 that the distance field was stored by an older distance analysis; run **Analyze** again and use the
-new analysis (the old entry stays in the list). They do the same for an analysis from before the
-program turned triangles that face the wrong way at import, of a model that has such triangles: the
-overlap of two bodies was then empty in the voxel grid, so the necks, the radii and the modulus can
-be much too small.
+new analysis (the old entry stays in the list). When the project already holds a current analysis,
+the warning names it instead: "The analysis in row 1 of the Project panel (2026-12-28 10:00) is
+current: show that one instead." Click that row and find the hot spots again; the warning of
+`mrf hot-spots` ends with `analysis 1 is current; use --analysis 1`. Until then, a field from before version 5 has two
+notes next to the numbers they are about (a field of version 5 has the warning only):
+
+- With the advice to pad the necks: "The deficits come from the old distance field, so the padding of
+  the necks can be too small." On a dumbbell of a 40 mm cube, a 14 mm square bar and a 50 mm cube, a
+  field of version 4 gives a padding of 11.11 mm, a new one on the same grid 13 mm. The drawing gives
+  13 mm.
+- With the convergence check: "The check calculates new distance fields with the current version, so
+  its numbers cannot be compared with those of the stored field."
+
+The warning names what can be wrong, also the moduli of the zones, from which a riser is sized. For a
+body that runs through itself, a field from before version 6 can give zones that do not exist, with
+moduli that are far too large.
+
+For an analysis from before the program turned triangles that face the wrong way at import, of a
+model that has such triangles, the same warning gives this as a second cause: the overlap of two
+bodies was then empty in the voxel grid, so the necks, the radii and the modulus can be much too
+small.
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies face each other
@@ -219,7 +256,9 @@ the grid and of the modulus are explained in
 [troubleshooting.md](troubleshooting.md#analysis-warnings). After them come the warnings of the hot
 spot step, described below. The same text is listed once. [`mrf hot-spots`](../cli.md#mrf-hot-spots)
 prints the warnings of the analysis first too. When the distance field was stored by an older
-analysis version, a warning about that comes before all others.
+analysis version, a warning about that comes before all others. A stored warning about
+the voxel volume is left out when an older modulus method gave it: it is about the stored modulus, and
+the hot spot step checks the volumes of its own moduli.
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
@@ -253,8 +292,10 @@ higher than the zone, the zone warns: "The modulus of a feeding zone includes it
 (walls, bars or a taper): the thick part alone has a modulus of about N mm. A riser sized from the
 modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the
 riser. That is usually on the safe side and can make the riser larger than needed, much larger where
-walls join the thick part on several sides. The volume to feed stays that of the whole zone." The
-thick part also loses heat into the thin wall, which this modulus does not count. In most of our
+walls join the thick part on several sides. The volume to feed stays that of the whole zone. Thinner
+parts between zones are divided among them by the voxel grid, so the volume of one zone can be too
+small or too large; how they are divided does not change the total volume of the zones they join."
+The thick part also loses heat into the thin wall, which this modulus does not count. In most of our
 examples it was between 7 % below and 35 % above the value of our own solidification solver, but for
 a block around the crossing of three plates it was about 20 to 120 % above it.
 
@@ -300,9 +341,10 @@ reference volume for the voxel volume of the zones. Repair the model."
 Where separate bodies of the model overlap, the overlap counts once.
 If one body lies largely inside another and the volume is counted in whole voxels, a coarse grid can
 give the first warning although the voxel volume is right; a finer spacing clears it.
-On such a grid the check can also be impossible: "The solidification modulus cannot be checked: the
-bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so
-the voxel volume has no reference volume. Repair the model or give a finer voxel spacing."
+On such a grid the check can also be impossible: "The solidification modulus cannot be checked:
+parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so
+the voxel volume has no reference volume." It goes on with "Repair the model or give a finer voxel
+spacing."
 If only some triangles of a body face the wrong way, no spacing helps: "The solidification modulus
 cannot be checked: the triangles of the surface mesh are not consistently oriented, so the volume of
 the model is not known and the voxel volume has no reference volume. Repair the model."
@@ -310,8 +352,11 @@ the model is not known and the voxel volume has no reference volume. Repair the 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
 warning goes on with the reason and what to do; a model drawn as several bodies has to be joined
-into one body in the CAD program. A finer voxel spacing makes the error smaller but does not remove it.
-See [How the volume is taken](#how-the-volume-is-taken).
+into one body in the CAD program. For an analysis from before the program turned triangles that face
+the wrong way, the reason can be "The triangles of the model were turned after the analysis was
+stored."; the new analysis that the first warning asks for is then enough. A finer voxel spacing
+makes the error smaller but does not remove it. See [How the volume is
+taken](#how-the-volume-is-taken).
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.
@@ -321,6 +366,8 @@ therefore get the warning too, and a small zone gets a larger N than a big one. 
 above 1 %. If the triangles of the model are not consistently oriented, the message is different:
 "The solidification modulus is unreliable: ..." The voxel grid is then empty where bodies overlap,
 whatever its spacing, so the modulus can be too large or too small. Repair the orientation in CAD.
+Surface with no metal on either side, for example at a part that is turned inside out, is not part
+of N. Where it is more than 1 %, a message of its own says so; a finer voxel spacing does not change it.
 Two further messages say that the modulus is undefined because a zone touches no casting surface or
 contains no voxel.
 
@@ -378,9 +425,25 @@ and `mrf hot-spots` give next to each neck radius how much smaller or larger the
 say so when the grid cannot tell a neck from two parts that do not touch. For a neck on a feeding
 route neither is more than half a voxel diagonal, and a finer grid lowers this limit.
 
+Two grids can agree and both be wrong: a hot spot that neither grid resolves, for example a junction
+of walls next to a thicker section, is missing on both. When the comparison finds no difference but
+the finer grid (h/2) has a warning, the app therefore says "Result: no difference found, but not
+confirmed, because the check has warnings: ...", and `mrf hot-spots` prints `result: no difference
+found, but not confirmed` instead of `result: converged`. Read those warnings first; `mrf hot-spots`
+puts `at h/2:` in front of those about the finer grid. Warnings only about the coarser grid leave
+the result as it is, because the finer grid resolves those places; their number is given with the
+result. A warning that the thinnest wall may be estimated too large does not count either when the
+finer grid has enough voxels across the thinner section that it names, as is common with a riser that
+is sunk into a block.
+
+A converged result is no proof either. In a test with 55 made-up castings, each at two voxel
+spacings, the check called 59 of the 110 results converged, and for 6 of these 59 a grid twice as
+fine again still gave another result, mostly more hot spots. So compare the list of hot spots with
+the thick sections and junctions of the drawing.
+
 This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
-the check finds no difference. `mrf hot-spots` can
+the check finds no difference. The app and `mrf hot-spots` can
 [compare the routes](#compare-the-routes-at-h-and-h2) as well.
 
 When the distances were not measured to the surface (see [the shape
@@ -399,21 +462,47 @@ routes are our own choice, with no literature for how to pick the route. The mod
 criterion but takes no number from the literature. TODO(source): add the reference for the
 Heuvers criterion once its BibTeX key is in `docs/theory/refs.bib`.
 
-It gives two warnings. The app puts the zone in front of each, "Zone 1", and for an isolated hot
+It gives four warnings. The app puts the zone in front of each, "Zone 1", and for an isolated hot
 spot also the neck with the largest deficit on its route, "Zone 1, worst neck between zones 1 and
 2, position 135; -1.25; -1.25 mm":
 
 - **Unfed zone.** "A feeding zone whose hot spot has an inscribed radius of N mm is in a part
   of the casting without a riser, so it is not fed. Add a riser to it."
-- **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can
-  only be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
+  When the voxel grid kept a body near this zone apart from it, there may be a riser already that
+  does not touch. The text then reads "This feeding zone is in a part of the casting without a
+  riser, so it is not fed. Zone N, which carries a riser, lies behind a gap of N mm at N; N;
+  N mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and
+  repeat the analysis. If the gap is meant, add a riser to this zone." The words about a riser are
+  left out when no near body has one. Near means a gap below two voxel edges. A body so thin that it
+  has no feeding zone is not named.
+- **Route across a gap.** "The route from this feeding zone to the riser leads across a gap between
+  two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and
+  repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its
+  own riser or put a chill on it." The app adds where each gap is: "The neck between zones N and N
+  lies in the gap between two bodies. The gap is N mm wide, at N; N; N mm.", or "Zone N runs across
+  a gap of N mm at N; N; N mm." when the gap is not at a neck. The warning is given when the route
+  cannot do without the gap: no way through metal is as wide on the voxel grid. A separate body that
+  only stands beside the route does not count. The neck next to such a body can still read too wide,
+  and its padding too small, because the grid counts both bodies as one. The warning about separate
+  bodies that nearly touch then remains. The warning takes the place of the one about an isolated hot spot
+  (below), because padding a neck does not close a gap. The routes and their numbers stay the same.
+- **Gap at a riser.** "There is a gap of N mm between two separate bodies here. If they form one
+  casting, such as a riser and the part it feeds, merge them in CAD and repeat the analysis. If the
+  gap is meant, no metal flows across it." The app puts the zone and the place in front, "Riser zone
+  N, position N; N; N mm" or "Zones N and N, position N; N; N mm". It is given for a gap at a riser
+  zone that no route and no unfed zone names, for example when every zone carries a riser, when
+  another riser feeds the zone behind the gap, or when riser and casting are one zone. The riser may
+  then not touch the casting. For a gap that the voxel grid keeps open, the zones named are those at
+  the gap; the riser can be on another zone of the same part.
+- **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
+  be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
   radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
-  every fed zone, because two touching zones are always two hot spots whose neck is thinner than
-  the lower one. It is not a pass/fail test; its number is how much padding the weakest neck would
-  need. When a zone farther from the riser on the route is thicker than a zone nearer to it (a
-  radius inversion), the app adds: "Zone A, farther from the riser, is thicker than zone B by X mm,
-  so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
+  every fed zone whose route crosses no gap, because two touching zones are always two hot spots
+  whose neck is thinner than the lower one. It is not a pass/fail test; its number is how much
+  padding the weakest neck would need. When a zone farther from the riser on the route is thicker
+  than a zone nearer to it (a radius inversion), the app adds: "Zone A, farther from the riser, is
+  thicker than zone B by X mm, so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
   cannot tell which of the two is thicker, it adds instead: "Zone A, farther from the riser,
   measures X mm thicker than zone B, too little for this voxel grid to tell which is thicker (limit
   Y mm). If it is thicker, padding the necks alone is not enough." It leaves this second sentence
@@ -423,32 +512,42 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   hot spot can be a little thicker, and a very short neck a little thinner, than reported. N lies
   between half a voxel diagonal and a whole one, so a finer grid makes it smaller. It holds for
   the route in the table. When two routes have necks of nearly the same radius, the grid can also
-  change which one is chosen, and N does not cover that; `mrf hot-spots --convergence --riser-zone`
-  compares the routes with those on a finer grid ([below](#compare-the-routes-at-h-and-h2)). This
-  last sentence is left out when the distances were not measured to the surface (see [the shape
+  change which one is chosen, and N does not cover that; the app and `mrf hot-spots --convergence
+  --riser-zone` compare the routes with those on a finer grid
+  ([below](#compare-the-routes-at-h-and-h2)). This last sentence is left out when the distances
+  were not measured to the surface (see [the shape
   factor](#the-shape-factor-k-is-a-number-for-comparison-only)), because no such limit is known
   then.
 
 ### Compare the routes at h and h/2
 
 `mrf hot-spots` with both `--convergence` and `--riser-zone` finds the routes on the grid at `h / 2`
-as well and compares them zone by zone. The app does not do this yet. A warning is given when
+as well and compares them zone by zone. The app does the same when the panel holds both a
+convergence check and feeding routes ([in the app](#in-the-desktop-app)). The verdict, the
+routes, the deficits, the limits and the zones with a warning are the same in both. A warning is
+given when
 
-- **a zone is fed on one grid and unfed on the other.** Give the zone a riser of its own.
+- **a zone is fed on one grid and unfed on the other.** Give the zone a riser of its own. When the
+  route leads across a gap between two separate bodies that only one of the grids joins, the warning
+  says so: merge the bodies in CAD first if they form one casting.
 - **the largest deficit of a zone changes by more than the grid error allows.** This can happen when
   two ways to a riser are nearly equally wide: a small change then turns the route to the other way,
   which can pass a much larger hot spot. The warning names both routes and both deficits. In it,
   `past hot spot N` means that the larger deficit comes from the hot spot of zone N on the way, so a
   riser on zone N can be an alternative. Plan for at least the larger deficit, or check on a finer grid.
+  When one of the routes leads across a gap between two separate bodies that the grid joined, the
+  warning says that instead: padding does not close a gap, so merge the bodies in CAD if they form
+  one casting, or give the zone a riser of its own.
 
 A finer grid does not always settle it. At a joint of plates, where several zones meet, a finer grid
 can still change the route. Then plan for at least the larger deficit.
 
 When the route goes through the same zones on both grids, the change may be as large as the errors
 of both grids together. When it goes through other zones, the larger deficit must not exceed the
-smaller one by more than the grid error of the smaller one allows. The `route limit:` line gives the
-limit in both cases. Within it, another route is shown, but it is no warning: where several zones
-meet around a point, the position of the grid decides which of them touch.
+smaller one by more than the grid error of the smaller one allows. The `route limit:` line, or the
+column "Limit (mm)" in the app, gives the limit in both cases. Within it, another route is shown, but
+it is no warning: where several zones meet around a point, the position of the grid decides which of
+them touch.
 
 When a riser zone has no counterpart at `h / 2`, no route is compared, and a warning says so. Any
 other zone that exists on one grid only is listed, and the result is then `not fully checked`. When
@@ -466,25 +565,39 @@ default one; the app has no setting for it, unlike `--min-prominence-mm` of the 
 and the convergence check below can be stopped while they run
 ([Canceling a job](../desktop-app.md#canceling-a-job)).
 
-**A question before a large step.** From 5 x 10^6 inside voxels the app asks first, in a dialog
-titled "Find hot spots" with the buttons Yes and No (No is the default). The text gives the
-number of voxels ("The solid has N voxels."), the time range ("Finding hot spots took about
-L to H s on the measurement computer for grids of this size."), the memory estimate ("The memory
-estimate is about M GiB (the highest measured use per voxel, so it overestimates large
-models)."). Then one more sentence depends on the size: above 5 023 517 and up to 10 091 250
-inside voxels, "Sizes like this were measured only on a plain block; shapes with many maxima
-need more time and memory."; above 10 091 250, "The solid is outside the measured sizes, so
-these figures are an extrapolation."; from 5 x 10^6 up to 5 023 517 inside voxels there is no
-such sentence. It ends
-"The figures come from one computer only and are a rough guide. Continue?". The time range is 4.62 to 10.37 s and the memory is 88.2 bytes per inside
-voxel, both from the second measurement on the Windows machine
-([measurements/hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)); the
-figures were measured on three shapes between 1 009 714 and 5 023 517 inside voxels; above
-that only a plain block was measured, up to 10 091 250 (the tilted shapes did not fit the
-2.0 GB cap there). Below 5 x 10^6 inside voxels the
-app does not ask. The memory figure is the highest measured per voxel and overestimates large
-models: the measurement itself added 334 MiB at 5.0 x 10^6 voxels (tilted cylinder), where the
-estimate gives about 424 MiB.
+**A question before a large step.** The app asks first when the grid has at least 5 x 10^6 voxels
+in the metal, or at least 2 x 10^7 cells in the whole box around the solid. The step needs memory
+for every cell of the box, so a thin or turned casting can be a large step with little metal. The
+dialog is titled "Find hot spots" and has the buttons Yes and No (No is the default). Its text gives:
+
+- the size that caused the question: "The grid is large: it has N voxels in the metal.", "The grid
+  is large: the box around the solid has C cells, N of them in the metal." or "The grid is large:
+  it has N voxels in the metal and C cells in the box around the solid.";
+- the time: "Finding hot spots took about L to H s on the measurement computer for grids large
+  enough for this question." and "The longest time comes from a shape with very many triangles: a
+  model with many triangles takes longer." The range is 2.9 to 35.9 s, from the
+  click to the result in the panel, without the drawing of the 3D view. The upper end is a plate cut into
+  1 290 432 triangles; the same plate with 8 332 triangles took 21 s, and the longest time with at most
+  8 332 triangles was 29 s;
+- the memory: "The memory estimate is about M GiB, from the cells of the box and the voxels in the
+  metal." It is what the window and the child process that runs the step need together: 164 MiB plus
+  36 bytes per cell of the box plus 19 bytes per voxel in the metal. No measured run needed more, but
+  another run or computer can;
+- one more sentence for a size that was not measured on every shape. "Sizes like this were measured
+  only on a plain block; shapes with many maxima need more time and memory." comes above 10 022 951
+  and up to 30 163 104 voxels in the metal, when the box has at most 30 772 444 cells. "The grid is
+  outside the measured sizes, so these figures are an extrapolation." comes for any other grid with
+  more than 10 022 951 voxels in the metal, for fewer than 1 004 897, and for more than 80 760 966
+  cells in the box;
+- at the end, "Each figure comes from one computer only and is a rough guide: a
+  slower computer takes longer. Continue?".
+
+All figures are software measurements on fictitious shapes, each on one of two Linux computers
+([time and sizes](../measurements/hot-spots.md#box-and-metal-2026-12-25),
+[memory](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28),
+[time of the step](../measurements/hot-spots.md#times-of-the-step-after-2977-and-2982-2026-12-29),
+[time of the check](../measurements/hot-spots.md#times-of-the-window-2026-12-28)). Below both limits the
+app does not ask.
 
 **The panel.** When the step finishes, the **Feeding zones** panel (Polish: "Strefy zasilania")
 opens at the bottom of the window. It shows:
@@ -538,6 +651,7 @@ result, and a new analysis or new zones drop them.
   matched pairs, the largest shift of a matched hot spot and, next to it, the largest offset
   from the position region at h/2 and its limit (all in mm), then "Result: every hot spot has a
   counterpart on the other grid and its position converged: the offset is within its limit. ...",
+  "Result: no difference found, but not confirmed, because the check has warnings: ...",
   "Result: the hot spots depend on the grid." or "Result: the necks depend on the grid.", and
   the warnings of the comparison. The shift is the distance between the positions found on the
   two grids; whether the position
@@ -574,33 +688,70 @@ threshold (never more than a whole diagonal) when the distances were not measure
 surface. The grid cannot tell then which zone is thicker. The warnings below the table and those
 of `mrf hot-spots` name that difference. An unfed zone shows an em dash in the last five columns.
 
+**Comparing the routes at h and h/2.** When the panel holds both a convergence check and feeding
+routes, it also [compares the routes at h and h/2](#compare-the-routes-at-h-and-h2) below them.
+There is no button of its own: whichever of the two you run second makes the comparison, in the
+background. It shows:
+
+- "Feeding routes at h and h/2 for the riser zones ...", the zones that exist on one grid only ("Zones
+  at h without a counterpart at h/2: ...", "Zones at h/2 without a counterpart at h: ...") and the
+  result. That is "Result: every zone is fed on both grids or on none, and no largest deficit changes
+  by more than its limit.", "Result: the feeding depends on the grid (zones: ...).", "Result: the
+  routes were not compared, because ...", "Result: not fully checked. ..." or, with a riser on every
+  zone, "Result: every zone carries a riser, so there is no route to compare.";
+- a table with one row for each compared zone and the columns (Polish headers in parentheses) Zone
+  (Strefa), "Zone at h/2" (Strefa przy h/2), "Route at h" (Droga przy h), "Route at h/2" (Droga przy
+  h/2), "Deficit at h (mm)" (Niedobór przy h (mm)), "Deficit at h/2 (mm)" (Niedobór przy h/2 (mm)),
+  "Limit (mm)" (Granica (mm)) and Result (Wynik): "agrees", "differs" or "not checked". Both routes
+  have the zone numbers at `h`; a zone that exists at `h / 2` only is written "[\<zone> at h/2]"
+  with its number there. A route is "unfed" when no riser reaches the zone on that grid;
+- the warnings; one about a single zone has that zone in front. When the larger deficit comes from
+  another hot spot on the way, the app adds: "The larger deficit comes from hot spot N on the way,
+  so a riser there can be an alternative." The warning of `mrf hot-spots` also names the cause of a
+  changed route when the grids show it.
+
+Choosing other rows in the zone table removes the routes and the comparison, because both are for
+the riser zones chosen before; click **Feeding routes** again for the new ones. The same happens
+when you choose other rows while the routes are being found: that result is not shown. The
+convergence check does not depend on the risers and stays. New zones or a new analysis remove all
+three. When the zones come from a distance field of an older analysis version, the deficits here
+come from the new fields of the check, so they can differ from those in the route table, and the
+panel says so.
+
 **A question before a large convergence check.** The check at h/2 builds a grid with about
-eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were
-measured for the whole check (grids and distance fields at h and h/2, the hot spots on both,
-the comparison), first in the table "Result: `--step convergence`" of
-[hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2)
-(the sizes and the threshold below come from it) and again on 2026-12-24 with the exact distance
-field (the times and the memory below). The app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No is the
-default), when the solid has at least 625 000 inside voxels at h (the same threshold as above,
-5 x 10^6 at h/2, divided by 8). The text gives: "At h/2 the solid has about N voxels: M at h
-times 8, the cube of the refinement factor of the check."; the time range, "The whole check
-took about L to H s on the measurement computer for 1 million voxels at h and more; fewer
-voxels took less.", followed by "The measured shapes have few triangles; a model with many
-triangles takes longer." (4.6 to 40.5 s, the rows from 1 x 10^6 inside voxels at h of
-[hot-spots.md](../measurements/hot-spots.md#convergence-step-with-the-exact-distance-field-2026-12-24):
-block 4.57 s on four threads and 5.78 s on one, tilted plate 14.21 and 15.75 s, tilted cylinder
-24.18 and 40.48 s, block at 3 x 10^6 13.88 and 16.52 s; another PC, or a busy one, can need more);
-the memory estimate, "The
-memory estimate for the whole check is about G GiB (the highest measured use per voxel at h,
-for 1 million voxels and more)." (1411 bytes per inside voxel at h, the highest figure from
-1.0 x 10^6 inside voxels at h in the same tables, 1410.9, rounded up: tilted cylinder at
-1 010 137, 1359 MiB); above 1 009 714 and up to 3 000 000 inside voxels at h "Sizes like this
-were measured only on a plain block; shapes with many maxima need more time and memory.", and
-above 3 000 000 "The solid is outside the measured sizes, so these figures are an
-extrapolation." (from 625 000 up to 1 009 714 there is no such sentence; below 625 000 the
-app does not ask); and, as above,
-"The figures come from one computer only and are a rough guide. Continue?". The convergence check was measured only up to 3 x 10^6 inside
-voxels at h (the block; the tilted shapes up to 10^6).
+eight times as many cells (the cube of the refinement factor, 2). The app asks first when the grid
+at h has at least 625 000 voxels in the metal or at least 2.5 x 10^6 cells in the box around the
+solid: the limits of the step above, divided by 8. The dialog is titled "Check convergence (h/2)"
+and has the buttons Yes and No (No is the default). Its text gives:
+
+- the size that caused the question: "At h/2 the solid has about N voxels: M at h times 8, the cube
+  of the refinement factor of the check.", "At h/2 the box around the solid has about C cells: D at
+  h times 8, the cube of the refinement factor of the check." or "At h/2 the solid has about N voxels
+  and the box around it about C cells: 8 times as many as at h, the cube of the refinement factor of
+  the check.";
+- the time: "The whole check took about L to H s on the measurement computer for shapes with few
+  triangles and 1 million voxels or more in the metal at h." and "A model with many triangles can take
+  longer, even with fewer voxels." The range is 6.3 to 52.3 s, on four threads and on one, with at
+  most 8 332 triangles. The note of `mrf hot-spots --convergence` gives 5.0 to 41.4 s, because the
+  command runs the check in its own process. Measured in that way, a plate with 1 290 432 triangles
+  took 46.5 s at only 638 611 voxels at h (30.4 s later, on a faster computer), and a thin turned housing with only 126 440 to 302 727
+  voxels in the metal at h, but 3.5 x 10^6 to 8.3 x 10^6 cells in its box, took 11 to 27 s;
+- the memory: "The memory estimate for the whole check is about G GiB, from the cells of the box and
+  the voxels in the metal at h." It is for the window and its child process together: 149 MiB plus
+  338 bytes per cell of the box plus 461 bytes per voxel in the metal, both counted at h. The note of
+  `mrf hot-spots --convergence` gives less, because the command runs the check in its own process;
+- the sentences about sizes that were not measured on every shape, as for the step. The one about
+  the plain block comes above 1 009 714 and up to 3 000 000 voxels in the metal at h, when the box
+  has at most 3 131 808 cells. Any other grid with more than 1 009 714 voxels in the metal, with fewer than
+  126 440, or with more than 9 650 330 cells in the box is outside the measured sizes;
+- at the end, "Each figure comes from one computer only and is a rough guide: a
+  slower computer takes longer. Continue?".
+
+The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
+the hot spots on both, and the comparison
+([time and sizes](../measurements/hot-spots.md#box-and-metal-2026-12-25),
+[memory](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28),
+[times of the window](../measurements/hot-spots.md#times-of-the-window-2026-12-28)).
 
 **Markers in the 3D view.** Each hot spot gets a semi-transparent sphere with the radius of the
 largest inscribed sphere there, and a label with the zone number. The color only tells the zones
@@ -608,31 +759,39 @@ apart. Choosing a row of the table highlights its sphere; with several rows chos
 the row you clicked or moved to last. The check box switches the markers on
 and off. The markers do not show the extent of a zone, only its hot spot.
 
-**What it does not do.** The results of the step, the convergence check and the feeding routes
-live in memory. It disappears when you analyze again, open
+**What it does not do.** The results of the step, the convergence check, the feeding routes and their
+comparison live in memory. They disappear when you analyze again, open
 another project or close the project, and nothing is written to the `.mrcast` file. If the step
 fails, a dialog "Hot spots failed" (Polish: "Szukanie gorących węzłów nie powiodło się") shows
 "The hot spots could not be found:" and the reason.
 
 ## Time and memory
 
-Measured on generated models (an axis-aligned block, a tilted plate and a tilted cylinder),
-natively on Windows (AMD Ryzen 5 4600H, 16 GB RAM), on a machine shared with other test runs, so
-the times are indicative. Memory is the highest working set polled during the step, so it is
-a lower bound. Figures of the second measurement (2026-12-08, after #377 and #378); full table,
-conditions and command lines: [measurements/hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli).
+Measured on 2026-12-25 on fictitious shapes, on one Linux computer (Intel Xeon at 2.10 GHz, 4 cores,
+16 GB of memory) with no other measurement running. The figures are medians of 3 runs. Memory is the
+highest use polled during the step, so it is a lower bound. Full tables, conditions and command
+lines: [measurements/hot-spots.md](../measurements/hot-spots.md#box-and-metal-2026-12-25).
 
-- Block, 1.0e7 inside voxels: 4.62 s, 351 MiB added by the step (37 bytes per inside voxel).
-- Tilted plate, 5.0e6 inside voxels (2 015 regional maxima): 10.37 s, 335 MiB added
-  (70 bytes per voxel). Tilted cylinder, 5.0e6: 8.19 s, 334 MiB (70 bytes per voxel).
-- The time grows faster than the voxel count when the field has many spurious maxima.
-- Larger sizes were not measured (in the first measurement, 2026-12-07): the grid generation before
-  the step already passed the 2 GB cap of the measurement at 1.0e7 inside voxels for the tilted
-  shapes and at 3e7 for the block.
+- Block, 1.0 x 10^7 voxels in the metal: 5.1 s, 350 MiB added by the step.
+- Tilted plate, 5.0 x 10^6 voxels in the metal, 2.2 x 10^7 cells in the box: 8.6 s, 390 MiB. Tilted
+  cylinder of the same size: 8.3 s, 420 MiB.
+- Thin housing turned out of the axes, 1.6 x 10^6 voxels in the metal, 4.2 x 10^7 cells in the box:
+  17 s, 693 MiB.
+- Plate with 80 bosses, 5.0 x 10^6 voxels in the metal, 4.7 x 10^7 cells in the box: 24 s with 8 332
+  triangles and 82 s with 1 290 432. Since then the step became faster for models with many triangles:
+  on a faster computer the two took 19 and 27 s, and 20 and 34 s in a second measurement.
+- The memory follows the cells of the box and the voxels in the metal together, not the metal alone.
+- These figures are for the step inside one process. The desktop app runs it in a child process and
+  needs a little more: 21 s and 36 s for the plate with 80 bosses, on the faster computer
+  ([times](../measurements/hot-spots.md#times-of-the-step-after-2977-and-2982-2026-12-29)), and 1.3 to 1.5 GiB, window and
+  child together
+  ([measurement](../measurements/hot-spots.md#the-window-and-its-child-process-2026-12-28)).
+- Windows and real castings were not measured this time.
 
 The decision record (ADR 0011) estimated about 30 bytes per inside voxel plus 8 per grid cell
-(up to 70 per voxel), and 3 to 5 s and 0.8 GB at 1.56e7 inside voxels. The measurement agrees
-roughly with the memory for a plain block and does not agree for tilted shapes or for the time.
+(up to 70 per voxel), and 3 to 5 s and 0.8 GB at 1.56e7 inside voxels. The first measurement
+(2026-12-07, before #377 and #378; [comparison](../measurements/hot-spots.md#comparison-with-adr-0011-and-with-the-review-of-179))
+agreed roughly with the memory for a plain block and did not agree for tilted shapes or for the time.
 
 ## Not yet
 

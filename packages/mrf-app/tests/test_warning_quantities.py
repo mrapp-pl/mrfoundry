@@ -278,6 +278,53 @@ def test_every_emitted_quantity_has_a_polish_translation() -> None:
     assert not untranslated, f"no Polish translation for the warning of {untranslated}"
 
 
+def _separate_riser_warnings(*names: str) -> list[AnalysisWarning]:
+    """The warnings of the workflow for risers of two separate bodies with these names."""
+    from mrfoundry.geometry import t0
+    from mrfoundry.geometry.surface_mesh import SurfaceMesh
+    from mrfoundry.workflow import BodyRole, MoldAssemblyBody
+    from mrfoundry.workflow.distance_analysis import _rule_warning
+    from mrfoundry.workflow.solidification import _separate_bodies_warnings
+
+    boxes = [((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)), ((2.0, 0.0, 0.0), (3.0, 1.0, 1.0))]
+    both = t0.boxes_union_mesh(boxes)
+    mesh = SurfaceMesh.from_arrays(both.vertices, both.faces)
+    bodies = [MoldAssemblyBody(name, BodyRole.RISER, mesh) for name in names]
+    return [_rule_warning(warning) for warning in _separate_bodies_warnings(bodies)]
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+def test_the_warning_about_separate_risers_names_the_riser_in_both_languages() -> None:
+    from PySide6.QtCore import QCoreApplication, Qt, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    panel = _panel()
+    # Quotes, a backslash, braces, a line break and markup are part of a name.
+    names = ["left", "right", "it's", 'a "b\'s" \\', "{count}", "x\ny", "<b>bold</b> holds 9"]
+    warnings = _separate_riser_warnings(*names)
+    assert len(warnings) == len(names)
+    for name, warning in zip(names, warnings, strict=True):
+        text = panel.warning_message(warning)
+        assert text.startswith(f"The model of riser {name!r} holds 2 separate bodies. ")
+    # The name is shown as it is, not read as markup.
+    assert panel.warnings_label.textFormat() is Qt.TextFormat.PlainText
+
+    unnamed = warnings[0].model_copy(update={"message": _SENTINEL})
+    assert panel.warning_message(unnamed).startswith("The model of one riser holds 2 separate")
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        left, right = (panel.warning_message(warning) for warning in warnings[:2])
+        assert left.startswith("Model nadlewu 'left' zawiera osobne bryły (2). ")
+        assert right.startswith("Model nadlewu 'right' zawiera osobne bryły (2). ")
+        assert panel.warning_message(unnamed).startswith("Model jednego nadlewu zawiera")
+    finally:
+        QCoreApplication.removeTranslator(translator)
+
+
 @pytest.mark.gui
 @pytest.mark.usefixtures("qapp")
 def test_a_coordinate_band_of_123_voxels_has_no_exponent() -> None:
@@ -532,3 +579,106 @@ def test_an_unknown_orientation_asks_for_a_repair_and_not_for_a_finer_spacing() 
     )
     message = _panel().warning_message(unresolved)
     assert "a finer voxel spacing does not fill the overlap of bodies" in message
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+@pytest.mark.parametrize("quantity", ["zone_block_modulus", "zone_block_zones"])
+@pytest.mark.parametrize(
+    ("language", "text"),
+    [
+        ("en", "does not change the total volume of the zones they join."),
+        ("pl", "nie zmienia łącznej objętości stref, które te części łączą."),
+    ],
+)
+def test_the_thick_part_texts_say_that_the_grid_divides_the_volume(
+    quantity: str, language: str, text: str
+) -> None:
+    """Issue #2518: equal bosses on a common wall can get very different volumes."""
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translator = QTranslator()
+    if language == "pl":
+        assert translator.load(str(translation_binary("pl")))
+        assert QCoreApplication.installTranslator(translator)
+    try:
+        assert text in _panel().warning_message(_warning(quantity))
+    finally:
+        QCoreApplication.removeTranslator(translator)
+
+
+# What a text says when it advises a finer voxel spacing.
+_FINER_ADVICE = {
+    "en": ("ive a finer voxel spacing", "with a finer voxel spacing", "or a finer", "give a voxel"),
+    "pl": ("mniejszy rozmiar woksela", "mniejszym rozmiar", "rozmiar woksela mniejszy"),
+}
+# The only sentence that names a finer spacing without advising it.
+_DENIALS = {"en": "does not fill the overlap of bodies", "pl": "nie wypełni części wspólnej brył"}
+# What stays of a last sentence that says more than the advice.
+_KEPT_FACTS = {
+    "en": {
+        "unresolved_surface_fraction": "Walls thinner than a voxel can be missing",
+        "voxels_across_smallest_extent": "A given thinnest wall must not be thicker than the model",
+    },
+    "pl": {
+        "unresolved_surface_fraction": "Może brakować ścianek cieńszych niż woksel",
+        "voxels_across_smallest_extent": "Podana najcieńsza ścianka nie może być grubsza niż model",
+    },
+}
+_NO_FINER = {
+    "en": "The cell limit does not allow a finer voxel spacing.",
+    "pl": "Limit liczby komórek nie pozwala na mniejszy rozmiar woksela.",
+}
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
+    language: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #2681: the cell limit set the spacing, so a finer one cannot be given."""
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app import field_panel
+    from mrfoundry.app.languages import translation_binary
+
+    panel = _panel()
+    names, _unresolved = _emitted_quantities()
+    # The comparison of two grids does not run at the limit: h/2 would exceed it.
+    names -= {name for name in names if "convergence" in name or "offset" in name}
+    # That of the grid of casting and mold, which has a limit of its own.
+    names.discard("voxel_interface_area_ratio_uncertainty")
+    translator = QTranslator()
+    if language == "pl":
+        assert translator.load(str(translation_binary("pl")))
+        assert QCoreApplication.installTranslator(translator)
+    try:
+        usual = {name: panel.warning_message(_warning(name)) for name in names}
+        monkeypatch.setattr(field_panel.FieldPanel, "_at_cell_limit", lambda _self: True)
+        limited = {name: panel.warning_message(_warning(name)) for name in names}
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    changed = {name for name in names if limited[name] != usual[name]}
+    spacing_advice = {"en": "or the voxel spacing explicitly", "pl": "albo rozmiar woksela"}
+    assert spacing_advice[language] in usual["thinnest_wall_estimate_change_voxels"]
+    assert not any(spacing_advice[language] in text for text in limited.values())
+    assert changed >= field_panel._FINER_SPACING_QUANTITIES
+    for name in field_panel._FINER_SPACING_QUANTITIES:
+        first, _, last = usual[name].rpartition(". ")
+        if name in _KEPT_FACTS[language]:
+            first += f". {_KEPT_FACTS[language][name]}"
+        assert limited[name] == f"{first}. {_NO_FINER[language]}"
+        assert any(advice in last for advice in _FINER_ADVICE[language]), (name, last)
+    # An earlier sentence may say what a finer spacing does not do, and is not advice.
+    advising = {
+        name
+        for name, text in limited.items()
+        for sentence in text.split(". ")
+        if sentence != _NO_FINER[language]
+        and any(advice in sentence for advice in _FINER_ADVICE[language])
+        and _DENIALS[language] not in sentence
+    }
+    assert not advising, [limited[name] for name in sorted(advising)]

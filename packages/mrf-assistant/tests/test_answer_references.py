@@ -38,7 +38,7 @@ from mrfoundry.assistant.call_log import (
 )
 from mrfoundry.assistant.languages import WORDINGS, UnsupportedLanguageError, wording_for
 from mrfoundry.assistant.logged_phrase import MAX_SHOWN_INPUTS
-from mrfoundry.assistant.wording import PartName, Wording
+from mrfoundry.assistant.wording import ClaimWords, PartName, Wording
 from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.core.validity import ValidityRange
 
@@ -94,6 +94,12 @@ INVENTED = Wording(
     riser_selection="Vojoj ({risers})",
     grid_check_value="Anka\u016d: {}",
     grid_check="Du kradoj",
+    no_freezing_times="nul friga",
+    trust="ne savi {tools}.",
+    trust_without_result="ne savi, sen kalkulo.",
+    trust_with_warnings="vidi atentojn.",
+    trust_with_failures="unu sen rezulto.",
+    trust_without_warnings="nihil.",
     casting_mass="Maso kun {}",
     quote="<{}> (vi skribu)",
     run="{tool} #{number}",
@@ -114,6 +120,26 @@ INVENTED = Wording(
     unit_words="metru|mm",
     judging_words="pli",
     warning_words="atentu",
+    claims=ClaimWords(
+        clause_breaks="ma",
+        contracted="(id)'s",
+        full_form="es",
+        freezing="friga",
+        trust="bona",
+        disclaimers="ne savi",
+        open_questions="qual zonuk",
+        asking="es",
+        stating="ke",
+        pointer="vidi atentu",
+        permitted_when_unknown="(?P<kept>)bona",
+        verdicts="ja",
+        yes="ja",
+        questions_about_freezing="friga",
+        questions_about_trust="fidi",
+        needs_freezing_statement="friga",
+        needs_trust_statement="fidi",
+        text_around="alineo",
+    ),
 )
 """An invented language: the program takes every word from its wording."""
 
@@ -519,7 +545,7 @@ def test_the_name_of_a_part_brings_the_warnings_of_its_call() -> None:
     spec = NumberSpec(path="/zones/0/zone", unit="1", origin="computed")
     log = _log(_record(data={"zones": [{"zone": 3}]}, specs=(spec,), warnings=(warning,)))
     assert "Warning: \u201cLook.\u201d" in _shown(
-        "The metal freezes in [[call-1:/zones/0/zone]].", log
+        "The metal collects in [[call-1:/zones/0/zone]].", log
     )
 
 
@@ -1116,6 +1142,52 @@ def test_almost_the_whole_is_not_the_whole() -> None:
     assert _shown("[[call-1:/a_fraction]]", _one("a_fraction", 0.9996, "1")) == "a fraction: 99.96%"
 
 
+@pytest.mark.parametrize(
+    "number",
+    [
+        "1250",
+        "1 250",
+        "1\u00a0250",
+        "1\u202f250",
+        "1,250",
+        "1.250",
+        "1'250",
+        "1 250,0",
+        "1,250.0",
+        "1.250,0",
+    ],
+)
+def test_a_value_is_not_rounded_to_a_number_with_grouped_digits(number: str) -> None:
+    result = resolve_answer(
+        "[[call-1:/casting_mass_kg]]",
+        log=_one("casting_mass_kg", 1250.4, "kg"),
+        wording=ENGLISH,
+        user_texts=[f"Is it more than {number} kg?"],
+    )
+    assert result.segments[0].text == "casting mass: 1250.4 kg"
+
+
+def test_a_table_of_grouped_digits_does_not_push_out_a_number() -> None:
+    table = "; ".join(f"2 {i:03}" for i in range(34))
+    result = resolve_answer(
+        "[[call-1:/casting_mass_kg]]",
+        log=_one("casting_mass_kg", 1250.4, "kg"),
+        wording=ENGLISH,
+        user_texts=["Is it more than 1250 kg?", f"And than these: {table}?"],
+    )
+    assert result.segments[0].text == "casting mass: 1250.4 kg"
+
+
+def test_a_number_with_a_comma_still_counts_as_a_decimal() -> None:
+    result = resolve_answer(
+        "[[call-1:/modulus_m]]",
+        log=_one("modulus_m", 0.0012504, "m"),
+        wording=ENGLISH,
+        user_texts=["Is it more than 1,250 mm?"],
+    )
+    assert result.segments[0].text == "modulus: 1.2504 mm"
+
+
 def test_a_change_of_a_temperature_stays_in_kelvin() -> None:
     log = _one("undercooling_temperature_k", 4.0, "K")
     assert _shown("[[call-1:/undercooling_temperature_k]]", log).endswith(": 4.00 K")
@@ -1257,3 +1329,111 @@ def test_zones_of_several_analyses_name_their_analysis(tools: tuple[str, str]) -
 def test_zones_of_one_analysis_do_not_name_it() -> None:
     log = _log(_zones_of(1, 1, "feeding_zones"), _zones_of(2, 1, "feeding_routes"))
     assert _shown("[[call-1:/zones/0/zone]]", log) == "zone 2"
+
+
+def test_the_statement_on_trust_tells_a_value_outside_its_range() -> None:
+    limits = ValidityRange(min=0.0, max=0.05, unit="m")
+    spec = NumberSpec(path="/modulus_m", unit="m", origin="computed", valid_range=limits)
+    log = _log(_record(data={"modulus_m": 0.06}, specs=(spec,)))
+    text = _shown("[[program:trust]]", log)
+    assert ENGLISH.trust_with_warnings in text
+    assert ENGLISH.trust_without_warnings not in text
+    assert "validity range" in text
+
+
+@pytest.mark.parametrize("answer", ["Look: [[program:trust]]", "[[program:trust]] Look there."])
+def test_a_statement_stands_alone(answer: str) -> None:
+    assert _problems(answer, LOGS["plain"]) == [ReferenceProblem.PLACE_OF_STATEMENT]
+
+
+def test_a_statement_stands_in_the_answer_once() -> None:
+    answer = "[[program:trust]]\n\n[[program:trust]]"
+    assert _problems(answer, LOGS["plain"]) == [ReferenceProblem.PLACE_OF_STATEMENT]
+
+
+def test_the_model_may_only_point_to_warnings_that_the_answer_has() -> None:
+    pointer = "Please read the warnings below."
+    warned = _record(data={}, warnings=(LoggedWarning(code="x", message="y"),))
+    failed = _record(error=ToolError(type="ToolRefusedError", message="no analysis"))
+    fine = _record(data={})
+    for record, is_accepted in ((warned, True), (failed, True), (fine, False)):
+        resolved = resolve_answer(pointer, log=_log(record), wording=ENGLISH)
+        assert resolved.is_accepted is is_accepted
+
+
+def test_a_warning_that_is_not_shown_permits_no_pointer() -> None:
+    error = ToolError(type="ToolRefusedError", message="no")
+    refused = _record(tool="compare_values", error=error)
+    failed = _record(error=error)
+    worked = _record(2, data={})
+    limits = ValidityRange(min=0.0, max=0.05, unit="m")
+    spec = NumberSpec(path="/modulus_m", unit="m", origin="computed", valid_range=limits)
+    outside = _record(data={"modulus_m": 0.06}, specs=(spec,))
+    pointer = "Please read the warnings below."
+    for log in (_log(refused), _log(failed, worked), _log(outside)):
+        assert not resolve_answer(pointer, log=log, wording=ENGLISH).is_accepted
+    # With the value itself the program tells its warning.
+    answer = f"[[call-1:/modulus_m]]\n\n{pointer}"
+    assert resolve_answer(answer, log=_log(outside), wording=ENGLISH).is_accepted
+
+
+def test_a_yes_belongs_to_the_last_question() -> None:
+    about_trust, other = "Can I trust it?", "Does it need a riser?"
+    for texts, is_accepted in (((about_trust, other), True), ((other, about_trust), False)):
+        resolved = resolve_answer("Yes.", log=CallLog(), wording=ENGLISH, user_texts=texts)
+        assert resolved.is_accepted is is_accepted
+
+
+def test_the_reason_for_a_rejected_yes_names_the_right_statement() -> None:
+    for question, statement in (("Will it freeze last?", "freezing"), ("Is it right?", "trust")):
+        resolved = resolve_answer("Yes.", log=CallLog(), wording=ENGLISH, user_texts=(question,))
+        assert f"[[program:{statement}]]" in resolved.explanation()
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "statement"),
+    [
+        ("Which zone freezes last?", "[[call-1:/zones/0/label]].", ENGLISH.no_freezing_times),
+        ("Which zone freezes last?", "It does.", ENGLISH.no_freezing_times),
+        ("Can I trust this modulus?", "You can, with care.", ENGLISH.trust_without_warnings),
+        ("Can I trust it?", "Look.\n\n[[program:trust]]", ENGLISH.trust_without_warnings),
+    ],
+)
+def test_the_program_adds_its_statement_when_the_question_needs_it(
+    question: str, answer: str, statement: str
+) -> None:
+    resolved = resolve_answer(answer, log=LOGS["plain"], wording=ENGLISH, user_texts=(question,))
+    texts = [part.text for part in resolved.segments if part.kind is SegmentKind.STATEMENT]
+    assert len(texts) == 1
+    assert statement in texts[0]
+
+
+def test_no_statement_is_added_to_another_answer() -> None:
+    texts = ("Can I trust it?", "What is the volume?")
+    resolved = resolve_answer("Look.", log=CallLog(), wording=ENGLISH, user_texts=texts)
+    assert [part.kind for part in resolved.segments] == [SegmentKind.MODEL_TEXT, SegmentKind.NOTE]
+
+
+@pytest.mark.parametrize("name", ["program:freezing", "program:trust"])
+def test_the_bare_name_of_a_statement_is_rejected(name: str) -> None:
+    question = ("Which riser freezes last? Can I trust it?",)
+    resolved = resolve_answer(f"See {name}.", log=CallLog(), wording=ENGLISH, user_texts=question)
+    assert ReferenceFinding(ReferenceProblem.BROKEN, name) in resolved.findings
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["I cannot tell. These moduli refer to the zones.", "Please see the last line of the panel."],
+)
+def test_an_added_statement_rejects_no_honest_answer(answer: str) -> None:
+    question = ("Can I trust this modulus?",)
+    resolved = resolve_answer(answer, log=CallLog(), wording=ENGLISH, user_texts=question)
+    assert resolved.is_accepted
+
+
+def test_the_added_statement_does_not_make_an_answer_too_long() -> None:
+    question = ("Can I trust this modulus?",)
+    for length, is_accepted in ((MAX_ANSWER_LENGTH, True), (MAX_ANSWER_LENGTH + 1, False)):
+        answer = "Look. ".ljust(length, " ")
+        resolved = resolve_answer(answer, log=CallLog(), wording=ENGLISH, user_texts=question)
+        assert resolved.is_accepted is is_accepted

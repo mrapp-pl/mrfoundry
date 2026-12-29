@@ -44,6 +44,7 @@ __all__ = [
     "ConstantsLoadError",
     "ConstantsRegistry",
     "SourceRef",
+    "is_placeholder_key",
     "load_constants",
     "load_constants_file",
     "missing_directory_message",
@@ -56,6 +57,26 @@ _ID_PATTERN: Final = r"^[a-z][a-z0-9_]*$"
 BIBTEX_KEY_PATTERN: Final = r"^[^\s,{}()]+$"
 """Regular expression a BibTeX key cited in mrFOUNDRY must match (no blanks, commas,
 braces or parentheses, so ``TODO(source)`` is never a key)."""
+
+_PLACEHOLDER_WORDS: Final = frozenset({"todo", "tbd", "unknown"})
+
+
+def is_placeholder_key(key: str) -> bool:
+    """Whether ``key`` only says that there is no source.
+
+    These are the words "TODO", "TBD" and "unknown" in any case, also between punctuation marks
+    ("unknown?"), and a key without a letter or digit ("?", "-"). Such a key passes
+    :data:`BIBTEX_KEY_PATTERN`, so it has to be refused or left out separately (issue #246). A key
+    that only contains such a word ("unknown2020") is a key. A text with :data:`TODO_SOURCE` in it
+    has no source either.
+    """
+    if TODO_SOURCE in key:
+        return True
+    start = next((n for n, char in enumerate(key) if char.isalnum()), None)
+    if start is None:
+        return True
+    end = next(n for n in range(len(key), 0, -1) if key[n - 1].isalnum())
+    return key[start:end].casefold() in _PLACEHOLDER_WORDS
 
 
 class Confidence(StrEnum):

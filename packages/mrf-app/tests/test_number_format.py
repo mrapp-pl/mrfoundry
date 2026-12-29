@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
@@ -22,6 +23,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.field_analysis import ShownAnalysis
@@ -93,6 +95,8 @@ _WARNINGS = [
     _warning(MODULUS_VOLUME_DEVIATION_QUANTITY, 0.125, valid_max=0.025),
     _warning(MODULUS_UNATTRIBUTED_SURFACE_QUANTITY, 0.125),
     _warning(MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY, 0.125),
+    _warning(MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY, 0.125),
+    _warning(MODULUS_CLOSED_GAPS_QUANTITY, 0.0125, valid_max=0.0105),
 ]
 
 

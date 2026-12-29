@@ -18,11 +18,19 @@ import hashlib
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
-from mrfoundry.app.analysis_version_text import predates_triangle_repair
+from mrfoundry.app.analysis_version_text import (
+    analyzed_in_another_size,
+    newer_analysis_version,
+    old_distance_analysis_warnings,
+)
 from mrfoundry.app.model_readers import STEP_SUFFIXES
 from mrfoundry.app.modulus_text import current_modulus_version, newer_modulus_version
 from mrfoundry.project import CastingModelRef, LoadedProject, ModulusRecord
+
+if TYPE_CHECKING:
+    from mrfoundry.workflow import ImportResult
 
 
 class WorkflowStep(IntEnum):
@@ -68,8 +76,7 @@ class StepReason(StrEnum):
     whether one was made."""
     ANALYSIS_NEEDS_RERUN = "analysis_needs_rerun"
     """Step 6: analyses are stored, but each of them ran on another model
-    than the project's casting model, has no modulus of the current or a newer method version, or
-    was stored before the import turned the triangles of its surface that face the wrong way."""
+    than the project's casting model or has no modulus of the current or a newer method version."""
     NEEDS_RISER_RULES = "needs_riser_rules"
     """Step 7: the riser rules (modulus method, feeding distance, neck)."""
     GATING_NOT_STORED = "gating_not_stored"
@@ -128,25 +135,47 @@ def _is_current_modulus(record: ModulusRecord | None) -> bool:
     )
 
 
-def _has_current_analysis(loaded: LoadedProject) -> bool:
-    """Whether a stored analysis ran on the current casting model with the current modulus.
+def current_analyses(loaded: LoadedProject) -> tuple[int, ...]:
+    """The indices in ``Project.analyses`` of the analyses that make step 6 done.
 
+    They ran on the current casting model with the current modulus (:func:`workflow_status`).
     The model file is hashed only when an analysis passes the cheaper checks, and once.
     """
     model = loaded.project.casting_model
     if model is None:
-        return False
+        return ()
     hashes = {
-        record.input_model.sha256
-        for record in loaded.project.analyses
-        if record.input_model.path == model.path
-        and _is_current_modulus(record.modulus)
-        and not predates_triangle_repair(record)
+        index: record.input_model.sha256
+        for index, record in enumerate(loaded.project.analyses)
+        if record.input_model.path == model.path and _is_current_modulus(record.modulus)
     }
     content = loaded.files.get(model.path)
     if not hashes or content is None:
-        return bool(hashes)
-    return hashlib.sha256(content).hexdigest() in hashes
+        return tuple(hashes)
+    digest = hashlib.sha256(content).hexdigest()
+    return tuple(index for index, sha256 in hashes.items() if sha256 == digest)
+
+
+def current_field_analysis(
+    loaded: LoadedProject, imported: "ImportResult | None" = None
+) -> int | None:
+    """The index of the analysis to use instead of an older one, or ``None``.
+
+    The last of the :func:`current_analyses` that stored its distance field. One whose field would
+    get a notice of its own, because another version of the distance analysis stored it, is no way
+    out and does not count. With ``imported``, the model as it is read now, neither does one that
+    was calculated in another size.
+    """
+    for index in reversed(current_analyses(loaded)):
+        record = loaded.project.analyses[index]
+        if (
+            record.results_file is not None
+            and not old_distance_analysis_warnings(record)
+            and newer_analysis_version(record) is None
+            and analyzed_in_another_size(record, imported) is None
+        ):
+            return index
+    return None
 
 
 def _modulus_analysis_status(loaded: LoadedProject | None) -> StepStatus:
@@ -154,7 +183,7 @@ def _modulus_analysis_status(loaded: LoadedProject | None) -> StepStatus:
     step = WorkflowStep.MODULUS_ANALYSIS
     if loaded is None or not loaded.project.analyses:
         return StepStatus(step, StepState.NOT_SET)
-    if _has_current_analysis(loaded):
+    if current_analyses(loaded):
         return StepStatus(step, StepState.DONE)
     return StepStatus(step, StepState.NOT_SET, StepReason.ANALYSIS_NEEDS_RERUN)
 
@@ -189,11 +218,8 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
        version (:func:`~mrfoundry.app.modulus_text.current_modulus_version`) or of a newer one,
        which a later version of the program stored; an analysis
        stored without a modulus, or with an undefined one (``ModulusRecord.modulus_m`` is
-       ``None``), does not count, and neither does one of a surface whose wrongly facing
-       triangles the import did not turn yet
-       (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`).
-       When analyses are stored but none is current, the step is ``NOT_SET``
-       with the reason ``ANALYSIS_NEEDS_RERUN``.
+       ``None``), does not count. When analyses are stored but none is current, the step is
+       ``NOT_SET`` with the reason ``ANALYSIS_NEEDS_RERUN``.
     10. STEP: a STEP solid is stored under ``cad/``: ``LoadedProject.cad_files`` holds a
        name whose suffix is in ``STEP_SUFFIXES``, in any letter case. A file of another
        format there does not count: STEP export cannot use it. Otherwise, with a casting

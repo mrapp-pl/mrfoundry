@@ -1,7 +1,8 @@
-"""Jobs for ``test_child_jobs.py`` that hold the real ones at a chosen point or make them fail.
+"""Jobs that hold the real ones of ``child_jobs.py`` at a chosen point or make them fail.
 
-A separate module for the reason given in ``solver_process_jobs.py``: the child process imports
-the jobs by name. What a job patches here is patched in the child process only.
+For ``test_child_jobs.py`` and ``test_main_window_cancel.py``. A separate module for the reason
+given in ``solver_process_jobs.py``: the child process imports the jobs by name. What a job
+patches here is patched in the child process only.
 """
 
 import os
@@ -12,7 +13,11 @@ from typing import Any
 
 from mrfoundry.app import child_jobs
 from mrfoundry.app.solver_process import JobReport
-from mrfoundry.workflow import AnalysisTooLargeToStoreError
+from mrfoundry.workflow import (
+    STAGE_DISTANCE_FIELD,
+    AnalysisTooLargeToStoreError,
+    run_distance_analysis,
+)
 
 
 def loaded_modules(report: JobReport) -> list[str]:
@@ -29,6 +34,21 @@ def analyze_and_pause_in_the_save(report: JobReport, seconds: float, *args: Any)
         replace(source, target)
 
     setattr(os, "replace", replace_later)  # noqa: B010 - mypy refuses the assignment
+    return child_jobs._analyze_and_store_job(report, *args)
+
+
+def analyze_and_hold_at_the_distance_field(report: JobReport, *args: Any) -> Any:
+    """The analysis of a project; it reports the stage "distance field" and waits to be ended."""
+
+    def analyze_and_hold(*args: Any, report_stage: Callable[[str], None], **kwargs: Any) -> Any:
+        def report_and_hold(stage: str) -> None:
+            report_stage(stage)
+            if stage == STAGE_DISTANCE_FIELD:
+                time.sleep(600.0)
+
+        return run_distance_analysis(*args, report_stage=report_and_hold, **kwargs)
+
+    setattr(child_jobs, "run_distance_analysis", analyze_and_hold)  # noqa: B010 - as above
     return child_jobs._analyze_and_store_job(report, *args)
 
 

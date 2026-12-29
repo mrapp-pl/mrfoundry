@@ -12,6 +12,7 @@ import sys
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -34,6 +35,7 @@ from mrfoundry.app.cli_hot_spots import (
     _print_convergence,
     _print_convergence_cost,
     _print_route_comparison,
+    _radius_uncertainty,
     _spacing,
     _uncertainty,
     _undecided_lines,
@@ -148,6 +150,8 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
         "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, "
         "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
+        "radii: the largest sphere at a zone can have a radius up to 3.464 mm larger than r "
+        "because of the voxel grid",
         "necks: 1",
         f"neck: zones 1-2, radius 3 mm {NECK_UNCERTAINTY}",
         "volumes: exact, from the part of every voxel that is metal",
@@ -188,23 +192,94 @@ def test_stored_warning_about_a_closed_gap_is_printed(
     assert _warning_total(captured.out) == 1
 
 
+# Meters. A block, a bar, a block and a fin of 1 mm that no voxel of 5 mm finds.
+FIN = ((0.18, 0.0, 0.0306), (0.23, 0.06, 0.0316))
+TWO_BLOCKS_AND_FIN = [
+    ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+    ((0.06, 0.02, 0.02), (0.13, 0.04, 0.04)),
+    ((0.13, 0.0, 0.0), (0.18, 0.06, 0.06)),
+    FIN,
+]
+
+
+def _surface_of(err: str) -> list[str]:
+    """What each warning about missing cooling surface is about."""
+    return re.findall(r"cooling surface of (.+?) has no voxel", err)
+
+
+def _call_the_casting_region_1(project: Path) -> None:
+    """Give the stored warnings the words of a version before issue #2641."""
+    loaded = load_project(project)
+    record = loaded.project.analyses[0]
+    warnings = tuple(
+        w.model_copy(update={"message": w.message.replace("of the casting has", "of region 1 has")})
+        for w in record.warnings
+    )
+    assert warnings != tuple(record.warnings)
+    changed = record.model_copy(update={"warnings": warnings})
+    save_project(loaded.project.model_copy(update={"analyses": [changed]}), project, loaded.files)
+
+
+def test_a_warning_about_the_modulus_names_the_casting_or_the_zone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2641: the one of the casting and that of zone 1 both said "region 1"."""
+    project = _project(tmp_path, TWO_BLOCKS_AND_FIN, "fin", spacing_mm="5")
+    assert _surface_of(capsys.readouterr().err) == ["the casting"]
+    for _old in (False, True):
+        assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+        assert _surface_of(capsys.readouterr().err) == ["the casting", "zone 1", "zone 2"]
+        if not _old:
+            _call_the_casting_region_1(project)
+
+
+def test_the_warning_of_a_casting_with_one_zone_is_printed_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _project(tmp_path, TWO_BLOCKS_AND_FIN[2:], "block", spacing_mm="5")
+    capsys.readouterr()
+    for _old in (False, True):
+        assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+        out, err = capsys.readouterr()
+        assert "zones: 1" in out
+        assert _surface_of(err) == ["the casting"]
+        if not _old:
+            _call_the_casting_region_1(project)
+
+
+def _with_version(project: Path, copy: Path, version: str) -> Path:
+    """A copy of a project whose first analysis says that another version made it."""
+    with zipfile.ZipFile(project) as source, zipfile.ZipFile(copy, "w") as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "project.json":
+                data = json.loads(content)
+                data["analyses"][0]["version"] = version
+                content = json.dumps(data).encode()
+            target.writestr(name, content)
+    return copy
+
+
+def test_no_limit_of_the_radii_for_a_field_of_version_5(
+    dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Measured to the surface, but to a wrong one where a body runs through itself.
+    old = _with_version(dumbbell, tmp_path / "old.mrcast", "5")
+    assert cli.main(["hot-spots", str(old), "--analysis", "1"]) == cli.EXIT_OK
+    lines = capsys.readouterr().out.splitlines()
+    assert "radii: uncertainty of r not known for this analysis: see the warnings" in lines
+
+
 def test_the_notice_of_an_old_distance_field_comes_first(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Issue #2579: the field of an older analysis version was used without a word."""
     project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
-    old = tmp_path / "old.mrcast"
-    with zipfile.ZipFile(project) as source, zipfile.ZipFile(old, "w") as target:
-        for name in source.namelist():
-            content = source.read(name)
-            if name == "project.json":
-                data = json.loads(content)
-                data["analyses"][0]["version"] = "4"
-                content = json.dumps(data).encode()
-            target.writestr(name, content)
+    old = _with_version(project, tmp_path / "old.mrcast", "4")
     capsys.readouterr()
     assert cli.main(["hot-spots", str(old)]) == cli.EXIT_OK
     captured = capsys.readouterr()
+    assert "radii: uncertainty of r not known: the distances were not" in captured.out
     lines = _warning_lines(captured.err)
     assert "stored by an older distance analysis (v4, current v" in lines[0]
     assert lines[1:] == _stored_warning_lines(old, 1)
@@ -217,15 +292,7 @@ def test_the_first_warning_says_that_a_newer_analysis_stored_the_field(
     dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], version: str
 ) -> None:
     """Issue #2580: it advises to update the program, not to repeat the analysis with it."""
-    newer = tmp_path / "newer.mrcast"
-    with zipfile.ZipFile(dumbbell) as source, zipfile.ZipFile(newer, "w") as target:
-        for name in source.namelist():
-            content = source.read(name)
-            if name == "project.json":
-                data = json.loads(content)
-                data["analyses"][0]["version"] = version
-                content = json.dumps(data).encode()
-            target.writestr(name, content)
+    newer = _with_version(dumbbell, tmp_path / "newer.mrcast", version)
     capsys.readouterr()
     assert cli.main(["hot-spots", str(dumbbell), "--analysis", "1"]) == cli.EXIT_OK
     current = capsys.readouterr()
@@ -238,6 +305,7 @@ def test_the_first_warning_says_that_a_newer_analysis_stored_the_field(
     assert "run the analysis again" not in captured.err
     assert lines[1:] == _warning_lines(current.err)
     assert _warning_total(captured.out) == len(lines)
+    assert "radii: uncertainty of r not known for this analysis" in captured.out
     zones = [line for line in captured.out.splitlines() if line.startswith("zone")]
     assert zones == [line for line in current.out.splitlines() if line.startswith("zone")]
 
@@ -582,7 +650,8 @@ def test_convergence_prints_h_and_half_h(
         "result: converged: every hot spot has a counterpart on the other grid and its "
         "position is within its offset limit (the shift can exceed the limit where the "
         "geometry does not fix one position); the necks change by no more than their limits, "
-        "which does not show that a radius is accurate (see the true radius that each grid allows)",
+        "which does not show that a radius is accurate (see the true radius that each grid "
+        "allows) (the grid at h has 1 warning)",
     ]
     assert "zones: 2" in out
     assert not any(line.startswith("feeding routes") for line in out)
@@ -688,6 +757,30 @@ def test_the_check_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
     assert grid.mask.size > np.count_nonzero(grid.mask)
 
 
+def test_the_command_prints_the_cost_note_once_before_a_large_check(
+    dumbbell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2871: no test noticed when the command did not print the note."""
+    large = convergence_check_cost(700_000, cells_at_h=3_000_000)
+    note = io.StringIO()
+    _print_convergence_cost(large, note)  # its text is checked in the next test
+    assert note.getvalue().startswith("note: the convergence check at h/2 ")
+    err_before_check: list[str] = []
+
+    def cost(_inside_voxels: int, *, cells_at_h: int) -> object:
+        return large
+
+    def check(*args: Any) -> object:
+        err_before_check.append(capsys.readouterr().err)
+        return run_hot_spot_convergence(*args)
+
+    monkeypatch.setattr("mrfoundry.app.hot_spot_cost.convergence_check_cost", cost)
+    monkeypatch.setattr("mrfoundry.app.feeding_zone_extras_job.run_hot_spot_convergence", check)
+    assert cli.main(["hot-spots", str(dumbbell), "--convergence"]) == cli.EXIT_OK
+    assert err_before_check == [note.getvalue()]
+    assert "note: the convergence check" not in capsys.readouterr().err
+
+
 def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     """Same threshold as the window's question (625 000 inside voxels or 2.5 million cells at h)."""
     small = io.StringIO()
@@ -697,12 +790,13 @@ def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     # 3 000 000 cells x 250 B + 700 000 voxels x 543 B = 1.05 GiB
     _print_convergence_cost(convergence_check_cost(700_000, cells_at_h=3_000_000), large)
     assert large.getvalue() == (
-        "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
-        "(700 000 at h times 8); the whole check took about 5.0 to 41.4 s on the measurement "
-        "computer for 1 million voxels at h and more; fewer voxels took less; the measured shapes "
-        "have few triangles; a model with many triangles takes longer; memory "
-        "estimate about 1.1 GiB (the highest measured use per voxel at h, for 1 million voxels "
-        "and more); the figures come from one computer only and are a rough guide\n"
+        "note: the convergence check at h/2 runs on about 5 600 000 inside voxels and 24 000 000 "
+        "cells in the box around the solid (700 000 and 3 000 000 at h, times 8); the whole check "
+        "took about 5.0 to 41.4 s on the measurement computer for shapes with few triangles and "
+        "1 million inside voxels or more at h; a model with many triangles can take longer, even "
+        "with fewer voxels; memory estimate about 1.1 GiB, from the cells of the box and the "
+        "inside voxels at h; each figure comes from one computer only and is a rough guide: a "
+        "slower computer takes longer\n"
     )
 
 
@@ -731,11 +825,43 @@ def test_both_checks_compare_the_routes(dumbbell: Path, capsys: pytest.CaptureFi
     assert captured.out.splitlines()[-4:] == [
         "unfed zones: none",
         "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm",
-        "route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit "
+        "route limit: zone 2: change of the max deficit up to 5.591 mm, true deficit "
         "11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2",
         "route result: converged: every zone is fed on both grids or on none, and no largest "
         "deficit changes by more than its limit",
     ]
+
+
+def test_the_route_limit_does_not_depend_on_the_unit_of_the_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #2954: the deficits are equal at h and h/2 up to the last digits. Away from the origin
+    # the rounding of the coordinates in the file, different in every unit, is the larger part.
+    boxes_mm = [
+        ((0, -22, -22), (44, 22, 22)),
+        ((44, -4, -4), (58, 4, 4)),
+        ((58, -20, -20), (98, 20, 20)),
+        ((98, -7, -7), (112, 7, 7)),
+        ((112, -16, -16), (144, 16, 16)),
+    ]
+    offset_mm = np.array([78.7, 79.0, 5.4])
+    limits = {}
+    for unit, scale in (("m", 1e-3), ("mm", 1.0), ("in", 1 / 25.4)):
+        mesh = boxes_union_mesh(boxes_mm)
+        mesh.vertices = (np.asarray(mesh.vertices) + offset_mm) * scale
+        stl, project = tmp_path / f"{unit}.stl", tmp_path / f"{unit}.mrcast"
+        mesh.export(stl, file_type="stl")
+        assert cli.main(["import", str(stl), "--unit", unit, "-o", str(project)]) == cli.EXIT_OK
+        assert cli.main(["analyze", str(project), "--spacing-mm", "4"]) == cli.EXIT_OK
+        capsys.readouterr()
+        args = ["hot-spots", str(project), "--convergence", "--riser-zone", "1"]
+        assert cli.main(args) == cli.EXIT_OK
+        printed = capsys.readouterr().out.splitlines()
+        limits[unit] = [
+            line.partition(", true")[0] for line in printed if line.startswith("route limit")
+        ]
+    assert limits["m"] == limits["mm"] == limits["in"]
+    assert "route limit: zone 2: change of the max deficit up to 5.747 mm" in limits["m"]
 
 
 def test_with_a_riser_on_every_zone_there_is_no_route_to_compare(
@@ -770,7 +896,7 @@ def test_a_route_that_depends_on_the_grid_is_printed(
     assert cli.main(args) == cli.EXIT_OK
     captured = capsys.readouterr()
     out = captured.out.splitlines()
-    assert any(line.startswith("result: converged") for line in out)
+    assert any(line.startswith("result: no difference found") for line in out)
     assert any("route 4 -> 1 -> 3 at h, 4 -> 3 at h/2 (zone numbers at h)" in line for line in out)
     assert out[-1] == "route result: not converged: the feeding depends on the grid (zones: 4)"
     last = _warning_lines(captured.err)[-1]
@@ -782,12 +908,12 @@ def test_routes_that_cannot_be_compared_are_said_so(capsys: pytest.CaptureFixtur
     result = FeedingRouteComparison(
         riser_zones=(3,), fine=None, routes=(), unmatched_zones=(), not_compared="reason"
     )
-    _print_route_comparison(result, sys.stdout)
+    _print_route_comparison(result, sys.stdout, confirmed=True)
     assert capsys.readouterr().out == "route result: not compared: reason\n"
     result = dataclasses.replace(
         result, not_compared=None, unmatched_zones=(2,), unmatched_fine_zones=(5,)
     )
-    _print_route_comparison(result, sys.stdout)
+    _print_route_comparison(result, sys.stdout, confirmed=True)
     assert capsys.readouterr().out.splitlines() == [
         "unmatched route: zone 2 at h has no counterpart at h/2",
         "unmatched route: zone 5 at h/2 has no counterpart at h",
@@ -937,7 +1063,14 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
 
 def _printed_convergence(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> list[str]:
     study = SimpleNamespace(coarse=coarse, fine=fine)
-    result = SimpleNamespace(comparison=compare_hot_spots(coarse, fine), study=study, fine=fine)
+    result = SimpleNamespace(
+        comparison=compare_hot_spots(coarse, fine),
+        study=study,
+        fine=fine,
+        is_confirmed=True,
+        grid_warnings=((), ()),
+        doubtful_warnings=(),
+    )
     out = io.StringIO()
     _print_convergence(result, out)  # type: ignore[arg-type]
     return [line for line in out.getvalue().splitlines() if "neck" in line]
@@ -975,6 +1108,25 @@ def test_necks_without_a_known_uncertainty_are_said_to_be_unchecked() -> None:
     )
     assert _uncertainty(coarse.connections[0]) == (
         "(uncertainty not known: the distances were not measured to the surface)"
+    )
+    assert _radius_uncertainty(coarse.field) == (
+        "uncertainty of r not known: the distances were not measured to the surface"
+    )
+
+
+def test_the_limit_of_the_radii_holds_for_a_plate_with_an_even_number_of_voxels(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 40 mm on 10 mm voxels: the centers next to the middle are 15 mm from the surface, and the
+    # largest sphere has a radius of 20 mm.
+    project = _project(tmp_path, [((0.0, 0.0, 0.0), (0.04, 0.12, 0.12))], "plate", spacing_mm="10")
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert " r = 15 mm" in out
+    # Half of sqrt(3) * 10 mm.
+    assert (
+        "radii: the largest sphere at a zone can have a radius up to 8.66 mm larger than r "
+        "because of the voxel grid" in out
     )
 
 
@@ -1071,3 +1223,50 @@ def test_undecided_lines_come_only_with_one_warning_for_all() -> None:
     assert _undecided_lines(collected) == [  # type: ignore[arg-type]
         "undecided: zone 3 at h/2: 24 % of V (could be in: 1, 2)"
     ]
+
+
+def test_fields_that_do_not_measure_the_same_are_not_called_converged(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from mrfoundry.analysis.edt_field import DistanceReference
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+    from mrfoundry.app.cli_hot_spots import _print_convergence
+    from mrfoundry.geometry import t0
+
+    result = hot_spot_convergence(t0.cube(0.06).mesh, 0.005)
+    assert result.is_confirmed
+    fine = result.study.fine
+    (other,) = set(DistanceReference) - {fine.field.reference}
+    field = dataclasses.replace(fine.field, reference=other)
+    study = dataclasses.replace(result.study, fine=dataclasses.replace(fine, field=field))
+    _print_convergence(dataclasses.replace(result, study=study), sys.stdout)
+    assert (
+        "result: no difference found, but not confirmed, because of the warning that the two "
+        "fields are not measured to the same thing: every hot spot"
+    ) in capsys.readouterr().out
+
+
+def test_grids_that_agree_but_warn_are_not_called_converged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #2208: a T junction next to a boss is missing on both grids. Only the grid at h/2 warns
+    # about a maximum that it does not resolve.
+    boxes = (
+        ((0.0, 0.0, 0.0), (0.3, 0.06, 0.02)),
+        ((0.0, 0.0, -0.01), (0.04, 0.06, 0.03)),
+        ((0.19, 0.0, 0.0), (0.21, 0.06, 0.1)),
+    )
+    model, project = tmp_path / "junction.stl", tmp_path / "junction.mrcast"
+    boxes_union_mesh(boxes).export(model)
+    assert cli.main(["import", str(model), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", "5"]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    printed = capsys.readouterr()
+    assert "hot spots: 1 at h, 1 at h/2, 1 matched" in printed.out
+    (verdict,) = (line for line in printed.out.splitlines() if line.startswith("result: "))
+    assert verdict.startswith(
+        "result: no difference found, but not confirmed, because of 1 warning about the grid at "
+        "h/2: every hot spot has a counterpart"
+    )
+    assert "warning: at h/2: the zone of hot spot 1 holds 1 maxima" in printed.err

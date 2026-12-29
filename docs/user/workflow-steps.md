@@ -32,8 +32,11 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
   version, or with a newer one that a later version of mrFOUNDRY stored; an old analysis
   stored without a modulus does not count, and neither does one whose
   modulus is undefined because the voxels were too coarse for the casting: run that one again
-  with a finer voxel size. An analysis from before mrFOUNDRY turned triangles that face the wrong
-  way at import, of a model that has such triangles, does not count either.
+  with a finer voxel size.
+  Step 6 can be done while an older analysis is shown. The notices about it in the Distance field and
+  Feeding zones panels then give the row and the date of the current analysis in the Project panel:
+  click that row to show it. They ask you to run the analysis again only when no current analysis has
+  a distance field of the present version (`mrf analyze --no-field` stores none).
   The app stores a STEP solid only in a project made from a STEP model whose solid could be stored.
 - "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 4, 6 and 10
   show it until they are done. Some of them also give a reason:
@@ -45,7 +48,10 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
     above).
   - Step 6 has the reason "No stored analysis fits the current model and modulus method; run the
     analysis again." when the project holds analyses but none of them is current. Without any
-    stored analysis it is "Not set" with no reason.
+    stored analysis step 6 is "Not set" with no reason. The Project panel marks each stored modulus
+    from an older modulus method with a warning sign (⚠), and the tooltip says so when the analysis
+    is also from before mrFOUNDRY turned triangles that face the wrong way at import. The sign stays
+    when a newer analysis has made step 6 "Done".
   - Step 10 stays "Not set" for good when the project has no STEP solid, and the reason says why
     (row 10 above): "The model is not a STEP file, so the project has no solid to export." in a
     project made from an STL file, and "The solid of the STEP model was not stored when the

@@ -3,6 +3,7 @@
 // This file holds only the bindings: they check the arguments and move arrays in and out. The
 // numeric code is in files of its own that do not know Python.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
+#include "column_pieces.hpp"
 #include "conduction_step.hpp"
 #include "triangle_bvh.hpp"
 
@@ -41,6 +43,7 @@ std::int64_t add(std::int32_t a, std::int32_t b) {
     return static_cast<std::int64_t>(a) + static_cast<std::int64_t>(b);
 }
 
+using mrfoundry::native::ColumnPieces;
 using mrfoundry::native::ConductionStep;
 using mrfoundry::native::MaterialCurves;
 using mrfoundry::native::NewState;
@@ -380,6 +383,74 @@ double advance(const ConductionStep& step, nb::handle old_enthalpy, nb::handle o
     return step.advance(before, after, time_step_s, threads);
 }
 
+// --- the pieces of triangles in grid columns ----------------------------------------------
+
+// An array of exactly this type, used in place while the caller waits.
+template <typename T>
+InputArray plain_array(nb::handle value, const char* name, const char* dtype,
+                       const std::vector<std::size_t>& shape) {
+    InputArray array = array_argument(value, name);
+    if (array.dtype() != nb::dtype<T>()) {
+        throw nb::type_error((std::string(name) + " must have the dtype " + dtype).c_str());
+    }
+    bool same = array.ndim() == shape.size();
+    for (std::size_t axis = 0; same && axis < shape.size(); ++axis) {
+        same = array.shape(axis) == shape[axis];
+    }
+    if (!same) {
+        throw std::invalid_argument(std::string(name) + " has the wrong shape " +
+                                    shape_text(array));
+    }
+    if (array.size() != 0 &&
+        (!is_c_contiguous(array) ||
+         reinterpret_cast<std::uintptr_t>(array.data()) % alignof(T) != 0)) {
+        throw std::invalid_argument(std::string(name) + " must be C-contiguous and aligned");
+    }
+    return array;
+}
+
+void init_column_pieces(ColumnPieces* self, nb::handle triangles, nb::handle column_x,
+                        nb::handle column_y, double band_x, double band_y) {
+    const InputArray given = array_argument(triangles, "triangles");
+    const std::size_t count = given.ndim() > 0 ? given.shape(0) : 0;
+    const InputArray corners =
+        plain_array<double>(triangles, "triangles", "float64", {count, 3, 3});
+    const InputArray x = plain_array<std::int64_t>(column_x, "column_x", "int64", {count});
+    const InputArray y = plain_array<std::int64_t>(column_y, "column_y", "int64", {count});
+    new (self) ColumnPieces({static_cast<const double*>(corners.data()),
+                             static_cast<const std::int64_t*>(x.data()),
+                             static_cast<const std::int64_t*>(y.data()), count},
+                            band_x, band_y);
+}
+
+template <typename Result, typename T>
+ResultArray<Result> copied(const std::vector<T>& values) {
+    std::unique_ptr<Result[]> buffer(new Result[values.size()]);
+    std::copy(values.begin(), values.end(), buffer.get());
+    return to_numpy(std::move(buffer), values.size());
+}
+
+nb::tuple piece_area_and_moment(const ColumnPieces& pieces, nb::handle reference) {
+    const InputArray array =
+        plain_array<double>(reference, "reference", "float64", {pieces.size()});
+    std::unique_ptr<double[]> area(new double[pieces.size()]);
+    std::unique_ptr<double[]> moment(new double[pieces.size()]);
+    pieces.area_and_moment(static_cast<const double*>(array.data()), area.get(), moment.get());
+    return nb::make_tuple(to_numpy(std::move(area), pieces.size()),
+                          to_numpy(std::move(moment), pieces.size()));
+}
+
+ResultArray<double> piece_moment_below(const ColumnPieces& pieces, nb::handle piece,
+                                       nb::handle plane) {
+    const std::size_t count = array_argument(piece, "piece").size();
+    const InputArray index = plain_array<std::int64_t>(piece, "piece", "int64", {count});
+    const InputArray height = plain_array<double>(plane, "plane", "float64", {count});
+    std::unique_ptr<double[]> moment(new double[count]);
+    pieces.moment_below(static_cast<const std::int64_t*>(index.data()),
+                        static_cast<const double*>(height.data()), count, moment.get());
+    return to_numpy(std::move(moment), count);
+}
+
 }  // namespace
 
 NB_MODULE(_native, m) {
@@ -406,5 +477,28 @@ NB_MODULE(_native, m) {
              nb::arg("time_step_s"), nb::kw_only(), nb::arg("threads") = 1,
              "Write the state one step later into the new arrays and return the heat in J that "
              "entered through the outer faces.");
+    nb::class_<ColumnPieces>(m, "ColumnPieces",
+                             "The pieces of triangles in the columns of a voxel grid.")
+        .def("__init__", &init_column_pieces, nb::arg("triangles"), nb::arg("column_x"),
+             nb::arg("column_y"), nb::arg("band_x"), nb::arg("band_y"))
+        .def_prop_ro(
+            "triangle",
+            [](const ColumnPieces& self) { return copied<std::int64_t>(self.triangle()); },
+            nb::rv_policy::automatic,
+            "The row of the triangle that each piece is a part of, int64.")
+        .def_prop_ro(
+            "lowest", [](const ColumnPieces& self) { return copied<double>(self.lowest()); },
+            nb::rv_policy::automatic, "The smallest z of each piece.")
+        .def_prop_ro(
+            "highest", [](const ColumnPieces& self) { return copied<double>(self.highest()); },
+            nb::rv_policy::automatic, "The largest z of each piece.")
+        .def_prop_ro(
+            "at_side", [](const ColumnPieces& self) { return copied<bool>(self.at_side()); },
+            nb::rv_policy::automatic,
+            "Whether each piece lies within the band of one side plane of its column.")
+        .def("area_and_moment", &piece_area_and_moment, nb::arg("reference"),
+             "Return the signed projected area of every piece and the integral of z - reference.")
+        .def("moment_below", &piece_moment_below, nb::arg("piece"), nb::arg("plane"),
+             "Return the integral of z - plane over the part of the piece below each plane.");
     m.attr("cpp_standard") = kCppStandard;
 }

@@ -229,6 +229,10 @@
         <translation>Model STEP w projekcie został odrzucony, bo odczytany z niego kształt mógłby być błędny lub niepełny. Wcześniejsze wersje mrFOUNDRY nie odrzucały takiego modelu, więc jeśli w projekcie są zapisane wyniki, mogą pochodzić z błędnego kształtu: nie używaj ich. Wyeksportuj model ponownie z programu CAD, a jeśli STEP nie zadziała, jako STL, i utwórz z niego nowy projekt. Zobacz szczegóły.</translation>
     </message>
     <message>
+        <source>The STEP model in the project gives another length unit or scale today than the one stored in the project. An earlier version of mrFOUNDRY may have read the model in the wrong size, or another program may have changed the project file. Any results stored in the project may have been calculated in the wrong size: do not use them. Create a new project from the STEP file, check the size of the model there and run the analysis again. See the details.</source>
+        <translation>Model STEP w projekcie daje dziś inną jednostkę długości lub skalę niż zapisana w projekcie. Możliwe, że wcześniejsza wersja mrFOUNDRY odczytała model w błędnym rozmiarze albo że inny program zmienił plik projektu. Jeśli w projekcie są zapisane wyniki, mogły zostać obliczone w błędnym rozmiarze: nie używaj ich. Utwórz nowy projekt z pliku STEP, sprawdź w nim rozmiar modelu i uruchom analizę ponownie. Zobacz szczegóły.</translation>
+    </message>
+    <message>
         <source>The casting model could not be imported. See the details.</source>
         <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>
@@ -243,6 +247,10 @@
     <message>
         <source>The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.</source>
         <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
+    </message>
+    <message>
+        <source>The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void. In CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out. Then import the model again.</source>
+        <translation>Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę, część przechodzi przez samą siebie albo bryła jest wywrócona na drugą stronę i liczy się jak pustka. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by każda pustka leżała wewnątrz swojej bryły, napraw części, które przechodzą przez same siebie, i odwróć bryły wywrócone na drugą stronę. Potem zaimportuj model ponownie.</translation>
     </message>
     <message>
         <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>
@@ -311,6 +319,10 @@
     <message>
         <source>The exported STEP file failed the read-back check, so it was discarded and an existing file was kept.</source>
         <translation>Wyeksportowany plik STEP nie przeszedł kontroli ponownego odczytu, więc został odrzucony, a istniejący plik pozostał bez zmian.</translation>
+    </message>
+    <message>
+        <source>The solid stored in the project does not have the size of its STEP model. An earlier version of mrFOUNDRY may have stored it in the wrong size, or another program may have changed the project file. Create a new project from the STEP file, check the size of the model there and export the solid again. See the details.</source>
+        <translation>Bryła zapisana w projekcie nie ma rozmiaru swojego modelu STEP. Wcześniejsza wersja mrFOUNDRY mogła zapisać ją w błędnym rozmiarze albo inny program mógł zmienić plik projektu. Utwórz nowy projekt z pliku STEP, sprawdź w nim rozmiar modelu i wyeksportuj bryłę ponownie. Zobacz szczegóły.</translation>
     </message>
     <message>
         <source>The STEP solid could not be read or written.</source>
@@ -444,8 +456,44 @@
         <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
     <message>
+        <source>The deficits come from the old distance field, so the padding of the necks can be too small.</source>
+        <translation>Niedobory pochodzą ze starego pola odległości, więc pogrubienie przewężeń (naddatek technologiczny) może być za małe.</translation>
+    </message>
+    <message>
+        <source>Feeding routes at h and h/2</source>
+        <translation>Drogi zasilania przy h i h/2</translation>
+    </message>
+    <message>
         <source>Zone {zone}, worst neck between zones {far} and {near}, position {position} mm</source>
         <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
+    </message>
+    <message>
+        <source>Riser zone {zone}, position {position} mm</source>
+        <translation>Strefa z nadlewem {zone}, położenie {position} mm</translation>
+    </message>
+    <message>
+        <source>Zones {first} and {second}, position {position} mm</source>
+        <translation>Strefy {first} i {second}, położenie {position} mm</translation>
+    </message>
+    <message>
+        <source>Zone {far} runs across a gap of {gap} mm at {position} mm.</source>
+        <translation>Przez strefę {far} przebiega szczelina o szerokości {gap} mm, w położeniu {position} mm.</translation>
+    </message>
+    <message>
+        <source>The neck between zones {far} and {near} lies in the gap between two bodies. The gap is {gap} mm wide, at {position} mm.</source>
+        <translation>Przewężenie między strefami {far} i {near} leży w szczelinie między dwiema bryłami. Szczelina ma szerokość {gap} mm, w położeniu {position} mm.</translation>
+    </message>
+    <message>
+        <source>More gaps on this route: {count}.</source>
+        <translation>Dalsze szczeliny na tej drodze: {count}.</translation>
+    </message>
+    <message>
+        <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
+        <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
+    </message>
+    <message>
+        <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone} lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
+        <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone} leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
     </message>
     <message>
         <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
@@ -464,12 +512,24 @@
         <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
     </message>
     <message>
+        <source>The grid at h has warnings: {count}.</source>
+        <translation>Ostrzeżenia o siatce przy h: {count}.</translation>
+    </message>
+    <message>
+        <source>Result: no difference found, but not confirmed, because the check has warnings: a hot spot that neither grid resolves is missing on both. Every hot spot has a counterpart on the other grid, with an offset within its limit.</source>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, ponieważ sprawdzenie ma ostrzeżenia: na obu siatkach może brakować gorącego węzła, którego żadna z nich nie rozróżnia. Każdy gorący węzeł ma odpowiednik na drugiej siatce, a odsunięcie mieści się w granicy.</translation>
+    </message>
+    <message>
         <source>Result: the necks depend on the grid.</source>
         <translation>Wynik: przewężenia zależą od siatki.</translation>
     </message>
     <message>
         <source>Result: the hot spots depend on the grid.</source>
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
+    </message>
+    <message>
+        <source>The check calculates new distance fields with the current version, so its numbers cannot be compared with those of the stored field.</source>
+        <translation>Sprawdzenie oblicza nowe pola odległości obecną wersją, więc jego liczb nie można porównywać z liczbami z zapisanego pola.</translation>
     </message>
     <message>
         <source>Feeding routes for the riser zones {zones} (widest path on the zone graph, Heuvers check). A riser is assumed at the hot spot of its zone. The deficit is how much thinner a neck is than the thickest hot spot it has to feed: a value, not a pass/fail check.</source>
@@ -484,52 +544,120 @@
         <translation>Strefy bez nadlewu: {count}. Strefy niezasilane: {unfed}.</translation>
     </message>
     <message>
+        <source>Feeding routes at h and h/2 for the riser zones {zones}: the routes are found again on the grid with half the voxel spacing and compared zone by zone.</source>
+        <translation>Drogi zasilania przy h i h/2 dla stref z nadlewem {zones}: drogi są wyznaczane ponownie na siatce o połowę mniejszym rozmiarze woksela i porównywane strefa po strefie.</translation>
+    </message>
+    <message>
+        <source>Zones at h without a counterpart at h/2: {zones}.</source>
+        <translation>Strefy przy h bez odpowiednika przy h/2: {zones}.</translation>
+    </message>
+    <message>
+        <source>Zones at h/2 without a counterpart at h: {zones}.</source>
+        <translation>Strefy przy h/2 bez odpowiednika przy h: {zones}.</translation>
+    </message>
+    <message>
+        <source>Result: the feeding depends on the grid (zones: {zones}).</source>
+        <translation>Wynik: zasilanie zależy od siatki (strefy: {zones}).</translation>
+    </message>
+    <message>
+        <source>Result: the routes were not compared, because the hot spots of these riser zones have no counterpart at h/2: {zones}.</source>
+        <translation>Wynik: dróg nie porównano, bo gorące węzły tych stref z nadlewem nie mają odpowiednika przy h/2: {zones}.</translation>
+    </message>
+    <message>
+        <source>Result: the routes were not compared, because the check finds other hot spots at h than those shown.</source>
+        <translation>Wynik: dróg nie porównano, bo sprawdzenie znajduje przy h inne gorące węzły niż pokazane.</translation>
+    </message>
+    <message>
+        <source>Result: not fully checked. A zone has no counterpart on the other grid, or the limit for the change of its deficit is not known.</source>
+        <translation>Wynik: nie sprawdzono wszystkiego. Któraś strefa nie ma odpowiednika na drugiej siatce albo granica zmiany jej niedoboru nie jest znana.</translation>
+    </message>
+    <message>
+        <source>Result: every zone carries a riser, so there is no route to compare.</source>
+        <translation>Wynik: na każdej strefie stoi nadlew, więc nie ma drogi do porównania.</translation>
+    </message>
+    <message>
+        <source>Result: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
+        <translation>Wynik: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>Result: no difference found, but not confirmed, like the hot spots on the two grids: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>
+        <translation>Większy niedobór pochodzi od gorącego węzła {zone} po drodze, więc nadlew w tym miejscu może być innym rozwiązaniem.</translation>
+    </message>
+    <message>
+        <source>[{zone} at h/2]</source>
+        <translation>[{zone} przy h/2]</translation>
+    </message>
+    <message>
         <source>Find hot spots</source>
         <translation>Znajdź gorące węzły</translation>
     </message>
     <message>
-        <source>The solid has {count} voxels.</source>
-        <translation>Liczba wokseli bryły: {count}.</translation>
+        <source>The grid is large: it has {inside} voxels in the metal and {cells} cells in the box around the solid.</source>
+        <translation>Siatka jest duża: liczba wokseli w metalu wynosi {inside}, a liczba komórek prostopadłościanu wokół bryły {cells}.</translation>
     </message>
     <message>
-        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
-        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s.</translation>
+        <source>The grid is large: the box around the solid has {cells} cells, {inside} of them in the metal.</source>
+        <translation>Siatka jest duża: liczba komórek prostopadłościanu wokół bryły wynosi {cells}, z czego {inside} w metalu.</translation>
+    </message>
+    <message>
+        <source>The grid is large: it has {inside} voxels in the metal.</source>
+        <translation>Siatka jest duża: liczba wokseli w metalu wynosi {inside}.</translation>
+    </message>
+    <message>
+        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids large enough for this question.</source>
+        <translation>Szukanie gorących węzłów trwało na komputerze pomiarowym około {low} do {high} s dla siatek na tyle dużych, że pojawia się to pytanie.</translation>
+    </message>
+    <message>
+        <source>The longest time comes from a shape with very many triangles: a model with many triangles takes longer.</source>
+        <translation>Najdłuższy czas dotyczy kształtu z bardzo dużą liczbą trójkątów: model z wieloma trójkątami wymaga więcej czasu.</translation>
+    </message>
+    <message>
+        <source>The memory estimate is about {memory} GiB, from the cells of the box and the voxels in the metal.</source>
+        <translation>Szacunek pamięci to około {memory} GiB, na podstawie liczby komórek prostopadłościanu i wokseli w metalu.</translation>
     </message>
     <message>
         <source>Check convergence (h/2)</source>
         <translation>Sprawdź zbieżność (h/2)</translation>
     </message>
     <message>
+        <source>At h/2 the solid has about {inside} voxels and the box around it about {cells} cells: {factor} times as many as at h, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 liczba wokseli bryły wynosi około {inside}, a liczba komórek prostopadłościanu wokół niej około {cells}: {factor} razy więcej niż przy h, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
+        <source>At h/2 the box around the solid has about {count} cells: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 liczba komórek prostopadłościanu wokół bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
         <source>At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
         <translation>Przy h/2 liczba wokseli bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
-        <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
-        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla 1 miliona wokseli przy h i więcej; dla mniejszej liczby wokseli krócej.</translation>
+        <source>The whole check took about {low} to {high} s on the measurement computer for shapes with few triangles and 1 million voxels or more in the metal at h.</source>
+        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla kształtów z małą liczbą trójkątów i co najmniej 1 milionem wokseli w metalu przy h.</translation>
     </message>
     <message>
-        <source>The measured shapes have few triangles; a model with many triangles takes longer.</source>
-        <translation>Kształty użyte w pomiarze mają mało trójkątów; model z wieloma trójkątami wymaga więcej czasu.</translation>
+        <source>A model with many triangles can take longer, even with fewer voxels.</source>
+        <translation>Model z wieloma trójkątami może wymagać więcej czasu, nawet przy mniejszej liczbie wokseli.</translation>
     </message>
     <message>
-        <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
-        <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
-    </message>
-    <message>
-        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h, for 1 million voxels and more).</source>
-        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h, dla 1 miliona wokseli i więcej).</translation>
+        <source>The memory estimate for the whole check is about {memory} GiB, from the cells of the box and the voxels in the metal at h.</source>
+        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB, na podstawie liczby komórek prostopadłościanu i wokseli w metalu przy h.</translation>
     </message>
     <message>
         <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>
         <translation>Rozmiary takie jak ten zmierzono tylko na zwykłym bloku; kształty z wieloma maksimami potrzebują więcej czasu i pamięci.</translation>
     </message>
     <message>
-        <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
-        <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
+        <source>The grid is outside the measured sizes, so these figures are an extrapolation.</source>
+        <translation>Siatka wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
     </message>
     <message>
-        <source>The figures come from one computer only and are a rough guide. Continue?</source>
-        <translation>Wartości pochodzą z jednego komputera i są tylko orientacyjne. Kontynuować?</translation>
+        <source>Each figure comes from one computer only and is a rough guide: a slower computer takes longer. Continue?</source>
+        <translation>Każda wartość pochodzi z jednego komputera i jest tylko orientacyjna: na wolniejszym komputerze trwa to dłużej. Kontynuować?</translation>
     </message>
     <message>
         <source>Zone</source>
@@ -684,6 +812,74 @@
         <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy takiej różnicy nie ma albo jest za mała, żeby siatka mogła ją rozstrzygnąć</translation>
     </message>
     <message>
+        <source>Zone at h/2</source>
+        <translation>Strefa przy h/2</translation>
+    </message>
+    <message>
+        <source>The number of the same zone on the grid with half the voxel spacing</source>
+        <translation>Numer tej samej strefy na siatce o połowę mniejszym rozmiarze woksela</translation>
+    </message>
+    <message>
+        <source>Route at h</source>
+        <translation>Droga przy h</translation>
+    </message>
+    <message>
+        <source>Route at h/2</source>
+        <translation>Droga przy h/2</translation>
+    </message>
+    <message>
+        <source>The route on the finer grid, with the zone numbers at h</source>
+        <translation>Droga na drobniejszej siatce, z numerami stref przy h</translation>
+    </message>
+    <message>
+        <source>Deficit at h (mm)</source>
+        <translation>Niedobór przy h (mm)</translation>
+    </message>
+    <message>
+        <source>The largest deficit of the route at h; empty for an unfed zone</source>
+        <translation>Największy niedobór na drodze przy h; puste dla strefy niezasilanej</translation>
+    </message>
+    <message>
+        <source>Deficit at h/2 (mm)</source>
+        <translation>Niedobór przy h/2 (mm)</translation>
+    </message>
+    <message>
+        <source>The largest deficit of the route at h/2; empty for an unfed zone</source>
+        <translation>Największy niedobór na drodze przy h/2; puste dla strefy niezasilanej</translation>
+    </message>
+    <message>
+        <source>Limit (mm)</source>
+        <translation>Granica (mm)</translation>
+    </message>
+    <message>
+        <source>The largest change of the deficit that the grids explain; empty when it is not known or the zone is unfed on a grid</source>
+        <translation>Największa zmiana niedoboru, którą tłumaczą siatki; puste, gdy nie jest znana albo strefa na którejś siatce nie jest zasilana</translation>
+    </message>
+    <message>
+        <source>Result</source>
+        <translation>Wynik</translation>
+    </message>
+    <message>
+        <source>Whether the two grids agree on the feeding of the zone</source>
+        <translation>Czy obie siatki są zgodne co do zasilania strefy</translation>
+    </message>
+    <message>
+        <source>agrees</source>
+        <translation>zgodne</translation>
+    </message>
+    <message>
+        <source>differs</source>
+        <translation>różne</translation>
+    </message>
+    <message>
+        <source>not checked</source>
+        <translation>nie sprawdzono</translation>
+    </message>
+    <message>
+        <source>unfed</source>
+        <translation>niezasilana</translation>
+    </message>
+    <message>
         <source>Uncertainty not known: the distances were not measured to the surface</source>
         <translation>Niepewność nie jest znana: odległości nie zmierzono do powierzchni</translation>
     </message>
@@ -763,6 +959,10 @@
         <translation>Nie zapisano: żaden projekt nie jest otwarty.</translation>
     </message>
     <message>
+        <source>Not stored in the project: run the analysis again to store it.</source>
+        <translation>Nie zapisano w projekcie: uruchom analizę ponownie, aby ją zapisać.</translation>
+    </message>
+    <message>
         <source>Stored in the project.</source>
         <translation>Zapisano w projekcie.</translation>
     </message>
@@ -775,20 +975,64 @@
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}).</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}).</translation>
+    </message>
+    <message>
+        <source>Computed with an older distance analysis (v{stored}, current v{current}), before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis again.</source>
+        <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}), zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Computed with an older distance analysis (v{stored}, current v{current}), before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong.</source>
+        <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}), zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne.</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}), before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the radii of the hot spots, the shape factors, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}), zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, promienie gorących węzłów, współczynniki kształtu, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}), before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the radii of the hot spots, the shape factors, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}), zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, promienie gorących węzłów, współczynniki kształtu, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne.</translation>
+    </message>
+    <message>
+        <source>The triangles of the model were turned after the analysis was stored.</source>
+        <translation>Trójkąty modelu odwrócono dopiero po zapisaniu analizy.</translation>
+    </message>
+    <message>
         <source>Computed with an older distance analysis (v{stored}, current v{current}); run the analysis again.</source>
         <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
-        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones, the necks, the feeding routes and the padding advice taken from it can be wrong. Run the analysis again.</source>
-        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+        <source>The analysis in row {row} of the Project panel ({date}) is current: show that one instead.</source>
+        <translation>Analiza w wierszu {row} panelu Projekt ({date}) jest aktualna: wyświetl ją zamiast tej.</translation>
+    </message>
+    <message>
+        <source>Computed with an older distance analysis (v{stored}, current v{current}).</source>
+        <translation>Obliczono starszą wersją analizy odległości (v{stored}, obecnie v{current}).</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones and their moduli, the necks, the feeding routes and the padding advice taken from it can be wrong. Run the analysis again.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by an older distance analysis (v{stored}, current v{current}): the radii of the hot spots, the shape factors, the feeding zones and their moduli, the necks, the feeding routes and the padding advice taken from it can be wrong.</source>
+        <translation>Pole odległości zapisała starsza wersja analizy odległości (v{stored}, obecnie v{current}): odczytane z niego promienie gorących węzłów, współczynniki kształtu, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne.</translation>
     </message>
     <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis again.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
     <message>
-        <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
-        <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne.</translation>
+    </message>
+    <message>
+        <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
+        <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong.</source>
+        <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne.</translation>
     </message>
     <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
@@ -855,6 +1099,10 @@
         <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli. Uruchom analizę ponownie dla tego modelu.</translation>
     </message>
     <message>
+        <source>The surface mesh is not the one the voxel grid was made from.</source>
+        <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli.</translation>
+    </message>
+    <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
         <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
     </message>
@@ -875,6 +1123,10 @@
         <translation>Żaden środek woksela nie leży wewnątrz bryły; rozmiar woksela jest zbyt duży.</translation>
     </message>
     <message>
+        <source>The thinnest-wall estimate is unreliable: the cell limit stopped the refinement of the voxel grid. Give the thinnest wall thickness explicitly.</source>
+        <translation>Szacunek najcieńszej ścianki jest niepewny: limit liczby komórek zatrzymał zagęszczanie siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined. Give the thinnest wall thickness or the voxel spacing explicitly.</source>
         <translation>Szacunek najcieńszej ścianki jest niepewny: nie ustalił się przy zagęszczaniu siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki albo rozmiar woksela.</translation>
     </message>
@@ -891,16 +1143,32 @@
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: objętość wokseli różni się od objętości modelu o {deviation} %, więc może brakować ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. The triangles that faced the wrong way can be the cause, so run the analysis again first. If the new analysis gives this warning too, give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Przyczyną mogą być trójkąty o złej orientacji, więc najpierw uruchom analizę ponownie. Jeśli nowa analiza też poda to ostrzeżenie, podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. The triangles that faced the wrong way can be the cause. If the current analysis gives this warning too, give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Przyczyną mogą być trójkąty o złej orientacji. Jeśli aktualna analiza też poda to ostrzeżenie, podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby. If another warning says that the triangles are not consistently oriented, repair that first: a finer voxel spacing does not fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: give a finer voxel spacing or the thinnest wall thickness.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły. Jeśli inne ostrzeżenie mówi, że trójkąty nie mają zgodnej orientacji, najpierw ją popraw: mniejszy rozmiar woksela nie wypełni części wspólnej brył. W przeciwnym razie brakuje ścianek cieńszych niż woksel: podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
-        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the metal on both sides counts as one. Give a finer voxel spacing.</source>
-        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a metal po obu stronach liczy się jako jedna całość. Podaj mniejszy rozmiar woksela.</translation>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the metal on both sides counts as one. Bodies that touch on a curved face can leave such gaps between them: merge them in CAD. If the gaps are real, give a finer voxel spacing.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a metal po obu stronach liczy się jako jedna całość. Bryły, które stykają się na zakrzywionej powierzchni, mogą zostawiać między sobą takie szczeliny: połącz je w CAD. Jeśli szczeliny są prawdziwe, podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
-        <source>Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) apart, or touch or overlap and meet in a sharp notch, so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. A finer voxel spacing may help with a gap, but not with a notch. Merge the bodies in CAD if they form one casting.</source>
-        <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+        <source>{share} % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid joins. If the gaps are real, the solidification modulus of {modulus} mm holds. If the bodies touch there, it is too small: without that area it is {joined} mm, where wider parts of the gaps still count. Join the bodies into one in the CAD program, or draw one of them so that it reaches into the other, without a hole for it. A finer voxel spacing does not correct this.</source>
+        <translation>{share} % powierzchni oddawania ciepła leży w szczelinach węższych niż woksel między bryłami, które siatka wokselowa łączy. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest poprawny. Jeśli bryły stykają się w tym miejscu, jest on za mały: bez tej powierzchni wynosi {joined} mm, przy czym szersze części szczelin nadal się liczą. Połącz bryły w jedną w programie CAD albo narysuj jedną z nich tak, żeby wchodziła w drugą, bez otworu na nią. Mniejszy rozmiar woksela tego nie poprawi.</translation>
+    </message>
+    <message>
+        <source>A finer voxel spacing may help with a gap, but not with a notch.</source>
+        <translation>Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie.</translation>
+    </message>
+    <message>
+        <source>Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) apart, or touch or overlap and meet in a sharp notch, so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. {finer} Merge the bodies in CAD if they form one casting.</source>
+        <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. {finer} Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>Bodies of the model that touch or overlap meet in a sharp notch or leave slits between them, narrower than one voxel diagonal ({diagonal} mm), so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. Merge the bodies in CAD if they form one casting.</source>
@@ -991,8 +1259,28 @@
         <translation>Nie można sprawdzić modułu krzepnięcia: trójkąty siatki powierzchniowej nie mają zgodnej orientacji, więc objętość modelu nie jest znana i nie ma objętości odniesienia dla objętości wokselowej. Napraw model.</translation>
     </message>
     <message>
-        <source>The solidification modulus cannot be checked: the bodies of the model overlap, and the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
-        <translation>Nie można sprawdzić modułu krzepnięcia: bryły modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+        <source>The solidification modulus cannot be checked: parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so the voxel volume has no reference volume.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: części modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną, niż wynosi objętość tych części, więc nie ma objętości odniesienia dla objętości wokselowej.</translation>
+    </message>
+    <message>
+        <source>Repair the model.</source>
+        <translation>Napraw model.</translation>
+    </message>
+    <message>
+        <source>Repair the model or give a finer voxel spacing.</source>
+        <translation>Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>Walls thinner than a voxel can be missing</source>
+        <translation>Może brakować ścianek cieńszych niż woksel</translation>
+    </message>
+    <message>
+        <source>A given thinnest wall must not be thicker than the model</source>
+        <translation>Podana najcieńsza ścianka nie może być grubsza niż model</translation>
+    </message>
+    <message>
+        <source>The cell limit does not allow a finer voxel spacing.</source>
+        <translation>Limit liczby komórek nie pozwala na mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
@@ -1047,6 +1335,26 @@
         <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
     </message>
     <message>
+        <source>The model of the casting holds {count} separate bodies. They have one common solidification time, that of the last one, so a body that is solid earlier does not show. If they belong to one casting, join them in CAD, and delete stray fragments. If they are separate castings, every riser is compared with that one time: it can be reported as solid before the casting although its own casting was solid first. A results file has the time of every voxel.</source>
+        <translation>Model odlewu zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać bryły, która zakrzepła wcześniej. Jeśli należą do jednego odlewu, połącz je w programie CAD, a zbędne fragmenty usuń. Jeśli to osobne odlewy, każdy nadlew jest porównywany z tym jednym czasem: program może podać, że nadlew zakrzepł przed odlewem, choć jego własny odlew zakrzepł pierwszy. Plik wyników zawiera czas każdego woksela.</translation>
+    </message>
+    <message>
+        <source>The model of riser {name} holds {count} separate bodies. They have one common solidification time, that of the last one, so a riser that is solid earlier does not show. Give each riser a file of its own.</source>
+        <translation>Model nadlewu {name} zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać nadlewu, który zakrzepł wcześniej. Podaj każdy nadlew w osobnym pliku.</translation>
+    </message>
+    <message>
+        <source>The model of one riser holds {count} separate bodies. They have one common solidification time, that of the last one, so a riser that is solid earlier does not show. Give each riser a file of its own.</source>
+        <translation>Model jednego nadlewu zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać nadlewu, który zakrzepł wcześniej. Podaj każdy nadlew w osobnym pliku.</translation>
+    </message>
+    <message>
+        <source>Calculated with the model in another size: the voxel grid measures {grid} mm, the model as it is read today {model} mm. Do not use the results. Run the analysis again.</source>
+        <translation>Obliczono dla modelu w innym rozmiarze: siatka wokseli ma wymiary {grid} mm, a model wczytany dzisiaj {model} mm. Nie używaj tych wyników. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Calculated with the model in another size: the voxel grid measures {grid} mm, the model as it is read today {model} mm. Do not use the results.</source>
+        <translation>Obliczono dla modelu w innym rozmiarze: siatka wokseli ma wymiary {grid} mm, a model wczytany dzisiaj {model} mm. Nie używaj tych wyników.</translation>
+    </message>
+    <message>
         <source>An additional calculation of the solidification simulation failed after its last step, so its results and warnings are missing. The times and temperatures of the simulation itself are not affected.</source>
         <translation>Dodatkowe obliczenie symulacji krzepnięcia nie powiodło się po jej ostatnim kroku, więc brakuje jego wyników i ostrzeżeń. Nie ma to wpływu na czasy i temperatury samej symulacji.</translation>
     </message>
@@ -1075,16 +1383,16 @@
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
     </message>
     <message>
-        <source>The modulus of a feeding zone includes its thinner parts (walls, bars or a taper): the thick part alone has a modulus of about {modulus} mm. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone.</source>
-        <translation>Moduł strefy zasilania obejmuje też jej cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł około {modulus} mm. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa.</translation>
+        <source>The modulus of a feeding zone includes its thinner parts (walls, bars or a taper): the thick part alone has a modulus of about {modulus} mm. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone. Thinner parts between zones are divided among them by the voxel grid, so the volume of one zone can be too small or too large; how they are divided does not change the total volume of the zones they join.</source>
+        <translation>Moduł strefy zasilania obejmuje też jej cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł około {modulus} mm. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą.</translation>
     </message>
     <message>
         <source>{share} % of the volume of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>
         <translation>{share} % objętości strefy zasilania mogłoby równie dobrze należeć do innej strefy: siatka nie rozstrzyga, z którą jest najlepiej połączona. Jednakowe części odlewu mogą dostać różne strefy, więc nie polegaj na objętości i module tych stref. Mniejszy rozmiar woksela może tego nie zmienić.</translation>
     </message>
     <message>
-        <source>The moduli of many feeding zones include their thinner parts (walls, bars or a taper): the thick part alone has a modulus up to {percent} % higher. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone. The last column of the zone table shows the text for each zone when you point at it.</source>
-        <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
+        <source>The moduli of many feeding zones include their thinner parts (walls, bars or a taper): the thick part alone has a modulus up to {percent} % higher. A riser sized from the modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the riser. That is usually on the safe side and can make the riser larger than needed, much larger where walls join the thick part on several sides. The volume to feed stays that of the whole zone. Thinner parts between zones are divided among them by the voxel grid, so the volume of one zone can be too small or too large; how they are divided does not change the total volume of the zones they join. The last column of the zone table shows the text for each zone when you point at it.</source>
+        <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
         <source>Up to {share} % of the volume of many feeding zones could as well belong to other zones: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>
@@ -1093,6 +1401,14 @@
     <message>
         <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
         <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
+    </message>
+    <message>
+        <source>There is a gap of {gap} mm between two separate bodies here. If they form one casting, such as a riser and the part it feeds, merge them in CAD and repeat the analysis. If the gap is meant, no metal flows across it.</source>
+        <translation>Między dwiema osobnymi bryłami jest tu szczelina o szerokości {gap} mm. Jeśli bryły tworzą jeden odlew, na przykład nadlew i zasilana przez niego część, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, metal przez nią nie dopłynie.</translation>
+    </message>
+    <message>
+        <source>The route from this feeding zone to the riser leads across a gap between two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its own riser or put a chill on it.</source>
+        <translation>Droga zasilania z tej strefy do nadlewu prowadzi przez szczelinę między dwiema osobnymi bryłami, które siatka wokseli połączyła. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, metal przez nią nie dopłynie: daj części za nią własny nadlew albo zastosuj ochładzalnik.</translation>
     </message>
     <message>
         <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
@@ -1105,6 +1421,14 @@
     <message>
         <source>A feeding zone is fed at one voxel spacing and unfed at the other. Give the zone a riser of its own.</source>
         <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie. Daj strefie własny nadlew.</translation>
+    </message>
+    <message>
+        <source>The largest deficit on the feeding route of a zone changes by {change} mm between the two voxel spacings, more than the voxel grid explains. A route leads across a gap between two separate bodies that the grid joined, and padding does not close a gap. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, give the zone a riser of its own.</source>
+        <translation>Największy niedobór na drodze zasilania strefy zmienia się między dwoma rozmiarami woksela o {change} mm, bardziej niż wyjaśnia to siatka wokseli. Droga prowadzi przez szczelinę między dwiema osobnymi bryłami, które siatka połączyła, a pogrubienie przewężeń nie zamknie szczeliny. Jeśli bryły tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
+    </message>
+    <message>
+        <source>A feeding zone is fed at one voxel spacing and unfed at the other, because its route leads across a gap between two separate bodies that only one of the grids joins. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, give the zone a riser of its own.</source>
+        <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie, bo jej droga zasilania prowadzi przez szczelinę między dwiema osobnymi bryłami, które łączy tylko jedna z siatek. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
     </message>
     <message>
         <source>The change of the feeding between the two voxel spacings was not checked (zones: {count}).</source>
@@ -1175,8 +1499,8 @@
         <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
     </message>
     <message>
-        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. If a body inside another one is meant as a void, its normals must point into the void; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
-        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Parts or voids of the model overlap or are turned inside out, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. If a part inside the metal is meant as a void, its normals must point into the void; do not merge it. Join the other parts that overlap into one solid in CAD if they form one casting, or repair a part that is turned inside out.</source>
+        <translation>Części lub pustki modelu nachodzą na siebie albo są wywrócone na drugą stronę, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Jeśli część wewnątrz metalu ma być pustką, jej normalne muszą być skierowane do wnętrza pustki; nie łącz jej z inną. Pozostałe części, które nachodzą na siebie, połącz w programie CAD w jedną bryłę, jeśli tworzą jeden odlew, albo popraw część wywróconą na drugą stronę.</translation>
     </message>
     <message>
         <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high or too low by up to {percent} %, and the choke too small or too large.</source>
@@ -1237,6 +1561,10 @@
     <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>Up to {share} % of the cooling surface of the solidification modulus has no voxel of the casting nearby and is not counted, because it has no metal on either side, whatever the voxel spacing: a part of the model is turned inside out, voids overlap, or a void reaches the outside of its body. The modulus is wrong where a part is turned inside out. Repair such a part in CAD.</source>
+        <translation>Do {share} % powierzchni oddawania ciepła modułu krzepnięcia nie ma w pobliżu woksela odlewu i nie jest liczone, bo nie ma tam metalu po żadnej stronie, niezależnie od rozmiaru woksela: część modelu jest wywrócona na drugą stronę, pustki nachodzą na siebie albo pustka sięga na zewnątrz swojej bryły. Moduł jest błędny tam, gdzie część jest wywrócona na drugą stronę. Popraw taką część w programie CAD.</translation>
     </message>
     <message>
         <source>The solidification modulus is unreliable: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted. The triangles of the model are not consistently oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, and the modulus can be too large or too small. Repair the orientation in CAD.</source>
@@ -2484,6 +2812,10 @@ prędkości</translation>
         <translation>Pole odległości gotowe. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
     <message>
+        <source>Not stored in the project.</source>
+        <translation>Nie zapisano w projekcie.</translation>
+    </message>
+    <message>
         <source>Ready. Showing a demo solid.</source>
         <translation>Gotowe. Wyświetlana jest przykładowa bryła.</translation>
     </message>
@@ -2772,6 +3104,34 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The analysis failed.</source>
         <translation>Analiza nie powiodła się.</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but it was not stored.</source>
+        <translation>Analiza zakończyła się, ale nie została zapisana.</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but it is not known whether it was stored.</source>
+        <translation>Analiza zakończyła się, ale nie wiadomo, czy została zapisana.</translation>
+    </message>
+    <message>
+        <source>The new analysis is stored in the project, but it is not shown.</source>
+        <translation>Nowa analiza jest zapisana w projekcie, ale nie jest wyświetlana.</translation>
+    </message>
+    <message>
+        <source>No new analysis: the project file now holds another casting model.</source>
+        <translation>Brak nowej analizy: plik projektu zawiera teraz inny model odlewu.</translation>
+    </message>
+    <message>
+        <source>The window shows the earlier stored analysis of {date}: voxel spacing {spacing} mm, warnings: {count}.</source>
+        <translation>Okno pokazuje wcześniejszą zapisaną analizę z {date}: rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
+    </message>
+    <message>
+        <source>The window shows the earlier analysis: voxel spacing {spacing} mm, warnings: {count}.</source>
+        <translation>Okno pokazuje wcześniejszą analizę: rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
+    </message>
+    <message>
+        <source>The earlier analysis is not stored in the project.</source>
+        <translation>Wcześniejsza analiza nie jest zapisana w projekcie.</translation>
     </message>
     <message>
         <source>Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}.</source>
@@ -3108,6 +3468,40 @@ Pozostaje na liście ostatnich projektów.</translation>
 {reason}</translation>
     </message>
     <message>
+        <source>Analysis not stored</source>
+        <translation>Analiza nie jest zapisana</translation>
+    </message>
+    <message>
+        <source>Earlier analyses stored in the project file again: {count}.</source>
+        <translation>Wcześniejsze analizy zapisane ponownie w pliku projektu: {count}.</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but another program replaced the project file {name} while the result was being stored. The analysis shown is not stored in the project.
+Run the analysis again to store it.</source>
+        <translation>Analiza zakończyła się, ale inny program podmienił plik projektu {name} podczas zapisywania wyniku. Pokazana analiza nie jest zapisana w projekcie.
+Uruchom analizę ponownie, aby ją zapisać.</translation>
+    </message>
+    <message>
+        <source>Earlier analyses not stored</source>
+        <translation>Wcześniejsze analizy nie są zapisane</translation>
+    </message>
+    <message>
+        <source>- {date}, voxel spacing {spacing} mm</source>
+        <translation>- {date}, rozmiar woksela {spacing} mm</translation>
+    </message>
+    <message>
+        <source>Another program replaced the project file {name}, and these earlier analyses are no longer in it:
+{analyses}
+They could not be stored again:
+{reason}
+Only this window still holds them. To store them, save the project. To go on without them, open the project again without saving.</source>
+        <translation>Inny program podmienił plik projektu {name} i nie ma w nim już tych wcześniejszych analiz:
+{analyses}
+Nie udało się ich zapisać ponownie:
+{reason}
+Są już tylko w tym oknie. Aby je zapisać, zapisz projekt. Aby pracować dalej bez nich, otwórz projekt ponownie bez zapisywania.</translation>
+    </message>
+    <message>
         <source>Analysis not run</source>
         <translation>Analiza nie została uruchomiona</translation>
     </message>
@@ -3182,6 +3576,34 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Save without results</source>
         <translation>Zapisz bez wyników</translation>
+    </message>
+    <message>
+        <source>Analysis not in the new project</source>
+        <translation>Analizy nie będzie w nowym projekcie</translation>
+    </message>
+    <message>
+        <source>The analysis shown in the window is not stored in the project {name}, so the new project will not contain it either. It stays in the window until you show another one or close the project.
+To store it, run the analysis again.</source>
+        <translation>Analiza pokazana w oknie nie jest zapisana w projekcie {name}, więc nie będzie jej też w nowym projekcie. Pozostanie w oknie, dopóki nie pokażesz innej lub nie zamkniesz projektu.
+Aby ją zapisać, uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Save without this analysis</source>
+        <translation>Zapisz bez tej analizy</translation>
+    </message>
+    <message>
+        <source>Analysis not in the report</source>
+        <translation>Analizy nie będzie w raporcie</translation>
+    </message>
+    <message>
+        <source>The analysis shown in the window is not stored in the project {name}, so the report will not contain it. The report shows only the analyses stored in the project.
+To get this analysis into the report, cancel and run it again first.</source>
+        <translation>Analiza pokazana w oknie nie jest zapisana w projekcie {name}, więc nie będzie jej w raporcie. Raport zawiera tylko analizy zapisane w projekcie.
+Aby ta analiza znalazła się w raporcie, anuluj eksport i uruchom ją ponownie.</translation>
+    </message>
+    <message>
+        <source>Export without this analysis</source>
+        <translation>Eksportuj bez tej analizy</translation>
     </message>
     <message>
         <source>Analyses not merged</source>
@@ -3294,6 +3716,30 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Another program changed the project file {name} while it was open here. These settings were changed both in this window and in the file:</source>
         <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Te ustawienia zmieniono zarówno w tym oknie, jak i w pliku:</translation>
+    </message>
+    <message>
+        <source>Project settings changed</source>
+        <translation>Ustawienia projektu się zmieniły</translation>
+    </message>
+    <message>
+        <source>Another program changed the project file {name} while it was open here. The window now uses the settings of the file:</source>
+        <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Okno używa teraz ustawień z pliku:</translation>
+    </message>
+    <message>
+        <source>{setting}
+- before: {before}
+- now: {now}</source>
+        <translation>{setting}
+- przedtem: {before}
+- teraz: {now}</translation>
+    </message>
+    <message>
+        <source>To go back to the earlier mold top, parting plane or alloy, set it again in this window and save the project.</source>
+        <translation>Aby wrócić do wcześniejszej góry formy, płaszczyzny podziału lub stopu, ustaw je ponownie w tym oknie i zapisz projekt.</translation>
+    </message>
+    <message>
+        <source>Running the analysis again does not restore the earlier settings.</source>
+        <translation>Ponowne uruchomienie analizy nie przywraca wcześniejszych ustawień.</translation>
     </message>
     <message>
         <source>Project file changed</source>
@@ -3495,6 +3941,46 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>Too late to cancel: the result is being saved or is ready.</source>
         <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
     </message>
+    <message>
+        <source>Solidi&amp;fication simulation...</source>
+        <translation>Symulacja &amp;krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Simulate how the casting of the open project freezes, with the inputs of a file; nothing is stored in the project</source>
+        <translation>Symuluj krzepnięcie odlewu z otwartego projektu na podstawie pliku danych; w projekcie nic nie jest zapisywane</translation>
+    </message>
+    <message>
+        <source>The solidification simulation is calculating in its own window.</source>
+        <translation>Symulacja krzepnięcia trwa w osobnym oknie.</translation>
+    </message>
+    <message>
+        <source>A solidification simulation is running. Stop or cancel it in its window, then close.</source>
+        <translation>Trwa symulacja krzepnięcia. Zatrzymaj ją lub anuluj w jej oknie, a potem zamknij program.</translation>
+    </message>
+    <message>
+        <source>&amp;Open solidification results...</source>
+        <translation>Otwórz &amp;wyniki symulacji krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Play the results file of a solidification simulation in a window of its own; no project is needed</source>
+        <translation>Odtwórz plik wyników symulacji krzepnięcia w osobnym oknie; projekt nie jest potrzebny</translation>
+    </message>
+    <message>
+        <source>Reading a results file of a solidification simulation...</source>
+        <translation>Wczytywanie pliku wyników symulacji krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished.</source>
+        <translation>Poczekaj, aż zakończy się bieżąca operacja.</translation>
+    </message>
+    <message>
+        <source>Open solidification results</source>
+        <translation>Otwórz wyniki symulacji krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Results files (*.h5);;All files (*)</source>
+        <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -3519,6 +4005,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Jednostka długości pliku: {unit}</translation>
     </message>
     <message>
+        <source>Length unit: {unit}, assumed</source>
+        <translation>Jednostka długości: {unit}, przyjęta domyślnie</translation>
+    </message>
+    <message>
         <source>Size: {x} × {y} × {z} mm</source>
         <translation>Wymiary: {x} × {y} × {z} mm</translation>
     </message>
@@ -3537,6 +4027,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Surface area: {area} cm²</source>
         <translation>Pole powierzchni: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Surface area: not available (the surface runs through itself)</source>
+        <translation>Pole powierzchni: niedostępne (powierzchnia przecina samą siebie)</translation>
     </message>
     <message>
         <source>Surface area: not available (separate bodies touch or overlap)</source>
@@ -3591,8 +4085,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
-        <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface is not that of the union. If a body inside another one is meant as a void, its normals must point into the void, or it is filled with metal; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
-        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Separate bodies of the model overlap; the analysis uses the union of the bodies, but the volume of the surface is not that of the union. A body whose normals point inwards can count as a void and is then cut out of the metal: if a void is meant as a body, reverse its normals. If a body inside another one is meant as a void, its normals must point into the void, or it is filled with metal; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
+        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa sumy brył, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Bryła, której normalne są skierowane do wewnątrz, może zostać uznana za pustkę i jest wtedy wycięta z metalu: jeśli pustka ma być bryłą, odwróć jej normalne. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. The analysis counts metal that is there twice only once, but the modulus is wrong where a part is turned inside out. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>
@@ -3944,6 +4438,22 @@ wall [mm]</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}).</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}).</translation>
+    </message>
+    <message>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong. Run the analysis again.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong.</source>
+        <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny.</translation>
+    </message>
+    <message>
+        <source>The analysis in row {row} of the Project panel ({date}) is current: show that one instead.</source>
+        <translation>Analiza w wierszu {row} panelu Projekt ({date}) jest aktualna: wyświetl ją zamiast tej.</translation>
+    </message>
+    <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>
         <translation>Nie obliczono: analiza została zapisana przed dodaniem modułu</translation>
     </message>
@@ -3987,7 +4497,653 @@ wall [mm]</source>
     </message>
 </context>
 <context>
+    <name>SolidificationDialog</name>
+    <message>
+        <source>Choose the input file</source>
+        <translation>Wybierz plik danych</translation>
+    </message>
+    <message>
+        <source>Input files (*.toml);;All files (*)</source>
+        <translation>Pliki danych (*.toml);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Choose the foundry profile</source>
+        <translation>Wybierz profil odlewni</translation>
+    </message>
+    <message>
+        <source>Choose the folder of the public materials</source>
+        <translation>Wybierz folder materiałów publicznych</translation>
+    </message>
+    <message>
+        <source>Choose the results file</source>
+        <translation>Wybierz plik wyników</translation>
+    </message>
+    <message>
+        <source>Results files (*.h5);;All files (*)</source>
+        <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>{name} already exists in the folder {folder}. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje w folderze {folder}. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Cancel the simulation</source>
+        <translation>Anuluj symulację</translation>
+    </message>
+    <message>
+        <source>The simulation ends without a result, and no results file is written. Cancel it?</source>
+        <translation>Symulacja zakończy się bez wyniku, a plik wyników nie powstanie. Anulować ją?</translation>
+    </message>
+    <message>
+        <source>This installation has no public materials, on which a foundry profile builds. Choose their folder first. An empty folder is enough when the profile has every material of the run.</source>
+        <translation>Ta instalacja nie ma materiałów publicznych, na których opiera się profil odlewni. Najpierw wybierz ich folder. Wystarczy pusty folder, jeśli profil ma wszystkie materiały potrzebne do obliczeń.</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>Najpierw otwórz lub utwórz projekt.</translation>
+    </message>
+    <message>
+        <source>The project has unsaved changes. The simulation reads the file, so save the project first.</source>
+        <translation>Projekt ma niezapisane zmiany. Symulacja czyta plik, więc najpierw zapisz projekt.</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished.</source>
+        <translation>Poczekaj, aż zakończy się bieżąca operacja.</translation>
+    </message>
+    <message>
+        <source>Canceled. No results file was written.</source>
+        <translation>Anulowano. Nie zapisano pliku wyników.</translation>
+    </message>
+    <message>
+        <source>The estimate was canceled.</source>
+        <translation>Anulowano szacowanie.</translation>
+    </message>
+    <message>
+        <source>Choose the input file, then estimate the run.</source>
+        <translation>Wybierz plik danych, a potem oszacuj obliczenia.</translation>
+    </message>
+    <message>
+        <source>The project was changed after this simulation. The result is for the project as it was before.</source>
+        <translation>Projekt został zmieniony po tej symulacji. Wynik dotyczy projektu sprzed zmiany.</translation>
+    </message>
+    <message>
+        <source>The project was changed after the estimate. Estimate again before you start.</source>
+        <translation>Projekt został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>Estimate the run first. Nothing is simulated yet.</source>
+        <translation>Najpierw oszacuj obliczenia. Szacowanie nie uruchamia symulacji.</translation>
+    </message>
+    <message>
+        <source>The run cannot start, because inputs are missing.</source>
+        <translation>Symulacji nie można rozpocząć, ponieważ brakuje danych.</translation>
+    </message>
+    <message>
+        <source>Check the estimate, the warnings and the values, then start.</source>
+        <translation>Sprawdź oszacowanie, ostrzeżenia i wartości, a potem rozpocznij symulację.</translation>
+    </message>
+    <message>
+        <source>Canceling...</source>
+        <translation>Anulowanie...</translation>
+    </message>
+    <message>
+        <source>Stopping after the current time step. The result is kept.</source>
+        <translation>Zatrzymywanie po bieżącym kroku czasowym. Wynik zostanie zachowany.</translation>
+    </message>
+    <message>
+        <source>Starting...</source>
+        <translation>Uruchamianie...</translation>
+    </message>
+    <message>
+        <source>The model is prepared again for the run. {stage}</source>
+        <translation>Model jest ponownie przygotowywany do symulacji. {stage}</translation>
+    </message>
+    <message>
+        <source>Too late to cancel: the result is being saved or is ready.</source>
+        <translation>Za późno na anulowanie: wynik jest zapisywany albo jest już gotowy.</translation>
+    </message>
+    <message>
+        <source>Stop or cancel the calculation before you close this window.</source>
+        <translation>Zatrzymaj lub anuluj obliczenia, zanim zamkniesz to okno.</translation>
+    </message>
+    <message>
+        <source>The results file {file} was written.</source>
+        <translation>Zapisano plik wyników {file}.</translation>
+    </message>
+    <message>
+        <source>Another program made {file} during the run, and that file was kept.</source>
+        <translation>W trakcie obliczeń inny program utworzył plik {file} i ten plik pozostał bez zmian.</translation>
+    </message>
+    <message>
+        <source>Solidification simulation</source>
+        <translation>Symulacja krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: the result is only in the results file.</source>
+        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: wynik jest tylko w pliku wyników.</translation>
+    </message>
+    <message>
+        <source>Project:</source>
+        <translation>Projekt:</translation>
+    </message>
+    <message>
+        <source>Input file:</source>
+        <translation>Plik danych:</translation>
+    </message>
+    <message>
+        <source>Foundry profile:</source>
+        <translation>Profil odlewni:</translation>
+    </message>
+    <message>
+        <source>Public materials:</source>
+        <translation>Materiały publiczne:</translation>
+    </message>
+    <message>
+        <source>Results file:</source>
+        <translation>Plik wyników:</translation>
+    </message>
+    <message>
+        <source>not chosen</source>
+        <translation>nie wybrano</translation>
+    </message>
+    <message>
+        <source>Choose &amp;input file...</source>
+        <translation>Wybierz plik &amp;danych...</translation>
+    </message>
+    <message>
+        <source>Choose &amp;profile...</source>
+        <translation>Wybierz &amp;profil...</translation>
+    </message>
+    <message>
+        <source>Choose public &amp;materials...</source>
+        <translation>Wybierz &amp;materiały publiczne...</translation>
+    </message>
+    <message>
+        <source>Choose &amp;results file...</source>
+        <translation>Wybierz plik &amp;wyników...</translation>
+    </message>
+    <message>
+        <source>&amp;Estimate</source>
+        <translation>&amp;Oszacuj</translation>
+    </message>
+    <message>
+        <source>&amp;Start simulation</source>
+        <translation>&amp;Rozpocznij symulację</translation>
+    </message>
+    <message>
+        <source>&amp;View results</source>
+        <translation>Pokaż wy&amp;niki</translation>
+    </message>
+    <message>
+        <source>Stop and &amp;keep the result so far</source>
+        <translation>&amp;Zatrzymaj i zachowaj dotychczasowy wynik</translation>
+    </message>
+    <message>
+        <source>&amp;Cancel without a result</source>
+        <translation>&amp;Anuluj bez wyniku</translation>
+    </message>
+    <message>
+        <source>Progress of the simulation</source>
+        <translation>Postęp symulacji</translation>
+    </message>
+    <message>
+        <source>Estimate, warnings and result</source>
+        <translation>Oszacowanie, ostrzeżenia i wynik</translation>
+    </message>
+    <message>
+        <source>Writing the results file...</source>
+        <translation>Zapisywanie pliku wyników...</translation>
+    </message>
+    <message>
+        <source>Missing inputs, in English ({count}):</source>
+        <translation>Brakujące dane, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>Write the inputs into the input file and the material data into the foundry profile, then estimate again. No value has a default.</source>
+        <translation>Wpisz dane do pliku danych, a dane materiałowe do profilu odlewni, i oszacuj ponownie. Żadna wartość nie jest przyjmowana domyślnie.</translation>
+    </message>
+    <message>
+        <source>Estimate:</source>
+        <translation>Oszacowanie:</translation>
+    </message>
+    <message>
+        <source>The memory is that of the simulation only. The program needs several hundred MB more.</source>
+        <translation>To pamięć samej symulacji. Program potrzebuje kilkuset MB więcej.</translation>
+    </message>
+    <message>
+        <source>Material values:</source>
+        <translation>Wartości materiałowe:</translation>
+    </message>
+    <message>
+        <source>The command mrf set-alloy sets it in the project, with the option --public-materials.</source>
+        <translation>W projekcie ustawia go polecenie mrf set-alloy z opcją --public-materials.</translation>
+    </message>
+    <message>
+        <source>Material &gt; Alloy sets it in the project.</source>
+        <translation>W projekcie ustawia go menu Materiał &gt; Stop.</translation>
+    </message>
+    <message>
+        <source>Orientation &gt; Mold top sets it in the project.</source>
+        <translation>W projekcie ustawia go menu Orientacja &gt; Góra formy.</translation>
+    </message>
+    <message>
+        <source>It is the table [outer.open_metal] of the input file, with the keys {keys}.</source>
+        <translation>To tabela [outer.open_metal] pliku danych z kluczami {keys}.</translation>
+    </message>
+    <message>
+        <source>There are no warnings.</source>
+        <translation>Brak ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>Warnings, in English ({count}):</source>
+        <translation>Ostrzeżenia, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>Pouring temperature</source>
+        <translation>Temperatura zalewania</translation>
+    </message>
+    <message>
+        <source>Mold temperature</source>
+        <translation>Temperatura formy</translation>
+    </message>
+    <message>
+        <source>{sizes} mm (minimum / maximum side)</source>
+        <translation>{sizes} mm (strona minimum / maksimum)</translation>
+    </message>
+    <message>
+        <source>{size} mm on every side</source>
+        <translation>{size} mm z każdej strony</translation>
+    </message>
+    <message>
+        <source>Sand thickness</source>
+        <translation>Grubość masy</translation>
+    </message>
+    <message>
+        <source>Mold above the open top</source>
+        <translation>Forma nad otwartą górną powierzchnią</translation>
+    </message>
+    <message>
+        <source>{time}, or when all metal is solid</source>
+        <translation>{time} albo gdy cały metal zakrzepnie</translation>
+    </message>
+    <message>
+        <source>End of the run</source>
+        <translation>Koniec symulacji</translation>
+    </message>
+    <message>
+        <source>Voxel size</source>
+        <translation>Rozmiar woksela</translation>
+    </message>
+    <message>
+        <source>The top of the casting is open.</source>
+        <translation>Górna powierzchnia odlewu jest otwarta.</translation>
+    </message>
+    <message>
+        <source>Open metal surface</source>
+        <translation>Otwarta powierzchnia metalu</translation>
+    </message>
+    <message>
+        <source>unit {unit}</source>
+        <translation>jednostka {unit}</translation>
+    </message>
+    <message>
+        <source>open top</source>
+        <translation>otwarta górna powierzchnia</translation>
+    </message>
+    <message>
+        <source>Body {name}</source>
+        <translation>Bryła {name}</translation>
+    </message>
+    <message>
+        <source>Thermocouple {name}</source>
+        <translation>Termopara {name}</translation>
+    </message>
+    <message>
+        <source>sources: {keys}</source>
+        <translation>źródła: {keys}</translation>
+    </message>
+    <message>
+        <source>no source</source>
+        <translation>brak źródła</translation>
+    </message>
+    <message>
+        <source>No foundry profile is chosen.</source>
+        <translation>Nie wybrano profilu odlewni.</translation>
+    </message>
+    <message>
+        <source>The folder {folder}, chosen for the public materials, has no material files.</source>
+        <translation>Folder {folder}, wybrany dla materiałów publicznych, nie zawiera plików materiałów.</translation>
+    </message>
+    <message>
+        <source>The public materials are those of the folder {folder}.</source>
+        <translation>Materiały publiczne pochodzą z folderu {folder}.</translation>
+    </message>
+    <message>
+        <source>Time steps up to the end of the run: {count} of {step} s</source>
+        <translation>Kroki czasowe do końca symulacji: {count} po {step} s</translation>
+    </message>
+    <message>
+        <source>More warnings can come with the result.</source>
+        <translation>Razem z wynikiem mogą pojawić się kolejne ostrzeżenia.</translation>
+    </message>
+    <message>
+        <source>Casting in voxels</source>
+        <translation>Odlew w wokselach</translation>
+    </message>
+    <message>
+        <source>Inputs:</source>
+        <translation>Dane:</translation>
+    </message>
+    <message>
+        <source>{value}, from the foundry profile</source>
+        <translation>{value}, z profilu odlewni</translation>
+    </message>
+    <message>
+        <source>{coefficient} W/(m2*K), environment {temperature}, {source}</source>
+        <translation>{coefficient} W/(m2*K), otoczenie {temperature}, {source}</translation>
+    </message>
+    <message>
+        <source>plane of symmetry</source>
+        <translation>płaszczyzna symetrii</translation>
+    </message>
+    <message>
+        <source>no heat passes</source>
+        <translation>brak przepływu ciepła</translation>
+    </message>
+    <message>
+        <source>Side {name}</source>
+        <translation>Strona {name}</translation>
+    </message>
+    <message>
+        <source>alloy</source>
+        <translation>stop</translation>
+    </message>
+    <message>
+        <source>sand</source>
+        <translation>masa formierska</translation>
+    </message>
+    <message>
+        <source>riser</source>
+        <translation>nadlew</translation>
+    </message>
+    <message>
+        <source>gating system</source>
+        <translation>układ wlewowy</translation>
+    </message>
+    <message>
+        <source>chill</source>
+        <translation>ochładzalnik</translation>
+    </message>
+    <message>
+        <source>sleeve</source>
+        <translation>otulina</translation>
+    </message>
+    <message>
+        <source>core</source>
+        <translation>rdzeń</translation>
+    </message>
+    <message>
+        <source>Contact of the alloy with {name}: {values}</source>
+        <translation>Styk stopu z {name}: {values}</translation>
+    </message>
+    <message>
+        <source>{low} to {high}</source>
+        <translation>{low} do {high}</translation>
+    </message>
+    <message>
+        <source>{range} by volume</source>
+        <translation>{range} objętościowo</translation>
+    </message>
+    <message>
+        <source>{range} by mass</source>
+        <translation>{range} masowo</translation>
+    </message>
+    <message>
+        <source>{values} from {low} to {high}</source>
+        <translation>{values} od {low} do {high}</translation>
+    </message>
+    <message>
+        <source>{value} (only checked)</source>
+        <translation>{value} (tylko sprawdzane)</translation>
+    </message>
+    <message>
+        <source>solid density</source>
+        <translation>gęstość fazy stałej</translation>
+    </message>
+    <message>
+        <source>liquid density</source>
+        <translation>gęstość fazy ciekłej</translation>
+    </message>
+    <message>
+        <source>liquidus</source>
+        <translation>likwidus</translation>
+    </message>
+    <message>
+        <source>solidus</source>
+        <translation>solidus</translation>
+    </message>
+    <message>
+        <source>melting temperature</source>
+        <translation>temperatura topnienia</translation>
+    </message>
+    <message>
+        <source>solid fraction</source>
+        <translation>udział fazy stałej</translation>
+    </message>
+    <message>
+        <source>latent heat</source>
+        <translation>ciepło utajone</translation>
+    </message>
+    <message>
+        <source>enthalpy</source>
+        <translation>entalpia</translation>
+    </message>
+    <message>
+        <source>specific heat</source>
+        <translation>ciepło właściwe</translation>
+    </message>
+    <message>
+        <source>thermal conductivity</source>
+        <translation>przewodność cieplna</translation>
+    </message>
+    <message>
+        <source>heat transfer coefficient</source>
+        <translation>współczynnik wymiany ciepła</translation>
+    </message>
+    <message>
+        <source>Result:</source>
+        <translation>Wynik:</translation>
+    </message>
+    <message>
+        <source>The simulation has ended, but its results file was not written, so only the summary below is left. {reason}</source>
+        <translation>Symulacja się zakończyła, ale pliku wyników nie zapisano, więc zostało tylko podsumowanie poniżej. {reason}</translation>
+    </message>
+    <message>
+        <source>This came while the results file was being written. {file} can be missing, or it can still be the earlier file that was to be replaced: check its time before you use it.</source>
+        <translation>Stało się to podczas zapisywania pliku wyników. Pliku {file} może nie być albo może to być nadal wcześniejszy plik, który miał zostać zastąpiony: przed użyciem sprawdź jego czas zapisu.</translation>
+    </message>
+    <message>
+        <source>{file} was changed after the estimate. Estimate again before you start.</source>
+        <translation>{file}: zawartość zmieniła się po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The project {file} was not found. It may have been moved, renamed or deleted. Put the file back, or open the project from its new place, then estimate again.</source>
+        <translation>Nie znaleziono projektu {file}. Plik mógł zostać przeniesiony lub usunięty albo dostać inną nazwę. Przywróć plik albo otwórz projekt z nowego miejsca, a potem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The folder {folder}, chosen for the results file, was not found. Create the folder or choose another results file, then start the simulation.</source>
+        <translation>Nie znaleziono folderu {folder}, wybranego dla pliku wyników. Utwórz ten folder albo wybierz inny plik wyników, a potem rozpocznij symulację.</translation>
+    </message>
+    <message>
+        <source>The input file cannot be used. The reason is below.</source>
+        <translation>Nie można użyć pliku danych. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The folder {folder} cannot be used as the public materials. Choose another one. The reason is below.</source>
+        <translation>Folderu {folder} nie można użyć jako materiałów publicznych. Wybierz inny. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The folder {folder}, chosen for the public materials, and the foundry profile do not fit together. Check both. The reason is below.</source>
+        <translation>Folder {folder}, wybrany dla materiałów publicznych, i profil odlewni nie pasują do siebie. Sprawdź oba foldery. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The foundry profile cannot be used. The reason is below.</source>
+        <translation>Nie można użyć profilu odlewni. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The results file would need up to {size} MB, more than the largest one, {limit} MB. Give fewer output_times_s or thermocouples, a shorter end_time_s or a larger spacing_m in the input file.</source>
+        <translation>Plik wyników zająłby do {size} MB, a największy dozwolony ma {limit} MB. Podaj w pliku danych mniej wartości output_times_s lub termopar, krótszy end_time_s albo większy spacing_m.</translation>
+    </message>
+    <message>
+        <source>There is not enough free disk space for the results file.</source>
+        <translation>Na dysku jest za mało wolnego miejsca na plik wyników.</translation>
+    </message>
+    <message>
+        <source>This installation cannot write results files, because a component is missing.</source>
+        <translation>Ta instalacja nie może zapisywać plików wyników, ponieważ brakuje w niej składnika.</translation>
+    </message>
+    <message>
+        <source>The grid would have too many voxels. Check the unit of every body and of the casting, and spacing_m and sand_thickness_m, both in meters, in the input file.</source>
+        <translation>Siatka miałaby za dużo wokseli. Sprawdź jednostkę każdej bryły i odlewu oraz spacing_m i sand_thickness_m w pliku danych, oba w metrach.</translation>
+    </message>
+    <message>
+        <source>The results file cannot be written there. Choose another one. The reason is below.</source>
+        <translation>Pliku wyników nie można tam zapisać. Wybierz inny. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The simulation cannot use these inputs. The reason is below.</source>
+        <translation>Symulacja nie może użyć tych danych. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>Temperatures in the input file are in K, not in °C.</source>
+        <translation>Temperatury w pliku danych są w K, a nie w °C.</translation>
+    </message>
+    <message>
+        <source>Details, in English:</source>
+        <translation>Szczegóły, po angielsku:</translation>
+    </message>
+</context>
+<context>
+    <name>SolidificationResultsWindow</name>
+    <message>
+        <source>Open results file</source>
+        <translation>Otwórz plik wyników</translation>
+    </message>
+    <message>
+        <source>Results files (*.h5);;All files (*)</source>
+        <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Temperature</source>
+        <translation>Temperatura</translation>
+    </message>
+    <message>
+        <source>Solid fraction</source>
+        <translation>Udział fazy stałej</translation>
+    </message>
+    <message>
+        <source>{file} is still being read. Close the window when it has been read.</source>
+        <translation>Trwa wczytywanie pliku {file}. Zamknij okno, gdy się zakończy.</translation>
+    </message>
+    <message>
+        <source>Reading {file}...</source>
+        <translation>Wczytywanie pliku {file}...</translation>
+    </message>
+    <message>
+        <source>{file} was not opened. {reason}</source>
+        <translation>Nie otwarto pliku {file}. {reason}</translation>
+    </message>
+    <message>
+        <source>This installation cannot read results files, because it has no h5py component.</source>
+        <translation>Ta instalacja nie może czytać plików wyników, ponieważ brakuje w niej składnika h5py.</translation>
+    </message>
+    <message>
+        <source>It was made by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
+        <translation>Plik utworzono w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
+    </message>
+    <message>
+        <source>This version of mrFOUNDRY does not read its format. Run the simulation again.</source>
+        <translation>Ta wersja mrFOUNDRY nie czyta formatu tego pliku. Wykonaj symulację ponownie.</translation>
+    </message>
+    <message>
+        <source>It holds {size} MB of data, more than the {limit} MB that can be read.</source>
+        <translation>Plik zawiera {size} MB danych, więcej niż {limit} MB, które można wczytać.</translation>
+    </message>
+    <message>
+        <source>It is damaged or is not a results file of a solidification run.</source>
+        <translation>Plik jest uszkodzony lub nie jest plikiem wyników symulacji krzepnięcia.</translation>
+    </message>
+    <message>
+        <source>There is not enough memory to read it. Close other programs.</source>
+        <translation>Za mało pamięci, aby wczytać plik. Zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>Simulation of the heat flow, not compared with measured castings.</source>
+        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach.</translation>
+    </message>
+    <message>
+        <source>Only the metal is shown, without the mold.</source>
+        <translation>Pokazany jest tylko metal, bez formy.</translation>
+    </message>
+    <message>
+        <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>
+        <translation>Symulację zatrzymano przed końcem, w chwili {time}. Ostatnia klatka pokazuje tę chwilę, a nie zadany czas końcowy.</translation>
+    </message>
+    <message>
+        <source>The run ended at {time}, before all metal was solid.</source>
+        <translation>Symulacja zakończyła się w chwili {time}, zanim cały metal zakrzepł.</translation>
+    </message>
+    <message>
+        <source>The file does not say how the run was prepared, so warnings of the run can be missing.</source>
+        <translation>Plik nie zawiera informacji o przygotowaniu symulacji, więc może w nim brakować jej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>&amp;Open results file...</source>
+        <translation>O&amp;twórz plik wyników...</translation>
+    </message>
+    <message>
+        <source>&amp;Quantity:</source>
+        <translation>Wi&amp;elkość:</translation>
+    </message>
+    <message>
+        <source>The 3D view is not available: this computer does not support OpenGL {version}. Install or update the graphics card driver.</source>
+        <translation>Widok 3D jest niedostępny: ten komputer nie obsługuje OpenGL {version}. Zainstaluj lub zaktualizuj sterownik karty graficznej.</translation>
+    </message>
+    <message>
+        <source>Solidification results</source>
+        <translation>Wyniki krzepnięcia</translation>
+    </message>
+    <message>
+        <source>No results file is open.</source>
+        <translation>Nie otwarto żadnego pliku wyników.</translation>
+    </message>
+    <message>
+        <source>{file} - Solidification results</source>
+        <translation>{file} - Wyniki krzepnięcia</translation>
+    </message>
+    <message>
+        <source>File: {file}</source>
+        <translation>Plik: {file}</translation>
+    </message>
+    <message>
+        <source>Warnings in the file, in English ({count}):</source>
+        <translation>Ostrzeżenia w pliku, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>The file holds no warnings.</source>
+        <translation>Plik nie zawiera ostrzeżeń.</translation>
+    </message>
+</context>
+<context>
     <name>SolidificationTexts</name>
+    <message>
+        <source>Reading the models of the other bodies...</source>
+        <translation>Wczytywanie modeli pozostałych brył...</translation>
+    </message>
     <message>
         <source>Reading the casting model...</source>
         <translation>Wczytywanie modelu odlewu...</translation>

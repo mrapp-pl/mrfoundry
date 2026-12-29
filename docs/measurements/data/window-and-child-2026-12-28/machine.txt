@@ -1,0 +1,12 @@
+6.18.44-fc-v5796
+Ubuntu 24.04.5 LTS
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) Processor @ 2.10GHz
+MemTotal:       16473216 kB
+Python 3.13.18 NumPy 2.5.5 SciPy 1.18.1
+main at 258e1f5f; mrf analyze with the spacing in mm:
+tiny block 8; block_5e6 block 0.841; block_3e7 block 0.4633; block_625k block 1.687; block_1e6 block 1.432;
+block_3e6_h block 1.0; plate_5e6 tilted_plate 0.971; plate_1e7 tilted_plate 0.7717; plate_1e6 tilted_plate 1.659;
+housing_42e6 housing_turned 1.0098; housing_81e6 housing_turned 0.8139; housing_8e6 housing_turned 1.749;
+large_step large.step 1.37; large_step_1e6 large.step 2.327; large_stl large.stl 1.37; large_bodies blarge.stl 1.37;
+usual_stl usual.stl 1.46; usual_bodies busual.stl 1.46
