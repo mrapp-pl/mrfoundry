@@ -1169,6 +1169,7 @@ def _outcome(rows: SolidificationRows) -> str:
 def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> list[str]:
     """The printed lines of a result, without its warnings and the voxel size."""
     from mrfoundry.workflow import compare_risers_with_casting
+    from mrfoundry.workflow.solidification import SEPARATE_CASTINGS_QUANTITY
 
     inputs = run.provenance["inputs"]
     lines = [
@@ -1205,8 +1206,9 @@ def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> li
         else:
             text = f"{body.unfinished_percent} % not solid at the end"
         lines.append(f"{label} {text}, volume {body.volume_cm3} cm3")
+    separate = any(w.quantity == SEPARATE_CASTINGS_QUANTITY for w in run.warnings)
     for comparison in compare_risers_with_casting(run.bodies, run.result.end_time_s):
-        early = comparison.describe_early()
+        early = comparison.describe_early(separate_castings=separate)
         if early is not None:
             lines.append(f"note on body {comparison.name}: {early}")
     if rows.last_place is not None:
