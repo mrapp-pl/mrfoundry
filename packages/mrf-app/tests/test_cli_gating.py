@@ -15,6 +15,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -29,7 +30,7 @@ from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
 from mrfoundry.app.gating_input_file import read_gating_input_file
 from mrfoundry.app.gating_rows import GatingQuantity, GatingRows, MissingSizing, gating_rows
 from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.core.validity import Result
+from mrfoundry.core.validity import Result, WarningCode
 from mrfoundry.project import MoldOrientation, Project, load_project, save_project
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, build_versions
 from mrfoundry.report.gating_page import render_gating_page
@@ -149,6 +150,13 @@ def project(bare_project: Path, capsys: pytest.CaptureFixture[str]) -> Path:
     return bare_project
 
 
+_GATING_RATIO_WITHOUT_SOURCE = (
+    "this value was given without a source, so the result has low confidence: gating ratio "
+    "(gating_ratio); enter the BibTeX key of the source in the source_keys of the field in "
+    "parentheses"
+)
+
+
 def _changed(*changes: tuple[str, str]) -> str:
     """:data:`INPUTS` with every first text, found exactly once, replaced by the second."""
     text = INPUTS
@@ -230,7 +238,12 @@ def test_every_row_warning_and_source_key_is_printed(
     assert "FakeFilter2000" in result.source_keys
     # The riser volumes, the ingate level and the missing source each give a warning.
     assert len(result.warnings) >= 3
-    assert err.splitlines() == [f"warning: {warning.message}" for warning in result.warnings]
+    (missing,) = [w for w in result.warnings if w.code is WarningCode.MISSING_SOURCE]
+    texts = [
+        _GATING_RATIO_WITHOUT_SOURCE if warning is missing else warning.message
+        for warning in result.warnings
+    ]
+    assert err.splitlines() == [f"warning: {text}" for text in texts]
     assert printed["warnings"] == str(len(result.warnings))
     assert "not validated against measured pours" in printed["model"]
     assert printed["stored"] == "nothing is stored in the project"
@@ -476,6 +489,7 @@ def test_the_warnings_of_the_model_import_are_printed_and_written(
     real = workflow.import_casting_model_from_project
 
     class _Warning:
+        code = "fictitious"
         message = "fictitious import warning"
 
     class _Imported:
@@ -634,6 +648,8 @@ def test_warnings_with_the_same_text_are_printed_with_their_code(
     assert lines == [
         f"warning: {warning.code.value}: {warning.message}"
         if warning in mold
+        else f"warning: {_GATING_RATIO_WITHOUT_SOURCE}"
+        if warning.code is WarningCode.MISSING_SOURCE
         else f"warning: {warning.message}"
         for warning in warnings
     ]
@@ -2007,3 +2023,34 @@ def test_entered_areas_larger_than_the_casting_are_in_every_output(
     (printed,) = pages  # the PDF is made from it
     for text in (page.read_text("utf-8"), printed):
         assert html.escape(message) in text
+
+
+@pytest.mark.parametrize("pour_time", [SQRT_MASS, CHART.replace("[10.0, 20.0]", "[1.0, 20.0]")])
+def test_the_values_without_a_source_share_one_line_with_their_fields(
+    project: Path, capsys: pytest.CaptureFixture[str], pour_time: str
+) -> None:
+    # Issue #3044: seven of ten lines said this before, in the names of the code.
+    given = _changed((MANUAL, pour_time)) + FILTERS + CAPACITY
+    text = re.sub(r"source_keys = \[.*?\]", "source_keys = []", given)
+    text = text.replace("verified = true", "verified = false")
+    inputs, data = _write(project, text), project.with_name("out.json")
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs, "--json", data)
+    assert code == cli.EXIT_OK, err
+    (line,) = [line for line in err.splitlines() if "without a source" in line]
+    listed = dict(re.findall(r"(?:: |, )([^,:()]+) \(([\w.]+)\)", line))
+    assert f"these {len(listed)} values were given without a source" in line
+    assert len(listed) == 9
+    printed = _lines(out)
+    assert printed["warnings"] == str(len(err.splitlines()))
+    for name, field in listed.items():
+        assert f"input {name}" in printed
+        # The field is where the file has the source keys.
+        value: object = tomllib.loads(text)
+        for key in field.split("."):
+            assert isinstance(value, dict)
+            value = value[key]
+        assert isinstance(value, dict)
+        assert value["source_keys"] == []
+    # The JSON file keeps one warning for each value.
+    written = json.loads(data.read_text("utf-8"))["warnings"]
+    assert len([w for w in written if w["code"] == "missing_source"]) == 9
