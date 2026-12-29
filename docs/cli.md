@@ -762,6 +762,7 @@ min prominence: 6.928 mm
 zones: 2
 zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
 zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
+radii: the largest sphere at a zone can have a radius up to 3.464 mm larger than r because of the voxel grid
 necks: 1
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here)
 volumes: exact, from the part of every voxel that is metal
@@ -882,16 +883,20 @@ in assembly coordinates, a position takes more (`12021`, not `12020`).
 
 Per zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
 modulus `M` of the zone, the cooling area and the contact area, the shape factor `k` and the number
-of warnings of the zone. A value that is missing is printed as `-`: zone 1 above has no prominence,
-and the same holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for
-comparison only, not a classification of the shape. A zone that warns about its thick part also has
-`M thick part = ... mm` after `M`, the modulus to use for its riser. A zone that warns about
-undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that could as
-well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
-`--convergence`, `undecided:` lines give the same for the zones at h/2 when one warning stands for
-more than four of them. The `volumes:` line says whether the volumes are exact or counted in whole
-voxels, as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it
-joins and the neck radius.
+of warnings of the zone. `r` is taken at a voxel center, so it can be up to half a voxel diagonal
+below the radius of the largest inscribed sphere of the triangle mesh, and never above it; the
+`radii:` line gives that limit in millimeters. Here `r` is 18 mm where the radius is 20 mm. When the
+distances were not measured to the surface, or by an earlier version that could measure them to
+another surface, the line says that the uncertainty is not known. A value that is missing is printed
+as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when they cannot be
+determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
+that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
+its riser. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the
+share of its volume that could as well belong to those zones
+([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
+give the same for the zones at h/2 when one warning stands for more than four of them. The
+`volumes:` line says whether the volumes are exact or counted in whole voxels, as the `modulus
+volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
@@ -1133,7 +1138,7 @@ feed volume required: 604.536 cm3
 minimum riser volume: 2500 cm3
 source keys: FakeMargin2000, FakeShrinkage2000
 warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
-warning: the riser can give 0.0003136094866446012 m3 but the fed zone and the riser need 0.0006045364955482005 m3; the riser needs at least 0.0025 m3
+warning: the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; the riser needs at least 0.0025 m3
 warning: riser_feed_efficiency = 0.3 was given without a source (TODO(source)); the result has low confidence
 ```
 
@@ -1558,9 +1563,10 @@ wrote cube.h5
   `mrf solidify ... | tee log`, because a Ctrl-C in the terminal ends `tee` as well; `tee -i` goes on.
 - **`casting:` and `body ...:`** give the time and the volume of each metal body. Two risers in one
   model file, or a whole gating system, are one body with one time, that of the last of them: give each
-  riser a table `[[bodies]]` of its own. For a riser file with several bodies, a `warning:` before the
-  run says so. Chills, sleeves and cores have no line. The volume counts the
-  voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
+  riser a table `[[bodies]]` of its own. Two castings in one model have one time too, and every riser is
+  compared with it. For a riser file or a casting with several bodies, a `warning:` before the run says
+  so. Castings that a runner in the same model joins are one body and give no warning. Chills, sleeves
+  and cores have no line. The volume counts the voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
 - **`note on body ...:`** comes for each riser that was solid before the last voxel of the casting. It
   compares the calculated times, without a threshold, and is no verdict: another riser may feed the
   part that freezes later, and a small difference can come from the voxels.

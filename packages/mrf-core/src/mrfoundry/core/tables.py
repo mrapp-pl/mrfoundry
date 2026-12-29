@@ -22,6 +22,7 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from mrfoundry.core.limit_text import value_text
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 
@@ -213,7 +214,8 @@ class PiecewiseLinearTable(BaseModel):
             return Result[float | None](value=value, unit=self.y_unit)
         message = (
             f"{quantity} is tabulated only for {domain.format_bounds()}; "
-            f"{at}{domain.unit_suffix()} is outside the table and it is not extrapolated"
+            f"{value_text(at, domain.min, domain.max)}{domain.unit_suffix()} is outside the table "
+            "and it is not extrapolated"
         )
         warning = RuleWarning(
             code=WarningCode.OUT_OF_RANGE if math.isfinite(at) else WarningCode.NON_FINITE,
