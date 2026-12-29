@@ -21,6 +21,9 @@ window wider; a name that does not fit beside the button gets a row of its own. 
 texts keep the height they need at the width the window has. In a low window the list of warnings,
 which scrolls, gives way first.
 
+**Keyboard.** The camera keys of the main window act here too
+(:func:`~mrfoundry.app.main_window_camera.add_view_keys`). Tab goes down the window.
+
 **Warnings** are shown in English, as they are in the file. Everything else is translated.
 """
 
@@ -34,7 +37,7 @@ from typing import TYPE_CHECKING, Final
 
 import numpy as np
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, Signal
 from PySide6.QtGui import QCloseEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QComboBox,
@@ -216,6 +219,7 @@ class SolidificationResultsWindow(QWidget):
         if view_3d:
             # Here, because main_window loads every panel of the main window.
             from mrfoundry.app.main_window import View3D
+            from mrfoundry.app.main_window_camera import add_view_keys
 
             self.plotter = View3D(self)
             # pyvistaqt would add a dropped mesh file to the scene.
@@ -224,6 +228,7 @@ class SolidificationResultsWindow(QWidget):
             self.plotter.renderer.add_axes()
             self.plotter.render()
             layout.addWidget(self.plotter, 1)
+            add_view_keys(self, self.plotter)
         else:
             self.view_unavailable_label = self._text_label()
             self.view_unavailable_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -279,9 +284,11 @@ class SolidificationResultsWindow(QWidget):
         if beside:
             layout.removeWidget(label)
             top.insertWidget(1, label, 1)
+            QWidget.setTabOrder(self.open_button, label)
         else:
             top.removeWidget(label)
             layout.insertWidget(layout.indexOf(self.message_label), label)
+            QWidget.setTabOrder(self.quantity_combo, label)
 
     def _keep_texts_whole(self) -> None:
         """Place the texts for the present width and let the window be no lower than they need.
@@ -429,12 +436,18 @@ class SolidificationResultsWindow(QWidget):
         player.decimal_point = self._decimal_point
         player.retranslate_ui()
         self._player_place.addWidget(player)
+        # A new widget is last in the Tab order, but the player is above the warnings.
+        QWidget.setTabOrder(player.range_label, self.warnings_text)
         self.player = player
 
     def _remove_player(self) -> None:
         if self.player is None:
             return
         self.player.clear()
+        focused = self.focusWidget()
+        if focused is not None and self.player.isAncestorOf(focused):
+            # Qt would move the focus on to the warnings when the player is hidden.
+            self.open_button.setFocus()
         self._player_place.removeWidget(self.player)
         self.player.hide()
         self.player.deleteLater()
@@ -569,6 +582,9 @@ class SolidificationResultsWindow(QWidget):
         for item in range(self.quantity_combo.count()):
             name = self.quantity_name(self.quantity_combo.itemData(item))
             self.quantity_combo.setItemText(item, name)
+        if self.plotter is not None:
+            # The name that the view of the main window has.
+            self.plotter.setAccessibleName(QCoreApplication.translate("MainWindow", "3D view"))
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(
                 self.tr(

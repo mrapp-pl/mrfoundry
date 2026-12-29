@@ -3544,6 +3544,14 @@ Są już tylko w tym oknie. Aby je zapisać, zapisz projekt. Aby pracować dalej
     <message>
         <source>The analysis finished, but the program failed while it stored the result in the project {name}:
 {reason}
+Save the project first, then open it again to see whether the result was stored. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
+{reason}
+Najpierw zapisz projekt, a potem otwórz go ponownie, aby sprawdzić, czy wynik został zapisany. Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but the program failed while it stored the result in the project {name}:
+{reason}
 Open the project again to see whether the result was stored.</source>
         <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
 {reason}
@@ -3570,6 +3578,14 @@ The result is lost.</source>
         <translation>Analiza zakończyła się, ale nie udało się jej zapisać w projekcie {name}:
 {reason}
 Wynik przepadł.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
+Save the project first, then open it again to see the result. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Najpierw zapisz projekt, a potem otwórz go ponownie, aby zobaczyć wynik. Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
     </message>
     <message>
         <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
@@ -4789,6 +4805,18 @@ wall [mm]</source>
     <message>
         <source>Sand thickness</source>
         <translation>Grubość masy</translation>
+    </message>
+    <message>
+        <source>Direction that is up</source>
+        <translation>Kierunek do góry</translation>
+    </message>
+    <message>
+        <source>{direction}, from the input file</source>
+        <translation>{direction}, z pliku danych</translation>
+    </message>
+    <message>
+        <source>{direction}, the mold top of the project</source>
+        <translation>{direction}, góra formy z projektu</translation>
     </message>
     <message>
         <source>Mold above the open top</source>

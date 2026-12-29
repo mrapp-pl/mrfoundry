@@ -309,12 +309,14 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   [another reason](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project),
   for example because the file could not be written.
 - **"Cannot show analysis"** (with a project only): the result is stored in the project file, but
-  the app could not read the project back. Open the project again to see the result; the
+  the app could not read the project back. Open the project again to see the result. If the window
+  lists earlier analyses, the dialog says to save the project first (see below); the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
 - **"Analysis may not be stored"** (with a project only): the calculation finished, but the program
   failed or ran out of memory while it stored the result. Open the project again to see whether the
-  result is there; the
+  result is there. If the window lists earlier analyses, the dialog says to save the project first
+  (see below); the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
 - **"Analysis not stored"** (with a project only): another program (a second window or `mrf`)
@@ -332,6 +334,14 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
   as it is. Reopen the project, then analyze again.
+
+After "Cannot show analysis" and "Analysis may not be stored", the app does not know what the
+project file holds. If another program replaced it by an older state, only the window still holds the
+earlier analyses, and opening the project again without saving drops them without a question: the
+app does not count them as unsaved changes, because normally the file has them. **File > Save** adds
+the ones that the file lacks and keeps the new one, so save first, then open the project again.
+What kept the app from reading the file can also make the save fail. Then do not open the project
+again yet: remove the cause and save again.
 
 After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
 status bar then says what happened to the new analysis:
@@ -400,6 +410,8 @@ project: the result is only in the results file." [Solidification simulation](us
   the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. More warnings can come with the result. The memory is that of the simulation
   only: the program needs several hundred MB more.
+  With an open top, "Direction that is up" names the direction and whether it comes from the input file
+  or is the mold top of the project. It decides which surface is open.
   When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"
   and the run cannot start.
 - **Start simulation** starts the run of this estimate. It asks for the results file if none is chosen,
