@@ -1283,8 +1283,8 @@ def ingate_velocities(
     later work (ADR 0016 section 8).
 
     The velocity limit depends on the alloy family. For aluminum the literature gives about
-    0.5 m/s (TODO(source)); for cast steel and cast irons no verified value exists, so the caller states
-    whether the limit it passes is verified.
+    0.5 m/s (TODO(source)); for cast steel and cast irons no verified value exists, so
+    the caller states whether the limit it passes is verified.
 
     A velocity above the limit by no more than the rounding of a mesh volume
     (:data:`INGATE_VELOCITY_RTOL`, relative) counts as at the limit: ``exceeds_limit`` is
