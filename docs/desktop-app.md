@@ -773,7 +773,8 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   before the import turned triangles of the model, a line says not to take the result for the zones
   shown. From 625 000 voxels in the metal or 2.5 x 10^6 cells in the box around the
   solid, both at h, a question "Check
-  convergence (h/2)" asks first. The
+  convergence (h/2)" asks first. When the grid at h/2 would exceed the cell limit, the message
+  "Convergence check failed" says so at once, without the question. The
   check [can be canceled](#canceling-a-job) while it runs.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a

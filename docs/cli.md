@@ -929,7 +929,8 @@ route result: converged: every zone is fed on both grids or on none, and no larg
 ```
 
 The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The
-command then prints everything it found at h (the zones, the necks, the warnings and, with
+command then does not start the check and prints no `note:` about its time and memory. It prints
+everything it found at h (the zones, the necks, the warnings and, with
 `--riser-zone`, the feeding routes) without the `convergence:` part, and ends with this error and
 exit code 1:
 
