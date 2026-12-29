@@ -21,10 +21,11 @@ import importlib.util
 import logging
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 import pytest
 
@@ -296,14 +297,21 @@ def dispose_window() -> Callable[["QApplication", "QWidget"], None]:
 
 
 @pytest.fixture
-def child_jobs_in_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+def child_jobs_in_thread(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Run the child process jobs of the window in its worker thread instead.
 
     A test can then replace a function that such a job calls, in
     :mod:`mrfoundry.app.child_jobs`; a child process would import the real one. Everything around
-    the job stays real, but it cannot be canceled while it runs.
+    the job stays real, but once it runs it cannot be canceled: ``cancel`` returns ``False`` then,
+    as for a job that ends anyway.
+
+    It also saves the start of a process for every job, which takes longer than most jobs of the
+    tests. A file that is about what the window shows uses it for all its tests; a test there that
+    needs the process, for example to cancel a job, is marked ``real_child_process``.
     """
-    from mrfoundry.app import child_jobs
+    if request.node.get_closest_marker("real_child_process") is not None:
+        return
+    from mrfoundry.app import child_jobs, solidification_job, solidification_preview
 
     class Report:
         def __init__(self, job: child_jobs.ChildJob[Any], report_stage: Callable[[str], None]):
@@ -318,12 +326,23 @@ def child_jobs_in_thread(monkeypatch: pytest.MonkeyPatch) -> None:
         def wait_for_go_ahead(self) -> None:
             self._job._save_allowed = True
 
+        def temporary_path(self, _path: str) -> None:
+            """Only for the parent of a killed child process, which removes what is left."""
+
+    class Process:
+        def cancel(self) -> bool:
+            return False
+
     def run(job: child_jobs.ChildJob[Any], report_stage: Callable[[str], None]) -> Any:
+        job._process = cast(Any, Process())
         return job._job(Report(job, report_stage), *job._args)
 
     monkeypatch.setattr(child_jobs.ChildJob, "_run", run)
     # It adds an audit hook, which would stay for the whole test run.
-    monkeypatch.setattr(child_jobs, "_name_temporary_paths", lambda _report, _project: None)
+    for module in (child_jobs, solidification_job, solidification_preview):
+        monkeypatch.setattr(module, "_name_temporary_paths", lambda _report, _project: None)
+    # A job sets it for its process.
+    monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

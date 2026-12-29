@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _COARSE = AnalysisResolution(spacing_mm=5.0)
 _FINE = AnalysisResolution(spacing_mm=4.0)
@@ -235,7 +235,7 @@ def _replaced_text(tr: Callable[[str], str], title: str, report: Path, *, analys
 
 
 def _fail_to_write(monkeypatch: pytest.MonkeyPatch, project: Path) -> None:
-    """Let the second write fail; the child process has stored the new analysis before it."""
+    """Let the second write fail; the job has stored the new analysis before it."""
 
     def disk_full(*_args: Any, **_kwargs: Any) -> None:
         raise OSError(errno.ENOSPC, "No space left on device", str(project))

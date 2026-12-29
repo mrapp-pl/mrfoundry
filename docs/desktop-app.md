@@ -663,8 +663,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxel grid**: the number of cells along x, y and z.
 - **Voxels inside the solid**: how many voxels lie inside the casting.
 - **Thinnest wall**: shown as "(estimate)" when the app estimated it, with a plus-minus uncertainty
-  unless the estimate is fewer than four voxels across, or "(given)" when a thickness was supplied (in
-  the dialog "Analysis resolution", or with `mrf analyze`). Without a given thickness, it reads "not
+  unless the estimate is fewer than four voxels across or a warning names a narrow place, or
+  "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
+  `mrf analyze`). Without a given thickness, it reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
   solid or closes a gap between two parts of it, because then no reliable figure exists, and
   "not found" when no voxel center lies inside the solid, because the voxels are too large. The
@@ -860,7 +861,8 @@ status bar and in the project list.
   gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
-  them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
+  them (the thin-section check); a section next to a thicker one is not counted as a wall; the metal
+  has a narrow place that the thinnest-wall estimate misses, given with its thickness and coordinates; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole

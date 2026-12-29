@@ -130,8 +130,8 @@
         <translation>Wątki</translation>
     </message>
     <message>
-        <source>The distance field uses this number of threads; the other steps use one.</source>
-        <translation>Pole odległości używa tej liczby wątków; pozostałe kroki używają jednego.</translation>
+        <source>The distance field and the solidification simulation use this number of threads; the other steps use one.</source>
+        <translation>Pole odległości i symulacja krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.</translation>
     </message>
     <message>
         <source>&amp;All available threads</source>
@@ -1329,6 +1329,14 @@
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>The metal is only about {thickness} mm thick at ({place}) mm, a narrow place found on the surface of the model and not on the voxel grid, so the thinnest-wall estimate is too large there. The voxels are small enough for that place, so nothing has to be done for the grid.</source>
+        <translation>Metal ma tylko około {thickness} mm grubości w punkcie ({place}) mm. To wąskie miejsce znaleziono na powierzchni modelu, a nie na siatce wokseli, więc szacunek najcieńszej ścianki jest tam za duży. Woksele są wystarczająco małe dla tego miejsca, więc siatka nie wymaga zmian.</translation>
+    </message>
+    <message>
+        <source>The metal is only about {thickness} mm thick at ({place}) mm, a narrow place found on the surface of the model and not on the voxel grid, so the thinnest-wall estimate is too large there. If that place matters, give its thickness as the thinnest wall.</source>
+        <translation>Metal ma tylko około {thickness} mm grubości w punkcie ({place}) mm. To wąskie miejsce znaleziono na powierzchni modelu, a nie na siatce wokseli, więc szacunek najcieńszej ścianki jest tam za duży. Jeśli to miejsce jest istotne, podaj jego grubość jako najcieńszą ściankę.</translation>
     </message>
     <message>
         <source>{share} % of the surface lies on sections thinner than {thickness} mm; at most {limit} % is tolerated.</source>
@@ -4705,6 +4713,10 @@ wall [mm]</source>
     <message>
         <source>The project was changed after the estimate. Estimate again before you start.</source>
         <translation>Projekt został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The number of threads was changed after the estimate. Estimate again before you start.</source>
+        <translation>Liczba wątków została zmieniona po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>Estimate the run first. Nothing is simulated yet.</source>
