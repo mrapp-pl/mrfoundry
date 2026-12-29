@@ -137,8 +137,11 @@ _RAY_SHIFT_FRACTION: Final = (1e-9 * (math.sqrt(2.0) - 1.0), 1e-9 * (math.sqrt(3
 _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
 # Upper bound on the (edge, triangle) candidate pairs held at once by the overlap test, and
 # on the cell entries of its broad phase. Software limits on memory use.
-_PAIR_CHUNK: Final = 250_000
+_PAIR_CHUNK: Final = 2_000_000
 _MAX_CELL_ENTRIES: Final = 4_000_000
+# The same for the pairs of boxes that share a cell. Fewer at once take less time here, measured on
+# long facets, narrow rings and spheres.
+_BOX_PAIR_CHUNK: Final = 250_000
 # The estimate of the time of the broad phase: the cell entries of the boxes it counts pairs of, and
 # the comparisons of two boxes in the time one entry takes. Software parameters, measured.
 _COST_ENTRIES: Final = 300_000
@@ -1391,10 +1394,13 @@ def _shared_cells(
     if fine_b is None:
         left = np.searchsorted(keys_b, keys_a, side="left")
         return np.arange(len(keys_a)), left, np.searchsorted(keys_b, keys_a, side="right") - left
-    continued = _continued(cells_a)
-    entries, lefts, counts = [], [], []
+    # Often few of the cells hold a box of ``b``: look at the others no further.
+    place = np.minimum(np.searchsorted(keys_b, keys_a, side="left"), len(keys_b) - 1)
+    shared = np.flatnonzero(keys_b[place] == keys_a)
+    continued = _continued(cells_a)[shared]
+    entries, lefts, counts = [shared[:0]], [shared[:0]], [shared[:0]]
     for mask in range(8):
-        entry = np.flatnonzero(continued == mask)
+        entry = shared[continued == mask]
         if not len(entry):
             continue
         fine = 8 * keys_a[entry]
@@ -1432,7 +1438,9 @@ def _grid_pairs(
     start = 0
     while start < len(entry):
         offset = int(cumulative[start - 1]) if start > 0 else 0
-        stop = max(int(np.searchsorted(cumulative, offset + _PAIR_CHUNK, side="right")), start + 1)
+        stop = max(
+            int(np.searchsorted(cumulative, offset + _BOX_PAIR_CHUNK, side="right")), start + 1
+        )
         reps = counts[start:stop]
         first = np.repeat(left[start:stop], reps)
         local = np.arange(int(reps.sum())) - np.repeat(np.cumsum(reps) - reps, reps)

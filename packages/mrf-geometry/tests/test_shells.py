@@ -1042,6 +1042,7 @@ def test_a_shell_of_few_triangles_gives_the_same_result_without_a_grid(
     points = np.concatenate([random, both])
     if chunk is not None:
         monkeypatch.setattr(shells_module, "_PAIR_CHUNK", chunk)
+        monkeypatch.setattr(shells_module, "_BOX_PAIR_CHUNK", chunk)
     direct = shells_module._enclosures(points, shell, 1.0)
     monkeypatch.setattr(shells_module, "_FEW_TRIANGLES", 0)
     np.testing.assert_array_equal(direct, shells_module._enclosures(points, shell, 1.0))
@@ -1536,7 +1537,7 @@ def test_box_pairs_come_once_each(
     tolerance_m: float, chunk: int, cap: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Boxes over many cells share more than one cell with each other (issue #2695).
-    monkeypatch.setattr(shells_module, "_PAIR_CHUNK", chunk)
+    monkeypatch.setattr(shells_module, "_BOX_PAIR_CHUNK", chunk)
     monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", cap)
     rng = np.random.default_rng(7)
 
