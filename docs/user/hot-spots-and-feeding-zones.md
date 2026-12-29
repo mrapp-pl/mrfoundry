@@ -391,33 +391,46 @@ with its hot spot, for example "Hot spot 1 at h, position X; Y; Z mm", and those
 casting with "Grid at h" or "Grid at h/2". The position is always that of the named hot spot. The
 comparison warnings are:
 
-- **The number of hot spots changes** when the spacing is halved. "The number of hot spots
-  changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer
-  voxel spacing."
-- **A hot spot has no counterpart** on the other grid. "A hot spot found at one voxel spacing
-  has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel
-  spacing." In front of it stands, for example, "Hot spot 3 at h/2, position X; Y; Z mm".
-- **A position moves.** "When the voxel spacing is halved, a hot spot lies N mm from where
-  the finer grid places it, more than the two voxel sizes allow; its position depends on the
-  grid. Use the finer voxel spacing." In front of it stands, for example, "Hot spot 1 at h,
-  position X; Y; Z mm, matched with hot spot 2 at h/2".
+- **The number of hot spots changes** when the spacing is halved. "The number of hot spots changes
+  when the voxel spacing is halved; the hot spots depend on the grid."
+- **A hot spot has no counterpart** on the other grid. "A hot spot found at one voxel spacing has no
+  counterpart at the other; the hot spots depend on the grid." In front of it stands, for example,
+  "Hot spot 3 at h/2, position X; Y; Z mm".
+- **A position moves.** "When the voxel spacing is halved, a hot spot lies N mm from where the finer
+  grid places it, more than the two voxel sizes allow; its position depends on the grid." In front
+  of it stands, for example, "Hot spot 1 at h, position X; Y; Z mm, matched with hot spot 2 at h/2".
 - **Two hot spots are joined on one grid only.** "A neck with a radius of N mm found at one voxel
-  spacing does not exist at the other; the necks depend on the grid. Use the finer voxel spacing." A
-  thin neck can be closed on the coarser grid, and then its zone cannot be fed through it. There is
-  no warning when only the neck between two zones is missing and the metal still joins them as
-  widely through other zones: where several zones meet around a point, the position of the grid
-  decides which of them touch. In front of it stands, for example, "Neck between zones 1 and 2 at
-  h/2 (zones 1 and 3 at h)": first the zones on the grid that has the neck, then the same two on the
-  other grid. The zone table shows the zones at `h`.
-- **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a
-  neck changes by N mm, more than the two voxel sizes allow; it depends on the grid. Use the finer
-  voxel spacing." In front of it stands, for example, "Neck between zones 1 and 2 at h (zones 1 and 2
-  at h/2)". When the widest way between the two zones leads through other zones, it is "Narrowest neck
-  on the widest way between zones 1 and 2 at h (zones 1 and 2 at h/2)" instead.
+  spacing does not exist at the other; the necks depend on the grid." A thin neck can be closed on
+  the coarser grid, and then its zone cannot be fed through it. There is no warning when only the
+  neck between two zones is missing and the metal still joins them as widely through other zones:
+  where several zones meet around a point, the position of the grid decides which of them touch. In
+  front of it stands, for example, "Neck between zones 1 and 2 at h/2 (zones 1 and 3 at h)": first
+  the zones on the grid that has the neck, then the same two on the other grid. The zone table shows
+  the zones at `h`.
+- **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a neck
+  changes by N mm, more than the two voxel sizes allow; it depends on the grid." In front of it
+  stands, for example, "Neck between zones 1 and 2 at h (zones 1 and 2 at h/2)". When the widest way
+  between the two zones leads through other zones, it is "Narrowest neck on the widest way between
+  zones 1 and 2 at h (zones 1 and 2 at h/2)" instead.
+
+Each of these texts ends with "Use the finer voxel spacing.", except in the case described below.
 
 With one of the first three warnings the app says "Result: the hot spots depend on the grid."; when
 only a neck differs, it says "Result: the necks depend on the grid." All of them mean the same thing:
-the result depends on the grid, so **use the finer voxel spacing** and check again. A comparison
+the result depends on the grid, so **use the finer voxel spacing** and check again.
+
+There is one exception: **a grid of the check joins separate bodies that have a gap between them in
+the model.** The finer grid can join two bodies that the coarser one keeps apart. With the finer
+spacing the check can then find no difference, but on one zone for two bodies. So the app does not
+advise the finer spacing here. Below the result it says "The grid at h/2 joins separate bodies that
+have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD
+or resolve it with the voxel grid: see the warning about the bodies." (or "The grid at h joins ...",
+or "Both grids join ..."), also when the check finds no difference. `mrf hot-spots` prints the same
+as `result note:`. If the bodies belong together, merge them in CAD; if the gap is meant, give a
+voxel spacing smaller than the gap. When only the grid at h joins the bodies, h/2 can be such a
+spacing: the warning about the bodies gives the width of the gap. Then check again.
+
+A comparison
 without these warnings means that the set of hot spots and the necks did not change between `h` and
 `h / 2` by more than the grids allow; it does not prove that the hot spots are where a casting
 engineer would put them, nor that the radius of a thin neck is accurate. The neck table of the app

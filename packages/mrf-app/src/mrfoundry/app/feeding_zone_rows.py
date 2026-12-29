@@ -40,7 +40,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
@@ -63,9 +63,13 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning, ModulusRecord
 from mrfoundry.workflow import FeedingZone
+
+if TYPE_CHECKING:
+    from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 
 __all__ = [
     "MISSING",
@@ -73,6 +77,7 @@ __all__ = [
     "POSITION_SEPARATOR",
     "NeckRow",
     "ZoneRow",
+    "grids_joining_bodies",
     "length_mm_text",
     "neck_rows",
     "position_mm_texts",
@@ -349,3 +354,21 @@ def without_repeated_wall(
         for warning in stored
         if warning.quantity != VOXELS_ACROSS_WALL_QUANTITY or _wall_count_key(warning) not in walls
     ]
+
+
+def grids_joining_bodies(result: HotSpotConvergence) -> tuple[str, ...]:
+    """The grids of the check (``h``, ``h/2``) that join separate bodies of the model.
+
+    Their hot spots are those of the joined shape, and a finer grid can join bodies that a coarser
+    one keeps apart (issue #2950). The warning about near bodies of each grid says which it joins.
+    """
+    return tuple(
+        grid
+        for grid, warnings in zip(("h", "h/2"), result.grid_warnings, strict=True)
+        if any(
+            warning.quantity == NEAR_BODIES_QUANTITY
+            and (read := read_near_bodies_message(warning.message)) is not None
+            and read.joined > 0
+            for warning in warnings
+        )
+    )
