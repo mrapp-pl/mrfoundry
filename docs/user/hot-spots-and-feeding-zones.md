@@ -427,7 +427,8 @@ have a gap between them in the model, so this result is about the joined shape. 
 or resolve it with the voxel grid: see the warning about the bodies." (or "The grid at h joins ...",
 or "Both grids join ..."), also when the check finds no difference. `mrf hot-spots` prints the same
 as `result note:`. If the bodies belong together, merge them in CAD; if the gap is meant, give a
-voxel spacing smaller than the gap. Then check again.
+voxel spacing smaller than the gap. When only the grid at h joins the bodies, h/2 can be such a
+spacing: the warning about the bodies gives the width of the gap. Then check again.
 
 A comparison
 without these warnings means that the set of hot spots and the necks did not change between `h` and

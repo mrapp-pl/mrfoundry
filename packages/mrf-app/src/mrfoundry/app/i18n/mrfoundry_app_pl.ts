@@ -529,11 +529,11 @@
     </message>
     <message>
         <source>Both grids join separate bodies that have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: see the warnings about the bodies.</source>
-        <translation>Obie siatki łączą osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zamknij szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenia o tych bryłach.</translation>
+        <translation>Obie siatki łączą osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zlikwiduj szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenia o tych bryłach.</translation>
     </message>
     <message>
         <source>The grid at {grid} joins separate bodies that have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: see the warning about the bodies.</source>
-        <translation>Siatka przy {grid} łączy osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zamknij szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenie o tych bryłach.</translation>
+        <translation>Siatka przy {grid} łączy osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zlikwiduj szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenie o tych bryłach.</translation>
     </message>
     <message>
         <source>Result: the hot spots depend on the grid.</source>

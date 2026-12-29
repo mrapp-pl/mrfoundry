@@ -636,6 +636,7 @@ def test_an_agreement_on_joined_bodies_says_so_next_to_the_result(window: MainWi
     assert "converged" not in panel.convergence_text()
     window.set_language("pl")
     text = panel.convergence_text()
+    assert "\nWynik: nie znaleziono różnicy, ale nie jest to potwierdzone" in text
     assert "\nObie siatki łączą osobne bryły, między którymi w modelu jest szczelina" in text
     window.set_language("en")
     # Joined at h only: the result is confirmed, and the note stands next to it all the same.

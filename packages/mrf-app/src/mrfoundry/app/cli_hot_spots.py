@@ -576,11 +576,12 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
         print(f"result: not converged: the {' and '.join(subjects)} depend on the grid", file=out)
     joining = grids_joining_bodies(result)
     if joining:
-        grids = "grids at h and h/2 join" if len(joining) > 1 else f"grid at {joining[0]} joins"
+        both = len(joining) > 1
+        grids = "grids at h and h/2 join" if both else f"grid at {joining[0]} joins"
         print(
             f"result note: the {grids} separate bodies that have a gap between them in the model, "
             "so this result is about the joined shape; close the gap in CAD or resolve it with the "
-            "voxel grid (see the warning about the bodies)",
+            f"voxel grid (see the {'warnings' if both else 'warning'} about the bodies)",
             file=out,
         )
 
