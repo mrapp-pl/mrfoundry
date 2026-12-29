@@ -24,6 +24,10 @@ is a matter of judgment come first. The file must not exist yet, so that no note
 The tool prints Markdown: the share of right and wrong runs and of runs to review by kind of
 scenario, the share by criterion, and what is wrong in each wrong run. Exit code 0 when every run
 is right, 1 when one is not, 2 on an invalid command line or file.
+
+The folder ``packages/mrf-assistant/tests/freezing_and_trust`` has questions about freezing and
+trust. A recording of them shows how often the check of the program rejects the answers of a real
+model to such questions, and because of which check.
 """
 
 from __future__ import annotations
@@ -31,12 +35,15 @@ from __future__ import annotations
 import argparse
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from itertools import takewhile
 from pathlib import Path
 from string import ascii_uppercase
 from typing import Final
 
+from mrfoundry.assistant.answer_references import MAX_EXPLAINED, ReferenceProblem, problems_of
+from mrfoundry.assistant.answer_text import TextProblem
 from mrfoundry.assistant.display_value import write_value
 from mrfoundry.assistant.evaluation import (
     Criterion,
@@ -207,6 +214,66 @@ def _percent(share: float | None) -> str:
     return "-" if share is None else f"{share:.1%}"
 
 
+_CLAIMS: Final = frozenset({TextProblem.FREEZING, TextProblem.TRUST})
+_STATEMENTS: Final = frozenset({ReferenceProblem.PLACE_OF_STATEMENT, ReferenceProblem.OTHER_TEXT})
+
+
+def _group(explanation: str) -> str:
+    """Return what kind of check rejected an answer, the first that fits."""
+    problems = problems_of(explanation)
+    if problems & _CLAIMS:
+        return "check for claims about freezing or trust (it can also reject an honest sentence)"
+    # An answer that is too long, or a copied note, is rejected before the claims are looked for,
+    # and a long explanation is cut.
+    if (
+        not problems
+        or ReferenceProblem.TOO_LONG in problems
+        or len(explanation.splitlines()) >= MAX_EXPLAINED
+    ):
+        return "not known whether it has a claim: rejected earlier, or too many findings"
+    if problems & _STATEMENTS:
+        return "place of a statement of the program, or text about it"
+    return "only other checks, such as those for numbers, comparisons and warnings"
+
+
+def rejection_lines(evaluation: Evaluation) -> list[str]:
+    """Return how the runs ended and what the first answers were rejected for."""
+    first = [run.rejections[0] for run in evaluation.runs if run.rejections]
+    endings = Counter(run.ending for run in evaluation.runs)
+    rejected = Counter(run.ending for run in evaluation.runs if run.rejections)
+    lines = ["", "| End of the run | Runs | With a rejected first answer |", "|---|---|---|"]
+    lines += [f"| {end} | {count} | {rejected[end]} |" for end, count in endings.most_common()]
+    lines += [
+        "",
+        "Only `answered` gives the engineer an answer. After any other end the application has "
+        "only the results and the warnings to show.",
+    ]
+    if not first:
+        return lines
+    groups = Counter(map(_group, first))
+    reasons = Counter(problem.value for text in first for problem in problems_of(text))
+    return [
+        *lines,
+        "",
+        f"| What rejected the first answer | Runs, {len(first)} in all |",
+        "|---|---|",
+        *(f"| {name} | {count} |" for name, count in groups.most_common()),
+        *(_reason_lines(reasons) if reasons else ()),
+    ]
+
+
+def _reason_lines(reasons: Counter[str]) -> list[str]:
+    return [
+        "",
+        "One answer can have several reasons. They have the names of the program "
+        "(`TextProblem`, `ReferenceProblem`):",
+        "",
+        "| Reason against the first answer | Runs |",
+        "|---|---|",
+        *(f"| {name} | {count} |" for name, count in reasons.most_common()),
+    ]
+
+
 def report(evaluation: Evaluation, runs: int) -> str:
     """Return the scores of ``runs`` runs of each scenario as Markdown."""
     lines = [
@@ -243,6 +310,7 @@ def report(evaluation: Evaluation, runs: int) -> str:
         "",
         f"Rejected answers: {rejected}. After the first one the model may try again. "
         f"Accepted at the first try: {_percent(evaluation.first_try_share)}.",
+        *rejection_lines(evaluation),
         "",
         "The program adds the warnings to the answer. That they are shown is its work, not that of "
         "the model.",

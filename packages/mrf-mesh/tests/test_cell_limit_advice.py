@@ -22,9 +22,18 @@ from mrfoundry.mesh.fill_check import (
     fill_check_warnings,
     thin_section_warnings,
 )
-from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY
+from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
+    HIDDEN_SECTION_QUANTITY,
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
+    WallEstimate,
+    hidden_section_warnings,
+    wall_resolution_check,
+)
 
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
 
@@ -62,6 +71,7 @@ def _advises_finer(warnings: Iterable[RuleWarning]) -> set[str]:
         if "finer voxel spacing" in warning.message.replace(FINER_NOT_POSSIBLE, "")
         or "voxel edges smaller than" in warning.message
         or "a denser grid" in warning.message
+        or EXPLICIT_INPUT_ADVICE in warning.message
     }
 
 
@@ -116,3 +126,60 @@ def test_the_other_warnings_of_the_fill_check_say_that_the_limit_allows_no_finer
             (message,) = [w.message for w in warnings if w.quantity == quantity]
             assert (FINER_INPUT_ADVICE in message) == possible
             assert (FINER_NOT_POSSIBLE in message) == (not possible)
+
+
+def test_a_thin_plate_at_the_cell_limit_is_asked_only_for_its_wall() -> None:
+    limited = generate_voxel_grid(PLATE, max_cells=MAX_CELLS)
+    messages = {w.quantity: w.message for w in limited.warnings}
+    assert "a finer one is not possible for this model" in messages[CELL_LIMIT_QUANTITY]
+    advised = {q for q, message in messages.items() if message.endswith(EXPLICIT_WALL_ADVICE)}
+    assert advised == {WALL_ESTIMATE_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY}
+    assert _advises_finer(limited.warnings) == set()
+
+
+@pytest.mark.parametrize("possible", [True, False])
+def test_the_warnings_about_the_estimate_name_the_spacing_only_when_it_can_be_finer(
+    possible: bool,
+) -> None:
+    estimate = WallEstimate(
+        max_distance_m=0.02,
+        spacing_m=0.001,
+        thickness_m=0.04,
+        hidden_max_distance_m=0.004,
+        hidden_thickness_m=0.008,
+    )
+    (hidden,) = hidden_section_warnings(estimate, finer_possible=possible)
+    (coarse,) = wall_resolution_check(0.002, 0.001, "estimated", finer_possible=possible).warnings
+    assert (hidden.quantity, coarse.quantity) == (
+        HIDDEN_SECTION_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+    )
+    for warning in (hidden, coarse):
+        assert (EXPLICIT_INPUT_ADVICE in warning.message) == possible
+        assert (EXPLICIT_WALL_ADVICE in warning.message) == (not possible)
+
+
+# A low boss on a block has a ridge that is not counted, a short web between two flanges has none.
+LOW_BOSS = _mesh(
+    (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.07, 0.06, 0.08))),
+)
+SHORT_WEB = _mesh(
+    (
+        ((0.0, 0.0, 0.0), (0.08, 0.08, 0.03)),
+        ((0.03, 0.0, 0.03), (0.05, 0.08, 0.036)),
+        ((0.0, 0.0, 0.036), (0.08, 0.08, 0.066)),
+    )
+)
+
+
+@pytest.mark.parametrize(
+    ("mesh", "max_cells", "share"), [(LOW_BOSS, 50_000, False), (SHORT_WEB, 10_000, True)]
+)
+def test_a_section_that_is_not_counted_at_the_cell_limit_asks_only_for_the_wall(
+    mesh: SurfaceMesh, max_cells: int, share: bool
+) -> None:
+    limited = generate_voxel_grid(mesh, max_cells=max_cells)
+    messages = {w.quantity: w.message for w in limited.warnings}
+    assert set(messages) == {CELL_LIMIT_QUANTITY, HIDDEN_SECTION_QUANTITY}
+    assert ("% of the surface" in messages[HIDDEN_SECTION_QUANTITY]) == share
+    assert messages[HIDDEN_SECTION_QUANTITY].endswith(EXPLICIT_WALL_ADVICE)

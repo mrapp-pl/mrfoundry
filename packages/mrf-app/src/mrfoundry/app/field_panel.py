@@ -61,6 +61,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
@@ -181,6 +182,7 @@ from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     OBSERVER_FAILED_QUANTITY,
     PROFILE_MATERIALS_QUANTITY,
+    SEPARATE_CASTINGS_QUANTITY,
     SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
@@ -771,7 +773,7 @@ class FieldPanel(QDockWidget):
         if analysis.modulus is None or not has_volume(analysis.modulus):
             return []
         counted = volume_is_counted(analysis.modulus, analysis.warnings)
-        texts = modulus_texts(analysis.modulus, counted=counted)
+        texts = modulus_texts(analysis.modulus, counted=counted, warnings=analysis.warnings)
         if not counted:
             lines = [self.tr("Volume V: exact, from the part of every voxel that is metal")]
             if texts.interval is not None:
@@ -1159,6 +1161,11 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == _INSIDE_CELLS_QUANTITY:
             return self.tr("No voxel center lies inside the solid; the spacing is too coarse.")
+        if warning.quantity == WALL_ESTIMATE_QUANTITY and self._at_cell_limit():
+            return self.tr(
+                "The thinnest-wall estimate is unreliable: the cell limit stopped the refinement "
+                "of the voxel grid. Give the thinnest wall thickness explicitly."
+            )
         if warning.quantity == WALL_ESTIMATE_QUANTITY:
             return self.tr(
                 "The thinnest-wall estimate is unreliable: it did not settle when the voxel "
@@ -1299,6 +1306,17 @@ class FieldPanel(QDockWidget):
                 "can be up to {share} % lower. Give a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if (
+            warning.quantity == MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "Up to {share} % of the cooling surface of the solidification modulus has no "
+                "voxel of the casting nearby and is not counted, because it has no metal on "
+                "either side, whatever the voxel spacing: a part of the model is turned inside "
+                "out, voids overlap, or a void reaches the outside of its body. The modulus is "
+                "wrong where a part is turned inside out. Repair such a part in CAD."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if (
             warning.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY
             and warning.value is not None
         ):
@@ -1356,6 +1374,15 @@ class FieldPanel(QDockWidget):
                 "the mold, the metal freezes sooner in the calculation than in reality. Give the "
                 "real height of the mold above the open top."
             ).format(height=self.mm(warning.value))
+        if warning.quantity == SEPARATE_CASTINGS_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The model of the casting holds {count} separate bodies. They have one common "
+                "solidification time, that of the last one, so a body that is solid earlier does "
+                "not show. If they belong to one casting, join them in CAD, and delete stray "
+                "fragments. If they are separate castings, every riser is compared with that one "
+                "time: it can be reported as solid before the casting although its own casting "
+                "was solid first. A results file has the time of every voxel."
+            ).format(count=int(warning.value))
         if warning.quantity == SEPARATE_RISERS_QUANTITY and warning.value is not None:
             named = _SEPARATE_RISER_NAME_RE.match(warning.message)
             if named is not None:

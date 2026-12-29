@@ -523,7 +523,8 @@ def _print_modulus_volume(record: AnalysisRecord, out: TextIO, indent: str) -> N
     counted = volume_is_counted(record.modulus, record.warnings)
     text = volume_method_text(counted, volume_count_reason(record.warnings))
     print(f"{indent}modulus volume: {text}", file=out)
-    interval = modulus_texts(record.modulus, counted=counted).interval
+    texts = modulus_texts(record.modulus, counted=counted, warnings=record.warnings)
+    interval = texts.interval
     if interval is not None:
         print(
             f"{indent}modulus interval: {interval.low_mm} mm to {interval.high_mm} mm "

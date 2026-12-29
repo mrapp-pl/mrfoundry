@@ -6,17 +6,27 @@ not cool. The reference is the same shape as one solid, a union of boxes.
 
 import itertools
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import numpy as np
 import pytest
 
-from mrfoundry.analysis.modulus import attribute_surface
+from mrfoundry.analysis.modulus import (
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+    attribute_surface,
+)
+from mrfoundry.core.units import format_significant
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.self_crossing import crossed_shells
-from mrfoundry.geometry.shells import find_shells
+from mrfoundry.geometry.shells import MaterialBoundary, ShellRole, find_shells
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh.fill_check import (
+    UNRESOLVED_SURFACE_QUANTITY,
+    UNRESOLVED_SURFACE_TOLERANCE,
+)
 from mrfoundry.mesh.material_domain import (
     DomainBody,
     MaterialCategory,
@@ -24,7 +34,7 @@ from mrfoundry.mesh.material_domain import (
 )
 from mrfoundry.mesh.surface_attribution import coarse_samples_warning
 from mrfoundry.project import ProvenanceStep
-from mrfoundry.workflow import analyze_casting_model
+from mrfoundry.workflow import CastingModelAnalysis, analyze_casting_model
 from mrfoundry.workflow.hot_spots import analyze_hot_spots
 
 BAR_M = 0.02
@@ -252,3 +262,208 @@ def test_the_deflection_of_the_import_reaches_the_solidification_domain() -> Non
         areas.append(interface.surface_area_m2)
     assert areas[0] == pytest.approx(_union(CROSSED).area_m2, rel=AREA_RTOL)
     assert areas[1] == pytest.approx(bar.area_m2, rel=SAME_RTOL)
+
+
+def _twisted_bar() -> SurfaceMesh:
+    """A straight bar whose far end is mirrored: its last arm runs through itself in the middle, and
+    behind that it is inside out. The arm is short, so that the metal before the crossing ends in
+    an edge of 53 degrees: below 45 degrees it is a thin section, also in a sound casting."""
+    bar = _bar(((0.0, 0.0), (0.06, 0.0), (0.12, 0.0), (0.16, 0.0)))
+    corners = bar.vertices_m.copy()
+    corners[corners[:, 0] == corners[:, 0].max(), 1] *= -1.0
+    return SurfaceMesh.from_arrays(corners, bar.faces)
+
+
+def _block_with_crossing_voids() -> SurfaceMesh:
+    """A block with two channels that cross, each a void of its own."""
+    boxes: list[t0.Box] = [
+        ((-0.05, -0.05, -0.03), (0.05, 0.05, 0.03)),
+        ((-0.03, -0.01, -0.01), (0.03, 0.01, 0.01)),
+        ((-0.01, -0.03, -0.012), (0.01, 0.03, 0.012)),
+    ]
+    solids = [t0.boxes_union_mesh([box]) for box in boxes]
+    block, *voids = (SurfaceMesh.from_arrays(solid.vertices, solid.faces) for solid in solids)
+    return _joined(block, *(_inverted(void) for void in voids))
+
+
+def _block_with_a_void_that_reaches_out() -> SurfaceMesh:
+    boxes: list[t0.Box] = [
+        ((-0.05, -0.05, -0.03), (0.05, 0.05, 0.03)),
+        ((-0.03, -0.01, -0.01), (0.08, 0.01, 0.01)),
+    ]
+    solids = [t0.boxes_union_mesh([box]) for box in boxes]
+    block, void = (SurfaceMesh.from_arrays(solid.vertices, solid.faces) for solid in solids)
+    return _joined(block, _inverted(void))
+
+
+def _boxes(*boxes: t0.Box) -> list[SurfaceMesh]:
+    solids = [t0.boxes_union_mesh([box]) for box in boxes]
+    return [SurfaceMesh.from_arrays(solid.vertices, solid.faces) for solid in solids]
+
+
+def _block_and_riser_in_two_voids() -> SurfaceMesh:
+    """A block and a riser base that reaches into it, with two voids that overlap across the end of
+    the riser. That end has metal on neither side where both voids are."""
+    block, riser, *voids = _boxes(
+        ((-0.05, -0.05, -0.03), (0.05, 0.05, 0.03)),
+        ((-0.03, -0.03, 0.0), (0.03, 0.03, 0.08)),
+        ((-0.02, -0.02, -0.012), (0.02, 0.02, 0.012)),
+        ((-0.018, -0.022, -0.010), (0.022, 0.018, 0.014)),
+    )
+    return _joined(block, riser, *(_inverted(void) for void in voids))
+
+
+def _quantities(result: CastingModelAnalysis) -> set[str | None]:
+    return {warning.quantity for warning in (*result.analysis.warnings, *result.modulus.warnings)}
+
+
+@pytest.mark.parametrize(
+    ("make", "warned"),
+    [
+        (_twisted_bar, True),
+        (_block_with_a_void_that_reaches_out, True),
+        (_block_and_riser_in_two_voids, True),
+        # The surface of one void inside another is internal surface, which no warning is about.
+        (_block_with_crossing_voids, False),
+    ],
+)
+def test_surface_without_metal_on_either_side_asks_for_no_finer_spacing(
+    make: Callable[[], SurfaceMesh], warned: bool
+) -> None:
+    # The automatic spacing went to the limit of 100 million cells (issue #2751).
+    mesh = make()
+    automatic = analyze_casting_model(mesh)
+    assert automatic.analysis.grid.mask.size < 1_000_000
+    assert automatic.analysis.thinnest_wall_m is not None
+    for result in (automatic, analyze_casting_model(mesh, SPACING_M)):
+        quantities = _quantities(result)
+        assert UNRESOLVED_SURFACE_QUANTITY not in quantities
+        assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY not in quantities
+        assert (MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY in quantities) is warned
+        warnings = (*result.analysis.warnings, *result.modulus.warnings)
+        assert not any("finer voxel spacing" in warning.message for warning in warnings)
+
+
+def test_a_lost_wall_beside_an_inside_out_part_still_asks_for_a_finer_spacing() -> None:
+    # A fin of 0.5 mm between two layers of voxel centers, on the sound end of the bar.
+    solid = t0.boxes_union_mesh([((0.02, -0.05, 0.0002), (0.05, 0.0, 0.0007))])
+    fin = SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+    result = analyze_casting_model(_joined(_twisted_bar(), fin), 0.004)
+    quantities = _quantities(result)
+    assert UNRESOLVED_SURFACE_QUANTITY in quantities
+    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY in quantities
+
+
+def test_a_large_inside_out_part_does_not_hide_a_wall_missing_from_a_small_zone() -> None:
+    # The bar runs through itself on the short middle part, and the long last part is inside out.
+    bar = _bar(((0.0, 0.0), (0.5, 0.0), (0.54, 0.0), (0.98, 0.0)))
+    corners = bar.vertices_m.copy()
+    corners[corners[:, 0] > 0.52, 1] *= -1.0
+    long_bar = SurfaceMesh.from_arrays(corners, bar.faces)
+    block, fin = (
+        SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+        for solid in (
+            t0.boxes_union_mesh([((-0.06, -0.012, -0.012), (-0.036, 0.012, 0.012))]),
+            t0.boxes_union_mesh([((-0.055, 0.011, 0.0002), (-0.041, 0.022, 0.0007))]),
+        )
+    )
+    mesh = _joined(long_bar, block, fin)
+    casting = analyze_casting_model(mesh, 0.004)
+    zones = analyze_hot_spots(casting, mesh).zones
+    smallest = min(zones, key=lambda zone: zone.volume_m3)
+    quantities = {warning.quantity for warning in smallest.warnings}
+    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY in quantities
+
+
+def test_a_large_inside_out_part_does_not_hide_a_lost_wall_from_the_fill_check() -> None:
+    # The lost fin is 1.2 % of the surface with metal, and half of that of the whole surface.
+    bar = _bar(((0.0, 0.0), (0.5, 0.0), (0.54, 0.0), (0.98, 0.0)))
+    corners = bar.vertices_m.copy()
+    corners[corners[:, 0] > 0.52, 1] *= -1.0
+    long_bar = SurfaceMesh.from_arrays(corners, bar.faces)
+    solid = t0.boxes_union_mesh([((0.1, -0.022, 0.0002), (0.13, 0.0, 0.0007))])
+    fin = SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+    result = analyze_casting_model(_joined(long_bar, fin), 0.004)
+    assert UNRESOLVED_SURFACE_QUANTITY in _quantities(result)
+
+
+def test_lost_surface_and_surface_without_metal_each_have_a_warning_with_their_share() -> None:
+    solid = t0.boxes_union_mesh(
+        [((-0.05, -0.05, -0.03), (0.05, 0.05, 0.03)), ((-0.03, 0.05, 0.0002), (0.0, 0.066, 0.0007))]
+    )
+    (void,) = _boxes(((-0.03, -0.01, -0.01), (0.09, 0.01, 0.01)))
+    mesh = _joined(SurfaceMesh.from_arrays(solid.vertices, solid.faces), _inverted(void))
+    modulus = analyze_casting_model(mesh, 0.004).modulus
+    warnings = {warning.quantity: warning for warning in modulus.warnings}
+    lost = warnings[MODULUS_UNATTRIBUTED_SURFACE_QUANTITY]
+    bare = warnings[MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY]
+    assert lost.value is not None
+    assert bare.value is not None
+    assert modulus.modulus_m is not None
+    # The fin, 30 mm wide and 16 mm long, without the 4 mm that lie within a voxel of the block, and
+    # the 40 mm of the void in the air.
+    fin_m2 = 2 * 0.03 * 0.012 + 0.0005 * (0.03 + 2 * 0.012)
+    void_m2 = 4 * 0.04 * 0.02 + 0.02**2
+    assert lost.value == pytest.approx(fin_m2 / (modulus.cooling_area_m2 + fin_m2), rel=0.1)
+    total_m2 = modulus.cooling_area_m2 + modulus.unattributed_area_m2
+    assert bare.value == pytest.approx(void_m2 / total_m2, rel=0.2)
+    low_mm = format_significant(1e3 * modulus.modulus_m * (1.0 - lost.value), 4)
+    assert f"V/(A+U) = {low_mm} mm" in lost.message
+
+
+def test_a_sound_body_in_an_inside_out_part_does_not_refine_the_grid() -> None:
+    # The metal of the small block and the part turned inside out cancel: no grid has metal there.
+    bar = _twisted_bar()
+    end = bar.triangles_m[np.all(bar.triangles_m[:, :, 0] == bar.vertices_m[:, 0].max(), axis=1)]
+    x, y, z = (float(c) for c in end.reshape(-1, 3).mean(axis=0))
+    half = 0.2 * BAR_M
+    low, high = (x - 0.015, y - half, z - half), (x - 0.005, y + half, z + half)
+    block = t0.boxes_union_mesh([(low, high)])
+    mesh = _joined(bar, SurfaceMesh.from_arrays(block.vertices, block.faces))
+    structure = find_shells(mesh)
+    boundary = MaterialBoundary(mesh, structure, self_crossing=crossed_shells(mesh, structure))
+    faces = np.arange(len(bar.faces), len(mesh.faces))
+    assert not boundary.has_material(mesh.triangles_m[faces].mean(axis=1), faces).any()
+    generated = generate_voxel_grid(mesh, max_cells=100_000)
+    assert generated.fill_check is not None
+    assert generated.fill_check.unresolved_surface_fraction <= UNRESOLVED_SURFACE_TOLERANCE
+
+
+def test_a_point_on_an_edge_of_a_sound_body_has_metal() -> None:
+    # Its test points lie in the plane of the face beyond the edge, where a ray can miss the metal.
+    mesh = _block_with_crossing_voids()
+    structure = find_shells(mesh)
+    boundary = MaterialBoundary(mesh, structure, self_crossing=crossed_shells(mesh, structure))
+    corners = mesh.triangles_m
+    middles = (corners + np.roll(corners, 1, axis=1)) / 2
+    faces = np.repeat(np.arange(len(corners)), 3)
+    block = faces < 12
+    assert structure.shells[structure.face_shell[0]].role is ShellRole.BODY
+    assert boundary.has_material(middles.reshape(-1, 3)[block], faces[block]).all()
+
+
+def test_only_the_inside_out_part_has_no_metal_on_either_side() -> None:
+    mesh = _twisted_bar()
+    structure = find_shells(mesh)
+    boundary = MaterialBoundary(mesh, structure, self_crossing=crossed_shells(mesh, structure))
+    faces = np.arange(len(mesh.faces))
+    end = mesh.vertices_m[:, 0].max()
+    corners = mesh.triangles_m
+    start_side = np.all(corners[:, :, 0] < 0.13, axis=1)
+    far_end = np.all(corners[:, :, 0] == end, axis=1)
+    found = boundary.has_material(corners.mean(axis=1), faces)
+    assert found[start_side].all()
+    assert far_end.any()
+    assert not found[far_end].any()
+
+
+def test_the_area_without_metal_is_part_of_the_area_left_out() -> None:
+    mesh = _twisted_bar()
+    grid = generate_voxel_grid(mesh, SPACING_M).grid
+    areas = attribute_surface(grid, grid.mask, mesh)
+    # The sides of the last arm, 40 mm long, behind its middle, and the far end.
+    assert areas.unattributed_without_metal_m2 == areas.unattributed_area_m2
+    assert areas.unattributed_without_metal_m2 > UNRESOLVED_SURFACE_TOLERANCE * mesh.area_m2
+    sound = _bar(CROSSED)
+    grid = generate_voxel_grid(sound, SPACING_M).grid
+    assert attribute_surface(grid, grid.mask, sound).unattributed_without_metal_m2 == 0.0
