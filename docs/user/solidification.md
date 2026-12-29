@@ -144,6 +144,15 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
   there. A thermocouple in the metal above the chill shows the difference as a curve.
 - `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
   coarse.
+- A warning such as `the voxel faces between the riser and the mold have 1.2 times the area of its surface`
+  comes with most round or inclined bodies. The grid shows such a surface as stairs, which have a larger
+  area, so the contact between metal and mold passes too much heat, by at most this factor. The sand
+  often limits the heat flow more than the contact, and the time then changes much less: in an example with made-up
+  materials a factor of 1.2 changed it by 2 %. To see how much it
+  matters, divide the heat transfer coefficient in a copy of the profile by the factor and compare the
+  times. Smaller voxels do not help, but a flat wall that lies along x, y or z has no stairs. When the
+  warning ends with `the ratio cannot be told from 1`, the bodies meet inside a voxel and the area is not
+  known exactly; there, smaller voxels do help.
 - **Read every warning.** The most important one says that the grid is coarse for the heat that the
   sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
@@ -189,6 +198,9 @@ A model that is cut in half at a plane of symmetry needs about half of the time 
 same voxel size**. So give the voxel size of the whole model as `spacing_m`: without it the program
 chooses one from the thinnest wall, and a riser cut in half is a thinner wall. The voxels are then up to
 half as large, the run takes longer than that of the whole model, and the two times cannot be compared.
+Take the value from the line `voxel size:` of an estimate of the whole model and divide it by 1000: for
+5 mm write `spacing_m = 0.005`. Without a model of the whole casting, give its thinnest wall instead, in
+meters and not halved: `thinnest_wall_m = ...`.
 
 Give the cut side **both** of the other settings, here for a model that is cut at its largest x:
 
