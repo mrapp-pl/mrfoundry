@@ -2224,6 +2224,9 @@ def test_the_memory_of_the_trial_is_reported_before_it_is_taken() -> None:
         prepared.estimate.cells,
         prepared.estimate.metal_cells,
     )
+    events.clear()
+    run_solidification(CUBE.mesh, inputs(), update_step=step, report_trial=events.append)
+    assert events == [told, "step", "step"]  # the trial and the run
     # The rest is the cooling curves, whose length the trial finds.
     assert 0.9 * prepared.estimate.memory_bytes < told.memory_bytes
     assert told.memory_bytes <= prepared.estimate.memory_bytes

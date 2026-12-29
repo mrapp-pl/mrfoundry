@@ -46,8 +46,9 @@ observers, timed and thrown away. An observer with a method ``step_duration_s(do
 :class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
 others is not counted. The duration depends on the machine and on what else runs on it.
 
-This trial is on the whole domain, so the estimate itself takes nearly the memory of the run.
-``report_trial`` of :func:`prepare_solidification` is told how much before any of it is taken.
+This trial is on the whole domain, so the estimate itself takes up to the memory of the run; output
+times add memory in the run only. ``report_trial`` of :func:`prepare_solidification` is told the
+memory before the trial starts. The grid is made before that, and no limit counts its memory.
 
 Time step
 ---------
@@ -1091,6 +1092,7 @@ def run_solidification(
     observers: Sequence[EstimatedObserver] = (),
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
+    report_trial: TrialReporter | None = None,
     report_progress: RunProgressReporter | None = None,
     stop_requested: StopRequest | None = None,
     now: datetime | None = None,
@@ -1111,6 +1113,7 @@ def run_solidification(
         observers=observers,
         check_cancelled=check_cancelled,
         report_stage=report_stage,
+        report_trial=report_trial,
         now=now,
     )
     return prepared.run(

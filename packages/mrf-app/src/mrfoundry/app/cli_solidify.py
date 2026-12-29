@@ -448,6 +448,7 @@ def _prepare(
         MissingInputsError,
         RunLimits,
         RunRefusedError,
+        format_megabytes,
         prepare_solidification,
     )
 
@@ -472,8 +473,8 @@ def _prepare(
             observers=() if regions is None else (regions,),
             report_stage=lambda stage: print_progress(_stage_text(stage), err),
             report_trial=lambda estimate: print_progress(
-                f"trying a few steps, which takes up to {_megabytes(estimate.memory_bytes)} MB of "
-                "memory (--max-memory-mb sets a limit)...",
+                "trying a few steps, which takes up to "
+                f"{format_megabytes(estimate.memory_bytes)[0]} MB of memory (--max-memory-mb sets a limit)...",
                 err,
             ),
         )
