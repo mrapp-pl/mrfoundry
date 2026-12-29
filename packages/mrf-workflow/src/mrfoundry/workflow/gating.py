@@ -95,9 +95,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from enum import StrEnum
-from typing import Final, get_args
+from typing import Any, Final, get_args
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -252,18 +252,6 @@ share below 1 would read as 1."""
 # ---------------------------------------------------------------------------
 
 
-def _leave_out_placeholder_keys(
-    given: SourcedValue | LossCoefficientInput | ChartPourTime | GatingRatioInput,
-) -> None:
-    """Drop the keys that only stand for "no source", as the rules do (issue #246).
-
-    So the calculation, a report and a listing of the inputs name the same sources. Anything but a
-    tuple or list is left for the calculation to refuse.
-    """
-    if isinstance(given.source_keys, tuple | list):
-        object.__setattr__(given, "source_keys", without_placeholder_keys(given.source_keys))
-
-
 @dataclass(frozen=True)
 class SourcedValue:
     """A literature or foundry parameter with the keys of its sources.
@@ -272,14 +260,11 @@ class SourcedValue:
         value: The value, in the SI unit that the name of the input states.
         source_keys: BibTeX or foundry profile keys; ``()`` when the value has no source, which
             gives a ``missing_source`` warning. There is no default, so a missing source is
-            always stated. A key such as ``TODO`` or ``unknown`` is left out.
+            always stated.
     """
 
     value: float
     source_keys: SourceKeys
-
-    def __post_init__(self) -> None:
-        _leave_out_placeholder_keys(self)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -299,9 +284,6 @@ class LossCoefficientInput:
     source_keys: SourceKeys
     valid_range: ValidityRange | None = None
     effective_head_method: EffectiveHeadMethod | None = None
-
-    def __post_init__(self) -> None:
-        _leave_out_placeholder_keys(self)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -331,9 +313,6 @@ class ChartPourTime:
     chart: PiecewiseLinearTable
     mass_basis: MassBasis | str
     source_keys: SourceKeys
-
-    def __post_init__(self) -> None:
-        _leave_out_placeholder_keys(self)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -372,9 +351,6 @@ class GatingRatioInput:
     ratio: GatingRatio | tuple[float, float, float]
     system_type: SystemType | str
     source_keys: SourceKeys
-
-    def __post_init__(self) -> None:
-        _leave_out_placeholder_keys(self)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -420,6 +396,27 @@ class FilterInput:
     filter_to_choke_ratio: SourcedValue | None = None
 
 
+def _without_placeholder_keys(given: Any) -> Any:
+    """``given`` without the source keys that only stand for "no source", as the rules read them.
+
+    A parameter with ``source_keys`` or a group of such parameters. Anything else, and keys that are
+    not in a tuple or list, is left for the calculation to refuse.
+    """
+    if isinstance(given, SqrtMassPourTime | VelocityLimitInput | FilterInput):
+        return replace(
+            given,
+            **{
+                field.name: _without_placeholder_keys(getattr(given, field.name))
+                for field in fields(given)
+            },
+        )
+    if isinstance(
+        given, SourcedValue | LossCoefficientInput | ChartPourTime | GatingRatioInput
+    ) and isinstance(given.source_keys, tuple | list):
+        return replace(given, source_keys=without_placeholder_keys(given.source_keys))
+    return given
+
+
 @dataclass(frozen=True, kw_only=True)
 class GatingInputs:
     """Everything :func:`calculate_gating` needs besides the casting mesh and ``up``.
@@ -461,6 +458,21 @@ class GatingInputs:
     riser_volumes_m3: Sequence[float] = ()
     flow_split: Sequence[float] | None = None
     filters: FilterInput | None = None
+
+    def __post_init__(self) -> None:
+        # So the calculation, a report and a listing of the inputs name the same sources
+        # (issue #246).
+        for name in (
+            "density_liquid_kg_per_m3",
+            "density_solid_kg_per_m3",
+            "loss_coefficient",
+            "gravity_m_per_s2",
+            "pour_time",
+            "gating_ratio",
+            "velocity_limit",
+            "filters",
+        ):
+            object.__setattr__(self, name, _without_placeholder_keys(getattr(self, name)))
 
 
 # ---------------------------------------------------------------------------

@@ -13,7 +13,12 @@ import pytest
 from mrfoundry.core.profile import profile_source_key
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.rules.riser import required_riser_modulus_m
-from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
+from mrfoundry.rules.sources import (
+    check_finite,
+    check_source_keys,
+    missing_source_warning,
+    without_placeholder_keys,
+)
 
 
 def test_source_keys_pass_through_without_duplicates() -> None:
@@ -376,3 +381,10 @@ def test_a_riser_margin_with_a_placeholder_key_has_the_missing_source_warning() 
     )
     assert placeholder == none
     assert [warning.code for warning in placeholder.warnings] == [WarningCode.MISSING_SOURCE]
+
+
+@pytest.mark.parametrize("key", ["TODO,", "  ", "(?)", "?,?", "\u200b", "TODO(source)"])
+def test_a_malformed_key_is_refused_and_not_left_out(key: str) -> None:
+    assert without_placeholder_keys(("Smith2001", key, "TODO")) == ("Smith2001", key)
+    with pytest.raises(ValueError, match="margin"):
+        check_source_keys((key,), parameter="margin")

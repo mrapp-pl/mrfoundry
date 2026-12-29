@@ -98,12 +98,16 @@ def without_placeholder_keys(source_keys: Iterable[str]) -> SourceKeys:
     """``source_keys`` without those that only stand for "no source" (``TODO``, ``unknown``, ``?``).
 
     For inputs that are shown or stored next to a result, so that both name the same sources. The
-    keys are not checked otherwise: ``TODO(source)`` stays, for :func:`check_source_keys` to refuse.
+    keys are not checked otherwise: one that is no BibTeX key, such as ``TODO(source)``, stays, and
+    :func:`check_source_keys` refuses it.
     """
     return tuple(
         key
         for key in source_keys
-        if not isinstance(key, str) or TODO_SOURCE in key or not key or not is_placeholder_key(key)
+        if not isinstance(key, str)
+        or _KEY_RE.fullmatch(key) is None
+        or _has_refused_character(key)
+        or not is_placeholder_key(key)
     )
 
 
