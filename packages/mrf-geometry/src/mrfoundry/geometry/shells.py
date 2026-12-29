@@ -156,6 +156,8 @@ _FEW_TRIANGLES: Final = 128
 
 # First cell, cells per axis and cell count of every box of a broad phase.
 type _Cells = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
+# Cell keys, owning boxes and finer keys (:func:`_sorted_entries`).
+type _SortedEntries = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64] | None]
 
 
 class ShellRole(StrEnum):
@@ -966,7 +968,7 @@ class _ShellGeometry:
             dims = np.floor((hi - lo) / (size * cell)).astype(np.int64) + 1
             cells = _cell_ranges(boxes, lo, size * cell, dims, 0.0)
             if int(cells[2].sum()) <= _MAX_CELL_ENTRIES:
-                return _Columns(boxes, lo, size * cell, dims, _sorted_entries(cells, dims))
+                return _Columns(boxes, lo, size * cell, dims, _sorted_entries(cells, dims, True))
         return None
 
 
@@ -978,7 +980,7 @@ class _Columns:
     lo: NDArray[np.float64]
     cell: NDArray[np.float64]
     dims: NDArray[np.int64]
-    sorted_entries: tuple[NDArray[np.int64], NDArray[np.int64]]
+    sorted_entries: _SortedEntries
 
     def pairs(
         self, point_boxes: NDArray[np.float64]
@@ -994,9 +996,7 @@ class _Columns:
         candidates = np.searchsorted(keys, wanted, "right") - np.searchsorted(keys, wanted)
         if candidates.sum() > len(self.boxes) + _KEPT_CANDIDATES_PER_POINT * len(point_boxes):
             return None
-        return _grid_pairs(
-            point_boxes, self.boxes, cells, self.sorted_entries, self.dims, 0.0, True
-        )
+        return _grid_pairs(point_boxes, self.boxes, cells, self.sorted_entries, self.dims, 0.0)
 
 
 def _pairs_with_few_boxes(
@@ -1151,9 +1151,7 @@ def _box_pairs(
         tolerance_m: Boxes closer than this count as overlapping.
 
     Yields:
-        Index arrays into ``boxes_a`` and ``boxes_b`` of the same length. A pair can be
-        yielded more than once, unless every box of ``boxes_a`` is a single point and
-        ``tolerance_m`` is zero.
+        Index arrays into ``boxes_a`` and ``boxes_b`` of the same length. Every pair comes once.
 
     Raises:
         ValueError: A box coordinate or the tolerance is not finite. A single NaN would
@@ -1171,7 +1169,7 @@ def _box_pairs(
     if len(keep_a) == 0 or len(keep_b) == 0:
         return
     a, b = boxes_a[keep_a], boxes_b[keep_b]
-    # Point boxes without a tolerance lie in one cell each: no pair can come twice.
+    # Point boxes without a tolerance lie in one cell each.
     single_cells = tolerance_m == 0.0 and bool(np.all(a[:, 0] == a[:, 1]))
     cell = _cell_size(a, b, lo, hi, tolerance_m)
     # Doubling the cell size cuts the entries of the boxes larger than a cell, but puts more
@@ -1194,14 +1192,14 @@ def _box_pairs(
         dims, cells_a, cells_b = wider
         entries = wider_entries
     if entries <= _MAX_CELL_ENTRIES:
-        sorted_b = _sorted_entries(cells_b, dims)
-        for pa, pb in _grid_pairs(a, b, cells_a, sorted_b, dims, tolerance_m, single_cells):
+        sorted_b = _sorted_entries(cells_b, dims, single_cells)
+        for pa, pb in _grid_pairs(a, b, cells_a, sorted_b, dims, tolerance_m):
             yield keep_a[pa], keep_b[pb]
         return
     for start_b, stop_b in _blocks(cells_b[2], half):
         block_b = _cell_block(cells_b, start_b, stop_b)
         # The entries of the b block, sorted once for all the a blocks.
-        sorted_b = _sorted_entries(block_b, dims)
+        sorted_b = _sorted_entries(block_b, dims, single_cells)
         budget_a = _MAX_CELL_ENTRIES - len(sorted_b[0])
         for start_a, stop_a in _blocks(cells_a[2], budget_a):
             block_a = _cell_block(cells_a, start_a, stop_a)
@@ -1212,7 +1210,6 @@ def _box_pairs(
                 sorted_b,
                 dims,
                 tolerance_m,
-                single_cells,
             ):
                 yield keep_a[start_a + pa], keep_b[start_b + pb]
 
@@ -1303,35 +1300,85 @@ def _blocks(counts: NDArray[np.int64], budget: int) -> Iterator[tuple[int, int]]
         start = stop
 
 
-def _sorted_entries(
-    cells: _Cells, dims: NDArray[np.int64]
-) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-    """Cell key and owning box of every (box, cell) incidence, sorted by cell key."""
+def _sorted_entries(cells: _Cells, dims: NDArray[np.int64], single_cells: bool) -> _SortedEntries:
+    """Cell key and owning box of every (box, cell) incidence, sorted by cell key.
+
+    Then ``8 * key + continued``, by which they are sorted as well (:func:`_continued`); ``None``
+    with ``single_cells``, when the boxes these are paired with lie in one cell each.
+    """
     keys, owner = _cell_entries(*cells, dims)
-    order = np.argsort(keys, kind="stable")
-    return keys[order], owner[order]
+    if single_cells:
+        order = np.argsort(keys, kind="stable")
+        return keys[order], owner[order], None
+    fine = 8 * keys + _continued(cells)
+    order = np.argsort(fine, kind="stable")
+    return keys[order], owner[order], fine[order]
+
+
+def _continued(cells: _Cells) -> NDArray[np.int64]:
+    """For every entry of :func:`_cell_entries`, along which axes its cell is not the first one of
+    its box: the sum of 1 for x, 2 for y and 4 for z."""
+    _, extent, counts = cells
+    owner = np.repeat(np.arange(len(counts), dtype=np.int64), counts)
+    local = np.arange(int(counts.sum()), dtype=np.int64) - np.repeat(
+        np.cumsum(counts) - counts, counts
+    )
+    ex, ey = extent[owner, 0], extent[owner, 1]
+    rest = local // ex
+    return (local % ex > 0) + 2 * (rest % ey > 0) + 4 * (rest // ey > 0)
+
+
+def _shared_cells(
+    keys_a: NDArray[np.int64], cells_a: _Cells, sorted_b: _SortedEntries
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
+    """Entries of ``a``, and for each the first of the entries of ``b`` to pair it with and how
+    many follow each other in the order of ``sorted_b``.
+
+    Two boxes can share many cells. They are paired in the first one only, which along every axis is
+    the first cell of one of the two: no axis may be in both of their :func:`_continued`.
+    """
+    keys_b, _, fine_b = sorted_b
+    if fine_b is None:
+        left = np.searchsorted(keys_b, keys_a, side="left")
+        return np.arange(len(keys_a)), left, np.searchsorted(keys_b, keys_a, side="right") - left
+    continued = _continued(cells_a)
+    entries, lefts, counts = [], [], []
+    for mask in range(8):
+        entry = np.flatnonzero(continued == mask)
+        fine = 8 * keys_a[entry]
+        allowed = [m for m in range(8) if not m & mask]
+        # Values that follow each other are one range.
+        starts = [m for m in allowed if m - 1 not in allowed]
+        stops = [m + 1 for m in allowed if m + 1 not in allowed]
+        for low, high in zip(starts, stops, strict=True):
+            left = np.searchsorted(fine_b, fine + low, side="left")
+            count = np.searchsorted(fine_b, fine + high, side="left") - left
+            some = count > 0
+            entries.append(entry[some])
+            lefts.append(left[some])
+            counts.append(count[some])
+    return np.concatenate(entries), np.concatenate(lefts), np.concatenate(counts)
 
 
 def _grid_pairs(
     a: NDArray[np.float64],
     b: NDArray[np.float64],
     cells_a: _Cells,
-    sorted_b: tuple[NDArray[np.int64], NDArray[np.int64]],
+    sorted_b: _SortedEntries,
     dims: NDArray[np.int64],
     tolerance_m: float,
-    single_cells: bool,
 ) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
-    """Pairs of overlapping boxes of ``a`` and ``b`` that share a cell, in chunks.
+    """Pairs of overlapping boxes of ``a`` and ``b`` that share a cell, each once, in chunks.
 
     ``sorted_b`` holds the entries of ``b`` from :func:`_sorted_entries`.
     """
-    keys_b, owner_b = sorted_b
+    owner_b = sorted_b[1]
     keys_a, owner_a = _cell_entries(*cells_a, dims)
-    left = np.searchsorted(keys_b, keys_a, side="left")
-    counts = np.searchsorted(keys_b, keys_a, side="right") - left
+    entry, left, counts = _shared_cells(keys_a, cells_a, sorted_b)
+    owner_a = owner_a[entry]
     cumulative = np.cumsum(counts)
     start = 0
-    while start < len(keys_a):
+    while start < len(entry):
         offset = int(cumulative[start - 1]) if start > 0 else 0
         stop = max(int(np.searchsorted(cumulative, offset + _PAIR_CHUNK, side="right")), start + 1)
         reps = counts[start:stop]
@@ -1339,13 +1386,6 @@ def _grid_pairs(
         local = np.arange(int(reps.sum())) - np.repeat(np.cumsum(reps) - reps, reps)
         pa = np.repeat(owner_a[start:stop], reps)
         pb = owner_b[first + local]
-        if not single_cells:
-            # np.unique would hash the keys, which takes many times longer than to sort them.
-            pairs = np.sort(pa * len(b) + pb)
-            first_of_equal = np.ones(len(pairs), dtype=bool)
-            first_of_equal[1:] = pairs[1:] != pairs[:-1]
-            pairs = pairs[first_of_equal]
-            pa, pb = pairs // len(b), pairs % len(b)
         meet = np.all(
             (a[pa, 0] <= b[pb, 1] + tolerance_m) & (b[pb, 0] <= a[pa, 1] + tolerance_m), axis=1
         )
