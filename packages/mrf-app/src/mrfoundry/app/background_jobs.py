@@ -118,7 +118,8 @@ _INPUT_ERRORS: Final = frozenset(
 )
 """The errors about a file or an input of the user that have no base class but ``Exception``.
 
-By name, because this module is imported at the start of the app and must not load their modules.
+By name, because this module is imported at the start of the app and must load no module only for
+its error class, as it would ``toml_table``.
 """
 
 
