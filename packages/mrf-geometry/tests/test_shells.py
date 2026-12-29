@@ -682,6 +682,49 @@ def test_correct_riser_sunk_into_an_inverted_casting_stays_a_body() -> None:
     assert _codes(mesh) == {ImportWarningCode.INVERTED, ImportWarningCode.OVERLAPPING_SHELLS}
 
 
+@pytest.mark.parametrize("inward", [False, True])
+def test_a_body_that_counts_as_a_void_is_named_as_cut_out(inward: bool) -> None:
+    # Issue #3030: with normals inwards the second box is taken for a void and cut out, while the
+    # text said that the analysis uses the union.
+    mesh = _mesh(
+        _box([0.0] * 3, [0.06] * 3), _box([0.04, 0.02, 0.02], [0.08, 0.04, 0.04], inward=inward)
+    )
+    roles = [shell.role for shell in find_shells(mesh).shells]
+    assert roles == [ShellRole.BODY, ShellRole.VOID if inward else ShellRole.BODY]
+    (warning,) = check_surface_mesh(mesh, source_unit="mm")
+    assert warning.code is ImportWarningCode.OVERLAPPING_SHELLS
+    text = "1 of them counts as a void because of the direction of its normals"
+    assert (text in warning.message) is inward
+    assert ("if one is meant as a body, reverse its normals" in warning.message) is inward
+
+
+def test_two_voids_that_overlap_are_named_as_such() -> None:
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.02] * 3, [0.06] * 3, inward=True),
+        _box([0.05] * 3, [0.08] * 3, inward=True),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="mm")
+    assert "2 of them count as voids" in warning.message
+
+
+def test_an_inverted_body_larger_than_the_correct_one_does_not_blame_the_whole_surface() -> None:
+    # Like the boxes of issue #2964, without common edges. Turning the whole surface would cut the
+    # first box out instead.
+    mesh = _mesh(
+        _box([0.0, 0.02, 0.03], [0.01, 0.05, 0.05]),
+        _box([0.001, 0.029, 0.031], [0.021, 0.049, 0.049], inward=True),
+    )
+    (warning,) = (
+        w
+        for w in check_surface_mesh(mesh, source_unit="mm")
+        if w.code is ImportWarningCode.INVERTED
+    )
+    assert "reverse the normals of that body in CAD, not those of the whole surface" in (
+        warning.message
+    )
+
+
 def test_inverted_hollow_body_next_to_a_correct_one_is_not_flipped() -> None:
     # The void lies inside the inverted body, but the small correct body does not, so the model
     # is not inverted as a whole and keeps the roles of the file: the void counts as a body.
