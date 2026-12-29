@@ -210,8 +210,13 @@ The warning names what can be wrong, also the moduli of the zones, from which a 
 body that runs through itself, a field from before version 6 can give zones that do not exist, with
 moduli that are far too large.
 
+An analysis of the present version can still be from before a check of the voxel grid was added. The
+first warning then says: "Stored before a check of the voxel grid was added, so a warning can be
+missing; the missing check does not change the numbers. Run the analysis again." The hot spots,
+zones and moduli in the list stay as they are.
+
 For an analysis from before the program turned triangles that face the wrong way at import, of a
-model that has such triangles, the same warning gives this as a second cause: the overlap of two
+model that has such triangles, the warning about the old distance field gives this as a second cause: the overlap of two
 bodies was then empty in the voxel grid, so the necks, the radii and the modulus can be much too
 small.
 
