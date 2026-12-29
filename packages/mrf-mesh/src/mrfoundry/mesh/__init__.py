@@ -20,7 +20,6 @@ from mrfoundry.mesh.boundary_surface import (
 )
 from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import LocatedFillCheck
-from mrfoundry.mesh.flat_walls import BetterSpacing, FlatWall, FlatWalls, better_spacing, flat_walls
 from mrfoundry.mesh.generate import (
     DEFAULT_ALIGNMENT,
     MAX_CELLS,
@@ -63,6 +62,13 @@ from mrfoundry.mesh.voxel_grid import (
     checked_total_volume_m3,
 )
 from mrfoundry.mesh.voxelization import voxelize
+from mrfoundry.mesh.wall_thickness import (
+    BetterSpacing,
+    FlatWall,
+    FlatWalls,
+    better_spacing,
+    flat_walls,
+)
 
 __all__ = [
     "DEFAULT_ALIGNMENT",

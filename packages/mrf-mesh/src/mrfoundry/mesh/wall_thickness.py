@@ -13,11 +13,15 @@ thickness on the grid the number of voxels between them times the voxel edge. A 
 where the grid agrees with it: all voxels between the faces are metal and the next one on each side
 is not. So a hole that another surface makes in a wall, a gap that the grid closes and a face inside
 the metal of an overlapping body give no wall. A wall between two neighboring voxel centers has no
-voxel at all; it counts with a thickness of zero on the grid.
+voxel at all: the grid misses it (:attr:`FlatWalls.missing`).
 
 The columns between the same two faces with the same number of voxels are one :class:`FlatWall`.
-Curved faces and faces oblique to the grid have no wall here;
-:attr:`FlatWalls.surface_share` says how much of the surface the walls cover.
+Curved faces and faces oblique to the grid have no wall here (a facet that happens to lie along the
+grid has one), and neither has the metal on both sides of a gap that the grid closes.
+:attr:`FlatWalls.surface_share` says how much of the surface the walls cover. The hidden faces of
+overlapping bodies count as surface, so they lower it. Known limits: metal that begins or ends at
+an oblique face in the same voxel as a flat one can be taken for a wall between flat faces, or hide
+one.
 """
 
 from __future__ import annotations
@@ -87,6 +91,7 @@ class FlatWalls:
         walls: The walls, in no particular order.
         surface_share: Part of the surface area that lies on a wall of :attr:`walls`, from 0 to 1.
             The area on the walls is counted in whole voxel columns, so the share is approximate.
+            Those the grid misses are left out.
         tolerance_m: Thickness difference that is only coordinate rounding (the coordinate band of
             :mod:`mrfoundry.mesh.alignment`); not a physical constant.
     """
@@ -100,12 +105,25 @@ class FlatWalls:
         return abs(wall.grid_thickness_m - wall.thickness_m) <= self.tolerance_m
 
     @property
+    def on_grid(self) -> tuple[FlatWall, ...]:
+        """The walls with at least one voxel across them."""
+        return tuple(wall for wall in self.walls if wall.voxels > 0)
+
+    @property
+    def missing(self) -> tuple[FlatWall, ...]:
+        """The walls without a voxel, the one with the largest area first."""
+        return tuple(
+            sorted((w for w in self.walls if w.voxels == 0), key=lambda w: w.area_m2, reverse=True)
+        )
+
+    @property
     def worst(self) -> FlatWall | None:
         """The wall with the largest relative error; the larger one of two with the same error.
 
-        ``None`` without a wall, or when every wall :meth:`is_exact`.
+        ``None`` when every wall on the grid :meth:`is_exact`. The :attr:`missing` ones are left
+        out: a sliver that the grid misses would hide the error of every other wall.
         """
-        wrong = [wall for wall in self.walls if not self.is_exact(wall)]
+        wrong = [wall for wall in self.on_grid if not self.is_exact(wall)]
         if not wrong:
             return None
         largest = max(abs(wall.error) for wall in wrong)
@@ -169,7 +187,8 @@ def flat_walls(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> FlatWalls:
             )
     surface_m2 = float(np.linalg.norm(normals, axis=1).sum()) / 2.0
     # Two faces per wall. The columns can cover a little more than the faces, so at most all.
-    share = 2.0 * math.fsum(wall.area_m2 for wall in walls) / surface_m2 if surface_m2 > 0 else 0.0
+    walls_m2 = 2.0 * math.fsum(wall.area_m2 for wall in walls if wall.voxels > 0)
+    share = walls_m2 / surface_m2 if surface_m2 > 0 else 0.0
     return FlatWalls(
         walls=tuple(walls), surface_share=min(share, 1.0), tolerance_m=2.0 * float(band_m.max())
     )
@@ -178,7 +197,9 @@ def flat_walls(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> FlatWalls:
 def better_spacing(
     walls: FlatWalls, grid: VoxelGrid, surface_mesh: SurfaceMesh
 ) -> BetterSpacing | None:
-    """The spacing near that of ``grid`` that fits all of ``walls`` best.
+    """The spacing near that of ``grid`` that fits all of the walls on it best.
+
+    The walls that ``grid`` misses do not count.
 
     Only the spacings that divide an extent of the bounding box evenly are tried, from the largest
     voxel edge of ``grid`` down to half of it (at most about eight times as many voxels). The voxels
@@ -191,9 +212,9 @@ def better_spacing(
     worst = walls.worst
     if worst is None:
         return None
-    triangles, bounds = surface_mesh.triangles_m, surface_mesh.bounds_m
-    axes = np.array([wall.axis for wall in walls.walls])
-    faces = np.array([(wall.start_m, wall.end_m) for wall in walls.walls])
+    bounds = surface_mesh.bounds_m
+    axes = np.array([wall.axis for wall in walls.on_grid])
+    faces = np.array([(wall.start_m, wall.end_m) for wall in walls.on_grid])
     largest = max(grid.spacing_m)
     tried = {
         _rounded_up(float(extent) / cells)
@@ -212,7 +233,7 @@ def better_spacing(
         if layout.cell_count > MAX_CELLS:
             break
         spacing = np.asarray(layout.spacing_m)
-        first = np.asarray(layout.origin_m) + 0.5 * spacing + sample_shift_m(triangles, spacing)
+        first = np.asarray(layout.origin_m) + 0.5 * spacing + sample_shift_m(bounds, spacing)
         counted = np.ceil((faces - first[axes, None]) / spacing[axes, None])
         difference = (counted[:, 1] - counted[:, 0]) * spacing[axes] - np.ptp(faces, axis=1)
         wrong = np.abs(difference) > walls.tolerance_m

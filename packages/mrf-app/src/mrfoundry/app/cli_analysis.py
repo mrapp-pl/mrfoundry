@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import math
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
@@ -25,7 +26,7 @@ from typing import TYPE_CHECKING, Final, TextIO
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.time_text import format_seconds, total_time_s
-from mrfoundry.core.units import format_significant, m2_to_cm2, mm_to_m
+from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm, mm_to_m
 from mrfoundry.project import AnalysisRecord
 
 if TYPE_CHECKING:
@@ -33,7 +34,7 @@ if TYPE_CHECKING:
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.analysis.distance_analysis import DistanceAnalysis
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
-    from mrfoundry.mesh import VoxelGrid
+    from mrfoundry.mesh import FlatWall, VoxelGrid
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.mesh.volume_attribution import VolumeFallback
 
@@ -255,7 +256,8 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"analyzed {project}", file=out)
     _print_analysis(record, out, "")
     if analysis is not None and analysis.field.surface_mesh is not None:
-        print(_flat_walls_line(analysis.grid, analysis.field.surface_mesh), file=out)
+        for line in _flat_walls_lines(analysis.grid, analysis.field.surface_mesh):
+            print(line, file=out)
     timings = ", ".join(
         f"{stage} {format_seconds(seconds)} s" for stage, seconds in record.timings_s.items()
     )
@@ -265,50 +267,82 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
-def _flat_walls_line(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> str:
-    """The largest thickness error of a flat wall on the grid (:mod:`mrfoundry.mesh.flat_walls`).
+def _flat_walls_lines(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> list[str]:
+    """The thickness of the flat walls on the grid (:mod:`mrfoundry.mesh.wall_thickness`).
 
-    A number without a limit, so no warning. It says how much of the surface it covers, so that
-    a model with curved or oblique walls is not taken for an exact one.
+    A number without a limit, so no warning. The first line says how much of the surface it covers,
+    so that a model with curved or oblique walls is not taken for an exact one. A second line names
+    the walls that the grid misses, when there are any.
     """
     from mrfoundry.app.wall_text import format_length_mm
     from mrfoundry.mesh import better_spacing, flat_walls
 
+    def place_text(wall: FlatWall) -> str:
+        start, end = format_length_mm(wall.start_m), format_length_mm(wall.end_m)
+        return f"from {'xyz'[wall.axis]} = {start} to {end} mm"
+
+    def area_text(area_m2: float) -> str:
+        return f"{format_significant(m2_to_cm2(area_m2), 3)} cm2"
+
     title = "flat walls along the grid axes"
     walls = flat_walls(grid, surface_mesh)
-    if not walls.walls:
-        return f"{title}: none found, so no thickness error is stated"
-    covered = f"these walls make up about {_percent(walls.surface_share)} of the surface"
-    wall = walls.worst
-    if wall is None:
-        return f"{title}: every one has its true thickness on the grid; {covered}"
-    start, end = format_length_mm(wall.start_m), format_length_mm(wall.end_m)
-    where = f"the wall from {'xyz'[wall.axis]} = {start} to {end} mm"
-    thickness = f"{format_length_mm(wall.thickness_m)} mm thick"
-    area = f"area {format_significant(m2_to_cm2(wall.area_m2), 3)} cm2"
-    if wall.voxels == 0:
-        error = f"{where} is missing on the grid ({thickness}, {area})"
-    else:
-        layers = f"{wall.voxels} voxel{'' if wall.voxels == 1 else 's'}"
-        error = (
-            f"largest thickness error {_percent(abs(wall.error))}: {where} is too "
-            f"{'thin' if wall.error < 0 else 'thick'} on the grid ({thickness}, "
-            f"{format_length_mm(wall.grid_thickness_m)} mm on the grid = {layers}, {area})"
+    lines = []
+    if not walls.on_grid:
+        lines.append(f"{title}: none found, so no thickness error is stated")
+    elif (wall := walls.worst) is None:
+        lines.append(
+            f"{title}: no thickness error on the grid; these walls make up about "
+            f"{_percent(walls.surface_share)} of the surface"
         )
-    better = better_spacing(walls, grid, surface_mesh)
-    if better is None:
-        return f"{title}: {error}; {covered}"
-    left = "no error" if better.error == 0.0 else f"at most {_percent(better.error)} error"
-    cells = format_significant(better.cell_count / grid.mask.size, 2)
-    return (
-        f"{title}: {error}; {covered}; --spacing-mm {format_length_mm(better.spacing_m)} would "
-        f"leave {left} on them, with {cells} times as many voxels"
-    )
+    else:
+        true_text, grid_text = map(format_length_mm, (wall.thickness_m, wall.grid_thickness_m))
+        if true_text == grid_text:
+            true_text, grid_text = (
+                format_significant(m_to_mm(value), _MORE_DIGITS)
+                for value in (wall.thickness_m, wall.grid_thickness_m)
+            )
+        line = (
+            f"{title}: largest thickness error {_percent(abs(wall.error))}: the wall "
+            f"{place_text(wall)} is too {'thin' if wall.error < 0 else 'thick'} on the grid "
+            f"({true_text} mm thick, {grid_text} mm on the grid = {wall.voxels} "
+            f"voxel{'' if wall.voxels == 1 else 's'}, area {area_text(wall.area_m2)}); these walls "
+            f"make up about {_percent(walls.surface_share)} of the surface"
+        )
+        better = better_spacing(walls, grid, surface_mesh)
+        if better is not None:
+            left = (
+                "no error"
+                if better.error == 0.0
+                else f"at most {_percent(better.error, up=True)} error"
+            )
+            cells = format_significant(better.cell_count / grid.mask.size, 2)
+            line += (
+                f"; --spacing-mm {format_length_mm(better.spacing_m)} would leave {left} on them, "
+                f"with {cells} times as many voxels"
+            )
+        lines.append(line)
+    if walls.missing:
+        largest = walls.missing[0]
+        thickness = f"{format_length_mm(largest.thickness_m)} mm thick"
+        lines.append(
+            f"flat walls missing on the grid: {len(walls.missing)}, the one with the largest area "
+            f"{place_text(largest)} ({thickness}, area {area_text(largest.area_m2)})"
+        )
+    return lines
 
 
-def _percent(share: float) -> str:
-    """A share with two digits; from 10 % on without decimals."""
+_MORE_DIGITS = 8
+"""Significant digits of two thicknesses that are the same text with fewer (not a physical
+constant)."""
+
+
+def _percent(share: float, *, up: bool = False) -> str:
+    """A share with two digits, without decimals from 10 % on; with ``up`` never below ``share``."""
     percent = 100.0 * share
+    digits = 0 if percent >= 10.0 or percent <= 0.0 else 1 - math.floor(math.log10(percent))
+    if up:
+        # A value that is exact but for rounding keeps its text.
+        percent = math.ceil(percent * 10.0**digits * (1.0 - 1e-9)) / 10.0**digits
     return f"{percent:.0f} %" if percent >= 10.0 else f"{format_significant(percent, 2)} %"
 
 

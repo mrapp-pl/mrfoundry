@@ -217,7 +217,7 @@ modulus volume: exact, from the part of every voxel that is metal
 shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
-flat walls along the grid axes: every one has its true thickness on the grid; these walls make up about 100 % of the surface
+flat walls along the grid axes: no thickness error on the grid; these walls make up about 100 % of the surface
 timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
 total time: 0.416 s
 ```
@@ -238,14 +238,16 @@ how the volume was taken
   warning says what to do.
 
 The `flat walls along the grid axes:` line says how thick the grid makes the walls. Only the outer
-faces of the model lie on voxel faces, so an inner wall can be up to one voxel too thick or too thin,
-although enough voxels lie across it. The line names the wall with the largest relative error: where it
-is, its true thickness, the thickness on the grid and its area. There is no limit and no warning: a
-large error of a wall with a small area can be a step that does not matter. A wall between two voxel
-centers is `missing on the grid`. The line also says how much of the surface these walls make up, since
-curved walls and walls oblique to the grid are not checked. When a voxel spacing down to half of the
-present one gives a smaller error, the line names it, with the largest error it leaves and the size of
-its grid. For a U profile with walls 9 and 12 mm thick:
+faces of the model lie on voxel faces, so an inner wall can be up to one voxel too thick or too
+thin, although enough voxels lie across it. The line names the wall with the largest relative error:
+where it is, its true thickness, the thickness on the grid and its area. There is no limit and no
+warning: a large error of a wall with a small area can be a step that does not matter. The line also
+says how much of the surface these walls make up. The rest is not compared: curved walls, walls
+oblique to the grid, and walls beside a gap that the grid closes. When a voxel spacing down to half
+of the present one gives a smaller error, the line names it, with the largest error it leaves on
+these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
+line `flat walls missing on the grid:` then gives the number of such walls and the one with the
+largest area. For a U profile with walls 9 and 12 mm thick:
 
 ```text
 $ mrf analyze u_profile.mrcast --spacing-mm 1.6
@@ -254,8 +256,8 @@ flat walls along the grid axes: largest thickness error 6.7 %: the wall from x =
 ...
 ```
 
-Only `mrf analyze` prints this line. It is not stored, so `mrf info`, the app and the report do not
-show it.
+Only `mrf analyze` prints these lines. They are not stored, so `mrf info`, the app and the report do
+not show them.
 
 The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
