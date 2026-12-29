@@ -68,6 +68,7 @@ __all__ = [
     "MAX_FILE_TEXT_LENGTH",
     "MAX_SHOWN_LENGTH",
     "MAX_STORED_WARNINGS",
+    "MAX_STORED_WARNING_LENGTH",
     "Answer",
     "AnswerPart",
     "AnswerPartKind",
@@ -87,6 +88,14 @@ MAX_SHOWN_LENGTH: Final = 20_000
 
 MAX_FILE_TEXT_LENGTH: Final = 500
 """A longer text from a file is cut, so that it cannot push the rest of the answer away."""
+
+MAX_STORED_WARNING_LENGTH: Final = 2_000
+"""A longer warning of the project is cut, for the same reason.
+
+The longest warnings that the program stores must fit, because their advice stands at the end: the
+one about separate bodies that nearly touch lists up to
+:data:`~mrfoundry.mesh.near_bodies.MAX_LISTED_PAIRS` pairs before it (issue #2989).
+"""
 
 MAX_STORED_WARNINGS: Final = 20
 """More different warnings of the project are counted, not listed.
@@ -428,10 +437,10 @@ def _one_line(text: str) -> str:
     return re.sub('["\u201c-\u201f\u00ab\u00bb\u2033\uff02]', "'", line)
 
 
-def _file_text(text: str) -> str:
+def _file_text(text: str, max_length: int = MAX_FILE_TEXT_LENGTH) -> str:
     """Return a text from a file as it is shown: on one line and not too long."""
     line = _one_line(text)
-    return line if len(line) <= MAX_FILE_TEXT_LENGTH else f"{line[:MAX_FILE_TEXT_LENGTH]}\u2026"
+    return line if len(line) <= max_length else f"{line[:max_length]}\u2026"
 
 
 class _Warnings:
@@ -477,7 +486,7 @@ class _Warnings:
         line = self._wording.program_warning
         if text not in self._own:
             line = self._wording.stored_warning
-            text = _file_text(warning.message)
+            text = _file_text(warning.message, MAX_STORED_WARNING_LENGTH)
         count = self._wording.times.format(times) if times > 1 else ""
         # In quotes and without its quantity: a stored warning comes from the project, and both
         # can hold any sentence.
