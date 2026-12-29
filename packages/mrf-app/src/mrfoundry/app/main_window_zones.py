@@ -39,6 +39,7 @@ from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app.analysis_version_text import (
     analyzed_in_another_size,
+    grid_checks_warnings,
     listed_warnings,
     old_distance_analysis_warnings,
     other_size_warnings,
@@ -131,7 +132,8 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
     # The hot spots come from the analysis shown, not from a later one that failed: the
     # status bar, updated when the job finishes, must not start with that failure any more.
     window._analysis_failure = None
-    old_version = old_distance_analysis_warnings(shown.record)
+    record = shown.record
+    old_version = old_distance_analysis_warnings(record) or grid_checks_warnings(record)
     imported = window._import_result
     size = analyzed_in_another_size(shown.record, imported)
     stored = listed_warnings(

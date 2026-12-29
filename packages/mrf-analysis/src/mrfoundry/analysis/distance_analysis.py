@@ -302,7 +302,7 @@ def analyze_distance_field(
         source = None if estimate is None else "estimated"
         if estimate is not None:
             uncertainty = estimate.uncertainty_m
-            warnings.extend(hidden_section_warnings(estimate))
+            warnings.extend(hidden_section_warnings(estimate, min_voxels=minimum))
         if thickness is not None:
             check = wall_resolution_check(
                 thickness, voxel_grid.spacing_m, "estimated", min_voxels=minimum

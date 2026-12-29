@@ -91,7 +91,7 @@ still need more memory than your computer has free.
   `mrf` prints an `error:` line. The program never changes a spacing you entered to fit the limit.
 - With the automatic spacing or a given thinnest wall, the program takes a coarser spacing that
   fits and warns. The app says "The cell limit forces a coarser voxel spacing of \<spacing> mm.";
-  `mrf` prints a `warning:` line with the spacing in meters. The result is then less accurate than
+  `mrf` prints a `warning:` line with the spacing in millimeters. The result is then less accurate than
   you asked for; read the other warnings as well. None of the warnings in the
   app, `mrf analyze` or `mrf hot-spots` then advises a finer spacing, because the limit does not
   allow one. For an analysis that an earlier version stored, `mrf hot-spots`, a report and the

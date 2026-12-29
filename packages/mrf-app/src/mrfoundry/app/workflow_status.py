@@ -24,6 +24,7 @@ from mrfoundry.app.analysis_version_text import (
     analyzed_in_another_size,
     newer_analysis_version,
     old_distance_analysis_warnings,
+    predates_grid_checks,
 )
 from mrfoundry.app.model_readers import STEP_SUFFIXES
 from mrfoundry.app.modulus_text import current_modulus_version, newer_modulus_version
@@ -164,8 +165,10 @@ def current_field_analysis(
     The last of the :func:`current_analyses` that stored its distance field. One whose field would
     get a notice of its own, because another version of the distance analysis stored it, is no way
     out and does not count. With ``imported``, the model as it is read now, neither does one that
-    was calculated in another size.
+    was calculated in another size. An analysis that has all checks of the voxel grid is preferred
+    to a later one without them (:func:`checked_field_analysis`).
     """
+    unchecked: int | None = None
     for index in reversed(current_analyses(loaded)):
         record = loaded.project.analyses[index]
         if (
@@ -174,8 +177,24 @@ def current_field_analysis(
             and newer_analysis_version(record) is None
             and analyzed_in_another_size(record, imported) is None
         ):
-            return index
-    return None
+            if not predates_grid_checks(record):
+                return index
+            if unchecked is None:
+                unchecked = index
+    return unchecked
+
+
+def checked_field_analysis(
+    loaded: LoadedProject, imported: "ImportResult | None" = None
+) -> int | None:
+    """The :func:`current_field_analysis` when it has all checks of the voxel grid, or ``None``.
+
+    Only such an analysis is a way out for one from before a check was added.
+    """
+    index = current_field_analysis(loaded, imported)
+    if index is None or predates_grid_checks(loaded.project.analyses[index]):
+        return None
+    return index
 
 
 def _modulus_analysis_status(loaded: LoadedProject | None) -> StepStatus:

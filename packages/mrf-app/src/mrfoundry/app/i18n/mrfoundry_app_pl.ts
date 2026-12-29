@@ -241,6 +241,10 @@
         <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
     </message>
     <message>
+        <source>The project file was replaced by another program. To keep the analyses listed in this window, first save the project under another name (File &gt; Save as), then export again. Opening the project again without that drops them.</source>
+        <translation>Plik projektu został podmieniony przez inny program. Aby zachować analizy wymienione w tym oknie, najpierw zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako), a potem wyeksportuj jeszcze raz. Ponowne otwarcie projektu bez tego je usunie.</translation>
+    </message>
+    <message>
         <source>The project file was replaced by another program. Reopen it, then export again.</source>
         <translation>Plik projektu został podmieniony przez inny program. Otwórz go ponownie, a potem wyeksportuj jeszcze raz.</translation>
     </message>
@@ -602,6 +606,26 @@
     <message>
         <source>Result: no difference found, but not confirmed, like the hot spots on the two grids: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
         <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>The route changed because two ways to a riser are nearly equally wide.</source>
+        <translation>Droga zmieniła się, bo dwie drogi do nadlewu są prawie równie szerokie.</translation>
+    </message>
+    <message>
+        <source>{zone} only at h</source>
+        <translation>{zone} tylko przy h</translation>
+    </message>
+    <message>
+        <source>The route changed because not every zone of the two routes exists on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie każda strefa tych dwóch dróg istnieje na obu siatkach: {zones}.</translation>
+    </message>
+    <message>
+        <source>{a} and {b} only at {grid}</source>
+        <translation>{a} i {b} tylko przy {grid}</translation>
+    </message>
+    <message>
+        <source>The route changed because not all neighboring zones of the two routes touch on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie wszystkie sąsiednie strefy tych dwóch dróg stykają się na obu siatkach: {zones}.</translation>
     </message>
     <message>
         <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>
@@ -1045,6 +1069,14 @@
     <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne.</translation>
+    </message>
+    <message>
+        <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers.</source>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości.</translation>
+    </message>
+    <message>
+        <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers. Run the analysis again.</source>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości. Uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
@@ -3450,6 +3482,30 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Zapisano raport: {file}</translation>
     </message>
     <message>
+        <source>Another program changed the project file {name} while it was open here. The report {report} was made from the file, so it differs from this window.</source>
+        <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Raport {report} powstał z pliku, więc różni się od tego okna.</translation>
+    </message>
+    <message>
+        <source>The report has the values of the file for these settings:</source>
+        <translation>Te ustawienia mają w raporcie wartości z pliku:</translation>
+    </message>
+    <message>
+        <source>The window keeps its values. File &gt; Save takes over a setting changed only in the file, and asks about one changed both in this window and in the file.</source>
+        <translation>Okno zachowuje swoje wartości. Plik &gt; Zapisz przejmuje ustawienie zmienione tylko w pliku, a o zmienione zarówno w tym oknie, jak i w pliku pyta.</translation>
+    </message>
+    <message>
+        <source>To get the mold top, parting plane or alloy of this window into the report, use File &gt; Save, set it again if the save took over the value of the file, save, and export the report again.</source>
+        <translation>Aby w raporcie znalazły się góra formy, płaszczyzna podziału lub stop z tego okna, użyj Plik &gt; Zapisz, ustaw je ponownie, jeśli zapis przejął wartość z pliku, zapisz i wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The report does not contain the analysis shown in the window, because it is no longer in the file. To get it into the report, use File &gt; Save, which stores it again, and then export the report again.</source>
+        <translation>Raport nie zawiera analizy pokazanej w oknie, bo nie ma jej już w pliku. Aby znalazła się w raporcie, użyj Plik &gt; Zapisz, co zapisze ją ponownie, a potem wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Report differs from the window</source>
+        <translation>Raport różni się od okna</translation>
+    </message>
+    <message>
         <source>Cannot save project</source>
         <translation>Nie można zapisać projektu</translation>
     </message>
@@ -3526,12 +3582,24 @@ Są już tylko w tym oknie. Aby je zapisać, zapisz projekt. Aby pracować dalej
         <translation>Analiza nie została uruchomiona</translation>
     </message>
     <message>
+        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. To keep the analyses listed in this window, first save the project under another name (File &gt; Save as), then analyze again. Opening the project again without that drops them.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Aby zachować analizy wymienione w tym oknie, najpierw zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako), a potem uruchom analizę jeszcze raz. Ponowne otwarcie projektu bez tego je usunie.</translation>
+    </message>
+    <message>
         <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
         <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
     </message>
     <message>
         <source>Analysis may not be stored</source>
         <translation>Analiza mogła nie zostać zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but the program failed while it stored the result in the project {name}:
+{reason}
+Save the project first, then open it again to see whether the result was stored. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
+{reason}
+Najpierw zapisz projekt, a potem otwórz go ponownie, aby sprawdzić, czy wynik został zapisany. Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
     </message>
     <message>
         <source>The analysis finished, but the program failed while it stored the result in the project {name}:
@@ -3562,6 +3630,14 @@ The result is lost.</source>
         <translation>Analiza zakończyła się, ale nie udało się jej zapisać w projekcie {name}:
 {reason}
 Wynik przepadł.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
+Save the project first, then open it again to see the result. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Najpierw zapisz projekt, a potem otwórz go ponownie, aby zobaczyć wynik. Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
     </message>
     <message>
         <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
@@ -4783,6 +4859,18 @@ wall [mm]</source>
         <translation>Grubość masy</translation>
     </message>
     <message>
+        <source>Direction that is up</source>
+        <translation>Kierunek do góry</translation>
+    </message>
+    <message>
+        <source>{direction}, from the input file</source>
+        <translation>{direction}, z pliku danych</translation>
+    </message>
+    <message>
+        <source>{direction}, the mold top of the project</source>
+        <translation>{direction}, góra formy z projektu</translation>
+    </message>
+    <message>
         <source>Mold above the open top</source>
         <translation>Forma nad otwartą górną powierzchnią</translation>
     </message>
@@ -5306,6 +5394,14 @@ wall [mm]</source>
     <message>
         <source>Frame {index} of {count}, t = {time} s</source>
         <translation>Klatka {index} z {count}, t = {time} s</translation>
+    </message>
+    <message>
+        <source>Metal voxels in this frame: no values.</source>
+        <translation>Woksele metalu w tej klatce: brak wartości.</translation>
+    </message>
+    <message>
+        <source>Metal voxels in this frame: lowest {low} {unit}, highest {high} {unit}</source>
+        <translation>Woksele metalu w tej klatce: od {low} {unit} do {high} {unit}</translation>
     </message>
     <message>
         <source>No values to show.</source>

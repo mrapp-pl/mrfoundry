@@ -145,6 +145,7 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.core.units import cm3_text
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import MaterialCategory, MaterialDomain
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, ObserverReport
@@ -950,9 +951,10 @@ def _open_warnings(watch: _Watch) -> tuple[RuleWarning, ...]:
             quantity=OPEN_REGIONS_QUANTITY,
             value=volume_m3,
             message=(
-                f"{count} region{'' if count == 1 else 's'} of metal with {volume_m3:.6g} m3 "
-                f"were not solid when the run ended at {watch.now_s:.6g} s; where they freeze "
-                "last, and whether they split before, is not known"
+                f"{count} region{'' if count == 1 else 's'} of metal with "
+                f"{cm3_text(volume_m3)} cm3 were not solid when the run ended at "
+                f"{watch.now_s:.6g} s; where they freeze last, and whether they split "
+                "before, is not known"
             ),
         ),
     )

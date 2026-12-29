@@ -105,9 +105,9 @@ The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as 
 `note:` on stderr says so. The project records that this unit was assumed: `mrf info`, the
 [report](report.md#assumptions) and the page of `mrf gating` then say `mm, assumed`. A STEP file declares its own unit, and
 `--unit` is then ignored with a `warning:` if it differs. A STEP file that declares no length unit
-is read in the `--unit` given, and a `warning:` on stderr reads `<file> declares no length unit; the
+is read in the `--unit` given, and a `warning:` on stderr reads `the model file declares no length unit; the
 requested unit '<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
-`<file> declares no length unit; millimeters were assumed`. `mrf info`, `mrf mesh`, `mrf analyze`,
+`the model file declares no length unit; millimeters were assumed`. `mrf info`, `mrf mesh`, `mrf analyze`,
 `mrf hot-spots` and `mrf gating` read the stored model again and repeat that warning, and `mrf info` and the page of `mrf gating` then say `mm, assumed` too.
 
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
@@ -131,18 +131,39 @@ created block.mrcast
 project: block
 reader: stl
 source unit: mm
-size: 0.12 x 0.08 x 0.04 m
+size: 120 x 80 x 40 mm
 triangles: 12
 watertight: yes
-volume: 0.000384 m3
+surface area: 352 cm2
+volume: 384 cm3
 ```
 
-The size and volume are printed in meters and cubic meters, the units the project stores.
+The size is printed in mm, the surface area in cm2 and the volume in cm3, with the same digits as in
+the [Casting model panel](desktop-app.md) of the desktop app; the project stores them in SI units.
+The area counts every triangle of the surface. It is not printed when some of them lie inside the
+metal, or may do so, and the line then gives the reason, as the panel does:
+`surface area: not available (separate bodies touch or overlap)`, `... (the surface runs through
+itself)` or `... (could not check whether separate bodies touch)`. Bodies that overlap or touch are
+not looked for when the surface is not watertight, so its area may count such triangles.
 There is no volume line when the surface is not watertight, and the line reads
 `volume: not available (see the warnings)` when an import warning says that the volume
 enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
 of one of its bodies, overlapping bodies, or a body that runs through itself.
 For a STEP file the output has `reader: step` and the unit read from the file.
+
+A model of more than one separate body has one more line, also in `mrf info` and `mrf analyze`:
+
+```text
+separate bodies: 2, of 320 cm3 and 0.027 cm3
+```
+
+It is not a warning, because several castings in one file are allowed. But a small fragment that was
+forgotten beside the casting, as in this example, makes the voxels of the automatic grid so small that
+the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one. With
+`at most` before a volume the body consists of overlapping parts, and the overlap is counted more
+than once. With more than four bodies the line has only the largest and the smallest volume. A closed
+sheet without a thickness holds no metal and is not counted. The line gives no volumes when a body runs through itself. There is no line when the surface is not watertight or
+its triangles are not consistently oriented.
 
 ### `mrf analyze`
 
@@ -304,7 +325,9 @@ for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacemen
 all when both options were given. The exception is an estimate that is unreliable only because a
 section next to a thicker one is not counted as a wall, with no warning about too few voxels. A
 finer spacing often does not remove that warning, so the hint says to keep `--spacing-mm` and to add
-the thickness of that section with `--thinnest-wall-mm`, if the section matters.
+the thickness of that section with `--thinnest-wall-mm`, if the section matters. Without
+`--spacing-mm` there is no hint when the grid has enough voxels across that section: the warning then
+says that the grid resolves the section.
 
 Other warnings come without a hint, even when a finer spacing would help; many of them name the
 remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives
@@ -316,7 +339,7 @@ $ mrf analyze gap.mrcast --spacing-mm 1000
 ...
 thinnest wall: not found
 ...
-warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 0.01 m (voxel 0.11 m); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
+warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 10 mm (voxel 110 mm); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
 warning: no voxel center lies inside the solid; the spacing is too coarse
 warning: the casting has no voxel; its modulus is undefined
 warning: the modulus may be too large: 100.0% of the casting surface has no voxel of a region within one voxel (at most 1% allowed), so its cooling area is not counted; give a finer voxel spacing
@@ -465,7 +488,7 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 Prints the project: name, schema version (the one stored in the file, also when it is older than
 the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `flat walls along the grid axes:`, `timings:`
+every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `separate bodies:`, `flat walls along the grid axes:`, `timings:`
 and `total time:`), and last the state of the eleven workflow steps (see below).
 A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
@@ -497,11 +520,12 @@ scale to m: 0.001
 mold top: not set
 parting plane: not set
 reader: stl
-source unit: mm
-size: 0.12 x 0.08 x 0.04 m
+source unit: mm, assumed
+size: 120 x 80 x 40 mm
 triangles: 12
 watertight: yes
-volume: 0.000384 m3
+surface area: 352 cm2
+volume: 384 cm3
 provenance: import at 2026-12-07T00:24:46.907844+00:00
 analyses: 0
 workflow step 1 import: done
@@ -522,7 +546,7 @@ declares no length unit, without `--unit`, and when the desktop app made the pro
 STEP file. A project of an STL file created before the program recorded this shows the unit alone.
 If the model is not in millimeters, import it again with `--unit`.
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last three, `flat walls along the grid axes:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last ones, `separate bodies:`, `flat walls along the grid axes:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
@@ -541,6 +565,10 @@ When the project also holds a current analysis with a distance field, these line
 note:` below name it instead of asking for a new one, for example
 `analysis note: computed with an older distance analysis (v5, current v6); analysis 1 is current`.
 Current means the same as for [`mrf hot-spots`](#mrf-hot-spots).
+An analysis from before a check of the voxel grid was added gets this line in the same place, but
+only when no other note asks for a new analysis or for an update of the program:
+`analysis note: stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers; run the analysis again (mrf analyze)`.
+This line names a current analysis only when that one has all checks.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
@@ -793,7 +821,7 @@ volumes: exact, from the part of every voxel that is metal
 k = r / M is a number for comparison only, not a classification
 warnings: 1
 total time: 0.012 s
-warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
+warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 8 mm, voxel 4 mm; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
 
 Each neck line says how much smaller and how much larger than the printed radius the true one can be
@@ -944,7 +972,10 @@ used, which the warning then names. For an analysis from before mrFOUNDRY
 turned triangles that face the wrong way at import, the same warning gives that as a second cause
 when the model has such triangles; the modulus of the casting can then be wrong too. When the
 volumes of the zones are counted in whole voxels because of that, the `volumes:` line and the
-warning about it give the reason: `the triangles were turned after the analysis was stored`. The
+warning about it give the reason: `the triangles were turned after the analysis was stored`. When
+none of this applies, but the analysis was stored before a check of the voxel grid was added, the
+first warning says that a warning can be missing and that the missing check does not change the
+numbers; it names a current analysis only when that one has all checks. The
 stored warnings that come from such triangles, with their advice to repair the model, are left out
 when reading the model again turns the triangles: the new analysis is enough. The warning that part
 of the surface has no voxel nearby stays, because thin walls can cause it too, but no longer advises
@@ -1154,7 +1185,7 @@ give (the feed efficiency times the riser volume) with the shrinkage of the zone
 together, and prints the smallest riser volume that is enough. That line reads
 `none (no riser volume is enough)` when the feed efficiency is not above the shrinkage. A riser
 that is too small is a warning, so the exit code is still 0. The text of that warning comes from the
-rule and gives the volumes in m3:
+rule and gives the volumes in cm3:
 
 ```text
 $ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
@@ -1180,7 +1211,7 @@ feed volume required: 604.536 cm3
 minimum riser volume: 2500 cm3
 source keys: FakeMargin2000, FakeShrinkage2000
 warning: these 2 values were given without a source, so the result has low confidence: height-to-diameter ratio (--height-to-diameter-source), feed efficiency (--feed-efficiency-source); give the BibTeX key of the source with the option in parentheses
-warning: the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; the riser needs at least 0.0025 m3
+warning: the riser can give 313.609 cm3 but the fed zone and the riser need 604.536 cm3; the riser needs at least 2500 cm3
 ```
 
 The results go to stdout and the warnings to stderr. Zero, a negative number, NaN and infinity are

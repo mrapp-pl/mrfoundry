@@ -12,17 +12,22 @@ it again here would only add a result of an older method, so the user is asked t
 program.
 
 An analysis can also come from an older voxel grid. Since version 17 of the grid
-(:data:`~mrfoundry.mesh.GENERATOR_VERSION`), and since version 20 where bodies share an edge, the
-import turns single triangles that face the wrong way; before, the overlap of two bodies of such a
-model was empty in the grid (issue #2752). Only an analysis with the import warning about such
-triangles is concerned. Its stored warnings that come from those triangles advise to repair the
-model, which is needless when the import turns them today: :func:`without_unturned_triangles` leaves
-them out (issue #2774).
+(:data:`~mrfoundry.mesh.GENERATOR_VERSION`), since version 20 where bodies share an edge, and since
+version 24 where bodies touch in an STL file, the import turns single triangles that face the wrong
+way; before, the overlap of two bodies of such a model was empty in the grid (issue #2752). Only an
+analysis with the import warning about such triangles is concerned. Its stored warnings that come
+from those triangles advise to repair the model, which is needless when the import turns them today:
+:func:`without_unturned_triangles` leaves them out (issue #2774).
 
 An analysis can also have been calculated in another size (issue #2907): early versions read some
 STEP files in millimeters 1000 times too small. :func:`analyzed_in_another_size` compares the voxel
 grid of the analysis with the model as it is read today. The import step of the project does not
 tell it, because it keeps the old size also after a new analysis.
+
+The warnings of the voxel grid are stored with the analysis and not found again, so an analysis from
+before a check of the grid was added can lack one (issue #2678). Its numbers are the same, so
+:func:`grid_checks_warnings` says only that, and only when no other notice about the version is
+there.
 
 This module does not import Qt, so the ``mrf`` command can use it.
 """
@@ -49,10 +54,12 @@ from mrfoundry.analysis.stored_analysis import (
     IMPORT_QUANTITY,
     OtherSize,
     grid_of_another_size,
+    predates_grid_checks,
     predates_triangle_repair,
     turned_since_stored,
     without_unturned_triangles,
 )
+from mrfoundry.app.modulus_text import newer_modulus_version
 from mrfoundry.app.wall_text import format_length_mm
 from mrfoundry.geometry.surface_mesh import ImportWarning
 from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
@@ -65,6 +72,8 @@ __all__ = [
     "CONVERGENCE_NOTE",
     "FIRST_SURFACE_DISTANCE_VERSION",
     "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
+    "GRID_CHECKS_NOTE",
+    "GRID_CHECKS_QUANTITY",
     "NEWER_DISTANCE_ANALYSIS_QUANTITY",
     "OLD_DISTANCE_ANALYSIS_QUANTITY",
     "OTHER_SIZE_QUANTITY",
@@ -75,6 +84,8 @@ __all__ = [
     "OtherSize",
     "advises_padding",
     "analyzed_in_another_size",
+    "grid_checks_warnings",
+    "lacks_grid_checks",
     "listed_warnings",
     "measured_to_voxel_centers",
     "newer_analysis_version",
@@ -83,6 +94,7 @@ __all__ = [
     "other_size_text",
     "other_size_warnings",
     "outdated_analysis_version",
+    "predates_grid_checks",
     "predates_triangle_repair",
     "surface_turned_since_stored",
     "turned_since_stored",
@@ -104,6 +116,14 @@ and range are those of :data:`OLD_DISTANCE_ANALYSIS_QUANTITY` when the version o
 older too, and it has none otherwise."""
 OTHER_SIZE_QUANTITY: Final = "analyzed_in_another_size"
 """Quantity of the warning about an analysis of the model in another size. It has no value."""
+GRID_CHECKS_QUANTITY: Final = "stored_before_grid_checks"
+"""Quantity of the warning that a check of the voxel grid is newer than the analysis. It has no
+value."""
+GRID_CHECKS_NOTE: Final = (
+    "stored before a check of the voxel grid was added, so a warning can be missing; the missing "
+    "check does not change the numbers"
+)
+"""What :func:`lacks_grid_checks` means for an analysis, without what to do about it."""
 
 CONVERGENCE_NOTE: Final = (
     "the check calculates new distance fields with the current version, so its numbers cannot be "
@@ -385,6 +405,47 @@ def old_distance_analysis_warnings(
             value=None if stored is None else float(int(stored)),
             valid_min=None if stored is None else float(int(ANALYSIS_VERSION)),
             unit=None if stored is None else "1",
+        ),
+    )
+
+
+def lacks_grid_checks(record: AnalysisRecord | None) -> bool:
+    """Whether a notice has to say that ``record`` is from before a check of the voxel grid.
+
+    Not when a notice about another version is there: it asks for a new analysis or, for a newer
+    version (also of the modulus method), to update the program.
+    """
+    return (
+        record is not None
+        and predates_grid_checks(record)
+        and newer_modulus_version(record.modulus) is None
+        and outdated_analysis_version(record) is None
+        and newer_analysis_version(record) is None
+        and not predates_triangle_repair(record)
+    )
+
+
+def grid_checks_warnings(
+    record: AnalysisRecord | None, checked_number: int | None = None
+) -> tuple[AnalysisWarning, ...]:
+    """The warning for the hot spots of an analysis that :func:`lacks_grid_checks`, or nothing.
+
+    ``checked_number`` is the number of a current analysis with all checks
+    (:func:`~mrfoundry.app.workflow_status.checked_field_analysis`), which the message then names.
+    It is made when the results are shown and is never stored.
+    """
+    if not lacks_grid_checks(record):
+        return ()
+    advice = (
+        "run the analysis again (mrf analyze)"
+        if checked_number is None
+        else _use_analysis(checked_number)
+    )
+    return (
+        AnalysisWarning(
+            code=GRID_CHECKS_QUANTITY,
+            message=f"the analysis was {GRID_CHECKS_NOTE}; {advice}",
+            quantity=GRID_CHECKS_QUANTITY,
         ),
     )
 

@@ -309,12 +309,14 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   [another reason](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project),
   for example because the file could not be written.
 - **"Cannot show analysis"** (with a project only): the result is stored in the project file, but
-  the app could not read the project back. Open the project again to see the result; the
+  the app could not read the project back. Open the project again to see the result. If the window
+  lists earlier analyses, the dialog says to save the project first (see below); the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
 - **"Analysis may not be stored"** (with a project only): the calculation finished, but the program
   failed or ran out of memory while it stored the result. Open the project again to see whether the
-  result is there; the
+  result is there. If the window lists earlier analyses, the dialog says to save the project first
+  (see below); the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
 - **"Analysis not stored"** (with a project only): another program (a second window or `mrf`)
@@ -331,7 +333,27 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
-  as it is. Reopen the project, then analyze again.
+  as it is. Reopen the project, then analyze again. If the window lists earlier analyses, the
+  dialog says to save the project under another name first (see below); the
+  [same entry](user/troubleshooting.md#analysis-not-run) covers this case.
+
+After "Cannot show analysis" and "Analysis may not be stored", the app does not know what the
+project file holds. If another program replaced it by an older state, only the window still holds the
+earlier analyses, and opening the project again without saving drops them without a question: the
+app does not count them as unsaved changes, because normally the file has them. **File > Save** adds
+the ones that the file lacks and keeps the new one, so save first, then open the project again.
+What kept the app from reading the file can also make the save fail. The app then counts the earlier
+analyses as unsaved changes: until a save works, it asks "Unsaved changes" before it opens a project,
+creates a new one or closes. Choose Cancel there, remove the cause and save again; Discard drops the
+analyses that the file lacks. It may not ask if you did something else with analyses between the
+dialog and the failed save: started or showed one, or ran Find hot spots, Check convergence (h/2) or
+Feeding routes.
+
+After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
+model. Only the window still holds the earlier analyses, and opening the project again drops them
+without a question. **File > Save as...** with a new name keeps them: the window then holds the new
+file, so analyze again there. "Analyses not merged" says that the analyses of the other casting
+model are not in the new file; the other file stays as it is.
 
 After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
 status bar then says what happened to the new analysis:
@@ -400,6 +422,8 @@ project: the result is only in the results file." [Solidification simulation](us
   the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. More warnings can come with the result. The memory is that of the simulation
   only: the program needs several hundred MB more.
+  With an open top, "Direction that is up" names the direction and whether it comes from the input file
+  or is the mold top of the project. It decides which surface is open.
   When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"
   and the run cannot start.
 - **Start simulation** starts the run of this estimate. It asks for the results file if none is chosen,
@@ -670,8 +694,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   also holds a current analysis with a distance field, the panel and the tooltip name its row in the
   Project panel instead of asking for a new one. An analysis calculated with the model in another size
   gets a line with both sizes, and only that line asks for a new analysis ([Old
-  analyses](user/troubleshooting.md#old-analyses)). The modulus of such an
-  analysis has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
+  analyses](user/troubleshooting.md#old-analyses)). An analysis from before a check of the voxel grid
+  was added gets a line when none of the others is there: "Stored before a check of the voxel grid
+  was added, so a warning can be missing; the missing check does not change the numbers. Run the
+  analysis again." The modulus of an analysis in another size
+  has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
   wrong. Use the model of the whole casting: [the modulus of a half model is too
   small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
   says so.
@@ -808,9 +835,12 @@ status bar and in the project list.
   riser standing on a face of the casting, a sleeve around a riser) are checked for
   watertightness one by one and give no warning; the faces where they touch are not cooling
   surface in the modulus. Overlapping bodies that share an edge are checked one by one, too, and
-  give the warning about bodies that overlap. The same body stored twice, an inverted body that
-  shares a whole face with another one, and overlapping bodies that share all edges around a
-  face, are still reported only as not watertight.
+  give the warning about bodies that overlap. In a STEP file the same holds for a body that is
+  stored twice and for overlapping bodies that share all edges around a face, when at least one of
+  the two is a solid. In an STL file, and between two STEP bodies stored as loose surfaces, these
+  two cases and an inverted body that shares a whole face with another one are still reported only
+  as not watertight. So are two voids of one solid that lie in the same place or overlap and share
+  all edges around a face.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the cell
   limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
@@ -928,8 +958,8 @@ While an analysis is shown that another program overwrote right after it was sto
 stored"), the app first says in "Analysis not in the report" that the report will not contain it
 and shows only the analyses stored in the project. **Export without this analysis** goes on;
 **Cancel** (the default button, also Esc) writes nothing, so that you can run the analysis again.
-The app does not notice a program that replaces the file later, and then does not ask: the report
-lacks the analyses that program dropped. **File > Save** before the export adds them back.
+The app notices a program that replaces the file later only when it reads the file for the report,
+so it does not ask then, but says afterwards that the report lacks the analysis shown (see below).
 
 Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report.
 With unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
@@ -942,10 +972,23 @@ shows and nothing is exported.
 
 The report is rendered from the project file as it is on disk when the export runs, not from the
 copy the window holds. Analyses that another program added to the same casting model since the
-project was opened are therefore part of the report. If another program replaced the
-project file with another casting model since the project was opened, the export is refused
-with "The project file was replaced by another program. Reopen it, then export again." and
-nothing is written.
+project was opened are therefore part of the report, and so are settings it changed. When the report
+then has another mold top, parting plane, alloy or project name than the window, or lacks the
+analysis shown, the report is written and the dialog "Report differs from the window" says so. It
+names each such setting with its value in the window and in the file, which is the one in the
+report. The window keeps what it shows, and the project file is not changed. **File > Save** takes
+over the settings changed only in the file (see [Save](#saving-and-the-mrcast-file)) and adds the
+analysis back; after that, set a value of the window again if you want it, save, and export the
+report again. The dialog leaves out the unsaved changes you chose not to save with "Export saved
+version", and an analysis that "Analysis not in the report" already named.
+
+If another program replaced the project file with another casting model since the project was
+opened, the export is refused with "The project file was replaced by another program. Reopen it,
+then export again." and nothing is written. If the window lists analyses, only the window still
+holds them, so the message is "The project file was replaced by another program. To keep the analyses
+listed in this window, first save the project under another name (File > Save as), then export again.
+Opening the project again without that drops them." After that save the window holds the new file,
+and the report is made from it.
 
 The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
@@ -980,7 +1023,9 @@ of mass and inertia) before it is moved into place. If that check fails, the mes
 exported STEP file failed the read-back check, so it was discarded and an existing file was
 kept." As with the report, the export is refused with "The project file was
 replaced by another program. Reopen it, then export again." when another program replaced the
-project file with another casting model since it was opened; nothing is written then.
+project file with another casting model since it was opened; nothing is written then. If the
+window lists analyses, the message says to save the project under another name first, as for the
+[report](#report).
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
 without a project, for a project without a solid (an STL import, a solid that could not be
 stored, or a project made by an app version that did not store one) and while the app is

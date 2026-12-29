@@ -31,7 +31,9 @@ another one (:func:`~mrfoundry.app.analysis_version_text.with_turned_surface_rea
 of the model in another size gets one first warning for this and for its version, and the warnings
 that only follow from the size are left out, with the advice of a finer voxel spacing
 (:func:`~mrfoundry.app.analysis_version_text.without_other_size_results`). When its grid lies
-outside the model, no hot spots can be found, and the error gives the same text. The
+outside the model, no hot spots can be found, and the error gives the same text. An analysis from
+before a check of the voxel grid was added gets a warning that one can be missing, unless one of
+these is there (:func:`~mrfoundry.app.analysis_version_text.grid_checks_warnings`). The
 ``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
 zone.
 
@@ -233,6 +235,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         TURNED_SURFACE_REASON,
         advises_padding,
         analyzed_in_another_size,
+        grid_checks_warnings,
+        lacks_grid_checks,
         measured_to_voxel_centers,
         newer_analysis_version,
         newer_distance_analysis_warnings,
@@ -255,7 +259,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.app.hot_spot_cost import convergence_check_cost
     from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.app.modulus_text import outdated_modulus_version
-    from mrfoundry.app.workflow_status import current_field_analysis
+    from mrfoundry.app.workflow_status import checked_field_analysis, current_field_analysis
     from mrfoundry.mesh import VolumeFallback
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.workflow import (
@@ -347,6 +351,12 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     current_number: int | None = None
     found = with_turned_surface_reason(result.warnings) if turned else result.warnings
+    grid_checks: tuple[AnalysisWarning, ...] = ()
+    if other_size is None and lacks_grid_checks(record):
+        if (checked := checked_field_analysis(loaded, imported)) is not None:
+            current_number = checked + 1
+            found = without_new_analysis_advice(found)
+        grid_checks = grid_checks_warnings(record, current_number)
     old_modulus = outdated_modulus_version(record.modulus) is not None
     if (old_analysis or old_modulus or other_size is not None) and (
         index := current_field_analysis(loaded, imported)
@@ -362,6 +372,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     messages = _distinct_messages(
         old_analysis,
         newer_distance_analysis_warnings(record),
+        grid_checks,
         _without_reworded_import(
             without_repeated_wall(
                 without_old_volume_check(stored, record.modulus), result.warnings

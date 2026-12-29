@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Final, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.path_checks import path_is_file
+from mrfoundry.app.separate_bodies_text import separate_bodies_line
 from mrfoundry.app.time_text import format_seconds, total_time_s
 from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm, mm_to_m
 from mrfoundry.project import AnalysisRecord
@@ -256,6 +257,10 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"analyzed {project}", file=out)
     _print_analysis(record, out, "")
     if analysis is not None and analysis.field.surface_mesh is not None:
+        codes = {warning.code for warning in record.warnings}
+        bodies = separate_bodies_line(analysis.field.surface_mesh, codes)
+        if bodies is not None:
+            print(bodies, file=out)
         for line in _flat_walls_lines(analysis.grid, analysis.field.surface_mesh):
             print(line, file=out)
     timings = ", ".join(
@@ -360,6 +365,8 @@ def _print_analysis_notes(
     the grid comes from that value alone, so a thinnest wall helps only instead of it. The
     exception is a section next to a thicker one that has enough voxels: a finer spacing often
     does not remove that warning, and the thickness of the section does next to ``--spacing-mm``.
+    Without ``--spacing-mm`` such a section needs no hint: its thickness would change the grid,
+    which the warning calls fine enough.
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
     from mrfoundry.mesh.fill_check import (
@@ -372,6 +379,7 @@ def _print_analysis_notes(
     from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
+        SECTION_RESOLVED,
         VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
     )
@@ -453,6 +461,13 @@ def _print_analysis_notes(
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
+        only_section = not quantities & coarse_grid_quantities  # only HIDDEN_SECTION_QUANTITY
+        if (
+            only_section
+            and not _spacing_given(args)
+            and any(w.message.endswith(SECTION_RESOLVED) for w in record.warnings)
+        ):
+            return
         if at_cell_limit:
             remedy = (
                 f"{FINER_NOT_POSSIBLE} for this model; if you know its thinnest wall, give it "
@@ -463,8 +478,7 @@ def _print_analysis_notes(
                 "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
                 "--spacing-mm"
             )
-        elif not quantities & coarse_grid_quantities:
-            # Only HIDDEN_SECTION_QUANTITY is left.
+        elif only_section:
             remedy = (
                 "if the section next to a thicker one matters, keep --spacing-mm and add the "
                 "thickness of that section with --thinnest-wall-mm"
@@ -477,6 +491,8 @@ def _print_analysis_notes(
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
     from mrfoundry.app.analysis_version_text import (
+        GRID_CHECKS_NOTE,
+        lacks_grid_checks,
         newer_analysis_version,
         outdated_analysis_version,
         predates_triangle_repair,
@@ -513,6 +529,12 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(
             f"{indent}analysis note: computed with a newer version of mrFOUNDRY (distance analysis "
             f"v{newer_analysis}, this program v{ANALYSIS_VERSION}); update mrFOUNDRY",
+            file=out,
+        )
+    # The note about an older modulus method below asks for a new analysis, too.
+    if lacks_grid_checks(record) and outdated_modulus_version(record.modulus) is None:
+        print(
+            f"{indent}analysis note: {GRID_CHECKS_NOTE}; run the analysis again (mrf analyze)",
             file=out,
         )
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)

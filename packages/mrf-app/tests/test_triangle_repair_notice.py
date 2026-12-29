@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 OLD_GRID = "16"
 """The last version of the grid before the import turned any triangle."""
 LAST_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
-"""The last version before the import turned triangles of bodies that share an edge."""
+"""The last version before the import turned triangles of bodies that touch in an STL file."""
 OLD_MODULUS = "9"
 """The newest modulus method that a version of the program had together with ``OLD_GRID``."""
 SPACING = ["--spacing-mm", "4"]
