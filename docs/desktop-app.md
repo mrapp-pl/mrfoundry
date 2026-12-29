@@ -645,6 +645,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   solid or closes a gap between two parts of it, because then no reliable figure exists, and
   "not found" when no voxel center lies inside the solid, because the voxels are too large. The
   uncertainty is rounded to one or two significant digits and the value to the same decimal place.
+  The estimate can come from a coarser grid than the one shown: the program settles the wall first
+  and then refines the grid for the hot spots.
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
   minimum trigger a warning.

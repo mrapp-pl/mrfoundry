@@ -40,7 +40,7 @@ def test_a_small_grid_gets_the_cells(size_m: tuple[float, float, float]) -> None
     assert refined.voxels_across_thinnest_wall == pytest.approx(
         min(size_m) / refined.grid.max_spacing_m, rel=0.02
     )
-    assert refined.to_provenance()["generation"]["refine_to_cells"] == CELLS
+    assert refined.to_provenance()["generation"]["refined_to_cells"] == CELLS
 
 
 def test_more_cells_never_give_a_coarser_grid() -> None:
@@ -60,6 +60,7 @@ def test_a_grid_that_the_wall_needs_finer_is_kept() -> None:
     kept = generate_voxel_grid(surface, refine_to_cells=plain.grid.cell_count // 2)
     assert np.array_equal(kept.grid.mask, plain.grid.mask)
     assert kept.estimate_passes == plain.estimate_passes
+    assert kept.refined_to_cells is None
 
 
 def test_the_cell_limit_stays_the_limit() -> None:

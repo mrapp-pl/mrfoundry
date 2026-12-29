@@ -477,8 +477,8 @@ class GeneratedVoxelGrid:
         wall_estimate: The estimate of the thinnest wall, with the spacing of the grid it was
             taken on (coarser than :attr:`grid` when that was refined), or ``None`` when the
             thickness was given or no voxel lies inside the solid.
-        refine_to_cells: The number of cells that the automatic spacing was refined to where
-            the wall needed fewer; ``None`` when that was not asked for.
+        refined_to_cells: The ``refine_to_cells`` that set the spacing; ``None`` when that was not
+            asked for, or when the thinnest wall or the cell limit set the spacing.
         estimate_passes: The automatic-spacing passes; the selected one is :attr:`grid`, or the
             coarser grid that :attr:`thinnest_wall_m` was estimated on when the grid was refined;
             empty for an explicit spacing or a given thickness.
@@ -529,7 +529,7 @@ class GeneratedVoxelGrid:
     surface_mesh: SurfaceMesh | None = dataclasses.field(default=None, compare=False, repr=False)
     denser_spacing_m: float | None = None
     denser_spacing_confirmed: bool | None = None
-    refine_to_cells: int | None = None
+    refined_to_cells: int | None = None
 
     @property
     def has_warnings(self) -> bool:
@@ -545,7 +545,7 @@ class GeneratedVoxelGrid:
             "requested_spacing_m": list(self.requested_spacing_m),
             "min_voxels_across_wall": self.min_voxels_across_wall,
             "max_cells": self.max_cells,
-            "refine_to_cells": self.refine_to_cells,
+            "refined_to_cells": self.refined_to_cells,
             "thinnest_wall_m": self.thinnest_wall_m,
             "thinnest_wall_source": self.thinnest_wall_source,
             "thinnest_wall_uncertainty_m": self.thinnest_wall_uncertainty_m,
@@ -1715,7 +1715,7 @@ def generate_voxel_grid(
         surface_mesh=surface_mesh,
         denser_spacing_m=denser,
         denser_spacing_confirmed=confirmed,
-        refine_to_cells=refine_to_cells,
+        refined_to_cells=refine_to_cells if requested[0] == finest_m else None,
     )
 
 

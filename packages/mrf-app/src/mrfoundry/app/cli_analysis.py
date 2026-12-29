@@ -118,7 +118,7 @@ def add_grid_options(parser: argparse.ArgumentParser) -> None:
         metavar="X",
         help=(
             "largest voxel edge length in mm, fitted to the model per axis "
-            "(default: chosen from the thinnest wall)"
+            "(default: chosen from the thinnest wall, and finer up to about 4 million cells)"
         ),
     )
     parser.add_argument(
@@ -671,16 +671,28 @@ def _wall_text(record: AnalysisRecord) -> str:
 
 
 def _settled_text(record: AnalysisRecord) -> str:
-    """``", settled after N passes"`` or ``", not settled ..."`` for an automatic estimate."""
+    """``", settled after N passes"`` or ``", not settled ..."`` for an automatic estimate.
+
+    With the voxels of the pass that gave the wall, when the analyzed grid is finer.
+    """
+    from mrfoundry.app.wall_text import format_length_mm
+
     generation = record.grid.get("generation")
     if not isinstance(generation, dict):
         return ""
     stable, passes = generation.get("estimate_stable"), generation.get("estimate_passes")
-    count = len(passes) if isinstance(passes, list) else 0
+    passes = passes if isinstance(passes, list) else []
+    count = len(passes)
+    at = ""
+    for one in passes:
+        if isinstance(one, dict) and one.get("selected") is True:
+            spacing_m = one.get("spacing_m")
+            if isinstance(spacing_m, float) and spacing_m > max(record.spacing_m) * (1.0 + 1e-6):
+                at = f" on voxels of {format_length_mm(spacing_m)} mm"
     if stable is True:
-        return f", settled after {count} grid passes"
+        return f", settled after {count} grid passes{at}"
     if stable is False:
-        return f", NOT settled after {count} grid passes"
+        return f", NOT settled after {count} grid passes{at}"
     return ""
 
 

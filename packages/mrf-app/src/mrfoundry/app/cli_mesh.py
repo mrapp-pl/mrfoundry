@@ -86,6 +86,7 @@ _STATES: Final[Mapping[str, str]] = {
     "given": "given",
     "estimated": "estimated",
     "from_thinnest_wall": "chosen from the thinnest wall",
+    "refined_to_cells": "finer than the thinnest wall needs, for the hot spots",
     "not_determined": "not determined",
     "solid_not_resolved": "not determined (part of the solid is not resolved)",
     "not_found": "not found",
@@ -130,6 +131,7 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.mesh import generate_voxel_grid, voxel_boundary_surface
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.workflow import import_casting_model_from_project
+    from mrfoundry.workflow.distance_analysis import ANALYSIS_GRID_CELLS
 
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there).
@@ -166,6 +168,7 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
             parallel=analysis_threads(),
             locate_quality=True,
+            refine_to_cells=ANALYSIS_GRID_CELLS,  # the grid that mrf analyze makes
         )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc

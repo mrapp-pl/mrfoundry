@@ -11,7 +11,8 @@
 * the thinnest wall, in meters and in voxels. For a grid from
   :func:`mrfoundry.mesh.generate_voxel_grid` this is the generator's value
   (:attr:`~mrfoundry.mesh.GeneratedVoxelGrid.thinnest_wall_m`: the given thickness, or the
-  estimate taken on this very grid after the automatic refinement), carried unchanged: the
+  estimate of the grid on which the automatic refinement settled, which can be coarser than this
+  one), carried unchanged: the
   thinnest wall is decided in one place, ``mrfoundry.mesh``, and the desktop app and the
   ``mrf`` command both show it from this result. Only a bare voxel grid is estimated here,
   with the same :func:`mrfoundry.mesh.estimate_thinnest_wall` on the field computed here;
@@ -126,11 +127,11 @@ class DistanceAnalysis:
 
     Attributes:
         field: The distance field with its grid.
-        wall_estimate: Thinnest-wall estimate on the analyzed grid (the generator's for a
-            generated grid), or ``None`` when the thickness was given or the grid has no
-            voxel inside the solid.
+        wall_estimate: Thinnest-wall estimate (the generator's for a generated grid, whose
+            search can have settled on a coarser grid than the analyzed one), or ``None`` when the
+            thickness was given or the grid has no voxel inside the solid.
         thinnest_wall_m: The authoritative thinnest wall: the generator's value for a
-            generated grid (given, or estimated on this grid), the estimate for a bare
+            generated grid (given, or estimated), the estimate for a bare
             grid. Every report shows this value.
         thinnest_wall_source: ``"given"`` or ``"estimated"``, or ``None`` without a value.
             A generated grid can give ``"estimated"`` without a value: the estimate is not

@@ -103,6 +103,8 @@ class MeshState(StrEnum):
     """The thinnest wall was estimated on the grid."""
     FROM_THINNEST_WALL = "from_thinnest_wall"
     """The spacing was chosen from the thinnest wall."""
+    REFINED_TO_CELLS = "refined_to_cells"
+    """The spacing is finer than the thinnest wall needs, for the hot spots."""
 
     NOT_DETERMINED = "not_determined"
     """There is no thinnest wall to count the voxels across."""
@@ -214,7 +216,7 @@ def _grid_figures(generated: GeneratedVoxelGrid, values: _Values) -> tuple[MeshF
         MeshFigure(
             MeshQuantity.REQUESTED_SPACING,
             (values.length(generated.requested_spacing_m[0]),),
-            MeshState.GIVEN if _spacing_given(generated) else MeshState.FROM_THINNEST_WALL,
+            _spacing_state(generated),
         ),
         MeshFigure(MeshQuantity.GRID_SHAPE, tuple(MeshValue(str(n)) for n in grid.shape)),
         MeshFigure(MeshQuantity.CELL_COUNT, (MeshValue(str(grid.cell_count)),)),
@@ -323,6 +325,14 @@ def _located_figure(quantity: MeshQuantity, *per_triangle: NDArray[Any] | None) 
     if len(values) < len(per_triangle):
         return MeshFigure(quantity, (), MeshState.NOT_MEASURED)
     return MeshFigure(quantity, values)
+
+
+def _spacing_state(generated: GeneratedVoxelGrid) -> MeshState:
+    if _spacing_given(generated):
+        return MeshState.GIVEN
+    if generated.refined_to_cells is not None:
+        return MeshState.REFINED_TO_CELLS
+    return MeshState.FROM_THINNEST_WALL
 
 
 def _passes_figure(generated: GeneratedVoxelGrid) -> MeshFigure:
