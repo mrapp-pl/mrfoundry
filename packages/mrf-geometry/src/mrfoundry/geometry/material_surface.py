@@ -60,6 +60,8 @@ them.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Final
 from weakref import WeakKeyDictionary
@@ -97,6 +99,10 @@ _MEDIAN_CUT_SEGMENTS: Final = 16
 
 # The edges of a triangle as pairs of corners.
 _EDGES: Final = ((0, 1), (1, 2), (2, 0))
+
+# A corner of a piece as (u, v, x, y, z), and a segment as its two ends (u, v), as plain numbers.
+type _Corner = list[float]
+type _Segment = list[list[float]]
 
 
 @dataclass(frozen=True, eq=False)
@@ -188,12 +194,10 @@ def _cut_surface(
     uncut = np.ones(count, dtype=bool)
     uncut[piece_face] = False
     uncut_index = np.flatnonzero(uncut)
-    centers = np.concatenate(
-        [
-            triangles[uncut_index].mean(axis=1),
-            np.array([polygon.mean(axis=0) for polygon in pieces]).reshape(-1, 3),
-        ]
-    )
+    piece_centers = np.empty((len(pieces), 3))
+    for index, polygons in _by_corner_count(pieces, np.arange(len(pieces))):
+        piece_centers[index] = polygons.mean(axis=1)
+    centers = np.concatenate([triangles[uncut_index].mean(axis=1), piece_centers])
     faces = np.concatenate([uncut_index, np.array(piece_face, dtype=np.int64)])
     on_boundary = on_material_boundary(mesh, structure, centers, faces, self_crossing=self_crossing)
     # A triangle without an area has no side to test. Its longest side is a side of a
@@ -211,16 +215,22 @@ def _cut_surface(
     partial = (kept > 0) & (kept < total)
     out = [triangles[complete]]
     out_face = [complete]
-    for polygon, face, keep in zip(
-        pieces, piece_face, on_boundary[len(uncut_index) :], strict=True
-    ):
-        if keep and partial[face]:
-            fan = np.stack(
-                [np.repeat(polygon[:1], len(polygon) - 2, axis=0), polygon[1:-1], polygon[2:]],
-                axis=1,
-            )
-            out.append(fan)
-            out_face.append(np.full(len(fan), face, dtype=np.int64))
+    fans: list[NDArray[np.float64]] = []
+    fan_piece: list[NDArray[np.int64]] = []
+    face_of_piece = faces[len(uncut_index) :]
+    chosen = np.flatnonzero(on_boundary[len(uncut_index) :] & partial[face_of_piece])
+    for index, polygons in _by_corner_count(pieces, chosen):
+        parts = polygons.shape[1] - 2
+        fan = np.stack(
+            [np.repeat(polygons[:, :1], parts, axis=1), polygons[:, 1:-1], polygons[:, 2:]], axis=2
+        )
+        fans.append(fan.reshape(-1, 3, 3))
+        fan_piece.append(np.repeat(index, parts))
+    if fans:
+        piece = np.concatenate(fan_piece)
+        by_piece = np.argsort(piece, kind="stable")
+        out.append(np.concatenate(fans)[by_piece])
+        out_face.append(face_of_piece[piece[by_piece]])
     face_index = np.concatenate(out_face)
     order = np.argsort(face_index, kind="stable")
     return MaterialSurface(
@@ -229,6 +239,17 @@ def _cut_surface(
         cut_faces=int(np.count_nonzero(partial)),
         internal_faces=int(np.count_nonzero(kept == 0)),
     )
+
+
+def _by_corner_count(
+    pieces: list[NDArray[np.float64]], chosen: NDArray[np.int64]
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.float64]]]:
+    """The chosen pieces in groups with the same number of corners: their indices, and the corners,
+    shape ``(pieces, corners, 3)``."""
+    counts = np.array([len(pieces[k]) for k in chosen.tolist()], dtype=np.int64)
+    for count in np.unique(counts).tolist():
+        index = chosen[counts == count]
+        yield index, np.array([pieces[k] for k in index.tolist()])
 
 
 def _noise_m(mesh: SurfaceMesh) -> float:
@@ -386,8 +407,8 @@ def _split(
     """
     axis_u = triangle[1] - triangle[0]
     axis_u = axis_u / np.linalg.norm(axis_u)
-    normal = np.cross(axis_u, triangle[2] - triangle[0])
-    axis_v = np.cross(normal / np.linalg.norm(normal), axis_u)
+    normal = _cross(axis_u, triangle[2] - triangle[0])
+    axis_v = _cross(normal / np.linalg.norm(normal), axis_u)
     frame = np.stack([axis_u, axis_v], axis=1)
     flat_segments = (segments - triangle[0]) @ frame
     done: list[NDArray[np.float64]] = []
@@ -407,6 +428,9 @@ def _split(
             if halves and 4 * max(len(rest) for _, rest in halves) <= 3 * len(inside):
                 todo.extend(halves)
                 continue
+        if len(inside) <= _MEDIAN_CUT_SEGMENTS:
+            done.extend(_split_few(polygon.tolist(), inside.tolist(), tolerance_m))
+            continue
         while len(inside):
             start, end = inside[0]
             along = (end - start) / np.linalg.norm(end - start)
@@ -426,6 +450,95 @@ def _split(
         else:
             done.append(polygon[:, 2:])
     return done
+
+
+def _cross(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:
+    """``numpy.cross`` of two single vectors, whose fixed cost is many times the arithmetic."""
+    (ax, ay, az), (bx, by, bz) = a.tolist(), b.tolist()
+    return np.array([ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx])
+
+
+def _split_few(
+    corners: list[_Corner], segments: list[_Segment], tolerance_m: float
+) -> list[NDArray[np.float64]]:
+    """The loop of :func:`_split` for a piece with few segments, with plain numbers.
+
+    Nearly every piece has only a few segments, and a NumPy call on so few numbers costs many times
+    the arithmetic. The operations are those of the array version, whose last digits depend on the
+    processor: the library behind NumPy fuses a multiplication and an addition on some of them.
+    Here every operation is rounded, so the same numbers give the same pieces on every processor.
+    """
+    done: list[NDArray[np.float64]] = []
+    todo = [(corners, segments)]
+    while todo:
+        polygon, inside = todo.pop()
+        first = 0
+        while first < len(inside):
+            (start_u, start_v), (end_u, end_v) = inside[first]
+            first += 1
+            u, v = end_u - start_u, end_v - start_v
+            length = math.sqrt(v * v + u * u)
+            across_u, across_v = -(v / length), u / length
+            side = [
+                (corner[0] - start_u) * across_u + (corner[1] - start_v) * across_v
+                for corner in polygon
+            ]
+            if min(side) >= -tolerance_m or max(side) <= tolerance_m:
+                continue  # it runs along the border of the piece
+            rest = inside[first:]
+            ends = [
+                (
+                    (a_u - start_u) * across_u + (a_v - start_v) * across_v,
+                    (b_u - start_u) * across_u + (b_v - start_v) * across_v,
+                )
+                for (a_u, a_v), (b_u, b_v) in rest
+            ]
+            todo.append((_few_corners(polygon, side), _few_segments(rest, ends, tolerance_m)))
+            todo.append(
+                (
+                    _few_corners(polygon, [-x for x in side]),
+                    _few_segments(rest, [(-a, -b) for a, b in ends], tolerance_m),
+                )
+            )
+            break
+        else:
+            done.append(np.array([corner[2:] for corner in polygon]))
+    return done
+
+
+def _few_corners(polygon: list[_Corner], side: list[float]) -> list[_Corner]:
+    """:func:`_half_polygon` with plain numbers."""
+    points: list[_Corner] = []
+    here, before = side[-1], polygon[-1]
+    for there, corner in zip(side, polygon, strict=True):
+        if here * there < 0.0:
+            part = here / (here - there)
+            points.append([p + part * (q - p) for p, q in zip(before, corner, strict=True)])
+        if there >= 0.0:
+            points.append(corner)
+        here, before = there, corner
+    return points
+
+
+def _few_segments(
+    segments: list[_Segment], side: list[tuple[float, float]], tolerance_m: float
+) -> list[_Segment]:
+    """:func:`_half_segments` with plain numbers."""
+    kept: list[_Segment] = []
+    for segment, (a, b) in zip(segments, side, strict=True):
+        if not (a > tolerance_m or b > tolerance_m):
+            continue
+        (a_u, a_v), (b_u, b_v) = start, end = segment
+        if a < 0.0:
+            part = a / (a - b)
+            start = [a_u + part * (b_u - a_u), a_v + part * (b_v - a_v)]
+        if b < 0.0:
+            part = b / (b - a)
+            end = [b_u + part * (a_u - b_u), b_v + part * (a_v - b_v)]
+        u, v = end[0] - start[0], end[1] - start[1]
+        if math.sqrt(u * u + v * v) > tolerance_m:
+            kept.append([start, end])
+    return kept
 
 
 def _halves(
@@ -481,8 +594,36 @@ def _clip_to_convex(
     segments: NDArray[np.float64], polygon: NDArray[np.float64], tolerance_m: float
 ) -> NDArray[np.float64]:
     """The parts of plane segments inside a convex polygon given counterclockwise."""
+    if len(segments) <= _MEDIAN_CUT_SEGMENTS:
+        return _clip_few_to_convex(segments, polygon.tolist(), tolerance_m)
     for k in range(len(polygon)):
         edge = polygon[k] - polygon[k - 1]
         inward = np.array([-edge[1], edge[0]]) / np.linalg.norm(edge)
         segments = _half_segments(segments, (segments - polygon[k - 1]) @ inward, tolerance_m)
     return segments
+
+
+def _clip_few_to_convex(
+    segments: NDArray[np.float64], polygon: list[list[float]], tolerance_m: float
+) -> NDArray[np.float64]:
+    """:func:`_clip_to_convex` with plain numbers, like :func:`_split_few`."""
+    kept: list[_Segment] = segments.tolist()
+    before_u, before_v = polygon[-1]
+    for u, v in polygon:
+        edge_u, edge_v = u - before_u, v - before_v
+        length = math.sqrt(edge_v * edge_v + edge_u * edge_u)
+        if length == 0.0:
+            # Two corners of a needle fell on one point: the array version divides 0 by 0 here,
+            # and no comparison with the result keeps a segment.
+            return np.empty((0, 2, 2))
+        inward_u, inward_v = -edge_v / length, edge_u / length
+        side = [
+            (
+                (a_u - before_u) * inward_u + (a_v - before_v) * inward_v,
+                (b_u - before_u) * inward_u + (b_v - before_v) * inward_v,
+            )
+            for (a_u, a_v), (b_u, b_v) in kept
+        ]
+        kept = _few_segments(kept, side, tolerance_m)
+        before_u, before_v = u, v
+    return np.array(kept, dtype=np.float64).reshape(-1, 2, 2)
