@@ -106,6 +106,12 @@ and how much memory and time the run needs at most. A temperature that comes fro
 only after the run. Check the temperatures, the sand and the sizes first: a body of the wrong size has the
 wrong `unit`. Read the warnings, too.
 
+The line `casting volume on the voxel grid:` compares the casting that is simulated with your drawing. The
+simulation holds whole voxels, so a wall can become up to a voxel thicker or thinner. If the difference is
+too large for you, give a smaller `spacing_m`: more metal than drawn takes longer to freeze. A small
+difference is no proof that every wall is right, because one that is too thick and one that is too thin
+cancel each other. If the line says that the volume of the model is not available, a warning says why.
+
 The lines `material ...:` and `contact ...:` show the values of the profile that the run calculates with:
 density, latent heat, the temperatures at which the metal freezes, specific heat, thermal conductivity
 and heat transfer coefficients. **Compare them with your data sheets.** A number in another unit, such
