@@ -144,14 +144,19 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
   there. A thermocouple in the metal above the chill shows the difference as a curve.
 - `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
   coarse.
-- A warning such as `the voxel faces between the riser and the mold have 1.2 times the area of its surface`
-  comes with most round or inclined bodies. The grid shows such a surface as stairs, which have a larger
-  area, so the contact between metal and mold passes too much heat, by at most this factor. The sand often
-  limits the heat flow more than the contact, and the time then changes much less: in an example with
-  made-up materials a factor of 1.2 changed it by 2 %. To see how much it matters, divide the heat transfer
-  coefficient in a copy of the profile by the factor and compare the times. Smaller voxels do not help, but
-  a flat wall that lies along x, y or z has no stairs. When the warning says `the ratio cannot be told from
-  1`, the bodies meet inside a voxel and the area is not known exactly; there, smaller voxels do help.
+- A warning such as `the voxel faces between the riser and the mold have 1.2 times the area of its
+  surface` comes with most round or inclined bodies. The grid shows such a surface as stairs, which have a
+  larger area, so the contact between metal and mold passes too much heat, by at most this factor. Smaller
+  voxels do not help against stairs. A factor very close to 1, above or below it, can also come from a
+  flat wall that lies between two layers of voxels; it matters little, and there smaller voxels do help.
+- How much the time changes depends on what limits the heat flow, the sand or the contact. In an example
+  with made-up materials and a factor of 1.2 it was 2 % with a high heat transfer coefficient and 9 % with
+  one ten times lower. To see it for your casting, copy the profile, divide the heat transfer coefficient
+  between the alloy and the sand by the factor (the largest one, when several bodies are named), run again
+  and compare the times. The coefficient holds for all metal in that sand, also where the area is right,
+  so the real effect is normally smaller than this difference. Use the copy only for this comparison.
+- When the warning says `the ratio cannot be told from 1`, the bodies meet inside a voxel and the area is
+  not known exactly. There, smaller voxels do help.
 - **Read every warning.** The most important one says that the grid is coarse for the heat that the
   sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
@@ -193,15 +198,21 @@ profile has every material of the run. **Material > Alloy** has no alloys to off
 
 ## Half of a symmetric casting
 
-A model that is cut in half at a plane of symmetry needs about half of the time and memory **with the
-same voxel size**. So give the voxel size of the whole model as `spacing_m`: without it the program
-chooses one from the thinnest wall, and a riser cut in half is a thinner wall. The voxels are then up to
-half as large, the run takes longer than that of the whole model, and the two times cannot be compared.
-Take the value from the line `voxel size:` of an estimate of the whole model and divide it by 1000: for
-5 mm write `spacing_m = 0.005`. Without a model of the whole casting, give its thinnest wall instead, in
-meters and not halved: `thinnest_wall_m = ...`.
+A model that is cut in half at a plane of symmetry needs about half of the time and memory **with the same
+voxel size**. So give the voxel size of the whole model as `spacing_m`. Without it the program chooses one
+from the thinnest wall, and a wall or riser that is cut along its middle counts as only half as thick. The
+voxels can then be half as large, the run can take longer than that of the whole model, and the two times
+cannot be compared.
 
-Give the cut side **both** of the other settings, here for a model that is cut at its largest x:
+To find the value, make an estimate of the whole model and look at the line `voxel size:`, which gives the
+size along x, y and z. Take the largest number, raise its last digit by one unless it is a round number,
+and divide it by 1000: for 5 mm write `spacing_m = 0.005`, for 3.333 mm write `spacing_m = 0.003334`. The
+program makes the voxels a little smaller where a whole number of them does not fit. The line `voxel
+size:` of both estimates should then be nearly the same. Without a model of the whole casting, write
+`thinnest_wall_m = ...` instead, with the thinnest wall of the whole casting in meters, not halved.
+
+Also give the cut side **both** of these settings, no sand and the plane of symmetry, here for a model
+that is cut at its largest x:
 
 ```toml
 spacing_m = ...                                          # the voxel size of the whole model
