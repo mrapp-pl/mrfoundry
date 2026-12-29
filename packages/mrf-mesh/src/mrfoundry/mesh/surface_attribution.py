@@ -986,11 +986,19 @@ def _coplanar_partners(
         own = with_area[face_shell[with_area] == k]
         if not len(own):
             continue
+        # The centroids of a pair lie no farther apart than the radii allow, each rounded up to the
+        # largest of its size class. A needle seems to hold points far beyond its tip.
+        _, size_class = np.unique(np.floor(np.log2(radii[own])), return_inverse=True)
+        largest = np.zeros(size_class.max() + 1)
+        np.maximum.at(largest, size_class, radii[own])
+        reach = largest[size_class]
         # Boxes along the axes, each larger by ``coincident``, meet up to 2 * sqrt(3) times that
         # distance. A little more finds every such pair in the turned frame too.
         for row, other_row in near_pairs_of_one_shell(corners[own], normals[own], 4.0 * coincident):
             face, partner = own[row], own[other_row]
-            earlier = whole[partner] < whole[face]
+            between = np.abs(centroids[face] - centroids[partner]).max(axis=1)
+            close = between <= reach[row] + reach[other_row] + coincident
+            earlier = close & (whole[partner] < whole[face])
             face, partner = face[earlier], partner[earlier]
             apart = np.abs(planes[face] - planes[partner]).max(axis=1)
             radius = np.where(tilted[face] | tilted[partner], wide, _COPLANAR_SEARCH_RADIUS)
