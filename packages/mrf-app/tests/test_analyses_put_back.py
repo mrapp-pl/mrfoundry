@@ -154,7 +154,7 @@ def _rows(window: "MainWindow") -> int:
 
 
 def _fail_to_write(monkeypatch: pytest.MonkeyPatch, project: Path) -> None:
-    """Let the second write fail; the child process has stored the new analysis before it."""
+    """Let the second write fail; the job has stored the new analysis before it."""
 
     def disk_full(*_args: Any, **_kwargs: Any) -> None:
         raise OSError(errno.ENOSPC, "No space left on device", str(project))

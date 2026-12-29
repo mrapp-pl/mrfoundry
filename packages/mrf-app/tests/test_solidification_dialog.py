@@ -1,7 +1,8 @@
 """The window that estimates and starts a solidification simulation.
 
-Every value is FICTITIOUS. The jobs are the real ones in a child process; one that must be at a
-certain point is held there, so no test depends on the speed of the machine.
+Every value is FICTITIOUS. The jobs are the real ones, in a child process where the test is marked
+``real_child_process`` and in the worker thread elsewhere. One that must be at a certain point is
+held there, so no test depends on the speed of the machine.
 """
 
 from __future__ import annotations

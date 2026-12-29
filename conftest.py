@@ -24,7 +24,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 import pytest
 
@@ -301,7 +301,8 @@ def child_jobs_in_thread(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
 
     A test can then replace a function that such a job calls, in
     :mod:`mrfoundry.app.child_jobs`; a child process would import the real one. Everything around
-    the job stays real, but it cannot be canceled while it runs.
+    the job stays real, but once it runs it cannot be canceled: ``cancel`` returns ``False`` then,
+    as for a job that ends anyway.
 
     It also saves the start of a process for every job, which takes longer than most jobs of the
     tests. A file that is about what the window shows uses it for all its tests; a test there that
@@ -324,7 +325,12 @@ def child_jobs_in_thread(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
         def temporary_path(self, _path: str) -> None:
             """Only for the parent of a killed child process, which removes what is left."""
 
+    class Process:
+        def cancel(self) -> bool:
+            return False
+
     def run(job: child_jobs.ChildJob[Any], report_stage: Callable[[str], None]) -> Any:
+        job._process = cast(Any, Process())
         return job._job(Report(job, report_stage), *job._args)
 
     monkeypatch.setattr(child_jobs.ChildJob, "_run", run)

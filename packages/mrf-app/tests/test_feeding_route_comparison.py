@@ -196,6 +196,7 @@ def _command_lines(row: list[str]) -> list[str]:
             "Result: the feeding depends on the grid (zones: 4).",
             "Wynik: zasilanie zależy od siatki (strefy: 4).",
             id="the route changes",
+            marks=pytest.mark.real_child_process,
         ),
         pytest.param(
             _WEBS,

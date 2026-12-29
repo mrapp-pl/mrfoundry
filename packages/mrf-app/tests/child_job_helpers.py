@@ -7,6 +7,7 @@ patches here is patched in the child process only.
 
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from typing import Any
@@ -22,6 +23,16 @@ from mrfoundry.workflow import (
 
 def process_id(report: JobReport) -> int:
     return os.getpid()
+
+
+def report_a_stage(report: JobReport) -> int:
+    report(STAGE_DISTANCE_FIELD)
+    return os.getpid()
+
+
+def other_temporary_folder(report: JobReport, folder: str) -> str:
+    tempfile.tempdir = folder
+    return folder
 
 
 def loaded_modules(report: JobReport) -> list[str]:
