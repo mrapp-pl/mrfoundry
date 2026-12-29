@@ -202,10 +202,12 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         (
             NegativeMaterialError("English detail"),
             "Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, "
-            "niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę albo część"
-            " przechodzi przez samą siebie. W programie CAD połącz nachodzące na siebie pustki "
-            "w jedną, zadbaj, by każda pustka leżała wewnątrz swojej bryły, i napraw części, "
-            "które przechodzą przez same siebie. Potem zaimportuj model ponownie.",
+            "niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę, część "
+            "przechodzi przez samą siebie albo bryła jest wywrócona na lewą stronę i liczy się "
+            "jak pustka. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by "
+            "każda pustka leżała wewnątrz swojej bryły, napraw części, które przechodzą przez "
+            "same siebie, i odwróć bryły wywrócone na lewą stronę. Potem zaimportuj model "
+            "ponownie.",
         ),
         (
             CellLimitError("English detail"),
