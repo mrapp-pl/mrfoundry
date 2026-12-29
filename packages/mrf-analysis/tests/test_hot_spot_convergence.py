@@ -870,19 +870,14 @@ def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubt
 
 
 def test_a_thinner_section_that_the_finer_grid_resolves_makes_no_agreement_doubtful() -> None:
-    # A riser of 60 x 60 mm sunk 15 mm into a block of 40 mm: the thinnest wall is estimated as
-    # 60 mm, and the warning names the block, which has 10 voxels across at h/2.
-    block = _boxes(((0.0, 0.0, 0.0), (0.12, 0.08, 0.04)))
-    riser = _boxes(((0.03, 0.01, 0.025), (0.09, 0.07, 0.12)))
-    model = SurfaceMesh.from_arrays(
-        np.vstack((block.vertices_m, riser.vertices_m)),
-        np.vstack((block.faces, riser.faces + len(block.vertices_m))),
-    )
+    # A low boss of 30 x 30 mm on a block of 50 mm: the thinnest wall is estimated as the block,
+    # and the warning names the boss, which has 6 voxels across the largest edge at h/2.
+    model = _boxes(((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.062)))
     sunk = hot_spot_convergence(model, (0.008, 0.008, 0.01))  # unequal: the largest edge counts
     assert sunk.comparison.agrees
     (warning,) = sunk.grid_warnings[1]
     assert warning.quantity == HIDDEN_SECTION_QUANTITY
-    assert warning.value == pytest.approx(0.04, rel=1e-3)
+    assert warning.value == pytest.approx(0.03, rel=1e-3)
     assert sunk.doubtful_warnings == ()
     assert sunk.is_confirmed
 

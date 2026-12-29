@@ -144,11 +144,13 @@ def _plate_through_block() -> SurfaceMesh:
     )
 
 
-def _without_edge_test(monkeypatch: pytest.MonkeyPatch, mesh: SurfaceMesh) -> GeneratedVoxelGrid:
+def _without_edge_test(
+    monkeypatch: pytest.MonkeyPatch, mesh: SurfaceMesh, max_cells: int = MAX_CELLS
+) -> GeneratedVoxelGrid:
     """The grid when no point is left out as the flank of an edge."""
     with monkeypatch.context() as patch:
         patch.setattr(generate, "EDGE_GROWTH_RATE", math.inf)
-        return generate_voxel_grid(mesh, max_cells=MAX_CELLS)
+        return generate_voxel_grid(mesh, max_cells=max_cells)
 
 
 # Every orientation below ran to the cell limit, with warnings, before the fix.
@@ -217,12 +219,13 @@ def test_a_drafted_rib_is_found_as_without_the_edge_test(
     # The faces of such a rib open by 16 to 20 degrees. The orientations are ones in which a
     # limit on the total rise s (D + 3 h), instead of on s, would lose the rib.
     mesh = _turned(_rib_on_block(0.004, 0.02, draft_deg, half_block_m=0.03, length_m=0.04), index)
-    generated = generate_voxel_grid(mesh, max_cells=MAX_CELLS)
+    # The search passes a grid of a little over 1 million cells before it settles on a coarser one.
+    generated = generate_voxel_grid(mesh, max_cells=4 * MAX_CELLS)
     estimate = generated.wall_estimate
     assert estimate is not None
     assert generated.warnings == ()
     assert 0.004 <= estimate.thickness_m <= 0.006
-    assert generated == _without_edge_test(monkeypatch, mesh)
+    assert generated == _without_edge_test(monkeypatch, mesh, 4 * MAX_CELLS)
 
 
 def test_a_short_rib_is_the_thinnest_wall(monkeypatch: pytest.MonkeyPatch) -> None:

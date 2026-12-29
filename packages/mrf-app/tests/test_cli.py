@@ -21,7 +21,7 @@ import pytest
 import trimesh
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_NAME, ANALYSIS_VERSION
-from mrfoundry.app.wall_text import format_with_uncertainty_mm
+from mrfoundry.app.wall_text import format_length_mm, format_with_uncertainty_mm
 from mrfoundry.cad import make_box_with_cylinder, write_step
 from mrfoundry.project import load_project
 
@@ -387,16 +387,18 @@ def test_import_analyze_info_on_step(project_of: ProjectOf) -> None:
     # The thinnest wall is the cylinder (40 mm), estimated after the grid refinement settled.
     wall = _line(summary, "thinnest wall: ")
     assert ", settled after " in wall
-    # An estimate is printed with its stated uncertainty, two voxels of the grid.
+    # An estimate is printed with its stated uncertainty, two voxels of the grid it was taken on.
     wall_mm = float(wall.split()[2])
     assert record.thinnest_wall_m is not None
     uncertainty_m = record.thinnest_wall_uncertainty_m
     assert uncertainty_m is not None
-    assert uncertainty_m == pytest.approx(2.0 * max(record.spacing_m))
+    (settled,) = [p for p in record.grid["generation"]["estimate_passes"] if p["selected"]]
+    assert settled["spacing_m"] > max(record.spacing_m)
+    assert uncertainty_m == pytest.approx(2.0 * settled["spacing_m"])
+    assert f" on voxels of {format_length_mm(settled['spacing_m'])} mm, " in wall
     value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty_m)
     assert wall.startswith(f"thinnest wall: {value} mm \u00b1 {plus_minus} mm (estimated, ")
-    spacing_mm = max(float(v) for v in _line(summary, "spacing: ")[9:-3].split(" x "))
-    assert abs(wall_mm - 40.0) <= 2.0 * spacing_mm
+    assert abs(wall_mm - 40.0) <= 2.0 * settled["spacing_m"] * 1000.0
     assert _line(summary, "warnings: ") == "warnings: 0"
 
 
@@ -447,6 +449,18 @@ def _write_dumbbell_mm(path: Path) -> None:
     )
 
 
+def _write_cube_with_fin_mm(path: Path) -> None:
+    """A 400 mm cube with a fin of 0.5 mm, between the voxel centers of a grid of 4 M cells."""
+    from mrfoundry.geometry import t0
+
+    fin = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.4, 0.4, 0.4)), ((0.4, 0.21, 0.0), (0.5, 0.2105, 0.4))]
+    )
+    trimesh.Trimesh(np.asarray(fin.vertices) * 1000.0, fin.faces, process=False).export(
+        path, file_type="stl"
+    )
+
+
 @pytest.mark.parametrize("command", ["analyze", "run"])
 def test_the_hint_does_not_advise_an_option_that_cannot_help(
     project_of: ProjectOf, command: str
@@ -465,7 +479,9 @@ def test_the_hint_does_not_advise_an_option_that_cannot_help(
         MISSING_PART + "give a finer voxel spacing with --spacing-mm"
     )
     assert hint("--spacing-mm", "500") == MISSING_PART + FINER_SPACING_OR_WALL_INSTEAD
-    # The thinnest wall was given, and it is too large.
+    # The thinnest wall was given, it is too large, and the grid that is refined for the hot spots
+    # still misses the fin.
+    project = project_of("fin.stl", _write_cube_with_fin_mm, "--unit", "mm")
     assert hint("--thinnest-wall-mm", "900") == (
         MISSING_PART + "give a finer voxel spacing with --spacing-mm or a smaller thinnest wall "
         "with --thinnest-wall-mm"

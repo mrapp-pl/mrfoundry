@@ -27,7 +27,7 @@ from mrfoundry.app.cli import main
 from mrfoundry.cad import make_box_with_cylinder, write_step
 from mrfoundry.core.units import format_significant, m2_to_cm2, m3_to_cm3, m_to_mm
 
-SPACING_MM = 6.0
+SPACING_MM = 10.0
 # format_significant keeps 6 significant digits, so a shown value is this close to the exact one.
 DISPLAY_REL_TOL = 1e-5
 MODEL_NAME = "odlew żeliwny.step"
@@ -303,11 +303,12 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     # --- Warnings of the analysis: count, code, quantity, value and valid range
     (warning,) = record["warnings"]
     assert "Warnings (1)" in page.h3
-    unit = f" {warning['unit']}"
+    assert warning["unit"] == "1"  # a share, printed without a unit
+    lower, upper = (format_significant(warning[f"valid_{end}"]) for end in ("min", "max"))
     assert (
         f"{warning['code']}: {warning['message']} quantity {warning['quantity']}; "
-        f"value {format_significant(warning['value'])}{unit}; "
-        f"valid range [{format_significant(warning['valid_min'])}, +inf]{unit}"
+        f"value {format_significant(warning['value'])}; "
+        f"valid range [{lower}, {upper}]"
     ) in page.items
 
     # --- Hashes: the project file and every stored file

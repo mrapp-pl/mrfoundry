@@ -159,9 +159,9 @@ def test_the_warnings_about_the_estimate_name_the_spacing_only_when_it_can_be_fi
         assert (EXPLICIT_WALL_ADVICE in warning.message) == (not possible)
 
 
-# A low boss on a block has a ridge that is not counted, a short web between two flanges has none.
+# A low boss on a block, and a short web between two flanges.
 LOW_BOSS = _mesh(
-    (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.07, 0.06, 0.08))),
+    (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.062))),
 )
 SHORT_WEB = _mesh(
     (
@@ -172,14 +172,12 @@ SHORT_WEB = _mesh(
 )
 
 
-@pytest.mark.parametrize(
-    ("mesh", "max_cells", "share"), [(LOW_BOSS, 50_000, False), (SHORT_WEB, 10_000, True)]
-)
+@pytest.mark.parametrize(("mesh", "max_cells"), [(LOW_BOSS, 5_000), (SHORT_WEB, 10_000)])
 def test_a_section_that_is_not_counted_at_the_cell_limit_asks_only_for_the_wall(
-    mesh: SurfaceMesh, max_cells: int, share: bool
+    mesh: SurfaceMesh, max_cells: int
 ) -> None:
     limited = generate_voxel_grid(mesh, max_cells=max_cells)
     messages = {w.quantity: w.message for w in limited.warnings}
     assert set(messages) == {CELL_LIMIT_QUANTITY, HIDDEN_SECTION_QUANTITY}
-    assert ("% of the surface" in messages[HIDDEN_SECTION_QUANTITY]) == share
+    assert "% of the surface" in messages[HIDDEN_SECTION_QUANTITY]
     assert messages[HIDDEN_SECTION_QUANTITY].endswith(EXPLICIT_WALL_ADVICE)

@@ -188,12 +188,12 @@ def test_given_wall_above_extent_reads_larger_than_the_extent(
     [
         (
             "en",
-            " 2.2 % of the surface lies on sections thinner than 25.93 mm; at most 1 % is "
+            " 4.1 % of the surface lies on sections thinner than 38.15 mm; at most 1 % is "
             "tolerated.",
         ),
         (
             "pl",
-            " 2,2 % powierzchni leży na przekrojach cieńszych niż 25,93 mm; dopuszcza się "
+            " 4,1 % powierzchni leży na przekrojach cieńszych niż 38,15 mm; dopuszcza się "
             "najwyżej 1 %.",
         ),
     ],
@@ -201,10 +201,9 @@ def test_given_wall_above_extent_reads_larger_than_the_extent(
 def test_the_share_of_the_surface_is_read_from_the_real_warning(
     qapp: "QApplication", language: str, sentence: str
 ) -> None:
-    """A fictitious web, 12 mm thick and 6 mm tall, between two flanges (issue #2618)."""
-    flange, web = 0.03, ((0.034, 0.0, 0.03), (0.046, 0.08, 0.036))
+    """A fictitious boss of 30 x 30 mm, 12 mm tall, on a block (issue #2618)."""
     mesh = boxes_union_mesh(
-        [((0.0, 0.0, 0.0), (0.08, 0.08, flange)), web, ((0.0, 0.0, 0.036), (0.08, 0.08, 0.066))]
+        [((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.062))]
     )
     (found,) = generate_voxel_grid(SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)).warnings
     assert found.valid_range is not None

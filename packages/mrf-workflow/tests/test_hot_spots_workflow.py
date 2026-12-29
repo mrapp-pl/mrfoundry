@@ -679,14 +679,14 @@ def test_an_exact_grid_of_overlapping_bodies_has_no_volume_deviation() -> None:
 
 
 def test_overlapping_bodies_on_the_default_grid_give_no_false_warning() -> None:
-    # The voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
+    # The voxel volume is 0.4 % below the union (was reported as -13.1 %, with a warning).
     # The surfaces of the bodies cross inside voxels, so this is a voxel count.
     result = _checked_the_same(OVERLAP, None)
     assert result.volumes.fallback is VolumeFallback.UNDETERMINED_CELLS
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
     assert record["volume_method"] == "voxel_count"
     assert record["volume_fallback"] == "undetermined_cells"
-    assert result.voxel_volume_m3 / OVERLAP_UNION_M3 - 1.0 == pytest.approx(-0.034, abs=0.001)
+    assert result.voxel_volume_m3 / OVERLAP_UNION_M3 - 1.0 == pytest.approx(-0.0036, abs=0.001)
     assert result.volume_deviation is not None
     assert -MODULUS_VOLUME_DEVIATION_RTOL < result.volume_deviation < 0.0
     assert _volume_quantities(result) == []

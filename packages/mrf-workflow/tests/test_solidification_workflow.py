@@ -116,7 +116,11 @@ from mrfoundry.workflow import (
     save_solidification_run,
 )
 from mrfoundry.workflow import solidification as module
-from mrfoundry.workflow.distance_analysis import _rule_warning
+from mrfoundry.workflow.distance_analysis import (
+    ANALYSIS_GRID_CELLS,
+    _rule_warning,
+    analyze_casting_model,
+)
 from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     MOLD_TEMPERATURE_PARAMETER,
@@ -2322,9 +2326,17 @@ def test_a_fin_lost_at_the_cell_limit_brings_no_advice_for_a_finer_grid() -> Non
     assert not any("give a finer voxel spacing" in message for message in messages)
 
 
+def test_the_automatic_grid_is_not_refined_to_the_cells_of_the_analysis() -> None:
+    # The analysis refines a small grid for its hot spots; a simulation has its own budget.
+    analysis = analyze_casting_model(PLATE.mesh).analysis.grid
+    grid = _automatic(PLATE.mesh, 100_000_000).domain.domain
+    assert 0.9 * ANALYSIS_GRID_CELLS < analysis.cell_count <= ANALYSIS_GRID_CELLS
+    assert max(grid.spacing_m) > 4.0 * analysis.max_spacing_m
+
+
 def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
     union = t0.boxes_union_mesh(
-        [((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02))]
+        [((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.062))]
     )
     step = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
     free = _automatic(step, 100_000_000)

@@ -1057,11 +1057,11 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
     assert len(english) == len(set(english)) == len(result.warnings) == 3
     assert len(polish) == len(set(polish)) == 3
     assert english[0].startswith(
-        "Zone 1, worst neck between zones 1 and 2, position 135; -1.25; -1.25 mm: "
+        "Zone 1, worst neck between zones 1 and 2, position 134.8; 0; 0 mm: "
         "A feeding zone without its own riser is an isolated hot spot"
     )
     assert polish[0].startswith(
-        "Strefa 1, najgorsze przewężenie między strefami 1 i 2, położenie 135; -1,25; -1,25 mm: "
+        "Strefa 1, najgorsze przewężenie między strefami 1 i 2, położenie 134,8; 0; 0 mm: "
     )
     for route, en, pl in zip(result.routes, english, polish, strict=True):
         assert en.startswith(f"Zone {route.zone}, worst neck between zones ")
