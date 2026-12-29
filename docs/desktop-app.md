@@ -466,7 +466,8 @@ a message in that window.
 The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
 plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
 table. The player moves the marker in both. They work on a computer that cannot show the 3D view, too. A
-file without thermocouples says "The file has no thermocouples." there.
+file without thermocouples says there: "The file has no thermocouples. To record temperature curves, add
+[[thermocouples]] to the input file and run the simulation again."
 [Solidification simulation](user/solidification.md#in-the-app) explains how to read the curves.
 
 Reading a results file counts as a job, because it can take much memory: while the app works or a
