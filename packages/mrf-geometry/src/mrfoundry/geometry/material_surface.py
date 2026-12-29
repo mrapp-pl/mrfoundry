@@ -371,8 +371,7 @@ def _cuts(
     segments = np.concatenate(segment_parts)
     if len(face) == 0:
         return {}, beside_copy
-    # The broad phase can give a pair twice, and two triangles share each edge: keep each
-    # segment once, whichever way it runs.
+    # Two triangles share each edge: keep each segment once, whichever way it runs.
     step = segments[:, 1] - segments[:, 0]
     leading = step[np.arange(len(step)), np.argmax(step != 0.0, axis=1)]
     segments = np.where((leading < 0.0)[:, None, None], segments[:, ::-1], segments)

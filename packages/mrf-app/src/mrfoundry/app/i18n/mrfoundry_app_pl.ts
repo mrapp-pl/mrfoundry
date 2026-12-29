@@ -488,6 +488,10 @@
         <translation>Dalsze szczeliny na tej drodze: {count}.</translation>
     </message>
     <message>
+        <source>But zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies. If it is meant to feed this casting, do not pad a neck: merge them in CAD and repeat the analysis.</source>
+        <translation>Jednak strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami. Jeśli ma zasilać ten odlew, nie pogrubiaj przewężenia: połącz bryły w programie CAD i powtórz analizę.</translation>
+    </message>
+    <message>
         <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
         <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
     </message>
@@ -3438,6 +3442,30 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Zapisano raport: {file}</translation>
     </message>
     <message>
+        <source>Another program changed the project file {name} while it was open here. The report {report} was made from the file, so it differs from this window.</source>
+        <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Raport {report} powstał z pliku, więc różni się od tego okna.</translation>
+    </message>
+    <message>
+        <source>The report has the values of the file for these settings:</source>
+        <translation>Te ustawienia mają w raporcie wartości z pliku:</translation>
+    </message>
+    <message>
+        <source>The window keeps its values. File &gt; Save takes over a setting changed only in the file, and asks about one changed both in this window and in the file.</source>
+        <translation>Okno zachowuje swoje wartości. Plik &gt; Zapisz przejmuje ustawienie zmienione tylko w pliku, a o zmienione zarówno w tym oknie, jak i w pliku pyta.</translation>
+    </message>
+    <message>
+        <source>To get the mold top, parting plane or alloy of this window into the report, use File &gt; Save, set it again if the save took over the value of the file, save, and export the report again.</source>
+        <translation>Aby w raporcie znalazły się góra formy, płaszczyzna podziału lub stop z tego okna, użyj Plik &gt; Zapisz, ustaw je ponownie, jeśli zapis przejął wartość z pliku, zapisz i wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The report does not contain the analysis shown in the window, because it is no longer in the file. To get it into the report, use File &gt; Save, which stores it again, and then export the report again.</source>
+        <translation>Raport nie zawiera analizy pokazanej w oknie, bo nie ma jej już w pliku. Aby znalazła się w raporcie, użyj Plik &gt; Zapisz, co zapisze ją ponownie, a potem wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Report differs from the window</source>
+        <translation>Raport różni się od okna</translation>
+    </message>
+    <message>
         <source>Cannot save project</source>
         <translation>Nie można zapisać projektu</translation>
     </message>
@@ -3524,6 +3552,14 @@ Są już tylko w tym oknie. Aby je zapisać, zapisz projekt. Aby pracować dalej
     <message>
         <source>The analysis finished, but the program failed while it stored the result in the project {name}:
 {reason}
+Save the project first, then open it again to see whether the result was stored. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
+{reason}
+Najpierw zapisz projekt, a potem otwórz go ponownie, aby sprawdzić, czy wynik został zapisany. Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but the program failed while it stored the result in the project {name}:
+{reason}
 Open the project again to see whether the result was stored.</source>
         <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
 {reason}
@@ -3550,6 +3586,14 @@ The result is lost.</source>
         <translation>Analiza zakończyła się, ale nie udało się jej zapisać w projekcie {name}:
 {reason}
 Wynik przepadł.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
+Save the project first, then open it again to see the result. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Najpierw zapisz projekt, a potem otwórz go ponownie, aby zobaczyć wynik. Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
     </message>
     <message>
         <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
@@ -4769,6 +4813,18 @@ wall [mm]</source>
     <message>
         <source>Sand thickness</source>
         <translation>Grubość masy</translation>
+    </message>
+    <message>
+        <source>Direction that is up</source>
+        <translation>Kierunek do góry</translation>
+    </message>
+    <message>
+        <source>{direction}, from the input file</source>
+        <translation>{direction}, z pliku danych</translation>
+    </message>
+    <message>
+        <source>{direction}, the mold top of the project</source>
+        <translation>{direction}, góra formy z projektu</translation>
     </message>
     <message>
         <source>Mold above the open top</source>

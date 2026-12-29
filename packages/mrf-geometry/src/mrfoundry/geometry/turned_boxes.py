@@ -51,7 +51,7 @@ def near_pairs_of_one_shell(
     Returns:
         The time of the search, about, in comparisons of two boxes, and the pairs in chunks. Every
         pair that is closer comes, both ways round, and each triangle with itself; so do pairs that
-        are farther apart but whose boxes are not. A pair can come more than once.
+        are farther apart but whose boxes are not. Every pair comes once.
     """
     best: tuple[float, NDArray[np.float64], NDArray[np.float64]] | None = None
     for frame in (None, _frame(triangles_m, normals)):
