@@ -668,9 +668,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   `mrf analyze`). Without a given thickness, it reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
   solid or closes a gap between two parts of it, because then no reliable figure exists, "not
-  determined (separate bodies nearly touch)" when only a narrow gap between two bodies is the
-  reason, and "not found" when no voxel center lies inside the solid, because the voxels are too
-  large. The uncertainty is rounded to one or two significant digits and the value to the same
+  determined (separate bodies nearly touch)" when the warnings name only a narrow gap
+  between two bodies, and "not found" when no voxel center lies inside the solid, because the
+  voxels are too large. The uncertainty is rounded to one or two significant digits and the value to the same
   decimal place.
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the

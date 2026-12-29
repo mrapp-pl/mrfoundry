@@ -283,8 +283,10 @@ not show them.
 
 The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
-until it settles. Instead of an estimate it prints `not determined` when the grid does not
-resolve the whole solid, and `not found` when no voxel center lies inside the solid.
+until it settles. Instead of an estimate it prints `not determined (part of the solid is not resolved)`
+when the grid does not resolve the whole solid, `not determined (separate bodies nearly touch)` when the
+warnings name only a narrow gap between two bodies, and `not found` when no voxel center lies inside the
+solid.
 
 While it works, `mrf analyze` names each stage on stderr when the stage starts:
 
