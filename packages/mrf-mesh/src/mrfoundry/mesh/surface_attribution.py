@@ -230,6 +230,9 @@ _COINCIDENT_CONTACTS: Final = 10.0
 # side of a body beside a contact continues the side of the other body, and is no copy of it. A
 # numerical tolerance, not a physical constant.
 _BESIDE_CONTACTS: Final = 0.5
+# A corner with a smaller sine of its angle has no direction that rounding leaves alone. A numerical
+# tolerance, not a physical constant.
+_SMALLEST_SINE: Final = 1e-12
 # Radius of the search for triangles of other shells in the same plane as a triangle, in the
 # space of the unit normal and the distance of the plane from the center of the bounding box
 # (as a fraction of its diagonal), and the tilt, in radians, by which the planes of two
@@ -1078,25 +1081,26 @@ def _region_of_hits(
     The part is the triangle with each side moved out by ``beside``. A corner then moves out by
     ``beside`` over the sine of half its angle, for the tip of a needle many times its width. The
     points are the corners, in the plane through the first one, and the moved corners.
+
+    ``normals`` are those of the whole triangles. Seen along it, a piece of no width can be a line
+    or lie the other way round; its points then hold everything as near as ``farthest``.
     """
     relative = corners - corners[:, :1]
     flat = corners - np.einsum("ikj,ij->ik", relative, normals)[..., None] * normals[:, None, :]
-    moved = np.empty_like(flat)
-    for corner in range(3):
-        ahead = flat[:, (corner + 1) % 3] - flat[:, corner]
-        behind = flat[:, (corner + 2) % 3] - flat[:, corner]
-        ahead /= np.linalg.norm(ahead, axis=1)[:, None]
-        behind /= np.linalg.norm(behind, axis=1)[:, None]
-        outward = -(ahead + behind)
-        sine = np.linalg.norm(np.cross(ahead, behind), axis=1)
-        length = np.linalg.norm(outward, axis=1)
-        # At a corner of 180 degrees both vanish: the side, and the margin around it, is all.
-        scale = np.zeros(len(flat))
-        limited = beside * length >= farthest * sine
-        np.divide(farthest, length, out=scale, where=limited & (length > 0.0))
-        np.divide(beside, sine, out=scale, where=~limited)
-        moved[:, corner] = flat[:, corner] + scale[:, None] * outward
-    return np.concatenate([flat, moved], axis=1)
+    sides = np.roll(flat, -1, axis=1) - flat
+    lengths = np.linalg.norm(sides, axis=2, keepdims=True)
+    np.divide(sides, lengths, out=sides, where=lengths > 0.0)
+    outward = np.roll(sides, 1, axis=1) - sides
+    sines = np.einsum("ikj,ij->ik", np.cross(np.roll(sides, 1, axis=1), sides), normals)
+    no_width = np.any(sines <= _SMALLEST_SINE, axis=1)
+    reach = np.linalg.norm(outward, axis=2) * beside
+    scale = np.where(reach < farthest * sines, beside, farthest * beside)
+    np.divide(scale, np.where(reach < farthest * sines, sines, reach), out=scale, where=reach > 0.0)
+    points = np.concatenate([flat, flat + scale[..., None] * outward], axis=1)
+    # A regular tetrahedron around a ball of the radius ``farthest``.
+    signs = np.array([[1.0, 1.0, 1.0], [1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, -1.0, 1.0]])
+    points[no_width, 2:] = flat[no_width, :1] + np.sqrt(3.0) * farthest * signs
+    return points
 
 
 def _reaches(

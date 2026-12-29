@@ -187,3 +187,15 @@ def test_the_region_of_hits_holds_every_point_that_counts_as_on_the_triangle(wid
         limit = (hull @ directions.T).max(axis=0) + beside * (1.0 + 1e-6)
         assert np.all(hits @ directions.T <= limit)
     assert found > 1000
+
+
+@pytest.mark.parametrize("fold", [0.0, -1e-9])
+def test_the_region_of_hits_of_a_piece_without_width_is_everything_near(fold: float) -> None:
+    # Seen along the normal of the whole triangle: two corners at one place, or turned over.
+    piece = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, fold, 1e-9]])
+    up = np.array([[0.0, 0.0, 1.0]])
+    with np.errstate(all="raise"):
+        hull = surface_attribution._region_of_hits(piece[None], up, 1e-3, 2.0)[0]
+    directions = np.random.default_rng(0).normal(size=(500, 3))
+    directions /= np.linalg.norm(directions, axis=1)[:, None]
+    assert np.all((hull @ directions.T).max(axis=0) >= 2.0 - 1e-9)
