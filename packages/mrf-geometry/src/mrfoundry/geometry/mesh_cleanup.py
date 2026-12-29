@@ -44,7 +44,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
-__all__ = ["drop_collapsed_triangles", "separate_touching_bodies"]
+__all__ = ["drop_collapsed_triangles", "separate_by_surface", "separate_touching_bodies"]
 
 # Numerical tolerance, not a physical constant: a third corner of a triangle closer than
 # this fraction of the bounding-box diagonal to the half-plane of another triangle around
@@ -128,16 +128,66 @@ def separate_touching_bodies(mesh: SurfaceMesh) -> tuple[SurfaceMesh, int]:
         by_angle = _pair_crowded_uses(mesh, crowded_uses[rest], edge_of_use, lower, upper)
         found = by_angle >= 0
         partner[rest[found]] = rest[by_angle[found]]
+    return _separated(mesh, crowded_uses, partner, edge_of_use)
+
+
+def separate_by_surface(mesh: SurfaceMesh) -> SurfaceMesh | None:
+    """The mesh with separate bodies, when the rest of their surface tells all of them apart.
+
+    The first rule of the module docstring, without looking at the directions of the triangles:
+    for a surface in which some of them face the wrong way
+    (:mod:`mrfoundry.geometry.triangle_orientation`).
+
+    Args:
+        mesh: A surface mesh whose equal vertices are merged, without collapsed triangles.
+
+    Returns:
+        The separated mesh, with the triangles in the same order; ``None`` when it would not be
+        watertight, or when no edge has more than two triangles.
+    """
+    faces = mesh.faces
+    ends = np.sort(np.stack([faces, faces[:, [1, 2, 0]]], axis=2).reshape(-1, 2), axis=1)
+    _, edge_of_use, uses_per_edge = np.unique(
+        ends[:, 0] * len(mesh.vertices_m) + ends[:, 1], return_inverse=True, return_counts=True
+    )
+    edge_of_use = edge_of_use.ravel()
+    crowded = uses_per_edge[edge_of_use] > 2
+    if not crowded.any():
+        return None
+    uses = np.flatnonzero(crowded)
+    separated, _ = _separated(
+        mesh, uses, _pair_by_surface(uses, edge_of_use, None, ~crowded), edge_of_use
+    )
+    return separated if separated.is_watertight else None
+
+
+def _separated(
+    mesh: SurfaceMesh,
+    crowded_uses: NDArray[np.int64],
+    partner: NDArray[np.int64],
+    edge_of_use: NDArray[np.int64],
+) -> tuple[SurfaceMesh, int]:
+    """The mesh with one copy of a vertex per body that uses it, and the number of edges that
+    are no longer shared by bodies.
+
+    Args:
+        mesh: The surface mesh.
+        crowded_uses: The uses of the edges with more than two uses.
+        partner: Partner of each of them, as an index into ``crowded_uses``, or ``-1``.
+        edge_of_use: Edge of every triangle side.
+    """
     paired = partner >= 0
     if not paired.any():
         return mesh, 0
+    faces = mesh.faces
+    vertex_count, edge_total = len(mesh.vertices_m), int(edge_of_use.max()) + 1
     # Link every triangle side to the edge itself, or for a side that was paired, to the pair.
     # Triangles with a side linked to the same thing belong to one body.
     link = edge_of_use.copy()
-    link[crowded_uses[paired]] = len(uses_per_edge) + np.minimum(
+    link[crowded_uses[paired]] = edge_total + np.minimum(
         crowded_uses[paired], crowded_uses[partner[paired]]
     )
-    body_of_face = _joined_faces(link, len(uses_per_edge) + len(starts))
+    body_of_face = _joined_faces(link, edge_total + len(edge_of_use))
     # One copy of every vertex per body that uses it.
     keys = body_of_face[:, None] * vertex_count + faces
     unique_keys, new_faces = np.unique(keys.reshape(-1), return_inverse=True)
@@ -178,7 +228,7 @@ def _joined_faces(link: NDArray[np.int64], link_count: int) -> NDArray[np.int64]
 def _pair_by_surface(
     uses: NDArray[np.int64],
     edge_of_use: NDArray[np.int64],
-    forward: NDArray[np.bool_],
+    forward: NDArray[np.bool_] | None,
     sound: NDArray[np.bool_],
 ) -> NDArray[np.int64]:
     """Partner of every use of a crowded edge that the rest of the surface tells, else ``-1``.
@@ -186,7 +236,9 @@ def _pair_by_surface(
     Args:
         uses: The uses of the edges with more than two uses.
         edge_of_use: Edge of every triangle side.
-        forward: Whether each of ``uses`` runs from the lower to the upper vertex index.
+        forward: Whether each of ``uses`` runs from the lower to the upper vertex index: partners
+            run in opposite directions. ``None`` when the directions are not reliable: then two
+            partners can be any two of the four uses of one group, which stay one body anyway.
         sound: Whether the edge of a triangle side has at most two uses, one flag per side.
 
     Returns:
@@ -198,12 +250,12 @@ def _pair_by_surface(
     link = np.where(sound, edge_of_use, edge_total + np.arange(side_count))
     group = _joined_faces(link, edge_total + side_count)[uses // 3]
     edge = edge_of_use[uses]
-    order = np.lexsort((forward, group, edge))
+    order = np.lexsort((group, edge) if forward is None else (forward, group, edge))
     partner = np.full(len(uses), -1, dtype=np.int64)
     # In this order the uses of an edge that can be paired come two by two: one group, first the
     # backward and then the forward use. A group with two of each comes backward, backward, forward,
     # forward: it does not tell which two belong together, and is not paired.
-    edge, group, forward = edge[order], group[order], forward[order]
+    edge, group = edge[order], group[order]
     starts = np.flatnonzero(np.r_[True, edge[1:] != edge[:-1]])
     sizes = np.diff(np.r_[starts, len(order)])
     place = np.arange(len(order)) - np.repeat(starts, sizes)
@@ -211,7 +263,8 @@ def _pair_by_surface(
     first = first[first + 1 < len(order)]
     second = first + 1
     alike = (edge[first] == edge[second]) & (group[first] == group[second])
-    alike &= ~forward[first] & forward[second]
+    if forward is not None:
+        alike &= ~forward[order[first]] & forward[order[second]]
     good = np.zeros(len(order), dtype=bool)
     good[first[alike]] = good[second[alike]] = True
     whole = np.repeat(np.logical_and.reduceat(good, starts), sizes)

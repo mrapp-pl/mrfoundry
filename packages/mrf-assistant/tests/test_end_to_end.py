@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from mrfoundry.analysis import stored_analysis
 from mrfoundry.analysis.modulus import MODULUS_VOLUME_DEVIATION_QUANTITY
 from mrfoundry.app.cli import main
 from mrfoundry.assistant import answering
@@ -47,7 +48,7 @@ from mrfoundry.assistant.provider import (
     UserMessage,
 )
 from mrfoundry.assistant.read_tools import NoInput, read_only_registry
-from mrfoundry.assistant.tool_data import ToolOutput
+from mrfoundry.assistant.tool_data import ToolOutput, logged_warning
 from mrfoundry.assistant.tool_loop import StandIns, StopReason
 from mrfoundry.assistant.tools import (
     Confirmation,
@@ -60,6 +61,7 @@ from mrfoundry.assistant.tools import (
 from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY
 from mrfoundry.project import AnalysisWarning, load_project
 
 BOXES_MM = [
@@ -720,6 +722,19 @@ def test_a_stored_warning_in_which_the_casting_is_renamed_stays_a_stored_one(
     assert not any(
         "approved" in t for t in _warning_texts(_ask(many, _call("feeding_zones"), DONE))
     )
+
+
+def test_a_stored_warning_with_other_advice_stays_a_stored_one(coarse: ToolContext) -> None:
+    """The tools change the advice of one from before the import turned triangles."""
+    old = AnalysisWarning(
+        code="x",
+        message="crafted" + stored_analysis._REPAIR_FIRST_ADVICE,
+        quantity=UNRESOLVED_SURFACE_QUANTITY,
+    )
+    (changed,) = stored_analysis.reworded([old])
+    assert changed.message != old.message
+    stored = answering._stored_warnings(_with_stored(coarse, [old]))
+    assert {logged_warning(old), logged_warning(changed)} <= stored
 
 
 def test_warning_about_a_changed_modulus_is_never_left_out(fine: ToolContext) -> None:

@@ -1508,15 +1508,28 @@ def test_the_shells_are_kept_as_long_as_the_mesh_lives() -> None:
 
 
 @pytest.mark.parametrize(
-    "duplicate", [copy.deepcopy, lambda mesh: pickle.loads(pickle.dumps(mesh))]
+    "duplicate", [copy.copy, copy.deepcopy, lambda mesh: pickle.loads(pickle.dumps(mesh))]
 )
-def test_the_shells_of_a_mesh_that_can_change_are_not_kept(
+def test_a_copied_or_unpickled_mesh_is_read_only_and_keeps_its_shells(
     duplicate: Callable[[SurfaceMesh], SurfaceMesh],
 ) -> None:
-    # NumPy does not copy the read-only flag, so the coordinates of a copy can be written to.
-    mesh = duplicate(_mesh(_box_100mm()))
-    before = find_shells(mesh).shells[0].volume_m3
+    # NumPy does not copy the read-only flag; the app sends meshes to child processes (#2894).
+    original = _mesh(_box_100mm())
+    mesh = duplicate(original)
+    for array, expected in (
+        (mesh.vertices_m, original.vertices_m),
+        (mesh.faces, original.faces),
+    ):
+        np.testing.assert_array_equal(array, expected)
+        with pytest.raises(ValueError, match="read-only"):
+            array[0] = 0
+    assert find_shells(mesh) is find_shells(mesh)
+
+
+def test_the_shells_of_a_mesh_that_can_change_are_not_kept() -> None:
+    mesh = copy.deepcopy(_mesh(_box_100mm()))
     mesh.vertices_m.setflags(write=True)
+    before = find_shells(mesh).shells[0].volume_m3
     mesh.vertices_m[:] *= 2.0
     assert find_shells(mesh).shells[0].volume_m3 == pytest.approx(8.0 * before)
 

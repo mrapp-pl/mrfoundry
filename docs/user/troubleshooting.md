@@ -284,8 +284,8 @@ column):
   [asks for it](#old-analyses).
 - "Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap,
   the voxel grid is empty; ..." The import could not repair the orientation: too much of the area
-  of a closed part of the surface faces each way, it has no inside and outside, or more than two
-  triangles meet at an edge, as where two bodies share an edge. Fix the
+  of a closed part of the surface faces each way, it has no inside and outside, or bodies share all
+  edges around a face, so that the surface does not tell which body a face belongs to. Fix the
   triangle orientation in CAD and import the model again. A finer voxel spacing does not fill the
   overlap. The last sentence means the same as for a surface that
   [is not watertight](#the-surface-is-not-watertight).

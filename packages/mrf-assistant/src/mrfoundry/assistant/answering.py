@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
-from mrfoundry.analysis.stored_analysis import with_casting_named
+from mrfoundry.analysis.stored_analysis import reworded
 from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.comparison import COMPARE_VALUES
@@ -356,13 +356,13 @@ def warnings_without_an_answer(
 def _stored_warnings(context: ToolContext) -> set[LoggedWarning]:
     """Return the warnings of the analyses in the project, also as the tools give them.
 
-    A tool can change the name of the casting in one (:func:`with_casting_named`). It is still a
-    text of the file, and not one of the program.
+    A tool can change some words of one (:func:`~mrfoundry.analysis.stored_analysis.reworded`). It
+    is still a text of the file, and not one of the program.
     """
     return {
         logged_warning(warning)
         for analysis in context.loaded.project.analyses
-        for warning in (*analysis.warnings, *with_casting_named(analysis.warnings))
+        for warning in (*analysis.warnings, *reworded(analysis.warnings))
     }
 
 

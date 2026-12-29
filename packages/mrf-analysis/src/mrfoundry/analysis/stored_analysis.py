@@ -4,10 +4,10 @@ Several packages show a stored analysis: the application and the assistant. The 
 results are out of date stand here, so that all of them warn about the same analyses; each has its
 own words.
 
-Since version 17 of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) the import turns
-single triangles that face the wrong way; before, the overlap of two bodies of such a model was
-empty in the grid (issue #2752). Only an analysis with the import warning about such triangles is
-concerned.
+Since version 17 of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`), and since version 20
+where bodies share an edge, the import turns single triangles that face the wrong way; before, the
+overlap of two bodies of such a model was empty in the grid (issue #2752). Only an analysis with the
+import warning about such triangles is concerned.
 """
 
 from __future__ import annotations
@@ -29,6 +29,11 @@ from mrfoundry.analysis.modulus import (
     VolumeFallback,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
+from mrfoundry.mesh.fill_check import (
+    FINER_INPUT_ADVICE,
+    SURFACE_ORIENTATION_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+)
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
@@ -36,14 +41,17 @@ __all__ = [
     "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
     "IMPORT_QUANTITY",
     "predates_triangle_repair",
+    "reworded",
     "turned_since_stored",
     "with_casting_named",
     "without_unturned_triangles",
 ]
 
-FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 17
+FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 20
 """The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
-from a surface with the triangles turned at import."""
+from a surface with the triangles turned at import, also where bodies share an edge (issue #2560;
+version 17 did not turn those). A grid of version 17 to 19 whose triangles still cannot be turned is
+reported as well: a new analysis usually gives it the same result, and ends the notice."""
 
 IMPORT_QUANTITY: Final = "import"
 """Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
@@ -51,13 +59,27 @@ IMPORT_QUANTITY: Final = "import"
 _ORIENTATION_QUANTITIES: Final = frozenset(
     {
         SURFACE_BODIES_QUANTITY,
+        SURFACE_ORIENTATION_QUANTITY,
         MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNKNOWN_ORIENTATION],
+        MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     }
 )
 """Quantities of the warnings that come from triangles facing both ways, as programs from before
-:data:`FIRST_TRIANGLE_REPAIR_GRID_VERSION` stored them. An open surface and shared
-edges also give :data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import
-turns no triangle of such a surface."""
+:data:`FIRST_TRIANGLE_REPAIR_GRID_VERSION` stored them. An open surface, and bodies that share
+all edges around a face, also give
+:data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import turns no
+triangle of such a surface."""
+
+_REPAIR_FIRST_ADVICE: Final = (
+    "; repair the orientation of the triangles in CAD first, because a finer voxel spacing does "
+    "not fill an overlap"
+)
+"""The end of the stored warning about surface without a voxel nearby (grid version 17 to 19)."""
+_TURNED_NOW_ADVICE: Final = (
+    "; the triangles that faced the wrong way can be the cause, and the import turns them now: if "
+    f"an analysis by this version gives this warning too, {FINER_INPUT_ADVICE}"
+)
+"""What stands instead of it when the import turns the triangles today."""
 
 _OLD_CASTING_NAME: Final = re.compile(rf"\bregion {CASTING_REGION}\b")
 """What the warnings of the modulus of the casting called it before issue #2641."""
@@ -126,12 +148,27 @@ def without_unturned_triangles(
     the import turns the triangles only now (:func:`turned_since_stored`), the warnings caused by
     their orientation are left out: they advise to repair the model in CAD, but running the analysis
     again is enough. A warning that can have another cause stays, such as the one about bodies less
-    than a voxel diagonal apart or about surface without a voxel nearby.
+    than a voxel diagonal apart or about surface without a voxel nearby; the latter without its
+    advice to repair the triangles first.
     """
     warnings = tuple(stored)
     if not turned_since_stored(record, current):
         return warnings
-    return tuple(warning for warning in warnings if not _is_about_orientation(warning))
+    return tuple(
+        _without_repair_advice(warning)
+        for warning in warnings
+        if not _is_about_orientation(warning)
+    )
+
+
+def _without_repair_advice(warning: AnalysisWarning) -> AnalysisWarning:
+    message = warning.message
+    if warning.quantity != UNRESOLVED_SURFACE_QUANTITY or not message.endswith(
+        _REPAIR_FIRST_ADVICE
+    ):
+        return warning
+    message = message.removesuffix(_REPAIR_FIRST_ADVICE) + _TURNED_NOW_ADVICE
+    return warning.model_copy(update={"message": message})
 
 
 def with_casting_named(stored: Iterable[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
@@ -146,6 +183,14 @@ def with_casting_named(stored: Iterable[AnalysisWarning]) -> tuple[AnalysisWarni
         else w
         for w in stored
     )
+
+
+def reworded(stored: Iterable[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
+    """``stored`` with every change of words that a function of this module can make.
+
+    For telling whether a text comes from the file. Add each new change of words here.
+    """
+    return with_casting_named(_without_repair_advice(warning) for warning in stored)
 
 
 def _is_about_orientation(warning: AnalysisWarning) -> bool:
