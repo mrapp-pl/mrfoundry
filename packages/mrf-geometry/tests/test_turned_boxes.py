@@ -7,7 +7,8 @@ import pytest
 import trimesh
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.shells import _box_pair_tests
+from mrfoundry.geometry import shells
+from mrfoundry.geometry.shells import _box_pair_cost
 from mrfoundry.geometry.turned_boxes import near_pairs_of_one_shell
 
 
@@ -87,10 +88,10 @@ def test_a_fan_of_triangles_is_not_searched_in_a_frame_where_it_fills_the_grid()
     cylinder = trimesh.creation.cylinder(radius=0.03, height=0.05, sections=250)
     cylinder.vertices = cylinder.vertices @ turn.T
     triangles, normals = _arrays(cylinder)
-    tests, chunks = near_pairs_of_one_shell(triangles, normals, 1e-7)
+    cost, chunks = near_pairs_of_one_shell(triangles, normals, 1e-7)
     along_axes = np.stack([triangles.min(axis=1), triangles.max(axis=1)], axis=1)
-    assert tests <= _box_pair_tests(along_axes, along_axes, 1e-7)
-    assert sum(len(rows) for rows, _ in chunks) <= tests
+    assert cost <= _box_pair_cost(along_axes, along_axes, 1e-7)
+    assert sum(len(rows) for rows, _ in chunks) <= cost
 
 
 def test_the_second_triangle_of_a_pair_stands_for_the_points_given_with_it() -> None:
@@ -102,3 +103,20 @@ def test_the_second_triangle_of_a_pair_stands_for_the_points_given_with_it() -> 
     _, chunks = near_pairs_of_one_shell(triangles, normals, 1e-3, reach)
     pairs = {(int(a), int(b)) for rows, others in chunks for a, b in zip(rows, others, strict=True)}
     assert pairs == {(0, 0), (1, 1), (1, 0)}
+
+
+@pytest.mark.parametrize("sections", [200, 1200])
+def test_the_estimate_of_the_work_is_near_the_count(
+    sections: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only a sample of the boxes is counted: for a fan as good as for a bar, whatever its size.
+    cylinder = trimesh.creation.cylinder(radius=0.03, height=0.05, sections=sections)
+    turn, _ = np.linalg.qr(np.random.default_rng(1).normal(size=(3, 3)))
+    cylinder.vertices = cylinder.vertices @ turn.T
+    triangles, _ = _arrays(cylinder)
+    boxes = np.stack([triangles.min(axis=1), triangles.max(axis=1)], axis=1)
+    estimates = []
+    for entries in (20_000, 10**9):
+        monkeypatch.setattr(shells, "_COST_ENTRIES", entries)
+        estimates.append(_box_pair_cost(boxes, boxes, 1e-7))
+    assert estimates[0] == pytest.approx(estimates[1], rel=0.3)

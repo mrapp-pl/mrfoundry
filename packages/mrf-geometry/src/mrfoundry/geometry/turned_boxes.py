@@ -15,13 +15,16 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.shells import _box_pair_tests, _box_pairs
+from mrfoundry.geometry.shells import _box_pair_cost, _box_pairs
 
 __all__ = ["near_pairs_of_one_shell"]
 
 # Width of the cells in which the unit normals are counted, about 1 degree: the frame needs no
 # exact direction. A numerical parameter, not a physical constant.
 _NORMAL_CELL: Final = 0.02
+# Below this share of the work along the axes the turned frame is taken: the estimate of the work is
+# not exact. A software parameter.
+_CLEARLY_FASTER: Final = 0.9
 
 
 def near_pairs_of_one_shell(
@@ -33,10 +36,9 @@ def near_pairs_of_one_shell(
     """Pairs of triangles that can be closer than a distance.
 
     The boxes of the triangles lie along the axes, or along two frequent normals where that leaves
-    fewer than half as many boxes to compare. Tight boxes alone do not make a search fast: the walls
+    clearly less work. Tight boxes alone do not make a search fast: the walls
     of a cylinder with a fan of triangles on its end are tighter in the turned frame, but there the
-    flat ends fill every cell of the grid. Where the boxes along both take too many cells to count,
-    they stay along the axes, although the other frame would sometimes be faster.
+    flat ends fill every cell of the grid.
 
     Args:
         triangles_m: Corners, shape ``(n, 3, 3)``.
@@ -47,9 +49,9 @@ def near_pairs_of_one_shell(
             the distance to the convex hull of the points of the second.
 
     Returns:
-        How many boxes are compared, infinite when they take too many cells to count, and the pairs
-        in chunks. Every pair that is closer comes, both ways round, and each triangle with itself;
-        so do pairs that are farther apart but whose boxes are not. A pair can come more than once.
+        The time of the search, about, in comparisons of two boxes, and the pairs in chunks. Every
+        pair that is closer comes, both ways round, and each triangle with itself; so do pairs that
+        are farther apart but whose boxes are not. A pair can come more than once.
     """
     best: tuple[float, NDArray[np.float64], NDArray[np.float64]] | None = None
     for frame in (None, _frame(triangles_m, normals)):
@@ -57,9 +59,9 @@ def near_pairs_of_one_shell(
             continue
         boxes = _boxes(triangles_m, frame)
         others = boxes if reach_m is None else _boxes(reach_m, frame)
-        tests = _box_pair_tests(boxes, others, distance_m)
-        if best is None or tests < 0.5 * best[0]:
-            best = tests, boxes, others
+        cost = _box_pair_cost(boxes, others, distance_m)
+        if best is None or cost < _CLEARLY_FASTER * best[0]:
+            best = cost, boxes, others
     assert best is not None
     return best[0], _box_pairs(best[1], best[2], distance_m)
 

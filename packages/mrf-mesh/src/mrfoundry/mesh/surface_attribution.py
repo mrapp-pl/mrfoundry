@@ -231,13 +231,12 @@ _COINCIDENT_CONTACTS: Final = 10.0
 # numerical tolerance, not a physical constant.
 _BESIDE_CONTACTS: Final = 0.5
 # Which search for the pairs of one shell is taken: the number of triangles whose pairs are counted
-# to estimate those the centroids find; how many of them there are per triangle, at least, before
-# the boxes are worth a count (2 on a fine sphere, 70 to 800 on bars and plates of long triangles);
-# and how many boxes are compared in the time of one such pair (the boxes were faster up to 5, the
-# centroids from 9). Software parameters: they change the time, not the result.
+# to estimate those the centroids find, and the time of the search by centroids per such pair and
+# per triangle, in comparisons of two boxes. Software parameters, measured on bars, spheres, cones
+# and cylinders: they change the time, not the result.
 _SEARCH_SAMPLES: Final = 32
-_FEW_PAIRS: Final = 20.0
-_BOX_TESTS_PER_PAIR: Final = 6.0
+_TESTS_PER_PAIR: Final = 6.0
+_TESTS_PER_TRIANGLE: Final = 400.0
 # A corner with a smaller sine of its angle has no direction that rounding leaves alone. A numerical
 # tolerance, not a physical constant.
 _SMALLEST_SINE: Final = 1e-12
@@ -1121,16 +1120,15 @@ class _OneShellSearch:
         by_centroids = count * float(
             np.mean([np.count_nonzero(near(np.full(count, k), everything)) for k in sample])
         )
-        if by_centroids < _FEW_PAIRS * count:
-            return None
+        cost_by_centroids = _TESTS_PER_PAIR * by_centroids + _TESTS_PER_TRIANGLE * count
         region = _region_of_hits(
             self.corners,
             self.normals,
             2.0 * coincident * _BESIDE_CONTACTS / _COINCIDENT_CONTACTS,
             diagonal,
         )
-        tests, pairs = near_pairs_of_one_shell(self.corners, self.normals, 2.0 * coincident, region)
-        if tests > _BOX_TESTS_PER_PAIR * by_centroids:
+        cost, pairs = near_pairs_of_one_shell(self.corners, self.normals, 2.0 * coincident, region)
+        if cost > cost_by_centroids:
             return None
         chosen = ((row, other, near(row, other)) for row, other in pairs)
         return ((row[keep], other[keep]) for row, other, keep in chosen)

@@ -235,8 +235,8 @@ TRIANGLE_M = np.array([[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]])
 
 def _use(monkeypatch: pytest.MonkeyPatch, *, boxes: bool) -> None:
     """Take one of the two searches for the pairs of one shell, whatever they cost."""
-    monkeypatch.setattr(surface_attribution, "_FEW_PAIRS", 0.0)
-    monkeypatch.setattr(surface_attribution, "_BOX_TESTS_PER_PAIR", np.inf if boxes else 0.0)
+    for cost in ("_TESTS_PER_PAIR", "_TESTS_PER_TRIANGLE"):
+        monkeypatch.setattr(surface_attribution, cost, np.inf if boxes else 0.0)
 
 
 @pytest.mark.parametrize("seed", range(8))
@@ -357,7 +357,7 @@ def _search_of(mesh: trimesh.Trimesh) -> object:
 
 
 def test_the_boxes_are_searched_only_where_that_is_faster() -> None:
-    # Issue #2711: the walls of a long bar of narrow rings; a sphere and a fan gain nothing.
+    # Issue #2711: the walls of a long bar of narrow rings; a cone and a fan gain nothing.
     side = np.array([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]) * SIDE_M / 2
     rings = 600
     vertices = np.array([(0.3 * k / rings, y, z) for k in range(rings) for y, z in side])
@@ -366,5 +366,5 @@ def test_the_boxes_are_searched_only_where_that_is_faster() -> None:
     walls = np.concatenate([np.column_stack([a, b, b + 4]), np.column_stack([a, b + 4, a + 4])])
     bar = trimesh.Trimesh(vertices, walls, process=False)
     assert _search_of(bar) is not None
-    assert _search_of(trimesh.creation.icosphere(subdivisions=4, radius=0.05)) is None
+    assert _search_of(trimesh.creation.cone(radius=0.03, height=0.2, sections=400)) is None
     assert _search_of(trimesh.creation.cylinder(radius=0.03, height=0.05, sections=400)) is None
