@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
+from mrfoundry.analysis.stored_analysis import without_repair_advice
 from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.comparison import COMPARE_VALUES
@@ -353,11 +354,16 @@ def warnings_without_an_answer(
 
 
 def _stored_warnings(context: ToolContext) -> set[LoggedWarning]:
-    """Return the warnings of the analyses in the project."""
+    """Return the warnings of the analyses in the project, in every form a tool gives them.
+
+    A tool can change the advice at the end of one (:func:`without_repair_advice`). The rest is
+    still a text of the file, so it must not count as one of the program.
+    """
     return {
-        logged_warning(warning)
+        logged_warning(form)
         for analysis in context.loaded.project.analyses
         for warning in analysis.warnings
+        for form in (warning, without_repair_advice(warning))
     }
 
 

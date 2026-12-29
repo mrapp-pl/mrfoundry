@@ -35,6 +35,7 @@ __all__ = [
     "IMPORT_QUANTITY",
     "predates_triangle_repair",
     "turned_since_stored",
+    "without_repair_advice",
     "without_unturned_triangles",
 ]
 
@@ -132,13 +133,17 @@ def without_unturned_triangles(
     if not turned_since_stored(record, current):
         return warnings
     return tuple(
-        _without_repair_advice(warning)
-        for warning in warnings
-        if not _is_about_orientation(warning)
+        without_repair_advice(warning) for warning in warnings if not _is_about_orientation(warning)
     )
 
 
-def _without_repair_advice(warning: AnalysisWarning) -> AnalysisWarning:
+def without_repair_advice(warning: AnalysisWarning) -> AnalysisWarning:
+    """Return a stored warning without the advice to repair the triangles first.
+
+    That is how :func:`without_unturned_triangles` gives it. The text before the advice is still
+    that of the project file, so whoever tells the texts of a file from those of the program has to
+    know this form, too. Any other warning is returned as it is.
+    """
     message = warning.message
     if warning.quantity != UNRESOLVED_SURFACE_QUANTITY or not message.endswith(
         _REPAIR_FIRST_ADVICE
