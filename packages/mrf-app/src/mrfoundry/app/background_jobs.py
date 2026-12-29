@@ -29,7 +29,7 @@ import logging
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 from PySide6.QtCore import QThread, Signal
 
@@ -105,6 +105,28 @@ work without queuing one signal per unit to the GUI thread. The window sets the 
 to ``total`` (``MainWindow._on_job_progress``); a step of 0.1 % is finer than the narrow
 status bar widget shows.
 """
+
+
+_INPUT_ERRORS: Final = frozenset(
+    {
+        "mrfoundry.app.toml_table.TomlFileError",
+        "mrfoundry.core.materials.MaterialLoadError",
+        "mrfoundry.core.profile.ProfileLoadError",
+        "mrfoundry.core.profile.ProfileResolutionError",
+        "mrfoundry.solid.results_file.ResultsFileError",
+    }
+)
+"""The errors about a file or an input of the user that have no base class but ``Exception``.
+
+By name, because this module is imported at the start of the app and must not load their modules.
+"""
+
+
+def _is_input_error(error: Exception) -> bool:
+    """Whether ``error`` is of a class in :data:`_INPUT_ERRORS` or of a subclass of one."""
+    return any(
+        f"{base.__module__}.{base.__qualname__}" in _INPUT_ERRORS for base in type(error).__mro__
+    )
 
 
 @dataclass(frozen=True)
@@ -533,7 +555,10 @@ class JobWorker(QThread):
         except Exception as error:
             # Anything else must not escape QThread.run: the window would never learn that
             # the job ended, and a windowed build would show no traceback.
-            _log.exception("background job failed unexpectedly")
+            if _is_input_error(error):
+                _log.warning("background job failed: %s: %s", type(error).__name__, error)
+            else:
+                _log.exception("background job failed unexpectedly")
             self.failed.emit(error)
             return
         self.succeeded.emit(result)
