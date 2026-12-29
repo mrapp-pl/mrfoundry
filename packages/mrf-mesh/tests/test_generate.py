@@ -48,6 +48,7 @@ from mrfoundry.mesh.resolution import (
     HIDDEN_SECTION_QUANTITY,
     RIDGE_TOLERANCE_VOXELS,
     RIDGE_WINDOW_MARGIN_VOXELS,
+    SECTION_RESOLVED,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
     WALL_ESTIMATE_BOUNDED_MIN_VOXELS,
@@ -826,7 +827,10 @@ def test_a_boss_that_stays_hidden_is_warned_about() -> None:
     assert warning.quantity == HIDDEN_SECTION_QUANTITY
     assert warning.value is not None
     assert abs(warning.value - BOSS_THICKNESS_M) <= 2.0 * generated.grid.max_spacing_m
-    assert EXPLICIT_INPUT_ADVICE in warning.message
+    # The grid has enough voxels across the boss, so no other input is asked for (issue #3044).
+    assert warning.value >= MIN_VOXELS_ACROSS_WALL * generated.grid.max_spacing_m
+    assert warning.message.endswith(SECTION_RESOLVED)
+    assert EXPLICIT_INPUT_ADVICE not in warning.message
 
 
 def test_an_estimate_that_cannot_settle_under_a_tight_cell_limit_warns() -> None:

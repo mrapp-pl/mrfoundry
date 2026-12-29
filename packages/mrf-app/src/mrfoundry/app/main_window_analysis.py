@@ -42,6 +42,7 @@ from mrfoundry.app.analysis_resolution import (
 )
 from mrfoundry.app.analysis_version_text import (
     analyzed_in_another_size,
+    predates_grid_checks,
     surface_turned_since_stored,
 )
 from mrfoundry.app.analysis_worker import (
@@ -422,9 +423,11 @@ def update_current_analysis(window: "MainWindow") -> None:
     if loaded is None or index is None:
         changed = window.field_panel.set_current_analysis(None)
     else:
-        created_at = loaded.project.analyses[index].created_at
-        date = format_analysis_time(created_at, DATE_FORMAT)
-        changed = window.field_panel.set_current_analysis(index + 1, date)
+        current = loaded.project.analyses[index]
+        date = format_analysis_time(current.created_at, DATE_FORMAT)
+        changed = window.field_panel.set_current_analysis(
+            index + 1, date, checked=not predates_grid_checks(current)
+        )
     if changed:
         window.feeding_zone_panel.retranslate_ui()
 
@@ -487,13 +490,16 @@ def _analysis_failure(window: "MainWindow", error: BaseException) -> AnalysisFai
     return AnalysisFailure.NOT_STORED
 
 
-def _holds_earlier_analyses(window: "MainWindow") -> bool:
+def holds_earlier_analyses(window: "MainWindow") -> bool:
     """Whether the window lists analyses that opening the project again could drop.
 
     After an analysis whose project was not read back, the window does not know whether the file
     still holds them: another program may have replaced it by an older state. They are not marked
     as an unsaved change, because normally the file has them. The dialog advises to save first
     instead: File > Save adds the ones that the file lacks.
+
+    When the file holds another casting model (:class:`ProjectReplacedError`, also from the
+    exports), it does not hold them, and File > Save is refused: only File > Save as keeps them.
     """
     loaded = window._loaded_project
     return loaded is not None and bool(loaded.project.analyses)
@@ -501,7 +507,7 @@ def _holds_earlier_analyses(window: "MainWindow") -> bool:
 
 def _stored_not_shown_text(window: "MainWindow") -> str:
     """Return the text of ``STORED_NOT_SHOWN``, with ``{name}`` and ``{reason}`` to fill in."""
-    if _holds_earlier_analyses(window):
+    if holds_earlier_analyses(window):
         return QCoreApplication.translate(
             "MainWindow",
             "The analysis finished and was stored in the project {name}, but the project "
@@ -519,7 +525,7 @@ def _stored_not_shown_text(window: "MainWindow") -> str:
 
 def _maybe_stored_text(window: "MainWindow") -> str:
     """Return the text of ``MAYBE_STORED``, with ``{name}`` and ``{reason}`` to fill in."""
-    if _holds_earlier_analyses(window):
+    if holds_earlier_analyses(window):
         return QCoreApplication.translate(
             "MainWindow",
             "The analysis finished, but the program failed while it stored the result in "
@@ -533,6 +539,23 @@ def _maybe_stored_text(window: "MainWindow") -> str:
         "The analysis finished, but the program failed while it stored the result in "
         "the project {name}:\n{reason}\n"
         "Open the project again to see whether the result was stored.",
+    )
+
+
+def _project_replaced_text(window: "MainWindow") -> str:
+    """Return the text of ``PROJECT_REPLACED``."""
+    if holds_earlier_analyses(window):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The project file now holds another casting model than the one shown, so the "
+            "analysis was not stored. To keep the analyses listed in this window, first save the "
+            "project under another name (File > Save as), then analyze again. Opening the project "
+            "again without that drops them.",
+        )
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The project file now holds another casting model than the one shown, so the "
+        "analysis was not stored. Reopen the project, then analyze again.",
     )
 
 
@@ -565,11 +588,7 @@ def on_analysis_failed(
         show_error_dialog(
             window,
             QCoreApplication.translate("MainWindow", "Analysis not run"),
-            QCoreApplication.translate(
-                "MainWindow",
-                "The project file now holds another casting model than the one shown, so the "
-                "analysis was not stored. Reopen the project, then analyze again.",
-            ),
+            _project_replaced_text(window),
             error,
         )
         return

@@ -18,7 +18,8 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
 - **Exact values stay available.** Each converted value carries its exact SI value in a
   `data-si` attribute and as the tooltip: hover over `10.9091 mm` to see the value in meters.
   Converted values are shown with at most 6 significant digits; the height of the parting
-  plane is shown with at most two decimals instead.
+  plane is shown with at most two decimals instead, and an estimated thinnest wall is rounded to
+  its uncertainty (`81 mm ± 33 mm`), as in the app and `mrf analyze`.
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
@@ -33,7 +34,13 @@ asks "Save them before exporting?" and leaves the change out only after "Export 
 The browser tab shows `<project name> - mrFOUNDRY report`, and the heading shows the project
 name. A note under it repeats that all numbers are read from the stored records and are not
 recomputed, that lengths are in millimeters, areas in cm2 and volumes in cm3, and where the exact
-SI value is. It also names the three places that show stored values in SI, unconverted: the
+SI value is. It also says what is missing:
+
+> The report holds only what the project stores: hot spots, feeding zones, necks, feeding routes,
+> solidification times, riser sizes, gating results and the casting yield are not stored in the
+> project and are therefore not in this report.
+
+It also names the three places that show stored values in SI, unconverted: the
 parameters of the workflow steps, the warnings (their messages and values) and the grid
 provenance. So a value can appear twice in different units, for example a given thinnest wall as
 `20 mm` in the analysis table and as `given_thinnest_wall_m=0.02 m` in the `analysis` workflow
@@ -125,13 +132,14 @@ One block per stored analysis, numbered in storage order. With no analysis the r
 the model hash differs.
 
 **Warnings.** Either a green "No warnings." or a red-framed box "Warnings (n)". Every warning
-shows its machine-readable code (for example `out_of_range`), its message and, in small print,
+shows its machine-readable code (for example `out_of_range`), its message (lengths in mm and
+volumes in cm3; in m and m3 when an earlier version stored it) and, in small print,
 the values it refers to **as stored, in SI units and not converted**: the quantity name, the
 value and the valid range as `[low, high]` (`-inf` / `+inf` for an open end). Example from the
 same block analyzed at a coarse 30 mm spacing:
 
-> **out_of_range**: only about 1.33 voxels across the thinnest wall (estimated 0.04 m, voxel
-> 0.03 m); at least 4 are needed, so the distance field and the thinnest-wall estimate are
+> **out_of_range**: only about 1.33 voxels across the thinnest wall (estimated 40 mm, voxel
+> 30 mm); at least 4 are needed, so the distance field and the thinnest-wall estimate are
 > unreliable; give the thinnest wall thickness or the voxel spacing explicitly
 > quantity voxels_across_thinnest_wall; value 1.33333; valid range [4, +inf]
 
@@ -156,13 +164,13 @@ and when the project has no casting model. The "Project" table counts these anal
 | Row | Meaning |
 | --- | --- |
 | Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v6`. |
-| Analysis note | Shown only when another version of the program stored the analysis and its results can differ today. For an older version: "computed with an older distance analysis (v5, current v6); run the analysis again". The largest distance below, and the hot spots that the program finds in the stored distance field, can then be wrong. For an analysis that a later version of the program stored: "computed with a newer version of mrFOUNDRY (distance analysis v7, the program that made this report has v6); update mrFOUNDRY". An analysis from before the program turned triangles that face the wrong way at import, of a model that has such triangles, has a row of its own: "stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again first, and repair the orientation in CAD only if the new analysis still asks for it". When the project also holds a current analysis with a distance field, the notes name it by its number in the report instead of asking for a new one: "computed with an older distance analysis (v5, current v6); analysis 1 is current", and for the triangles "...; analysis 1 is current; repair the orientation in CAD only if that one still asks for it". An analysis of a STEP file by an older version, whose stored import warnings say that the length unit was assumed and the size is implausible, has one more row when no current analysis is named: an older program may have read the model in the wrong size, so compare the size that the program shows today with the drawing first, and create a new project from the STEP file if the program refuses the model. The report does not read the model, so it cannot compare the sizes itself. The desktop app and `mrf report` pass the current version, the check for such triangles and the number of the current analysis to the report renderer; without the first two no note is shown. |
+| Analysis note | Shown only when another version of the program stored the analysis and its results or warnings can differ today. For an older version: "computed with an older distance analysis (v5, current v6); run the analysis again". The largest distance below, and the hot spots that the program finds in the stored distance field, can then be wrong. For an analysis that a later version of the program stored: "computed with a newer version of mrFOUNDRY (distance analysis v7, the program that made this report has v6); update mrFOUNDRY". An analysis from before the program turned triangles that face the wrong way at import, of a model that has such triangles, has a row of its own: "stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again first, and repair the orientation in CAD only if the new analysis still asks for it". When the project also holds a current analysis with a distance field, the notes name it by its number in the report instead of asking for a new one: "computed with an older distance analysis (v5, current v6); analysis 1 is current", and for the triangles "...; analysis 1 is current; repair the orientation in CAD only if that one still asks for it". An analysis from before a check of the voxel grid was added has this row when no other note about its version is there: "stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers; run the analysis again", or "...; analysis 1 is current" when that analysis has all checks. An analysis of a STEP file by an older version, whose stored import warnings say that the length unit was assumed and the size is implausible, has one more row when no current analysis is named: an older program may have read the model in the wrong size, so compare the size that the program shows today with the drawing first, and create a new project from the STEP file if the program refuses the model. The report does not read the model, so it cannot compare the sizes itself. The desktop app and `mrf report` pass the current version, the check for such triangles, the check for a missing grid check and the number of the current analysis to the report renderer; without the first three no note is shown. |
 | Run at (UTC) | When it ran. |
 | Input model, Input model SHA-256 | The model file the analysis used and its hash. It should equal the hash in "Model import"; if not, the analysis belongs to another model. |
 | Input length unit | The unit of the input and its scale to meters. |
 | Grid | The voxel grid size, for example `20 x 14 x 8 voxels`. |
 | Voxel spacing (x, y, z) | The voxel edge lengths in mm. |
-| Thinnest wall | The value in mm, with `± uncertainty` when one is stored, then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not determined` when the estimate was left out because the grid does not resolve the whole solid (a missing part or a closed gap, as in the app), `not found` when none was determined otherwise. |
+| Thinnest wall | The value in mm, with `± uncertainty` when one is stored (an estimate is then rounded to its uncertainty), then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not determined` when the estimate was left out because the grid does not resolve the whole solid (a missing part or a closed gap, as in the app), `not found` when none was determined otherwise. |
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus for a riser | Only with a warning that more than 1 % of the cooling surface is on walls that the voxel grid does not resolve: "not V/A: see the warnings". A riser sized from V/A can be too small then; the feeding zones give a modulus for each riser. |

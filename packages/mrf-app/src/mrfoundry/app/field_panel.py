@@ -72,10 +72,12 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
+    GRID_CHECKS_QUANTITY,
     OLD_DISTANCE_ANALYSIS_QUANTITY,
     OTHER_SIZE_QUANTITY,
     UNTURNED_TRIANGLES_QUANTITY,
     OtherSize,
+    lacks_grid_checks,
     listed_warnings,
     newer_analysis_version,
     outdated_analysis_version,
@@ -116,6 +118,7 @@ from mrfoundry.core.units import (
     display_zero,
     format_significant,
     m_to_mm,
+    mm_to_m,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning
 from mrfoundry.mesh.fill_check import (
@@ -381,10 +384,11 @@ def format_spacing_range_mm(
 
 _SECTION_SHARE: Final = re.compile(
     r"\((?P<share>[\d.]+)% of the surface lies on sections thinner than "
-    r"(?P<thickness>[-+\d.e]+) m, at most (?P<limit>[\d.]+)% is tolerated\)"
+    r"(?P<thickness>[-+\d.e]+) (?P<unit>mm|m), at most (?P<limit>[\d.]+)% is tolerated\)"
 )
 """The part of the hidden-section warning that says how much of the surface is concerned
-(:attr:`mrfoundry.mesh.fill_check.SectionShare.limit_text`)."""
+(:attr:`mrfoundry.mesh.fill_check.SectionShare.limit_text`). Projects stored by an earlier version
+have the thickness in meters."""
 
 
 class FieldPanel(QDockWidget):
@@ -407,6 +411,7 @@ class FieldPanel(QDockWidget):
         self._surface_turned = False
         self._other_size: OtherSize | None = None
         self._current_analysis: tuple[int, str] | None = None
+        self._current_is_checked = False
         self.import_warning_text: Callable[[str], str | None] | None = None
         """Translates the code of an import warning (set by the window), or ``None``."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -497,17 +502,22 @@ class FieldPanel(QDockWidget):
         """The two sizes when the analysis shown was calculated with the model in another size."""
         return self._other_size
 
-    def set_current_analysis(self, row: int | None, date: str = "") -> bool:
+    def set_current_analysis(
+        self, row: int | None, date: str = "", *, checked: bool = True
+    ) -> bool:
         """Name the analysis to show instead of an older one; return whether it changed.
 
         ``row`` is its row in the list of the Project panel, counted from 1, and ``date`` the text
         in the column "Date" of that row. With ``None`` the notices about an older analysis ask for
         a new one. The Feeding zones panel takes its texts from :meth:`warning_message`, so it needs
-        an update too when the analysis changed.
+        an update too when the analysis changed. ``checked`` says that the analysis has all checks
+        of the voxel grid; the notice that a check is missing names no other.
         """
         current = None if row is None else (row, date)
-        if current == self._current_analysis:
+        checked = checked and current is not None
+        if (current, checked) == (self._current_analysis, self._current_is_checked):
             return False
+        self._current_is_checked = checked
         self._current_analysis = current
         self.retranslate_ui()
         return True
@@ -657,6 +667,8 @@ class FieldPanel(QDockWidget):
             lines.append(text.format(stored=stored, current=current_modulus_version()))
         if instead and (size_notice or notice or stored is not None):
             lines.append(instead)
+        if stored is None and not size_notice and lacks_grid_checks(analysis.record):
+            lines.append(self._grid_checks_text())
         lines += self.volume_texts(analysis)
         lines.append(self.comparison_text(analysis))
         lines.append(
@@ -701,8 +713,26 @@ class FieldPanel(QDockWidget):
         if self._result is None or self._current_analysis is None:
             return False
         record = self._result.record
-        return self._has_old_field(record) or (
-            outdated_modulus_version(self._result.modulus) is not None
+        return (
+            self._has_old_field(record)
+            or outdated_modulus_version(self._result.modulus) is not None
+            or self._grid_checks_name_current(record)
+        )
+
+    def _grid_checks_name_current(self, record: AnalysisRecord | None) -> bool:
+        return self._current_is_checked and lacks_grid_checks(record)
+
+    def _grid_checks_text(self) -> str:
+        """Return the notice that a check of the voxel grid is newer than the analysis shown."""
+        if self._current_is_checked:
+            text = self.tr(
+                "Stored before a check of the voxel grid was added, so a warning can be missing; "
+                "the missing check does not change the numbers."
+            )
+            return f"{text} {self.current_analysis_text()}"
+        return self.tr(
+            "Stored before a check of the voxel grid was added, so a warning can be missing; the "
+            "missing check does not change the numbers. Run the analysis again."
         )
 
     @staticmethod
@@ -919,7 +949,8 @@ class FieldPanel(QDockWidget):
             # The current analysis is of this model. The first warning about the hot spots names it,
             # except when only the modulus method is old, which does not concern them.
             second = self.tr("The surface mesh is not the one the voxel grid was made from.")
-            if self._result is not None and self._has_old_field(self._result.record):
+            record = None if self._result is None else self._result.record
+            if self._has_old_field(record) or self._grid_checks_name_current(record):
                 return f"{first} {second}"
             return f"{first} {second} {self.current_analysis_text()}"
         advice = {
@@ -1044,12 +1075,14 @@ class FieldPanel(QDockWidget):
         found = _SECTION_SHARE.search(message)
         if found is None:
             return ""
+        thickness = float(found["thickness"])
+        thickness_m = mm_to_m(thickness) if found["unit"] == "mm" else thickness
         return " " + self.tr(
             "{share} % of the surface lies on sections thinner than {thickness} mm; at most "
             "{limit} % is tolerated."
         ).format(
             share=self.number(found["share"]),
-            thickness=self.mm(float(found["thickness"])),
+            thickness=self.mm(thickness_m),
             limit=self.number(found["limit"]),
         )
 
@@ -1114,6 +1147,8 @@ class FieldPanel(QDockWidget):
             return self.import_warning_text(warning.code) or warning.message
         if warning.quantity == OTHER_SIZE_QUANTITY and self._other_size is not None:
             return " ".join(filter(None, (self.other_size_text(), self.current_analysis_text())))
+        if warning.quantity == GRID_CHECKS_QUANTITY:
+            return self._grid_checks_text()
         if warning.quantity in (OLD_DISTANCE_ANALYSIS_QUANTITY, UNTURNED_TRIANGLES_QUANTITY):
             instead = self.current_analysis_text()
             if instead:
@@ -1627,32 +1662,32 @@ class FieldPanel(QDockWidget):
                 "The change of the feeding between the two voxel spacings was not checked "
                 "(zones: {count})."
             ).format(count=self.number(f"{warning.value:.0f}"))
+        # The panel of the hot spots adds the advice: it knows whether a grid joins separate bodies.
         if warning.quantity == HOT_SPOT_COUNT_CHANGE_QUANTITY:
             return self.tr(
                 "The number of hot spots changes when the voxel spacing is halved; the "
-                "hot spots depend on the grid. Use the finer voxel spacing."
+                "hot spots depend on the grid."
             )
         if warning.quantity == HOT_SPOT_UNMATCHED_QUANTITY:
             return self.tr(
                 "A hot spot found at one voxel spacing has no counterpart at the other; the "
-                "hot spots depend on the grid. Use the finer voxel spacing."
+                "hot spots depend on the grid."
             )
         if warning.quantity == HOT_SPOT_POSITION_OFFSET_QUANTITY and warning.value is not None:
             return self.tr(
                 "When the voxel spacing is halved, a hot spot lies {offset} mm from where the "
                 "finer grid places it, more than the two voxel sizes allow; its position "
-                "depends on the grid. Use the finer voxel spacing."
+                "depends on the grid."
             ).format(offset=self.mm(warning.value))
         if warning.quantity == NECK_RADIUS_CHANGE_QUANTITY and warning.value is not None:
             return self.tr(
                 "When the voxel spacing is halved, the radius of a neck changes by {change} mm, "
-                "more than the two voxel sizes allow; it depends on the grid. Use the finer voxel "
-                "spacing."
+                "more than the two voxel sizes allow; it depends on the grid."
             ).format(change=self.mm(warning.value))
         if warning.quantity == NECK_UNMATCHED_QUANTITY and warning.value is not None:
             return self.tr(
                 "A neck with a radius of {radius} mm found at one voxel spacing does not exist at "
-                "the other; the necks depend on the grid. Use the finer voxel spacing."
+                "the other; the necks depend on the grid."
             ).format(radius=self.mm(warning.value))
         if warning.quantity == NECK_RADIUS_UNCHECKED_QUANTITY and warning.value is not None:
             return self.tr(

@@ -350,7 +350,7 @@ def test_a_reworded_import_warning_is_printed_once_in_the_words_of_today(
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
     new = capsys.readouterr()
     (today,) = _warning_lines(new.err)
-    assert "do not merge it, which would delete it" in today
+    assert "do not merge a void or the space of a core, which would delete it" in today
 
     loaded = load_project(project)
     (record,) = loaded.project.analyses
@@ -458,7 +458,7 @@ def test_given_wall_equal_to_the_estimate_is_printed_once(
 ) -> None:
     """Issue #2317: the counts 2.0 (given) and 2.0000000949949026 (estimate) both read 2.00."""
     stored, walls = _wall_warnings_of_the_bar(tmp_path, capsys, "8")
-    assert "only 2.00 voxels across a 0.008 m wall" in stored
+    assert "only 2.00 voxels across a wall of 8 mm" in stored
     (line,) = walls
     assert "only about 2.00 voxels across the thinnest wall of the casting" in line
 
@@ -467,7 +467,7 @@ def test_given_wall_that_reads_differently_from_the_estimate_is_printed_too(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stored, walls = _wall_warnings_of_the_bar(tmp_path, capsys, "7")
-    assert "only 1.75 voxels across a 0.007 m wall" in stored
+    assert "only 1.75 voxels across a wall of 7 mm" in stored
     assert walls[0] == stored
     (line,) = walls[1:]
     assert "only about 2.00 voxels across the thinnest wall of the casting" in line
@@ -1064,6 +1064,7 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
         study=SimpleNamespace(coarse=study(0.002), fine=study(0.001)),
         fine=SimpleNamespace(warnings=()),
         warnings=(),
+        grid_warnings=((), ()),
     )
     out = io.StringIO()
     _print_convergence(result, out)  # type: ignore[arg-type]
@@ -1301,6 +1302,49 @@ def test_undecided_lines_come_only_with_one_warning_for_all() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("spacing_mm", "result", "grids", "see"),
+    [
+        (
+            "2.8",
+            "result: not converged: the hot spots depend on the grid",
+            "grid at h/2 joins",
+            "warning",
+        ),
+        (
+            "1.4",
+            "result: no difference found, but not confirmed",
+            "grids at h and h/2 join",
+            "warnings",
+        ),
+    ],
+)
+def test_a_result_about_joined_bodies_says_so(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    spacing_mm: str,
+    result: str,
+    grids: str,
+    see: str,
+) -> None:
+    # Issue #2950: two separate cubes of 40 mm, 0.3 mm apart.
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0403, 0.0, 0.0), (0.0803, 0.04, 0.04)))
+    model, project = tmp_path / "gap.stl", tmp_path / "gap.mrcast"
+    boxes_union_mesh(boxes).export(model)
+    assert cli.main(["import", str(model), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", spacing_mm]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    lines = capsys.readouterr().out.splitlines()
+    (verdict,) = (i for i, line in enumerate(lines) if line.startswith("result: "))
+    assert lines[verdict].startswith(result)
+    assert lines[verdict + 1] == (
+        f"result note: the {grids} separate bodies that have a gap between them in the model, so "
+        "this result is about the joined shape; close the gap in CAD or resolve it with the voxel "
+        f"grid (see the {see} about the bodies)"
+    )
+
+
 def test_fields_that_do_not_measure_the_same_are_not_called_converged(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1345,4 +1389,5 @@ def test_grids_that_agree_but_warn_are_not_called_converged(
         "result: no difference found, but not confirmed, because of 1 warning about the grid at "
         "h/2: every hot spot has a counterpart"
     )
-    assert "warning: at h/2: the zone of hot spot 1 holds 1 maxima" in printed.err
+    assert "warning: at h/2: the zone of hot spot 1 holds 1 maximum with a" in printed.err
+    assert "; it may be a separate hot spot that the grid does not resolve: " in printed.err

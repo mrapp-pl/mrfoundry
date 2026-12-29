@@ -106,8 +106,10 @@ def _write_open_block_mm(path: Path) -> None:
 
 
 def _size_line(stdout: str) -> list[float]:
+    """The size in meters, from the line that gives it in millimeters."""
     line = next(line for line in stdout.splitlines() if line.startswith("size: "))
-    return [float(value) for value in line.removeprefix("size: ").removesuffix(" m").split(" x ")]
+    sides_mm = line.removeprefix("size: ").removesuffix(" mm").split(" x ")
+    return [float(side_mm) / 1000.0 for side_mm in sides_mm]
 
 
 def test_cli_builds_the_registry_of_the_composition_root() -> None:
