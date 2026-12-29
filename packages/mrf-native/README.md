@@ -15,6 +15,8 @@ module exposes:
   solidification simulation of `mrf-solid` (see below);
 - `ColumnPieces(...)`, triangles clipped to the columns of a grid, for the volume fractions of
   `mrf-mesh` (see below);
+- `steepest_ascent(...)` and `basin_passes(...)`, the two loops over neighboring voxels with which
+  `mrf-analysis` finds hot spots (see below);
 - `add(a, b)` and `cpp_standard`, which prove that the build and the binding work.
 
 ## The exact distance query
@@ -49,6 +51,22 @@ which has the method and adds the values up.
 - **The same bits as the NumPy version** that it replaced, because every value is computed by the
   same operations in the same order. `tests/test_column_pieces.py` keeps that version and compares.
 - It runs on one thread. The memory is 130 to 280 bytes per piece.
+
+## The basins of a distance field
+
+`steepest_ascent(values_m, mask, bodies, distances_m, threads=1)` gives for every voxel inside the
+solid the neighbor to which the distance field rises most steeply. `basin_passes(basins, values_m,
+threads=1)` gives the highest pass between every two basins that touch. Use them through
+`mrfoundry.analysis.find_hot_spots`, which has the method.
+
+- **The same bits as the NumPy version** that they replaced: the slopes are computed by the same
+  operations, and the passes are only compared. `tests/test_basins.py` keeps that version and
+  compares.
+- **The same result for every number of threads.**
+- **Only voxels inside the solid** are worked on. The codes have one byte for each of them, not for
+  the whole grid.
+- **Memory:** three planes of voxels per thread for the ascent, and for the passes at most 16 bytes
+  times the larger of 65,536 and twice the number of pairs, per thread.
 
 ## The conduction step
 
