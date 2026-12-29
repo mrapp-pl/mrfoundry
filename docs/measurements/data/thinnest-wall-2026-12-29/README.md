@@ -208,6 +208,21 @@ thinner section. It named sections that do not exist in the demo model and in a 
 | wheel | not possible, 199 M cells | - | 17.0 s, 1.4 GB | 6, 12 |
 | valve | not possible, 786 M cells | - | 27.8 s, 1.8 GB | 3, 4 |
 
+The check can also compare the grid with a coarser one of twice its spacing. A false alarm is a right count that the check does not confirm;
+the time is the mean of one check on one CPU.
+
+| Grid | Runs | Compared with | Wrong counts caught | False alarms | Time |
+|---|---:|---|---:|---:|---:|
+| main | 160 | h / 2 | 5 of 6 | 14 of 154 | 7.3 s |
+| floor 1 M | 480 | h / 2 | 20 of 20 | 37 of 460 | 8.6 s |
+| floor 1 M | 480 | 2 h | 20 of 20 | 39 of 460 | 1.5 s |
+| floor 4 M | 80 | h / 2 | none wrong | 9 of 80 | 31.5 s |
+| floor 4 M | 80 | 2 h | none wrong | 11 of 80 | 4.2 s |
+
+On the 4 M grids of the bracket, the wheel and the valve, whose counts are too low, both ways refuse to confirm; both confirm the bearing.
+Against 2 h the check took 2 to 5 s instead of 12 to 25 s, but only h / 2 shows how many hot spots a finer grid has. On the bracket both
+coarse grids have one hot spot, and the check refuses for another reason than the count.
+
 ## Older issues
 
 Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2247).
@@ -224,7 +239,7 @@ Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2
 not follow the code style of the repository. `corpus2` builds the second set, `run` measures it, `cmp` compares two results, `given` uses a given
 spacing, `hs` and `hscmp` look at the hot spots, `ordq` at the wedges, `hs4` and `hs4cmp` at more
 voxels for the hot spots, `hs6` and `hs6cmp` make and compare the runs with 4, 6, 7 and 8 voxels, `hs7cmp` compares the runs with one step, `hs9` and
-`floor` make and compare the runs with a floor, `five_cli` and `conv` time the five castings, `cv` and `cvcmp` run and compare the convergence checks, `wallcmp` compares the walls, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
+`floor` make and compare the runs with a floor, `five_cli` and `conv` time the five castings, `cv` and `cvcmp` run and compare the convergence checks, `wallcmp` compares the walls, `cv5` checks the five castings, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
 results in `walls_fresh_review.csv`). The first set is built
 from the shapes in [`../automatic-grid-order-2026-12-25`](../automatic-grid-order-2026-12-25/README.md), the tests of `mrf-mesh` and the castings
 of the audit.
