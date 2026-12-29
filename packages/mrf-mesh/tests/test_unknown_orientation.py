@@ -7,6 +7,7 @@ from scipy.spatial.transform import Rotation
 
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.triangle_orientation import orient_triangles
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.fill_check import (
     FINER_INPUT_ADVICE,
@@ -46,6 +47,32 @@ def _joined_gaps_mm(warnings: tuple[RuleWarning, ...]) -> list[str]:
     assert text is not None
     assert text.joined == len(text.listed)
     return [pair.gap_mm for pair in text.listed]
+
+
+def test_a_repaired_body_that_touches_does_not_leave_an_overlap_empty() -> None:
+    """Two blocks that overlap, and a riser on the first one with some triangles turned.
+
+    Up to grid version 23 the riser was taken for an overlapping body because of the rounding of an
+    STL file, was not repaired, and the overlap of the two blocks stayed empty (issue #2681).
+    """
+    riser = trimesh.creation.cylinder(radius=0.02, height=0.06, sections=32)
+    riser.apply_translation((0.05, 0.04, 0.07))
+    blocks = [
+        trimesh.creation.box(bounds=[(0.0, 0.0, 0.0), (0.12, 0.08, 0.04)]),
+        trimesh.creation.box(bounds=[(0.1, 0.02, 0.01), (0.18, 0.06, 0.03)]),
+    ]
+    model = trimesh.util.concatenate([*blocks, riser])
+    faces = np.array(model.faces)
+    faces[-len(riser.faces) + 1 :: 4] = faces[-len(riser.faces) + 1 :: 4, ::-1]
+    for rotation in Rotation.random(5, random_state=np.random.default_rng(31)):
+        points_mm = (rotation.apply(model.vertices) * 1000.0).astype(np.float32)
+        vertices = points_mm.astype(np.float64) / 1000.0
+        sound = SurfaceMesh.from_arrays(vertices, model.faces, merge_vertices=False)
+        turned = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+        repaired = orient_triangles(turned).mesh
+        grid = generate_voxel_grid(repaired, 4e-3).grid
+        assert np.array_equal(grid.mask, generate_voxel_grid(sound, 4e-3).grid.mask)
+    assert int(GENERATOR_VERSION) >= 24
 
 
 def test_the_volume_of_an_unknown_orientation_is_no_reference() -> None:

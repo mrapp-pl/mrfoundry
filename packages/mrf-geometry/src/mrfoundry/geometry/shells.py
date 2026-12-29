@@ -71,11 +71,12 @@ the diagonal of a flat face. There it must reach farther from each plane than th
 points lie from their triangles. A crossing at an edge or corner of any other kind, or at the end
 of the crossing edge, is not counted. A void overlaps when one of its test
 points lies outside the material of the other shells: it leaves the body it is a void of.
-Shells that only touch (along a face, an edge or a vertex) do not overlap: a test point lies
-inside its own shell, off the touching face, and a crossing no deeper than the rounding of an STL
-file (:func:`_pierce_tolerance_m`) is not counted. Overlapping bodies make the volume enclosed by
-the surface (:attr:`SurfaceMesh.volume_m3`) count the overlap more than once; the voxel grid
-and everything computed from it use the union.
+Shells that only touch (along a face, an edge or a vertex) do not overlap: a test point lies inside
+its own shell, off the touching face, and a crossing no deeper than the rounding of an STL file
+(:func:`_pierce_tolerance_m`) is not counted. Limitation: a round body that lies on a flat face,
+which it touches along a line, can still be reported when it comes from an STL file. Overlapping
+bodies make the volume enclosed by the surface (:attr:`SurfaceMesh.volume_m3`) count the overlap
+more than once; the voxel grid and everything computed from it use the union.
 
 **Memory.** The tests above pair boxes on a uniform grid (a broad phase) and keep the
 triangles, boxes and grid entries of the shells they compare. The peak grows with the
@@ -1161,9 +1162,10 @@ def _pierce_tolerance_m(mesh: SurfaceMesh) -> float:
     """Depth up to which two surfaces that cross count as touching; at most the contact tolerance.
 
     The mesh does not say how precise its source was, so this holds for a STEP file, too. A real
-    overlap this shallow is then not reported, and its volume counts twice: about 1e-7 of the volume
-    for a model near the origin. Far from the origin the depth grows, to 0.01 mm at 42 m. The voxel
-    grid warns about the distance from the origin once the depth exceeds 1/1600 of a voxel.
+    overlap this shallow is then not reported, and the volume enclosed by the surface counts it
+    twice: near the origin about 1e-7 of the volume for thick bodies, and 1e-5 for two plates 3 mm
+    thick and 200 mm long. Far from the origin the depth grows, to 0.01 mm at 42 m. The voxel grid
+    warns about the distance from the origin once the depth exceeds 1/1600 of a voxel.
     """
     largest_m = float(np.abs(mesh.bounds_m).max())
     rounding_m = _PIERCE_FLOAT32_STEPS * float(np.finfo(np.float32).eps) * largest_m

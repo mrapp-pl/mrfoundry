@@ -54,11 +54,12 @@ __all__ = [
     "without_unturned_triangles",
 ]
 
-FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 20
+FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 24
 """The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
 from a surface with the triangles turned at import, also where bodies share an edge (issue #2560;
-version 17 did not turn those). A grid of version 17 to 19 whose triangles still cannot be turned is
-reported as well: a new analysis usually gives it the same result, and ends the notice."""
+version 17 did not turn those) or touch in an STL file (issue #2681; version 20 left some of those
+as they were). A grid of version 17 to 23 whose triangles still cannot be turned is reported as
+well: a new analysis usually gives it the same result, and ends the notice."""
 
 IMPORT_QUANTITY: Final = "import"
 """Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
