@@ -1329,8 +1329,9 @@ class FieldPanel(QDockWidget):
                 "Size a riser from {without} mm or more, not from the solidification modulus "
                 "V/A = {modulus} mm: more than {limit} % of the cooling surface is on walls that "
                 "the voxel grid does not resolve, and a thick part beside them freezes later than "
-                "V/A says. Beside many such walls the first value can be too small as well. Give a "
-                "finer voxel spacing."
+                "V/A says. Beside many such walls the first value can be less than half of the "
+                "right one. Give a finer voxel spacing, or none: the program then chooses it from "
+                "the thinnest wall."
             ).format(
                 without=self.mm(warning.value),
                 modulus=self.mm(warning.valid_max),
@@ -1340,7 +1341,8 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "Size no riser on this voxel grid, also not from the solidification modulus: "
                 "{share} % of the metal has no voxel (at most {limit} % allowed), so the grid "
-                "cannot tell the modulus of the thick part. Give a finer voxel spacing."
+                "cannot tell the modulus of the thick part. Give a finer voxel spacing, or "
+                "none: the program then chooses it from the thinnest wall."
             ).format(
                 share=self.number(f"{100.0 * warning.value:.1f}"),
                 limit=self.number(format_significant(100.0 * VOLUME_DEVIATION_RTOL)),

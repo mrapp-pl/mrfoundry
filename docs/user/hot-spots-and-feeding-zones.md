@@ -363,19 +363,22 @@ taken](#how-the-volume-is-taken).
 
 **Walls that the grid does not resolve.** "Size a riser from N mm or more, not from the solidification
 modulus V/A = M mm: more than 1 % of the cooling surface is on walls that the voxel grid does not
-resolve, and a thick part beside them freezes later than V/A says. Beside many such walls
-the first value can be too small as well. Give a finer voxel spacing." M counts the metal and the surface of these walls. N is the largest of three values: the modulus
-without that surface, the modulus of the thick part of the zone, and a third of the inscribed radius
-of the hot spot, which is the least that a compact thick part can have. N is still a value
-from a coarse grid. Beside many closely spaced ribs it can be less than half of the right value, and
-beside a thin sheet it can also be too large. So do not use it without a check: give a finer voxel
-spacing where you can, and always where there are many ribs. The modulus of
-the whole casting has the same warning without N, because it is an average of thick and thin parts.
+resolve, and a thick part beside them freezes later than V/A says. Beside many such walls the first
+value can be less than half of the right one. Give a finer voxel spacing, or none: the program then
+chooses it from the thinnest wall." M counts the metal and the surface of these walls. N is the
+largest of three values: the modulus without that surface, the modulus of the thick part of the zone,
+and a third of the inscribed radius of the hot spot, which is the least that a compact thick part can
+have. N is still a value from a coarse grid. For the thick parts of our test castings with a few thin
+walls it was at most 16 % too small. For a cube and two plates full of thin ribs it was nearly always more than 10 % too
+small, often by more than a quarter and at worst by two thirds: do not use it there. Beside a thin
+sheet it was up to 28 % too large. A finer voxel spacing gives a better value. If you enter no
+spacing, the program looks for the thinnest wall and chooses the spacing itself. The modulus of the
+whole casting has the same warning without N, because it is an average of thick and thin parts.
 
 "Size no riser on this voxel grid, also not from the solidification modulus: N % of the metal has no
 voxel ..." So much of the zone lies in walls thinner than a voxel that this grid cannot tell the
 modulus of the thick part; a value from it could be several times too large or much too small. Give a
-finer voxel spacing.
+finer voxel spacing, or none.
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.

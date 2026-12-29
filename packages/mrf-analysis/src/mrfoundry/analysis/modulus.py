@@ -846,6 +846,16 @@ def _finer_advice(finer_possible: bool) -> str:
     return "give a finer voxel spacing" if finer_possible else FINER_NOT_POSSIBLE
 
 
+def _finer_or_automatic(finer_possible: bool) -> str:
+    """The advice for walls without a voxel, where no figure for a finer spacing is known: without a
+    given spacing the program looks for the thinnest wall and chooses one."""
+    if not finer_possible:
+        return FINER_NOT_POSSIBLE
+    return (
+        "give a finer voxel spacing, or none, so that the program chooses it from the thinnest wall"
+    )
+
+
 def _counted_volume_warning(reason: VolumeFallback) -> RuleWarning:
     """The warning that the volumes are counted in whole voxels, the same for every region."""
     return RuleWarning(
@@ -967,8 +977,8 @@ def _unresolved_walls_warning(
         value=without_m if known else None,
         valid_range=ValidityRange(min=0.0, max=modulus_m, unit="m") if known else None,
         message=(
-            f"{advice}: {_walls_text(share)}; beside many such walls the first value can be too "
-            f"small as well; {_finer_advice(finer_possible)}"
+            f"{advice}: {_walls_text(share)}; beside many such walls the first value can be less "
+            f"than half of the right one; {_finer_or_automatic(finer_possible)}"
         )
         if known
         else f"{advice}: {_walls_text(share)}; {_finer_advice(finer_possible)}",
@@ -1039,7 +1049,7 @@ def without_riser_modulus(
             f"size no riser for {name} on this voxel grid, also not from its modulus "
             f"V/A = {with_walls} mm: {lost_text} of its metal has no voxel (at most "
             f"{VOLUME_DEVIATION_RTOL:.0%} allowed), so the grid cannot tell the modulus of its "
-            f"thick part; {_finer_advice(finer_possible)}"
+            f"thick part; {_finer_or_automatic(finer_possible)}"
         ),
     )
     return replace(
