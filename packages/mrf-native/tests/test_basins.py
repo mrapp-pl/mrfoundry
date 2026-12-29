@@ -10,7 +10,9 @@ from numpy.typing import NDArray
 
 from mrfoundry.native import basin_passes, steepest_ascent
 
-OFFSETS = [o for o in itertools.product((-1, 0, 1), repeat=3) if o != (0, 0, 0)]
+OFFSETS = [
+    (i, j, k) for i, j, k in itertools.product((-1, 0, 1), repeat=3) if (i, j, k) != (0, 0, 0)
+]
 HALF_OFFSETS = [o for o in OFFSETS if o > (0, 0, 0)]
 FLAT = 255
 
@@ -90,7 +92,7 @@ def _smooth(rng: np.random.Generator, shape: tuple[int, int, int]) -> NDArray[np
 
 def _few_values(rng: np.random.Generator, shape: tuple[int, int, int]) -> NDArray[np.float64]:
     """Four values: plateaus, and many equal slopes."""
-    return rng.integers(0, 4, shape) * 1e-3
+    return np.asarray(rng.integers(0, 4, shape) * 1e-3)
 
 
 def _plane(rng: np.random.Generator, shape: tuple[int, int, int]) -> NDArray[np.float64]:
@@ -202,11 +204,11 @@ def test_a_bad_argument_is_an_error() -> None:
         with pytest.raises(ValueError, match="threads must be from 1 to 1024"):
             basin_passes(basins, values, threads=threads)
     with pytest.raises(TypeError, match="values_m must have the dtype float64"):
-        steepest_ascent(values.astype(np.float32), mask, None, lengths)  # type: ignore[arg-type]
+        steepest_ascent(values.astype(np.float32), mask, None, lengths)
     with pytest.raises(TypeError, match="mask must have the dtype bool"):
         steepest_ascent(values, basins, None, lengths)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="basins must have the dtype int32"):
-        basin_passes(basins.astype(np.int64), values)  # type: ignore[arg-type]
+        basin_passes(basins.astype(np.int64), values)
     with pytest.raises(ValueError, match="values_m has the wrong shape"):
         steepest_ascent(values[1:], mask, None, lengths)
     with pytest.raises(ValueError, match="bodies has the wrong shape"):
