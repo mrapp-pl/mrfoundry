@@ -820,9 +820,9 @@ to a user yet:
   them needs a schema change.
 - **Not in the report.** [report.md](../report.md) has no section for them, so the "Geometric
   method" label has not been added to a report yet.
-- **No risers.** A function for sizing a cylindrical riser from a zone modulus exists in
-  `mrf-rules`, but it is not connected to the zones or to the app, and riser placement is not
-  done. Feeding routes (above) take the zones that carry a riser as an input from the caller.
+- **No risers in the app.** The command [`mrf size-riser`](../cli.md#mrf-size-riser) sizes one
+  cylindrical riser from a zone modulus that you enter. It does not read the zones of a project, the
+  app does not have it, and riser placement is not done. Feeding routes (above) take the zones that carry a riser as an input from the caller.
 - **No validation against a casting engineer's hot spots** yet: the acceptance of the method
   (the share of hot spots found where the engineer indicated, within a distance) is still open.
 - **Plate and bar distinction** per zone for feeding-distance rules is not done; it needs

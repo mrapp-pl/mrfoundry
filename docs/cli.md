@@ -497,7 +497,7 @@ scale to m: 0.001
 mold top: not set
 parting plane: not set
 reader: stl
-source unit: mm
+source unit: mm, assumed
 size: 0.12 x 0.08 x 0.04 m
 triangles: 12
 watertight: yes
