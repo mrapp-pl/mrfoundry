@@ -116,9 +116,9 @@ need more cells at half the voxel edge than the limit allows.
   |---|---:|---:|---:|
   | Cube with two separate voids, STEP | 9 mm | 10.0 ± 2.2 mm | **48.3 ± 1.1 mm** |
   | The same, STL (not among the 68) | 9 mm | **48.3 ± 0.5 mm** | not run |
-  | Block with a sunk riser, both files | 40 mm | 56 ± 16 mm | **60 ± 8 mm** |
+  | Block with a sunk riser, triangles right or flipped | 40 mm | 56 ± 16 mm | **60 ± 8 mm** |
 
-  With each of the bold values comes a warning that a section of about 9.9 mm or 40 mm is not counted, so that the estimate
+  With each of the bold values comes a warning that a section of about 9 to 10 mm or of 40 mm is not counted, so that the estimate
   may be too large. The two runs of the block on the automatic grid do not have that warning.
 - **Radius of a hot spot:** it is measured at a voxel center, so it is never above the largest sphere and at most half a
   voxel diagonal below it. The user guide says so, but `mrf hot-spots` does not print it. **On the coarse automatic grid
@@ -138,7 +138,7 @@ need more cells at half the voxel edge than the limit allows.
 
 - **The automatic grid can be far too fine.** A cube with two separate spherical voids got 0.26 mm voxels as STL and 1.1 mm as
   STEP, and the analysis took about 100 s instead of 3 s. The modulus is right, but the thinnest wall is given as 48.3 mm
-  instead of the 9 mm between the voids. A warning names the 9 mm section. It looks like #2702.
+  instead of the 9 mm between the voids. A warning names the 9 mm section. The cause is #2702.
 - **At the cell limit,** two warnings about the estimated wall still tell the user to give the voxel spacing, although a
   finer one is not possible (#2681, in a comment).
 
