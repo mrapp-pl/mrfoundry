@@ -515,7 +515,8 @@ def test_missing_sources_are_named_once_each_and_do_not_stop_the_calculation() -
             rules.FILTER_TO_CHOKE_RATIO_QUANTITY,
         ]
     )
-    assert (WarningCode.UNVERIFIED_THRESHOLD, rules.VELOCITY_LIMIT_QUANTITY) in _found(result)
+    # The missing source of the velocity limit says that it is not verified.
+    assert WarningCode.UNVERIFIED_THRESHOLD not in {code for code, _ in _found(result)}
 
 
 def test_the_warnings_of_the_choke_are_not_repeated_for_the_literature_choke() -> None:
@@ -640,7 +641,7 @@ def test_the_ingates_are_moved_to_the_surface_and_their_levels_are_checked() -> 
     warning = _warning(result, INGATE_LEVEL_QUANTITY)
     assert warning.code is WarningCode.LOW_CONFIDENCE
     assert warning.value == pytest.approx(0.03)
-    assert "from 0 m to 0.03 m" in warning.message
+    assert "from 0 mm to 30 mm" in warning.message
 
 
 @pytest.mark.parametrize(("gate", "offset"), [(0.0, 0.1), (0.1, -0.1)], ids=["above", "below"])
@@ -653,7 +654,7 @@ def test_ingates_that_share_a_level_off_the_gate_level_give_a_warning(
     warning = _warning(result, INGATE_LEVEL_QUANTITY)
     assert warning.code is WarningCode.LOW_CONFIDENCE
     assert warning.value == pytest.approx(offset)
-    assert f"the ingates lie at {offset:g} m relative to the reference gate level" in (
+    assert f"the ingates lie at {1000.0 * offset:g} mm relative to the reference gate level" in (
         warning.message
     )
     assert INGATE_ABOVE_METAL_QUANTITY not in {w.quantity for w in result.warnings}
@@ -1680,6 +1681,6 @@ def test_the_profile_is_checked_at_the_metal_level() -> None:
     result = calculate_gating(mesh, UP_Z, inputs, layer_count=MAX_LAYER_COUNT)
     warning = _warning(result, FILL_HEAD_ERROR_QUANTITY)
     assert warning.code is WarningCode.LOW_CONFIDENCE
-    assert "at the given metal level, 0.050202 m along up" in warning.message
+    assert "at the given metal level, 50.202 mm along up" in warning.message
     assert warning.value is not None
     assert abs(result.value.fill_head.effective_head_m / exact - 1.0) < warning.value

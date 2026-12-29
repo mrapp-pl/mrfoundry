@@ -342,8 +342,12 @@ project file holds. If another program replaced it by an older state, only the w
 earlier analyses, and opening the project again without saving drops them without a question: the
 app does not count them as unsaved changes, because normally the file has them. **File > Save** adds
 the ones that the file lacks and keeps the new one, so save first, then open the project again.
-What kept the app from reading the file can also make the save fail. Then do not open the project
-again yet: remove the cause and save again.
+What kept the app from reading the file can also make the save fail. The app then counts the earlier
+analyses as unsaved changes: until a save works, it asks "Unsaved changes" before it opens a project,
+creates a new one or closes. Choose Cancel there, remove the cause and save again; Discard drops the
+analyses that the file lacks. It may not ask if you did something else with analyses between the
+dialog and the failed save: started or showed one, or ran Find hot spots, Check convergence (h/2) or
+Feeding routes.
 
 After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses, and opening the project again drops them
@@ -659,8 +663,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxel grid**: the number of cells along x, y and z.
 - **Voxels inside the solid**: how many voxels lie inside the casting.
 - **Thinnest wall**: shown as "(estimate)" when the app estimated it, with a plus-minus uncertainty
-  unless the estimate is fewer than four voxels across, or "(given)" when a thickness was supplied (in
-  the dialog "Analysis resolution", or with `mrf analyze`). Without a given thickness, it reads "not
+  unless the estimate is fewer than four voxels across or a warning names a narrow place, or
+  "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
+  `mrf analyze`). Without a given thickness, it reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
   solid or closes a gap between two parts of it, because then no reliable figure exists, and
   "not found" when no voxel center lies inside the solid, because the voxels are too large. The
@@ -690,8 +695,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   also holds a current analysis with a distance field, the panel and the tooltip name its row in the
   Project panel instead of asking for a new one. An analysis calculated with the model in another size
   gets a line with both sizes, and only that line asks for a new analysis ([Old
-  analyses](user/troubleshooting.md#old-analyses)). The modulus of such an
-  analysis has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
+  analyses](user/troubleshooting.md#old-analyses)). An analysis from before a check of the voxel grid
+  was added gets a line when none of the others is there: "Stored before a check of the voxel grid
+  was added, so a warning can be missing; the missing check does not change the numbers. Run the
+  analysis again." The modulus of an analysis in another size
+  has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
   wrong. Use the model of the whole casting: [the modulus of a half model is too
   small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
   says so.
@@ -762,8 +770,10 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   and its position converged (the offset is within its limit; the shift may still exceed the
   limit where the geometry does not fix one position, for example on the mid-plane of a plate),
   that no difference was found but the finer grid has warnings, that the hot spots depend on the grid, or that only the necks do. The next line says when a grid
-  of the check joins separate bodies that have a gap between them in the model. From 625 000 voxels in
-  the metal or 2.5 x 10^6 cells in the box around the solid, both at h, a question "Check
+  of the check joins separate bodies that have a gap between them in the model. For an analysis from
+  before the import turned triangles of the model, a line says not to take the result for the zones
+  shown. From 625 000 voxels in the metal or 2.5 x 10^6 cells in the box around the
+  solid, both at h, a question "Check
   convergence (h/2)" asks first. The
   check [can be canceled](#canceling-a-job) while it runs.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
@@ -840,7 +850,8 @@ status bar and in the project list.
   gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
-  them (the thin-section check); a section next to a thicker one is not counted as a wall; the model
+  them (the thin-section check); a section next to a thicker one is not counted as a wall; the metal
+  has a narrow place that the thinnest-wall estimate misses, given with its thickness and coordinates; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole

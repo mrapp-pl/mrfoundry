@@ -8,8 +8,10 @@ and the memory mode of :mod:`mrfoundry.app.compute_budget`. :func:`load_compute_
 (Analysis > Computation settings of the desktop app). The window's distance-field analysis reads
 the number of threads (:func:`mrfoundry.app.main_window_analysis.chosen_threads`) and passes it
 on, and so does the convergence check: the exact distance to the surface uses it, while the
-distance transforms run on :data:`mrfoundry.mesh.resolution.EDT_THREADS`. The ``mrf`` commands do
-not read the settings, and nothing uses the memory mode yet.
+distance transforms run on :data:`mrfoundry.mesh.resolution.EDT_THREADS`. The window's
+solidification simulation uses it too, for the estimate and the run
+(:func:`mrfoundry.app.main_window_solidification.threads_of_run`). The ``mrf`` commands do not read
+the settings, and nothing uses the memory mode yet.
 
 Each field is stored as text under one key: a decimal number, or a word for "all available"
 and for the maximum mode. Text reads back the same from an INI file and from the Windows

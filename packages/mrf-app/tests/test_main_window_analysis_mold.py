@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _BOX_M = (0.10, 0.08, 0.05)
 _COARSE = AnalysisResolution(spacing_mm=5.0)
