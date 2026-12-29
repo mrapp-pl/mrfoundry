@@ -41,9 +41,10 @@ earlier because all metal is solid. The *memory* is that of the solver with the 
 any of it is taken, of the body numbers of the metal cells, which the domain holds already, and of
 the observers. Each observer says how much it holds at most (:class:`EstimatedObserver`). The sum
 is as a rule somewhat too high, because the solver and the observers do not need their most at the
-same time. The *duration* is that of the solver without observers. It is measured: the first
-:data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
-on what else runs on it.
+same time. The *duration* is measured: the first :data:`TRIAL_STEPS` steps are computed without
+observers, timed and thrown away. An observer with a method ``step_duration_s(domain)``, such as
+:class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
+others is not counted. The duration depends on the machine and on what else runs on it.
 
 Time step
 ---------
@@ -89,7 +90,7 @@ the times and temperatures. Their warnings are in the ``warnings`` of the run, t
 provenance; their results are read from the observers once the run has returned. A run that is
 stopped finishes them. If the run raises, do not use the observers: they may be empty, hold an
 earlier run, or hold this one. The estimate and the limits count their memory, for which each needs
-the method of :class:`EstimatedObserver`, but not their time.
+the method of :class:`EstimatedObserver`, and their time as said under "Estimate".
 
 An observer that raises at the start or during the steps ends the run without a result, as in the
 solver; the error says in a note which observer it was and at what time of the run. One that raises
@@ -149,7 +150,6 @@ from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
 from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
 from mrfoundry.core.validity import RuleWarning, WarningCode
-from mrfoundry.geometry.material_surface import CONTACT_FRACTION
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.shells import find_shells
@@ -477,7 +477,11 @@ class RunLimits:
 
 
 class EstimatedObserver(StepObserver, Protocol):
-    """An observer that can say before the run how much memory it needs."""
+    """An observer that can say before the run how much memory it needs.
+
+    One that also has a method ``step_duration_s(domain)``, the most wall-clock time per step in
+    seconds, has it counted in :attr:`RunEstimate.duration_s`.
+    """
 
     def memory_bytes(self, domain: MaterialDomain) -> int:
         """Most memory it holds at one time during a run on ``domain``; changes nothing."""
@@ -498,8 +502,9 @@ class RunEstimate:
         time_step_s: length of a time step.
         time_steps: number of time steps up to the end time.
         limiting_material: material of the cell that sets the step limit.
-        duration_s: time these steps take on this machine without the observers; like their
-            number an upper bound when the run may stop earlier because all metal is solid.
+        duration_s: time these steps take on this machine, with the observers that say how long
+            they take at most; like the number of steps an upper bound when the run may stop
+            earlier because all metal is solid.
     """
 
     cells: int
@@ -1765,6 +1770,24 @@ def _observer_memory_bytes(observer: EstimatedObserver, domain: MaterialDomain) 
     return int(given)
 
 
+def _observer_step_s(observer: EstimatedObserver, domain: MaterialDomain) -> float:
+    """The most time per step that an observer says it takes; 0 for one that does not say it."""
+    measure = getattr(observer, "step_duration_s", None)
+    if measure is None:
+        return 0.0
+    try:
+        given: object = measure(domain)
+    except Exception as error:
+        _add_note(error, f"raised by step_duration_s of the observer {observer.name!r}")
+        raise
+    if isinstance(given, bool) or not isinstance(given, Real) or not 0.0 <= float(given) < math.inf:
+        raise ValueError(
+            f"step_duration_s of the observer {observer.name!r} must return a time in seconds, "
+            f"got {given!r}"
+        )
+    return float(given)
+
+
 def _check_callable(**functions: object) -> None:
     """A wrong callback is an error before the grid is made, not after it."""
     for name, function in functions.items():
@@ -1900,7 +1923,11 @@ def _estimate(
         time_step_s=trial.time_step_s,
         time_steps=steps,
         limiting_material=None if limiting is None else domain.domain.table[limiting].material,
-        duration_s=steps * trial.seconds_per_step(),
+        duration_s=steps
+        * (
+            trial.seconds_per_step()
+            + math.fsum(_observer_step_s(observer, domain.domain) for observer in observers)
+        ),
     )
     _refuse_above(estimate, limits, inputs.settings)
     return estimate, trial.input_warnings
@@ -2159,7 +2186,7 @@ def _separate_risers_warnings(
         area_m2 = np.bincount(structure.face_shell, triangle_m2)
         volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
         # The contact tolerance on each side: a plate as thin as twice that is a sheet.
-        is_metal = volume_m3 > CONTACT_FRACTION * mesh.diagonal_m * area_m2
+        is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
         if np.count_nonzero(is_metal) < 2:
             continue
         if not np.all(is_metal):

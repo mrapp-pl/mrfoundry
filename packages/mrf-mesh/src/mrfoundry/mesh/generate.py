@@ -82,7 +82,7 @@ From an estimate on a grid with largest voxel edge ``h`` the next spacing is
   any spacing, so the search ended at the cell limit (issue #2571: two overlapping blocks
   with a longest edge of 120 mm took 99 million cells). The fill check still reports it, and
   the thinnest wall is then not determined. Two faces count as one within the offset of the
-  test points (``_INSIDE_OFFSET_FRACTION`` in :mod:`mrfoundry.geometry.shells`). Faces a
+  test points (:func:`~mrfoundry.geometry.surface_mesh.contact_tolerance_m`). Faces a
   little farther apart, by design or by rounding far from the origin, and thin overlaps are
   still searched for, up to the cell limit. The unresolved share itself does not tell whether
   to go on: a wall can stay lost for several passes, with a rising share, before one brings
@@ -275,7 +275,7 @@ from mrfoundry.mesh.resolution import (
     wall_resolution_check,
 )
 from mrfoundry.mesh.surface_distance import require_mesh_in_grid
-from mrfoundry.mesh.voxel_grid import VoxelGrid
+from mrfoundry.mesh.voxel_grid import GRID_CHECKS_VERSION, VoxelGrid
 from mrfoundry.mesh.voxelization import MaterialFill, fill_material, require_watertight
 
 __all__ = [
@@ -485,6 +485,7 @@ class GeneratedVoxelGrid:
         """JSON-serializable grid parameters plus how the grid was generated."""
         provenance = self.grid.to_provenance()
         provenance["generation"] = {
+            "checks_version": GRID_CHECKS_VERSION,
             "spacing_mode": self.spacing_mode,
             "requested_spacing_m": list(self.requested_spacing_m),
             "min_voxels_across_wall": self.min_voxels_across_wall,
