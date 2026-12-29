@@ -226,7 +226,8 @@ def test_columns_that_meet_an_oblique_face_are_no_part_of_a_wall() -> None:
     grid = generate_voxel_grid(mesh, 0.001).grid
     walls = [wall for wall in flat_walls(grid, mesh).walls if wall.axis == 2]
     areas = {(round(w.start_m, 9), round(w.end_m, 9)): w.area_m2 for w in walls}
-    # Below the pyramid the block is 8 mm thick, and beside both voids 30 mm. Above it no wall is flat.
+    # The block is 8 mm thick below the pyramid and 30 mm beside both voids. No wall above the
+    # pyramid or in the wedge is flat on both sides.
     assert areas == {
         (0.0, 0.008): pytest.approx(20e-3 * 20e-3, rel=0.06),
         (0.0, 0.03): pytest.approx(0.08 * 0.04 - 0.02**2 - 0.02**2 / 2.0, rel=0.02),
