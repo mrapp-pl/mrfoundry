@@ -133,15 +133,6 @@ all, so no refinement shows it to the estimate (a 12 mm web 6 mm tall between tw
 flanges, or the 20 mm back wall of a C section where it joins the arms beside a slot).
 
 Measured accuracy with the default parameters, each number checked by the tests of
-<<<<<<< Updated upstream
-``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in four
-oblique orientations, get 5 to 6.6 voxels across the wall and an estimate within 0.75 voxels of
-it; axis-aligned, the estimate is exact for the plate and the L junction, whose wall faces lie
-on voxel faces. That holds for the sizes in the tests (L junction: legs of 100 mm, 80 mm deep).
-An L junction of another size can have wall faces between voxel faces: 100 mm deep, the same 20
-mm wall is estimated at 21.4 mm. The T0 cube gets 6 voxels across, whatever its edge length,
-and an exact estimate; the cylinder and the sphere of 100 mm diameter get 7 voxels and an
-=======
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
 four oblique orientations, get 5 to 6.6 voxels across the wall and an estimate within 0.75
 voxels of it; axis-aligned, the estimate is exact for the plate and the L junction, whose
@@ -150,18 +141,18 @@ voxel faces: with legs of 100 mm, a 20 mm wall is estimated at 20.0 mm when the 
 80 mm deep, and at 21.4 mm when it is 100 mm deep.)
 The T0 cube gets 6 voxels across, whatever its edge length, and
 an exact estimate; the cylinder and the sphere of 100 mm diameter get 7 voxels and an
->>>>>>> Stashed changes
 estimate at most 0.6 voxels too small (a curved ridge is missed by voxel centers by up to
-``sqrt(3) / 2 h``, so the bound tested for curved walls on any grid is 2 voxels, the stated
-uncertainty of an estimate of at least four voxels). A box of 100 x 80 x 50 mm with a cylinder
-of 40 mm diameter and height on top is refined to 1.6 mm voxels and its cylinder is estimated
-as 38.5 mm, one voxel below 40 mm; with a 60 mm tall cylinder it is refined to 2.9 mm voxels
-and estimated as 38.3 mm, 0.6 voxels below. A 40 mm square boss 40 or 60 mm tall on the same
-box is found without a warning; one 35 mm tall stays hidden (its ridge ends in the block within
-the ridge-test window) and is reported by a warning instead. An open housing of 300 x 200 x 150
-mm with 6 mm walls and a 100 mm boss, whose walls fall between the voxel centers of the first
-passes, and a 200 mm block with a 5 mm fin are refined until the thin wall is on the grid and
-estimated (see the tests).
+``sqrt(3) / 2 h``, so the bound tested for curved walls on any grid is 2 voxels, the
+stated uncertainty of an estimate of at least four voxels). A box of
+100 x 80 x 50 mm with a cylinder of 40 mm diameter and height on top is refined to 1.6 mm
+voxels and its cylinder is estimated as 38.5 mm, one voxel below 40 mm; with a 60 mm tall
+cylinder it is refined to 2.9 mm voxels and estimated as 38.3 mm, 0.6 voxels below. A 40 mm
+square boss 40 or 60 mm tall on the same box is found without a warning; one 35 mm tall
+stays hidden (its ridge ends in the block within the ridge-test window) and is reported by
+a warning instead. An open housing of 300 x 200 x 150 mm with 6 mm walls and a 100 mm
+boss, whose walls fall between the voxel centers of the first passes, and a 200 mm block
+with a 5 mm fin are refined until the thin wall is on the grid and estimated (see the
+tests).
 
 A 50 mm wedge of 45 degrees (right isosceles) settles without a warning and below 10,000
 cells in each of 24 random orientations; without the edge test 10 of them end at a limit of
