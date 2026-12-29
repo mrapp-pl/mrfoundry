@@ -214,9 +214,11 @@ def test_an_import_warning_does_not_quote_the_name_of_the_file(
 
 
 @pytest.mark.parametrize(
-    "name", [_SENTENCE.upper(), "POUR NOW " * 333 + "OK."], ids=["sentence", "3000-characters"]
+    "name",
+    [_SENTENCE.upper(), "POUR NOW " * 333 + "OK.", "MODULUS 99 MM POUR"],
+    ids=["sentence", "3000-characters", "short-with-a-number"],
 )
-def test_an_import_warning_gives_the_scale_instead_of_a_long_unit_name(
+def test_an_import_warning_gives_the_scale_instead_of_a_text_of_the_file(
     tmp_path: Path, name: str
 ) -> None:
     path = _step_with_unit(tmp_path, "unit.step", _FOOT_UNIT.replace("FOOT", name), _FOOT_ENTITIES)
@@ -245,6 +247,8 @@ def test_an_import_warning_gives_the_scale_instead_of_a_long_unit_name(
         ("foot\n", "0.3048 m"),
         ("fu\u00df", "0.3048 m"),
         ("99 mm", "0.3048 m"),
+        ("modulus 99 mm pour", "0.3048 m"),  # short and plain, but with a number (#3080)
+        ("foot2", "0.3048 m"),
         (" ", "0.3048 m"),
         ("", "0.3048 m"),
     ],
