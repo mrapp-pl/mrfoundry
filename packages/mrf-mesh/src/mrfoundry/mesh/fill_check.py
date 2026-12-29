@@ -125,6 +125,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.core.limit_text import percent_above_limit_text
+from mrfoundry.core.units import mm_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.alignment import FLOAT32_EPS, max_abs_coordinate_m
 from mrfoundry.mesh.voxel_grid import VoxelGrid
@@ -640,7 +641,11 @@ def _section_thicknesses(
     # through it.
     met = np.full(len(asked), -1, dtype=np.int64)
     met_diameter = np.full(len(asked), np.inf)
-    groups = _facing_groups(inward, facing, normals, OPPOSITE_FACE_ANGLE_RAD)
+    groups = []
+    for members, queries, axis in _facing_groups(inward, facing, normals, OPPOSITE_FACE_ANGLE_RAD):
+        near = _within_reach(at[queries], normals[queries], ball_radius_m, points[members], axis)
+        if near is not None:
+            groups.append((members[near[1]], queries[near[0]]))
     for stride, (members, queries) in itertools.product(_SEARCH_STRIDES, groups):
         candidates = members[::stride]
         tree = cKDTree(points[candidates])
@@ -690,14 +695,55 @@ def _section_thicknesses(
     return thin, thickness[thin]
 
 
+def _within_reach(
+    at: NDArray[np.float64],
+    normals: NDArray[np.float64],
+    ball_radius_m: float,
+    targets: NDArray[np.float64],
+    axis: NDArray[np.float64],
+) -> tuple[NDArray[np.int64], NDArray[np.int64]] | None:
+    """The balls touching the surface at ``at`` and the targets that can lie in each other.
+
+    A ball is ruled out when it ends before the first target or begins after the last one, along
+    ``axis``, the mean normal of the targets, or along a coordinate axis; then a target in the same
+    way. The targets are mostly the samples of one flat face and the balls stand on another one,
+    out of reach, so this leaves few of them, and searching a tree for each takes far longer. No
+    ball is ruled out that holds a target, nor a target in a ball.
+
+    Returns:
+        The positions of the balls and of the targets that are left; ``None`` when none are.
+    """
+    # Far above the rounding of the products.
+    largest_m = float(max(abs(end) for x in (at, targets) for end in (x.min(), x.max())))
+    margin_m = ball_radius_m + 2.0**7 * float(np.finfo(np.float64).eps) * largest_m
+    balls = np.arange(len(at))
+    left = np.arange(len(targets))
+    centers = at + ball_radius_m * normals
+    for k in range(-1, 3):
+        across = centers @ axis if k < 0 else centers[balls, k]
+        along = targets @ axis if k < 0 else targets[left, k]
+        kept = (across >= along.min() - margin_m) & (across <= along.max() + margin_m)
+        if not kept.any():
+            return None
+        balls, across = balls[kept], across[kept]
+        low, high = across.min() - margin_m, across.max() + margin_m
+        # Of a wall thinner than a ball all targets are left, millions of them on a fine grid.
+        if along.min() < low or along.max() > high:
+            left = left[(along >= low) & (along <= high)]
+            if not len(left):
+                return None
+    return balls, left
+
+
 def _facing_groups(
     inward: NDArray[np.float64],
     facing: NDArray[np.int64],
     normals: NDArray[np.float64],
     max_angle_rad: float,
-) -> list[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+) -> list[tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]]:
     """The facing points grouped by their inward normal, each group with the asked points
-    (positions in ``normals``) that it can face; groups that face none are left out.
+    (positions in ``normals``) that it can face and its mean normal; groups that face none are left
+    out.
 
     A point next to a box edge has the other face of the edge in its ball, often with far
     more samples than the facing one. Those never face it, and in a group of their own they
@@ -715,7 +761,7 @@ def _facing_groups(
         angle = np.arccos(np.clip(-(normals @ axis), -1.0, 1.0))
         queries = np.flatnonzero(angle <= max_angle_rad + spread + _ANGLE_MARGIN_RAD)
         if len(queries):
-            groups.append((members, queries))
+            groups.append((members, queries, axis))
     return groups
 
 
@@ -1071,7 +1117,8 @@ class SectionShare:
         the thickness from this text."""
         share = percent_above_limit_text(self.fraction, UNRESOLVED_SURFACE_TOLERANCE)
         return (
-            f"{share} of the surface lies on sections thinner than {self.thickness_m:.6g} m, "
+            f"{share} of the surface lies on sections thinner than "
+            f"{mm_text(self.thickness_m)} mm, "
             f"at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} is tolerated"
         )
 
@@ -1273,7 +1320,8 @@ def thin_section_warnings(
     share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
     proposal = ""
     if denser_spacing_m is not None:
-        proposal = f"; a denser grid with voxel edges of at most {denser_spacing_m:.6g} m "
+        proposal = "; a denser grid with voxel edges of at most "
+        proposal += f"{mm_text(denser_spacing_m)} mm "
         proposal += "is within this tolerance" if confirmed else "may need a further refinement"
     return [
         RuleWarning(
@@ -1283,7 +1331,7 @@ def thin_section_warnings(
             valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
             message=(
                 f"{share_text} of the surface lies on sections thinner than "
-                f"{check.thin_section_m:.6g} m, which get fewer voxels across them than "
+                f"{mm_text(check.thin_section_m)} mm, which get fewer voxels across them than "
                 f"required (at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so the "
                 "distance field there and the thinnest-wall estimate are unreliable; "
                 f"{FINER_INPUT_ADVICE if finer_possible else FINER_NOT_POSSIBLE}{proposal}"

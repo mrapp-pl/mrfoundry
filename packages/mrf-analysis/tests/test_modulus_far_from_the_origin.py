@@ -126,6 +126,66 @@ def test_a_shared_curved_surface_of_long_bars_counts_once(
     assert modulus.cooling_area_m2 == pytest.approx((side_mm2 + 2.0 * end_mm2) * 1e-6, rel=1e-4)
 
 
+@pytest.mark.parametrize(
+    ("radius_mm", "sections", "length_mm", "turned_deg"),
+    [(5.0, 96, 3000.0, 1.3), (20.0, 180, 3000.0, 0.8), (5.0, 500, 300.0, 0.25)],
+)
+def test_a_shared_curved_surface_with_other_facets_counts_once_near_the_origin(
+    tmp_path: Path,
+    radius_mm: float,
+    sections: int,
+    length_mm: float,
+    turned_deg: float,
+) -> None:
+    # Two bars of 2/3 of the length, one reaching halfway into the other and turned about its own
+    # axis (issue #3001). The arc is at most about the contact tolerance above the facet, so both
+    # surfaces are kept. Both counted near the origin: 33 % too much area.
+    third_mm = length_mm / 3.0
+    bars = [
+        trimesh.creation.cylinder(radius=radius_mm, height=2.0 * third_mm, sections=sections)
+        for _ in range(2)
+    ]
+    turn = np.eye(4)
+    turn[:3, :3] = Rotation.from_euler("z", turned_deg, degrees=True).as_matrix()
+    bars[1].apply_transform(turn)
+    bars[1].apply_translation([0.0, 0.0, third_mm])
+    mesh = _read_stl(tmp_path, bars, 0.0, 0.0)
+
+    modulus = casting_modulus(generate_voxel_grid(mesh, radius_mm * 0.7e-3).grid, mesh)
+
+    # The smooth cylinder; its facets take off less than 0.02 %.
+    exact_m2 = 2.0 * math.pi * radius_mm * (length_mm + radius_mm) * 1e-6
+    assert modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=1e-3)
+
+
+def test_the_walls_of_long_narrow_ribs_count_in_full(tmp_path: Path) -> None:
+    # Two separate ribs on a plate, 3 m long, 3 mm high, 1 mm wide at the foot, with a draft of 1
+    # degree. The tilt allowed over the length of their triangles took a strip of a wall beside each
+    # edge for a copy of the plate: 0.08 % too little area.
+    length_mm, height_mm, pitch_mm, count = 3000.0, 3.0, 3.0, 2
+    draft_mm = height_mm * math.tan(math.radians(1.0))
+    parts = [
+        trimesh.creation.box(bounds=[[0.0, 0.0, -5.0], [pitch_mm * count, length_mm, 0.0]]),
+    ]
+    for number in range(count):
+        rib = trimesh.creation.box(bounds=[[-0.5, 0.0, 0.0], [0.5, length_mm, height_mm]])
+        vertices = np.array(rib.vertices)
+        vertices[:, 0] -= np.sign(vertices[:, 0]) * draft_mm * (vertices[:, 2] / height_mm)
+        vertices[:, 0] += pitch_mm * (number + 0.5)
+        parts.append(trimesh.Trimesh(vertices, rib.faces, process=False))
+    mesh = _read_stl(tmp_path, parts, 0.0, 0.0)
+
+    modulus = casting_modulus(generate_voxel_grid(mesh, 0.5e-3).grid, mesh)
+
+    top_mm = 1.0 - 2.0 * draft_mm
+    wall_mm = math.hypot(height_mm, draft_mm)
+    width_mm = pitch_mm * count
+    plate_mm2 = 2.0 * width_mm * length_mm + 2.0 * 5.0 * (width_mm + length_mm)
+    rib_mm2 = (2.0 * wall_mm + top_mm - 1.0) * length_mm + (1.0 + top_mm) * height_mm
+    exact_m2 = (plate_mm2 + count * rib_mm2) * 1e-6
+    assert modulus.cooling_area_m2 == pytest.approx(exact_m2, rel=1e-4)
+
+
 @pytest.mark.parametrize("strip_first", [True, False])
 @pytest.mark.parametrize("angle_deg", [3.0, 23.0, 63.0])
 def test_a_narrow_face_flush_with_a_wide_one_counts_once(
@@ -163,7 +223,8 @@ def test_near_the_origin_only_narrow_triangles_get_a_wider_search() -> None:
         mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
         return float(surface_attribution._extra_tilt_rad(mesh).max())
 
-    # Rounding tilts a triangle by about two steps of 1.2e-7 m times 2 m over its width.
-    assert extra_tilt(1e-3) == 0.0
-    assert extra_tilt(1e-4) == pytest.approx(4.8e-3 - 0.5e-3, rel=0.05)
-    assert extra_tilt(1e-5) == surface_attribution._MAX_ROUNDING_TILT_RAD
+    # Five contact tolerances over the width, less half the radius of the usual search. The
+    # tolerance is a millionth of the diagonal of 1.41 m.
+    assert extra_tilt(0.1) == 0.0
+    assert extra_tilt(1e-3) == pytest.approx(7.07e-3 - 0.5e-3, rel=0.01)
+    assert extra_tilt(1e-5) == surface_attribution._MAX_EXTRA_TILT_RAD

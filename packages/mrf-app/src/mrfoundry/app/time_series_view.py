@@ -8,7 +8,8 @@ is the interface the player reads them through; no file format is chosen here, a
 results computed in the same process).
 
 :class:`TimeSeriesView` is the player: a timeline slider, a play/pause button, a speed
-choice and a label with the current time. It draws the voxels inside the solid in the
+choice, a label with the current time and a label with the lowest and highest value of the
+shown frame (:meth:`TimeSeriesView.frame_values_text`). It draws the voxels inside the solid in the
 window's plotter (a ``QtInteractor``) with a color bar whose range is the range over all
 frames (:func:`series_value_range`), so a color means the same value in every frame.
 The title and the tick labels of the color bar are fitted to the 3D view
@@ -34,7 +35,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, cast, runtime_checkable
 import numpy as np
 import pyvista as pv
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -102,6 +103,8 @@ _HIGHEST_LEGEND_TOP: Final = 0.5
 """Highest top of the color strip, as a fraction of the 3D view, that makes room for the labels.
 
 In a view so low that the strip would have to go higher, no tick is labeled."""
+_UNLIMITED_HEIGHT_PX: Final = 10_000
+"""Height to measure a wrapped text in: more than any text of the player needs."""
 _EN_DASH: Final = "\N{EN DASH}"
 
 
@@ -198,25 +201,34 @@ def series_value_range(source: TimeSeriesSource) -> tuple[float, float] | None:
 
     ``None`` when there is no such value (no frames, an empty mask, or only NaN).
     """
-    return _range_and_gaps(source)[0]
+    return _whole_range(_frame_ranges_and_gaps(source)[0])
 
 
-def _range_and_gaps(source: TimeSeriesSource) -> tuple[tuple[float, float] | None, bool]:
-    """The range of :func:`series_value_range`, and whether a voxel of the solid is ever NaN."""
+def _frame_ranges_and_gaps(
+    source: TimeSeriesSource,
+) -> tuple[tuple[tuple[float, float] | None, ...], bool]:
+    """The smallest and largest finite value inside the solid of every frame, and the gaps.
+
+    A frame without such a value has ``None``. The second part tells whether a voxel of the solid
+    is ever NaN.
+    """
     mask = source.grid.mask
-    low = np.inf
-    high = -np.inf
+    ranges: list[tuple[float, float] | None] = []
     gaps = False
     for index in range(source.frame_count):
         values = np.asarray(source.frame_values(index), dtype=np.float64)[mask]
         gaps = gaps or bool(np.isnan(values).any())
         finite = values[np.isfinite(values)]
-        if finite.size:
-            low = min(low, float(finite.min()))
-            high = max(high, float(finite.max()))
-    if low > high:
-        return None, gaps
-    return (low, high), gaps
+        ranges.append((float(finite.min()), float(finite.max())) if finite.size else None)
+    return tuple(ranges), gaps
+
+
+def _whole_range(ranges: Sequence[tuple[float, float] | None]) -> tuple[float, float] | None:
+    """The range that holds all ``ranges``; ``None`` when there is none."""
+    known = [ends for ends in ranges if ends is not None]
+    if not known:
+        return None
+    return min(low for low, _high in known), max(high for _low, high in known)
 
 
 def distinguishing_digits(values: Sequence[float], min_digits: int) -> int:
@@ -263,6 +275,25 @@ def shown_cells(grid: VoxelGrid) -> tuple[pv.UnstructuredGrid, NDArray[np.intp]]
     return cells, indices
 
 
+class _SteadyLabel(SelectableLabel):
+    """A wrapped line that always has the height of :attr:`longest_text`.
+
+    Its text changes with every frame. Without this, a text that needs one row more than the one
+    before would move the controls below it while the frames are played.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWordWrap(True)
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.longest_text = ""
+
+    def heightForWidth(self, width: int) -> int:
+        room = QRect(0, 0, width, _UNLIMITED_HEIGHT_PX)
+        longest = self.fontMetrics().boundingRect(room, Qt.TextFlag.TextWordWrap, self.longest_text)
+        return max(super().heightForWidth(width), longest.height())
+
+
 class TimeSeriesView(QWidget):
     """Controls that play a :class:`TimeSeriesSource` in a plotter.
 
@@ -274,7 +305,9 @@ class TimeSeriesView(QWidget):
     slider has no such description, because it would change with every frame, and :meth:`play`
     takes the focus from the slider, whose value would be read out for every frame. A user who
     puts the focus back on the slider while it plays gets the frame numbers, and the time again
-    after a pause.
+    after a pause. The line with the values of the shown frame changes with every frame too, so
+    :meth:`play` takes the focus from it in the same way. A user who goes back to that line while it
+    plays gets its new text for every frame.
     """
 
     frame_changed = Signal(int)
@@ -298,7 +331,9 @@ class TimeSeriesView(QWidget):
         self._cleared = False
         self._cells: pv.UnstructuredGrid | None = None
         self._cell_indices: NDArray[np.intp] | None = None
-        self._value_range, self._has_gaps = _range_and_gaps(source)
+        # Found once, here, so that playing does not search the values of every frame.
+        self._frame_ranges, self._has_gaps = _frame_ranges_and_gaps(source)
+        self._value_range = _whole_range(self._frame_ranges)
         self._time_digits = distinguishing_digits(
             [source.frame_time_s(index) for index in range(source.frame_count)], _TIME_DIGITS
         )
@@ -315,6 +350,8 @@ class TimeSeriesView(QWidget):
         layout.addWidget(self.slider)
         self.time_label = QLabel(self)
         layout.addWidget(self.time_label)
+        self.frame_values_label = _SteadyLabel(self)
+        layout.addWidget(self.frame_values_label)
 
         buttons = QHBoxLayout()
         # Not checkable: its text says what it does next, and a check mark on "Pause" would
@@ -394,7 +431,7 @@ class TimeSeriesView(QWidget):
         """Start playing from the shown frame; from the first one when at the last frame."""
         if self._source.frame_count < 2 or self._cleared:
             return
-        if self.slider.hasFocus():
+        if self.slider.hasFocus() or self.frame_values_label.hasFocus():
             self.play_button.setFocus()
         if self.frame_index >= self._source.frame_count - 1:
             self.set_frame(0)
@@ -656,6 +693,11 @@ class TimeSeriesView(QWidget):
                 item, self.tr("{count} frames/s").format(count=frames_per_second)
             )
         self._update_play_text()
+        self.frame_values_label.longest_text = max(
+            (self._frame_values_text(index) for index in range(self._source.frame_count)),
+            key=len,
+            default="",
+        )
         self._update_time()
         self.range_label.setText(self.range_text())
         if self._actor is not None and self._plotter is not None:
@@ -672,6 +714,7 @@ class TimeSeriesView(QWidget):
 
     def _update_time(self) -> None:
         self.time_label.setText(self.time_text())
+        self.frame_values_label.setText(self.frame_values_text())
         self._update_slider_description()
 
     def _update_slider_description(self) -> None:
@@ -688,6 +731,25 @@ class TimeSeriesView(QWidget):
             count=count,
             time=self.number(self._source.frame_time_s(self.frame_index), self._time_digits),
         )
+
+    def frame_values_text(self) -> str:
+        """Return the text that gives the lowest and highest value of the shown frame.
+
+        They are those of the drawn voxels, the ones inside the solid. Voxels without a value do
+        not count. The digits are those of :meth:`range_text`, so two close values can read the
+        same: more digits would show the rounding errors of metal that has one temperature. Empty
+        without frames.
+        """
+        return self._frame_values_text(self.frame_index) if self._frame_ranges else ""
+
+    def _frame_values_text(self, index: int) -> str:
+        ends = self._frame_ranges[index]
+        if ends is None:
+            return self.tr("Metal voxels in this frame: no values.")
+        low, high = (self.number(value, self._range_digits) for value in ends)
+        return self.tr(
+            "Metal voxels in this frame: lowest {low} {unit}, highest {high} {unit}"
+        ).format(low=low, high=high, unit=self._source.unit)
 
     def range_text(self) -> str:
         """Return the text that gives the color range over all frames.

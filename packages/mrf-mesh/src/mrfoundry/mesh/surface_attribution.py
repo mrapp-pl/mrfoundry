@@ -110,8 +110,8 @@ bodies one copy counts at any distance (issue #2684). Only the cut surface is lo
 copies next to each other the first that is not inside another one always counts. The surface of a
 void inside another void has no metal on either side and is no cut surface (issue #2685). The
 triangles of earlier shells in the same plane as a triangle are found once, from the triangles,
-allowing for the tilt that rounding gives the normal of a long, narrow triangle and, far from the
-origin, for the facets of a shared curved surface that do not line up
+allowing for the tilt that rounding gives the normal of a long, narrow triangle and for the facets
+of a shared curved surface that do not line up
 (:data:`_COPLANAR_SEARCH_RADIUS`, :func:`_extra_tilt_rad`). Example: the riser of the example above
 reaching 50 mm into the cube, its four sides flush with those of the cube: ``A`` is again 800 cm2,
 not the 1000 cm2 of both outer surfaces.
@@ -256,7 +256,7 @@ _SMALLEST_SINE: Final = 1e-12
 # exact test on the points then decides. For narrower triangles and for models
 # farther away :func:`_extra_tilt_rad` adds to it. A software parameter.
 _COPLANAR_SEARCH_RADIUS: Final = 1e-3
-# Extra tilt of a triangle far from the origin, in contact tolerances over its smallest altitude.
+# Tilt of a triangle against a copy, in contact tolerances over its smallest altitude.
 # Two surfaces drawn over the same curve with facets that do not line up are both kept where the
 # gap between them is within the tolerance. The gap between a facet of width w and its arc is a
 # quarter of w times half the angle of the facet, so that half angle is at most 4 tolerances over w;
@@ -266,15 +266,11 @@ _TILT_CONTACTS: Final = 5.0
 # Largest extra tilt, in radians: it bounds the search where a triangle is a sliver. A software
 # parameter.
 _MAX_EXTRA_TILT_RAD: Final = 0.25
-# The same near the origin, where only rounding counts, in float32 steps (2^-23) of the largest
-# coordinate over the smallest altitude (issue #2976). An STL file rounds every coordinate by up to
-# half a step, so a corner moves by up to 0.87 steps, and the plane of a triangle tilts by up to two
-# such moves over the altitude. A numerical tolerance, not a physical constant.
-_TILT_FLOAT32_STEPS: Final = 2.0
-# Largest extra tilt near the origin, in radians: only triangles narrower than 200 steps tilt by
-# more (6 micrometers where the largest coordinate is 0.3 m, 0.1 mm where it is 5 m). A wider search
-# for them would slow down models with slivers. A software parameter.
-_MAX_ROUNDING_TILT_RAD: Final = 0.01
+# Least cosine of the angle between the normals of a pair: that of the largest tilt that the two
+# parameters above and the search radius allow. Over the length of a long triangle that tilt reaches
+# far across the surface, and without this test the first strip of a wall beside an edge of a
+# long, narrow rib counted as a copy of the face next to it. It follows from the parameters above.
+_LEAST_COSINE: Final = math.cos(_COPLANAR_SEARCH_RADIUS + 2.0 * _MAX_EXTRA_TILT_RAD)
 
 
 def joined_surface(
@@ -945,28 +941,21 @@ def _extra_tilt_rad(mesh: SurfaceMesh) -> NDArray[np.float64]:
     """By how much more than :data:`_COPLANAR_SEARCH_RADIUS` the plane of each triangle may be
     tilted against that of a copy.
 
-    Far from the origin :data:`_TILT_CONTACTS`. In a model whose contact tolerance is that of one
-    near the origin only the tilt from rounding (:data:`_TILT_FLOAT32_STEPS`), less half the radius
-    for each of the two triangles: zero for all but narrow triangles, so that the search of most
-    models stays as narrow and as fast as without it.
+    That is :data:`_TILT_CONTACTS`. In a model whose contact tolerance is that of one near the
+    origin it is less half the radius for each of the two triangles: zero for a triangle wider than
+    1 % of the diagonal. So the search stays narrow for the pairs of such triangles.
     """
     corners = mesh.triangles_m
     contact_m = mesh.contact_tolerance_m
-    near_origin = contact_m <= CONTACT_FRACTION * mesh.diagonal_m
-    if near_origin:
-        step_m = float(np.finfo(np.float32).eps) * float(np.abs(corners).max(initial=0.0))
-        move_m, largest = _TILT_FLOAT32_STEPS * step_m, _MAX_ROUNDING_TILT_RAD
-    else:
-        move_m, largest = _TILT_CONTACTS * contact_m, _MAX_EXTRA_TILT_RAD
     edges = np.roll(corners, -1, axis=1) - corners
     longest = np.sqrt(np.einsum("ijk,ijk->ij", edges, edges).max(axis=1))
     # Twice the area; the smallest altitude is this over the longest edge.
     doubled = np.linalg.norm(np.cross(edges[:, 0], edges[:, 1]), axis=1)
     tilt = np.zeros(len(corners))
-    np.divide(move_m * longest, doubled, out=tilt, where=doubled > 0.0)
-    if near_origin:
+    np.divide(_TILT_CONTACTS * contact_m * longest, doubled, out=tilt, where=doubled > 0.0)
+    if contact_m <= CONTACT_FRACTION * mesh.diagonal_m:
         tilt = np.maximum(tilt - 0.5 * _COPLANAR_SEARCH_RADIUS, 0.0)
-    return np.minimum(tilt, largest)
+    return np.minimum(tilt, _MAX_EXTRA_TILT_RAD)
 
 
 def _coplanar_partners(
@@ -991,16 +980,17 @@ def _coplanar_partners(
     triangle it is ``part_of``, a rising array; its corners and its box are its own. Without
     ``pieces`` the triangles are not cut.
 
-    A partner lies in a shell with a lower index whose box meets the triangle's shell, has
-    the material on the same side, the plane through each corner of the triangle parallel
-    to the partner's plane lies within ``coincident`` of the partner's plane, give or take a
-    tilt of :data:`_COPLANAR_SEARCH_RADIUS` and the ``extra_tilt`` of both over the distance from
-    the partner's corner, and the boxes of both triangles meet. The exact test is left to the points
-    (:meth:`_Bodies.second_copy`). Only the triangles with a triangle of the other shell nearly in
-    their plane (:class:`_NearFaces`, one search for all shells and one more where there are narrow
-    triangles) are paired; the pairs come from k-d trees over the centroids, one per size class of
-    the partners, so that a pair is found from the distance of the centroids, at most ``_CHUNK``
-    pairs at a time.
+    A partner lies in a shell with a lower index whose box meets the triangle's shell, has the
+    material on the same side, the plane through each corner of the triangle parallel to the
+    partner's plane lies within ``coincident`` of the partner's plane, give or take a tilt of
+    :data:`_COPLANAR_SEARCH_RADIUS` and the ``extra_tilt`` of both over the distance from the
+    partner's corner, their normals are no farther apart than the largest such tilt
+    (:data:`_LEAST_COSINE`), and the boxes of both triangles meet. The exact test is left to the
+    points (:meth:`_Bodies.second_copy`). Only the triangles with a triangle of the other shell
+    nearly in their plane (:class:`_NearFaces`, one search for all shells and one more where there
+    are narrow triangles) are paired; the pairs come from k-d trees over the centroids, one per size
+    class of the partners, so that a pair is found from the distance of the centroids, at most
+    ``_CHUNK`` pairs at a time.
 
     A shell that crosses itself can hold both copies. There the partners are also the earlier
     triangles of the shell itself, by the number of the ``whole`` triangle each is a part of. Of
@@ -1058,7 +1048,7 @@ def _coplanar_partners(
         # length of a long triangle, far more than ``coincident``.
         tilt = _COPLANAR_SEARCH_RADIUS + extra_tilt[face] + extra_tilt[partner]
         slack = coincident + tilt[:, None] * np.linalg.norm(relative, axis=2)
-        keep = (np.einsum("ij,ij->i", away[face], away[partner]) > 0.0) & np.all(
+        keep = (np.einsum("ij,ij->i", away[face], away[partner]) >= _LEAST_COSINE) & np.all(
             np.abs(offsets) <= slack, axis=1
         )
         piece, partner = piece[keep], partner[keep]

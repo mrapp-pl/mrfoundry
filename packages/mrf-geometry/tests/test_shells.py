@@ -519,8 +519,8 @@ def test_smaller_inverted_body_next_to_a_body_is_reported() -> None:
     (warning,) = check_surface_mesh(mesh, source_unit="m")
     assert warning.code is ImportWarningCode.INVERTED
     assert "1 of the 2 bodies (closed shells) of the surface has normals" in warning.message
-    assert "(0.000488 m3)" in warning.message
-    assert "enclose 0.001512 m3" in warning.message
+    assert "(488 cm3)" in warning.message
+    assert "enclose 1512 cm3" in warning.message
 
 
 def test_several_inverted_bodies_are_counted() -> None:
@@ -546,7 +546,7 @@ def test_only_the_inverted_one_of_two_bodies_is_named_whatever_the_sizes(edge_m:
     assert warning.message.startswith(
         "1 of the 2 bodies (closed shells) of the surface has normals"
     )
-    assert f"the bodies enclose {edge_m**3 + 0.05**3:.6g} m3" in warning.message
+    assert f"the bodies enclose {(edge_m**3 + 0.05**3) * 1e6:.6g} cm3" in warning.message
 
 
 def test_all_bodies_inverted_is_a_matter_of_the_whole_surface() -> None:
@@ -779,10 +779,10 @@ def test_a_void_with_wrong_normals_is_named_before_the_advice_to_merge(bodies: l
     # Issue #2522: the void is filled as a second body, and merging the bodies deletes it.
     text = _overlap_text(*bodies, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03]))
     advice = (
-        "a void whose normals point the wrong way is filled with metal",
-        "its normals must point into the void: reverse them if they do not",
-        "do not merge it, which would delete it",
-        "merge the other bodies in CAD if they form one casting",
+        "merge the bodies that form one casting in CAD",
+        "but do not merge a void or the space of a core, which would delete it",
+        "the normals of a void must point into it, else it is filled with metal",
+        "reverse them if they do not",
     )
     places = [text.index(part) for part in advice]
     assert places == sorted(places)
@@ -797,7 +797,7 @@ def test_an_inverted_body_around_a_sound_void_is_to_be_corrected_first() -> None
     void = _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03], inward=True)
     text = _overlap_text((vertices, faces[:, ::-1]), void, _box([0.2, 0.0, 0.0], [0.4, 0.2, 0.2]))
     first = text.index("first correct the bodies whose normals point inwards")
-    assert first < text.index("its normals must point")
+    assert first < text.index("the normals of a void must point")
 
 
 def test_one_inverted_body_of_two_that_overlap_is_to_be_corrected_first() -> None:
@@ -806,7 +806,7 @@ def test_one_inverted_body_of_two_that_overlap_is_to_be_corrected_first() -> Non
     text = _overlap_text(BLOCK, (vertices, faces[:, ::-1]))
     assert text.startswith("2 of the 2 closed shells")
     assert "first correct the bodies whose normals point inwards" in text
-    assert text.endswith("and import the model again")
+    assert "and import the model again" in text
 
 
 def test_an_inverted_body_that_overlaps_nothing_does_not_change_the_text() -> None:

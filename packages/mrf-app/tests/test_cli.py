@@ -23,7 +23,7 @@ import trimesh
 from mrfoundry.analysis.distance_analysis import ANALYSIS_NAME, ANALYSIS_VERSION
 from mrfoundry.app.wall_text import format_with_uncertainty_mm
 from mrfoundry.cad import make_box_with_cylinder, write_step
-from mrfoundry.project import load_project
+from mrfoundry.project import AnalysisWarning, load_project
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
 CLI_TIMEOUT_S = 120
@@ -106,8 +106,10 @@ def _write_open_block_mm(path: Path) -> None:
 
 
 def _size_line(stdout: str) -> list[float]:
+    """The size in meters, from the line that gives it in millimeters."""
     line = next(line for line in stdout.splitlines() if line.startswith("size: "))
-    return [float(value) for value in line.removeprefix("size: ").removesuffix(" m").split(" x ")]
+    sides_mm = line.removeprefix("size: ").removesuffix(" mm").split(" x ")
+    return [float(side_mm) / 1000.0 for side_mm in sides_mm]
 
 
 def test_cli_builds_the_registry_of_the_composition_root() -> None:
@@ -568,6 +570,35 @@ def test_a_narrow_place_alone_is_answered_by_its_thickness(project_of: ProjectOf
     done = _mrf("analyze", project, "--thinnest-wall-mm", "7", "--no-field")
     assert done.returncode == 0, done.stderr
     assert "warning:" not in done.stderr
+
+
+def test_a_resolved_section_does_not_hide_the_hint_about_a_narrow_place(
+    project_of: ProjectOf,
+) -> None:
+    import argparse
+    import io
+
+    from mrfoundry.app.cli_analysis import _print_analysis_notes
+    from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, SECTION_RESOLVED
+
+    project = project_of("groove.stl", _write_grooved_block_mm, "--unit", "mm")
+    done = _mrf("analyze", project, "--no-field")
+    assert done.returncode == 0, done.stderr
+    record = load_project(project).project.analyses[0]
+    (place,) = record.warnings
+    section = place.model_copy(
+        update={"quantity": HIDDEN_SECTION_QUANTITY, "message": f"a section; {SECTION_RESOLVED}"}
+    )
+
+    def notes(*warnings: AnalysisWarning) -> str:
+        err = io.StringIO()
+        changed = record.model_copy(update={"warnings": list(warnings)})
+        _print_analysis_notes(changed, err, argparse.Namespace(spacing_mm=None))
+        return err.getvalue()
+
+    assert "hint:" not in notes(section)
+    hint = "hint: if that place matters, give its thickness with --thinnest-wall-mm"
+    assert _hint(notes(section, place)) == _hint(notes(place)) == hint
 
 
 def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) -> None:

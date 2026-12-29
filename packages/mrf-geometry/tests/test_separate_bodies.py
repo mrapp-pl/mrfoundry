@@ -9,7 +9,12 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import separate_bodies as module
-from mrfoundry.geometry.separate_bodies import gap_between_m, separate_bodies
+from mrfoundry.geometry.separate_bodies import (
+    MetalBody,
+    gap_between_m,
+    metal_bodies,
+    separate_bodies,
+)
 from mrfoundry.geometry.shells import Shell, ShellRole, ShellStructure, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
@@ -227,3 +232,28 @@ def test_the_gap_between_triangles_at_corners_and_crossing_edges() -> None:
             assert gap_between_m(b, a, 0.9) == pytest.approx(gap, rel=1e-12)
     # Farther apart than the limit: the limit.
     assert gap_between_m(flat, pointing, 0.25) == 0.25
+
+
+def test_metal_bodies_have_their_volume_without_voids_and_sheets() -> None:
+    block = trimesh.creation.box(bounds=((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)))
+    void = trimesh.creation.box(bounds=((0.04, 0.04, 0.04), (0.06, 0.06, 0.06)))
+    void.invert()
+    cube = trimesh.creation.box(bounds=((0.2, 0.0, 0.0), (0.21, 0.01, 0.01)))
+    sheet = trimesh.creation.box(bounds=((0.3, 0.0, 0.0), (0.4, 0.1, 1e-10)))
+
+    def bodies(*parts: trimesh.Trimesh) -> tuple[MetalBody, ...]:
+        model = trimesh.util.concatenate(parts)
+        assert isinstance(model, trimesh.Trimesh)
+        return metal_bodies(
+            SurfaceMesh.from_arrays(model.vertices, model.faces, merge_vertices=False)
+        )
+
+    assert bodies(block) == ()
+    assert bodies(block, void) == ()
+    assert bodies(block, sheet) == ()
+    first, second = bodies(block, cube, void, sheet)
+    assert first.volume_m3 == pytest.approx(1e-3 - 8e-6)
+    assert first.max_volume_m3 == pytest.approx(1e-3)
+    assert second.volume_m3 == second.max_volume_m3 == pytest.approx(1e-6)
+    assert not first.overlaps
+    assert not second.overlaps

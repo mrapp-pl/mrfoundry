@@ -29,6 +29,7 @@ from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
     HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
     WallEstimate,
@@ -144,7 +145,7 @@ def test_the_warnings_about_the_estimate_name_the_spacing_only_when_it_can_be_fi
 ) -> None:
     estimate = WallEstimate(
         max_distance_m=0.02,
-        spacing_m=0.001,
+        spacing_m=0.0025,  # 3.2 voxels across the hidden section
         thickness_m=0.04,
         hidden_max_distance_m=0.004,
         hidden_thickness_m=0.008,
@@ -177,14 +178,15 @@ SHORT_WEB = _mesh(
     ("mesh", "max_cells", "quantity"),
     [(LOW_BOSS, 50_000, HIDDEN_SECTION_QUANTITY), (SHORT_WEB, 10_000, NARROW_PLACE_QUANTITY)],
 )
-def test_a_section_that_is_not_counted_at_the_cell_limit_asks_only_for_the_wall(
+def test_a_section_that_is_not_counted_at_the_cell_limit_does_not_ask_for_a_finer_grid(
     mesh: SurfaceMesh, max_cells: int, quantity: str
 ) -> None:
     limited = generate_voxel_grid(mesh, max_cells=max_cells)
     messages = {w.quantity: w.message for w in limited.warnings}
     assert set(messages) == {CELL_LIMIT_QUANTITY, quantity}
     advice = {
-        HIDDEN_SECTION_QUANTITY: EXPLICIT_WALL_ADVICE,
+        # 16 voxels across the section, so the warning asks for nothing (issue #3044).
+        HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED,
         NARROW_PLACE_QUANTITY: "give its thickness as the thinnest wall",
     }
     assert messages[quantity].endswith(advice[quantity])

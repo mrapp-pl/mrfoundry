@@ -18,7 +18,8 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
 - **Exact values stay available.** Each converted value carries its exact SI value in a
   `data-si` attribute and as the tooltip: hover over `10.9091 mm` to see the value in meters.
   Converted values are shown with at most 6 significant digits; the height of the parting
-  plane is shown with at most two decimals instead.
+  plane is shown with at most two decimals instead, and an estimated thinnest wall is rounded to
+  its uncertainty (`81 mm ± 33 mm`), as in the app and `mrf analyze`.
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
@@ -33,7 +34,13 @@ asks "Save them before exporting?" and leaves the change out only after "Export 
 The browser tab shows `<project name> - mrFOUNDRY report`, and the heading shows the project
 name. A note under it repeats that all numbers are read from the stored records and are not
 recomputed, that lengths are in millimeters, areas in cm2 and volumes in cm3, and where the exact
-SI value is. It also names the three places that show stored values in SI, unconverted: the
+SI value is. It also says what is missing:
+
+> The report holds only what the project stores: hot spots, feeding zones, necks, feeding routes,
+> solidification times, riser sizes, gating results and the casting yield are not stored in the
+> project and are therefore not in this report.
+
+It also names the three places that show stored values in SI, unconverted: the
 parameters of the workflow steps, the warnings (their messages and values) and the grid
 provenance. So a value can appear twice in different units, for example a given thinnest wall as
 `20 mm` in the analysis table and as `given_thinnest_wall_m=0.02 m` in the `analysis` workflow
@@ -125,13 +132,14 @@ One block per stored analysis, numbered in storage order. With no analysis the r
 the model hash differs.
 
 **Warnings.** Either a green "No warnings." or a red-framed box "Warnings (n)". Every warning
-shows its machine-readable code (for example `out_of_range`), its message and, in small print,
+shows its machine-readable code (for example `out_of_range`), its message (lengths in mm and
+volumes in cm3; in m and m3 when an earlier version stored it) and, in small print,
 the values it refers to **as stored, in SI units and not converted**: the quantity name, the
 value and the valid range as `[low, high]` (`-inf` / `+inf` for an open end). Example from the
 same block analyzed at a coarse 30 mm spacing:
 
-> **out_of_range**: only about 1.33 voxels across the thinnest wall (estimated 0.04 m, voxel
-> 0.03 m); at least 4 are needed, so the distance field and the thinnest-wall estimate are
+> **out_of_range**: only about 1.33 voxels across the thinnest wall (estimated 40 mm, voxel
+> 30 mm); at least 4 are needed, so the distance field and the thinnest-wall estimate are
 > unreliable; give the thinnest wall thickness or the voxel spacing explicitly
 > quantity voxels_across_thinnest_wall; value 1.33333; valid range [4, +inf]
 
@@ -162,7 +170,7 @@ and when the project has no casting model. The "Project" table counts these anal
 | Input length unit | The unit of the input and its scale to meters. |
 | Grid | The voxel grid size, for example `20 x 14 x 8 voxels`. |
 | Voxel spacing (x, y, z) | The voxel edge lengths in mm. |
-| Thinnest wall | The value in mm, with `± uncertainty` when one is stored, then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not determined` when the estimate was left out because the grid does not resolve the whole solid (a missing part or a closed gap, as in the app), `not found` when none was determined otherwise. |
+| Thinnest wall | The value in mm, with `± uncertainty` when one is stored (an estimate is then rounded to its uncertainty), then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not determined` when the estimate was left out because the grid does not resolve the whole solid (a missing part or a closed gap, as in the app), `not found` when none was determined otherwise. |
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |

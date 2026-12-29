@@ -391,33 +391,46 @@ with its hot spot, for example "Hot spot 1 at h, position X; Y; Z mm", and those
 casting with "Grid at h" or "Grid at h/2". The position is always that of the named hot spot. The
 comparison warnings are:
 
-- **The number of hot spots changes** when the spacing is halved. "The number of hot spots
-  changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer
-  voxel spacing."
-- **A hot spot has no counterpart** on the other grid. "A hot spot found at one voxel spacing
-  has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel
-  spacing." In front of it stands, for example, "Hot spot 3 at h/2, position X; Y; Z mm".
-- **A position moves.** "When the voxel spacing is halved, a hot spot lies N mm from where
-  the finer grid places it, more than the two voxel sizes allow; its position depends on the
-  grid. Use the finer voxel spacing." In front of it stands, for example, "Hot spot 1 at h,
-  position X; Y; Z mm, matched with hot spot 2 at h/2".
+- **The number of hot spots changes** when the spacing is halved. "The number of hot spots changes
+  when the voxel spacing is halved; the hot spots depend on the grid."
+- **A hot spot has no counterpart** on the other grid. "A hot spot found at one voxel spacing has no
+  counterpart at the other; the hot spots depend on the grid." In front of it stands, for example,
+  "Hot spot 3 at h/2, position X; Y; Z mm".
+- **A position moves.** "When the voxel spacing is halved, a hot spot lies N mm from where the finer
+  grid places it, more than the two voxel sizes allow; its position depends on the grid." In front
+  of it stands, for example, "Hot spot 1 at h, position X; Y; Z mm, matched with hot spot 2 at h/2".
 - **Two hot spots are joined on one grid only.** "A neck with a radius of N mm found at one voxel
-  spacing does not exist at the other; the necks depend on the grid. Use the finer voxel spacing." A
-  thin neck can be closed on the coarser grid, and then its zone cannot be fed through it. There is
-  no warning when only the neck between two zones is missing and the metal still joins them as
-  widely through other zones: where several zones meet around a point, the position of the grid
-  decides which of them touch. In front of it stands, for example, "Neck between zones 1 and 2 at
-  h/2 (zones 1 and 3 at h)": first the zones on the grid that has the neck, then the same two on the
-  other grid. The zone table shows the zones at `h`.
-- **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a
-  neck changes by N mm, more than the two voxel sizes allow; it depends on the grid. Use the finer
-  voxel spacing." In front of it stands, for example, "Neck between zones 1 and 2 at h (zones 1 and 2
-  at h/2)". When the widest way between the two zones leads through other zones, it is "Narrowest neck
-  on the widest way between zones 1 and 2 at h (zones 1 and 2 at h/2)" instead.
+  spacing does not exist at the other; the necks depend on the grid." A thin neck can be closed on
+  the coarser grid, and then its zone cannot be fed through it. There is no warning when only the
+  neck between two zones is missing and the metal still joins them as widely through other zones:
+  where several zones meet around a point, the position of the grid decides which of them touch. In
+  front of it stands, for example, "Neck between zones 1 and 2 at h/2 (zones 1 and 3 at h)": first
+  the zones on the grid that has the neck, then the same two on the other grid. The zone table shows
+  the zones at `h`.
+- **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a neck
+  changes by N mm, more than the two voxel sizes allow; it depends on the grid." In front of it
+  stands, for example, "Neck between zones 1 and 2 at h (zones 1 and 2 at h/2)". When the widest way
+  between the two zones leads through other zones, it is "Narrowest neck on the widest way between
+  zones 1 and 2 at h (zones 1 and 2 at h/2)" instead.
+
+Each of these texts ends with "Use the finer voxel spacing.", except in the case described below.
 
 With one of the first three warnings the app says "Result: the hot spots depend on the grid."; when
 only a neck differs, it says "Result: the necks depend on the grid." All of them mean the same thing:
-the result depends on the grid, so **use the finer voxel spacing** and check again. A comparison
+the result depends on the grid, so **use the finer voxel spacing** and check again.
+
+There is one exception: **a grid of the check joins separate bodies that have a gap between them in
+the model.** The finer grid can join two bodies that the coarser one keeps apart. With the finer
+spacing the check can then find no difference, but on one zone for two bodies. So the app does not
+advise the finer spacing here. Below the result it says "The grid at h/2 joins separate bodies that
+have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD
+or resolve it with the voxel grid: see the warning about the bodies." (or "The grid at h joins ...",
+or "Both grids join ..."), also when the check finds no difference. `mrf hot-spots` prints the same
+as `result note:`. If the bodies belong together, merge them in CAD; if the gap is meant, give a
+voxel spacing smaller than the gap. When only the grid at h joins the bodies, h/2 can be such a
+spacing: the warning about the bodies gives the width of the gap. Then check again.
+
+A comparison
 without these warnings means that the set of hot spots and the necks did not change between `h` and
 `h / 2` by more than the grids allow; it does not prove that the hot spots are where a casting
 engineer would put them, nor that the radius of a thin neck is accurate. The neck table of the app
@@ -468,13 +481,19 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
 
 - **Unfed zone.** "A feeding zone whose hot spot has an inscribed radius of N mm is in a part
   of the casting without a riser, so it is not fed. Add a riser to it."
-  When the voxel grid kept a body near this zone apart from it, there may be a riser already that
-  does not touch. The text then reads "This feeding zone is in a part of the casting without a
+  When a separate body with a riser stands beside this part of the casting, there may be a riser
+  already that does not touch. The text then reads "This feeding zone is in a part of the casting without a
   riser, so it is not fed. Zone N, which carries a riser, lies behind a gap of N mm at N; N;
   N mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and
   repeat the analysis. If the gap is meant, add a riser to this zone." The words about a riser are
-  left out when no near body has one. Near means a gap below two voxel edges. A body so thin that it
-  has no feeding zone is not named.
+  left out when no riser is found this way: the program looks for one among the bodies closer than
+  two voxel edges, among the bodies whose zones all carry risers and that stand nearest to this
+  part, and, when neither gives any body, among all others. So a riser
+  whose zones are all marked as carrying a riser is named at any distance, and a fine grid does not
+  hide the gap. Mark all zones of a riser drawn as a separate body: with one left unmarked it looks
+  like another casting with its own riser, and a fed zone then names it only when the gap is below
+  two voxel edges. When the riser belongs to another casting of the same file, the last
+  sentence holds. A body so thin that it has no feeding zone is not named.
 - **Route across a gap.** "The route from this feeding zone to the riser leads across a gap between
   two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and
   repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its
@@ -492,7 +511,9 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   N, position N; N; N mm" or "Zones N and N, position N; N; N mm". It is given for a gap at a riser
   zone that no route and no unfed zone names, for example when every zone carries a riser, when
   another riser feeds the zone behind the gap, or when riser and casting are one zone. The riser may
-  then not touch the casting. For a gap that the voxel grid keeps open, the zones named are those at
+  then not touch the casting. A body whose zones all carry risers is named at any distance from the
+  nearest body with a zone that has none; between other bodies the gap must be below two voxel
+  edges. For a gap that the voxel grid keeps open, the zones named are those at
   the gap; the riser can be on another zone of the same part.
 - **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
   be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
@@ -500,7 +521,10 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
   every fed zone whose route crosses no gap, because two touching zones are always two hot spots
   whose neck is thinner than the lower one. It is not a pass/fail test; its number is how much
-  padding the weakest neck would need. When a zone farther from the riser on the route is thicker
+  padding the weakest neck would need. When a riser stands at this zone without
+  touching the casting, the app adds: "But zone N, which carries a riser, lies behind a gap of N mm at N; N;
+  N mm between two separate bodies. If it is meant to feed this casting, do not pad a neck: merge
+  them in CAD and repeat the analysis." `mrf hot-spots` says the same. When a zone farther from the riser on the route is thicker
   than a zone nearer to it (a radius inversion), the app adds: "Zone A, farther from the riser, is
   thicker than zone B by X mm, so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
   cannot tell which of the two is thicker, it adds instead: "Zone A, farther from the riser,

@@ -62,6 +62,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mrfoundry.core.limit_text import distinct_texts, outside_limit_texts
 from mrfoundry.core.tables import PiecewiseLinearTable
+from mrfoundry.core.units import m_to_mm
 from mrfoundry.core.validity import (
     Result,
     RuleWarning,
@@ -617,7 +618,9 @@ def effective_head_m(
 
     warnings: list[RuleWarning] = []
     if not 0.0 <= above <= height:
-        above_text, height_text, clamped_text = distinct_texts(above, height, top_above_gate_m)
+        above_text, height_text, clamped_text = distinct_texts(
+            m_to_mm(above), m_to_mm(height), m_to_mm(top_above_gate_m)
+        )
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -625,15 +628,15 @@ def effective_head_m(
                 value=above,
                 valid_range=ValidityRange(min=0.0, max=height, unit="m"),
                 message=(
-                    f"the casting height above the gate level, {above_text} m, is outside "
-                    f"[0, {height_text}] m (the casting height) and was clamped to "
-                    f"{clamped_text} m" + ("" if fills else ", the height of the part that fills")
+                    f"the casting height above the gate level, {above_text} mm, is outside "
+                    f"[0, {height_text}] mm (the casting height) and was clamped to "
+                    f"{clamped_text} mm" + ("" if fills else ", the height of the part that fills")
                 ),
             )
         )
     if not fills:
-        head_text, above_text = distinct_texts(head, above)
-        filled_text, height_text = distinct_texts(filled_height_m, height)
+        head_text, above_text = distinct_texts(m_to_mm(head), m_to_mm(above))
+        filled_text, height_text = distinct_texts(m_to_mm(filled_height_m), m_to_mm(height))
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -641,10 +644,10 @@ def effective_head_m(
                 value=head,
                 valid_range=ValidityRange(min=above, max=math.inf, unit="m"),
                 message=(
-                    f"the metal head H = {head_text} m is below the casting height above the gate "
-                    f"level P = {above_text} m: the metal level is below the top of the casting, "
-                    f"so it cannot fill. It fills up to {filled_text} m of its height of "
-                    f"{height_text} m, and the effective head is that of this part"
+                    f"the metal head H = {head_text} mm is below the casting height above the gate "
+                    f"level P = {above_text} mm: the metal level is below the top of the casting, "
+                    f"so it cannot fill. It fills up to {filled_text} mm of its height of "
+                    f"{height_text} mm, and the effective head is that of this part"
                 ),
             )
         )
@@ -666,7 +669,7 @@ def effective_head_m(
             )
         )
     if riser_top is not None and not head > riser_top:
-        head_text, riser_top_text = distinct_texts(head, riser_top)
+        head_text, riser_top_text = distinct_texts(m_to_mm(head), m_to_mm(riser_top))
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -676,8 +679,8 @@ def effective_head_m(
                 # is the float below H.
                 valid_range=ValidityRange(min=0.0, max=math.nextafter(head, 0.0), unit="m"),
                 message=(
-                    f"the metal head H = {head_text} m does not exceed the highest riser top, "
-                    f"{riser_top_text} m above the gate level: the metal level is too low to fill "
+                    f"the metal head H = {head_text} mm does not exceed the highest riser top, "
+                    f"{riser_top_text} mm above the gate level: the metal level is too low to fill "
                     "the risers"
                 ),
             )
@@ -1306,7 +1309,8 @@ def ingate_velocities(
         velocity_limit_m_per_s: The ingate velocity limit.
         velocity_limit_source_keys: Source keys of the limit; ``()`` when it has none.
         velocity_limit_verified: Whether the limit has a verified source for this alloy
-            family. ``False`` adds ``unverified_threshold``; ``True`` needs source keys.
+            family. ``False`` adds ``unverified_threshold`` when there are source keys; ``True``
+            needs them.
         flow_split: Fraction of ``Q`` per ingate, positive and adding up to 1 (within
             :data:`SPLIT_SUM_TOLERANCE`); ``None`` for the area-proportional split.
 
@@ -1317,8 +1321,8 @@ def ingate_velocities(
         * ``ingate_velocity_exceeded`` on :data:`INGATE_VELOCITY_QUANTITY` for each ingate
           above the limit by more than that rounding (``exceeds_limit``), naming the
           ingate (1-based) and the limit's sources;
-        * ``unverified_threshold`` on :data:`VELOCITY_LIMIT_QUANTITY` when the limit is
-          not verified;
+        * ``unverified_threshold`` on :data:`VELOCITY_LIMIT_QUANTITY` when the limit has source
+          keys and is not verified;
         * ``missing_source`` on :data:`VELOCITY_LIMIT_QUANTITY` without source keys.
 
     Raises:
@@ -1399,7 +1403,8 @@ def ingate_velocities(
                     ),
                 )
             )
-    if not velocity_limit_verified:
+    # Without a source the warning below says all of it.
+    if keys and not velocity_limit_verified:
         (limit_text,) = distinct_texts(limit)
         warnings.append(
             RuleWarning(

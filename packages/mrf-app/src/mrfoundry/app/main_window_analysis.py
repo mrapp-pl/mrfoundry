@@ -487,6 +487,75 @@ def _analysis_failure(window: "MainWindow", error: BaseException) -> AnalysisFai
     return AnalysisFailure.NOT_STORED
 
 
+def holds_earlier_analyses(window: "MainWindow") -> bool:
+    """Whether the window lists analyses that opening the project again could drop.
+
+    After an analysis whose project was not read back, the window does not know whether the file
+    still holds them: another program may have replaced it by an older state. They are not marked
+    as an unsaved change, because normally the file has them. The dialog advises to save first
+    instead: File > Save adds the ones that the file lacks.
+
+    When the file holds another casting model (:class:`ProjectReplacedError`, also from the
+    exports), it does not hold them, and File > Save is refused: only File > Save as keeps them.
+    """
+    loaded = window._loaded_project
+    return loaded is not None and bool(loaded.project.analyses)
+
+
+def _stored_not_shown_text(window: "MainWindow") -> str:
+    """Return the text of ``STORED_NOT_SHOWN``, with ``{name}`` and ``{reason}`` to fill in."""
+    if holds_earlier_analyses(window):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The analysis finished and was stored in the project {name}, but the project "
+            "could not be read back:\n{reason}\n"
+            "Save the project first, then open it again to see the result. Saving also keeps the "
+            "earlier analyses listed in this window, should the file no longer hold them.",
+        )
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The analysis finished and was stored in the project {name}, but the project "
+        "could not be read back:\n{reason}\n"
+        "Open the project again to see the result.",
+    )
+
+
+def _maybe_stored_text(window: "MainWindow") -> str:
+    """Return the text of ``MAYBE_STORED``, with ``{name}`` and ``{reason}`` to fill in."""
+    if holds_earlier_analyses(window):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The analysis finished, but the program failed while it stored the result in "
+            "the project {name}:\n{reason}\n"
+            "Save the project first, then open it again to see whether the result was stored. "
+            "Saving also keeps the earlier analyses listed in this window, should the file no "
+            "longer hold them.",
+        )
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The analysis finished, but the program failed while it stored the result in "
+        "the project {name}:\n{reason}\n"
+        "Open the project again to see whether the result was stored.",
+    )
+
+
+def _project_replaced_text(window: "MainWindow") -> str:
+    """Return the text of ``PROJECT_REPLACED``."""
+    if holds_earlier_analyses(window):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The project file now holds another casting model than the one shown, so the "
+            "analysis was not stored. To keep the analyses listed in this window, first save the "
+            "project under another name (File > Save as), then analyze again. Opening the project "
+            "again without that drops them.",
+        )
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The project file now holds another casting model than the one shown, so the "
+        "analysis was not stored. Reopen the project, then analyze again.",
+    )
+
+
 def on_analysis_failed(
     window: "MainWindow", error: BaseException, *, automatic_spacing: bool
 ) -> None:
@@ -516,11 +585,7 @@ def on_analysis_failed(
         show_error_dialog(
             window,
             QCoreApplication.translate("MainWindow", "Analysis not run"),
-            QCoreApplication.translate(
-                "MainWindow",
-                "The project file now holds another casting model than the one shown, so the "
-                "analysis was not stored. Reopen the project, then analyze again.",
-            ),
+            _project_replaced_text(window),
             error,
         )
         return
@@ -532,12 +597,7 @@ def on_analysis_failed(
             show_error_dialog(
                 window,
                 QCoreApplication.translate("MainWindow", "Cannot show analysis"),
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "The analysis finished and was stored in the project {name}, but the project "
-                    "could not be read back:\n{reason}\n"
-                    "Open the project again to see the result.",
-                ).format(name=name, reason=reason),
+                _stored_not_shown_text(window).format(name=name, reason=reason),
                 error,
             )
             return
@@ -545,12 +605,7 @@ def on_analysis_failed(
             show_error_dialog(
                 window,
                 QCoreApplication.translate("MainWindow", "Analysis may not be stored"),
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "The analysis finished, but the program failed while it stored the result in "
-                    "the project {name}:\n{reason}\n"
-                    "Open the project again to see whether the result was stored.",
-                ).format(name=name, reason=reason),
+                _maybe_stored_text(window).format(name=name, reason=reason),
                 error,
             )
             return
