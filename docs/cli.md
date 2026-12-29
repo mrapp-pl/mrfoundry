@@ -144,6 +144,20 @@ enclosed by the surface is wrong: inconsistent orientation, inverted normals of 
 of one of its bodies, overlapping bodies, or a body that runs through itself.
 For a STEP file the output has `reader: step` and the unit read from the file.
 
+A model of more than one separate body has one more line, also in `mrf info` and `mrf analyze`:
+
+```text
+separate bodies: 2, of 320 cm3 and 0.027 cm3
+```
+
+It is not a warning, because several castings in one file are allowed. But a small fragment that was
+forgotten beside the casting, as in this example, makes the voxels of the automatic grid so small that
+the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one. With
+`at most` before a volume the body consists of overlapping parts, and the overlap is counted more
+than once. With more than four bodies the line has only the largest and the smallest volume. A closed
+sheet without a thickness holds no metal and is not counted. The line gives no volumes when a body runs through itself. There is no line when the surface is not watertight or
+its triangles are not consistently oriented.
+
 ### `mrf analyze`
 
 Builds the voxel grid of the project's model, computes the distance field and the
@@ -465,7 +479,7 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 Prints the project: name, schema version (the one stored in the file, also when it is older than
 the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `flat walls along the grid axes:`, `timings:`
+every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `separate bodies:`, `flat walls along the grid axes:`, `timings:`
 and `total time:`), and last the state of the eleven workflow steps (see below).
 A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
@@ -522,7 +536,7 @@ declares no length unit, without `--unit`, and when the desktop app made the pro
 STEP file. A project of an STL file created before the program recorded this shows the unit alone.
 If the model is not in millimeters, import it again with `--unit`.
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last three, `flat walls along the grid axes:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last ones, `separate bodies:`, `flat walls along the grid axes:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
@@ -1071,8 +1085,9 @@ that names it. Each of these five values has an option `--...-source` (for examp
 for the BibTeX key of the source it comes from; repeat it for several keys. The keys of a value
 are on its `input` line, and the `source keys` line at the end lists all of them once;
 `(no key given)` stands where there is none. The command checks only the form of a key, not whether
-it exists in a bibliography. A value without a key is used, and a `warning:` says that the result
-has low confidence. A source key for a value that is not given is a usage error.
+it exists in a bibliography. A value without a key is used, and one
+`warning:` lists all of them with their options and says that the result has low confidence. A
+source key for a value that is not given is a usage error.
 
 - `--margin-basis modulus`: the margin multiplies the modulus of the zone.
 - `--margin-basis time`: the margin multiplies the solidification time. This needs
@@ -1134,8 +1149,7 @@ riser modulus: 22 mm
 riser volume: 1045.36 cm3
 feed volume check: not run (needs --fed-volume-cm3, --feed-efficiency, --shrinkage)
 source keys: (no key given)
-warning: riser_modulus_margin = 1.1 was given without a source (TODO(source)); the result has low confidence
-warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
+warning: these 2 values were given without a source, so the result has low confidence: margin (--margin-source), height-to-diameter ratio (--height-to-diameter-source); give the BibTeX key of the source with the option in parentheses
 ```
 
 The feed volume check runs only when `--fed-volume-cm3`, `--feed-efficiency` and `--shrinkage` are
@@ -1169,9 +1183,8 @@ feed volume available: 313.609 cm3
 feed volume required: 604.536 cm3
 minimum riser volume: 2500 cm3
 source keys: FakeMargin2000, FakeShrinkage2000
-warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
+warning: these 2 values were given without a source, so the result has low confidence: height-to-diameter ratio (--height-to-diameter-source), feed efficiency (--feed-efficiency-source); give the BibTeX key of the source with the option in parentheses
 warning: the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; the riser needs at least 0.0025 m3
-warning: riser_feed_efficiency = 0.3 was given without a source (TODO(source)); the result has low confidence
 ```
 
 The results go to stdout and the warnings to stderr. Zero, a negative number, NaN and infinity are
@@ -1243,7 +1256,7 @@ compared.
 All values in the input file are in SI units (meters, kilograms, seconds), and points and levels are
 in the coordinates of the model. The module docstring of
 [`mrfoundry.app.gating_input_file`](../packages/mrf-app/src/mrfoundry/app/gating_input_file.py)
-lists every key. A value without source keys is used and gives a warning.
+lists every key. A value without source keys is used; one warning lists all such values with their fields.
 
 **Every value in this example is fictitious**: none is a value of a real alloy, foundry or filter,
 and the source keys name no real source. Do not copy them. The project is the 120 x 80 x 40 mm
@@ -1393,7 +1406,8 @@ warning: the volume profile covers the casting alone: the risers fill together w
   When they are too large, another input is wrong, for example a riser volume typed in cm3 instead
   of m3.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
-  them, with those of reading the casting model. When several warnings have the same text, each of
+  them, with those of reading the casting model. The values without a source share one warning; the
+  JSON and HTML output have one for each value. When several warnings have the same text, each of
   these lines has the code of the warning before the text. With `mold_class = "permanent"`, for
   example, the warning about the choke formula is printed as `warning: out_of_range: ...` and as
   `warning: low_confidence: ...`.
@@ -1540,7 +1554,7 @@ input body riser 1: riser, 20 x 20 x 20 mm, riser.stl
 material fictitious_alloy: alloy, solid density 1000 kg/m3, melting temperature 800 K (526.85 degC), latent heat 50000 J/kg, specific heat 100 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 10 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
 material fictitious_sand: sand, solid density 1000 kg/m3, specific heat 1000 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 1 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
 contact fictitious_alloy with fictitious_sand: heat transfer coefficient 1000 W/(m2*K)
-casting size in voxels: 40 x 40 x 40 mm
+casting size on the voxel grid: 40 x 40 x 40 mm
 voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
 estimate memory: 2.3 MB
@@ -1626,8 +1640,9 @@ wrote cube.h5
   after:` then says `not reached`, with the share of the metal that was not solid.
 - **The volume** is that of the voxels. It differs from the volume of the model when they are coarse.
 - **The warnings** go to stderr in full; the `warnings:` line counts them, those before the run
-  included. In the example the voxels
-  are far too coarse, and a warning says so: the times printed are then wrong, not only less exact.
+  included. The two temperatures share one line when both have no source; the results file has one
+  warning for each. In the example the voxels are far too coarse, and a warning says so: the times
+  printed are then wrong, not only less exact.
 - **The results file** (`-o`) holds the whole result as HDF5, described in
   [solidification-results-format.md](solidification-results-format.md). It holds every
   warning of the run. An existing file is

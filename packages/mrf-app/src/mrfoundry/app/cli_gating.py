@@ -73,6 +73,7 @@ from typing import TYPE_CHECKING, Final, TextIO
 from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
 from mrfoundry.app.cli_project_edit import _mold_top_text
+from mrfoundry.app.cli_sources import warning_texts_with_one_source_line
 from mrfoundry.app.model_unit import unit_was_assumed
 from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.app.project_file_name import writes_to_project_name
@@ -205,6 +206,10 @@ _FILE_ENTRIES: Final[Mapping[str, str]] = {
 }
 """The same for the entry of a list, which the calculation counts from 0 and the file from 1."""
 
+_SOURCE_REMEDY: Final = (
+    "enter the BibTeX key of the source in the source_keys of the field in parentheses"
+)
+
 _NOT_REPRESENTABLE: Final = "is outside the normal floating-point range"
 """In the error about a calculated value that is too large or too small for a float."""
 
@@ -333,13 +338,14 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     mold_top_text = _mold_top_text(mold_top)
     import_warnings = [warning.message for warning in imported.warnings]
     unit_assumed = unit_was_assumed(loaded, imported)
+    warning_lines = _warning_lines([*imported.warnings, *result.warnings])
     lines = gating_lines(
         rows,
         inputs=inputs,
         mold_top_text=mold_top_text,
         gate_level_source=gate_level_source,
         source_keys=result.source_keys,
-        warning_count=len(imported.warnings) + len(result.warnings),
+        warning_count=len(warning_lines),
     )
     versions = build_versions()
     render_page = partial(
@@ -394,7 +400,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         lines.append(f"wrote {path}")
     for line in lines:
         print(line, file=out)
-    for line in _warning_lines([*imported.warnings, *result.warnings]):
+    for line in warning_lines:
         print(line, file=err)
     return EXIT_OK
 
@@ -402,15 +408,44 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 def _warning_lines(warnings: Sequence[ImportWarning | RuleWarning]) -> list[str]:
     """One line per warning, with its code before the text when another warning has the same text.
 
-    A rule can give one text with two codes, as for the choke formula in a permanent mold.
+    A rule can give one text with two codes, as for the choke formula in a permanent mold. The
+    values without a source share one line.
     """
-    count = Counter(warning.message for warning in warnings)
+    lines = warning_texts_with_one_source_line(warnings, _source_fields(), remedy=_SOURCE_REMEDY)
+    count = Counter(text for _, text in lines)
     return [
-        f"warning: {warning.code.value}: {warning.message}"
-        if count[warning.message] > 1
-        else f"warning: {warning.message}"
-        for warning in warnings
+        f"warning: {code}: {text}" if count[text] > 1 else f"warning: {text}"
+        for code, text in lines
     ]
+
+
+def _source_fields() -> dict[str, tuple[str, str]]:
+    """For the quantity of a warning about a missing source: the name of the value on its ``input``
+    line and its field in the input file, which has the ``source_keys``."""
+    from mrfoundry.rules import gating as rules
+    from mrfoundry.workflow import gating as workflow
+
+    return {
+        workflow.DENSITY_LIQUID_QUANTITY: ("liquid density", "density_liquid_kg_per_m3"),
+        workflow.DENSITY_SOLID_QUANTITY: ("solid density", "density_solid_kg_per_m3"),
+        rules.LOSS_COEFFICIENT_QUANTITY: ("loss coefficient mu", "loss_coefficient"),
+        rules.GRAVITY_QUANTITY: ("gravity g", "gravity_m_per_s2"),
+        rules.POUR_TIME_COEFFICIENT_QUANTITY: (
+            "pour time coefficient s",
+            "pour_time.sqrt_mass.coefficient_s_per_sqrt_kg",
+        ),
+        rules.POUR_TIME_CHART_QUANTITY: ("pour time chart", "pour_time.chart"),
+        rules.GATING_RATIO_QUANTITY: ("gating ratio", "gating_ratio"),
+        rules.VELOCITY_LIMIT_QUANTITY: (
+            "ingate velocity limit",
+            "velocity_limit.velocity_limit_m_per_s",
+        ),
+        rules.FILTER_CAPACITY_QUANTITY: ("filter capacity", "filters.capacity_kg_per_m2"),
+        rules.FILTER_TO_CHOKE_RATIO_QUANTITY: (
+            "filter area over the choke area",
+            "filters.filter_to_choke_ratio",
+        ),
+    }
 
 
 def _pdf_bytes(page: str) -> bytes:
