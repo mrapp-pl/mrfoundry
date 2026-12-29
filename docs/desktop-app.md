@@ -410,6 +410,8 @@ project: the result is only in the results file." [Solidification simulation](us
   the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. More warnings can come with the result. The memory is that of the simulation
   only: the program needs several hundred MB more.
+  With an open top, "Direction that is up" names the direction and whether it comes from the input file
+  or is the mold top of the project. It decides which surface is open.
   When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"
   and the run cannot start.
 - **Start simulation** starts the run of this estimate. It asks for the results file if none is chosen,

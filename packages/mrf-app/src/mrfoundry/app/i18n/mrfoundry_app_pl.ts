@@ -4807,6 +4807,18 @@ wall [mm]</source>
         <translation>Grubość masy</translation>
     </message>
     <message>
+        <source>Direction that is up</source>
+        <translation>Kierunek do góry</translation>
+    </message>
+    <message>
+        <source>{direction}, from the input file</source>
+        <translation>{direction}, z pliku danych</translation>
+    </message>
+    <message>
+        <source>{direction}, the mold top of the project</source>
+        <translation>{direction}, góra formy z projektu</translation>
+    </message>
+    <message>
         <source>Mold above the open top</source>
         <translation>Forma nad otwartą górną powierzchnią</translation>
     </message>
