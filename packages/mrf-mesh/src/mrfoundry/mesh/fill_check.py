@@ -20,7 +20,11 @@ was filled from:
   discretization error of the volume. Where the solid near a surface point contains a flat
   wall of at least ``3 sqrt(3) / 2`` voxels (about 2.6), one of the 27 voxel centers lies
   inside it whatever the orientation, so a resolved wall never counts; a section thinner
-  than a voxel counts unless it is within about one voxel of a resolved one.
+  than a voxel counts unless it is within about one voxel of a resolved one. A face with no
+  metal on either side does not count, because no grid has an inside voxel next to it: that of
+  a part that is turned inside out, of one void inside another or of a void outside its body
+  (issue #2751). Such faces are left out of the total of the shares too, so that a large part
+  turned inside out does not hide a lost wall.
 * **Gap.** The mirror of the surface measure: the share of the surface area with no voxel
   *outside* the solid in the same neighborhood (issue #239). A gap that closed on the grid
   leaves its faces with material on every side. In front of a flat face there is a
@@ -498,6 +502,8 @@ class _NeighborhoodFlags:
     def shares(self) -> _NeighborhoodShares:
         """The surface and the gap measure of the module docstring."""
         count = int(np.count_nonzero(self.in_total))
+        if count == 0:  # no face of the model has metal next to it
+            return _NeighborhoodShares(without_inside=0.0, without_outside=0.0)
         resolved = count - int(np.count_nonzero(self.without_inside))
         return _NeighborhoodShares(
             without_inside=float(1.0 - resolved / count),
@@ -509,6 +515,7 @@ def _neighborhood_flags(
     grid: VoxelGrid,
     points: NDArray[np.float64],
     boundary: _Boundary,
+    material: _Boundary | None = None,
     *,
     material_known: bool = False,
 ) -> _NeighborhoodFlags:
@@ -543,6 +550,14 @@ def _neighborhood_flags(
     in_total = np.ones(len(points), dtype=bool)
     if without_inside.any() or closed.any():  # otherwise the shares are 0 with any total
         in_total = boundary.in_total(np.arange(len(points)))
+    if material is not None:
+        lost = np.flatnonzero(without_inside)
+        if not material.of(lost).all():
+            # The model has faces with no metal on either side, so every point is tested: those that
+            # happen to have an inside voxel nearby do not belong to the total either.
+            in_total &= material.of(np.arange(len(points)))
+            without_inside &= in_total
+            closed &= in_total
     return _NeighborhoodFlags(without_inside, closed, in_total)
 
 
@@ -569,6 +584,7 @@ def _thin_sections(
     thin_section_m: float,
     stride: int,
     max_queries: int = _MAX_THIN_SECTION_QUERIES,
+    material: _Boundary | None = None,
 ) -> _ThinSections:
     """The thin-section measure of the module docstring.
 
@@ -615,6 +631,8 @@ def _thin_sections(
     if len(thickness):
         on = used[boundary.of(used)]
         queried = queried[boundary.in_total(queried)]
+        if material is not None:
+            queried = queried[material.of(queried)]
         on_boundary = boundary.of(queried)
         asked_thin, thickness, facing = _section_thicknesses(
             points, inward, normal_error_rad, on, queried[on_boundary], thin_section_m
@@ -841,6 +859,7 @@ def check_fill(
     inward_normals: NDArray[np.float64] | None = None,
     on_boundary: BoundaryTest | None = None,
     between_voids: BoundaryTest | None = None,
+    has_material: BoundaryTest | None = None,
     thin_section_m: float | None = None,
     ordered: OrderedTriangles | None = None,
 ) -> FillCheck:
@@ -864,6 +883,10 @@ def check_fill(
         between_voids: Which surface points have no material on either side
             (:meth:`~mrfoundry.geometry.shells.MaterialBoundary.between_voids`); they are left out
             of the total of the shares. ``None`` when none has.
+        has_material: Which surface points have material on at least one side
+            (:meth:`~mrfoundry.geometry.shells.MaterialBoundary.has_material`); where some
+            point without an inside voxel nearby has none, the shares leave out all points that
+            have none. ``None`` when every point has.
         thin_section_m: Thickness below which a section has fewer voxels across it than
             required; ``None`` to leave the thin-section measure out.
         ordered: The order of ``triangles_m``, when the caller has it; it saves time.
@@ -878,8 +901,9 @@ def check_fill(
         raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
     samples = _Samples.of(triangles_m, grid.spacing_m, ordered)
     boundary = _Boundary(samples.points, samples.index, on_boundary, between_voids)
+    material = _Boundary(samples.points, samples.index, has_material)
     shares = _neighborhood_flags(
-        grid, samples.points, boundary, material_known=inward_normals is not None
+        grid, samples.points, boundary, material, material_known=inward_normals is not None
     ).shares()
     thin: _ThinSections | None = None
     if thin_section_m is not None and inward_normals is not None:
@@ -890,6 +914,7 @@ def check_fill(
             boundary,
             thin_section_m,
             samples.stride,
+            material=material,
         )
     return FillCheck(
         voxel_volume_m3=grid.volume_m3 if voxel_volume_m3 is None else voxel_volume_m3,
@@ -1050,6 +1075,7 @@ def locate_fill_check(
     inward_normals: NDArray[np.float64] | None = None,
     on_boundary: BoundaryTest | None = None,
     between_voids: BoundaryTest | None = None,
+    has_material: BoundaryTest | None = None,
     thin_section_m: float | None = None,
     ordered: OrderedTriangles | None = None,
 ) -> LocatedFillCheck:
@@ -1061,6 +1087,7 @@ def locate_fill_check(
         inward_normals: As in :func:`check_fill`.
         on_boundary: As in :func:`check_fill`.
         between_voids: As in :func:`check_fill`.
+        has_material: As in :func:`check_fill`.
         thin_section_m: As in :func:`check_fill`.
         ordered: As in :func:`check_fill`.
 
@@ -1073,8 +1100,9 @@ def locate_fill_check(
     triangles = len(triangles_m)
     samples = _Samples.of(triangles_m, grid.spacing_m, ordered)
     boundary = _Boundary(samples.points, samples.index, on_boundary, between_voids)
+    material = _Boundary(samples.points, samples.index, has_material)
     flags = _neighborhood_flags(
-        grid, samples.points, boundary, material_known=inward_normals is not None
+        grid, samples.points, boundary, material, material_known=inward_normals is not None
     )
     index = samples.index
     queried: NDArray[np.int64] | None = None
@@ -1087,6 +1115,7 @@ def locate_fill_check(
             boundary,
             thin_section_m,
             samples.stride,
+            material=material,
         )
         queried = _per_triangle(index[thin.queried], triangles)
         hits = _per_triangle(index[thin.queried[thin.thin]], triangles)
@@ -1149,6 +1178,7 @@ def sections_thinner_than(
     *,
     on_boundary: BoundaryTest | None = None,
     between_voids: BoundaryTest | None = None,
+    has_material: BoundaryTest | None = None,
     for_warning: bool = False,
     ordered: OrderedTriangles | None = None,
 ) -> SectionShare:
@@ -1168,6 +1198,8 @@ def sections_thinner_than(
         on_boundary: Which surface points lie on the boundary of the material; ``None``
             when every point does.
         between_voids: As in :func:`check_fill`.
+        has_material: Which surface points have material on at least one side; the others are left
+            out. ``None`` when every point has.
         for_warning: Whether the share only decides a warning. It then takes at least
             :data:`_WARNING_SAMPLES` points (issue #2618). Without it the points are
             those of the fill check, from which the automatic grid is chosen.
@@ -1188,6 +1220,7 @@ def sections_thinner_than(
         thickness_m,
         samples.stride,
         _WARNING_SAMPLES if for_warning else _MAX_THIN_SECTION_QUERIES,
+        material=_Boundary(samples.points, samples.index, has_material),
     )
     return SectionShare(
         thickness_m=thickness_m,

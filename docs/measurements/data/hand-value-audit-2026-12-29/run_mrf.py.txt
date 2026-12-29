@@ -1,0 +1,103 @@
+"""Run ``mrf`` on the castings: run_mrf.py MRF CAD_DIR OUT_DIR JOBS [NAME ...]
+
+Import, analysis, hot spots with a riser on zone 1 and, for STL files, a gating calculation with
+invented inputs. The output of each file goes to OUT_DIR. N09_cell_limit needs several minutes and
+several GB, so it runs only when it is named.
+"""
+
+import json, re, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import numpy as np, trimesh
+
+mrf, cad, out, jobs = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4])
+names = sys.argv[5:]
+out.mkdir(parents=True, exist_ok=True)
+GAT = """gate_level_m = %r
+metal_level_m = %r
+gating_mass_kg = 1.0
+mold_class = "sand"
+riser_volumes_m3 = [0.0001]
+[density_liquid_kg_per_m3]
+value = 7000.0
+[density_solid_kg_per_m3]
+value = 8000.0
+[loss_coefficient]
+value = 0.5
+effective_head_method = "fill_profile"
+[gravity_m_per_s2]
+value = 10.0
+[pour_time.sqrt_mass]
+coefficient_s_per_sqrt_kg = { value = 2.0 }
+mass_basis = "gross_poured"
+[gating_ratio]
+ratio = [1, 2, 2]
+system_type = "unpressurized"
+[velocity_limit]
+velocity_limit_m_per_s = { value = 0.5 }
+verified = false
+[[ingates]]
+point_m = [%r, %r, %r]
+"""
+
+
+def call(log, *a, timeout=3000):
+    t = time.time()
+    p = subprocess.run(
+        [mrf, *map(str, a)],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        stdin=subprocess.DEVNULL,
+    )
+    log.append(
+        f"$ mrf {' '.join(map(str, a))}\n{p.stdout}{p.stderr}[exit {p.returncode}, {time.time() - t:.1f} s]\n"
+    )
+    return p.returncode
+
+
+def one(job):
+    r, kind = job
+    tag = f"{r['name']}.{kind}"
+    log = []
+    prj = out / f"{tag}.mrcast"
+    src = cad / f"{r['name']}.{kind}"
+    unit = ["--unit", r["unit"]] if kind == "stl" else []
+    if call(log, "import", src, *unit, "-o", prj, "--force") == 0:
+        if call(log, "analyze", prj, *r["args"]) == 0:
+            call(log, "hot-spots", prj, "--riser-zone", 1)
+        if kind == "stl":
+            f = {"mm": 1e-3, "in": 0.0254}[r["unit"]]
+            m = trimesh.load(src)
+            lo, hi = m.bounds * f
+            tri = m.triangles_center * f
+            p = tri[np.argmin(np.abs(tri[:, 2] - (lo[2] + hi[2]) / 2))]
+            (out / f"{tag}.toml").write_text(
+                GAT % (float(lo[2]), float(hi[2] + 0.1), *map(float, p))
+            )
+            call(log, "set-mold", prj, "--top", "+z")
+            call(
+                log,
+                "gating",
+                prj,
+                "--inputs",
+                out / f"{tag}.toml",
+                "--json",
+                out / f"{tag}.gating.json",
+                "--force",
+            )
+    (out / f"{tag}.log").write_text("\n".join(log))
+    prj.unlink(missing_ok=True)
+    print(tag, "done", flush=True)
+
+
+rows = json.loads((cad / "castings.json").read_text())
+todo = [
+    (r, k)
+    for r in rows
+    for k in ("stl", "step")
+    if (k == "stl" or r["step"])
+    and (r["name"] in names if names else r["name"] != "N09_cell_limit")
+]
+with ThreadPoolExecutor(jobs) as ex:
+    list(ex.map(one, todo))

@@ -1142,6 +1142,52 @@ def test_almost_the_whole_is_not_the_whole() -> None:
     assert _shown("[[call-1:/a_fraction]]", _one("a_fraction", 0.9996, "1")) == "a fraction: 99.96%"
 
 
+@pytest.mark.parametrize(
+    "number",
+    [
+        "1250",
+        "1 250",
+        "1\u00a0250",
+        "1\u202f250",
+        "1,250",
+        "1.250",
+        "1'250",
+        "1 250,0",
+        "1,250.0",
+        "1.250,0",
+    ],
+)
+def test_a_value_is_not_rounded_to_a_number_with_grouped_digits(number: str) -> None:
+    result = resolve_answer(
+        "[[call-1:/casting_mass_kg]]",
+        log=_one("casting_mass_kg", 1250.4, "kg"),
+        wording=ENGLISH,
+        user_texts=[f"Is it more than {number} kg?"],
+    )
+    assert result.segments[0].text == "casting mass: 1250.4 kg"
+
+
+def test_a_table_of_grouped_digits_does_not_push_out_a_number() -> None:
+    table = "; ".join(f"2 {i:03}" for i in range(34))
+    result = resolve_answer(
+        "[[call-1:/casting_mass_kg]]",
+        log=_one("casting_mass_kg", 1250.4, "kg"),
+        wording=ENGLISH,
+        user_texts=["Is it more than 1250 kg?", f"And than these: {table}?"],
+    )
+    assert result.segments[0].text == "casting mass: 1250.4 kg"
+
+
+def test_a_number_with_a_comma_still_counts_as_a_decimal() -> None:
+    result = resolve_answer(
+        "[[call-1:/modulus_m]]",
+        log=_one("modulus_m", 0.0012504, "m"),
+        wording=ENGLISH,
+        user_texts=["Is it more than 1,250 mm?"],
+    )
+    assert result.segments[0].text == "modulus: 1.2504 mm"
+
+
 def test_a_change_of_a_temperature_stays_in_kelvin() -> None:
     log = _one("undercooling_temperature_k", 4.0, "K")
     assert _shown("[[call-1:/undercooling_temperature_k]]", log).endswith(": 4.00 K")

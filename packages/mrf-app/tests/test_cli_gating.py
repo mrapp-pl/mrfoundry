@@ -1636,7 +1636,7 @@ def test_when_the_json_file_fails_the_html_file_is_not_written(
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (("metal_level_m = 0.17", "metal_level_m = -1.0"), "the metal level, -1.0 m, must be"),
+        (("metal_level_m = 0.17", "metal_level_m = -1.0"), "the metal level, -1 m, must be"),
         (("value = 7000.0", "value = -7000.0"), "density_liquid_kg_per_m3.value = -7000.0"),
     ],
 )
@@ -1809,7 +1809,7 @@ SUBNORMAL = (
         pytest.param(
             ("[1, 2, 2]", "[1, 2, 0.5]"),
             "",
-            "the gating ratio 1.0:2.0:0.5 chokes at the ingates, but an unpressurized system "
+            "the gating ratio 1:2:0.5 chokes at the ingates, but an unpressurized system "
             "chokes at the sprue bottom",
             id="ratio_and_system_type",
         ),

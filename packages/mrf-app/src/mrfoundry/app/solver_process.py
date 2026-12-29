@@ -80,6 +80,9 @@ PROCESS_NAME: Final = "mrfoundry-solver"
 _ORPHAN_EXIT_CODE: Final = 1
 """The exit code of a child that ended because its parent process died."""
 
+_LATE_SIGINT_S: Final = 0.001
+"""How long :func:`_restore_sigint_handler` waits for other threads to mark a SIGINT."""
+
 _EXIT_WAIT_S: Final = 5.0
 """How long the parent waits for the child to end on its own after it sent its answer."""
 
@@ -510,6 +513,44 @@ def _end_live_processes() -> None:
             _log.exception("a child process could not be ended at exit")
 
 
+def _restore_sigint_handler(handler: Callable[[int, FrameType | None], Any] | int) -> bool:
+    """Set ``handler`` for SIGINT in place of a Python function; whether a SIGINT was lost.
+
+    Python only marks a signal that arrives and looks up its handler a moment later. When that is
+    no Python function by then, but the default action, Python drops the signal and reports
+    "Signal 2 ignored due to race condition" to :func:`sys.unraisablehook`, which prints a
+    traceback (#2983). That report is the only trace of the signal, so it is caught here. Other
+    reports go on to the hook that was set before.
+    """
+    if callable(handler):
+        signal.signal(signal.SIGINT, handler)
+        return False
+    lost = False
+    report = sys.unraisablehook
+
+    def note_lost_sigint(unraisable: sys.UnraisableHookArgs) -> None:
+        nonlocal lost
+        if (
+            unraisable.exc_type is OSError
+            and unraisable.object is None
+            and str(unraisable.exc_value).startswith(f"Signal {int(signal.SIGINT)} ignored")
+        ):
+            lost = True
+        else:
+            report(unraisable)
+
+    sys.unraisablehook = note_lost_sigint
+    try:
+        signal.signal(signal.SIGINT, handler)
+        # Another thread can still be marking a signal that it took before the change. Python
+        # gives no way to wait for it: held up for longer than this, it still loses the signal.
+        time.sleep(_LATE_SIGINT_S)
+    finally:
+        if sys.unraisablehook is note_lost_sigint:
+            sys.unraisablehook = report
+    return lost
+
+
 @contextlib.contextmanager
 def _sigint_held_back_for_start() -> Iterator[None]:
     """Hold SIGINT back while the block starts a child process.
@@ -551,9 +592,9 @@ def _sigint_held_back_for_start() -> Iterator[None]:
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     finally:
-        if replaced:
-            signal.signal(signal.SIGINT, handler)
-            if came:
+        if replaced and handler is not None:
+            lost = _restore_sigint_handler(handler)
+            if came or lost:
                 signal.raise_signal(signal.SIGINT)
 
 

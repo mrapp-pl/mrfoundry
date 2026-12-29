@@ -28,11 +28,11 @@ __all__ = [
 GENERATOR_NAME = "mrfoundry.mesh.voxel_center_material_count"
 """Name of the voxel fill method recorded in the provenance."""
 
-GENERATOR_VERSION = "23"
+GENERATOR_VERSION = "24"
 """Version of the voxel fill and layout method. Bump it whenever the same input and
 parameters would give a different grid, so that stored provenance stays meaningful."""
 
-GRID_CHECKS_VERSION = "1"
+GRID_CHECKS_VERSION = "2"
 """Version of the checks behind the warnings of a generated grid. Bump it when a check is added or
 finds more while the grid stays the same; a new :data:`GENERATOR_VERSION` does not replace it. The
 warnings are stored with an analysis and not found again, so this number tells that one can be
