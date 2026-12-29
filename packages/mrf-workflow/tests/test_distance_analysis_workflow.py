@@ -118,6 +118,7 @@ def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> Non
         STAGE_MODEL_IMPORT,
         STAGE_GRID_GENERATION,
         STAGE_DISTANCE_FIELD,
+        distance_analysis.STAGE_HOT_SPOT_CHECK,
         STAGE_MODULUS,
         STAGE_RESULTS_FILE,
     }
@@ -353,7 +354,12 @@ def test_analysis_without_a_project_gives_the_stored_values(tmp_path: Path) -> N
     assert record.max_distance_m == analysis.max_distance_m
     assert record.voxels_across_thinnest_wall == analysis.voxels_across_thinnest_wall
     assert list(result.warnings) == record.warnings
-    assert set(result.timings_s) == {STAGE_GRID_GENERATION, STAGE_DISTANCE_FIELD, STAGE_MODULUS}
+    assert set(result.timings_s) == {
+        STAGE_GRID_GENERATION,
+        STAGE_DISTANCE_FIELD,
+        distance_analysis.STAGE_HOT_SPOT_CHECK,
+        STAGE_MODULUS,
+    }
     assert result.modulus_record == record.modulus
     assert result.total_time_s >= 0.0
 

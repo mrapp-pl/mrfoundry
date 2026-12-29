@@ -80,13 +80,13 @@ $ uv run mrf info demo-t0/cube.mrcast
 pipeline: analysis
 ran demo-t0/cube.mrcast
 analysis: mrfoundry.analysis.distance_field v6
-grid: 8 x 8 x 8 voxels
-spacing: 16.67 mm
-thinnest wall: 100 mm ± 33 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
-max distance: 41.67 mm
+grid: 100 x 100 x 100 voxels
+spacing: 1.02 mm
+thinnest wall: 100 mm ± 33 mm (estimated, settled after 2 grid passes on voxels of 16.67 mm, 98 voxels across; at least 4 needed)
+max distance: 49.49 mm
 modulus: 16.67 mm (V = 1000 cm3, A = 600 cm2)
 modulus volume: exact, from the part of every voxel that is metal
-shape-factor comparison, r = max distance (not the modulus): r/1 = 41.67 mm (plate), r/2 = 20.83 mm (cylinder), r/3 = 13.89 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 49.49 mm (plate), r/2 = 24.74 mm (cylinder), r/3 = 16.5 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 ```
@@ -97,7 +97,7 @@ the modulus. That distance is taken at a voxel center. With an even number of vo
 cube no center lies in its middle, so the value is half a voxel below the 50 mm from the middle to
 the faces. See [cli.md](cli.md).
 
-A finer grid on the same project (the project then holds two analyses; compare their
+Another grid on the same project, here a coarser one (the project then holds two analyses; compare their
 `max distance` and `modulus` lines):
 
 ```console

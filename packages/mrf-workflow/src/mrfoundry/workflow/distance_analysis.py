@@ -154,7 +154,7 @@ smaller and holds the mold too, because its cost grows much faster with the cell
 this number.
 """
 
-REFINED_GRID_CELLS: Final = 25_000_000
+REFINED_GRID_CELLS: Final = 50_000_000
 """Cells of the second automatic grid, which is made only where the first one leaves hot spots open.
 
 The first grid leaves them open when the hot spot search warns about maxima below the prominence

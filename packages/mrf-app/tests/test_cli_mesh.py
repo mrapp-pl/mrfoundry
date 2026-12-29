@@ -25,9 +25,12 @@ from mrfoundry.geometry import t0
 from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid, voxel_boundary_surface
 from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL
 from mrfoundry.project import Project, save_project
+from mrfoundry.workflow.distance_analysis import ANALYSIS_GRID_CELLS
 
 _SIZE_M = mm_to_m(100.0)
 _WALL_M = mm_to_m(20.0)
+
+_FINER_FOR_HOT_SPOTS = "(finer than the thinnest wall needs, for the hot spots)"
 
 
 def _run(*args: str | Path) -> tuple[int, str, str]:
@@ -66,17 +69,19 @@ def test_rows_of_a_given_wall(project: Path) -> None:
     assert code == 0, err
     assert err == ""
     rows = _rows(out)
-    # 5 mm voxels (20 mm / 4) on 100 x 100 x 20 mm plus one empty layer per side.
-    assert rows["spacing (x, y, z)"] == "5 x 5 x 5 mm"
-    assert rows["requested spacing"] == "5 mm (chosen from the thinnest wall)"
-    assert rows["grid"] == "22 x 22 x 6 voxels"
-    assert rows["cells"] == "2904"
-    assert rows["inside voxels"] == "1600"
+    # The wall needs only 5 mm (20 mm / 4). The grid of the analysis has up to 1 million cells:
+    # 165 x 165 x 33 voxels on 100 x 100 x 20 mm, plus one empty layer per side.
+    assert rows["spacing (x, y, z)"] == "0.6061 x 0.6061 x 0.6061 mm"
+    assert rows["requested spacing"].endswith(_FINER_FOR_HOT_SPOTS)
+    assert rows["grid"] == "167 x 167 x 35 voxels"
+    assert rows["cells"] == "976115"
+    assert rows["inside voxels"] == "898425"
     assert rows["working memory per pass that grows with the grid"] == (
-        f"at most 0.119 MB (PEAK_BYTES_PER_CELL = {PEAK_BYTES_PER_CELL} bytes per cell)"
+        f"at most {976115 * PEAK_BYTES_PER_CELL / 1e6:.3g} MB "
+        f"(PEAK_BYTES_PER_CELL = {PEAK_BYTES_PER_CELL} bytes per cell)"
     )
     assert rows["thinnest wall"] == "20 mm (given)"
-    assert rows["voxels across the thinnest wall"] == "4 (at least 4 needed)"
+    assert rows["voxels across the thinnest wall"] == "33 (at least 4 needed)"
     assert rows["voxel volume"] == "200 cm3"
     assert rows["model volume"] == "200 cm3"
     assert rows["voxel volume deviation"] == "+0.0 %"
@@ -99,7 +104,7 @@ def test_rows_of_an_automatic_estimate(project: Path) -> None:
     assert rows["thinnest wall"].endswith("(estimated)")
     assert "±" in rows["thinnest wall"]
     assert rows["automatic-spacing passes"].endswith(", estimate settled")
-    assert rows["requested spacing"].endswith("(chosen from the thinnest wall)")
+    assert rows["requested spacing"].endswith(_FINER_FOR_HOT_SPOTS)
     assert rows["surface on too thin sections (below " + _thin_mm(rows) + " mm)"] == "0 %"
     assert rows["located, too thin sections"].startswith("0 of ")
     assert project.read_bytes() == before
@@ -136,7 +141,9 @@ def test_surface_out(project: Path, name: str) -> None:
     code, out, err = _run("mesh", project, "--thinnest-wall-mm", "20", "--surface-out", output)
     assert code == 0, err
     generated = generate_voxel_grid(
-        t0.plate(_WALL_M, _SIZE_M, _SIZE_M).mesh, thinnest_wall_m=_WALL_M
+        t0.plate(_WALL_M, _SIZE_M, _SIZE_M).mesh,
+        thinnest_wall_m=_WALL_M,
+        refine_to_cells=ANALYSIS_GRID_CELLS,
     )
     grid = generated.grid
     surface = voxel_boundary_surface(grid.mask, grid.origin_m, grid.spacing_m)

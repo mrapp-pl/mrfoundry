@@ -143,7 +143,8 @@ The numbers a first session needs:
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning. Often there are many more: the
   hot spots need a finer grid than the wall, so the program refines a small grid to about 1 million
-  cells, and once more, to about 25 million, when hot spots stay unclear. The ± of the thinnest wall belongs to the coarser grid that the wall was estimated on.
+  cells, and once more, to about 50 million, when hot spots stay unclear. The ± of the thinnest wall
+  belongs to the coarser grid that the wall was estimated on.
 - "Maximum distance": the largest distance from a voxel center inside the casting to its surface. It
   can be up to half a voxel diagonal below the radius of the largest inscribed sphere. The
   colors of the slice run from 0 at the surface to this value.
