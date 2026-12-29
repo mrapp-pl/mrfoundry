@@ -1357,9 +1357,22 @@ def test_a_screen_reader_hears_not_chosen_only_for_an_empty_field(
         assert _read_field(edit) == ("", "nie wybrano")
 
 
+def test_the_description_is_right_already_when_the_text_of_the_field_changes(
+    dialog: SolidificationDialog, bench: Any
+) -> None:
+    heard: list[tuple[str, str]] = []
+    dialog.inputs_edit.textChanged.connect(lambda: heard.append(_read_field(dialog.inputs_edit)))
+
+    dialog.set_inputs(bench.inputs)
+    _set_state(dialog, bench, project=bench.folder / "another.mrcast")
+
+    assert heard == [(str(bench.inputs), ""), ("", "not chosen")]
+
+
 def test_a_screen_reader_hears_the_chosen_folder_of_the_public_materials(
     qapp: QApplication,
     bench: Any,
+    switcher: LanguageSwitcher,
     monkeypatch: pytest.MonkeyPatch,
     dispose_window: Callable[[QApplication, QWidget], None],
 ) -> None:
@@ -1371,11 +1384,17 @@ def test_a_screen_reader_hears_the_chosen_folder_of_the_public_materials(
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_args: folder)
     dialog = SolidificationDialog(has_public_materials=False)
     _set_state(dialog, bench)
-    assert _read_field(dialog.public_edit) == ("", "not chosen")
+    for language, not_chosen in (("pl", "nie wybrano"), ("en", "not chosen")):
+        switcher.set_language(language)
+        qapp.processEvents()
+        assert _read_field(dialog.public_edit) == ("", not_chosen)
 
     dialog.choose_public_materials()
 
-    assert _read_field(dialog.public_edit) == (str(Path(folder)), "")
+    for language in ("en", "pl"):
+        switcher.set_language(language)
+        qapp.processEvents()
+        assert _read_field(dialog.public_edit) == (str(Path(folder)), "")
     dispose_window(qapp, dialog)
 
 
