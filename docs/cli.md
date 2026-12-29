@@ -1425,7 +1425,7 @@ $ mrf solidify --help
 usage: mrf solidify [-h] --inputs FILE [--profile DIR]
                     [--public-materials DIR] (-o RESULTS | --no-file |
                     --estimate-only) [--yes] [--max-minutes N]
-                    [--max-memory-mb N] [--threads N] [--force]
+                    [--max-memory-mb N] [--threads N] [--pockets] [--force]
                     project
 
 Simulate how the casting of the project freezes in its mold, with the inputs
@@ -1456,6 +1456,9 @@ options:
   --threads N           processor threads of the run (default: 1); more do not
                         change the result and are faster only on an idle
                         computer
+  --pockets             also list the pockets of metal that were cut off from
+                        every riser while they were not solid (the run takes
+                        longer)
   --force               overwrite the results file if it exists
 ```
 
@@ -1563,6 +1566,16 @@ wrote cube.h5
 - **`last place to freeze`** is the center of the voxel with the latest time. When several places
   freeze at the same time, only one of them is given. In the example it is a voxel next to the axis of
   the cube, not a point on it.
+- **`--pockets`** adds a line `pockets:` and one line `pocket N:` for each pocket of metal that was cut
+  off from every riser while it was not solid, the largest first and at most ten: when, a place in the
+  middle of it, the volume of its voxels that were not fully solid then, its share of the casting, and
+  why. The user guide explains [how to read them](user/solidification.md#metal-that-no-riser-reaches).
+  A pocket of fewer than 27 voxels is only counted, because the grid does not resolve it. An empty
+  list does not mean that the casting is fed. When the casting was not solid at the end, a last
+  line says that later pockets are not known. The times and the temperatures do not change. The runs
+  took about 10 to 45 % longer, with fictitious materials, more for small grids and with more
+  threads. The estimate before the run counts the memory and this time. The pockets are printed only:
+  the results file has no place for them.
 - **Not all metal solid** at `end_time_s` is not an error (exit code 0). The line `all metal solid
   after:` then says `not reached`, with the share of the metal that was not solid.
 - **The volume** is that of the voxels. It differs from the volume of the model when they are coarse.
