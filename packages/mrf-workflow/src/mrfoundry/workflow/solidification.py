@@ -979,11 +979,14 @@ class PreparedSolidification:
         domain: the domain of casting and mold.
         estimate: what the run will take.
         spacing_source: what set the voxel spacing.
+        model_volume_m3: volume of the casting model (:attr:`ImportResult.volume_m3`); ``None``
+            when it is not known, as for a run on a surface without a project.
     """
 
     domain: GeneratedMaterialDomain
     estimate: RunEstimate
     spacing_source: SpacingSource
+    model_volume_m3: float | None
     _inputs: SolidificationInputs
     _materials: Mapping[str, ResolvedMaterial]
     _pour: _Temperature
@@ -1295,6 +1298,7 @@ def prepare_solidification(
         domain=domain,
         estimate=estimate,
         spacing_source=source,
+        model_volume_m3=None if imported is None else imported.volume_m3,
         _inputs=inputs,
         _materials=given.materials,
         _pour=given.pour,

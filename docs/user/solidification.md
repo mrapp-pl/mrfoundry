@@ -113,6 +113,11 @@ as a latent heat in kJ/kg instead of J/kg, changes the time as much as a wrong t
 warning names it. Correct it in the profile. Of a table only the lowest and highest value and the range of
 temperatures are shown, so check its points in the profile.
 
+The line `casting volume on the voxel grid:` compares the casting that is simulated with your drawing. The
+simulation holds whole voxels, so a wall can become up to a voxel thicker or thinner. If the difference is
+too large for you, give a smaller `spacing_m`: more metal than drawn takes longer to freeze. If the line
+says that the volume of the model is not available, a warning above it says why.
+
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
 

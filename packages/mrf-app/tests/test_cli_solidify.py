@@ -230,6 +230,9 @@ def test_the_result_is_that_of_a_direct_call(bench: Bench) -> None:
     assert lines["casting"] == f"solid after {shown}, volume 64 cm3"
     assert lines["last place to freeze"] == "x 17.5, y 17.5, z 17.5 mm, in the casting"
     assert lines["voxel size"] == "5 x 5 x 5 mm"
+    assert lines["casting volume on the voxel grid"] == (
+        "64 cm3, +0.0 % from the model volume of 64 cm3"
+    )
     assert lines["alloy"] == fake.ALLOY
     assert lines["pour temperature"] == (
         "1000 K (726.85 degC), from the input file, source keys: FakePour2000"
@@ -691,6 +694,49 @@ def test_half_a_casting_with_a_plane_of_symmetry_keeps_the_time_of_the_whole(ben
     assert half["input sand"] == (
         f"{fake.SAND}, x 20 / 0, y 20 / 20, z 20 / 20 mm (minimum / maximum side)"
     )
+
+
+def _import(bench: Bench, *solids: trimesh.Trimesh) -> None:
+    model = trimesh.util.concatenate(solids)
+    model.export(bench.folder / "other.stl")  # type: ignore[no-untyped-call]
+    code, _, err = bench.main(
+        "import", bench.folder / "other.stl", "-o", bench.project, "--unit", "mm", "--force"
+    )
+    assert code == cli.EXIT_OK, err
+    bench.write(f'alloy_id = "{fake.ALLOY}"\n' + INPUTS)
+
+
+def test_the_volume_on_the_grid_stands_beside_that_of_mrf_info(bench: Bench) -> None:
+    # Voxels of 5 mm make the round bar larger or smaller than it is drawn.
+    _import(bench, trimesh.creation.cylinder(radius=11.0, height=40.0, sections=64))
+    lines = _lines(bench.solidify("--no-file", "--yes")[1])
+    grid, text = lines["casting volume on the voxel grid"].split(" cm3, ")
+    deviation, model = text.split(" % from the model volume of ")
+    code, info, err = bench.main("info", bench.project)
+    assert code == cli.EXIT_OK, err
+    assert f"volume: {model}" in [line.strip() for line in info.splitlines()]
+    assert lines["casting"].endswith(f"volume {grid} cm3")
+    expected = 100.0 * (float(grid) / float(model.removesuffix(" cm3")) - 1.0)
+    assert abs(expected) > 1.0
+    assert float(deviation) == pytest.approx(expected, abs=0.1)
+    # The estimate alone says it too, before any time is spent on the run.
+    estimate = _lines(bench.solidify("--estimate-only")[1])
+    assert estimate["casting volume on the voxel grid"] == lines["casting volume on the voxel grid"]
+
+
+def test_a_model_without_a_known_volume_has_no_comparison(bench: Bench) -> None:
+    # Two blocks that overlap: the surface counts the common part twice.
+    _import(
+        bench,
+        trimesh.creation.box(bounds=((0, 0, 0), (40, 40, 40))),
+        trimesh.creation.box(bounds=((20, 0, 0), (60, 40, 40))),
+    )
+    code, out, err = bench.solidify("--no-file", "--yes")
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["casting volume on the voxel grid"] == (
+        "96 cm3; volume of the model not available (see the warnings)"
+    )
+    assert "intersect or lie inside one another" in err
 
 
 def test_the_temperatures_can_come_from_the_profile(bench: Bench) -> None:
