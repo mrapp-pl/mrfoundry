@@ -27,6 +27,7 @@ from mrfoundry.app.wall_text import (
     format_length_mm,
     format_with_uncertainty_mm,
     voxels_across_significant_text,
+    wall_hidden_by_near_bodies,
 )
 from mrfoundry.core.units import format_significant, m3_to_cm3
 from mrfoundry.mesh.fill_check import VOLUME_DEVIATION_RTOL
@@ -108,6 +109,8 @@ class MeshState(StrEnum):
     """There is no thinnest wall to count the voxels across."""
     SOLID_NOT_RESOLVED = "solid_not_resolved"
     """The thinnest wall is not determined: the grid does not resolve part of the solid."""
+    BODIES_NEARLY_TOUCH = "bodies_nearly_touch"
+    """The thinnest wall is not determined: the grid cannot show the gap between two bodies."""
     NOT_FOUND = "not_found"
     """No thinnest wall was found."""
     NOT_MEASURED = "not_measured"
@@ -233,9 +236,11 @@ def _wall_figure(generated: GeneratedVoxelGrid, values: _Values) -> MeshFigure:
     quantity = MeshQuantity.THINNEST_WALL
     thickness, source = generated.thinnest_wall_m, generated.thinnest_wall_source
     if thickness is None:
-        unresolved = source == "estimated"
+        if source != "estimated":
+            return MeshFigure(quantity, (), MeshState.NOT_FOUND)
+        near = wall_hidden_by_near_bodies(generated.warnings)
         return MeshFigure(
-            quantity, (), MeshState.SOLID_NOT_RESOLVED if unresolved else MeshState.NOT_FOUND
+            quantity, (), MeshState.BODIES_NEARLY_TOUCH if near else MeshState.SOLID_NOT_RESOLVED
         )
     state = MeshState.ESTIMATED if source == "estimated" else MeshState.GIVEN
     uncertainty = generated.thinnest_wall_uncertainty_m

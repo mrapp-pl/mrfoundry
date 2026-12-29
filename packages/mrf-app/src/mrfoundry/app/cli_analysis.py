@@ -518,6 +518,7 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.app.wall_text import (
         format_length_mm,
         voxels_across_significant_text,
+        wall_hidden_by_near_bodies,
         wall_not_determined,
     )
 
@@ -559,10 +560,12 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     spacing = edges[0] if len(set(edges)) == 1 else " x ".join(edges)
     print(f"{indent}spacing: {spacing} mm", file=out)
     if wall_not_determined(record.thinnest_wall_m, record.thinnest_wall_source, record.warnings):
-        print(
-            f"{indent}thinnest wall: not determined (part of the solid is not resolved)",
-            file=out,
+        reason = (
+            "separate bodies nearly touch"
+            if wall_hidden_by_near_bodies(record.warnings)
+            else "part of the solid is not resolved"
         )
+        print(f"{indent}thinnest wall: not determined ({reason})", file=out)
     elif record.thinnest_wall_m is None:
         print(f"{indent}thinnest wall: not found", file=out)
     else:

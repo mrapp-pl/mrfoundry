@@ -25,7 +25,8 @@ translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.pro
 * A thinnest wall is **not determined** when the grid does not resolve the whole solid (the
   fill-check warnings of :mod:`mrfoundry.mesh.fill_check`): the estimate cannot see a wall
   that vanished from the grid, so no figure is shown. This also covers analyses stored
-  before the generator left such an estimate out.
+  before the generator left such an estimate out. When only a narrow gap between two bodies is
+  the reason, the text names the bodies instead (:func:`wall_hidden_by_near_bodies`).
 
 Values come in meters and are converted to millimeters here, for display only (rule 1).
 """
@@ -37,6 +38,7 @@ from collections.abc import Iterable
 from typing import Final
 
 from mrfoundry.core.units import format_significant, m_to_mm
+from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh.fill_check import (
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
@@ -55,6 +57,7 @@ __all__ = [
     "voxel_count_flagged",
     "voxels_across_significant_text",
     "voxels_across_wall_text",
+    "wall_hidden_by_near_bodies",
     "wall_not_determined",
 ]
 
@@ -138,6 +141,16 @@ def wall_not_determined(
     if thinnest_wall_m is None and NEAR_BODIES_QUANTITY in quantities:
         return True
     return bool(quantities & UNRESOLVED_SOLID_QUANTITIES)
+
+
+def wall_hidden_by_near_bodies(warnings: Iterable[AnalysisWarning | RuleWarning]) -> bool:
+    """Whether bodies that nearly touch are the only reason for a wall that is not determined.
+
+    The grid cannot show the narrow gap between them. The warnings that part of the solid is not
+    resolved leave this gap out, so that reason would contradict the warnings.
+    """
+    quantities = {w.quantity for w in warnings}
+    return NEAR_BODIES_QUANTITY in quantities and not quantities & UNRESOLVED_SOLID_QUANTITIES
 
 
 def voxel_count_below(value: float, minimum: float | None) -> str:

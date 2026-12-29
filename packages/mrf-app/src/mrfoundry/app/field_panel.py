@@ -105,6 +105,7 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     voxel_count_below,
     voxels_across_wall_text,
+    wall_hidden_by_near_bodies,
     wall_not_determined,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -612,7 +613,9 @@ class FieldPanel(QDockWidget):
         )
         if undetermined:
             lines.append(
-                self.tr("Thinnest wall: not determined (part of the solid is not resolved)")
+                self.tr("Thinnest wall: not determined (separate bodies nearly touch)")
+                if wall_hidden_by_near_bodies(analysis.warnings)
+                else self.tr("Thinnest wall: not determined (part of the solid is not resolved)")
             )
         elif analysis.thinnest_wall_m is None:
             lines.append(self.tr("Thinnest wall: not found"))
