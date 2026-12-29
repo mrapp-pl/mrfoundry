@@ -1,0 +1,31 @@
+import json,collections,glob,numpy as np
+V=collections.defaultdict(dict)
+for p in ('m','n'):
+    for f in glob.glob(('x?.' if p=='m' else 'z?.')+p):
+        for x in map(json.loads,open(f)): V['main' if p=='m' else x['var']][x['name'],x['pose']]=x
+ref={(r['name'],r['pose']):r for r in map(json.loads,open('hr'))}
+for f in ('w.0','w.1'):
+    for x in map(json.loads,open(f)):
+        if x['var']=='ref': ref[x['name'],x['pose']]=x
+ks=[k for k in ref if all(k in V[v] and 'spots' in V[v][k] for v in V)]; print(len(ks),{v:len(V[v]) for v in V})
+print('grid | miscounted: first 160, next 320, all | unwarned | cells M | s | GB mean, max | at limit | walls: right, wrong with ±, wrong no ±, silent')
+for v in('main','n4','n6','n8','n10'):
+    d=V[v]; off=[k for k in ks if len(d[k]['spots'])!=len(ref[k]['spots'])]
+    un=sum(not any(s in w for w in d[k]['warnings'] for s in('hot_spot','modulus','zone')) for k in off)
+    w=collections.Counter()
+    for k in ks:
+        r=d[k]
+        if r['hand'] is None or r['wall'] is None: continue
+        lim=(r['unc'] if r['unc'] is not None else 1e-3*r['h'])+1e-3; ok=abs(r['wall']-r['hand'])<=lim
+        w['right' if ok else 'wrong±' if r['unc'] is not None else 'wrong no±']+=1; w['silent']+= (not ok) and not r['gwarn']
+    print(v,'|',sum(k[1]<2 for k in off),sum(k[1]>1 for k in off),len(off),'|',un,'| %.2f | %.0f | %.2f %.2f |'%(np.mean([d[k]['cells'] for k in ks])/1e6,sum(d[k]['s'] for k in ks),np.mean([d[k]['gb'] for k in ks]),max(d[k]['gb'] for k in ks)),sum(d[k]['limit'] for k in ks),'|',dict(w))
+print('\nagainst main: coarser grid | coarser and fewer hot spots | of these main right | of these N wrong | more hot spots than main, N right | silent ones')
+for v in('n4','n6','n8','n10'):
+    d,m=V[v],V['main']; c=[k for k in ks if d[k]['h']>1.02*m[k]['h']]; f=[k for k in c if len(d[k]['spots'])<len(m[k]['spots'])]
+    ok=lambda x,k:len(x[k]['spots'])==len(ref[k]['spots']); mr=[k for k in f if ok(m,k)]
+    print(v,len(c),len(f),len(mr),sum(not ok(d,k) for k in f),sum(len(d[k]['spots'])>len(m[k]['spots']) and ok(d,k) for k in ks),sorted({k[0] for k in mr}))
+print('\nfloor on cells, from the runs lost against main: cells and h of N, cells main')
+for v in('n4','n6','n8'):
+    d,m=V[v],V['main']; bad=[k for k in ks if len(d[k]['spots'])!=len(ref[k]['spots'])]
+    print(v,sorted((round(d[k]['cells']/1e6,2),round(m[k]['cells']/1e6,2),k[0],k[1],len(d[k]['spots']),len(ref[k]['spots'])) for k in bad))
+vs=('n4','n6','n8','n10'); print('monotone violations',[sum(V[b][k]['h']>V[a][k]['h']*1.000001 for k in ks) for a,b in zip(vs,vs[1:])])

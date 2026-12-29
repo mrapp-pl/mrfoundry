@@ -135,6 +135,55 @@ the modulus.
 limit on main and with 4 voxels, 22 with 6, 7 or 8. All grids then have 19.8 to 19.9 million cells on average, take 437 to 465 s
 for the 22 runs and need at most 0.82 GB. So more voxels cost little there, because the limit already decides.
 
+### One step from the settled wall, 480 runs
+
+The table above is of a search that is not monotone in the number of voxels: it ends with a try on a coarser grid, and whether that try
+succeeds is luck. 8 voxels gave a coarser grid than 4 in 3 of the 480 runs, 7 coarser than 6 in 45. On a wheel with six spokes 4 voxels ended on
+1.39 mm and 8 on 1.79 mm. Now the wall settles with 4 voxels, and more voxels only refine that grid, in one step to wall / N. 10 is then coarser
+than 8 in 3 runs, by at most 0.3 %, all at the cell limit.
+
+| Grid | Miscounted hot spots | Of these without a warning | Wall right | Mean cells | Time | Coarser than main with fewer hot spots |
+|---|---:|---:|---:|---:|---:|---:|
+| main (4) | 15 | 0 | 331 | 1.38 M | 1263 s | - |
+| one step, 4 | 35 | 0 | 416 | 0.62 M | 915 s | 20 |
+| one step, 6 | 33 | 0 | 413 | 0.71 M | 985 s | 19 |
+| one step, 8 | 27 | 2 | 412 | 1.10 M | 1199 s | 14 |
+| one step, 10 | 12 | 1 | 410 | 1.61 M | 1461 s | 0 |
+
+So voxels across the wall settle the wall, but not the grid that the hot spots need.
+
+### A floor on the number of cells
+
+The wall settles with 4 voxels; a grid with fewer cells than the floor is then refined to the floor. The reference is the count on 8 million
+cells. On the first 160 runs a grid of 16 million cells agrees with it in 159. Every wrong count is too low, and each has a warning about hot
+spots, zones or the modulus.
+
+| Grid | Too few hot spots, of 480 | Mean cells | Time | Largest peak memory |
+|---|---:|---:|---:|---:|
+| main | 17 | 1.38 M | 1263 s | 0.41 GB |
+| new, no floor | 37 | 0.62 M | 915 s | 0.34 GB |
+| floor 1 M | 20 | 1.38 M | 1238 s | 0.34 GB |
+| floor 2 M | 17 | 2.32 M | 1693 s | 0.34 GB |
+| floor 4 M | 2 | 4.25 M | 2560 s | 0.38 GB |
+
+The floor grids were computed with a given spacing, and the finer of the floor and the settled grid was taken. The time leaves out the passes
+that settle the wall when the floor decides.
+
+Five invented castings of 220 to 340 mm, at most 100 million cells. Hot spots by grid, then the time of `mrf analyze` and `mrf hot-spots`
+together on 4 CPUs (without the passes that settle the wall for the floors):
+
+| Casting | main | new, no floor | 4 M cells | 8 M | 16 M | 51 M |
+|---|---:|---:|---:|---:|---:|---:|
+| bracket | 1 (1.4 M), 7.2 s | 1 (1.4 M), 7.3 s | 1, 8.8 s | 4, 11.3 s | 5 | 5 |
+| bearing | 2 (0.2 M), 6.5 s | 2 (0.2 M), 6.2 s | 2, 9.4 s | 2, 12.2 s | 2 | 2 |
+| wheel | 12 (24.9 M), 19.3 s | 6 (3.2 M), 7.7 s | 6, 7.4 s | 9, 9.7 s | 11 | 12 |
+| valve | 7 (98 M), 73.2 s | 3 (5.1 M), 15.4 s | 3, 9.7 s | 3, 12.3 s | 4 | 4 |
+| housing | 4 (100 M), 53.4 s | 4 (100 M), 53.0 s | 1, 8.8 s | 2, 12.4 s | 3 | 4 |
+
+The columns with a number of cells are given grids; with a floor, a settled grid that is finer stays (valve, housing). Which number is right for
+the valve, 4 or 7, is open. No floor up to 8 million cells finds all hot spots of the bracket, the wheel and the valve. The warning that maxima
+below the prominence were left out is present wherever a count is lower than on the finest grid of the row.
+
 ## Older issues
 
 Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2247).
@@ -150,7 +199,8 @@ Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2
 `walls_94_castings.csv`, `walls_49_new_castings.csv` and `walls_review.csv` have one row per run. The scripts end in `.py.txt` because they do
 not follow the code style of the repository. `corpus2` builds the second set, `run` measures it, `cmp` compares two results, `given` uses a given
 spacing, `hs` and `hscmp` look at the hot spots, `ordq` at the wedges, `hs4` and `hs4cmp` at more
-voxels for the hot spots, `hs6` and `hs6cmp` make and compare the runs with 4, 6, 7 and 8 voxels, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
+voxels for the hot spots, `hs6` and `hs6cmp` make and compare the runs with 4, 6, 7 and 8 voxels, `hs7cmp` compares the runs with one step, `hs9` and
+`floor` make and compare the runs with a floor, `five_cli` times the five castings, `thin` the housings, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
 results in `walls_fresh_review.csv`). The first set is built
 from the shapes in [`../automatic-grid-order-2026-12-25`](../automatic-grid-order-2026-12-25/README.md), the tests of `mrf-mesh` and the castings
 of the audit.

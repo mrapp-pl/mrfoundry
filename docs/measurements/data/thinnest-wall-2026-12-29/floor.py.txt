@@ -1,0 +1,20 @@
+"""Hot spots with the wall settled on 4 voxels and a floor on the cells, against the count two finer grids agree on."""
+import json,glob,collections
+V=collections.defaultdict(dict)
+for pat in ('f?.c','g?.c','k?.c','l?.c','z?.n','x?.m'):
+    for f in glob.glob(pat):
+        for r in map(json.loads,open(f)):
+            if 'spots' in r: V['main' if pat=='x?.m' else r['var']][r['name'],r['pose']]=r
+n=lambda r:len(r['spots'])
+a,b=V['n-4'],V['n-8']; both=[k for k in a if k in b and k in V['main'] and k in V['n4']]
+ks=[k for k in both ]
+print('reference: 8 M')
+def show(name,d,ks):
+    w=lambda r:any(s in x for x in r['warnings'] for s in('hot_spot','modulus','zone'))
+    few=[k for k in ks if n(d[k])<n(b[k])]; many=[k for k in ks if n(d[k])>n(b[k])]
+    print(f'{name:12} wrong {len(few)+len(many):3} | few: warned {sum(w(d[k]) for k in few)}, silent {sum(not w(d[k]) for k in few)} | many: warned {sum(w(d[k]) for k in many)}, silent {sum(not w(d[k]) for k in many)} | {sum(d[k]["cells"] for k in ks)/len(ks)/1e6:.2f} M, {sum(d[k]["s"] for k in ks):.0f} s, max {max(d[k]["gb"] for k in ks):.2f} GB |',sorted(collections.Counter(k[0] for k in few+many).items()))
+show('main',V['main'],ks); show('rule 4',V['n4'],ks)
+for F in (1,2,4):
+    f=V['n-%g'%F]
+    if not all(k in f for k in ks): print('floor',F,'incomplete',len(f)); continue
+    show(f'floor {F:g} M',{k:V['n4'][k] if V['n4'][k]['h']<=f[k]['h'] else f[k] for k in ks},ks)
