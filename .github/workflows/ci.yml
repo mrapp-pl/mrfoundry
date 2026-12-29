@@ -108,17 +108,17 @@ jobs:
 
       # `pytest -m "not slow"` in four processes at once, one for each of the runner's four cores,
       # because no single test is slow enough to be worth tuning (#2065). Each process may use one
-      # BLAS thread: without a limit every process starts one for each core, and the parts slow
-      # each other down (#2804). The daily run on Python 3.14 (python-next.yml) has no such limit,
-      # so there the tests still run with several threads. The parts were chosen on 2026-12-29
-      # from the times of the test files in the logs of that day (#2804): app-1-solid is the
-      # mrf-app tests that match one pattern, mrf-solid and mrf-geometry, app-2 is the mrf-app
-      # tests that match another, app-3-mesh is the rest of mrf-app, mrf-mesh and mrf-cad, and
-      # others is everything else, so a new test file directly in a tests folder needs no change
-      # here. The step fails if a part fails or does not reach its summary line, or if the parts
-      # together do not select as many tests as an undivided run. Every output line starts with
-      # the name of its part. Each part lists its 20 slowest tests, to choose the parts again when
-      # their times drift apart.
+      # BLAS thread: by default every process starts one for each core, and on a Linux machine with
+      # four cores four processes were about 10 % faster with this limit (measurement in #2804).
+      # The daily run on Python 3.14 (python-next.yml, Linux only) has no such limit, so there the
+      # tests still run with several threads. The parts were chosen on 2026-12-29 from the times of
+      # the test files in the logs of that day (#2804): app-1-solid is the mrf-app tests that match
+      # one pattern, mrf-solid and mrf-geometry, app-2 is the mrf-app tests that match another,
+      # app-3-mesh is the rest of mrf-app, mrf-mesh and mrf-cad, and others is everything else, so
+      # a new test file directly in a tests folder needs no change here. The step fails if a part
+      # fails or does not reach its summary line, or if the parts together do not select as many
+      # tests as an undivided run. Every output line starts with the name of its part. Each part
+      # lists its 20 slowest tests, to choose the parts again when their times drift apart.
       # The parts write to the log at the same time, so the failed tests of one part are followed
       # by the output of the others. What failed is therefore repeated at the end of the step and
       # in the job summary (#2129).
