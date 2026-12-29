@@ -5170,8 +5170,8 @@ wall [mm]</source>
         <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach.</translation>
     </message>
     <message>
-        <source>Only the metal is shown, without the mold.</source>
-        <translation>Pokazany jest tylko metal, bez formy.</translation>
+        <source>The 3D view shows only the metal, without the mold.</source>
+        <translation>Widok 3D pokazuje tylko metal, bez formy.</translation>
     </message>
     <message>
         <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>

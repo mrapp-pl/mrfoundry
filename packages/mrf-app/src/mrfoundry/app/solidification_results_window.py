@@ -613,7 +613,7 @@ class SolidificationResultsWindow(QWidget):
         notes = [
             # The same words as NOT_VALIDATED of ``mrf solidify``.
             self.tr("Simulation of the heat flow, not compared with measured castings."),
-            self.tr("Only the metal is shown, without the mold."),
+            self.tr("The 3D view shows only the metal, without the mold."),
         ]
         if playback.stopped:
             end = time_text(time_cell(playback.end_time_s, self._decimal_point()))

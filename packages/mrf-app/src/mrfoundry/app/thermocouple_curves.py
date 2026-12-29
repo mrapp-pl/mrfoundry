@@ -98,6 +98,11 @@ _LEAST_SPAN_C: Final = 1.0
 """Least range of the temperature axis, so that rounding errors do not look like a curve."""
 _MARGIN_SHARE: Final = 0.04
 """Free share of the temperature range above and below the curves."""
+_TIME_ROUNDING: Final = 1e-9
+"""Relative difference of two times that is only rounding. The solver multiplies the length of a
+step by its number, so a step that ends at an output time can have a slightly larger time."""
+_WIDTH_SAMPLES: Final = 100
+"""Rows whose times are measured for the width of the time column."""
 _TIME_DIGITS: Final = 6
 """Fewest significant digits of a time, as in the player."""
 _TICK_DIGITS: Final = 4
@@ -146,8 +151,12 @@ def drawn_points(
 
 
 def recorded_index(times_s: NDArray[np.float64], time_s: float) -> int:
-    """The index of the last recorded time that is not after ``time_s``; 0 before the first."""
-    return max(0, int(np.searchsorted(times_s, time_s, side="right")) - 1)
+    """The index of the last recorded time that is not after ``time_s``; 0 before the first.
+
+    A time that differs from ``time_s`` only by rounding is not after it.
+    """
+    latest_s = time_s + _TIME_ROUNDING * abs(time_s)
+    return max(0, int(np.searchsorted(times_s, latest_s, side="right")) - 1)
 
 
 def axis_ticks(low: float, high: float, most: int) -> list[float]:
@@ -207,6 +216,7 @@ class ThermocouplePlot(QWidget):
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         self._curves: tuple[ThermocoupleCurve, ...] = ()
         self._range_c = (0.0, 1.0)
+        self._ends_c = (0.0, 1.0)
         self._marker_s: float | None = None
         self._pixmap: QPixmap | None = None
         self.retranslate_ui()
@@ -221,6 +231,7 @@ class ThermocouplePlot(QWidget):
             missing = max(0.0, _LEAST_SPAN_C - (high - low)) / 2.0
             margin = _MARGIN_SHARE * (high - low) + missing
             self._range_c = (low - margin, high + margin)
+            self._ends_c = (low, high)
         self.redraw()
 
     def set_marker(self, time_s: float) -> None:
@@ -245,18 +256,19 @@ class ThermocouplePlot(QWidget):
         height = self.height() - 3 * line - 3 * _GAP_PX
         for most in range(_MOST_TICKS, 1, -1):
             ticks = axis_ticks(*self._range_c, most)
-            if len(ticks) * _TICK_ROOM * line <= height:
+            if len(ticks) >= 2 and len(ticks) * _TICK_ROOM * line <= height:
                 return ticks
-        return axis_ticks(*self._range_c, 1)
+        # Too low for two round values: the lowest and the highest recorded one.
+        return sorted(set(self._ends_c))
 
     def _time_ticks(self, width: float) -> list[float]:
         metrics = self.fontMetrics()
         for most in range(_MOST_TICKS, 1, -1):
             ticks = axis_ticks(*self._time_range(), most)
             widest = max(map(metrics.horizontalAdvance, self._tick_texts(ticks)), default=0)
-            if len(ticks) * _TIME_TICK_ROOM * widest <= width:
+            if len(ticks) >= 2 and len(ticks) * _TIME_TICK_ROOM * widest <= width:
                 return ticks
-        return axis_ticks(*self._time_range(), 1)
+        return list(self._time_range())
 
     def _tick_texts(self, ticks: Sequence[float]) -> list[str]:
         digits = distinguishing_digits(ticks, _TICK_DIGITS)
@@ -621,7 +633,6 @@ class ThermocoupleTable(QTableView):
         self.setTabKeyNavigation(False)
         # All rows have one height, so a long run does not have to be measured.
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        self.verticalHeader().setFixedWidth(2 * self.fontMetrics().height())
         # The number and the mark come first, so they stay when a long name is cut.
         self.horizontalHeader().setDefaultAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -644,7 +655,7 @@ class ThermocoupleTable(QTableView):
             return
         row = recorded_index(self._model.curves[0].times_s, time_s)
         self._model.mark(row)
-        if not self.hasFocus():
+        if not self.hasFocus() or not self.currentIndex().isValid():
             self.setCurrentIndex(self._model.index(row, max(0, self.currentIndex().column())))
 
     @property
@@ -663,10 +674,28 @@ class ThermocoupleTable(QTableView):
         return text.format(number=column, name=" ".join(curve.name.split()))
 
     def _fit_columns(self) -> None:
+        """Give rows and columns the size that the font needs.
+
+        A title can be cut, a value cannot. A long run is not measured whole: of a curve the lowest
+        and the highest value count, and of the times some that are spread over the run.
+        """
+        line = self.fontMetrics().height()
+        self.verticalHeader().setFixedWidth(2 * line)
+        self.verticalHeader().setDefaultSectionSize(line + 3 * _GAP_PX)
         least, most = _COLUMN_WIDTH_PX
         header = self.horizontalHeader()
         for column in range(self._model.columnCount()):
-            header.resizeSection(column, min(max(least, header.sectionSizeHint(column)), most))
+            if column == 0:
+                last = self._model.rowCount() - 1
+                rows = np.unique(np.linspace(0, last, _WIDTH_SAMPLES).astype(int)).tolist()
+            else:
+                values = self._model.curves[column - 1].temperature_k
+                rows = [int(values.argmin()), int(values.argmax())]
+            cells = max(
+                self.sizeHintForIndex(self._model.index(row, column)).width() for row in rows
+            )
+            title = min(header.sectionSizeHint(column), most)
+            header.resizeSection(column, max(least, title, cells + 2 * _GAP_PX))
 
     def retranslate_ui(self) -> None:
         """Set every text in the current language."""
@@ -680,4 +709,6 @@ class ThermocoupleTable(QTableView):
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.LanguageChange:
             self.retranslate_ui()
+        elif event.type() == QEvent.Type.FontChange and hasattr(self, "_model"):
+            self._fit_columns()
         super().changeEvent(event)

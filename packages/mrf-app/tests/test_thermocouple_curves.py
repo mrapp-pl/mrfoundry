@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
+    from mrfoundry.app.thermocouple_curves import ThermocouplePlot
 
 pytestmark = pytest.mark.gui
 
@@ -196,6 +197,10 @@ def test_the_recorded_index_is_never_after_the_time() -> None:
     assert [recorded_index(times, t) for t in (-1.0, 0.0, 0.9, 1.0, 1.1, 2.0, 5.0)] == [
         *(0, 0, 0, 1, 1, 2, 2)
     ]
+    # The solver multiplies: 70 * 0.01 is a little more than the output time 0.7 of that step.
+    steps = np.arange(200, dtype=np.float64) * 0.01
+    assert steps[70] > 0.7
+    assert [recorded_index(steps, tenth / 10) for tenth in range(20)] == list(range(0, 200, 10))
 
 
 @pytest.mark.parametrize(
@@ -277,6 +282,130 @@ def test_the_marker_is_drawn_at_its_time(
     assert places[0] < places[1]
 
 
+@pytest.fixture
+def written(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, QPointF]]:
+    """The texts that the plot draws, with the center of the room of each."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QPainter
+
+    texts: list[tuple[str, QPointF]] = []
+
+    class Recorder(QPainter):
+        def drawText(self, room: QRectF, flags: Any, text: str) -> None:  # type: ignore[override]
+            texts.append((text, room.center()))
+            super().drawText(room, flags, text)
+
+    monkeypatch.setattr("mrfoundry.app.thermocouple_curves.QPainter", Recorder)
+    return texts
+
+
+def _plot(curves: list[ThermocoupleCurve], width_px: int, height_px: int) -> ThermocouplePlot:
+    from mrfoundry.app.thermocouple_curves import ThermocouplePlot
+
+    plot = ThermocouplePlot()
+    plot.resize(width_px, height_px)
+    plot.set_curves(curves)
+    return plot
+
+
+def _made_up(count: int) -> list[ThermocoupleCurve]:
+    times = np.linspace(0.0, 90.0, 901)
+    return [
+        ThermocoupleCurve(f"T{n}", True, times, 400.0 + 700.0 * np.exp(-times * (n + 1) / 90.0))
+        for n in range(count)
+    ]
+
+
+def test_the_axes_have_titles_with_units_and_labels_at_their_values(
+    qapp: QApplication, written: list[tuple[str, QPointF]]
+) -> None:
+    plot = _plot(_made_up(1), 700, 400)
+    plot.grab()
+    area = plot.plot_area()
+    assert {"Temperature [°C]", "Time [s]"} <= {text for text, _ in written}
+    numbers = [(text, center) for text, center in written if text.replace(".", "").isdigit()]
+    left = [(float(text), center) for text, center in numbers if center.x() < area.left()]
+    below = [(float(text), center) for text, center in numbers if center.y() > area.bottom()]
+    assert len(left) >= 3
+    assert len(below) >= 3
+    for celsius, center in left:
+        expected = plot.position(0.0, celsius + _ZERO_CELSIUS_K).y()
+        assert center.y() == pytest.approx(expected, abs=1.0)
+    for seconds, center in below[1:-1]:
+        assert center.x() == pytest.approx(plot.position(seconds, 300.0).x(), abs=1.0)
+    plot.deleteLater()
+
+
+def test_each_curve_carries_its_number(
+    qapp: QApplication, written: list[tuple[str, QPointF]]
+) -> None:
+    curves = _made_up(3)
+    plot = _plot(curves, 900, 600)
+    plot.grab()
+    area = plot.plot_area()
+    for number, curve in enumerate(curves, start=1):
+        (center,) = [
+            place for text, place in written if text == str(number) and area.contains(place)
+        ]
+        distances = [
+            abs(plot.position(time_s, kelvin).x() - center.x())
+            + abs(plot.position(time_s, kelvin).y() - center.y())
+            for time_s, kelvin in zip(curve.times_s, curve.temperature_k, strict=True)
+        ]
+        assert min(distances) <= 1.0
+    plot.deleteLater()
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0])
+def test_the_smallest_plot_has_two_temperatures(qapp: QApplication, scale: float) -> None:
+    times = np.linspace(0.0, 5.0, 50)
+    rng = np.random.default_rng(3)
+    plot = _plot(_made_up(1), 240, 140)
+    font = plot.font()
+    font.setPointSizeF(font.pointSizeF() * scale)
+    plot.setFont(font)
+    for low, span in zip(rng.uniform(300, 1500, 50), rng.uniform(2, 900, 50), strict=True):
+        plot.set_curves([ThermocoupleCurve("T", True, times, low + span * times / 5.0)])
+        assert len(plot._temperature_ticks()) >= 2
+        assert len(set(plot._tick_texts(plot._temperature_ticks()))) >= 2
+    plot.deleteLater()
+
+
+def test_the_plot_follows_the_palette(qapp: QApplication) -> None:
+    from PySide6.QtGui import QColor, QPalette
+
+    plot = _plot(_made_up(1), 400, 300)
+    plot.show()  # a hidden widget is resized, and so drawn again, by every grab
+    qapp.processEvents()
+    colors = []
+    for name in ("#ffffff", "#191919"):
+        palette = plot.palette()
+        palette.setColor(QPalette.ColorRole.Base, QColor(name))
+        plot.setPalette(palette)
+        colors.append(plot.grab().toImage().pixelColor(398, 298).name())
+    assert colors == ["#ffffff", "#191919"]
+    plot.deleteLater()
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.5, 2.0])
+def test_a_larger_font_cuts_no_value_of_the_table(qapp: QApplication, scale: float) -> None:
+    from mrfoundry.app.thermocouple_curves import ThermocoupleTable
+
+    table = ThermocoupleTable()
+    times = np.arange(400, dtype=np.float64) * 0.0123457
+    table.set_curves([ThermocoupleCurve("T", True, times, 1000.0 + times)])
+    font = table.font()
+    font.setPointSizeF(font.pointSizeF() * scale)
+    table.setFont(font)  # while the curves are shown
+    model = table.model()
+    for column in range(model.columnCount()):
+        for row in range(model.rowCount()):
+            needed = table.sizeHintForIndex(model.index(row, column))
+            assert table.columnWidth(column) >= needed.width()
+            assert table.rowHeight(row) >= needed.height()
+    table.deleteLater()
+
+
 def test_forty_curves_have_forty_lines(qapp: QApplication) -> None:
     from PySide6.QtGui import QColor, QPalette
 
@@ -332,7 +461,7 @@ def test_the_marker_and_the_values_follow_the_player(
         player.set_frame(frame)
         time_s = _frame_time_s(window)
         assert window.curves_page.plot.marker_time_s == time_s
-        row = max(index for index, recorded in enumerate(times) if recorded <= time_s)
+        row = max(i for i, recorded in enumerate(times) if recorded <= time_s * (1 + 1e-9))
         assert window.values_table.marked_row == window.values_table.currentIndex().row() == row
         celsius = [f"{value - _ZERO_CELSIUS_K:.1f}" for value in kelvin[:, row]]
         assert _items(window) == [
