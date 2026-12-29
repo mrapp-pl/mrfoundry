@@ -43,9 +43,12 @@ available memory and the names of the OpenCL devices too.
 
 ## Threads
 
-**What uses them.** One step of the analysis runs on several threads, also in the convergence check:
-the distance field, which measures the distance from each voxel to the surface of the casting. On a
-fine grid of a model with many triangles it is the longest step. The distance transforms, in the
+**What uses them.** Two parts of the analysis run on several threads. The first is the distance
+field, which measures the distance from each voxel to the surface of the casting. On a
+fine grid of a model with many triangles it is the longest step. The second is the checks for narrow
+gaps in a model of several bodies, between separate bodies and between bodies that touch or overlap.
+The convergence check uses several threads for the distance field and the gap check that belongs to
+it, but looks for separate bodies that nearly touch on one thread. The distance transforms, in the
 estimate of the thinnest wall and in the distance field of a model whose separate bodies nearly
 touch, always run on one thread, because more threads made them slower on most of the grids measured
 on one Linux computer ([measurements](../measurements/edt-threads.md)). So do not expect half the
@@ -69,8 +72,9 @@ warning.
 
 **The command line.** `mrf analyze`, `mrf run`, `mrf hot-spots` and `mrf mesh` have no option for
 the number of threads and do not read the choice made in the app: `mrf analyze` and `mrf run` use
-all available threads, as does the check of `mrf hot-spots --convergence`, and `mrf mesh`, which
-computes no distance field, runs on one. `mrf solidify` does not read the choice either: it runs on
+all available threads, as does the check of `mrf hot-spots --convergence`. `mrf mesh` computes no
+distance field; it uses all available threads only to check for narrow gaps in a model of several
+bodies, and one for the rest. `mrf solidify` does not read the choice either: it runs on
 one thread unless you give another number with `--threads`. If you run `mrf` or the app from the
 source code, the environment variable `PYTHON_CPU_COUNT` of Python sets how many threads count as
 available; `mrf hardware` then prints that number as `logical cores` too.

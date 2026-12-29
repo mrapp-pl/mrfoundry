@@ -130,8 +130,8 @@
         <translation>Wątki</translation>
     </message>
     <message>
-        <source>The distance field and the solidification simulation use this number of threads; the other steps use one.</source>
-        <translation>Pole odległości i symulacja krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.</translation>
+        <source>The distance field, the narrow gap checks of the analysis and the solidification simulation use this number of threads; the other steps use one.</source>
+        <translation>Pole odległości, sprawdzanie wąskich szczelin w analizie i symulacja krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.</translation>
     </message>
     <message>
         <source>&amp;All available threads</source>
