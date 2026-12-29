@@ -19,6 +19,7 @@ from mrfoundry.mesh.alignment import Alignment, GridLayout, _integer, _real_trip
 __all__ = [
     "GENERATOR_NAME",
     "GENERATOR_VERSION",
+    "GRID_CHECKS_VERSION",
     "VoxelGrid",
     "checked_total_volume_m3",
     "package_version",
@@ -30,6 +31,17 @@ GENERATOR_NAME = "mrfoundry.mesh.voxel_center_material_count"
 GENERATOR_VERSION = "21"
 """Version of the voxel fill and layout method. Bump it whenever the same input and
 parameters would give a different grid, so that stored provenance stays meaningful."""
+
+GRID_CHECKS_VERSION = "1"
+"""Version of the checks behind the warnings of a generated grid. Bump it when a check is added or
+finds more while the grid stays the same; a new :data:`GENERATOR_VERSION` does not replace it. The
+warnings are stored with an analysis and not found again, so this number tells that one can be
+missing there (issue #2678). Another wording needs no new version. Grids from before this number
+existed have none.
+
+The assistant checks the grids of a grid check again and leaves the notice out there. That check
+does not know a given thinnest wall or that the spacing was automatic: a new check of these needs
+the notice there, too."""
 
 
 _NO_ALIGNMENT = Alignment()
