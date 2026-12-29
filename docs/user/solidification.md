@@ -146,13 +146,12 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
   coarse.
 - A warning such as `the voxel faces between the riser and the mold have 1.2 times the area of its surface`
   comes with most round or inclined bodies. The grid shows such a surface as stairs, which have a larger
-  area, so the contact between metal and mold passes too much heat, by at most this factor. The sand
-  often limits the heat flow more than the contact, and the time then changes much less: in an example with made-up
-  materials a factor of 1.2 changed it by 2 %. To see how much it
-  matters, divide the heat transfer coefficient in a copy of the profile by the factor and compare the
-  times. Smaller voxels do not help, but a flat wall that lies along x, y or z has no stairs. When the
-  warning ends with `the ratio cannot be told from 1`, the bodies meet inside a voxel and the area is not
-  known exactly; there, smaller voxels do help.
+  area, so the contact between metal and mold passes too much heat, by at most this factor. The sand often
+  limits the heat flow more than the contact, and the time then changes much less: in an example with
+  made-up materials a factor of 1.2 changed it by 2 %. To see how much it matters, divide the heat transfer
+  coefficient in a copy of the profile by the factor and compare the times. Smaller voxels do not help, but
+  a flat wall that lies along x, y or z has no stairs. When the warning says `the ratio cannot be told from
+  1`, the bodies meet inside a voxel and the area is not known exactly; there, smaller voxels do help.
 - **Read every warning.** The most important one says that the grid is coarse for the heat that the
   sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
