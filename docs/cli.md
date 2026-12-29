@@ -217,6 +217,7 @@ modulus volume: exact, from the part of every voxel that is metal
 shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
+flat walls along the grid axes: no thickness error on the grid; these walls make up about 100 % of the surface
 timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
 total time: 0.416 s
 ```
@@ -235,6 +236,29 @@ how the volume was taken
 - `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
   line then gives the difference from the volume of the model, an error that the modulus carries. A
   warning says what to do.
+
+The `flat walls along the grid axes:` line says how thick the grid makes the walls. Only the outer
+faces of the model lie on voxel faces, so an inner wall can be up to one voxel too thick or too
+thin, although enough voxels lie across it. The line names the wall with the largest relative error:
+where it is, its true thickness, the thickness on the grid and its area. There is no limit and no
+warning: a large error of a wall with a small area can be a step that does not matter. The line also
+says how much of the surface these walls make up. The rest is not compared: curved walls, walls
+oblique to the grid, and walls beside a gap that the grid closes. When a voxel spacing down to half
+of the present one gives a smaller error, the line names it, with the largest error it leaves on
+these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
+line `flat walls missing on the grid:` then gives the number of such walls and the one with the
+largest area. The proposed voxel spacing does not take these into account. For a U profile with walls
+9 and 12 mm thick:
+
+```text
+$ mrf analyze u_profile.mrcast --spacing-mm 1.6
+...
+flat walls along the grid axes: largest thickness error 6.7 %: the wall from x = 0 to 9 mm is too thick on the grid (9 mm thick, 9.6 mm on the grid = 6 voxels, area 22.5 cm2); these walls make up about 100 % of the surface; --spacing-mm 1 would leave no error on them, with 3.7 times as many voxels
+...
+```
+
+Only `mrf analyze` prints these lines. They are not stored, so `mrf info`, the app and the report do
+not show them.
 
 The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
@@ -441,7 +465,7 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 Prints the project: name, schema version (the one stored in the file, also when it is older than
 the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `timings:`
+every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `flat walls along the grid axes:`, `timings:`
 and `total time:`), and last the state of the eleven workflow steps (see below).
 A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
@@ -498,7 +522,7 @@ declares no length unit, without `--unit`, and when the desktop app made the pro
 STEP file. A project of an STL file created before the program recorded this shows the unit alone.
 If the model is not in millimeters, import it again with `--unit`.
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last three, `flat walls along the grid axes:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
