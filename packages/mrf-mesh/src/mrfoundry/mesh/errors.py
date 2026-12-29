@@ -22,7 +22,8 @@ class NegativeMaterialError(ValueError):
 
     Every void takes its volume away once, so the overlap of two voids is taken away twice. The same
     happens in a void that runs through itself and in a part of a body that is turned inside out. A
-    whole body that is turned inside out and lies partly in another one is taken for a void of it.
+    whole body that is turned inside out is taken for a void of another one when at least half of
+    its test points lie in it (:mod:`mrfoundry.geometry.shells`).
     """
 
     def __init__(self, message: str | None = None) -> None:
