@@ -63,7 +63,9 @@ from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE, positive_length
 from mrfoundry.app.cli_gating import _require_replaceable, _same_file
 from mrfoundry.app.cli_profile import public_layer
+from mrfoundry.app.cli_sources import warning_texts_with_one_source_line
 from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import (
     MaterialLoadError,
     ResolvedMaterial,
@@ -85,9 +87,11 @@ if TYPE_CHECKING:
     # ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.app.solidification_input_file import SolidificationInputFile
     from mrfoundry.app.solidification_rows import EstimateRows, SolidificationRows, TimeCell
+    from mrfoundry.core.validity import RuleWarning
+    from mrfoundry.geometry import ImportWarning
     from mrfoundry.geometry.model_readers import ReaderRegistry
     from mrfoundry.mesh import MaterialDomain, OpenTop
-    from mrfoundry.project import LoadedProject
+    from mrfoundry.project import AnalysisWarning, LoadedProject
     from mrfoundry.solid import LiquidRegions, OuterCondition
     from mrfoundry.workflow import (
         CutOffPockets,
@@ -181,6 +185,17 @@ _MAX_POCKET_LINES: Final = 10
 """Pockets that are printed; the number of the others is said."""
 
 _KELVIN: Final = re.compile(r"\d K\b")
+
+_SOURCE_FIELDS: Final[Mapping[str, tuple[str, str]]] = {
+    "pour_temperature_k": ("pour temperature", "pour_temperature_k"),
+    "mold_temperature_k": ("mold temperature", "mold_temperature_k"),
+}
+"""For the quantity of a warning about a missing source: the name of the value on its ``input`` line
+and its field in the input file."""
+
+_SOURCE_REMEDY: Final = (
+    "enter the BibTeX key of the source in the source_keys of the field in parentheses"
+)
 
 _RESULT_DIGITS: Final = 4
 """Digits of a calculated temperature, as of the times and volumes in the rows."""
@@ -356,7 +371,7 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
     if output is not None:
         _require_room(output, prepared, given)
 
-    shown = _unique(warning.message for warning in (*bodies.warnings, *prepared.warnings))
+    shown = _shown_texts([*bodies.warnings, *prepared.warnings])
     _print_warnings(shown, err)
     assert resolver is not None  # without one, the materials are missing
     assert resolver.materials is not None  # the same
@@ -365,7 +380,7 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
         [
             *input_lines(given, bodies.bodies, prepared.domain.open_tops),
             *material_lines(given, prepared.domain.domain, resolver.materials),
-            f"casting size in voxels: {_size(casting_size_m(prepared.domain.domain))}",
+            f"casting size on the voxel grid: {_size(casting_size_m(prepared.domain.domain))}",
             f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm",
             *estimate_lines(
                 estimate_rows(prepared.estimate), may_end_earlier=given.stop_when_solid
@@ -637,6 +652,14 @@ def _unique(texts: Iterable[str]) -> tuple[str, ...]:
     Two inputs can have the same warning, such as two temperatures of one draft profile.
     """
     return tuple(dict.fromkeys(_in_file_words(text) for text in texts))
+
+
+def _shown_texts(
+    warnings: Iterable[AnalysisWarning | ImportWarning | RuleWarning],
+) -> tuple[str, ...]:
+    """The texts of ``warnings`` to print, with one line for the temperatures without a source."""
+    lines = warning_texts_with_one_source_line(warnings, _SOURCE_FIELDS, remedy=_SOURCE_REMEDY)
+    return _unique(text for _, text in lines)
 
 
 def _print_warnings(texts: Sequence[str], err: TextIO) -> None:
@@ -939,7 +962,7 @@ class _ProgressLine:
 
 def warning_texts(run: SolidificationRun) -> tuple[str, ...]:
     """The warnings of ``run`` in the words of the input file, each once."""
-    return _unique(warning.message for warning in run.warnings)
+    return _shown_texts(run.warnings)
 
 
 # --- text -----------------------------------------------------------------------------------
@@ -1002,7 +1025,11 @@ def _condition(condition: OuterCondition) -> str:
         return (
             f"{_shown(condition.heat_transfer_coefficient_w_per_m2_k)} W/(m2*K), environment "
             f"{_temperature(condition.environment_temperature_k)}, "
-            + ("no source" if "TODO" in condition.source else f"source {condition.source}")
+            + (
+                "no source"
+                if is_placeholder_key(condition.source)
+                else f"source {condition.source}"
+            )
         )
     return "plane of symmetry" if isinstance(condition, SymmetryPlane) else "adiabatic"
 
@@ -1169,6 +1196,7 @@ def _outcome(rows: SolidificationRows) -> str:
 def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> list[str]:
     """The printed lines of a result, without its warnings and the voxel size."""
     from mrfoundry.workflow import compare_risers_with_casting
+    from mrfoundry.workflow.solidification import SEPARATE_CASTINGS_QUANTITY
 
     inputs = run.provenance["inputs"]
     lines = [
@@ -1205,8 +1233,9 @@ def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> li
         else:
             text = f"{body.unfinished_percent} % not solid at the end"
         lines.append(f"{label} {text}, volume {body.volume_cm3} cm3")
+    separate = any(w.quantity == SEPARATE_CASTINGS_QUANTITY for w in run.warnings)
     for comparison in compare_risers_with_casting(run.bodies, run.result.end_time_s):
-        early = comparison.describe_early()
+        early = comparison.describe_early(separate_castings=separate)
         if early is not None:
             lines.append(f"note on body {comparison.name}: {early}")
     if rows.last_place is not None:

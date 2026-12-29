@@ -249,8 +249,8 @@
         <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
     </message>
     <message>
-        <source>The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, or a part runs through itself. In CAD, join voids that overlap into one, keep every void inside its body and repair parts that run through themselves. Then import the model again.</source>
-        <translation>Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę albo część przechodzi przez samą siebie. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by każda pustka leżała wewnątrz swojej bryły, i napraw części, które przechodzą przez same siebie. Potem zaimportuj model ponownie.</translation>
+        <source>The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void. In CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out. Then import the model again.</source>
+        <translation>Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę, część przechodzi przez samą siebie albo bryła jest wywrócona na drugą stronę i liczy się jak pustka. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by każda pustka leżała wewnątrz swojej bryły, napraw części, które przechodzą przez same siebie, i odwróć bryły wywrócone na drugą stronę. Potem zaimportuj model ponownie.</translation>
     </message>
     <message>
         <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>
@@ -488,6 +488,10 @@
         <translation>Dalsze szczeliny na tej drodze: {count}.</translation>
     </message>
     <message>
+        <source>But zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies. If it is meant to feed this casting, do not pad a neck: merge them in CAD and repeat the analysis.</source>
+        <translation>Jednak strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami. Jeśli ma zasilać ten odlew, nie pogrubiaj przewężenia: połącz bryły w programie CAD i powtórz analizę.</translation>
+    </message>
+    <message>
         <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
         <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
     </message>
@@ -510,6 +514,14 @@
     <message>
         <source>Result: every hot spot has a counterpart on the other grid and its position converged: the offset is within its limit. The shift can be larger than the limit where the geometry does not fix one position, for example on the mid-plane of a plate.</source>
         <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
+    </message>
+    <message>
+        <source>The grid at h has warnings: {count}.</source>
+        <translation>Ostrzeżenia o siatce przy h: {count}.</translation>
+    </message>
+    <message>
+        <source>Result: no difference found, but not confirmed, because the check has warnings: a hot spot that neither grid resolves is missing on both. Every hot spot has a counterpart on the other grid, with an offset within its limit.</source>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, ponieważ sprawdzenie ma ostrzeżenia: na obu siatkach może brakować gorącego węzła, którego żadna z nich nie rozróżnia. Każdy gorący węzeł ma odpowiednik na drugiej siatce, a odsunięcie mieści się w granicy.</translation>
     </message>
     <message>
         <source>Result: the necks depend on the grid.</source>
@@ -570,6 +582,10 @@
     <message>
         <source>Result: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
         <translation>Wynik: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>Result: no difference found, but not confirmed, like the hot spots on the two grids: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
     </message>
     <message>
         <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>
@@ -3418,6 +3434,30 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Zapisano raport: {file}</translation>
     </message>
     <message>
+        <source>Another program changed the project file {name} while it was open here. The report {report} was made from the file, so it differs from this window.</source>
+        <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Raport {report} powstał z pliku, więc różni się od tego okna.</translation>
+    </message>
+    <message>
+        <source>The report has the values of the file for these settings:</source>
+        <translation>Te ustawienia mają w raporcie wartości z pliku:</translation>
+    </message>
+    <message>
+        <source>The window keeps its values. File &gt; Save takes over a setting changed only in the file, and asks about one changed both in this window and in the file.</source>
+        <translation>Okno zachowuje swoje wartości. Plik &gt; Zapisz przejmuje ustawienie zmienione tylko w pliku, a o zmienione zarówno w tym oknie, jak i w pliku pyta.</translation>
+    </message>
+    <message>
+        <source>To get the mold top, parting plane or alloy of this window into the report, use File &gt; Save, set it again if the save took over the value of the file, save, and export the report again.</source>
+        <translation>Aby w raporcie znalazły się góra formy, płaszczyzna podziału lub stop z tego okna, użyj Plik &gt; Zapisz, ustaw je ponownie, jeśli zapis przejął wartość z pliku, zapisz i wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The report does not contain the analysis shown in the window, because it is no longer in the file. To get it into the report, use File &gt; Save, which stores it again, and then export the report again.</source>
+        <translation>Raport nie zawiera analizy pokazanej w oknie, bo nie ma jej już w pliku. Aby znalazła się w raporcie, użyj Plik &gt; Zapisz, co zapisze ją ponownie, a potem wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Report differs from the window</source>
+        <translation>Raport różni się od okna</translation>
+    </message>
+    <message>
         <source>Cannot save project</source>
         <translation>Nie można zapisać projektu</translation>
     </message>
@@ -4073,8 +4113,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
-        <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface is not that of the union. If a body inside another one is meant as a void, its normals must point into the void, or it is filled with metal; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
-        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Separate bodies of the model overlap; the analysis uses the union of the bodies, but the volume of the surface is not that of the union. A body whose normals point inwards can count as a void and is then cut out of the metal: if a void is meant as a body, reverse its normals. If a body inside another one is meant as a void, its normals must point into the void, or it is filled with metal; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
+        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa sumy brył, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Bryła, której normalne są skierowane do wewnątrz, może zostać uznana za pustkę i jest wtedy wycięta z metalu: jeśli pustka ma być bryłą, odwróć jej normalne. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. The analysis counts metal that is there twice only once, but the modulus is wrong where a part is turned inside out. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>

@@ -12,7 +12,7 @@ was filled from:
   (inside count times cell volume) from the volume enclosed by the surface mesh. It catches
   thin walls that carry a large share of the volume, such as an open housing. Where
   separate bodies overlap, both volumes count the overlap once per body (the stacked
-  volume of :class:`~mrfoundry.mesh.voxelize.MaterialFill` and the body volumes of the
+  volume of :class:`~mrfoundry.mesh.voxelization.MaterialFill` and the body volumes of the
   surface mesh), so an overlap is not taken for a lost wall.
 * **Surface.** The share of the surface area with no voxel inside the solid in the
   3 x 3 x 3 voxel neighborhood of the voxel that contains it. It catches thin walls that
@@ -477,7 +477,12 @@ class _Boundary:
         those on a face between voids, which has no material on either side."""
         if self._between_voids is None:
             return np.ones(len(samples), dtype=bool)
-        flags: NDArray[np.bool_] = ~self._between_voids(self._points[samples], self._index[samples])
+        flags = np.ones(len(samples), dtype=bool)
+        # A point on the boundary of the material has material on one side: ``between_voids`` is
+        # never true where ``on_boundary`` is.
+        asked = np.flatnonzero(~(self._known[samples] & self._value[samples]))
+        points = samples[asked]
+        flags[asked] = ~self._between_voids(self._points[points], self._index[points])
         return flags
 
 
@@ -701,7 +706,11 @@ def _section_thicknesses(
     met = np.full(len(asked), -1, dtype=np.int64)
     met_diameter = np.full(len(asked), np.inf)
     met_cosine = np.zeros(len(asked))
-    groups = _facing_groups(inward, facing, normals, OPPOSITE_FACE_ANGLE_RAD)
+    groups = []
+    for members, queries, axis in _facing_groups(inward, facing, normals, OPPOSITE_FACE_ANGLE_RAD):
+        near = _within_reach(at[queries], normals[queries], ball_radius_m, points[members], axis)
+        if near is not None:
+            groups.append((members[near[1]], queries[near[0]]))
     for stride, (members, queries) in itertools.product(_SEARCH_STRIDES, groups):
         candidates = members[::stride]
         tree = cKDTree(points[candidates])
@@ -752,14 +761,55 @@ def _section_thicknesses(
     return thin, thickness[thin], met_cosine[thin]
 
 
+def _within_reach(
+    at: NDArray[np.float64],
+    normals: NDArray[np.float64],
+    ball_radius_m: float,
+    targets: NDArray[np.float64],
+    axis: NDArray[np.float64],
+) -> tuple[NDArray[np.int64], NDArray[np.int64]] | None:
+    """The balls touching the surface at ``at`` and the targets that can lie in each other.
+
+    A ball is ruled out when it ends before the first target or begins after the last one, along
+    ``axis``, the mean normal of the targets, or along a coordinate axis; then a target in the same
+    way. The targets are mostly the samples of one flat face and the balls stand on another one,
+    out of reach, so this leaves few of them, and searching a tree for each takes far longer. No
+    ball is ruled out that holds a target, nor a target in a ball.
+
+    Returns:
+        The positions of the balls and of the targets that are left; ``None`` when none are.
+    """
+    # Far above the rounding of the products.
+    largest_m = float(max(abs(end) for x in (at, targets) for end in (x.min(), x.max())))
+    margin_m = ball_radius_m + 2.0**7 * float(np.finfo(np.float64).eps) * largest_m
+    balls = np.arange(len(at))
+    left = np.arange(len(targets))
+    centers = at + ball_radius_m * normals
+    for k in range(-1, 3):
+        across = centers @ axis if k < 0 else centers[balls, k]
+        along = targets @ axis if k < 0 else targets[left, k]
+        kept = (across >= along.min() - margin_m) & (across <= along.max() + margin_m)
+        if not kept.any():
+            return None
+        balls, across = balls[kept], across[kept]
+        low, high = across.min() - margin_m, across.max() + margin_m
+        # Of a wall thinner than a ball all targets are left, millions of them on a fine grid.
+        if along.min() < low or along.max() > high:
+            left = left[(along >= low) & (along <= high)]
+            if not len(left):
+                return None
+    return balls, left
+
+
 def _facing_groups(
     inward: NDArray[np.float64],
     facing: NDArray[np.int64],
     normals: NDArray[np.float64],
     max_angle_rad: float,
-) -> list[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+) -> list[tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]]:
     """The facing points grouped by their inward normal, each group with the asked points
-    (positions in ``normals``) that it can face; groups that face none are left out.
+    (positions in ``normals``) that it can face and its mean normal; groups that face none are left
+    out.
 
     A point next to a box edge has the other face of the edge in its ball, often with far
     more samples than the facing one. Those never face it, and in a group of their own they
@@ -777,7 +827,7 @@ def _facing_groups(
         angle = np.arccos(np.clip(-(normals @ axis), -1.0, 1.0))
         queries = np.flatnonzero(angle <= max_angle_rad + spread + _ANGLE_MARGIN_RAD)
         if len(queries):
-            groups.append((members, queries))
+            groups.append((members, queries, axis))
     return groups
 
 
@@ -873,7 +923,7 @@ def check_fill(
             known, to leave the volume measure out.
         voxel_volume_m3: The voxel volume to compare, counted the same way as
             ``mesh_volume_m3`` (the stacked volume of
-            :class:`~mrfoundry.mesh.voxelize.MaterialFill`); by default the volume of the
+            :class:`~mrfoundry.mesh.voxelization.MaterialFill`); by default the volume of the
             inside voxels of ``grid``.
         inward_normals: Unit normal of every triangle, pointing into the material, shape
             ``(n, 3)``; ``None`` when the material side is not known (the thin-section

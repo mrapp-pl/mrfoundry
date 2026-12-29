@@ -1,11 +1,13 @@
 """Tests of the closed shells of a surface mesh: roles, material volume and overlaps."""
 
 import copy
+import functools
 import gc
 import itertools
 import pickle
 import weakref
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 import numpy as np
 import pytest
@@ -25,7 +27,9 @@ from mrfoundry.geometry.shells import (
     find_shells,
     on_material_boundary,
     overlapping_shells,
+    with_known_shells,
 )
+from mrfoundry.project import ProvenanceStep
 
 Part = tuple[np.ndarray, np.ndarray]
 
@@ -682,6 +686,49 @@ def test_correct_riser_sunk_into_an_inverted_casting_stays_a_body() -> None:
     assert _codes(mesh) == {ImportWarningCode.INVERTED, ImportWarningCode.OVERLAPPING_SHELLS}
 
 
+@pytest.mark.parametrize("inward", [False, True])
+def test_a_body_that_counts_as_a_void_is_named_as_cut_out(inward: bool) -> None:
+    # Issue #3030: with normals inwards the second box is taken for a void and cut out, while the
+    # text said that the analysis uses the union.
+    mesh = _mesh(
+        _box([0.0] * 3, [0.06] * 3), _box([0.04, 0.02, 0.02], [0.08, 0.04, 0.04], inward=inward)
+    )
+    roles = [shell.role for shell in find_shells(mesh).shells]
+    assert roles == [ShellRole.BODY, ShellRole.VOID if inward else ShellRole.BODY]
+    (warning,) = check_surface_mesh(mesh, source_unit="mm")
+    assert warning.code is ImportWarningCode.OVERLAPPING_SHELLS
+    text = "1 of them counts as a void because of the direction of its normals"
+    assert (text in warning.message) is inward
+    assert ("if one is meant as a body, reverse its normals" in warning.message) is inward
+
+
+def test_two_voids_that_overlap_are_named_as_such() -> None:
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.02] * 3, [0.06] * 3, inward=True),
+        _box([0.05] * 3, [0.08] * 3, inward=True),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="mm")
+    assert "2 of them count as voids" in warning.message
+
+
+def test_an_inverted_body_larger_than_the_correct_one_does_not_blame_the_whole_surface() -> None:
+    # Like the boxes of issue #2964, without common edges. Turning the whole surface would cut the
+    # first box out instead.
+    mesh = _mesh(
+        _box([0.0, 0.02, 0.03], [0.01, 0.05, 0.05]),
+        _box([0.001, 0.029, 0.031], [0.021, 0.049, 0.049], inward=True),
+    )
+    (warning,) = (
+        w
+        for w in check_surface_mesh(mesh, source_unit="mm")
+        if w.code is ImportWarningCode.INVERTED
+    )
+    assert "reverse the normals of that body in CAD, not those of the whole surface" in (
+        warning.message
+    )
+
+
 def test_inverted_hollow_body_next_to_a_correct_one_is_not_flipped() -> None:
     # The void lies inside the inverted body, but the small correct body does not, so the model
     # is not inverted as a whole and keeps the roles of the file: the void counts as a body.
@@ -983,6 +1030,57 @@ def test_the_kept_broad_phase_does_not_change_the_point_in_shell_test(
     assert 0 < np.count_nonzero(plain) < len(points)
     np.testing.assert_array_equal(kept, plain)
     assert (shell.columns is None) == (max_entries is not None)
+
+
+@pytest.mark.parametrize("chunk", [None, 100], ids=["one-chunk", "chunks"])
+def test_a_shell_of_few_triangles_gives_the_same_result_without_a_grid(
+    monkeypatch: pytest.MonkeyPatch, chunk: int | None
+) -> None:
+    # Points in, on and around two boxes that overlap, in one shell.
+    vertices, faces = _box_100mm()
+    both = np.vstack([vertices, vertices + np.array([0.02, 0.05, 0.03])])
+    joined = np.vstack([faces, faces + len(vertices)])
+    assert len(joined) <= shells_module._FEW_TRIANGLES
+    shell = shells_module._ShellGeometry(both, joined, both[joined], 2e-3)
+    random = np.random.default_rng(2711).uniform(-0.02, 0.17, (3000, 3))
+    points = np.concatenate([random, both])
+    if chunk is not None:
+        monkeypatch.setattr(shells_module, "_PAIR_CHUNK", chunk)
+        monkeypatch.setattr(shells_module, "_BOX_PAIR_CHUNK", chunk)
+    direct = shells_module._enclosures(points, shell, 1.0)
+    monkeypatch.setattr(shells_module, "_FEW_TRIANGLES", 0)
+    np.testing.assert_array_equal(direct, shells_module._enclosures(points, shell, 1.0))
+    assert set(direct.tolist()) == {0, 1, 2}
+
+
+def test_the_material_count_is_the_sum_over_all_shells() -> None:
+    # Points in no order, some on the boxes of the shells, some outside all of them.
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.02] * 3, [0.06] * 3, inward=True),
+        _box([0.04] * 3, [0.08] * 3, inward=True),
+        _box([0.05, 0.05, 0.05], [0.2, 0.07, 0.07]),
+    )
+    boundary = MaterialBoundary(mesh, find_shells(mesh))
+    random = np.random.default_rng(2711).uniform(-0.02, 0.22, (3000, 3))
+    points = np.concatenate([random, mesh.vertices_m, [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]])
+    expected = np.zeros(len(points), dtype=np.int64)
+    for role_sign, geometry in boundary._shells:
+        expected += role_sign * shells_module._enclosures(points, geometry, mesh.diagonal_m)
+    np.testing.assert_array_equal(boundary._material_count(points), expected)
+    assert set(expected.tolist()) == {-1, 0, 1, 2}
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_a_point_that_is_not_finite_is_an_error_between_voids(value: float) -> None:
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.02] * 3, [0.06] * 3, inward=True),
+        _box([0.04] * 3, [0.08] * 3, inward=True),
+    )
+    boundary = MaterialBoundary(mesh, find_shells(mesh))
+    with pytest.raises(ValueError, match="points must be finite"):
+        boundary.between_voids(np.array([[value, 0.05, 0.05]]), np.array([12]))
 
 
 def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:
@@ -1436,6 +1534,41 @@ def test_broken_mesh_of_many_shells_is_counted_without_the_shell_tests(
     assert f"the surface has {count} separate shells" in warning.message
 
 
+@pytest.mark.parametrize("cap", [64, 4_000_000])
+@pytest.mark.parametrize("chunk", [1, 50, 2_000_000])
+@pytest.mark.parametrize("tolerance_m", [0.0, 0.05])
+def test_box_pairs_come_once_each(
+    tolerance_m: float, chunk: int, cap: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Boxes over many cells share more than one cell with each other (issue #2695).
+    monkeypatch.setattr(shells_module, "_BOX_PAIR_CHUNK", chunk)
+    monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", cap)
+    rng = np.random.default_rng(7)
+
+    def boxes() -> np.ndarray:
+        corner = rng.random((150, 3))
+        # Small and large ones, some flat or thin along an axis.
+        sides = rng.random((150, 3)) ** rng.choice([1.0, 8.0], (150, 3))
+        sides *= rng.choice([1.0, 0.1, 0.0], (150, 3))
+        return np.stack([corner, corner + sides], axis=1)
+
+    total = 0
+    for _ in range(10):
+        a, b = boxes(), boxes()
+        found = [
+            pair
+            for pa, pb in shells_module._box_pairs(a, b, tolerance_m)
+            for pair in zip(pa.tolist(), pb.tolist(), strict=True)
+        ]
+        meet = (a[:, None, 0] <= b[None, :, 1] + tolerance_m) & (
+            b[None, :, 0] <= a[:, None, 1] + tolerance_m
+        )
+        expected = np.argwhere(meet.all(axis=2)).tolist()
+        assert sorted(found) == [tuple(pair) for pair in expected]
+        total += len(expected)
+    assert total > 500
+
+
 def test_box_pairs_with_boxes_that_share_no_grid_cell() -> None:
     # Random small boxes: many of the pairs of sets have no two boxes in one cell.
     rng = np.random.default_rng(2190)
@@ -1540,3 +1673,28 @@ def test_kept_shells_are_not_used_once_the_mesh_can_change() -> None:
     mesh.vertices_m.setflags(write=True)
     mesh.vertices_m[:] *= 2.0
     assert find_shells(mesh).shells[0].volume_m3 == pytest.approx(8.0 * before)
+
+
+def test_shells_are_shared_only_between_meshes_with_the_same_arrays() -> None:
+    box = trimesh.creation.box((1.0, 1.0, 1.0))
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+    others = [
+        SurfaceMesh(2.0 * mesh.vertices_m, mesh.faces),
+        SurfaceMesh(mesh.vertices_m, mesh.faces[:, ::-1].copy()),
+    ]
+    find_shells(mesh)
+    for other, volume_m3 in zip(others, (8.0, -1.0), strict=True):
+        with pytest.raises(ValueError, match="share"):
+            with_known_shells(mesh, functools.partial(copy.copy, other))
+        assert find_shells(other).shells[0].volume_m3 == pytest.approx(volume_m3)
+
+
+def test_the_record_of_an_import_keeps_no_shells_of_arrays_that_can_be_written_to() -> None:
+    box = trimesh.creation.box((1.0, 1.0, 1.0))
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+    assert find_shells(mesh).shells[0].volume_m3 == pytest.approx(1.0)
+    mesh.vertices_m.setflags(write=True)
+    mesh.vertices_m[:] *= 2.0
+    step = ProvenanceStep(name="import", timestamp=datetime(2026, 12, 4, tzinfo=UTC), parameters={})
+    imported = mesh.with_import("mm", step)
+    assert find_shells(imported).shells[0].volume_m3 == pytest.approx(8.0)

@@ -124,6 +124,29 @@ def test_a_void_drawn_twice_that_leaves_no_volume_is_named(spacing_m: float | No
         generate_voxel_grid(mesh, spacing_m)
 
 
+@pytest.mark.parametrize("spacing_m", [0.005, None])
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_a_body_turned_inside_out_that_is_larger_than_the_other_is_named(
+    order: tuple[int, int], spacing_m: float | None
+) -> None:
+    # The second box faces inwards and has half of its points in the first one, so it counts as a
+    # void, which is larger than the body (issue #2964). It was an error about "-16.0 cells".
+    boxes = [
+        trimesh.creation.box(bounds=bounds)
+        for bounds in ([[0, 20, 30], [10, 50, 50]], [[0, 30, 30], [20, 50, 50]])
+    ]
+    boxes[1].invert()
+    parts = [boxes[i] for i in order]
+    mesh = SurfaceMesh.from_arrays(
+        np.vstack([part.vertices for part in parts]) * 1e-3,
+        np.vstack([parts[0].faces, parts[1].faces + 8]),
+        merge_vertices=False,
+    )
+
+    with pytest.raises(NegativeMaterialError, match="a body is turned inside out"):
+        generate_voxel_grid(mesh, spacing_m)
+
+
 # Layouts of 8 x 8 x 8 cells whose cell volume underflows to 0 (1e-120 m) or overflows to
 # inf (1e120 m), with a scale for the 1 mm to 9 mm box that the fill runs on: at these
 # scales the fill overflows in its edge functions when nothing stops it first.

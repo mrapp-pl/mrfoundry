@@ -138,7 +138,7 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
   may still not [reach all of it](#metal-that-no-riser-reaches). **Give each riser a model file of its
   own:** two risers in one file have one time, that of the last one of them. The same holds for two castings in one
   model: a riser can then be called solid before the casting although its own casting was solid first. A
-  warning before the run says so.
+  warning before the run and the note say so.
 - `last place to freeze:` gives a point in the coordinates of the model. In the casting it is a place
   that the riser may not feed; in a riser it is where you want it.
 - A chill changes the time of the casting only if it cools the place that freezes last. To see what it
@@ -299,7 +299,7 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 #mold_temperature_k = { value = ..., source_keys = ["..."] }  # without it: that of the profile
 #alloy_id = "..."                # without it: the alloy of the project
 #mold_type = "..."               # for values of the profile that depend on it
-#spacing_m = ...                 # voxel edge; without it: chosen from the thinnest wall
+#spacing_m = ...                 # voxel edge; without it: chosen from the thinnest wall and the cell limit
 #thinnest_wall_m = ...           # a known wall, instead of the estimate of the program
 #stop_when_solid = ...           # false goes on to end_time_s when all metal is solid
 #output_times_s = [..., ...]     # times at which the fields are stored as well
@@ -338,7 +338,9 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 | `inputs are missing in ...` | Each line below it is one value for the input file, or material data for the profile. |
 | `... the run goes from ... K; nothing is extrapolated` | A temperature is outside the material tables of the profile. Often it was written in °C. |
 | `the pouring temperature ... must be above the liquidus` | The same, or the wrong alloy is set in the project. |
-| `... would have ... cells` | The voxels are too small, the sand thickness was written in mm, or a body or the casting has the wrong unit. |
+| `... would have ... cells` | The voxels are too small, the sand thickness was written in mm, or a body or the casting has the wrong unit. If all of them are right, give the `spacing_m` that the message names, or a larger one. |
+| `the cell limit ... forces a voxel spacing of ...` | A warning: with the mold, the voxel size that suits the thinnest wall needs more voxels than the program allows, so it took about the finest that fits. Such a run can take hours: look at the estimate, and give a larger `spacing_m` if it is too long. |
+| `... the finest spacing that fits ... leaves only ... voxels across the thinnest wall` | The casting is large for its thin walls. Less sand helps a little. If the message calls the wall an estimate and you know the wall, give it as `thinnest_wall_m`. If it names a core or a chill, cut that body to the region around the casting. With a `spacing_m` of your own the run starts, but thin walls can then be missing on the grid. |
 | `the domain cuts off ... cells` | A chill, a sleeve or a core is thicker than the sand. `sand_thickness_m` is measured from the metal: make it larger than the thickest of them. |
 | `body '...' has no cell in the domain` | The body lies outside the mold: its `unit` is wrong, or it has other coordinates than the casting. |
 | `on the grid these bodies have no contact with the casting` | The `unit` or the coordinates of the body are wrong, or the drawing leaves a gap. A riser that does not touch the casting cannot feed it. |

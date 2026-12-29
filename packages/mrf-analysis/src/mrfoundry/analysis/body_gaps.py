@@ -30,10 +30,20 @@ because the grid kept its body apart from that of the riser (issue #2681). This 
   :func:`riser_gaps` gives these, without the gaps that a route or an unfed zone names already. A
   gap that the grid kept open counts when a piece on either side of it has a riser zone. The zones
   named are those at the gap, so neither has to be the riser zone.
+* **A riser farther away.** :func:`~mrfoundry.mesh.near_bodies.near_bodies` lists gaps below two
+  voxel edges. Whether a drawn riser touches its casting does not depend on the voxel edge, so no
+  riser may drop out because the grid is fine. :func:`with_far_risers` adds the gap, of any width,
+  from a body that has nothing but riser zones to the nearest one with a zone to feed, and from a
+  body with nothing but unfed zones to the nearest one with a riser zone. The first only where no
+  such body is near, the second only where nothing is. There is no limit on the width: whether a
+  body is meant as the riser of another one cannot be told from their distance, so the distance is
+  given and the engineer decides. A body with both a riser zone and another zone looks like a
+  casting with its own riser, so its gap to a fed casting is given only when the two are near.
 """
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -45,6 +55,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.mesh.alignment import coordinate_band_voxels
+from mrfoundry.mesh.near_bodies import nearest_bodies
 from mrfoundry.mesh.surface_distance import nearest_triangle
 
 if TYPE_CHECKING:
@@ -63,6 +74,7 @@ __all__ = [
     "mesh_bodies",
     "riser_gaps",
     "route_gaps",
+    "with_far_risers",
     "zone_nearest",
 ]
 
@@ -135,7 +147,7 @@ class RiserGap:
 
 @dataclass(frozen=True)
 class KeptApartBody:
-    """A body near that of an unfed zone, which the voxel grid keeps apart from it.
+    """A body next to that of a zone without a riser, which the voxel grid keeps apart from it.
 
     Attributes:
         zone: The zone of that body nearest to the gap, of its riser zones if it has some.
@@ -485,13 +497,22 @@ def zone_nearest(
     middle = [int(np.argmin(np.abs(c - p))) for c, p in zip(centers_m, place_m, strict=True)]
     reach = 1
     while True:
-        # The gap is narrow, so the zones at it are found in the first small boxes.
+        # Most gaps are narrow, so the zones at them are found in the first small boxes.
         box = tuple(slice(max(0, m - reach), m + reach + 1) for m in middle)
         index = np.argwhere(np.isin(zones[box], sorted(wanted)))
         if len(index):
             break
         assert reach < max(zones.shape)  # every zone has voxels
         reach *= 2
+    # A voxel outside the box can be nearer than one in its corner, by up to the diagonal.
+    corner_m = math.hypot(*((reach + 1) * edge_m for edge_m in field.grid.spacing_m))
+    box = tuple(
+        slice(max(0, m - more), m + more + 1)
+        for m, more in zip(
+            middle, (math.ceil(corner_m / edge) + 1 for edge in field.grid.spacing_m), strict=True
+        )
+    )
+    index = np.argwhere(np.isin(zones[box], sorted(wanted)))
     offsets_m = [
         c[part][index[:, axis]] - place_m[axis]
         for axis, (c, part) in enumerate(zip(centers_m, box, strict=True))
@@ -516,25 +537,89 @@ def _groups(
     return group, zones_of
 
 
+def with_far_risers(
+    field: DistanceField,
+    body_of_face: NDArray[np.int64],
+    pairs: Sequence[NearBodies],
+    body_of_zone: Sequence[int],
+    risers: Collection[int],
+) -> tuple[NearBodies, ...]:
+    """The pairs, and those of the risers that stand farther from the casting (module docstring).
+
+    Args:
+        field: The distance field with its mesh.
+        body_of_face: From :func:`mesh_bodies`.
+        pairs: The near bodies, with those that the grid joins marked.
+        body_of_zone: The body of the hot spot of the zones 1, 2, ...
+        risers: The riser zones.
+    """
+    group, zones_of = _groups(pairs, body_of_zone)
+    bodies_of: dict[int, set[int]] = {}
+    for body in body_of_zone:
+        bodies_of.setdefault(int(group[body]), set()).add(body)
+    for pair in pairs:
+        for body in pair.bodies:
+            if int(group[body]) in bodies_of:
+                bodies_of[int(group[body])].add(body)
+    fed = {piece for piece, zones in zones_of.items() if any(zone in risers for zone in zones)}
+    to_feed = {piece for piece, zones in zones_of.items() if any(z not in risers for z in zones)}
+    apart = {frozenset(int(group[body]) for body in pair.bodies) for pair in pairs}
+    # A body too thin for a voxel has no zone.
+    apart = {two for two in apart if len(two) == 2 and two <= zones_of.keys()}
+
+    def nearest(sources: Iterable[int], targets: Collection[int]) -> tuple[NearBodies, ...]:
+        """From each of these pieces, the narrowest gap to one of the others."""
+        others = set().union(*(bodies_of[piece] for piece in targets))
+        wanted = [(bodies_of[piece], others) for piece in sorted(sources)] if others else []
+        assert field.surface_mesh is not None  # it gave body_of_face
+        return nearest_bodies(field.surface_mesh, field.grid, body_of_face, wanted)
+
+    risers_alone = (
+        piece
+        for piece in fed - to_feed
+        if not any(frozenset((piece, other)) in apart for other in to_feed)
+    )
+    far = nearest(risers_alone, to_feed)
+    apart |= {frozenset(int(group[body]) for body in pair.bodies) for pair in far}
+    far += nearest((p for p in to_feed - fed if not any(p in two for two in apart)), fed)
+    return (*pairs, *far)
+
+
 def kept_apart_neighbors(
     pairs: Sequence[NearBodies],
     body_of_zone: Sequence[int],
     unfed: Iterable[int],
     risers: Collection[int],
     nearest: Callable[[Collection[int], tuple[float, float, float]], int],
+    fed: Iterable[int] = (),
 ) -> dict[int, KeptApartBody]:
-    """For the unfed zones that have one, the near body that the grid keeps apart from theirs.
+    """For the zones that have one, the body that the grid keeps apart from theirs.
+
+    An unfed zone waits for any riser, so it gets the nearest one to its piece. A fed zone gets only
+    a riser that stands at the zone itself, the one of its piece nearest to the gap: a riser over
+    another part of the casting is no reason not to pad a neck here.
 
     Args:
-        pairs: The near bodies.
+        pairs: The near bodies, and the far ones of :func:`with_far_risers`.
         body_of_zone: The body of the hot spot of the zones 1, 2, ...
         unfed: The zones without a route.
         risers: The riser zones.
         nearest: Which of some zones is nearest to a place (:func:`zone_nearest`).
+        fed: The zones with a route that ask for a riser.
     """
     group, zones_of = _groups(pairs, body_of_zone)
     found: dict[int, KeptApartBody] = {}
-    for zone in unfed:
+    fed = set(fed)
+    at_gap: dict[tuple[int, NearBodies, bool], int] = {}
+
+    def zone_at(piece: int, pair: NearBodies, wanted: Collection[int], risers_only: bool) -> int:
+        """The zone of a piece at the gap of a pair, looked up once for all zones that ask."""
+        key = (piece, pair, risers_only)
+        if key not in at_gap:
+            at_gap[key] = nearest(wanted, pair.place_m)
+        return at_gap[key]
+
+    for zone in (*unfed, *sorted(fed)):
         own = int(group[body_of_zone[zone - 1]])
         near: list[KeptApartBody] = []
         for pair in pairs:
@@ -542,10 +627,15 @@ def kept_apart_neighbors(
             if first == second or own not in (first, second):
                 continue
             # A body too thin for a voxel has no zone.
-            others = zones_of.get(second if first == own else first)
+            other_piece = second if first == own else first
+            others = zones_of.get(other_piece)
             if others:
                 carriers = [other for other in others if other in risers]
-                named = nearest(carriers or others, pair.place_m)
+                if zone in fed and not (
+                    carriers and zone_at(own, pair, zones_of[own], False) == zone
+                ):
+                    continue
+                named = zone_at(other_piece, pair, carriers or others, True)
                 near.append(
                     KeptApartBody(named, named in risers, pair.gap_m, pair.place_m, pair.bodies)
                 )

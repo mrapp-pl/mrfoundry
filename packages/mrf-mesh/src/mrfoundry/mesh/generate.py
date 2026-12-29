@@ -155,7 +155,10 @@ Measured accuracy with the default parameters, each number checked by the tests 
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
 four oblique orientations, get 5 to 6.6 voxels across the wall and an estimate within 0.75
 voxels of it; axis-aligned, the estimate is exact for the plate and the L junction, whose
-wall faces lie on voxel faces. The T0 cube gets 6 voxels across, whatever its edge length, and
+wall faces lie on voxel faces. (An L junction of another size can have wall faces between
+voxel faces: with legs of 100 mm, a 20 mm wall is estimated at 20.0 mm when the junction is
+80 mm deep, and at 21.4 mm when it is 100 mm deep.)
+The T0 cube gets 6 voxels across, whatever its edge length, and
 an exact estimate; the cylinder and the sphere of 100 mm diameter get 7 voxels and an
 estimate at most 0.6 voxels too small (a curved ridge is missed by voxel centers by up to
 ``sqrt(3) / 2 h``, so the bound tested for curved walls on any grid is 2 voxels, the
@@ -1388,6 +1391,7 @@ def generate_voxel_grid(
     max_cells: int = MAX_CELLS,
     parallel: int = 1,
     locate_quality: bool = False,
+    finer_possible: bool = True,
 ) -> GeneratedVoxelGrid:
     """Generate a voxel grid of a closed surface mesh (see the module docstring).
 
@@ -1412,6 +1416,8 @@ def generate_voxel_grid(
             taken from the surface data the generator has already prepared: the shell
             search and the watertightness check are not repeated (issue #1433). Every
             other field of the result is the same as without it.
+        finer_possible: ``False`` when a limit of the caller allows no finer spacing than the
+            given one: no warning then advises it, as when ``max_cells`` sets the spacing.
 
     Returns:
         The grid with its generation parameters, thinnest wall and warnings.
@@ -1532,7 +1538,7 @@ def generate_voxel_grid(
         thin = None if source == "given" else min_voxels_across_wall * grid.max_spacing_m
         fill = fill_source.check(filled, thin)
     # A grid at the cell limit cannot be refined, so no warning may advise that.
-    finer_possible = finer_spacing_possible(warnings)
+    finer_possible = finer_possible and finer_spacing_possible(warnings)
     uncertainty: float | None = None
     if estimate is not None:
         source = "estimated"
