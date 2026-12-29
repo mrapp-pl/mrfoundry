@@ -1220,11 +1220,12 @@ def _cut_by_the_box(
 
 
 def _body_warnings(
-    body: DomainBody, fill: _Fill, cells: BodyCells, cut_off: int
+    body: DomainBody, fill: _Fill, cells: BodyCells, cut_off: int, finer_possible: bool
 ) -> list[RuleWarning]:
     """The warnings of one body (module docstring, "Warnings").
 
     ``cut_off`` is the number of its cells that the mold box cuts off (:func:`_cut_by_the_box`).
+    Without ``finer_possible`` no warning advises a finer spacing.
     """
     name = f"body {body.name!r}"
     warnings: list[RuleWarning] = []
@@ -1296,9 +1297,9 @@ def _body_warnings(
             )
         )
     if cells.voxel_count:
-        resolution = fill_check_warnings(fill.check)
+        resolution = fill_check_warnings(fill.check, finer_possible=finer_possible)
         if fill.check.resolved:
-            resolution += thin_section_warnings(fill.check)
+            resolution += thin_section_warnings(fill.check, finer_possible=finer_possible)
         warnings += [w.model_copy(update={"message": f"{name}: {w.message}"}) for w in resolution]
     return warnings
 
@@ -1326,6 +1327,7 @@ def generate_material_domain(
     up: ArrayLike | None = None,
     mold_above_open_top_m: float | None = None,
     max_cells: int = MAX_CELLS,
+    finer_possible: bool = True,
 ) -> GeneratedMaterialDomain:
     """Build the casting and mold domain of a solidification run (see the module docstring).
 
@@ -1346,6 +1348,8 @@ def generate_material_domain(
         mold_above_open_top_m: How far the mold stands above the highest open top, zero included.
             Left out, the sand thickness on that side sets the height of the mold.
         max_cells: Software limit on the number of cells of the domain; an integer.
+        finer_possible: ``False`` when a cell limit set the spacing of ``lattice``: the warnings
+            about how well it resolves the bodies then do not advise a finer one.
 
     Returns:
         The domain with its bodies, interface areas and warnings.
@@ -1486,7 +1490,7 @@ def generate_material_domain(
                 cells=free,
             )
         cut_off = _cut_by_the_box(fill, cells[index], np.array(low), shape, cut_sides)
-        warnings[index] = _body_warnings(body, fill, cells[index], cut_off)
+        warnings[index] = _body_warnings(body, fill, cells[index], cut_off, finer_possible)
         if mold_height is not None and not body.category.is_metal:
             for top in tops.values():
                 top.check_not_under(fill)

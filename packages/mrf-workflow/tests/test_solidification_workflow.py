@@ -99,6 +99,7 @@ from mrfoundry.workflow import (
     MissingInputsError,
     MoldAssemblyBody,
     ObserverFailedError,
+    PreparedSolidification,
     RunLimits,
     RunProgress,
     RunRefusedError,
@@ -2226,6 +2227,78 @@ def test_the_cell_limit_holds_for_the_grid_and_the_domain() -> None:
     assert "the grid would have" in str(caught.value)
     with pytest.raises(CellLimitError, match="domain"):
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_cells=8**3 - 1))
+
+
+def _automatic(mesh: SurfaceMesh, max_cells: int, **changes: Any) -> PreparedSolidification:
+    limits = RunLimits(max_cells=max_cells)
+    return prepare_solidification(mesh, inputs(spacing_m=None, **changes), limits=limits)
+
+
+def test_an_automatic_spacing_that_fits_with_the_sand_is_kept() -> None:
+    """Issue #3041: only a domain above the limit gets another grid."""
+    free = _automatic(PLATE.mesh, 100_000_000)
+    exact = _automatic(PLATE.mesh, free.domain.domain.cell_count)
+    assert exact.domain.domain.spacing_m == free.domain.domain.spacing_m
+    assert "spacing_m" not in {w.quantity for w in exact.warnings}
+
+
+@pytest.mark.parametrize("max_cells", [42_000, 30_000, 20_000, 8_000])
+def test_an_automatic_spacing_makes_room_for_the_sand(max_cells: int) -> None:
+    """The plate alone fits the limit, but not with its sand (issue #3041)."""
+    free = _automatic(PLATE.mesh, 100_000_000)
+    prepared = _automatic(PLATE.mesh, max_cells)
+    domain = prepared.domain.domain
+    assert domain.cell_count <= max_cells < free.domain.domain.cell_count
+    (limited,) = [w for w in prepared.warnings if w.quantity == "spacing_m"]
+    assert limited.value == pytest.approx(max(domain.spacing_m))
+    assert limited.value is not None
+    assert limited.value > max(free.domain.domain.spacing_m)
+    assert "with its sand forces a voxel spacing" in limited.message
+    left = 0.02 / max(domain.spacing_m)
+    few = [w for w in prepared.warnings if w.quantity == "voxels_across_thinnest_wall"]
+    assert [w.value for w in few] == ([] if left > 3.999 else [pytest.approx(left)])
+    assert not any("give a finer voxel spacing" in w.message for w in prepared.warnings)
+    # Nearly the finest that fits: a voxel less across the plate's 0.1 m would not.
+    finer = 0.1 / (round(0.1 / max(domain.spacing_m[1:])) + 2)
+    with pytest.raises(CellLimitError):
+        prepare_solidification(
+            PLATE.mesh, inputs(spacing_m=finer), limits=RunLimits(max_cells=max_cells)
+        )
+
+
+def test_the_voxel_size_leaves_room_for_a_riser_and_a_thicker_side() -> None:
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.0, 0.0, 0.02), (0.04, 0.04, 0.09)))
+    sand = [[0.02, 0.05], [0.02, 0.02], [0.03, 0.02]]
+    changes: dict[str, Any] = {"bodies": [riser], "sand_thickness_m": sand}
+    free = _automatic(PLATE.mesh, 100_000_000, **changes)
+    for share in (0.9, 0.5, 0.25):
+        limit = int(share * free.domain.domain.cell_count)
+        assert _automatic(PLATE.mesh, limit, **changes).domain.domain.cell_count <= limit
+
+
+def test_an_automatic_spacing_is_refused_below_two_voxels_across_the_wall() -> None:
+    with pytest.raises(
+        CellLimitError, match=r"only 1\.\d+ voxels across the thinnest wall of 0\.02 m"
+    ):
+        _automatic(PLATE.mesh, 1_000)
+    # Exactly two are enough.
+    prepared = _automatic(PLATE.mesh, 1_500)
+    assert max(prepared.domain.domain.spacing_m) == pytest.approx(0.01)
+
+
+@pytest.mark.parametrize(("spacing_m", "what"), [(0.004, "domain"), (0.002, "grid")])
+def test_the_refusal_of_a_given_spacing_names_one_that_fits(spacing_m: float, what: str) -> None:
+    limits = RunLimits(max_cells=8_000)
+    with pytest.raises(CellLimitError) as caught:
+        prepare_solidification(PLATE.mesh, inputs(spacing_m=spacing_m), limits=limits)
+    # The command line and the window keep only what stands before the semicolon.
+    reason = str(caught.value).split(";")[0]
+    assert reason.startswith(f"the {what} would have")
+    named = re.search(r"a spacing of (\S+) m would fit", reason)
+    assert named is not None
+    fitting = inputs(spacing_m=float(named[1]))
+    prepared = prepare_solidification(PLATE.mesh, fitting, limits=limits)
+    assert prepared.domain.domain.cell_count <= 8_000
 
 
 @pytest.mark.parametrize("name", ["max_time_steps", "max_memory_bytes", "max_duration_s"])
