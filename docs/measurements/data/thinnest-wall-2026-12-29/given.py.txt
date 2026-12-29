@@ -1,0 +1,17 @@
+"""given.py OUT PART/PARTS: every casting with a hand value on given grids with 2, 3 and 6 voxels across the wall."""
+import json,pickle,sys,numpy as np
+from scipy.spatial.transform import Rotation
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.mesh import generate_voxel_grid
+p,n=map(int,sys.argv[2].split("/")); out=open(sys.argv[1],"w")
+for i,(g,name,v,f,wall) in enumerate(pickle.load(open("corpus.pkl","rb"))):
+    if i%n!=p or not wall: continue
+    for pose in range(3):
+        rng=np.random.default_rng([1060,i,pose]); q=v@Rotation.random(random_state=rng).as_matrix().T if pose else v
+        for across in (2,3,6):
+            row=dict(group=g,name=name,pose=pose*10+across,hand=wall,s=0)
+            try:
+                r=generate_voxel_grid(SurfaceMesh.from_arrays(q,f,merge_vertices=False),wall*1e-3/across,max_cells=int(2e7)); mm=lambda x:None if x is None else round(x*1e3,3)
+                row|=dict(wall=mm(r.thinnest_wall_m),unc=mm(r.thinnest_wall_uncertainty_m),h=mm(r.grid.max_spacing_m),cells=r.grid.cell_count,est=mm(r.wall_estimate and r.wall_estimate.thickness_m),hidden=None,warnings=[(w.quantity,w.value) for w in r.warnings])
+            except Exception as e: row["error"]=repr(e)[:150]
+            out.write(json.dumps(row)+"\n")

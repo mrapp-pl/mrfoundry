@@ -1,0 +1,26 @@
+"""cmp.py MAIN.jsonl NEW.jsonl [details]"""
+import json, sys, collections
+import numpy as np
+def load(p): return {(r["name"], r["pose"]): r for r in map(json.loads, open(p))}
+a, b = load(sys.argv[1]), load(sys.argv[2]); keys = [k for k in a if k in b]
+def state(r):
+    if r["hand"] is None or "error" in r: return "-"
+    if r["wall"] is None: return "none"
+    lim = (r["unc"] if r["unc"] is not None else 2 * r["h"]) + 1e-3
+    ok = abs(r["wall"] - r["hand"]) <= lim
+    return "right" if ok else ("wrong,claims" if r["unc"] is not None else "wrong,no claim")
+names = lambda r: {q for q, _ in r.get("warnings", [])}
+for t, d in (("main", a), ("new", b)):
+    rs = [d[k] for k in keys]; c = collections.Counter(map(state, rs))
+    sil = [k for k in keys if state(d[k]).startswith("wrong") and not d[k]["warnings"]]
+    print(t, len(rs), dict(c), "| wrong silent", len(sil), sil[:6], "| cells median %.2g mean %.3g max %.2g" % (np.median([r.get("cells", 0) for r in rs]), np.mean([r.get("cells", 0) for r in rs]), max(r.get("cells", 0) for r in rs)), "| s %.0f" % sum(r["s"] for r in rs), "| with a warning", sum(bool(r.get("warnings")) for r in rs), "| errors", sum("error" in r for r in rs))
+print("state changes", collections.Counter((state(a[k]), state(b[k])) for k in keys if state(a[k]) != state(b[k])))
+gone, new = collections.Counter(), collections.Counter()
+for k in keys: gone.update(names(a[k]) - names(b[k])); new.update(names(b[k]) - names(a[k]))
+print("vanished", dict(gone)); print("new", dict(new))
+if len(sys.argv) > 3:
+    for n in dict.fromkeys(k[0] for k in keys):
+        ks = [k for k in keys if k[0] == n]; A = [a[k] for k in ks]; B = [b[k] for k in ks]
+        if [(r.get("wall"), r.get("h")) for r in A] == [(r.get("wall"), r.get("h")) for r in B]: continue
+        f = lambda rs: " ".join("%s/%s%s%s" % (r.get("wall") and "%.1f" % r["wall"], r.get("h") and "%.2g" % r["h"], "" if state(r) in ("right", "-") else "!", "w" if r.get("warnings") else "") for r in rs)
+        print(n, A[0]["hand"], "\n   main", f(A), "\n   new ", f(B))

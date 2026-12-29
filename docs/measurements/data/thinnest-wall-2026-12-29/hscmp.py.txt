@@ -1,0 +1,15 @@
+import json,numpy as np,collections
+L=lambda p:{(r['name'],r['pose']):r for r in map(json.loads,open(p))}
+m,n,r=L('hm'),L('hn'),L('hr'); ks=[k for k in m if k in n and k in r and not any('error' in d[k] for d in(m,n,r))]
+print(len(ks),'runs; errors',[(p,k,d[k]['error'][:90]) for p,d in(('main',m),('new',n),('ref',r)) for k in d if 'error' in d[k]][:6])
+ch=[k for k in ks if abs(m[k]['h']/n[k]['h']-1)>1e-6]; print('grid changed',len(ch))
+for t,d in(('main',m),('new',n)):
+    mod=[abs(d[k]['modulus']/d[k]['exact']-1) for k in ks if not(k[0].startswith(('N0','overlap')))]
+    big=[max(d[k]['spots'])/max(r[k]['spots'])-1 for k in ks]; bc=[max(d[k]['spots'])/max(r[k]['spots'])-1 for k in ch]
+    cnt=[len(d[k]['spots'])!=len(r[k]['spots']) for k in ks]
+    z=[max(abs(a[0]/b[0]-1) for a,b in zip(sorted(d[k]['zones'],key=lambda x:x[1]),sorted(r[k]['zones'],key=lambda x:x[1])) if a[0] and b[0]) for k in ks if len(d[k]['zones'])==len(r[k]['zones'])]
+    print(t,'casting modulus off median %.3f %% max %.2f %%'%(100*np.median(mod),100*max(mod)),'| largest radius vs fine grid: median %.1f %% min %.1f %% max %.1f %%; changed grids median %.1f %%, worst %.1f %%'%tuple(100*x for x in(np.median(big),min(big),max(big),np.median(bc),min(bc))),'| other number of hot spots than fine grid',sum(cnt),'| zone modulus off median %.2f %% p90 %.1f %% max %.1f %%'%tuple(100*x for x in(np.median(z),np.percentile(z,90),max(z))),'| s %.0f'%sum(d[k]['s'] for k in ks))
+a=collections.Counter();b=collections.Counter()
+for k in ks: a.update(set(m[k]['warnings'])-set(n[k]['warnings'])); b.update(set(n[k]['warnings'])-set(m[k]['warnings']))
+print('vanished',dict(a)); print('new',dict(b))
+print('number of hot spots main->new differs:',[(k,len(m[k]['spots']),len(n[k]['spots']),len(r[k]['spots'])) for k in ks if len(m[k]['spots'])!=len(n[k]['spots'])])
