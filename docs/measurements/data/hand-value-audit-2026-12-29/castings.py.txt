@@ -118,7 +118,7 @@ def inverted(m):
 
 
 def sweep(path, w):
-    """One closed shell: square bar along a plane path with mitred corners."""
+    """One closed shell: square bar along a plane path with mitered corners."""
     p = np.array(path, float)
     d = np.diff(p, axis=0)
     d /= np.linalg.norm(d, axis=1)[:, None]
