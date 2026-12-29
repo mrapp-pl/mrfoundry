@@ -20,8 +20,10 @@ given with their module in `packages/mrf-solid/src/mrfoundry/solid/`.
 >   short and 62 % too long. The closer the wall is to a whole number of voxels, the larger the
 >   error can be.
 > - **Curved and oblique walls.** Their contact with the mold is too good on any grid, which makes
->   the time too short, by up to 24 % in the cases measured, and by up to 14 % in those without a
->   warning. Finer voxels do not help. The two errors can hide each other.
+>   the time too short: in the cases measured by up to 24 % on a sphere, 12 % on a cylinder and
+>   6 % on a cube turned by 45 degrees. Where the heated layer of the sand was at least 4 voxels
+>   thick, so that the warning about it did not come, it was still up to 14 %. Finer voxels do not
+>   help. The two errors can hide each other.
 > - **More numbers.** The [accuracy study](../measurements/solid-convergence.md) has a table for 2
 >   to 48 voxels across a wall.
 > - **Check.** A second run with another voxel size shows the size of the grid error. It does not
@@ -503,9 +505,9 @@ The run uses this twice (`solver.py`), and neither use changes its steps:
 t_x = t + dt * (H_old - H_x) / (H_old - H_new)
 ```
 
-`H_x = H_l` gives the liquidus time and `H_x = H_s` the solidification time. Both work for a
-freezing range and for a plateau, where the temperature alone could not tell when freezing starts
-and ends. A cell crosses a threshold at most once in a step, since `H` is linear, and it can cross
+`H_x = H_l` gives the liquidus time, with one exception below, and `H_x = H_s` the solidification
+time. The enthalpy also works for a plateau, where the temperature alone could not tell when
+freezing starts and ends. A cell crosses a threshold at most once in a step, since `H` is linear, and it can cross
 both in one step.
 
 For an alloy that freezes at one temperature, the threshold of the liquidus time lies a millionth
