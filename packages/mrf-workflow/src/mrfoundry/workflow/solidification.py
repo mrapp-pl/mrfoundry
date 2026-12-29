@@ -152,8 +152,7 @@ from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, Ther
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
-from mrfoundry.geometry.separate_bodies import separate_bodies
-from mrfoundry.geometry.shells import find_shells
+from mrfoundry.geometry.separate_bodies import metal_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
     DomainBody,
@@ -2183,9 +2182,8 @@ def _separate_bodies_warnings(
     """Castings and risers whose surface holds more than one separate body: they get one time.
 
     A gating system often has several bodies, so it gives no warning (#2699, #3007). Neither does a
-    surface that is not consistently oriented, because its bodies cannot be told apart reliably. A
-    shell that is on average thinner than twice the contact tolerance of ``mrf-geometry`` (a stray
-    sheet) holds no metal. It does not count, and it does not join two bodies that it touches.
+    surface that is not consistently oriented, because its bodies cannot be told apart reliably, or
+    a stray sheet without metal (:func:`~mrfoundry.geometry.separate_bodies.metal_bodies`).
     """
     warnings = []
     for body in bodies:
@@ -2193,23 +2191,7 @@ def _separate_bodies_warnings(
             continue
         if check_cancelled is not None:
             check_cancelled()
-        mesh = body.surface_mesh
-        structure = find_shells(mesh)
-        if not structure.oriented or len(structure.shells) < 2:
-            continue
-        a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
-        triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
-        area_m2 = np.bincount(structure.face_shell, triangle_m2)
-        volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
-        # The contact tolerance on each side: a plate as thin as twice that is a sheet.
-        is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
-        if np.count_nonzero(is_metal) < 2:
-            continue
-        if not np.all(is_metal):
-            mesh = SurfaceMesh(mesh.vertices_m, mesh.faces[is_metal[structure.face_shell]])
-            structure = find_shells(mesh)
-        label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
-        count = int(label.max()) + 1
+        count = len(metal_bodies(body.surface_mesh, check_cancelled=check_cancelled))
         if count < 2:
             continue
         if body.role is BodyRole.CASTING:
