@@ -12,9 +12,13 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pytest
 
+from mrfoundry.app.compute_settings import ComputeSettings, save_compute_settings
+from mrfoundry.app.solidification_job import SolidificationEstimate, solidification_run_job
 from mrfoundry.app.solidification_preview import solidification_preview_job
+from mrfoundry.solid import load_solidification_result
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN
 
 if TYPE_CHECKING:
@@ -292,3 +296,152 @@ def test_a_stored_analysis_needs_a_new_estimate(
     assert bench.project.read_bytes() != content  # the run would refuse it
     assert not dialog.can_start
     assert "changed after the estimate" in dialog.message_label.text()
+
+
+# -- the number of threads -----------------------------------------------------------------------
+
+_AVAILABLE = 3
+_THREADS_CHANGED = "The number of threads was changed after the estimate. Estimate again"
+
+
+@pytest.fixture
+def run_threads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The threads of every run that starts, with 3 available; the run itself is the real one."""
+    from mrfoundry.app import compute_settings_dialog, main_window_solidification
+    from mrfoundry.app import solidification_dialog as module
+
+    given: list[int] = []
+
+    def recorded(estimate: SolidificationEstimate, *args: Any, **options: Any) -> Any:
+        given.append(estimate.request.threads)
+        return solidification_run_job(estimate, *args, **options)
+
+    monkeypatch.setattr(module, "solidification_run_job", recorded)
+    for used_by in (compute_settings_dialog, main_window_solidification):
+        monkeypatch.setattr(used_by, "analysis_threads", lambda: _AVAILABLE)
+    return given
+
+
+def _store_threads(window: MainWindow, threads: int | None) -> None:
+    """Store a number as another window of the program does: this one is not told."""
+    save_compute_settings(window._settings, ComputeSettings(threads=threads))
+
+
+def _choose_threads(window: MainWindow, monkeypatch: pytest.MonkeyPatch, threads: int) -> None:
+    """Choose a number in Analysis > Computation settings."""
+    from mrfoundry.app.compute_settings_dialog import ComputeSettingsDialog
+
+    def accept(dialog: ComputeSettingsDialog) -> int:
+        dialog.threads_radio.click()
+        dialog.threads_edit.setText(str(threads))
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(ComputeSettingsDialog, "exec", accept)
+    assert window.choose_compute_settings_dialog()
+
+
+def _estimate(qapp: QApplication, dialog: SolidificationDialog) -> int:
+    """Make an estimate and return the threads that its duration was measured with."""
+    assert dialog.estimate()
+    helpers.wait_until(qapp, lambda: not dialog.is_busy)
+    assert dialog.can_start
+    assert dialog._preview is not None
+    return dialog._preview.estimate.request.threads
+
+
+def _run(qapp: QApplication, dialog: SolidificationDialog, results: Path) -> None:
+    dialog._results = results
+    assert dialog.start()
+    helpers.wait_until(qapp, lambda: not dialog.is_busy)
+    assert dialog._written == results
+
+
+def test_a_run_uses_the_threads_of_the_settings_and_gives_the_same_result_with_any(
+    qapp: QApplication, window: MainWindow, bench: Any, run_threads: list[int]
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    results = []
+    for stored, used in ((1, 1), (2, 2), (None, _AVAILABLE)):  # stored after the window was opened
+        _store_threads(window, stored)
+        assert _estimate(qapp, dialog) == used
+        path = bench.folder / f"{used}.h5"
+        _run(qapp, dialog, path)
+        results.append(load_solidification_result(path))
+
+    assert run_threads == [1, 2, _AVAILABLE]
+    one, *others = results
+    for other in others:
+        assert other.end_time_s == one.end_time_s
+        np.testing.assert_array_equal(other.solidification_time_s, one.solidification_time_s)
+
+
+def test_threads_above_the_available_ones_are_reduced_with_a_warning_in_the_log(
+    qapp: QApplication,
+    window: MainWindow,
+    bench: Any,
+    run_threads: list[int],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    logger = "mrfoundry.app.solidification_dialog"
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _store_threads(window, 64)
+
+    with caplog.at_level("WARNING", logger=logger):
+        assert _estimate(qapp, dialog) == _AVAILABLE
+        _run(qapp, dialog, bench.results)
+
+    assert run_threads == [_AVAILABLE]
+    messages = [record.getMessage() for record in caplog.records if record.name == logger]
+    assert len(messages) == 2  # one for the estimate and one for the run
+    for message in messages:
+        assert f"(64) is above the number available ({_AVAILABLE})" in message
+
+
+def test_another_number_of_threads_needs_a_new_estimate_and_keeps_the_result(
+    qapp: QApplication,
+    window: MainWindow,
+    bench: Any,
+    run_threads: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _choose_threads(window, monkeypatch, 1)
+    assert _estimate(qapp, dialog) == 1
+    _choose_threads(window, monkeypatch, 1)
+    assert dialog.can_start
+    _run(qapp, dialog, bench.results)
+
+    _choose_threads(window, monkeypatch, 2)
+
+    assert not dialog.can_start
+    assert _THREADS_CHANGED in dialog.message_label.text()
+    assert dialog._written == bench.results
+    assert dialog.show_results_button.isEnabled()
+    assert _estimate(qapp, dialog) == 2
+    assert _THREADS_CHANGED not in dialog.message_label.text()
+    _run(qapp, dialog, bench.folder / "second.h5")
+    assert run_threads == [1, 2]
+
+
+def test_a_number_of_threads_stored_elsewhere_after_the_estimate_is_found_at_the_start(
+    qapp: QApplication, window: MainWindow, bench: Any, run_threads: list[int]
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _store_threads(window, 1)
+    assert _estimate(qapp, dialog) == 1
+    dialog._results = bench.results
+    _store_threads(window, 2)
+
+    assert not dialog.start()
+
+    assert not dialog.is_busy
+    assert _THREADS_CHANGED in dialog.message_label.text()
+    assert not dialog.start_button.isEnabled()
+    assert _estimate(qapp, dialog) == 2
+    _run(qapp, dialog, bench.results)
+    assert run_threads == [2]

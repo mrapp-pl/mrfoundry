@@ -245,6 +245,10 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
    says whether the direction comes from the input file or is the mold top of the project.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
    begins, which can take some seconds.
+   The estimate and the run use the number of threads of **Analysis > Computation settings**, by default all
+   available ones ([Threads](computer-resources.md#threads)); `mrf solidify` uses one unless you give
+   `--threads`. The result is the same with any number. If you change the number after the estimate, press
+   **Estimate** again, because the duration was measured with the old one.
 5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
    Ctrl-C in the terminal. **Cancel without a result** writes nothing.
 6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains

@@ -7,8 +7,8 @@ it checks before a large analysis. Measured memory use and times are on a separa
 In short:
 
 - The computations run on the processor. No computation uses the graphics card.
-- The distance field of the analysis uses all available processor threads unless you choose fewer in
-  the app.
+- The distance field of the analysis and, in the app, the solidification simulation use all available
+  processor threads unless you choose fewer in the app.
 - The program limits the number of cells of the voxel grid. It does not compare the grid with the
   memory of your computer.
 
@@ -51,20 +51,29 @@ touch, always run on one thread, because more threads made them slower on most o
 on one Linux computer ([measurements](../measurements/edt-threads.md)). So do not expect half the
 time from twice the threads. The result of the analysis does not depend on the number of threads.
 
+In the app, the [solidification simulation](solidification.md#in-the-app) runs on several threads as
+well, for the estimate and for the run. Its result does not depend on the number of threads either.
+Here too, do not expect half the time from twice the threads. While other programs keep the
+processor busy, more threads can bring nothing.
+
 **The setting.** In the app, **Analysis > Computation settings** has the box "Threads" with "All
 available threads" (the default) and "Number of threads:", a whole number from 1 to the number
 available. On Windows the number available is the number of logical cores. On Linux it is the number
 of processors this process may run on, which can be lower. Fewer threads leave more of the processor
 to other programs. The app remembers the choice and uses it from the next **Analysis > Analyze** or
-**Check convergence (h/2)** on. If the stored number is higher than this computer allows, the
-analysis uses the available threads; the dialog says so, and the log file has a warning.
+**Check convergence (h/2)** on, and from the next estimate of a solidification simulation on. If the
+number changes after an estimate, the solidification window asks for a new one, because the estimated
+duration is measured with that number. If the stored number is higher than this computer allows, the
+analysis and the simulation use the available threads; the dialog says so, and the log file has a
+warning.
 
 **The command line.** `mrf analyze`, `mrf run`, `mrf hot-spots` and `mrf mesh` have no option for
 the number of threads and do not read the choice made in the app: `mrf analyze` and `mrf run` use
 all available threads, as does the check of `mrf hot-spots --convergence`, and `mrf mesh`, which
-computes no distance field, runs on one. If you run `mrf` or the app from the source code, the
-environment variable `PYTHON_CPU_COUNT` of Python sets how many threads count as available;
-`mrf hardware` then prints that number as `logical cores` too.
+computes no distance field, runs on one. `mrf solidify` does not read the choice either: it runs on
+one thread unless you give another number with `--threads`. If you run `mrf` or the app from the
+source code, the environment variable `PYTHON_CPU_COUNT` of Python sets how many threads count as
+available; `mrf hardware` then prints that number as `logical cores` too.
 
 ## Which device computes
 
