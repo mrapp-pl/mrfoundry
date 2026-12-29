@@ -596,8 +596,9 @@ def test_opened_project_typed_step_name_is_left_to_the_file_dialog(
     assert existing.read_bytes().startswith(b"ISO-10303-21;")
 
 
+@pytest.mark.parametrize("analyzed", [False, True])
 def test_export_step_refuses_a_project_file_replaced_after_loading(
-    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
+    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]], analyzed: bool
 ) -> None:
     import shutil
 
@@ -605,6 +606,9 @@ def test_export_step_refuses_a_project_file_replaced_after_loading(
 
     project = tmp_path / "casting.mrcast"
     _create(window, _step_model(tmp_path), project)
+    if analyzed:
+        assert window.start_analysis()
+        _finish_job(window)
     other_model = tmp_path / "other.stl"
     trimesh.creation.box(extents=[10.0, 20.0, 30.0]).export(other_model, file_type="stl")
     other = tmp_path / "other.mrcast"
@@ -619,6 +623,10 @@ def test_export_step_refuses_a_project_file_replaced_after_loading(
     _finish_job(window)
 
     assert [title for title, _text in warnings_shown] == ["Cannot export STEP"]
-    assert "replaced by another program" in warnings_shown[0][1]
+    text = warnings_shown[0][1]
+    assert "replaced by another program" in text
+    # With analyses in the window, opening the project again would drop them (issue #3063).
+    assert ("first save the project under another name (File > Save as)" in text) == analyzed
+    assert ("Reopen it, then export again." in text) == (not analyzed)
     assert not (tmp_path / "out.step").exists()
     assert window.export_step_action.isEnabled()

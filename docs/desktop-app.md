@@ -333,7 +333,9 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
-  as it is. Reopen the project, then analyze again.
+  as it is. Reopen the project, then analyze again. If the window lists earlier analyses, the
+  dialog says to save the project under another name first (see below); the
+  [same entry](user/troubleshooting.md#analysis-not-run) covers this case.
 
 After "Cannot show analysis" and "Analysis may not be stored", the app does not know what the
 project file holds. If another program replaced it by an older state, only the window still holds the
@@ -342,6 +344,12 @@ app does not count them as unsaved changes, because normally the file has them. 
 the ones that the file lacks and keeps the new one, so save first, then open the project again.
 What kept the app from reading the file can also make the save fail. Then do not open the project
 again yet: remove the cause and save again.
+
+After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
+model. Only the window still holds the earlier analyses, and opening the project again drops them
+without a question. **File > Save as...** with a new name keeps them: the window then holds the new
+file, so analyze again there. "Analyses not merged" says that the analyses of the other casting
+model are not in the new file; the other file stays as it is.
 
 After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
 status bar then says what happened to the new analysis:
@@ -960,7 +968,11 @@ version", and an analysis that "Analysis not in the report" already named.
 
 If another program replaced the project file with another casting model since the project was
 opened, the export is refused with "The project file was replaced by another program. Reopen it,
-then export again." and nothing is written.
+then export again." and nothing is written. If the window lists analyses, only the window still
+holds them, so the message is "The project file was replaced by another program. To keep the analyses
+listed in this window, first save the project under another name (File > Save as), then export again.
+Opening the project again without that drops them." After that save the window holds the new file,
+and the report is made from it.
 
 The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
@@ -995,7 +1007,9 @@ of mass and inertia) before it is moved into place. If that check fails, the mes
 exported STEP file failed the read-back check, so it was discarded and an existing file was
 kept." As with the report, the export is refused with "The project file was
 replaced by another program. Reopen it, then export again." when another program replaced the
-project file with another casting model since it was opened; nothing is written then.
+project file with another casting model since it was opened; nothing is written then. If the
+window lists analyses, the message says to save the project under another name first, as for the
+[report](#report).
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
 without a project, for a project without a solid (an STL import, a solid that could not be
 stored, or a project made by an app version that did not store one) and while the app is
