@@ -561,8 +561,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   saving would then drop them. If the save fails too, for example because the file is in use, remove
   the cause and save again before you open the project. Until a save works, the app asks "Unsaved
   changes" before it opens a project, creates a new one or closes; Discard drops the analyses that
-  the file lacks. It does not ask if you showed or ran another analysis, or found hot spots, before
-  the failed save.
+  the file lacks. It may not ask if you did something else with analyses before the failed save:
+  started or showed one, or ran **Find hot spots**, **Check convergence (h/2)** or **Feeding
+  routes**.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
