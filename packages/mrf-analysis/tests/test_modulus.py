@@ -560,7 +560,7 @@ def test_a_counted_volume_gives_no_interval_and_says_why() -> None:
         assert "may be too large" in surface.message
     undetermined = count_volume(grid, grid.mask, VolumeFallback.UNDETERMINED_CELLS)
     warnings = casting_modulus(grid, mesh, volumes=undetermined).warnings
-    assert "join the bodies into one in the CAD program" in warnings[0].message
+    assert "join them into one in the CAD program" in warnings[0].message
 
 
 def _bars_of_three_bodies() -> tuple[SurfaceMesh, float]:
