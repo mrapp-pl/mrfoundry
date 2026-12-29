@@ -12,7 +12,7 @@ Alignment options:
   minimum corner of the bounding box, uses the requested spacing exactly and covers the
   maximum corner with a whole number of cells, so the maximum face of the bounding box
   generally lies inside a voxel.
-* ``Alignment.bounding_box()``: both faces of the bounding box lie on voxel faces on every
+* ``Alignment.with_bounding_box()``: both faces of the bounding box lie on voxel faces on every
   axis. The spacing on each axis is reduced to the extent divided by a whole number of
   cells; it is never increased by more than the coordinate band (see below), which an
   extent that exceeds a whole number of cells only by rounding may need.

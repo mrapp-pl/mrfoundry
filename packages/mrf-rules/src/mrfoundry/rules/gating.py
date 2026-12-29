@@ -881,7 +881,7 @@ def choke_area_m2(
     in the pour time ``t`` (Erbul et al. 2017; Brůna et al. 2021). The sources give the
     formula for gravity pouring into sand molds; for a permanent mold the value is still
     returned, with a warning (rule 11). ``mu`` differs between sources by a factor of about
-    two, so it has no default.
+    two (TODO(source)), so it has no default.
 
     Args:
         poured_mass_kg: Gross poured mass ``m``.
@@ -1283,8 +1283,8 @@ def ingate_velocities(
     later work (ADR 0016 section 8).
 
     The velocity limit depends on the alloy family. For aluminum the literature gives about
-    0.5 m/s; for cast steel and cast irons no verified value exists, so the caller states
-    whether the limit it passes is verified.
+    0.5 m/s (TODO(source)); for cast steel and cast irons no verified value exists, so
+    the caller states whether the limit it passes is verified.
 
     A velocity above the limit by no more than the rounding of a mesh volume
     (:data:`INGATE_VELOCITY_RTOL`, relative) counts as at the limit: ``exceeds_limit`` is

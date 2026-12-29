@@ -310,7 +310,8 @@ def required_riser_modulus_m(
       the riser and the zone (same alloy and mold), ``K M_R^n >= margin * K M_C^n`` gives
       ``M_R >= margin^(1/n) * M_C``; for ``n = 2`` that is ``sqrt(margin) * M_C``, a
       smaller riser than the same margin on the modulus. The exponent ``n`` is a
-      literature number too (sources give values from 1.5 to 2), so the caller passes it.
+      literature number too (sources give values from 1.5 to 2, TODO(source)), so the caller
+      passes it.
 
     The margin is a literature or foundry number, so it has no default: pass it with the
     BibTeX keys of its source. The same holds for the exponent on the ``"time"`` basis.
