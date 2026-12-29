@@ -1371,8 +1371,8 @@ class FeedingZonePanel(QDockWidget):
             (
                 self.tr("V (cm³)"),
                 self.tr(
-                    "Volume of the zone, exact or counted in whole voxels; the summary above the "
-                    "table says which"
+                    "Volume of the zone, exact, estimated in part or counted in whole voxels; the "
+                    "summary above the table says which"
                 ),
             ),
             (

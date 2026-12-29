@@ -5,25 +5,36 @@ only two bounds of the metal in it (:mod:`mrfoundry.mesh.volume_fractions`). The
 right where faces of the bodies coincide, the upper one where the bodies only touch, and neither
 between. This module finds the place between the bounds from **sample lines**.
 
-**Method.** Through every such voxel go :data:`LINES_PER_EDGE` x :data:`LINES_PER_EDGE` lines along
-each grid axis. Along a line the crossings with the triangles give the exact length in the metal
-(the material count of :mod:`mrfoundry.geometry.shells` is positive) and in every single body.
-The mean lengths of the single bodies give the two bounds as the lines see them, the largest one
-and the sum (at most 1). The place of the metal between these two bounds is taken over to the
-exact bounds. So the result is exact wherever one of the bounds is, however coarse the lines are.
-In a voxel that a void cuts too, the length in the metal is taken as it is, within the bounds.
+**Method.** Through every such voxel go :data:`LINES_PER_EDGE` squared lines along each grid axis.
+Along a line the crossings with the triangles give the exact length in the metal (the material count
+of :mod:`mrfoundry.geometry.shells` is positive) and in every single body. The exact fractions of
+the single bodies correct what the lines see too much or too little of. With the body of the
+largest exact fraction ``f`` and the sum ``s`` of all of them, and the mean lengths ``m`` in the
+metal, ``a`` in that body and ``b`` in all bodies added up, the metal is ::
 
-**Remaining error.** The three axes see the voxel independently. The error of a voxel is estimated
-as :data:`ERROR_FACTOR` times the largest deviation of one axis from the mean of the three, but
-not more than the distance to the farther bound. Summed over the voxels without regard to the
-sign, that is an estimate and not a proven limit: only the two bounds of every voxel are certain.
+    f + (m - a) + share * ((s - f) - (b - a)),    share = (m - a) / (b - a) over all three axes
 
-Measured on 1440 random models of twelve kinds (risers sunk by 0 to 45 mm, bars end to end, with
+where ``share`` is the part of the other bodies that lies outside the largest one. So the result is
+exact, however few the lines are, where the largest body holds the others (``m = a``, the lower
+bound) and where the bodies do not overlap in the voxel (``m = b``, the upper bound). The body has
+to be the one with the largest *exact* fraction: the largest length that the lines see is on
+average too long, which made the metal too small along whole edges of a model whose faces lie along
+the grid. In a voxel that a void cuts too, the length in the metal is taken as it is. Every result
+is limited to the two bounds.
+
+**Remaining error.** The error of a voxel is estimated as :data:`ERROR_FACTOR` times the largest
+deviation of one axis from the mean of the three, but not more than the distance to the farther
+bound. Summed over the voxels without regard to the sign, that is an estimate and not a proven
+limit: only the two bounds of every voxel are certain.
+
+Measured on 960 random models of twelve kinds (risers sunk by 0 to 45 mm, bars end to end, with
 flush sides and crossing, three bodies in one voxel, round risers, three walls at a corner), most
-turned, with the coordinates of an STL file and up to 0.7 million voxels: the volume was within
-0.09 %, 95 of 100 models within 0.01 %. The estimate was nowhere below the error by more than
-0.001 % of the volume. The lower bound was up to 2.3 % too low, the count of whole voxels up to 13 %
-off in similar models.
+turned, on the automatic grid with up to 0.7 million voxels: the volume was within 0.05 %, 95 of 100
+models within 0.01 %. On 3000 models that are harder, mostly along the grid axes, on 2 to 6 voxels
+across the thinnest side (a block and its copy shifted by 0.1 to 2 mm, bars joined with an offset
+below 1 mm, crossing bars), it was within 0.25 %. The estimate was nowhere below the error by more
+than 0.001 % of the volume. The lower bound was up to 2.3 % too low, the count of whole voxels up to
+13 % off in models like the first ones.
 
 **Same model, same result.** The lines of a voxel column are shifted by a fixed pattern in the
 column's indices, so that the errors along a flat face do not all have the same sign. There are no
@@ -34,7 +45,7 @@ triangles of an edge decide the same way on which side of it a line passes. A li
 count of a body does not return to 0 behind the last crossing (rounding at a vertex) is left out.
 
 **Memory.** Voxels and pairs of triangles and lines are processed in blocks
-(:data:`_BLOCK_VOXELS`, :data:`_BLOCK_PAIRS`), so only the lists of the voxels grow with their
+(:data:`_BLOCK_VOXELS`, :data:`_BLOCK_LINES`), so only the lists of the voxels grow with their
 number, by a few dozen numbers for each. In the worst case tried, two boxes in a cube of 100 mm
 that overlap with flush sides, turned against the grid, 0.65 million of 105 million voxels were
 sampled in 21 s, two thirds of the time of the step. For two boxes that only touch it was 0.12
@@ -45,7 +56,8 @@ Lengths are in voxels. Nothing here is a physical constant.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import math
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
@@ -55,32 +67,59 @@ from numpy.typing import NDArray
 from mrfoundry.geometry.shells import ShellRole, ShellStructure
 from mrfoundry.mesh.alignment import GridLayout
 
-__all__ = ["ERROR_FACTOR", "LINES_PER_EDGE", "sample_overlaps"]
+__all__ = ["ERROR_FACTOR", "LINES_PER_EDGE", "KnownFractions", "sample_overlaps"]
 
-LINES_PER_EDGE: Final = 4
-"""Sample lines along each edge of a voxel face, so 16 lines along every axis. A numerical
-parameter: measured on random models, more lines gain little."""
+LINES_PER_EDGE: Final = (4, 16)
+"""Fewest and most sample lines along each edge of a voxel face; the square of it goes along every
+axis. A numerical parameter."""
+
+LINES_PER_AXIS: Final = 1 << 19
+"""Lines along every axis in the whole model that the number per voxel aims at, between the two of
+:data:`LINES_PER_EDGE`: a coarse grid has few such voxels, which weigh much, so they get more
+lines. A numerical parameter for the time, below about one second."""
 
 ERROR_FACTOR: Final = 2.0
 """Factor on the deviation between the axes in the estimate of the error. A numerical parameter:
-in the first 480 of the random models the deviation alone was below the error of the volume four
-times, by a factor of at most 1.8."""
+the deviation alone was below the error of the volume in 1 of 1680 random models, so this is a
+margin for models that are worse."""
 
 # Steps of the pattern that shifts the lines from one voxel column to the next: the inverse of
 # the plastic number and its square, whose multiples fill the unit square evenly.
 _PATTERN: Final = (0.7548776662466927, 0.5698402909980532)
 
-# Below this distance of the two bounds, in voxels, as the lines see them, the lines do not tell
-# where between them the metal lies. A numerical tolerance, above the rounding of the lengths.
-_NO_DISTANCE: Final = 1e-6
+# Mean lengths below this, in voxels, count as none. A numerical tolerance, above the rounding.
+_NO_LENGTH: Final = 1e-6
 
-# Voxels, and pairs of a triangle and a voxel column, processed at once. Software parameters for
-# the memory.
+# Voxels, and lines of the pairs of a triangle and a voxel column, processed at once. Software
+# parameters for the memory.
 _BLOCK_VOXELS: Final = 1 << 14
-_BLOCK_PAIRS: Final = 1 << 17
+_BLOCK_LINES: Final = 1 << 21
 
 _Floats = NDArray[np.float64]
 _Ints = NDArray[np.int64]
+
+
+@dataclass(frozen=True)
+class KnownFractions:
+    """What the fractions of the single bodies tell about each voxel, all of shape ``(n,)``."""
+
+    lower: _Floats
+    """Lower bound of the metal in the voxel."""
+    upper: _Floats
+    """Upper bound."""
+    body_sum: _Floats
+    """Sum of the fractions of the bodies that cut the voxel; can be above 1."""
+    largest_body: _Ints
+    """The shell with the largest of these fractions, -1 without a body."""
+
+    @staticmethod
+    def joined(parts: Sequence[KnownFractions]) -> KnownFractions:
+        return KnownFractions(
+            lower=np.concatenate([part.lower for part in parts]),
+            upper=np.concatenate([part.upper for part in parts]),
+            body_sum=np.concatenate([part.body_sum for part in parts]),
+            largest_body=np.concatenate([part.largest_body for part in parts]),
+        )
 
 
 def sample_overlaps(
@@ -88,18 +127,16 @@ def sample_overlaps(
     shells: ShellStructure,
     layout: GridLayout,
     voxels: _Ints,
-    lower: _Floats,
-    upper: _Floats,
+    known: KnownFractions,
 ) -> tuple[_Floats, _Floats]:
-    """The part of ``voxels`` that is metal, between the bounds ``lower`` and ``upper``.
+    """The part of ``voxels`` that is metal, between its two bounds.
 
     Args:
         triangles_m: The triangles of the closed surface, shape ``(m, 3, 3)``.
         shells: Its shells, consistently oriented.
         layout: The grid.
         voxels: Flat indices (C order) into the grid, shape ``(n,)``.
-        lower: Lower bound of the fraction of every voxel, shape ``(n,)``.
-        upper: Upper bound.
+        known: What is known of these voxels.
 
     Returns:
         The fractions, and the estimate of their error (module docstring), both shape ``(n,)``.
@@ -109,8 +146,8 @@ def sample_overlaps(
         raise ValueError("sample lines need a consistently oriented surface")
     corners = (np.asarray(triangles_m) - np.asarray(layout.origin_m)) / np.asarray(layout.spacing_m)
     cells = np.stack(np.unravel_index(voxels, layout.shape), axis=1).astype(np.int64)
-    # Per axis: where between the bounds the metal lies, and NaN where the lines do not tell.
-    place = np.full((3, len(voxels)), np.nan)
+    seen = _Seen.none(len(voxels))
+    per_edge = int(np.clip(math.isqrt(LINES_PER_AXIS // max(len(voxels), 1)), *LINES_PER_EDGE))
     for axis in range(3):
         # The lines run along the last of the three.
         order = [(axis + 1) % 3, (axis + 2) % 3, axis]
@@ -119,17 +156,64 @@ def sample_overlaps(
         sorted_cells = np.lexsort((turned[:, 2], turned[:, 1], turned[:, 0]))
         for start in range(0, len(sorted_cells), _BLOCK_VOXELS):
             block = sorted_cells[start : start + _BLOCK_VOXELS]
-            place[axis, block] = _place(surface, turned[block], lower[block], upper[block])
-    known = np.isfinite(place)
-    count = known.sum(axis=0)
-    total = np.where(known, place, 0.0).sum(axis=0)
-    # Without any line that tells, the middle, which can be off by half the distance.
-    mean = np.where(count > 0, total / np.maximum(count, 1), 0.5)
-    spread = np.where(known, np.abs(place - mean), 0.0).max(axis=0, initial=0.0)
-    error = np.minimum(ERROR_FACTOR * spread, np.maximum(mean, 1.0 - mean))
-    error[count == 0] = 0.5
-    distance = upper - lower
-    return lower + mean * distance, error * distance
+            seen.set(axis, block, _see(surface, turned[block], known.largest_body[block], per_edge))
+    usable = seen.usable
+    count = usable.sum(axis=0)
+    others = np.where(usable, seen.bodies - seen.largest, 0.0)
+    exposed = np.where(usable, seen.metal - seen.largest, 0.0)
+    all_others = others.sum(axis=0)
+    tells = all_others > _NO_LENGTH
+    share = np.full(len(voxels), 0.5)
+    share[tells] = np.clip(exposed.sum(axis=0)[tells] / all_others[tells], 0.0, 1.0)
+    # What the lines see, corrected by what they see too much or too little of the bodies.
+    per_axis = np.where(
+        seen.in_void,
+        seen.metal,
+        known.lower
+        + (seen.metal - seen.largest)
+        + share * (known.body_sum - known.lower - (seen.bodies - seen.largest)),
+    )
+    mean = np.where(usable, per_axis, 0.0).sum(axis=0) / np.maximum(count, 1)
+    spread = np.where(usable, np.abs(per_axis - mean), 0.0).max(axis=0, initial=0.0)
+    unknown = (count == 0) | ~(tells | seen.in_void.any(axis=0))
+    mean[unknown] = 0.5 * (known.lower + known.upper)[unknown]
+    fractions = np.clip(mean, known.lower, known.upper)
+    farther = np.maximum(fractions - known.lower, known.upper - fractions)
+    error = np.minimum(ERROR_FACTOR * spread, farther)
+    error[unknown] = farther[unknown]
+    return fractions, error
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """Mean lengths on the lines of each voxel, shape ``(3, voxels)`` or ``(voxels,)``."""
+
+    metal: _Floats
+    largest: _Floats
+    """In the body with the largest exact fraction."""
+    bodies: _Floats
+    """In every body, added up."""
+    in_void: NDArray[np.bool_]
+    usable: NDArray[np.bool_]
+    """Whether any line of the voxel can be used."""
+
+    @classmethod
+    def none(cls, voxels: int) -> _Seen:
+        shape = (3, voxels)
+        return cls(
+            np.zeros(shape),
+            np.zeros(shape),
+            np.zeros(shape),
+            np.zeros(shape, dtype=bool),
+            np.zeros(shape, dtype=bool),
+        )
+
+    def set(self, axis: int, voxels: _Ints, seen: _Seen) -> None:
+        self.metal[axis, voxels] = seen.metal
+        self.largest[axis, voxels] = seen.largest
+        self.bodies[axis, voxels] = seen.bodies
+        self.in_void[axis, voxels] = seen.in_void
+        self.usable[axis, voxels] = seen.usable
 
 
 @dataclass(frozen=True)
@@ -171,12 +255,12 @@ class _Crossings:
         )
 
 
-def _place(surface: _Surface, cells: _Ints, lower: _Floats, upper: _Floats) -> _Floats:
-    """Where between its bounds the metal of every cell lies as the lines see it, 0 to 1."""
+def _see(surface: _Surface, cells: _Ints, largest_body: _Ints, per_edge: int) -> _Seen:
+    """What ``per_edge`` x ``per_edge`` lines along one axis see in each of ``cells``."""
     columns, column_of = np.unique(cells[:, :2], axis=0, return_inverse=True)
     column_of = column_of.reshape(-1)
-    lines = LINES_PER_EDGE**2
-    crossings = _crossings(surface, columns)
+    lines = per_edge**2
+    crossings = _crossings(surface, columns, per_edge)
     closed = np.ones(len(columns) * lines, dtype=bool)
     shells = np.unique(crossings.shell)
     for shell in shells:
@@ -194,44 +278,36 @@ def _place(surface: _Surface, cells: _Ints, lower: _Floats, upper: _Floats) -> _
         mean: _Floats = lengths.sum(axis=1) / np.maximum(count, 1)
         return mean
 
-    metal = mean_length(crossings)
     largest = np.zeros(len(cells))
-    total = np.zeros(len(cells))
+    bodies = np.zeros(len(cells))
     in_void = np.zeros(len(cells), dtype=bool)
     for shell in shells:
         part = crossings.of(crossings.shell == shell)
         if surface.is_body[shell]:
             length = mean_length(part)
-            np.maximum(largest, length, out=largest)
-            total += length
+            bodies += length
+            largest += np.where(largest_body == shell, length, 0.0)
         else:
-            in_void |= mean_length(replace(part, step=-part.step)) > _NO_DISTANCE
-    np.minimum(total, 1.0, out=total)
-    # A void: the metal itself, on the scale of the exact bounds.
-    low = np.where(in_void, lower, largest)
-    high = np.where(in_void, upper, total)
-    tells = (count > 0) & (high - low > _NO_DISTANCE)
-    place = np.full(len(cells), np.nan)
-    place[tells] = np.clip((metal[tells] - low[tells]) / (high[tells] - low[tells]), 0.0, 1.0)
-    return place
+            in_void |= mean_length(replace(part, step=-part.step)) > _NO_LENGTH
+    return _Seen(mean_length(crossings), largest, bodies, in_void, count > 0)
 
 
-def _line_positions(columns: _Ints) -> _Floats:
+def _line_positions(columns: _Ints, per_edge: int) -> _Floats:
     """The places of the lines of every column, shape ``(columns, lines, 2)``."""
     first, second = columns[:, 0], columns[:, 1]
     a, b = _PATTERN
     shift = np.stack([(first * a + second * b) % 1.0, (first * b + second * a) % 1.0], axis=1)
-    steps = np.stack(np.divmod(np.arange(LINES_PER_EDGE**2), LINES_PER_EDGE), axis=1)
-    positions: _Floats = columns[:, None, :] + (steps + shift[:, None, :]) / LINES_PER_EDGE
+    steps = np.stack(np.divmod(np.arange(per_edge**2), per_edge), axis=1)
+    positions: _Floats = columns[:, None, :] + (steps + shift[:, None, :]) / per_edge
     return positions
 
 
-def _crossings(surface: _Surface, columns: _Ints) -> _Crossings:
+def _crossings(surface: _Surface, columns: _Ints, per_edge: int) -> _Crossings:
     """The crossings of the lines of ``columns`` (sorted) with the surface."""
-    positions = _line_positions(columns)
+    positions = _line_positions(columns, per_edge)
     found: list[_Crossings] = []
-    lines = np.arange(LINES_PER_EDGE**2)
-    for triangle, column in _pairs(surface, columns):
+    lines = per_edge**2
+    for triangle, column in _pairs(surface, columns, max(_BLOCK_LINES // lines, 1)):
         corners = surface.corners[triangle]
         point = positions[column]
         edges = [
@@ -253,7 +329,7 @@ def _crossings(surface: _Surface, columns: _Ints) -> _Crossings:
         up = np.where(left[0][pair, at], 1, -1)
         found.append(
             _Crossings(
-                line=column[pair] * len(lines) + at,
+                line=column[pair] * lines + at,
                 height=height,
                 step=-up * surface.weights[triangle[pair]],
                 shell=surface.face_shell[triangle[pair]],
@@ -270,7 +346,7 @@ def _crossings(surface: _Surface, columns: _Ints) -> _Crossings:
     )
 
 
-def _pairs(surface: _Surface, columns: _Ints) -> Iterator[tuple[_Ints, _Ints]]:
+def _pairs(surface: _Surface, columns: _Ints, at_once: int) -> Iterator[tuple[_Ints, _Ints]]:
     """Pairs of a triangle and the index of a column that its bounding box reaches into.
 
     ``columns`` are sorted, so those of one first index follow each other. The triangles are paired
@@ -289,23 +365,23 @@ def _pairs(surface: _Surface, columns: _Ints) -> Iterator[tuple[_Ints, _Ints]]:
     width = int(columns[:, 1].max()) + 2
     row_of = np.repeat(np.arange(len(rows)), np.diff(ends))
     key = row_of * width + columns[:, 1]
-    for some, step in _split(reach, (stop - start)[reach]):
+    for some, step in _split(reach, (stop - start)[reach], at_once):
         row = start[some] + step
         low = np.clip(np.floor(surface.low[some, 1]), 0, width - 1).astype(np.int64)
         high = np.clip(np.floor(surface.high[some, 1]), -1, width - 2).astype(np.int64)
         begin = np.searchsorted(key, row * width + low)
         end = np.searchsorted(key, row * width + high, side="right")
         full = end > begin
-        for part, along in _split(np.flatnonzero(full), (end - begin)[full]):
+        for part, along in _split(np.flatnonzero(full), (end - begin)[full], at_once):
             yield some[part], begin[part] + along
 
 
-def _split(items: _Ints, counts: _Ints) -> Iterator[tuple[_Ints, _Ints]]:
-    """Every item ``counts`` times with the numbers 0, 1, ..., in blocks of ``_BLOCK_PAIRS``."""
+def _split(items: _Ints, counts: _Ints, at_once: int) -> Iterator[tuple[_Ints, _Ints]]:
+    """Every item ``counts`` times with the numbers 0, 1, ..., in blocks of ``at_once``."""
     ends = np.cumsum(counts)
     total = int(ends[-1]) if len(ends) else 0
-    for low in range(0, total, _BLOCK_PAIRS):
-        number = np.arange(low, min(low + _BLOCK_PAIRS, total))
+    for low in range(0, total, at_once):
+        number = np.arange(low, min(low + at_once, total))
         at = np.searchsorted(ends, number, side="right")
         yield items[at], number - (ends[at] - counts[at])
 

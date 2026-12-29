@@ -145,7 +145,7 @@ from mrfoundry.geometry.shells import ShellStructure, find_shells, overlapping_s
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import MAX_COORDINATE_BAND_VOXELS, GridLayout
 from mrfoundry.mesh.body_parts import BodyPart, body_parts, divides_the_casting
-from mrfoundry.mesh.overlap_sampling import sample_overlaps
+from mrfoundry.mesh.overlap_sampling import KnownFractions, sample_overlaps
 from mrfoundry.mesh.surface_attribution import checked_labels, checked_triangles, joined_surface
 from mrfoundry.mesh.volume_fractions import CutCellFractions, cut_cell_fraction_tiles
 from mrfoundry.mesh.voxel_grid import VoxelGrid, checked_total_volume_m3
@@ -377,16 +377,16 @@ def _attribute(
             _add_far(cells, grid, labels, far)
     uncertain = [_Cells.of_labels(labels) for labels in arrays]
     if open_cells.count:
-        voxels, lower, upper = open_cells.joined()
+        voxels, known = open_cells.joined()
         fractions, error = sample_overlaps(
-            source.triangles_m, source.shells, source.layout, voxels, lower, upper
+            source.triangles_m, source.shells, source.layout, voxels, known
         )
         # What is metal once is no longer counted as overlap, so the volume and the reference
         # volume of the casting stay equal.
-        overlap -= float((fractions - lower).sum())
+        overlap -= float((fractions - known.lower).sum())
         for labels, cells, unsure in zip(arrays, sums, uncertain, strict=True):
             regions = _regions_of(grid, labels, voxels)
-            cells.add(regions, fractions - lower)
+            cells.add(regions, fractions - known.lower)
             unsure.add(regions, error)
     return tuple(
         cells.attribution(
@@ -474,13 +474,12 @@ class _OpenCells:
     """The voxels that several overlapping bodies cut, with the bounds of their fractions."""
 
     voxels: list[NDArray[np.int64]]
-    lower: list[NDArray[np.float64]]
-    upper: list[NDArray[np.float64]]
+    known: list[KnownFractions]
     count: int = 0
 
     @classmethod
     def none(cls) -> _OpenCells:
-        return cls([], [], [])
+        return cls([], [])
 
     def add(
         self, columns: tuple[slice, slice], result: CutCellFractions, shape: tuple[int, int, int]
@@ -491,12 +490,18 @@ class _OpenCells:
         self.voxels.append(
             np.ravel_multi_index((i + columns[0].start, j + columns[1].start, k), shape)
         )
-        self.lower.append(result.fractions.flat[cells])
-        self.upper.append(result.undetermined_upper)
+        self.known.append(
+            KnownFractions(
+                lower=result.fractions.flat[cells],
+                upper=result.undetermined_upper,
+                body_sum=result.undetermined_sum,
+                largest_body=result.undetermined_largest,
+            )
+        )
         self.count += len(cells)
 
-    def joined(self) -> tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.float64]]:
-        return np.concatenate(self.voxels), np.concatenate(self.lower), np.concatenate(self.upper)
+    def joined(self) -> tuple[NDArray[np.int64], KnownFractions]:
+        return np.concatenate(self.voxels), KnownFractions.joined(self.known)
 
 
 class _Cells:

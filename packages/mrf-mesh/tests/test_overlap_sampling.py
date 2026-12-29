@@ -154,6 +154,23 @@ def test_the_volume_is_that_of_the_union(name: str, seed: int | None) -> None:
     assert abs(volume_m3 / (volume_mm3 * 1e-9) - 1.0) <= error + 1e-6
 
 
+@pytest.mark.parametrize("spacing_mm", [10.0, 13.0, 20.0])
+@pytest.mark.parametrize("offset", [(1.0, 1.0, 1.0), (1.5, 0.9, 1.1), (-0.4, 0.3, 1.7)])
+def test_a_block_and_its_shifted_copy_on_a_coarse_grid(offset: Corner, spacing_mm: float) -> None:
+    # Along the axes, every edge of the block has the same thin slivers in all its voxels, so an
+    # error of the same sign in each adds up: the volume was 0.16 % too small, with an estimate of
+    # 0.08 % and no warning.
+    size = (100.0, 90.0, 40.0)
+    copy = tuple(a + b for a, b in zip(size, offset, strict=True))
+    mesh = _joined(_box(((0, 0, 0), size)), _box((offset, (copy[0], copy[1], copy[2]))))
+    common = math.prod(a - abs(b) for a, b in zip(size, offset, strict=True))
+    volume_mm3 = 2 * math.prod(size) - common
+    _, volume_m3, error = _attributed(mesh, spacing_mm)
+    off = abs(volume_m3 / (volume_mm3 * 1e-9) - 1.0)
+    assert off <= error
+    assert off <= 2e-3
+
+
 @pytest.mark.parametrize("name", ["box_riser_on_a_plate", "two_bars_with_flush_sides"])
 def test_coinciding_faces_are_exact(name: str) -> None:
     # Along the axes, where no rounding pulls the faces apart.
@@ -199,7 +216,7 @@ def test_the_order_of_the_triangles_and_the_size_of_the_blocks_do_not_matter(
         merge_vertices=False,
     )
     monkeypatch.setattr(overlap_sampling, "_BLOCK_VOXELS", 100)
-    monkeypatch.setattr(overlap_sampling, "_BLOCK_PAIRS", 77)
+    monkeypatch.setattr(overlap_sampling, "_BLOCK_LINES", 77 * 256)
     _, again_m3, again = _attributed(shuffled)
     assert again_m3 == pytest.approx(volume_m3, rel=1e-9)
     assert again == pytest.approx(error, rel=1e-6)

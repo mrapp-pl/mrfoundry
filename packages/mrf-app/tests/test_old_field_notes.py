@@ -16,7 +16,11 @@ import pytest
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.feeding_convergence import compare_feeding_routes
-from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION, MODULUS_VOLUME_DEVIATION_QUANTITY
+from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD_VERSION,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.app import cli
 from mrfoundry.app.analysis_version_text import (
     CONVERGENCE_NOTE,
@@ -28,6 +32,7 @@ from mrfoundry.app.feeding_zone_extras_job import run_feeding_routes, run_hot_sp
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.mesh import VolumeFallback
 from mrfoundry.project import load_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
@@ -47,6 +52,7 @@ GENERAL = f"(v{SURFACE}, current v{ANALYSIS_VERSION})"
 """In the general notice of a field of version ``SURFACE``."""
 OLD_MODULUS = "6"
 VOLUME_MESSAGE = "the voxel volume differs by -11.1%"
+COUNTED_MESSAGE = "the volume V of the modulus V/A is counted in whole voxels"
 CONVERGENCE_TEXT = (
     "The check calculates new distance fields with the current version, so its numbers cannot be "
     "compared with those of the stored field."
@@ -65,8 +71,8 @@ DUMBBELL = [
 def _changed(
     source: Path, name: str, *, analysis: str = ANALYSIS_VERSION, modulus: str | None = None
 ) -> Path:
-    """A copy of ``source`` with other versions of its analysis; ``modulus`` also stores a volume
-    warning, as a method of that version could have given it."""
+    """A copy of ``source`` with other versions of its analysis; ``modulus`` also stores two warnings
+    about the volume, as a method of that version could have given them."""
     with zipfile.ZipFile(source) as archive:
         members = {member: archive.read(member) for member in archive.namelist()}
     project = json.loads(members["project.json"])
@@ -74,14 +80,19 @@ def _changed(
     record["version"] = analysis
     if modulus is not None:
         record["modulus"]["version"] = modulus
-        record["warnings"].append(
+        record["warnings"] += [
             {
                 "code": "out_of_range",
                 "message": VOLUME_MESSAGE,
                 "quantity": MODULUS_VOLUME_DEVIATION_QUANTITY,
                 "value": -0.111,
-            }
-        )
+            },
+            {
+                "code": "low_confidence",
+                "message": COUNTED_MESSAGE,
+                "quantity": MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNDETERMINED_CELLS],
+            },
+        ]
     members["project.json"] = json.dumps(project).encode()
     target = source.with_name(name)
     with zipfile.ZipFile(target, "w") as archive:
@@ -186,7 +197,8 @@ def test_the_command_leaves_out_the_volume_warning_of_an_older_modulus_only(
 ) -> None:
     project = _changed(current, f"volume_{modulus}.mrcast", modulus=modulus)
     _out, err = _hot_spots(project, capsys)
-    assert (f"warning: {VOLUME_MESSAGE}" in err) == (modulus == MODULUS_METHOD_VERSION)
+    for message in (VOLUME_MESSAGE, COUNTED_MESSAGE):  # the step takes its own volumes
+        assert (f"warning: {message}" in err) == (modulus == MODULUS_METHOD_VERSION)
 
 
 # -- the desktop app --------------------------------------------------------------------

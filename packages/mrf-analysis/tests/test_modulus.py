@@ -582,7 +582,7 @@ def _bars_of_three_bodies() -> tuple[SurfaceMesh, float]:
 
 def test_the_volume_of_overlapping_bodies_is_sampled_and_says_how_accurate_it_is() -> None:
     mesh, volume_m3 = _bars_of_three_bodies()
-    coarse = casting_modulus(generate_voxel_grid(mesh, 0.009).grid, mesh)
+    coarse = casting_modulus(generate_voxel_grid(mesh, 0.013).grid, mesh)
     fine = casting_modulus(generate_voxel_grid(mesh, 0.002).grid, mesh)
     for result in (coarse, fine):
         assert result.volume_method is VolumeMethod.CUT_CELL_FRACTIONS

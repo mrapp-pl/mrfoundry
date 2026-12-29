@@ -890,8 +890,8 @@ comparison only, not a classification of the shape. A zone that warns about its 
 undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that could as
 well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
 `--convergence`, `undecided:` lines give the same for the zones at h/2 when one warning stands for
-more than four of them. The `volumes:` line says whether the volumes are exact or counted in whole
-voxels, as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it
+more than four of them. The `volumes:` line says whether the volumes are exact, estimated in part or
+counted in whole voxels, as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it
 joins and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance

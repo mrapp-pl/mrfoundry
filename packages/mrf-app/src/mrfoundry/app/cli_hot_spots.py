@@ -75,9 +75,9 @@ table (four significant digits, no exponent; a position is rounded to at most ha
 spacing, which far from the origin takes more digits), so both show the same text; a missing value
 is printed as ``-`` (``MISSING_ASCII``: the output stays ASCII for the Windows console code
 pages, which have no common em dash). The shape factor ``k`` is a number for comparison only, not
-a classification. The ``volumes:`` line says whether the volumes of the zones are exact or
-counted in whole voxels, and why. Exit codes as for the other commands: 0 success (warnings
-allowed), 1 error, 2 invalid command line. This module does not import Qt.
+a classification. The ``volumes:`` line says whether the volumes of the zones are exact,
+estimated in part or counted in whole voxels, and why. Exit codes as for the
+other commands: 0 success (warnings allowed), 1 error, 2 invalid command line. This module does not import Qt.
 """
 
 from __future__ import annotations

@@ -381,7 +381,7 @@
     </message>
     <message>
         <source>The volumes of the zones are estimated where bodies of the model overlap (see the warnings).</source>
-        <translation>Objętości stref są szacowane tam, gdzie bryły modelu nachodzą na siebie (zobacz ostrzeżenia).</translation>
+        <translation>Objętości stref są szacowane tam, gdzie bryły modelu nachodzą na siebie (patrz ostrzeżenia).</translation>
     </message>
     <message>
         <source>The volumes of the zones are counted in whole voxels (see the warnings).</source>
@@ -680,8 +680,8 @@
         <translation>V (cm³)</translation>
     </message>
     <message>
-        <source>Volume of the zone, exact or counted in whole voxels; the summary above the table says which</source>
-        <translation>Objętość strefy, dokładna albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
+        <source>Volume of the zone, exact, estimated in part or counted in whole voxels; the summary above the table says which</source>
+        <translation>Objętość strefy: dokładna, częściowo szacowana albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
     </message>
     <message>
         <source>M (mm)</source>
@@ -1036,7 +1036,7 @@
     </message>
     <message>
         <source>Volume V: from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)</source>
-        <translation>Objętość V: z części każdego woksela wypełnionej metalem, szacowana tam, gdzie bryły nachodzą na siebie (zobacz ostrzeżenia)</translation>
+        <translation>Objętość V: z części każdego woksela wypełnionej metalem, szacowana tam, gdzie bryły nachodzą na siebie (patrz ostrzeżenia)</translation>
     </message>
     <message>
         <source>The modulus lies between {low} mm and {high} mm: {share} % of the casting surface has no voxel near it and is missing from A</source>

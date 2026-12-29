@@ -821,7 +821,8 @@ status bar and in the project list.
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole
-  voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
+  voxels, for example because voids overlap; bodies of the model overlap, so the volume is estimated in
+  part (the warning says how accurate it is); the surface is so large for the voxel spacing that
   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >

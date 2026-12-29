@@ -48,9 +48,9 @@ Volume
 ------
 
 :mod:`mrfoundry.mesh.volume_attribution` describes how the volume is split among the regions,
-that the regions add up to the casting, and when the volume is counted in whole voxels
-instead. The result says which was used (``RegionModulus.volume_method``) and why
-(``volume_fallback``), and so do its provenance and a warning on every region.
+that the regions add up to the casting (up to the estimated error where bodies overlap), and when
+the volume is counted in whole voxels instead. The result says which was used
+(``RegionModulus.volume_method``) and why (``volume_fallback``), and so do its provenance and a warning on every region.
 
 **A model drawn as several bodies that overlap, with surfaces that pass through the same voxel**
 (a riser that reaches into the casting) is common in practice. The metal in such a voxel is
@@ -133,7 +133,8 @@ surface mesh whose bodies overlap counts the overlap once per body, so the two a
 quantity (issue #1941). The reference is the enclosed volume minus the overlap, and the overlap
 is taken as the volume itself was (:func:`region_reference_volume_m3`):
 
-* from the volume fractions, it is exact like the volume. The reference then equals the volume
+* from the volume fractions, it is as exact as the volume (where bodies overlap it contains the same
+  estimate, so it does not check it). The reference then equals the volume
   for every surface that lies on the grid, up to rounding;
 * counted in voxels (:func:`union_reference_volume_m3`), it is the stacked voxel volume (every
   voxel once per body that covers it) minus the voxel volume of the union. With ``V`` the

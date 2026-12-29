@@ -116,7 +116,7 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -183,6 +183,9 @@ class CutCellFractions:
             out, so that the fractions near it can be wrong (see the module docstring).
         void_undetermined: Whether a void that overlaps another shell reaches into an
             undetermined cell.
+        undetermined_sum: Sum of the fractions of the bodies that cut each undetermined cell; can
+            be above 1.
+        undetermined_largest: The shell with the largest of these fractions, -1 without a body.
     """
 
     fractions: NDArray[np.float64]
@@ -192,6 +195,10 @@ class CutCellFractions:
     overlap_cells: float = 0.0
     count_out_of_range: bool = False
     void_undetermined: bool = False
+    undetermined_sum: NDArray[np.float64] = field(default_factory=lambda: np.zeros(0))
+    undetermined_largest: NDArray[np.int64] = field(
+        default_factory=lambda: np.zeros(0, dtype=np.int64)
+    )
 
     @property
     def volume_m3(self) -> float:
@@ -492,6 +499,7 @@ def _combine_shells(
     partial_voids = np.zeros(shape, dtype=np.int16)
     body_sum = np.zeros(shape, dtype=np.float64)  # sum of the partial body fractions
     body_max = np.zeros(shape, dtype=np.float64)
+    largest_body = np.full(shape, -1, dtype=np.int32)
     void_sum = np.zeros(shape, dtype=np.float64)
     overlapping_bodies = np.zeros(shape, dtype=np.int16)  # with a nonzero fraction
     overlapping_voids = np.zeros(shape, dtype=np.int16)
@@ -521,7 +529,9 @@ def _combine_shells(
         if shell.role is ShellRole.BODY:
             partial_bodies[box] += partial
             body_sum[box] += np.where(partial, fraction, 0.0)
-            np.maximum(body_max[box], np.where(partial, fraction, 0.0), out=body_max[box])
+            larger = partial & (fraction > body_max[box])
+            body_max[box][larger] = fraction[larger]
+            largest_body[box][larger] = index
             if index in overlapping:
                 overlapping_bodies[box] += fraction > 0.0
         else:
@@ -544,7 +554,8 @@ def _combine_shells(
     nb = partial_bodies[rule].astype(np.int64)
     nv = partial_voids[rule].astype(np.int64)
     sb, mb, sv = body_sum[rule], body_max[rule], void_sum[rule]
-    del full_count, partial_bodies, partial_voids, body_sum, body_max, void_sum
+    largest = largest_body[rule].astype(np.int64)
+    del full_count, partial_bodies, partial_voids, body_sum, body_max, largest_body, void_sum
     inside_at = (c0 > 0).astype(np.float64)  # outside every partial shell
     lower = inside_at.copy()
     upper = inside_at.copy()
@@ -583,6 +594,8 @@ def _combine_shells(
         overlap_cells=count_sum - float(fractions.sum()),
         count_out_of_range=out_of_range,
         void_undetermined=bool(np.any(unknown & with_void)),
+        undetermined_sum=sb[unknown],
+        undetermined_largest=largest[unknown],
     )
 
 

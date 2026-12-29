@@ -158,10 +158,11 @@ warning about surface without a zone (see [Warnings](#warnings)) says by how muc
 
 **Models drawn as several bodies that overlap have an estimated part.** Where the surfaces of two
 bodies pass through the same voxel, for example at a riser drawn into the casting, the metal in that
-voxel is measured on lines through it. In 1440 random models of plates, bars and risers the volume of
-the whole casting was right within 0.1 %. When the estimated error of a casting or a zone is larger
+voxel is measured on lines through it. In 3500 random models of plates, bars and
+risers the volume of the whole casting was right within 0.1 %, or a warning gave a larger error. The
+fewer voxels a wall has, the larger the error can be. When the estimated error of a casting or a zone is larger
 than 0.1 %, a warning gives it, and the panel, `mrf analyze`, `mrf hot-spots` and the report say that
-the volume is estimated in part. Join the bodies into one in the CAD program to get the exact volume.
+the volume is estimated in part; below that they call it exact. Join the bodies into one in the CAD program to get the exact volume.
 Before modulus method version 16 the volume of such a model was a count of whole voxels, in measured
 cases up to 13 % off.
 
