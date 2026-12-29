@@ -819,7 +819,8 @@ Each `route match:` line gives both routes in the zone numbers at h (a zone with
 the deficit that is no difference, and the true deficits that each grid allows for its own route. For
 the same route on both grids, the limit is the change with which both allow the same true deficit.
 For another route it is how much more than the smaller deficit the grid with that deficit allows at
-most.
+most. For two deficits that are equal apart from rounding it is the smaller of the limits for a rise
+and for a fall.
 
 The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It is
 `not converged` when a zone is fed on one grid only, or when a largest deficit changes by more than
@@ -853,7 +854,7 @@ route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm
 unfed zones: none
 route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm
-route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit 11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2
+route limit: zone 2: change of the max deficit up to 5.591 mm, true deficit 11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2
 route result: converged: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit
 ```
 
