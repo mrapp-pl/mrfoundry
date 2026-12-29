@@ -280,6 +280,32 @@ def test_the_app_compares_the_routes_as_the_command_does(
     assert _cells(panel.route_comparison_table) == shown
 
 
+def test_equal_routes_are_not_confirmed_when_a_grid_has_a_warning(
+    window: MainWindow, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #2208: 40 mm cubes and a 8 mm bar, too thin for 2.5 mm voxels.
+    boxes: _Boxes = (
+        ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+        ((0.04, 0.016, 0.016), (0.08, 0.024, 0.024)),
+        ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+    )
+    _zones(window, tmp_path, boxes, 5.0)
+    panel = _compared(window, 1)
+    assert _comparison(panel).agrees
+    assert panel.convergence is not None
+    assert panel.convergence.doubtful_warnings
+    assert _result_line(panel).startswith("Result: no difference found, but not confirmed, ")
+    capsys.readouterr()
+    model = str(tmp_path / "model.mrcast")
+    assert cli.main(["hot-spots", model, "--convergence", "--riser-zone", "1"]) == cli.EXIT_OK
+    last = capsys.readouterr().out.splitlines()[-1]
+    assert last.startswith("route result: no difference found, but not confirmed: ")
+    window.set_language("pl")
+    assert _result_line(panel, "Wynik: ").startswith(
+        "Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, "
+    )
+
+
 def test_the_warning_of_a_changed_route_names_the_zone_and_the_hot_spot_on_the_way(
     window: MainWindow, tmp_path: Path
 ) -> None:

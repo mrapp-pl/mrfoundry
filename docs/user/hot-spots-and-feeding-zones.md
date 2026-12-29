@@ -425,6 +425,22 @@ and `mrf hot-spots` give next to each neck radius how much smaller or larger the
 say so when the grid cannot tell a neck from two parts that do not touch. For a neck on a feeding
 route neither is more than half a voxel diagonal, and a finer grid lowers this limit.
 
+Two grids can agree and both be wrong: a hot spot that neither grid resolves, for example a junction
+of walls next to a thicker section, is missing on both. When the comparison finds no difference but
+the finer grid (h/2) has a warning, the app therefore says "Result: no difference found, but not
+confirmed, because the check has warnings: ...", and `mrf hot-spots` prints `result: no difference
+found, but not confirmed` instead of `result: converged`. Read those warnings first; `mrf hot-spots`
+puts `at h/2:` in front of those about the finer grid. Warnings only about the coarser grid leave
+the result as it is, because the finer grid resolves those places; their number is given with the
+result. A warning that the thinnest wall may be estimated too large does not count either when the
+finer grid has enough voxels across the thinner section or narrow place that it names, as is common with a riser that
+is sunk into a block.
+
+A converged result is no proof either. In a test with 55 made-up castings, each at two voxel
+spacings, the check called 59 of the 110 results converged, and for 6 of these 59 a grid twice as
+fine again still gave another result, mostly more hot spots. So compare the list of hot spots with
+the thick sections and junctions of the drawing.
+
 This verdict does not cover the [feeding routes](#feeding-routes-and-the-heuvers-check). When two
 ways to a riser are nearly equally wide, the route and its deficit can change with the grid although
 the check finds no difference. The app and `mrf hot-spots` can
@@ -635,6 +651,7 @@ result, and a new analysis or new zones drop them.
   matched pairs, the largest shift of a matched hot spot and, next to it, the largest offset
   from the position region at h/2 and its limit (all in mm), then "Result: every hot spot has a
   counterpart on the other grid and its position converged: the offset is within its limit. ...",
+  "Result: no difference found, but not confirmed, because the check has warnings: ...",
   "Result: the hot spots depend on the grid." or "Result: the necks depend on the grid.", and
   the warnings of the comparison. The shift is the distance between the positions found on the
   two grids; whether the position

@@ -52,6 +52,7 @@ from mrfoundry.rules.riser import (
     riser_feed_volume_check,
     size_cylindrical_riser,
 )
+from mrfoundry.rules.sources import without_placeholder_keys
 
 __all__ = ["add_size_riser_parser", "run_size_riser"]
 
@@ -313,8 +314,10 @@ def _sourced(label: str, value: float, keys: Iterable[str]) -> str:
 
 
 def _source_keys(keys: Iterable[str]) -> str:
-    # The text for no key is not a valid BibTeX key; "none" is one.
-    return f"source keys: {', '.join(dict.fromkeys(keys)) or '(no key given)'}"
+    # The text for no key is not a valid BibTeX key; "none" is one. A key such as "TODO" is left
+    # out, as the rules do.
+    named = dict.fromkeys(without_placeholder_keys(keys))
+    return f"source keys: {', '.join(named) or '(no key given)'}"
 
 
 def _mm(length_m: float, digits: int = _RESULT_DIGITS) -> str:

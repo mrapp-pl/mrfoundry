@@ -512,6 +512,14 @@
         <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
     </message>
     <message>
+        <source>The grid at h has warnings: {count}.</source>
+        <translation>Ostrzeżenia o siatce przy h: {count}.</translation>
+    </message>
+    <message>
+        <source>Result: no difference found, but not confirmed, because the check has warnings: a hot spot that neither grid resolves is missing on both. Every hot spot has a counterpart on the other grid, with an offset within its limit.</source>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, ponieważ sprawdzenie ma ostrzeżenia: na obu siatkach może brakować gorącego węzła, którego żadna z nich nie rozróżnia. Każdy gorący węzeł ma odpowiednik na drugiej siatce, a odsunięcie mieści się w granicy.</translation>
+    </message>
+    <message>
         <source>Result: the necks depend on the grid.</source>
         <translation>Wynik: przewężenia zależą od siatki.</translation>
     </message>
@@ -570,6 +578,10 @@
     <message>
         <source>Result: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
         <translation>Wynik: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>Result: no difference found, but not confirmed, like the hot spots on the two grids: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
+        <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
     </message>
     <message>
         <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>
@@ -4077,8 +4089,8 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
-        <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface is not that of the union. If a body inside another one is meant as a void, its normals must point into the void, or it is filled with metal; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
-        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
+        <source>Separate bodies of the model overlap; the analysis uses the union of the bodies, but the volume of the surface is not that of the union. A body whose normals point inwards can count as a void and is then cut out of the metal: if a void is meant as a body, reverse its normals. If a body inside another one is meant as a void, its normals must point into the void, or it is filled with metal; do not merge it. Merge the other bodies in CAD if they form one casting.</source>
+        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa sumy brył, ale objętość siatki powierzchniowej nie jest objętością tej sumy. Bryła, której normalne są skierowane do wewnątrz, może zostać uznana za pustkę i jest wtedy wycięta z metalu: jeśli pustka ma być bryłą, odwróć jej normalne. Jeśli bryła wewnątrz innej ma być pustką, jej normalne muszą być skierowane do wnętrza pustki, inaczej jest wypełniona metalem; nie łącz jej z inną. Pozostałe bryły połącz w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>The surface of the model runs through itself, so its volume is wrong: it counts places more than once or inside out. The analysis counts metal that is there twice only once, but the modulus is wrong where a part is turned inside out. Join the parts that run through each other into one solid in CAD, or repair the part that is turned inside out.</source>

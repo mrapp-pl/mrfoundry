@@ -217,6 +217,7 @@ modulus volume: exact, from the part of every voxel that is metal
 shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
+flat walls along the grid axes: no thickness error on the grid; these walls make up about 100 % of the surface
 timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
 total time: 0.416 s
 ```
@@ -235,6 +236,29 @@ how the volume was taken
 - `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
   line then gives the difference from the volume of the model, an error that the modulus carries. A
   warning says what to do.
+
+The `flat walls along the grid axes:` line says how thick the grid makes the walls. Only the outer
+faces of the model lie on voxel faces, so an inner wall can be up to one voxel too thick or too
+thin, although enough voxels lie across it. The line names the wall with the largest relative error:
+where it is, its true thickness, the thickness on the grid and its area. There is no limit and no
+warning: a large error of a wall with a small area can be a step that does not matter. The line also
+says how much of the surface these walls make up. The rest is not compared: curved walls, walls
+oblique to the grid, and walls beside a gap that the grid closes. When a voxel spacing down to half
+of the present one gives a smaller error, the line names it, with the largest error it leaves on
+these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
+line `flat walls missing on the grid:` then gives the number of such walls and the one with the
+largest area. The proposed voxel spacing does not take these into account. For a U profile with walls
+9 and 12 mm thick:
+
+```text
+$ mrf analyze u_profile.mrcast --spacing-mm 1.6
+...
+flat walls along the grid axes: largest thickness error 6.7 %: the wall from x = 0 to 9 mm is too thick on the grid (9 mm thick, 9.6 mm on the grid = 6 voxels, area 22.5 cm2); these walls make up about 100 % of the surface; --spacing-mm 1 would leave no error on them, with 3.7 times as many voxels
+...
+```
+
+Only `mrf analyze` prints these lines. They are not stored, so `mrf info`, the app and the report do
+not show them.
 
 The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
@@ -442,7 +466,7 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 Prints the project: name, schema version (the one stored in the file, also when it is older than
 the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `timings:`
+every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `flat walls along the grid axes:`, `timings:`
 and `total time:`), and last the state of the eleven workflow steps (see below).
 A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
@@ -499,7 +523,7 @@ declares no length unit, without `--unit`, and when the desktop app made the pro
 STEP file. A project of an STL file created before the program recorded this shows the unit alone.
 If the model is not in millimeters, import it again with `--unit`.
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last three, `flat walls along the grid axes:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
@@ -792,8 +816,15 @@ counterpart on the other grid and, for every match, the offset (the distance fro
 h to the position region at h/2) is within its limit. The shift alone does not decide it (see the
 glossary), so each `match:` line also gives the offset and its limit, and the last lines give the
 largest of each and `result: converged` or `result: not converged: the hot spots depend on the
-grid`. The necks count as well (`the necks depend on the grid`): each `neck match:` line gives the
-radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
+grid`. When the two grids agree but the one at h/2 has a warning, the line is `result: no difference
+found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
+resolves is missing on both. A warning that some metal could belong to several zones does not count
+here, nor does one about a section or a narrow place thinner than the estimated thinnest wall when the
+grid at h/2 has at least 4 voxels across it. With warnings only about the grid at h the line stays
+`result: converged` and ends with `(the
+grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
+start with `at h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on
+the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones
 meet around a point, the position of the grid decides which of them touch, so a neck on one grid
@@ -827,7 +858,8 @@ For another route it is how much more than the smaller deficit the grid with tha
 most. For two deficits that are equal apart from rounding it is the smaller of the limits for a rise
 and for a fall.
 
-The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It is
+The `route result:` line is a verdict of its own; `result:` does not depend on the risers. Where the
+routes agree but `result:` is not `converged`, it is `no difference found, but not confirmed`. It is
 `not converged` when a zone is fed on one grid only, or when a largest deficit changes by more than
 its limit. A warning then names the zone, the routes and the deficits, and says what to do: a riser
 of its own for a zone fed on one grid only; otherwise plan for at least the larger deficit, or check
@@ -853,7 +885,7 @@ match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm,
 match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm
 neck match: zones 1-2 at h = zones 1-2 at h/2: radius 3 -> 4 mm, change 1 mm (limit 3.859 mm), true radius 0 to 6.464 mm by the grid at h, 3.606 to 5.732 mm at h/2
 largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
-result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the necks change by no more than their limits, which does not show that a radius is accurate (see the true radius that each grid allows)
+result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the necks change by no more than their limits, which does not show that a radius is accurate (see the true radius that each grid allows) (the grid at h has 1 warning)
 feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm
@@ -1571,6 +1603,8 @@ wrote cube.h5
 - **`note on body ...:`** comes for each riser that was solid before the last voxel of the casting. It
   compares the calculated times, without a threshold, and is no verdict: another riser may feed the
   part that freezes later, and a small difference can come from the voxels.
+  If the model of the casting holds separate bodies, the note adds that the riser is compared with all
+  of them together.
 - **`thermocouple ...:`** has the material that the point lies in, its highest temperature and that at
   the end. The whole curve is only in the results file; a `note:` says so when there is none.
 - **A model whose surface runs through itself**, or that has overlapping bodies in one file, is

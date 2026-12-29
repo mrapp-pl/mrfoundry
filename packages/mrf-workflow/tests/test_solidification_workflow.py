@@ -630,12 +630,18 @@ def test_a_riser_that_is_solid_before_the_casting_has_a_line(
     bodies = [solid_at(CASTING_BODY, "casting", casting_s), solid_at(RISER_BODY, "x", riser_s)]
     (comparison,) = compare_risers_with_casting(bodies, 2000.0)
     line = comparison.describe_early()
+    more = comparison.describe_early(separate_castings=True)
     if text is None:
         assert line is None
+        assert more is None
     else:
         assert line is not None
         assert line.startswith(f"riser 'x' {text}")
         assert line.endswith("from then on it feeds nothing")
+        assert more == (
+            f"{line}. The casting model holds separate bodies, and the riser is compared with all "
+            "of them together: the casting that this riser feeds may have been solid first"
+        )
 
 
 def test_the_limits_of_the_comparison_say_what_it_does_not_cover() -> None:

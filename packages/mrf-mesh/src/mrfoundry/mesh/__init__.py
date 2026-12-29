@@ -62,6 +62,13 @@ from mrfoundry.mesh.voxel_grid import (
     checked_total_volume_m3,
 )
 from mrfoundry.mesh.voxelization import voxelize
+from mrfoundry.mesh.wall_thickness import (
+    BetterSpacing,
+    FlatWall,
+    FlatWalls,
+    better_spacing,
+    flat_walls,
+)
 
 __all__ = [
     "DEFAULT_ALIGNMENT",
@@ -71,12 +78,15 @@ __all__ = [
     "MAX_CELLS",
     "MIN_VOXELS_ACROSS_WALL",
     "Alignment",
+    "BetterSpacing",
     "CellLimitError",
     "CutCellFractions",
     "CutFace",
     "DomainBody",
     "EstimatePass",
     "FaceDirection",
+    "FlatWall",
+    "FlatWalls",
     "GeneratedMaterialDomain",
     "GeneratedVoxelGrid",
     "GridLayout",
@@ -100,9 +110,11 @@ __all__ = [
     "WallEstimate",
     "attribute_surface",
     "attribute_volume",
+    "better_spacing",
     "checked_total_volume_m3",
     "cut_cell_fractions",
     "estimate_thinnest_wall",
+    "flat_walls",
     "generate_material_domain",
     "generate_voxel_grid",
     "layout_voxel_grid",

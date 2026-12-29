@@ -912,13 +912,27 @@ class FeedingZonePanel(QDockWidget):
                 ),
             ),
         ]
-        if comparison.agrees:
+        if comparison.agrees and result.is_confirmed:
             lines.append(
                 self.tr(
                     "Result: every hot spot has a counterpart on the other grid and its "
                     "position converged: the offset is within its limit. The shift can be "
                     "larger than the limit where the geometry does not fix one position, "
                     "for example on the mid-plane of a plate."
+                )
+            )
+            if result.grid_warnings[0]:
+                lines.append(
+                    self.tr("The grid at h has warnings: {count}.").format(
+                        count=len(result.grid_warnings[0])
+                    )
+                )
+        elif comparison.agrees:
+            lines.append(
+                self.tr(
+                    "Result: no difference found, but not confirmed, because the check has "
+                    "warnings: a hot spot that neither grid resolves is missing on both. Every hot "
+                    "spot has a counterpart on the other grid, with an offset within its limit."
                 )
             )
         elif comparison.hot_spots_agree:
@@ -1067,6 +1081,12 @@ class FeedingZonePanel(QDockWidget):
             )
         if not result.routes:
             return self.tr("Result: every zone carries a riser, so there is no route to compare.")
+        if self._convergence is not None and not self._convergence.is_confirmed:
+            return self.tr(
+                "Result: no difference found, but not confirmed, like the hot spots on the two "
+                "grids: every zone is fed on both grids or on none, and no largest deficit changes "
+                "by more than its limit."
+            )
         return self.tr(
             "Result: every zone is fed on both grids or on none, and no largest deficit changes "
             "by more than its limit."

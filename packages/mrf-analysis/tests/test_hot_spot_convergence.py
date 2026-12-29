@@ -29,6 +29,8 @@ from mrfoundry.analysis.hot_spot_convergence import (
 )
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     find_hot_spots,
 )
@@ -36,7 +38,12 @@ from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, VoxelGrid, generate_voxel_grid
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    MIN_VOXELS_ACROSS_WALL,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 
 H = 0.005
 """Coarse spacing h of the tests, in meters; the fine grid has h/2."""
@@ -820,3 +827,89 @@ def test_invalid_input() -> None:
     analysis = find_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.01).grid))
     with pytest.raises(TypeError, match="HotSpotAnalysis"):
         compare_hot_spots(analysis, analysis.field)  # type: ignore[arg-type]
+
+
+def test_grids_that_agree_are_confirmed_only_without_a_warning() -> None:
+    clean = hot_spot_convergence(DUMBBELL, H)
+    assert clean.comparison.agrees
+    assert clean.grid_warnings == ((), ())
+    assert clean.is_confirmed
+    # Issue #2208: a T junction beside a boss is missing on both grids, and only the one at h/2 has
+    # a warning about it.
+    junction = _boxes(
+        ((0.0, 0.0, 0.0), (0.3, 0.06, 0.02)),
+        ((0.0, 0.0, -0.01), (0.04, 0.06, 0.03)),
+        ((0.19, 0.0, 0.0), (0.21, 0.06, 0.1)),
+    )
+    missed = hot_spot_convergence(junction, H)
+    assert missed.comparison.agrees
+    coarse, fine = missed.grid_warnings
+    assert coarse == ()
+    assert [w.quantity for w in fine] == [HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
+    assert missed.doubtful_warnings == fine
+    assert not missed.is_confirmed
+
+
+def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubtful() -> None:
+    # Issue #2208: the 20 mm plate has 2 voxels across at h and 4 at h/2.
+    plate = hot_spot_convergence(t0.plate(0.02, 0.2, 0.2).mesh, 0.01)
+    assert VOXELS_ACROSS_WALL_QUANTITY in [w.quantity for w in plate.grid_warnings[0]]
+    assert plate.grid_warnings[1] == ()
+    assert plate.is_confirmed
+
+    def with_fine_warning(quantity: str) -> HotSpotConvergence:
+        warning = RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=quantity, message="raw")
+        fine = dataclasses.replace(plate.comparison.fine, warnings=(warning,))
+        return dataclasses.replace(
+            plate, comparison=dataclasses.replace(plate.comparison, fine=fine)
+        )
+
+    for quantity in (HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, HOT_SPOT_UNDECIDED_ZONES_QUANTITY):
+        assert with_fine_warning(quantity).grid_warnings[1]
+        assert with_fine_warning(quantity).is_confirmed
+    assert not with_fine_warning(VOXELS_ACROSS_WALL_QUANTITY).is_confirmed
+
+
+@pytest.mark.parametrize("quantity", [HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY])
+def test_a_thinner_section_that_the_finer_grid_resolves_makes_no_agreement_doubtful(
+    quantity: str,
+) -> None:
+    # A riser of 60 x 60 mm sunk 15 mm into a block of 40 mm: the thinnest wall is estimated as
+    # 60 mm, and the warning names the block, which has 10 voxels across at h/2.
+    block = _boxes(((0.0, 0.0, 0.0), (0.12, 0.08, 0.04)))
+    riser = _boxes(((0.03, 0.01, 0.025), (0.09, 0.07, 0.12)))
+    model = SurfaceMesh.from_arrays(
+        np.vstack((block.vertices_m, riser.vertices_m)),
+        np.vstack((block.faces, riser.faces + len(block.vertices_m))),
+    )
+    sunk = hot_spot_convergence(model, (0.008, 0.008, 0.01))  # unequal: the largest edge counts
+    assert sunk.comparison.agrees
+    (warning,) = sunk.grid_warnings[1]
+    assert warning.quantity == HIDDEN_SECTION_QUANTITY
+    assert warning.value == pytest.approx(0.04, rel=1e-3)
+    assert sunk.doubtful_warnings == ()
+    assert sunk.is_confirmed
+
+    def with_section(value: float | None) -> HotSpotConvergence:
+        section = RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=quantity,
+            value=value,
+            message="raw",
+        )
+        grid = dataclasses.replace(sunk.study.fine, warnings=(section,))
+        return dataclasses.replace(sunk, study=dataclasses.replace(sunk.study, fine=grid))
+
+    enough_m = MIN_VOXELS_ACROSS_WALL * max(sunk.study.fine.grid.spacing_m)
+    assert with_section(enough_m).is_confirmed
+    assert not with_section(0.99 * enough_m).is_confirmed
+    assert not with_section(None).is_confirmed
+
+
+def test_grid_warnings_count_the_repeated_wall_warning_once() -> None:
+    result = hot_spot_convergence(t0.plate(0.02, 0.2, 0.2).mesh, 0.01)
+    coarse, fine = result.grid_warnings
+    assert [w.quantity for w in coarse].count(VOXELS_ACROSS_WALL_QUANTITY) == 1
+    assert (*coarse, *fine, *result.study.comparison_warnings, *result.comparison.warnings) == (
+        result.warnings
+    )
