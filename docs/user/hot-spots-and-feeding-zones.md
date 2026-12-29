@@ -221,7 +221,8 @@ new analysis (the old entry stays in the list). When the project already holds a
 the warning names it instead: "The analysis in row 1 of the Project panel (2026-12-28 10:00) is
 current: show that one instead." Click that row and find the hot spots again; the warning of
 `mrf hot-spots` ends with `analysis 1 is current; use --analysis 1`. Until then, a field from before version 5 has two
-notes next to the numbers they are about (a field of version 5 has the warning only):
+notes next to the numbers they are about (a field of version 5 has the warning only, except after
+turned triangles, see below):
 
 - With the advice to pad the necks: "The deficits come from the old distance field, so the padding of
   the necks can be too small." On a dumbbell of a 40 mm cube, a 14 mm square bar and a 50 mm cube, a
@@ -243,7 +244,13 @@ zones and moduli in the list stay as they are.
 For an analysis from before the program turned triangles that face the wrong way at import, of a
 model that has such triangles, the warning about the old distance field gives this as a second cause: the overlap of two
 bodies was then empty in the voxel grid, so the necks, the radii and the modulus can be much too
-small.
+small. The convergence check reads the model as it is today, so where bodies overlap or touch it looks at another
+shape than such an analysis and can find no difference for other hot spots than those in the list. Next to its result
+stands then: "The import now turns triangles that face the wrong way, which it did not do when the
+analysis was stored, so the check can be about another shape: do not take its result for the hot
+spots, necks and feeding routes of the stored analysis." `mrf hot-spots` prints the same as `result note:`,
+and as `route result note:` for the routes. Check a new analysis instead, or the
+current one of the project when the warning names it.
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies face each other

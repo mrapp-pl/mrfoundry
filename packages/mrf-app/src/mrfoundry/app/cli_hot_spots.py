@@ -74,8 +74,11 @@ neck_radius_uncertainty_m`), or that this is not known.
 
 With a field of a distance analysis before version 5, a ``convergence note:`` line after the
 results of the check says that it calculates new fields, and a ``padding note:`` line after the
-routes that the padding of the necks can be too small. Both are repeated on stderr after the
-warnings (:mod:`mrfoundry.app.analysis_version_text`).
+routes that the padding of the necks can be too small. When the import turns triangles of the model
+that it did not turn for the chosen analysis, the check can be about another shape than the zones
+printed: a ``result note:`` line after ``result:`` and a ``route result note:`` line after
+``route result:`` say not to take the result for them. All these notes are repeated on stderr
+after the warnings (:mod:`mrfoundry.app.analysis_version_text`).
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
 The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
@@ -227,6 +230,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
         PADDING_NOTE,
+        TURNED_CONVERGENCE_NOTE,
         TURNED_SURFACE_REASON,
         advises_padding,
         analyzed_in_another_size,
@@ -404,8 +408,11 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     old_field = measured_to_voxel_centers(record)
     old_convergence = old_field and convergence is not None
     old_padding = old_field and routes is not None and advises_padding(routes)
+    turned_convergence = turned and convergence is not None
     if convergence is not None:
         _print_convergence(convergence, out)
+        if turned_convergence:
+            print(f"result note: {TURNED_CONVERGENCE_NOTE}", file=out)
     if routes is not None:
         _print_routes(routes, out)
         if old_padding:
@@ -414,6 +421,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _print_route_comparison(
             route_comparison, out, confirmed=convergence is None or convergence.is_confirmed
         )
+        if turned_convergence:
+            print(f"route result note: {TURNED_CONVERGENCE_NOTE}", file=out)
     if old_convergence:
         # last: the comparison of the routes belongs to the check too
         print(f"convergence note: {CONVERGENCE_NOTE}", file=out)
@@ -426,6 +435,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"warning: {message}", file=err)
     # The advice to pad the necks and what the check finds are warnings, so stderr can be all that a
     # terminal shows.
+    if turned_convergence:
+        print(f"note: {TURNED_CONVERGENCE_NOTE}", file=err)
     if old_convergence:
         print(f"note: {CONVERGENCE_NOTE}", file=err)
     if old_padding:
