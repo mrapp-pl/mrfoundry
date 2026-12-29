@@ -267,7 +267,7 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert title == "Find hot spots"
     assert text.startswith(
         "The grid is large: it has 20,000,000 voxels in the metal and 20,500,000 cells in the "
-        "box around the solid. Finding hot spots took about 4.0 to 100.4 s on the measurement "
+        "box around the solid. Finding hot spots took about 2.9 to 35.9 s on the measurement "
         "computer for grids large enough for this question. The longest time comes from a shape "
         "with very many triangles: a model with many triangles takes longer. "
     )
@@ -277,6 +277,7 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
+    assert "a slower computer takes longer" in text
     assert _panel(analyzed).analysis is None
 
 
@@ -692,6 +693,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert "extrapolation" not in text
     assert "do not include that" not in text
     assert "one computer only" in text
+    assert "a slower computer takes longer" in text
     assert _panel(analyzed).convergence is None
 
 

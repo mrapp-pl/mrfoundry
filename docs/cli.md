@@ -273,6 +273,8 @@ line that names the options to use follows them, for the first of these cases th
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
   given `--thinnest-wall-mm` or `--spacing-mm`).
 
+When the cell limit set the spacing, the hints say that a finer one is not possible instead.
+
 With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
 for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
 all when both options were given. The exception is an estimate that is unreliable only because a
@@ -800,7 +802,8 @@ that a radius is accurate. A neck without a known uncertainty is listed with `no
 checked`; it does not change the verdict, but gives a warning. From 625 000 inside
 voxels or 2.5 million cells in the box around the solid, both at h, where the window asks before the
 check, a `note:` on stderr gives the size that caused it, estimated at h/2 (eight times as many), the
-indicative time and memory, and says the figures come from one computer only. The time part has the
+indicative time and memory, and says that each figure comes from one
+computer only and that a slower one takes longer. The time part has the
 meaning of the window's text: "the whole check took about L to H s on the measurement computer for
 shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles can take
 longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside

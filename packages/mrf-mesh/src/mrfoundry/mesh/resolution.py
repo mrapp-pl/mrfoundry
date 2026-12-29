@@ -170,6 +170,7 @@ from mrfoundry.mesh.alignment import (
     coordinate_band_voxels,
     max_abs_coordinate_m,
 )
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
@@ -449,6 +450,7 @@ def model_extent_warnings(
     given_wall_m: float | None = None,
     min_voxels: float = MIN_VOXELS_ACROSS_WALL,
     band_voxels: float = 0.0,
+    finer_possible: bool = True,
 ) -> list[RuleWarning]:
     """Warning that the grid is too coarse for the model as a whole (rule 11, issue #327).
 
@@ -477,6 +479,8 @@ def model_extent_warnings(
         min_voxels: Required minimum number of voxels across the extent.
         band_voxels: Rounding allowance of the grid in voxels (zero, or the value of
             :func:`wall_count_band_voxels`).
+        finer_possible: ``False`` when the cell limit set the grid: the warning then says so
+            instead of the advice to give a finer spacing.
 
     Returns:
         No warning, or one: with quantity :data:`VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY`
@@ -530,8 +534,11 @@ def model_extent_warnings(
     if wall_above:
         remedies.append("give the thinnest wall of the model itself")
     if too_few:
-        remedies.append("a finer voxel spacing" if wall_above else "give a finer voxel spacing")
-    message = "; ".join(details) + "; " + ", or ".join(remedies)
+        if not finer_possible:
+            remedies.append(FINER_NOT_POSSIBLE)
+        else:
+            remedies.append("a finer voxel spacing" if wall_above else "give a finer voxel spacing")
+    message = "; ".join(details) + "; " + (", or " if finer_possible else "; ").join(remedies)
     if too_few:
         return [
             RuleWarning(

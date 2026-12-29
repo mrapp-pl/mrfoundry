@@ -99,7 +99,7 @@ ALLOWED: dict[str, str] = {
     ),
     "Find hot spots ... Continue?": (
         "compact form of the question: title 'Find hot spots' and its text, which ends "
-        "with the source 'The figures come from one computer only ... Continue?'"
+        "with the source 'Each figure comes from one computer only ... Continue?'"
     ),
     "the mesh is not the one the distance field was computed from": (
         "error message of mrf-workflow (hot_spots.py), shown as the reason, not a tr() string"

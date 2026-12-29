@@ -1340,7 +1340,10 @@ class FeedingZonePanel(QDockWidget):
                 )
             )
         parts.append(
-            self.tr("The figures come from one computer only and are a rough guide. Continue?")
+            self.tr(
+                "Each figure comes from one computer only and is a rough guide: a slower computer "
+                "takes longer. Continue?"
+            )
         )
         return parts
 
