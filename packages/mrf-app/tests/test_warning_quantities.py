@@ -682,3 +682,16 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
         and _DENIALS[language] not in sentence
     }
     assert not advising, [limited[name] for name in sorted(advising)]
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+def test_the_window_says_that_the_memory_was_too_small_for_the_finer_grid() -> None:
+    from mrfoundry.workflow import FINER_GRID_MEMORY_QUANTITY
+
+    text = _panel().warning_message(
+        AnalysisWarning(
+            code="low_confidence", message="stored", quantity=FINER_GRID_MEMORY_QUANTITY, value=1e6
+        )
+    )
+    assert text.startswith("There was not enough memory for the finer grid")

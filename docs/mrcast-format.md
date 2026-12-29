@@ -144,7 +144,7 @@ Provenance of one analysis run. Records hold plain JSON values only; array resul
 | `version` | str, non-empty | n/a | Version of the analysis. |
 | `created_at` | datetime with timezone | n/a | When the analysis ran. Must be in UTC (offset zero). |
 | `input_model` | `AnalysisInputRef` | n/a | The casting model analyzed. |
-| `grid` | object (str to JSON value) | n/a | Provenance of the voxel grid (`mrfoundry.mesh` `to_provenance()`). Its inner structure is defined outside `mrf-project`. |
+| `grid` | object (str to JSON value) | n/a | Provenance of the voxel grid (`mrfoundry.mesh` `to_provenance()`). When the analysis replaced its first automatic grid by a finer one, `first_grid` holds `spacing_m` (3 floats, m), `cell_count`, `open_zones` (the number of hot spots that the first grid left unclear) and `refined_because_of` (the quantity of their warning). Its inner structure is defined outside `mrf-project`. |
 | `spacing_m` | 3 floats, each > 0 | m | Voxel edge lengths along x, y and z. |
 | `max_distance_m` | float, >= 0 | m | Largest value of the distance field. |
 | `thinnest_wall_m` | float, > 0, or null | m | Thinnest-wall thickness used for the resolution check. |

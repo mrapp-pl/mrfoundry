@@ -104,7 +104,9 @@ See [Troubleshooting: Analysis](troubleshooting.md#analysis) for these and the o
 
 **When the memory runs out.** If the operating system refuses the program more memory, the analysis
 fails. The app shows "Not enough memory. Try a coarser resolution or close other programs."; `mrf`
-ends with an `error:` line and exit code 1.
+ends with an `error:` line and exit code 1. Only the second, finer grid for unclear hot spots is not
+needed for a result: when it does not fit, the analysis keeps the first grid and warns that hot spots can
+be missing.
 
 The operating system can also end the process that computes. The app then shows "The computation
 process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or
@@ -126,7 +128,9 @@ cell limit when the analysis did not. It then fails with a message that says so.
   they are too few.
 - Compare the number of cells with the [measured sizes](model-size-and-memory.md#largest-sizes-reached).
   `mrf mesh` prints it, with an upper bound of the working memory of one pass of the grid
-  generation, and stores nothing ([command reference](../cli.md#mrf-mesh)). It builds the same grid
-  as an analysis with the same options, so it can run out of memory too: use it at a coarse spacing
-  to estimate a finer one.
+  generation, and stores nothing ([command reference](../cli.md#mrf-mesh)). It builds the same
+  first grid as an analysis with the same options, so it can run out of memory too: use it at a coarse
+  spacing to estimate a finer one. Without a voxel spacing, the analysis can go on to a second grid of up
+  to about 50 million cells, where hot spots stay unclear. `mrf mesh` does not show that one. In our
+  measurements such an analysis took up to about 1.7 GB.
 - Close other programs.

@@ -258,7 +258,8 @@ check box:
   [the command line](cli.md#mrf-analyze)).
 
 With neither field switched on, the spacing is chosen automatically from the estimated thinnest
-wall (as `mrf analyze` does without options). With both, the spacing is the explicit one and the
+wall, and finer where the hot spots need it (as [`mrf analyze`](cli.md#mrf-analyze) does without
+options). With both, the spacing is the explicit one and the
 given thinnest wall is used for the check (as `--spacing-mm` with `--thinnest-wall-mm`). A value
 must be a positive number of millimeters (a decimal comma is accepted); otherwise the dialog
 says "Invalid length: enter a positive number, for example 2.5." and stays open. With a
@@ -269,6 +270,8 @@ starts after the save. The status bar follows the stages:
 - "Analyzing: reading the casting model of the project..." (with a project only),
 - "Analyzing: generating the voxel grid...",
 - "Analyzing: computing the distance field...",
+- "Analyzing: generating a finer voxel grid for the hot spots..." and the distance field again (only
+  when hot spots stay unclear on the first grid),
 - "Analyzing: computing the solidification modulus...",
 - "Analyzing: saving the results in the project..." (with a project only).
 

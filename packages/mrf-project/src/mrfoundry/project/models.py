@@ -576,14 +576,16 @@ class AnalysisRecord(_FiniteFrozenModel):
         """Largest voxel edge of the first automatic grid, where a second, finer one took its
         place because the first one left hot spots unclear.
 
-        ``None`` for an analysis with one grid, and for anything but a positive, finite length
-        (the grid record is plain JSON).
+        ``None`` for an analysis with one grid, and for anything but a positive length that is
+        finite in millimeters too (the grid record is plain JSON).
         """
         first = self.grid.get("first_grid")
         edges = first.get("spacing_m") if isinstance(first, dict) else None
         if not isinstance(edges, list) or not edges:
             return None
-        lengths_m = [e for e in edges if isinstance(e, float) and math.isfinite(e) and e > 0.0]
+        lengths_m = [
+            e for e in edges if isinstance(e, float) and e > 0.0 and math.isfinite(1000.0 * e)
+        ]
         return max(lengths_m) if len(lengths_m) == len(edges) else None
 
     @field_validator("created_at")

@@ -181,7 +181,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --spacing-mm X        largest voxel edge length in mm, fitted to the model
-                        per axis (default: chosen from the thinnest wall)
+                        per axis (default: chosen from the thinnest wall, and
+                        finer for the hot spots)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)
@@ -218,9 +219,9 @@ spacing: 120 x 80 x 40 mm
 Without `--spacing-mm` the spacing is chosen from the thinnest wall. The hot spots often need a finer
 grid than the wall. So a grid with fewer than about 1 million cells is refined to that number. When hot
 spots stay unclear on it, the analysis is made once more on up to about 50 million cells, and the output
-has a line `finer grid:` with the voxels of the first one. The grid of a wall that needs more cells is
-kept. If the memory does not suffice for the finer grid, the result is that of the first one, with its
-warning about the hot spots. After a finer grid, `mrf hot-spots --convergence` usually needs more cells
+has a line `finer grid:` with the voxels of the first one. A wall that needs
+more cells gets them. If `mrf` runs out of memory for the finer grid, the result is that of the first
+one, with a warning. (The operating system can also end the program; then there is no result.) After a finer grid, `mrf hot-spots --convergence` usually needs more cells
 than the limit: run a coarser analysis first, as its message says.
 
 ```text
@@ -295,6 +296,9 @@ computing the solidification modulus...
 saving the results in the project...
 ```
 
+When hot spots stay unclear on the first grid, `generating a finer voxel grid for the hot spots...` and
+`computing the distance field...` come again before the modulus.
+
 These lines appear only when stderr is a terminal. When stderr goes to a file or a pipe, they are
 left out, so logs and scripts that capture it do not change. Stdout is the same in both cases.
 
@@ -366,7 +370,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --spacing-mm X        largest voxel edge length in mm, fitted to the model
-                        per axis (default: chosen from the thinnest wall)
+                        per axis (default: chosen from the thinnest wall, and
+                        finer for the hot spots)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)
@@ -396,8 +401,9 @@ stages are named on stderr as with `mrf analyze`, only when stderr is a terminal
 
 ### `mrf mesh`
 
-Generates the voxel grid of the project's model and prints its figures, to see the grid an
-analysis would use before running one. It takes the grid options of `mrf analyze`, and it stores
+Generates the voxel grid of the project's model and prints its figures, to see the first grid an
+analysis would use before running one. (Without `--spacing-mm` the analysis can go on to a second, finer
+grid.) It takes the grid options of `mrf analyze`, and it stores
 nothing: the project file is not changed.
 
 ```text
@@ -406,9 +412,10 @@ usage: mrf mesh [-h] [--spacing-mm X] [--thinnest-wall-mm T]
                 [--surface-out PATH] [--force]
                 project
 
-Generate the voxel grid of the project's casting model, the one an analysis
-with the same grid options would use, and print its figures. The project file
-is not changed.
+Generate the voxel grid of the project's casting model, the first one an
+analysis with the same grid options would use, and print its figures. Without
+--spacing-mm the analysis can go on to a finer grid of up to about 50 million
+cells, where hot spots stay unclear. The project file is not changed.
 
 positional arguments:
   project               the .mrcast project file (not changed)
@@ -416,7 +423,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --spacing-mm X        largest voxel edge length in mm, fitted to the model
-                        per axis (default: chosen from the thinnest wall)
+                        per axis (default: chosen from the thinnest wall, and
+                        finer for the hot spots)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)

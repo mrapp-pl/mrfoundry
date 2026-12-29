@@ -5,7 +5,8 @@ Usage::
     mrf mesh <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T]
              [--surface-out <surface.stl|surface.vtk>] [--force]
 
-It shows the grid an analysis would use before one is run: the model is imported from the
+It shows the first grid an analysis would use before one is run (a second, finer one for unclear
+hot spots is not made): the model is imported from the
 project as ``mrf analyze`` does it, and the grid comes from
 :func:`mrfoundry.mesh.generate_voxel_grid` with the same grid options and thread count.
 Nothing is stored in the project. When stderr is a terminal, the command says there what it is
@@ -105,9 +106,10 @@ def add_mesh_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
         "mesh",
         help="generate the voxel grid of a project and print its figures (nothing is stored)",
         description=(
-            "Generate the voxel grid of the project's casting model, the one an analysis "
-            "with the same grid options would use, and print its figures. The project file "
-            "is not changed."
+            "Generate the voxel grid of the project's casting model, the first one an analysis "
+            "with the same grid options would use, and print its figures. Without --spacing-mm "
+            "the analysis can go on to a finer grid of up to about 50 million cells, where hot "
+            "spots stay unclear. The project file is not changed."
         ),
     )
     mesh.add_argument("project", help="the .mrcast project file (not changed)")

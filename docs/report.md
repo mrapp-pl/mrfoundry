@@ -222,7 +222,8 @@ older project does not have reads `not recorded`.
   found; `estimated, not determined`, without an uncertainty, when the analysis table reads
   `not determined` because the grid does not resolve the whole solid),
   **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
-  `automatic`; `not recorded` for analyses stored without the grid generation record) and
+  `automatic`, and after a second grid for unclear hot spots also the spacing of the first one, from
+  `grid.first_grid`; `not recorded` for analyses stored without the grid generation record) and
   **Voxels required across the wall** (`min_voxels_across_wall`).
 
 The assumptions of rules and methods are not listed yet; they come with the rules.

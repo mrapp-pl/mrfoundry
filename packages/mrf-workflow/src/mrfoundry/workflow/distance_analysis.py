@@ -51,7 +51,7 @@ import math
 import os
 import time
 import zipfile
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -85,7 +85,7 @@ from mrfoundry.analysis.modulus import (
     region_reference_volume_m3,
     union_reference_volume_m3,
 )
-from mrfoundry.core.validity import RuleWarning
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.mirrored_model import ModelSide, mirrored_model
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import separate_bodies
@@ -119,6 +119,8 @@ __all__ = [
     "ANALYSIS_STEP_NAME",
     "DISTANCE_FIELD_ARRAYS",
     "DISTANCE_REFERENCE_ARRAY",
+    "FINER_GRID_MEMORY_QUANTITY",
+    "MIN_REFINEMENT",
     "REFINED_GRID_CELLS",
     "STAGE_DISTANCE_FIELD",
     "STAGE_FINER_GRID",
@@ -161,6 +163,16 @@ The first grid leaves them open when the hot spot search warns about maxima belo
 threshold (:data:`~mrfoundry.analysis.hot_spots.HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`). There is
 one refinement: when the second grid has the warning too, it stays.
 """
+
+MIN_REFINEMENT: Final = 2
+"""How many times the cells of the first grid the second one must be allowed to have.
+
+With fewer, the voxel edge would shrink by less than a fifth, for the full time of a second pass.
+"""
+
+FINER_GRID_MEMORY_QUANTITY: Final = "finer_grid_memory"
+"""Quantity of the warning that the memory did not suffice for the second grid. Its value is the
+number of cells of the grid that was kept."""
 
 ANALYSIS_STEP_NAME = "analysis"
 """Name of the provenance step recorded by :func:`run_distance_analysis`."""
@@ -284,8 +296,10 @@ def analyze_casting_model(
     Without ``spacing_m`` there can be two grids. The first has up to :data:`ANALYSIS_GRID_CELLS`
     cells, or more where the thinnest wall needs them. When the hot spot search warns that it leaves
     maxima open, the analysis is made on a second grid of up to :data:`REFINED_GRID_CELLS` cells,
-    and :attr:`CastingModelAnalysis.first_grid` says so. If the memory does not suffice for the
-    second grid, the result is that of the first one.
+    and :attr:`CastingModelAnalysis.first_grid` says so. There is no second grid when the first one
+    has more than half as many cells already (:data:`MIN_REFINEMENT`). If Python runs out of memory
+    in the second pass, the result is that of the first grid, with a warning
+    (:data:`FINER_GRID_MEMORY_QUANTITY`).
 
     Args:
         mesh: Watertight surface mesh in meters.
@@ -315,45 +329,79 @@ def analyze_casting_model(
     _check_positive("thinnest_wall_m", thinnest_wall_m)
     mesh = mirrored_model(mesh, cut_sides)
 
-    def on_grid(stage: str, cells: int) -> DistanceAnalysis:
+    timings: dict[str, float] = {}
+
+    @contextlib.contextmanager
+    def timed(stage: str) -> Iterator[None]:
+        # Also the time of a second pass that is dropped is part of the total.
+        start = time.perf_counter()
+        try:
+            yield
+        finally:
+            timings[stage] = timings.get(stage, 0.0) + time.perf_counter() - start
+
+    def report(stage: str) -> None:
         if report_stage is not None:
             report_stage(stage)
+
+    def on_grid(stage: str, cells: int) -> DistanceAnalysis:
+        report(stage)
         start = time.perf_counter()
-        generated = generate_voxel_grid(
-            mesh,
-            spacing_m,
-            thinnest_wall_m=thinnest_wall_m,
-            parallel=parallel,
-            refine_to_cells=cells,
-        )
+        with timed(STAGE_GRID_GENERATION):
+            generated = generate_voxel_grid(
+                mesh,
+                spacing_m,
+                thinnest_wall_m=thinnest_wall_m,
+                parallel=parallel,
+                refine_to_cells=cells,
+            )
         grid_s = time.perf_counter() - start
-        if report_stage is not None:
-            report_stage(STAGE_DISTANCE_FIELD)
-        return analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
+        report(STAGE_DISTANCE_FIELD)
+        with timed(STAGE_DISTANCE_FIELD):
+            return analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
+
+    def modulus_of(analysis: DistanceAnalysis) -> RegionModulus:
+        report(STAGE_MODULUS)
+        with timed(STAGE_MODULUS):
+            return _casting_modulus(analysis, mesh, parallel=parallel)
 
     analysis = on_grid(STAGE_GRID_GENERATION, ANALYSIS_GRID_CELLS)
-    timings = dict(analysis.timings_s)
+    modulus: RegionModulus | None = None
     first_grid: FirstGrid | None = None
-    if spacing_m is None and analysis.grid.cell_count < REFINED_GRID_CELLS:
-        start = time.perf_counter()
-        open_zones = _zones_with_open_maxima(analysis.field)
-        timings[STAGE_HOT_SPOT_CHECK] = time.perf_counter() - start
-        if open_zones:
-            finer: DistanceAnalysis | None = None
-            # Too little memory: the first result stays, with its warning.
-            with contextlib.suppress(MemoryError):
+    warnings: list[RuleWarning] = []
+    if spacing_m is None and analysis.grid.cell_count * MIN_REFINEMENT <= REFINED_GRID_CELLS:
+        # Too little memory anywhere in here: the first result stays, with a warning.
+        try:
+            with timed(STAGE_HOT_SPOT_CHECK):
+                open_zones = _zones_with_open_maxima(analysis.field)
+            if open_zones:
                 finer = on_grid(STAGE_FINER_GRID, REFINED_GRID_CELLS)
-            if finer is not None and finer.grid.max_spacing_m < analysis.grid.max_spacing_m:
-                for stage, seconds in finer.timings_s.items():
-                    timings[stage] = timings.get(stage, 0.0) + seconds
-                first = analysis.grid
-                first_grid = FirstGrid(first.spacing_m, first.cell_count, open_zones)
-                analysis = finer
+                if finer.grid.max_spacing_m < analysis.grid.max_spacing_m:
+                    modulus = modulus_of(finer)
+                    first = analysis.grid
+                    first_grid = FirstGrid(first.spacing_m, first.cell_count, open_zones)
+                    analysis = finer
+        except MemoryError:
+            warnings.append(_no_memory_for_finer_grid(analysis.grid.cell_count))
+    if modulus is None:
+        modulus = modulus_of(analysis)
+    return CastingModelAnalysis(
+        analysis=analysis,
+        timings_s=timings,
+        warnings=tuple(
+            _rule_warning(w) for w in (*analysis.warnings, *warnings, *modulus.warnings)
+        ),
+        modulus=modulus,
+        first_grid=first_grid,
+    )
+
+
+def _casting_modulus(
+    analysis: DistanceAnalysis, mesh: SurfaceMesh, *, parallel: int
+) -> RegionModulus:
+    """The modulus of the whole casting, with the warnings about its volume and closed gaps."""
     generated = analysis.generated
     assert generated is not None  # analyze_distance_field carries the generated grid
-    if report_stage is not None:
-        report_stage(STAGE_MODULUS)
-    start = time.perf_counter()
     volumes = attribute_volume(generated.grid, generated.grid.mask, mesh)
     reference_volume_m3, reference_warnings = _reference_volume(generated, mesh, volumes)
     modulus = casting_modulus(
@@ -376,13 +424,21 @@ def analyze_casting_model(
             more_warnings.append(gap_warning)
     if more_warnings:
         modulus = replace(modulus, warnings=(*modulus.warnings, *more_warnings))
-    timings[STAGE_MODULUS] = time.perf_counter() - start
-    return CastingModelAnalysis(
-        analysis=analysis,
-        timings_s=timings,
-        warnings=tuple(_rule_warning(w) for w in (*analysis.warnings, *modulus.warnings)),
-        modulus=modulus,
-        first_grid=first_grid,
+    return modulus
+
+
+def _no_memory_for_finer_grid(cell_count: int) -> RuleWarning:
+    """The warning that the first grid was kept because the memory did not suffice."""
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=FINER_GRID_MEMORY_QUANTITY,
+        value=float(cell_count),
+        valid_range=ValidityRange(min=float(REFINED_GRID_CELLS), max=math.inf, unit="1"),
+        message=(
+            "there was not enough memory for the finer grid that unclear hot spots may need, so "
+            "the hot spots of this analysis can be incomplete; close other programs and run the "
+            "analysis again"
+        ),
     )
 
 

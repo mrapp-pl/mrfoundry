@@ -1167,6 +1167,10 @@
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a metal po obu stronach liczy się jako jedna całość. Bryły, które stykają się na zakrzywionej powierzchni, mogą zostawiać między sobą takie szczeliny: połącz je w CAD. Jeśli szczeliny są prawdziwe, podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
+        <source>There was not enough memory for the finer grid that unclear hot spots may need, so the hot spots of this analysis can be incomplete. Close other programs and run the analysis again.</source>
+        <translation>Zabrakło pamięci na drobniejszą siatkę, której mogą wymagać niejasne gorące węzły, więc gorące węzły w tej analizie mogą być niepełne. Zamknij inne programy i uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>{share} % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid joins. If the gaps are real, the solidification modulus of {modulus} mm holds. If the bodies touch there, it is too small: without that area it is {joined} mm, where wider parts of the gaps still count. Join the bodies into one in the CAD program, or draw one of them so that it reaches into the other, without a hole for it. A finer voxel spacing does not correct this.</source>
         <translation>{share} % powierzchni oddawania ciepła leży w szczelinach węższych niż woksel między bryłami, które siatka wokselowa łączy. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest poprawny. Jeśli bryły stykają się w tym miejscu, jest on za mały: bez tej powierzchni wynosi {joined} mm, przy czym szersze części szczelin nadal się liczą. Połącz bryły w jedną w programie CAD albo narysuj jedną z nich tak, żeby wchodziła w drugą, bez otworu na nią. Mniejszy rozmiar woksela tego nie poprawi.</translation>
     </message>

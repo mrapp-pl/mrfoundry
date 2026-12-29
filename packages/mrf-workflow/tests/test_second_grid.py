@@ -1,5 +1,6 @@
 """A second, finer automatic grid where the first one leaves hot spots open."""
 
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.project import load_project
 from mrfoundry.workflow import (
+    FINER_GRID_MEMORY_QUANTITY,
     STAGE_DISTANCE_FIELD,
     STAGE_FINER_GRID,
     STAGE_GRID_GENERATION,
@@ -117,19 +119,71 @@ def test_a_given_wall_gets_the_second_grid_too() -> None:
     assert result.analysis.thinnest_wall_m == 0.026
 
 
-def test_too_little_memory_keeps_the_first_result(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "step", ["generate_voxel_grid", "analyze_distance_field", "attribute_volume", "find_hot_spots"]
+)
+def test_too_little_memory_keeps_the_first_result(
+    monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """Whatever step of the second pass, or the check before it, runs out of memory."""
+    alone = analyze_casting_model(RESOLVED, 0.0017)
+    real = getattr(distance_analysis, step)
+    calls = 0
 
     def with_little_memory(*args: Any, **kwargs: Any) -> Any:
-        if kwargs["refine_to_cells"] == SECOND_CELLS:
+        nonlocal calls
+        calls += 1
+        # Before the finer grid replaces the first one, the volume is needed only for the finer one.
+        if calls == (1 if step in {"attribute_volume", "find_hot_spots"} else 2):
             raise MemoryError
-        return generate_voxel_grid(*args, **kwargs)
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(distance_analysis, "generate_voxel_grid", with_little_memory)
+    monkeypatch.setattr(distance_analysis, step, with_little_memory)
     result = analyze_casting_model(RESOLVED)
     assert result.first_grid is None
     assert result.analysis.grid.cell_count <= FIRST_CELLS
-    warnings = analyze_hot_spots(result, RESOLVED).warnings
-    assert HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY in {w.quantity for w in warnings}
+    assert result.modulus.modulus_m == pytest.approx(alone.modulus.modulus_m, rel=1e-6)
+    (warning,) = [w for w in result.warnings if w.quantity == FINER_GRID_MEMORY_QUANTITY]
+    assert warning.value == result.analysis.grid.cell_count
+    assert "not enough memory" in warning.message
+    monkeypatch.undo()
+    quantities = {w.quantity for w in analyze_hot_spots(result, RESOLVED).warnings}
+    assert HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY in quantities
+
+
+def test_an_analysis_with_enough_memory_has_no_warning_about_it() -> None:
+    for mesh in (RESOLVED, CLEAR):
+        warnings = analyze_casting_model(mesh).warnings
+        assert FINER_GRID_MEMORY_QUANTITY not in {w.quantity for w in warnings}
+
+
+def test_a_barely_finer_grid_is_not_made(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = analyze_casting_model(RESOLVED).first_grid
+    assert first is not None
+    for factor, refined in ((1.9, False), (2.1, True)):
+        monkeypatch.setattr(distance_analysis, "REFINED_GRID_CELLS", int(factor * first.cell_count))
+        stages: list[str] = []
+        result = analyze_casting_model(RESOLVED, report_stage=stages.append)
+        assert (STAGE_FINER_GRID in stages) == refined
+        assert (result.first_grid is not None) == refined
+
+
+def test_the_timings_hold_a_dropped_second_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    pause_s = 0.3
+    calls = 0
+
+    def slow_and_out_of_memory(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            time.sleep(pause_s)
+            raise MemoryError
+        return generate_voxel_grid(*args, **kwargs)
+
+    monkeypatch.setattr(distance_analysis, "generate_voxel_grid", slow_and_out_of_memory)
+    result = analyze_casting_model(RESOLVED)
+    assert result.first_grid is None
+    assert result.timings_s[STAGE_GRID_GENERATION] > pause_s
 
 
 @pytest.mark.parametrize(("mesh", "refined"), [(RESOLVED, True), (CLEAR, False)])
@@ -155,3 +209,8 @@ def test_the_project_says_that_there_was_a_second_grid(
     assert first_m is not None
     assert first_m == max(stored["spacing_m"])
     assert first_m > 2.0 * max(record.spacing_m)
+    # The grid record is plain JSON: a value that is no length in millimeters is no first grid.
+    unusable: list[Any] = [None, [], [0.0], [-1.0], [float("inf")], [1e308], ["1"], [True], 0.001]
+    for value in unusable:
+        changed = {**record.grid, "first_grid": {**stored, "spacing_m": value}}
+        assert record.model_copy(update={"grid": changed}).first_grid_spacing_m is None

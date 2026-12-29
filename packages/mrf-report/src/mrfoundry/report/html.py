@@ -954,7 +954,7 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
             wall,
             "thinnest_wall_source, thinnest_wall_uncertainty_m",
         ),
-        (who, "Voxel spacing source", spacing, "grid.generation.spacing_mode"),
+        (who, "Voxel spacing source", spacing, "grid.generation.spacing_mode, grid.first_grid"),
         (
             who,
             "Voxels required across the wall",

@@ -156,6 +156,7 @@ from mrfoundry.mesh.surface_attribution import (
     SURFACE_BORDER_WIDTH_QUANTITY,
 )
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
+from mrfoundry.workflow.distance_analysis import FINER_GRID_MEMORY_QUANTITY
 from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
@@ -1248,6 +1249,12 @@ class FieldPanel(QDockWidget):
             and warning.value is not None
         ):
             return self._near_bodies_text(warning.message, round(warning.value))
+        if warning.quantity == FINER_GRID_MEMORY_QUANTITY:
+            return self.tr(
+                "There was not enough memory for the finer grid that unclear hot spots may need, "
+                "so the hot spots of this analysis can be incomplete. Close other programs and run "
+                "the analysis again."
+            )
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
             return self.tr(
                 "The distance fields at h and h/2 are not measured the same way: separate bodies "
