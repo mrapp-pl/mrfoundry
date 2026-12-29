@@ -409,7 +409,7 @@ def _inverted_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWar
     The advice for the whole surface would turn the correct bodies inside out when only some
     are inverted, even if those are larger and the signed volume of the surface is negative
     (issue #2252). When no body is inverted but the surface encloses no volume, its voids are
-    larger than its bodies. One of them is then rather a body that faces inwards and lies partly in
+    larger than its bodies. One of them can be a body that faces inwards and lies partly in
     another one: turning the whole surface would make a void of the correct body (issue #3030).
 
     A shell that faces inwards and lies inside no body is an inverted body, not a void
@@ -426,9 +426,10 @@ def _inverted_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWar
     if not inverted and mesh.volume_m3 <= 0.0:
         return ImportWarning(
             ImportWarningCode.INVERTED,
-            "the shells of the surface that count as voids enclose more volume than its bodies "
-            "(the volume is not positive); a body whose normals point inwards can count as a void: "
-            "reverse the normals of that body in CAD, not those of the whole surface",
+            "the voids of the surface enclose at least as much volume as its bodies (the volume is "
+            "not positive), for example because voids overlap, or because a body whose normals "
+            "point inwards counts as a void: if one is meant as a body, reverse the normals of "
+            "that body in CAD, not those of the whole surface",
         )
     if len(inverted) == bodies:
         return ImportWarning(
@@ -544,8 +545,9 @@ def _overlap_warning(
 
     A void whose normals point the wrong way has the same triangles as a body inside another one
     (issue #2522), so the text names both. The void comes first: merging the bodies deletes it.
-    The other way round, a body whose normals point the wrong way counts as a void when most of it
-    lies in another body, and is cut out of the metal (issue #3030). The text names such shells.
+    The other way round, a body whose normals point the wrong way counts as a void when at least
+    half of its test points lie in another body, and is cut out of the metal (issue #3030). A sound
+    void that a body crosses is named in the same way: the shells do not tell them apart.
     """
     # Imported here: the shells module builds on SurfaceMesh.
     from mrfoundry.geometry.shells import ShellRole
@@ -563,10 +565,8 @@ def _overlap_warning(
             else f"{voids} of them count as voids because of the direction of their normals"
         )
         cut_out = (
-            f"; {what}, although {'it is' if voids == 1 else 'they are'} not wholly inside the "
-            "metal, and the analysis cuts "
-            f"{'it' if voids == 1 else 'them'} out of the metal: if one is meant as a body, "
-            "reverse its normals"
+            f"; {what}, and the analysis cuts {'it' if voids == 1 else 'them'} out of the metal "
+            "where no other body fills it: if one is meant as a body, reverse its normals"
         )
     return ImportWarning(
         ImportWarningCode.OVERLAPPING_SHELLS,

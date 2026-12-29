@@ -775,11 +775,12 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "orientation in CAD."
         ),
         "overlapping_shells": (
-            "Separate bodies of the model overlap; the analysis uses their union, but the volume "
-            "of the surface is not that of the union. A body whose normals point inwards can count "
-            "as a void and is then cut out of the metal: reverse its normals. If a body inside "
-            "another one is meant as a void, its normals must point into the void, or it is filled "
-            "with metal; do not merge it. Merge the other bodies in CAD if they form one casting."
+            "Separate bodies of the model overlap; the analysis uses the union of the bodies, but"
+            " the volume of the surface is not that of the union. A body whose normals point "
+            "inwards can count as a void and is then cut out of the metal: if a void is meant as "
+            "a body, reverse its normals. If a body inside another one is meant as a void, its "
+            "normals must point into the void, or it is filled with metal; do not merge it. Merge"
+            " the other bodies in CAD if they form one casting."
         ),
         "self_crossing": (
             "The surface of the model runs through itself, so its volume is wrong: it counts "
@@ -808,8 +809,9 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
 # and no text before it. Add a code here when the advice of its message in mrf-geometry or mrf-cad
 # is corrected; a test in mrf-app checks the words against the message of today.
 _CORRECTED_IMPORT_ADVICE: Final[Mapping[str, str]] = MappingProxyType(
-    # Up to #2561 the text advised to merge the bodies, which deletes a void.
-    {"overlapping_shells": "do not merge it"}
+    # Up to #2561 the text advised to merge the bodies, which deletes a void. Up to #3030 it said
+    # that the analysis uses "their union", also where a body was cut out as a void.
+    {"overlapping_shells": "the union of the bodies"}
 )
 # Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
 # report does not depend on mrf-mesh); a test in mrf-app keeps it equal to the three mesh

@@ -300,11 +300,12 @@ column):
   reaches out of its body, the cavity of an inverted body can still be filled with metal. A
   separate body that lies wholly inside a larger inverted one is taken for a cavity. In these
   cases correct the orientation before you use the results.
-- "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
+- "Separate bodies of the model overlap; ..." The analysis uses the union of the bodies, but the volume of
   the surface counts the overlap more than once. There is one exception: a body whose normals point
-  inwards counts as a void when at least half of it lies in another body. It is then cut out of the
-  metal, so the volume is too small. `mrf import` and `mrf analyze` say when a shell that is not
-  wholly inside the metal counts as a void. If it is meant as a body, reverse its normals in CAD. A
+  inwards counts as a void when about half of its triangles or more lie in another body. It is then
+  cut out of the metal, so the volume is too small. `mrf import` and `mrf analyze` say how many of the
+  overlapping shells count as voids. If one of them is meant as a body, reverse its normals in CAD; if
+  it is meant as a void, leave it as it is. A
   body that lies completely inside another one may
   be a void or the space of a core whose normals point the wrong way: the program cannot tell them
   apart, takes it for metal and fills it, so the volume and the modulus are too large. In that case
