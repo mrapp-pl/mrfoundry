@@ -1486,6 +1486,41 @@ def test_broken_mesh_of_many_shells_is_counted_without_the_shell_tests(
     assert f"the surface has {count} separate shells" in warning.message
 
 
+@pytest.mark.parametrize("cap", [64, 4_000_000])
+@pytest.mark.parametrize("chunk", [1, 50, 2_000_000])
+@pytest.mark.parametrize("tolerance_m", [0.0, 0.05])
+def test_box_pairs_come_once_each(
+    tolerance_m: float, chunk: int, cap: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Boxes over many cells share more than one cell with each other (issue #2695).
+    monkeypatch.setattr(shells_module, "_PAIR_CHUNK", chunk)
+    monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", cap)
+    rng = np.random.default_rng(7)
+
+    def boxes() -> np.ndarray:
+        corner = rng.random((40, 3))
+        # Small and large ones, some flat or thin along an axis.
+        sides = rng.random((40, 3)) ** rng.choice([1.0, 8.0], (40, 3))
+        sides *= rng.choice([1.0, 0.1, 0.0], (40, 3))
+        return np.stack([corner, corner + sides], axis=1)
+
+    total = 0
+    for _ in range(10):
+        a, b = boxes(), boxes()
+        found = [
+            pair
+            for pa, pb in shells_module._box_pairs(a, b, tolerance_m)
+            for pair in zip(pa.tolist(), pb.tolist(), strict=True)
+        ]
+        meet = (a[:, None, 0] <= b[None, :, 1] + tolerance_m) & (
+            b[None, :, 0] <= a[:, None, 1] + tolerance_m
+        )
+        expected = np.argwhere(meet.all(axis=2)).tolist()
+        assert sorted(found) == [tuple(pair) for pair in expected]
+        total += len(expected)
+    assert total > 300
+
+
 def test_box_pairs_with_boxes_that_share_no_grid_cell() -> None:
     # Random small boxes: many of the pairs of sets have no two boxes in one cell.
     rng = np.random.default_rng(2190)
