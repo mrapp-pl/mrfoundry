@@ -38,6 +38,7 @@ from mrfoundry.mesh import (
     PlanePlacement,
     ReferencePlane,
     VoxelGrid,
+    fitting_spacing_m,
     generate_material_domain,
     generate_voxel_grid,
     material_domain,
@@ -2336,3 +2337,27 @@ def test_the_error_about_covered_metal_names_every_body() -> None:
     # A body without a cell needs no mold; it has a warning of its own.
     found = {w.quantity for w in generate(tiny).warnings}
     assert material_domain.BODY_CELLS_QUANTITY in found
+
+
+def test_the_fitting_spacing_is_the_finest_of_the_cube() -> None:
+    """A cube of 40 mm with 20 mm of sand: (2 n)^3 cells with n voxels across it."""
+    cube = DomainBody("casting", MaterialCategory.CASTING, "alloy", t0.cube(0.04).mesh)
+    bounds = cube.surface_mesh.bounds_m
+    for count in (5, 8, 12):
+        fitting = fitting_spacing_m(
+            [cube], bounds, sand_thickness_m=0.02, max_cells=(2 * count) ** 3 + 1
+        )
+        assert fitting is not None
+        # The layout makes the voxels of any spacing in this range 40 mm / n.
+        assert 0.04 / count <= fitting * (1.0 + 1e-9)
+        assert fitting <= 0.04 / count * 1.02
+    assert fitting_spacing_m([cube], bounds, sand_thickness_m=0.02, max_cells=20) is None
+
+
+def test_the_fitting_spacing_checks_the_sand_and_the_open_top() -> None:
+    cube = DomainBody("casting", MaterialCategory.CASTING, "alloy", t0.cube(0.04).mesh)
+    bounds = cube.surface_mesh.bounds_m
+    with pytest.raises(ValueError, match="must be finite and not negative"):
+        fitting_spacing_m([cube], bounds, sand_thickness_m=-1.0)
+    with pytest.raises(ValueError, match="mold_above_open_top_m needs a body with an open top"):
+        fitting_spacing_m([cube], bounds, sand_thickness_m=0.02, mold_above_open_top_m=0.0)
