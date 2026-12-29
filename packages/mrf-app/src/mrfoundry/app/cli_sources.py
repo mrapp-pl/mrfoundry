@@ -41,7 +41,7 @@ def warning_texts_with_one_source_line(
     missing: dict[str, None] = {}  # each value once, in the order of the warnings
     place = 0
     for warning in warnings:
-        quantity = getattr(warning, "quantity", None)
+        quantity = str(getattr(warning, "quantity", None))
         if warning.code == WarningCode.MISSING_SOURCE and quantity in names:
             if not missing:
                 place = len(lines)

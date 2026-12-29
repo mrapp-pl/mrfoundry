@@ -804,7 +804,7 @@ def test_the_temperatures_without_a_source_share_one_line(bench: Bench) -> None:
     (line,) = [line for line in err.splitlines() if "without a source" in line]
     assert "these 2 values were given" in line
     assert "pour temperature (pour_temperature_k), mold temperature (mold_temperature_k)" in line
-    assert _lines(out)["warnings"].split()[0] == str(len(err.splitlines()))
+    assert _lines(out)["warnings"].split(",")[0] == str(len(err.splitlines()))
 
 
 def test_the_estimate_alone_starts_nothing(bench: Bench) -> None:
