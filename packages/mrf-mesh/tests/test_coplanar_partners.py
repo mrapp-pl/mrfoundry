@@ -85,8 +85,18 @@ def _all_partners(
     return np.concatenate([[0], np.cumsum(counts)]), partners[keep]
 
 
+def _use(monkeypatch: pytest.MonkeyPatch, *, boxes: bool) -> None:
+    """Take one of the two searches for the pairs of one shell, whatever they cost."""
+    for cost in ("_TESTS_PER_PAIR", "_TESTS_PER_TRIANGLE"):
+        monkeypatch.setattr(surface_attribution, cost, np.inf if boxes else 0.0)
+
+
+@pytest.mark.parametrize("boxes", [True, False])
 @pytest.mark.parametrize("seed", range(6))
-def test_the_second_copies_are_those_of_a_test_against_every_triangle(seed: int) -> None:
+def test_the_second_copies_are_those_of_a_test_against_every_triangle(
+    seed: int, boxes: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use(monkeypatch, boxes=boxes)
     mesh = _bar_that_turns_back(seed)
     bodies, _ = _Bodies.of(mesh, 0.0)
     assert bodies is not None
@@ -242,12 +252,6 @@ def _pairs(
 
 
 TRIANGLE_M = np.array([[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]])
-
-
-def _use(monkeypatch: pytest.MonkeyPatch, *, boxes: bool) -> None:
-    """Take one of the two searches for the pairs of one shell, whatever they cost."""
-    for cost in ("_TESTS_PER_PAIR", "_TESTS_PER_TRIANGLE"):
-        monkeypatch.setattr(surface_attribution, cost, np.inf if boxes else 0.0)
 
 
 @pytest.mark.parametrize("seed", range(8))
