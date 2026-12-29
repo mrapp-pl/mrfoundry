@@ -288,7 +288,7 @@ of an acute edge and no ridge point ("Acute edges" in the module docstring): the
 uses up the tolerance of the ridge test within the margin of its window. It follows from
 those two parameters and is not a parameter of its own."""
 
-SECTION_GROWTH_RATE = 0.1
+SECTION_GROWTH_RATE = 0.2
 """Largest growth rate ``s`` at which a hidden ridge counts as a wall ("Waists" in the module
 docstring). A numerical criterion, not a physical constant, set between two measured groups
 (issue #2702): 0 to 0.037 at walls beside holes, short webs, ribs and bosses, and 0.25 to 0.33 at

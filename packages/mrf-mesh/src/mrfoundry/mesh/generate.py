@@ -330,6 +330,15 @@ CONFIRMED_REFINEMENT_RATIO = 1.05
 (it keeps the passes from creeping towards ``s``). A numerical parameter, not a physical
 constant."""
 
+SECTION_EXTRA_VOXELS = 2.0
+"""Voxels across a section named by the thin-section measure, beyond the required number, from
+which on the grid is not refined for it any more. Two is the uncertainty of an estimate in voxels,
+so on such a grid the estimate counts the section as a wall unless it has no ridge at all. A
+numerical criterion, not a physical constant."""
+
+COARSEST_REPEAT_RATIO = 1.1
+"""Least refinement worth another pass for such a section."""
+
 HIDDEN_RIDGE_REFINEMENT_RATIO = 2.0
 """Ratio of successive spacings while a hidden ridge is too shallow. A numerical parameter,
 not a physical constant."""
@@ -1046,6 +1055,15 @@ def _auto_spacing(
                 break
             spacing = used / HIDDEN_RIDGE_REFINEMENT_RATIO
             continue
+        if settled and not limited and index + 1 < MAX_ESTIMATE_PASSES:
+            assert estimate is not None  # a settled pass has an estimate
+            section = fill_source.thinner_section(grid, estimate, min_voxels)
+            if section is not None and section.section_m is not None:
+                needed = section.section_m / (min_voxels + SECTION_EXTRA_VOXELS)
+                if largest_edge(needed) < grid.max_spacing_m / COARSEST_REPEAT_RATIO:
+                    selected, reference, reference_grid = current, None, None
+                    spacing, estimated_before = needed, True
+                    continue
         if settled:
             target = _flat_wall_spacing(estimate, min_voxels)
             # A coarser grid would hide a hidden ridge again, so keep the grid that shows it.
@@ -1367,6 +1385,7 @@ def generate_voxel_grid(
         # the fill-check warnings below say why.
         if fill.resolved:
             thickness, uncertainty = estimate.thickness_m, estimate.uncertainty_m
+            named_before = len(warnings)
             # An unsettled automatic estimate already names a shallow hidden ridge.
             if not (stable is False and _hidden_ridge_open(estimate)):
                 warnings.extend(hidden_section_warnings(estimate))
@@ -1383,6 +1402,10 @@ def generate_voxel_grid(
                             share.section_m, estimate, share_text=share.limit_text
                         )
                     )
+            # A thinner section that is not counted: the estimate can be too large by more than
+            # the voxels tell, so it states no uncertainty (issue #1060).
+            if any(w.quantity == HIDDEN_SECTION_QUANTITY for w in warnings[named_before:]):
+                uncertainty = None
     # A grid at the cell limit cannot be refined, so no warning may advise that.
     finer_possible = finer_spacing_possible(warnings)
     count: float | None = None
