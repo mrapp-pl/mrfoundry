@@ -8,6 +8,7 @@ check for numbers that OCCT took as meters (:func:`_some_numbers_in_meters`).
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
@@ -40,6 +41,9 @@ from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m, m_to_mm, 
 _SHAPE_UNIT_MM = m_to_mm(1.0)
 # Relative tolerance for recognizing a declared unit as one of the known length units.
 _UNIT_MATCH_RTOL = 1e-9
+# A name of a unit that a message may quote: at most 20 letters, digits and blanks, a letter first.
+# Enough for a real unit ("us survey foot"), too short for a sentence. Not a physical constant.
+_PLAIN_UNIT_NAME = re.compile(r"[a-z][a-z0-9 ]{0,19}")
 
 # The OCCT classes of a geometric context that assigns units: with an uncertainty block
 # (``GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT``, as OCCT itself writes) and without one.
@@ -59,7 +63,8 @@ class StepLengthUnit:
 
     Attributes:
         name: ``"mm"``, ``"cm"``, ``"m"`` or ``"in"`` when the unit is one of those,
-            otherwise the lower-case name from the file, e.g. ``"foot"``.
+            otherwise the lower-case name from the file, e.g. ``"foot"``. That name can be any
+            text of any length; a message quotes :attr:`message_name` instead.
         scale_to_m: Length of one file unit in meters.
         declared: ``False`` when no context used by a shape representation declares a
             usable length unit. The coordinates are then taken in an assumed unit:
@@ -85,6 +90,18 @@ class StepLengthUnit:
     consistent: bool = True
     partly_declared: bool = False
     partly_in_meters: bool = False
+
+    @property
+    def message_name(self) -> str:
+        """The unit for a message: ``name`` when it is short and plain, else the scale.
+
+        A message must not carry a sentence that somebody wrote into the file (#2994). ``name``
+        itself stays as it is, because a project stores it and is refused when reading its model
+        again gives another one.
+        """
+        if _PLAIN_UNIT_NAME.fullmatch(self.name):
+            return self.name
+        return _scale_name(self.scale_to_m)
 
 
 def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
@@ -304,6 +321,10 @@ def _unit_name(scale_to_m: float, reader: STEPControl_Reader) -> str:
     names = _file_length_unit_names(reader)
     if len(names) == 1:
         return names[0].lower()
+    return _scale_name(scale_to_m)
+
+
+def _scale_name(scale_to_m: float) -> str:
     return f"{scale_to_m:.12g} m"
 
 

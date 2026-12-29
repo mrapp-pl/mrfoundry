@@ -25,7 +25,7 @@ from OCP.TopExp import TopExp_Explorer
 
 from mrfoundry.cad.step_io import StepError, _read_step_with_findings
 from mrfoundry.cad.tessellation import TessellationError, tessellate
-from mrfoundry.core.units import length_unit_scale_to_m
+from mrfoundry.core.units import format_significant, length_unit_scale_to_m, m_to_mm
 from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
 from mrfoundry.geometry.model_readers import (
     ModelImportError,
@@ -82,6 +82,10 @@ class StepReader:
     warning that gives their number. A part that is stored in two representations is read once
     when the file says that they are the same shape; when it does not and they are in the same
     place, both are read, with a ``several_representations`` warning.
+
+    The warnings quote no text of the file and not its name, because the assistant shows them as
+    words of the program (#2994): they say "the model file", and the name of a length unit only
+    when it is short and plain (:attr:`~mrfoundry.cad.step_units.StepLengthUnit.message_name`).
 
     The tessellation tolerance is relative to the model size. For a model so small that it
     would fall below the smallest tolerance OCCT accepts (a bounding-box diagonal below about
@@ -153,12 +157,12 @@ class StepReader:
             assumed = (
                 "millimeters were assumed"
                 if source_unit is None
-                else f"the requested unit '{unit.name}' was used"
+                else f"the requested unit '{unit.message_name}' was used"
             )
             found.append(
                 ImportWarning(
                     ImportWarningCode.UNIT_UNKNOWN,
-                    f"{path.name} declares no length unit; {assumed}",
+                    f"the model file declares no length unit; {assumed}",
                 )
             )
         else:
@@ -173,16 +177,17 @@ class StepReader:
                 found.append(
                     ImportWarning(
                         ImportWarningCode.UNIT_UNKNOWN,
-                        f"{path.name} declares a length unit for some parts only; {assumed}, "
-                        f"'{unit.name}' is reported",
+                        f"the model file declares a length unit for some parts only; {assumed}, "
+                        f"'{unit.message_name}' is reported",
                     )
                 )
             if not unit.consistent:
                 found.append(
                     ImportWarning(
                         ImportWarningCode.UNIT_UNKNOWN,
-                        f"{path.name} declares different length units in different parts; "
-                        f"each part was converted with its own unit, '{unit.name}' is reported",
+                        "the model file declares different length units in different parts; "
+                        "each part was converted with its own unit, "
+                        f"'{unit.message_name}' is reported",
                     )
                 )
         if (
@@ -193,7 +198,7 @@ class StepReader:
             found.append(
                 ImportWarning(
                     ImportWarningCode.UNIT_IGNORED,
-                    f"{path.name} declares its length unit as '{unit.name}'; "
+                    f"the model file declares its length unit as '{unit.message_name}'; "
                     f"the requested unit '{source_unit}' was ignored",
                 )
             )
@@ -202,7 +207,7 @@ class StepReader:
             found.append(
                 ImportWarning(
                     ImportWarningCode.SEVERAL_REPRESENTATIONS,
-                    f"{path.name} has a part with two shape representations in the same place "
+                    "the model file has a part with two shape representations in the same place "
                     f"({len(pairs)} found, first: {pairs[0]}); both were read, so if they show the "
                     "same part, the model has it twice: export the part again with only one of "
                     "them before you repair anything in the model",
@@ -213,7 +218,7 @@ class StepReader:
             found.append(
                 ImportWarning(
                     ImportWarningCode.HIDDEN_BODIES,
-                    f"{path.name} has bodies that are hidden in CAD ({findings.hidden_bodies} "
+                    f"the model file has bodies that are hidden in CAD ({findings.hidden_bodies} "
                     "found); they were read as part of the casting, so its volume and modulus "
                     "include them; if they do not belong to it, delete them in CAD and export the "
                     "model again",
@@ -247,11 +252,13 @@ class StepReader:
             raise  # already names the file and the cause
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(
-                f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.name)}"
+                f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.message_name)}"
             ) from exc
         found.extend(oriented.warnings())
         found.extend(
-            check_surface_mesh(mesh, source_unit=unit.name, deflection_m=linear_deflection_m)
+            check_surface_mesh(
+                mesh, source_unit=unit.message_name, deflection_m=linear_deflection_m
+            )
         )
         return SurfaceMeshReadResult(
             mesh=mesh,
@@ -293,8 +300,9 @@ def _size_hint(diagonal_m: float, unit_name: str) -> str:
         return ""
     limits = PLAUSIBLE_DIAGONAL_RANGE_M
     return (
-        f" (the model's bounding-box diagonal is {diagonal_m:.6g} m when read in "
-        f"'{unit_name}', outside the plausible range {limits.min:g} m to {limits.max:g} m; "
+        f" (the model's bounding-box diagonal is {format_significant(m_to_mm(diagonal_m))} mm "
+        f"when read in '{unit_name}', outside the plausible range {m_to_mm(limits.min):g} mm to "
+        f"{m_to_mm(limits.max):g} mm; "
         "check the length unit of the file)"
     )
 
