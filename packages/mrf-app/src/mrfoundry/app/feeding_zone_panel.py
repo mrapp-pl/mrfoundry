@@ -1044,13 +1044,14 @@ class FeedingZonePanel(QDockWidget):
                         filter(
                             None,
                             (
+                                self._riser_apart_text(route, spacing_m),
                                 self._inversion_text(result, route),
                                 self._deficit_error_text(route),
                             ),
                         )
                     ),
                 )
-                if route.kept_apart is None
+                if route.fed or route.kept_apart is None
                 else self._kept_apart_line(route.zone, route.kept_apart, spacing_m)
                 for route in result.routes
                 for warning in route.warnings
@@ -1222,6 +1223,21 @@ class FeedingZonePanel(QDockWidget):
             more = str(len(route.gaps) - MAX_LISTED_PAIRS)
             sentences.append(self.tr("More gaps on this route: {count}.").format(count=more))
         return " ".join(sentences)
+
+    def _riser_apart_text(self, route: FeedingRoute, spacing_m: tuple[float, float, float]) -> str:
+        """The riser that does not touch the casting of a fed zone; empty without one."""
+        near = route.kept_apart
+        if near is None:
+            return ""
+        return self.tr(
+            "But zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} "
+            "mm between two separate bodies. If it is meant to feed this casting, do not pad a "
+            "neck: merge them in CAD and repeat the analysis."
+        ).format(
+            zone=near.zone,
+            gap=self.number(format_significant(m_to_mm(near.gap_m), GAP_DIGITS)),
+            position=self._position(near.place_m, spacing_m),
+        )
 
     def _kept_apart_line(
         self, zone: int, near: KeptApartBody, spacing_m: tuple[float, float, float]
