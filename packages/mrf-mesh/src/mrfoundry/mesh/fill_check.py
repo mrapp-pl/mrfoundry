@@ -12,7 +12,7 @@ was filled from:
   (inside count times cell volume) from the volume enclosed by the surface mesh. It catches
   thin walls that carry a large share of the volume, such as an open housing. Where
   separate bodies overlap, both volumes count the overlap once per body (the stacked
-  volume of :class:`~mrfoundry.mesh.voxelize.MaterialFill` and the body volumes of the
+  volume of :class:`~mrfoundry.mesh.voxelization.MaterialFill` and the body volumes of the
   surface mesh), so an overlap is not taken for a lost wall.
 * **Surface.** The share of the surface area with no voxel inside the solid in the
   3 x 3 x 3 voxel neighborhood of the voxel that contains it. It catches thin walls that
@@ -771,7 +771,7 @@ def check_fill(
             known, to leave the volume measure out.
         voxel_volume_m3: The voxel volume to compare, counted the same way as
             ``mesh_volume_m3`` (the stacked volume of
-            :class:`~mrfoundry.mesh.voxelize.MaterialFill`); by default the volume of the
+            :class:`~mrfoundry.mesh.voxelization.MaterialFill`); by default the volume of the
             inside voxels of ``grid``.
         inward_normals: Unit normal of every triangle, pointing into the material, shape
             ``(n, 3)``; ``None`` when the material side is not known (the thin-section
