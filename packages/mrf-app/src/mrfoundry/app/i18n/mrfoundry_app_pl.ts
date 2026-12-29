@@ -5288,6 +5288,14 @@ wall [mm]</source>
         <translation>Klatka {index} z {count}, t = {time} s</translation>
     </message>
     <message>
+        <source>Metal voxels in this frame: no values.</source>
+        <translation>Woksele metalu w tej klatce: brak wartości.</translation>
+    </message>
+    <message>
+        <source>Metal voxels in this frame: lowest {low} {unit}, highest {high} {unit}</source>
+        <translation>Woksele metalu w tej klatce: od {low} {unit} do {high} {unit}</translation>
+    </message>
+    <message>
         <source>No values to show.</source>
         <translation>Brak wartości do pokazania.</translation>
     </message>

@@ -497,6 +497,144 @@ def test_tab_reaches_the_color_range(qapp: QApplication, shown_player: TimeSerie
     assert _read(view.range_label)[0] == "Color range over all frames: 0\u20134 1"
 
 
+# -- values of the shown frame -------------------------------------------------------
+
+
+def _solidification_series(quantity: str) -> Any:
+    """Three frames of a quantity as the results window shows it, in degrees Celsius or percent."""
+    from mrfoundry.app.solidification_results_window import _DisplayedSeries
+    from mrfoundry.app.solidification_series import TEMPERATURE, FieldSeries
+
+    grid = _grid()
+    start, step = (900.0, -100.0) if quantity == TEMPERATURE else (0.0, 0.25)
+    frames = []
+    for number in range(3):
+        values = start + step * (number + np.arange(grid.mask.size).reshape(_SHAPE) / 8.0)
+        frames.append(np.where(grid.mask, values, np.nan))
+    unit = "K" if quantity == TEMPERATURE else "1"
+    series = FieldSeries(quantity, unit, grid, (0.0, 1.0, 2.0), tuple(frames))
+    return _DisplayedSeries(series, lambda name: name)
+
+
+@pytest.mark.parametrize("with_plotter", [True, False])
+@pytest.mark.parametrize(
+    ("quantity", "unit"), [("temperature", "\N{DEGREE SIGN}C"), ("solid_fraction", "%")]
+)
+def test_the_lowest_and_highest_value_follow_the_frame(
+    qapp: QApplication, quantity: str, unit: str, with_plotter: bool
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    source = _solidification_series(quantity)
+    view = _view(source)[0] if with_plotter else TimeSeriesView(source)
+    texts = []
+    for index in (0, 2, 1):
+        view.set_frame(index)
+        values = source.frame_values(index)[source.grid.mask]
+        text = view.frame_values_label.text()
+        assert text == (
+            f"Metal voxels in this frame: lowest {values.min():.4g} {unit}, "
+            f"highest {values.max():.4g} {unit}"
+        )
+        drawn = view.shown_values()
+        assert (drawn is not None) == with_plotter
+        if drawn is not None:
+            assert (drawn.min(), drawn.max()) == (values.min(), values.max())
+        texts.append(text)
+    assert len(set(texts)) == 3
+    view.clear()
+
+
+def test_only_known_values_inside_the_solid_count_for_the_frame(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    grid = _grid()
+    some = np.where(grid.mask, 300.0, -9999.0)  # outside the solid: not shown
+    some[0, 0, 0] = np.nan
+    some[0, 1, 0] = np.inf
+    some[2, 1, 1] = 310.0
+    none = np.where(grid.mask, np.nan, 5.0)
+    view, _ = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], [some, none]))
+    label = view.frame_values_label
+    assert label.text() == "Metal voxels in this frame: lowest 300 K, highest 310 K"
+    view.set_frame(1)
+    assert label.text() == "Metal voxels in this frame: no values."
+
+
+def test_close_values_of_a_frame_read_differently(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    grid = _grid()
+    close = np.full(_SHAPE, 700.01)
+    close[0, 0, 0] = 700.02
+    frames = [close, np.full(_SHAPE, 300.0)]
+    view, _ = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], frames))
+    label = view.frame_values_label
+    assert label.text() == "Metal voxels in this frame: lowest 700.01 K, highest 700.02 K"
+    view.set_frame(1)
+    assert label.text() == "Metal voxels in this frame: lowest 300 K, highest 300 K"
+
+
+def test_a_player_without_frames_has_no_line_of_values(qapp: QApplication) -> None:
+    from PySide6.QtCore import Qt
+
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    view, _ = _view(InMemoryTimeSeries("t", "K", _grid(), [], []))
+    assert view.frame_values_label.text() == ""
+    assert not view.frame_values_label.focusPolicy() & Qt.FocusPolicy.TabFocus
+
+
+def test_tab_reaches_the_values_of_the_frame(
+    qapp: QApplication, shown_player: TimeSeriesView
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    view = shown_player
+    view.set_frame(3)
+    view.slider.setFocus()
+    QTest.keyClick(view.slider, Qt.Key.Key_Tab)
+    assert view.frame_values_label.hasFocus()
+    assert _read(view.frame_values_label)[0] == (
+        "Metal voxels in this frame: lowest 3 1, highest 3 1"
+    )
+
+
+def test_playing_takes_the_focus_from_the_values_of_the_frame(
+    qapp: QApplication, shown_player: TimeSeriesView
+) -> None:
+    view = shown_player
+    # Its text would be read out for every frame, also for the step back to the first one.
+    view.set_frame(4)
+    view.frame_values_label.setFocus()
+    focused: list[bool] = []
+    view.frame_changed.connect(lambda _index: focused.append(view.frame_values_label.hasFocus()))
+    view.play()
+    assert view.frame_index == 0
+    assert focused == [False]
+    assert view.play_button.hasFocus()
+
+
+def test_playing_reads_the_values_of_each_frame_once(qapp: QApplication) -> None:
+    series = _series(5)
+    reads: list[int] = []
+
+    class Counted:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(series, name)
+
+        def frame_values(self, index: int) -> Any:
+            reads.append(index)
+            return series.frame_values(index)
+
+    view, _ = _view(Counted())
+    reads.clear()
+    view.set_frame(1)
+    view.set_frame(2)
+    assert reads == [1, 2]  # for drawing; the text needs no values
+
+
 # -- color range ---------------------------------------------------------------------
 
 
@@ -1045,6 +1183,7 @@ def test_the_texts_follow_a_switch_to_polish(qapp: QApplication) -> None:
         assert view.speed_label.text() == "&Szybkość:"
         assert view.speed_combo.itemText(0) == "1 kl./s"
         assert view.range_label.text() == "Zakres kolorów dla wszystkich klatek: 0\u20132 1"
+        assert view.frame_values_label.text() == "Woksele metalu w tej klatce: od 1 1 do 1 1"
     finally:
         qapp.removeTranslator(translator)
     view.retranslate_ui()

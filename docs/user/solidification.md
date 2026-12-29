@@ -244,6 +244,8 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
 6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
    them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
    of the run only, unless the input file asks for more times with `output_times_s`.
+   The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
+   at the time shown. It also works on a computer that cannot show the 3D view.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare
