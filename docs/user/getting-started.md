@@ -150,7 +150,8 @@ The numbers a first session needs:
   bodies touch or overlap.
 - "Volume V": exact for most models. If walls are thinner than a voxel, part of the surface can be
   missing from A; the next line then says between which two values the modulus lies. For models
-  drawn as several bodies V is often counted in whole voxels instead. The line "Voxel volume vs
+  drawn as several bodies that overlap, V can be estimated in part; a warning then says how
+  accurate it is. For a few models V is counted in whole voxels instead. The line "Voxel volume vs
   model volume" then says how far V is from the volume of the model, an error that the modulus
   carries, and a warning says what to do.
 

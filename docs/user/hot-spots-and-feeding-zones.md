@@ -156,22 +156,21 @@ between the voxel centers. If it is part of a thicker body, its metal is in the 
 surface has no voxel near it and is missing from the cooling area, so the modulus is too large. The
 warning about surface without a zone (see [Warnings](#warnings)) says by how much at most.
 
-**Models drawn as several bodies are often still counted in whole voxels**, for all zones and for
-the whole casting. It is enough that the surfaces of two bodies pass through the same voxel. That is
-the case in practice:
+**Models drawn as several bodies that overlap have an estimated part.** Where the surfaces of two
+bodies pass through the same voxel, for example at a riser drawn into the casting, the metal in that
+voxel is measured on lines through it. In 960 random models of plates, bars and risers the volume of
+the whole casting was right within 0.1 %. When the estimated error of a casting or a zone is larger
+than 0.1 %, a warning gives it, and the panel, `mrf analyze`, `mrf hot-spots` and the report say that
+the volume is estimated in part. Join the bodies into one in the CAD program to get the exact volume.
+Before modulus method version 16 the volume of such a model was a count of whole voxels, in measured
+cases up to 13 % off.
 
-- where a body reaches into another one, for example a riser drawn into the casting;
-- where bodies meet on a round face, for example a neck cut to the round of a cylinder: from a STEP
-  file as from an STL file, and however the model lies.
-
-Bodies that only touch on a flat face keep the exact volume from a STEP file. From an STL file, which
-rounds the coordinates, they mostly lose it when the contact face is tilted against the axes.
-
-Models whose surface is not closed or whose triangles do not all face the same way are counted in
-whole voxels too. A single zone can then be several percent off, in measured cases up to 10 %, and
-of two similar zones the smaller one can get the larger modulus. The program warns about it on the
-casting and on every zone, and the panel, `mrf analyze`, `mrf hot-spots` and the report say how the
-volume was taken. Join the bodies into one in the CAD program to get the exact volume.
+**Some models are still counted in whole voxels**, for all zones and for the whole casting: those
+whose surface is not closed, whose triangles do not all face the same way, or with a void that
+overlaps another void or a second body in the same voxel. A single zone can then be several percent
+off, in measured cases up to 10 %, and of two similar zones the smaller one can get the larger
+modulus. The program warns about it on the casting and on every zone, and the panel, `mrf analyze`,
+`mrf hot-spots` and the report say how the volume was taken.
 
 ### The shape factor `k` is a number for comparison only
 
@@ -351,12 +350,18 @@ the model is not known and the voxel volume has no reference volume. Repair the 
 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
-warning goes on with the reason and what to do; a model drawn as several bodies has to be joined
-into one body in the CAD program. For an analysis from before the program turned triangles that face
+warning goes on with the reason and what to do; voids that overlap have to be joined in the CAD
+program. An analysis from before modulus method version 16 has this warning for overlapping bodies
+too; a new analysis is enough then. For an analysis from before the program turned triangles that face
 the wrong way, the reason can be "The triangles of the model were turned after the analysis was
 stored."; the new analysis that the first warning asks for is then enough. A finer voxel spacing
 makes the error smaller but does not remove it. See [How the volume is
 taken](#how-the-volume-is-taken).
+
+**The volume is estimated in part.** "The solidification modulus is typically right within N %, not
+exact: bodies of the model overlap, and the volume where their surfaces meet is estimated. Join the
+bodies into one in the CAD program for the exact volume." N is an estimate and not a proven limit. A
+finer voxel spacing makes it smaller.
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.
@@ -589,8 +594,9 @@ opens at the bottom of the window. It shows:
   the project is closed." (Polish: "Jeszcze nie zapisywane w projekcie: wyniki znikną po zmianie
   analizy lub zamknięciu projektu.");
 - the summary "Feeding zones: \<count>. Minimum prominence of a hot spot: \<threshold> mm. \<volumes>
-  Computed in \<seconds> s.", where "The volumes of the zones are exact." or "The volumes of the zones
-  are counted in whole voxels (see the warnings)." says [how they were taken](#how-the-volume-is-taken);
+  Computed in \<seconds> s.", where "The volumes of the zones are exact.", "The volumes of the
+  zones are estimated where bodies of the model overlap (see the warnings)." or "The volumes of the
+  zones are counted in whole voxels (see the warnings)." says [how they were taken](#how-the-volume-is-taken);
   before any run: "No hot spots yet. Use Analysis > Find hot spots.";
 - the check box "Show markers in the 3D view" (on by default);
 - the zone table, with the columns Zone, "Hot spot x; y; z (mm)", "r (mm)", "Prominence (mm)",

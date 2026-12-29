@@ -76,16 +76,10 @@ Bodies that overlap
 -------------------
 
 Where the surfaces of two overlapping bodies pass through the same voxel, their single fractions
-give only two bounds of the metal in it (:mod:`mrfoundry.mesh.volume_fractions`). The volume takes
-the **lower bound** (issue #1070). It is never too large, and it is exact where faces of the bodies
-coincide. What the upper bounds would add is reported per region
-(:meth:`VolumeAttribution.region_uncertain_share`): the volume is at most that much too small.
-
-Measured on the automatic grid, 60 random models of boxes for each kind, half of them turned: the
-volume was at most 0.6 % too small for a riser sunk into a plate, 0.2 % for two crossing bars and
-0.04 % for two bars that overlap lengthwise with flush sides. The voxel count that was used
-there before was between -4.7 and +13.2 % off. The middle between the bounds would be up to 5 %
-too large for the flush bars.
+give only two bounds of the metal in it (:mod:`mrfoundry.mesh.volume_fractions`). Where between
+them it lies is taken from sample lines through the voxel (:mod:`mrfoundry.mesh.overlap_sampling`,
+issue #1070), with an estimate of the error per region
+(:meth:`VolumeAttribution.region_uncertain_share`).
 
 Such voxels are common for a model drawn as several bodies. The surfaces need not cross:
 it is enough that both pass through one voxel. Measured, with the bodies along the axes and
@@ -147,12 +141,13 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from mrfoundry.geometry.shells import find_shells, overlapping_shells
+from mrfoundry.geometry.shells import ShellStructure, find_shells, overlapping_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import MAX_COORDINATE_BAND_VOXELS, GridLayout
 from mrfoundry.mesh.body_parts import BodyPart, body_parts, divides_the_casting
+from mrfoundry.mesh.overlap_sampling import sample_overlaps
 from mrfoundry.mesh.surface_attribution import checked_labels, checked_triangles, joined_surface
-from mrfoundry.mesh.volume_fractions import CutCellFractions, FractionTile, cut_cell_fraction_tiles
+from mrfoundry.mesh.volume_fractions import CutCellFractions, cut_cell_fraction_tiles
 from mrfoundry.mesh.voxel_grid import VoxelGrid, checked_total_volume_m3
 
 __all__ = [
@@ -210,7 +205,7 @@ class VolumeAttribution:
         overlap_cells: Volume that the bodies of the surface count more than once, in voxels;
             ``None`` for a voxel count, which does not tell.
         cell_volume_m3: Volume of one voxel.
-        uncertain_by_label: How much larger the volume of a label can be, in voxels, where the
+        uncertain_by_label: Estimated error of the volume of a label, in voxels, where the
             surfaces of overlapping bodies pass through the same voxel (module docstring, "Bodies
             that overlap"); label 0 is the unattributed volume. Empty for a voxel count.
     """
@@ -225,14 +220,15 @@ class VolumeAttribution:
     uncertain_by_label: dict[int, float] = field(default_factory=dict)
 
     def region_uncertain_share(self, region: int) -> float:
-        """By which share of the true volume that of a region can be too small at most, 0 to 1.
+        """Estimated error of the volume of a region, either way, as a share of it, 0 to 1.
 
         0 when the volume is exact, and for a voxel count, which does not tell.
         """
         uncertain = self.uncertain_by_label.get(region, 0.0)
         if uncertain <= 0.0:
             return 0.0
-        return uncertain / (self.cells_by_label.get(region, 0.0) + uncertain)
+        cells = self.cells_by_label.get(region, 0.0)
+        return uncertain / cells if cells > uncertain else 1.0
 
     def region_volume_m3(self, region: int) -> float:
         """Volume of a region, 0 for a label that has none.
@@ -350,14 +346,16 @@ def _attribute(
 ) -> tuple[VolumeAttribution, ...]:
     """:func:`attribute_volumes` of labels already validated, without telling bodies apart."""
     sums = [_Cells.of_labels(labels) for labels in arrays]
-    # What the upper bounds of the voxels of overlapping bodies would add.
-    uncertain = [_Cells.of_labels(labels) for labels in arrays]
-    tiles = _fraction_tiles(grid, surface)
-    if isinstance(tiles, VolumeFallback):
-        return tuple(count_volume(grid, labels, tiles) for labels in arrays)
+    source = _fraction_source(grid, surface)
+    if isinstance(source, VolumeFallback):
+        return tuple(count_volume(grid, labels, source) for labels in arrays)
+    tiles = cut_cell_fraction_tiles(
+        source.triangles_m, source.layout, source.shells, source.overlapping
+    )
     far: list[tuple[NDArray[np.int64], NDArray[np.float64]]] = []
     far_count = 0
     overlap = 0.0
+    open_cells = _OpenCells.none()
     for tile in tiles:
         columns, result = tile.columns, tile.result
         reason = _unusable_fractions(result, grid.mask[columns])
@@ -367,9 +365,7 @@ def _attribute(
             left = _add_tile(cells, grid, labels, columns, result.fractions)
         far.append(left)  # the same voxels for every label array
         if len(result.undetermined_cells):
-            excess = _excess(result)
-            for cells, labels in zip(uncertain, arrays, strict=True):
-                _add_far(cells, grid, labels, [_add_tile(cells, grid, labels, columns, excess)])
+            open_cells.add(columns, result, grid.shape)
         overlap += result.overlap_cells
         far_count += len(far[-1][0])
         if far_count >= _FAR_VOXELS:
@@ -379,6 +375,19 @@ def _attribute(
     if far_count:
         for cells, labels in zip(sums, arrays, strict=True):
             _add_far(cells, grid, labels, far)
+    uncertain = [_Cells.of_labels(labels) for labels in arrays]
+    if open_cells.count:
+        voxels, lower, upper = open_cells.joined()
+        fractions, error = sample_overlaps(
+            source.triangles_m, source.shells, source.layout, voxels, lower, upper
+        )
+        # What is metal once is no longer counted as overlap, so the volume and the reference
+        # volume of the casting stay equal.
+        overlap -= float((fractions - lower).sum())
+        for labels, cells, unsure in zip(arrays, sums, uncertain, strict=True):
+            regions = _regions_of(grid, labels, voxels)
+            cells.add(regions, fractions - lower)
+            unsure.add(regions, error)
     return tuple(
         cells.attribution(
             VolumeMethod.CUT_CELL_FRACTIONS, None, overlap, grid.voxel_volume_m3, more.by_label()
@@ -397,10 +406,20 @@ def count_volume(grid: VoxelGrid, labels: ArrayLike, reason: VolumeFallback) -> 
     return cells.attribution(VolumeMethod.VOXEL_COUNT, reason, None, grid.voxel_volume_m3)
 
 
-def _fraction_tiles(
+@dataclass(frozen=True)
+class _FractionSource:
+    """What the volume fractions of a surface on the grid are calculated from."""
+
+    triangles_m: NDArray[np.float64]
+    layout: GridLayout
+    shells: ShellStructure
+    overlapping: Sequence[int]
+
+
+def _fraction_source(
     grid: VoxelGrid, surface: SurfaceMesh | ArrayLike
-) -> Iterator[FractionTile] | VolumeFallback:
-    """The volume fractions of the surface on the grid, or why it has none."""
+) -> _FractionSource | VolumeFallback:
+    """The surface for its volume fractions on the grid, or why it has none."""
     given = surface if isinstance(surface, SurfaceMesh) else checked_triangles(surface)
     joined = joined_surface(given)
     if joined is None:
@@ -420,9 +439,7 @@ def _fraction_tiles(
         alignment=grid.alignment,
         padding_voxels=grid.padding_voxels,
     )
-    return cut_cell_fraction_tiles(
-        mesh.triangles_m, layout, shells, overlapping_shells(mesh, shells)
-    )
+    return _FractionSource(mesh.triangles_m, layout, shells, overlapping_shells(mesh, shells))
 
 
 def _reaches_out_of(grid: VoxelGrid, mesh: SurfaceMesh) -> bool:
@@ -452,12 +469,34 @@ def _unusable_fractions(
     return None
 
 
-def _excess(result: CutCellFractions) -> NDArray[np.float64]:
-    """How much larger the fraction of every voxel can be: 0 except in the undetermined cells."""
-    excess = np.zeros_like(result.fractions)
-    cells = result.undetermined_cells
-    excess.flat[cells] = result.undetermined_upper - result.fractions.flat[cells]
-    return excess
+@dataclass
+class _OpenCells:
+    """The voxels that several overlapping bodies cut, with the bounds of their fractions."""
+
+    voxels: list[NDArray[np.int64]]
+    lower: list[NDArray[np.float64]]
+    upper: list[NDArray[np.float64]]
+    count: int = 0
+
+    @classmethod
+    def none(cls) -> _OpenCells:
+        return cls([], [], [])
+
+    def add(
+        self, columns: tuple[slice, slice], result: CutCellFractions, shape: tuple[int, int, int]
+    ) -> None:
+        """Add those of one tile."""
+        cells = result.undetermined_cells
+        i, j, k = np.unravel_index(cells, result.fractions.shape)
+        self.voxels.append(
+            np.ravel_multi_index((i + columns[0].start, j + columns[1].start, k), shape)
+        )
+        self.lower.append(result.fractions.flat[cells])
+        self.upper.append(result.undetermined_upper)
+        self.count += len(cells)
+
+    def joined(self) -> tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.float64]]:
+        return np.concatenate(self.voxels), np.concatenate(self.lower), np.concatenate(self.upper)
 
 
 class _Cells:
@@ -522,6 +561,31 @@ def _add_far(
     voxels = np.concatenate([part for part, _ in far])
     fractions = np.concatenate([part for _, part in far])
     cells.add(_nearest_labels(grid, labels, voxels), fractions)
+
+
+def _regions_of(
+    grid: VoxelGrid, labels: NDArray[np.integer[Any]], voxels: NDArray[np.int64]
+) -> NDArray[np.integer[Any]]:
+    """The label that the metal in each of the flat indices ``voxels`` belongs to.
+
+    That of the voxel, or of the nearest voxel of the mask if it is not in the mask, as
+    :func:`_add_tile` and :func:`_add_far` find it.
+    """
+    regions = labels.reshape(-1)[voxels].copy()
+    outside = np.flatnonzero(~grid.mask.reshape(-1)[voxels])
+    left = np.stack(np.unravel_index(voxels[outside], grid.shape), axis=1).astype(np.int64)
+    shape = np.asarray(grid.shape)
+    for offset in _offsets_by_distance(grid.spacing_m):
+        if not len(left):
+            return regions
+        neighbor = left + offset
+        found = np.all((neighbor >= 0) & (neighbor < shape), axis=1)
+        found[found] = grid.mask[tuple(neighbor[found].T)]
+        regions[outside[found]] = labels[tuple(neighbor[found].T)]
+        left, outside = left[~found], outside[~found]
+    if len(left):
+        regions[outside] = _nearest_labels(grid, labels, left)
+    return regions
 
 
 def _add_tile(

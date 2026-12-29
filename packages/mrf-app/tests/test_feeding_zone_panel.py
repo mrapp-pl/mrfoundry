@@ -20,9 +20,11 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
@@ -1394,6 +1396,15 @@ def test_the_summary_says_how_the_volumes_were_taken(analyzed: MainWindow) -> No
     )
     panel.set_analysis(replace(result, volumes=counted))
     assert "are counted in whole voxels" in panel.summary_text()
+    sampled = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        message="sampled",
+        quantity=MODULUS_VOLUME_SAMPLED_QUANTITY,
+        value=0.002,
+    )
+    moduli = (replace(result.moduli[0], warnings=(sampled,)), *result.moduli[1:])
+    panel.set_analysis(replace(result, moduli=moduli))
+    assert "are estimated where bodies of the model overlap" in panel.summary_text()
 
 
 # Two separate 40 mm cubes with a gap of 1 mm, which a grid of 4.5 mm closes (issue #2262).

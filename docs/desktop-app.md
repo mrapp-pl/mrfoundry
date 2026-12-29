@@ -678,9 +678,10 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the
-  modulus lies and the share of the surface that is missing. For the other models, mostly those
-  drawn as several bodies, V is "counted in whole voxels", and a warning gives the reason and what
-  to do.
+  modulus lies and the share of the surface that is missing. For a model drawn as several
+  bodies that overlap, V can be "from the part of every voxel that is metal, estimated where bodies
+  overlap (see the warnings)"; a warning then gives the accuracy. For the other models V is "counted
+  in whole voxels", and a warning gives the reason and what to do.
 - **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
   volume of the model, in percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3

@@ -34,12 +34,15 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     MODULUS_VOLUME_QUANTITY,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
+    MODULUS_VOLUME_SAMPLED_TOLERANCE,
     SHAPE_FACTORS,
     RegionModulus,
     SurfaceAttribution,
     attribute_surface,
     attribute_volume,
     casting_modulus,
+    is_volume_sampled,
     reference_volume_warning,
     region_modulus,
     shape_factor_modulus_m,
@@ -558,6 +561,42 @@ def test_a_counted_volume_gives_no_interval_and_says_why() -> None:
     undetermined = count_volume(grid, grid.mask, VolumeFallback.UNDETERMINED_CELLS)
     warnings = casting_modulus(grid, mesh, volumes=undetermined).warnings
     assert "join the bodies into one in the CAD program" in warnings[0].message
+
+
+def _bars_of_three_bodies() -> tuple[SurfaceMesh, float]:
+    """A bar of 130 x 40 x 30 mm drawn as three bodies that overlap by 1 to 6 mm, and its volume."""
+    parts = [
+        t0.boxes_union_mesh([((low, 0.0, 0.0), (high, 0.04, 0.03))])
+        for low, high in ((0.0, 0.06), (0.058, 0.064), (0.059, 0.13))
+    ]
+    first = np.cumsum([0, *(len(part.vertices) for part in parts[:-1])])
+    vertices = np.vstack([part.vertices for part in parts])
+    # Turned, so that no face lies along the grid.
+    a, b = 0.5, 0.3
+    about_z = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    about_x = np.array([[1, 0, 0], [0, np.cos(b), -np.sin(b)], [0, np.sin(b), np.cos(b)]])
+    faces = np.vstack([part.faces + start for part, start in zip(parts, first, strict=True)])
+    turned = vertices @ (about_x @ about_z).T
+    return SurfaceMesh.from_arrays(turned, faces, merge_vertices=False), 0.13 * 0.04 * 0.03
+
+
+def test_the_volume_of_overlapping_bodies_is_sampled_and_says_how_accurate_it_is() -> None:
+    mesh, volume_m3 = _bars_of_three_bodies()
+    coarse = casting_modulus(generate_voxel_grid(mesh, 0.009).grid, mesh)
+    fine = casting_modulus(generate_voxel_grid(mesh, 0.002).grid, mesh)
+    for result in (coarse, fine):
+        assert result.volume_method is VolumeMethod.CUT_CELL_FRACTIONS
+        error = abs(result.volume_m3 / volume_m3 - 1.0)
+        assert error <= result.volume_uncertain_share + 1e-6
+        assert result.to_provenance()["volume_uncertain_share"] == result.volume_uncertain_share
+    assert fine.volume_uncertain_share < MODULUS_VOLUME_SAMPLED_TOLERANCE
+    assert not is_volume_sampled(fine)
+    assert coarse.volume_uncertain_share > MODULUS_VOLUME_SAMPLED_TOLERANCE
+    assert is_volume_sampled(coarse)
+    (warning,) = (w for w in coarse.warnings if w.quantity == MODULUS_VOLUME_SAMPLED_QUANTITY)
+    assert warning.value == coarse.volume_uncertain_share
+    assert "typically right within" in warning.message
+    assert "join the bodies into one in the CAD program" in warning.message
 
 
 def test_an_unknown_orientation_asks_for_a_repair_and_not_for_a_finer_spacing() -> None:

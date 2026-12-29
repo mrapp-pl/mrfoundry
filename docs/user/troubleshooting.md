@@ -807,9 +807,14 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   modulus of a feeding zone next to such a gap is too small in the same way, without a warning of
   its own.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
-  casting and above all those of its feeding zones are less certain. The warning gives the reason.
-  Mostly the model is drawn as several bodies: join them into one in the CAD program. See
+  casting and above all those of its feeding zones are less certain. The warning gives the reason,
+  for example voids that overlap: join them into one in the CAD program. In an analysis from before
+  modulus method version 16 the reason can be that the model is drawn as several bodies; run the
+  analysis again. See
   [How the volume is taken](hot-spots-and-feeding-zones.md#how-the-volume-is-taken).
+- "The solidification modulus is typically right within N %, not exact: ..." The model is drawn as
+  several bodies that overlap. If N is too large for your purpose, join them into one in the CAD
+  program or give a finer voxel spacing.
 - "The bodies of the surface mesh cannot be told apart. ..." Join the bodies of the model into one
   in the CAD program, or close the surface and repair the orientation of the triangles.
 - "The surface of the casting is large for this voxel spacing: ..." The area of a small feeding zone

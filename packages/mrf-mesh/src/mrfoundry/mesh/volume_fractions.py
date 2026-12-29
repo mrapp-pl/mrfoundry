@@ -72,9 +72,9 @@ or more shells cut in this way (for example where the surfaces of two overlappin
 cross) has a fraction that the single fractions do not determine; the cell and its upper
 bound are reported (:attr:`CutCellFractions.undetermined_cells`), and its stored value is
 **the lower bound**. So the volume of crossing overlapping bodies is biased low (see
-:attr:`CutCellFractions.volume_m3`). Where faces of the bodies coincide, the lower bound is the
-exact value. That does not hold for a void that overlaps another shell, so
-:attr:`CutCellFractions.void_undetermined` tells whether one reaches into such a cell.
+:attr:`CutCellFractions.volume_m3`); :mod:`mrfoundry.mesh.overlap_sampling` finds the value
+between the bounds. :attr:`CutCellFractions.void_undetermined` tells whether a void that overlaps
+another shell reaches into such a cell.
 
 **Not handled here.** A mesh without consistent orientation has no material count (the
 mask then uses the parity rule) and is rejected.

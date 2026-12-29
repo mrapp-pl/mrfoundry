@@ -227,8 +227,14 @@ def test_a_body_without_a_voxel_of_its_own_is_unattributed() -> None:
 
 
 def test_one_body_without_usable_fractions_counts_all_of_them_in_voxels() -> None:
-    # The second body has a riser that reaches into it at an angle; the first one is simple.
-    mesh = _model(BLOCK, ((70, 0, 0), (110, 60, 60)), ((80, 20, 40), (100, 40, 90)))
+    # The second body has two voids that overlap; the first one is simple.
+    mesh = _model(
+        BLOCK,
+        ((70, 0, 0), (110, 60, 60)),
+        ((76, 10, 10), (90, 40, 40)),
+        ((82, 15, 15), (104, 50, 50)),
+        flipped=(2, 3),
+    )
     mesh = _turned(mesh, _turn(3))
     grid = generate_voxel_grid(mesh, 0.005).grid
     labels = _bands(grid)
@@ -299,4 +305,9 @@ def test_the_whole_casting_and_its_zones_never_mix_the_two_ways_to_take_the_volu
     )
     assert alone.overlap_volume_m3 == pytest.approx(2 * _volume_m3(pairs[1]), rel=1e-6)
     together = attribute_volumes(grid, (zones, grid.mask.astype(np.int64)), mesh)
-    assert [volumes.fallback for volumes in together] == [VolumeFallback.UNDETERMINED_CELLS] * 2
+    # The voxels that both blocks cut are sampled there, for the zones and the casting alike.
+    assert [volumes.method for volumes in together] == [VolumeMethod.CUT_CELL_FRACTIONS] * 2
+    assert all(volumes.uncertain_by_label for volumes in together)
+    totals = [volumes.total_cells for volumes in together]
+    assert totals[0] == totals[1]
+    assert together[1].region_volume_m3(1) == pytest.approx(2 * _volume_m3(BLOCK), rel=1e-3)

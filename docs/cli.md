@@ -232,6 +232,8 @@ how the volume was taken
 - `exact, from the part of every voxel that is metal`. Walls thinner than a voxel can still be
   missing from the cooling area. A `modulus interval:` line then gives the two ends between which
   the modulus lies, and how much of the surface is missing.
+- `from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)`.
+  A warning gives the accuracy.
 - `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
   line then gives the difference from the volume of the model, an error that the modulus carries. A
   warning says what to do.

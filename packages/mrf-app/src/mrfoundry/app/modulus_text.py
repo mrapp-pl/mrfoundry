@@ -15,8 +15,8 @@ that says where an error of the modulus can come from (:mod:`mrfoundry.analysis.
 
 * From the volume fractions of the voxels ``V`` is exact. What can be missing is a part of ``A``:
   casting surface that no voxel lies near. The modulus then lies in an interval
-  (:attr:`ModulusTexts.interval`). For a model of overlapping bodies ``V`` is a lower bound; a
-  warning says how much can be missing (:func:`volume_is_lower_bound`).
+  (:attr:`ModulusTexts.interval`). For a model of overlapping bodies a warning can say that
+  ``V`` is estimated in part, and how much it can be off (:func:`volume_is_sampled`).
 * Counted in whole voxels, the relative deviation of ``V`` from the volume of the model is shown
   in percent: the modulus of the whole casting carries this error, because ``A`` is the area of
   the surface mesh.
@@ -34,9 +34,9 @@ from typing import Final, get_args
 
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
-    MODULUS_VOLUME_BOUND_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_RTOL,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
     SHAPE_FACTORS,
     Shape,
     VolumeFallback,
@@ -60,7 +60,7 @@ __all__ = [
     "outdated_modulus_version",
     "volume_count_reason",
     "volume_is_counted",
-    "volume_is_lower_bound",
+    "volume_is_sampled",
 ]
 
 _SIGNIFICANT_DIGITS: Final = 4
@@ -188,10 +188,10 @@ def volume_is_counted(record: ModulusRecord, warnings: Iterable[AnalysisWarning]
     return older or volume_count_reason(warnings) is not None
 
 
-def volume_is_lower_bound(warnings: Iterable[AnalysisWarning]) -> bool:
-    """Whether the volume of a modulus is a lower bound because bodies of the model overlap, from
-    the ``warnings`` stored with it."""
-    return any(warning.quantity == MODULUS_VOLUME_BOUND_QUANTITY for warning in warnings)
+def volume_is_sampled(warnings: Iterable[AnalysisWarning]) -> bool:
+    """Whether the ``warnings`` stored with a modulus say that its volume is estimated from sample
+    lines where bodies of the model overlap."""
+    return any(warning.quantity == MODULUS_VOLUME_SAMPLED_QUANTITY for warning in warnings)
 
 
 def _interval(record: ModulusRecord) -> ModulusInterval | None:
