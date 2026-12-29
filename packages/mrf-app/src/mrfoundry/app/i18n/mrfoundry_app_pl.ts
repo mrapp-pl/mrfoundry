@@ -5148,6 +5148,512 @@ wall [mm]</source>
     </message>
 </context>
 <context>
+    <name>SolidificationInputForm</name>
+    <message>
+        <source>{key} is not a valid source key.</source>
+        <translation>{key} nie jest poprawnym kluczem źródła.</translation>
+    </message>
+    <message>
+        <source>Missing: choose one.</source>
+        <translation>Brak: wybierz jedną z możliwości.</translation>
+    </message>
+    <message>
+        <source>Missing.</source>
+        <translation>Brak wartości.</translation>
+    </message>
+    <message>
+        <source>Missing: choose a file.</source>
+        <translation>Brak: wybierz plik.</translation>
+    </message>
+    <message>
+        <source>The path has a character that cannot be used here.</source>
+        <translation>Ścieżka zawiera znak, którego nie można tu użyć.</translation>
+    </message>
+    <message>
+        <source>Not a list of numbers. Separate the numbers with semicolons, and type digits with a comma or a dot as the decimal separator.</source>
+        <translation>To nie jest lista liczb. Oddziel liczby średnikami i wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym.</translation>
+    </message>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>Must be above absolute zero.</source>
+        <translation>Temperatura musi być wyższa od zera bezwzględnego.</translation>
+    </message>
+    <message>
+        <source>Must not be negative.</source>
+        <translation>Wartość nie może być ujemna.</translation>
+    </message>
+    <message>
+        <source>Must be greater than 0 and at most 1.</source>
+        <translation>Wartość musi być większa od 0 i nie większa niż 1.</translation>
+    </message>
+    <message>
+        <source>Must be greater than 0.</source>
+        <translation>Wartość musi być większa od 0.</translation>
+    </message>
+    <message>
+        <source>Every time must be greater than the one before it.</source>
+        <translation>Każdy czas musi być większy od poprzedniego.</translation>
+    </message>
+    <message>
+        <source>Every time must lie between 0 and the end of the run.</source>
+        <translation>Każdy czas musi leżeć między 0 a końcem symulacji.</translation>
+    </message>
+    <message>
+        <source>Missing: a source is given, but no value.</source>
+        <translation>Brak: podano źródło, ale nie podano wartości.</translation>
+    </message>
+    <message>
+        <source>Missing: give a value for every side or for none.</source>
+        <translation>Brak: podaj wartość dla każdej strony albo dla żadnej.</translation>
+    </message>
+    <message>
+        <source>Only one source key can be given here.</source>
+        <translation>Można tu podać tylko jeden klucz źródła.</translation>
+    </message>
+    <message>
+        <source>Missing: an STL file carries no length unit, so choose one.</source>
+        <translation>Brak: plik STL nie zawiera jednostki długości, więc ją wybierz.</translation>
+    </message>
+    <message>
+        <source>Give either the share of the largest time step or the time step, not both.</source>
+        <translation>Podaj albo ułamek największego kroku czasowego, albo sam krok czasowy, a nie obie wartości.</translation>
+    </message>
+    <message>
+        <source>Missing. The file can be saved without it, but a run needs it.</source>
+        <translation>Brak. Bez tej wartości plik można zapisać, ale symulacja jej wymaga.</translation>
+    </message>
+    <message>
+        <source>A run refuses this value. {limit}</source>
+        <translation>Symulacja nie przyjmie tej wartości. {limit}</translation>
+    </message>
+    <message>
+        <source>A run refuses a direction of length 0.</source>
+        <translation>Symulacja nie przyjmie kierunku o długości 0.</translation>
+    </message>
+    <message>
+        <source>A run refuses this name, which is that of the casting.</source>
+        <translation>Symulacja nie przyjmie tej nazwy, ponieważ oznacza ona odlew.</translation>
+    </message>
+    <message>
+        <source>The thickness entered the other way is hidden and will not be saved.</source>
+        <translation>Grubość podana w drugi sposób jest ukryta i nie zostanie zapisana.</translation>
+    </message>
+    <message>
+        <source>Missing. A run with an open top needs this condition.</source>
+        <translation>Brak. Symulacja z otwartą górną powierzchnią wymaga tego warunku.</translation>
+    </message>
+    <message>
+        <source>A run refuses this value, because nothing has an open top.</source>
+        <translation>Symulacja nie przyjmie tej wartości, ponieważ nic nie ma otwartej górnej powierzchni.</translation>
+    </message>
+    <message>
+        <source>A run reads only STL and STEP files.</source>
+        <translation>Symulacja czyta tylko pliki STL i STEP.</translation>
+    </message>
+    <message>
+        <source>Missing. A run needs the material of a chill, a sleeve or a core.</source>
+        <translation>Brak. Symulacja wymaga materiału ochładzalnika, otuliny lub rdzenia.</translation>
+    </message>
+    <message>
+        <source>Only a riser or a gating system has an open top.</source>
+        <translation>Otwartą górną powierzchnię może mieć tylko nadlew lub układ wlewowy.</translation>
+    </message>
+    <message>
+        <source>Another entry has this name. A run needs different names.</source>
+        <translation>Inna pozycja ma już tę nazwę. Symulacja wymaga różnych nazw.</translation>
+    </message>
+    <message>
+        <source>Read as {numbers}. Only a semicolon separates two numbers.</source>
+        <translation>Odczytano jako {numbers}. Tylko średnik oddziela dwie liczby.</translation>
+    </message>
+    <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
+        <source>Models ({patterns})</source>
+        <translation>Modele ({patterns})</translation>
+    </message>
+    <message>
+        <source>Choose the model of the body</source>
+        <translation>Wybierz model bryły</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Bodies besides the casting</source>
+        <translation>Bryły oprócz odlewu</translation>
+    </message>
+    <message>
+        <source>Add a body</source>
+        <translation>Dodaj bryłę</translation>
+    </message>
+    <message>
+        <source>Thermocouples</source>
+        <translation>Termopary</translation>
+    </message>
+    <message>
+        <source>Add a thermocouple</source>
+        <translation>Dodaj termoparę</translation>
+    </message>
+    <message>
+        <source>Run</source>
+        <translation>Symulacja</translation>
+    </message>
+    <message>
+        <source>End of the run at the latest, simulated time (s)</source>
+        <translation>Najpóźniejszy koniec symulacji, czas symulowany (s)</translation>
+    </message>
+    <message>
+        <source>Stop when all metal is solid</source>
+        <translation>Zakończ, gdy cały metal zakrzepnie</translation>
+    </message>
+    <message>
+        <source>Times to store the fields at (s, optional), separated by semicolons</source>
+        <translation>Czasy, w których zapisać pola (s, opcjonalnie), oddzielone średnikami</translation>
+    </message>
+    <message>
+        <source>Share of the largest possible time step (a fraction, optional: set by the program)</source>
+        <translation>Część największego możliwego kroku czasowego (ułamek, opcjonalnie: ustala program)</translation>
+    </message>
+    <message>
+        <source>A side without a condition lets no heat pass.</source>
+        <translation>Strona bez warunku nie przepuszcza ciepła.</translation>
+    </message>
+    <message>
+        <source>The top is open</source>
+        <translation>Górna powierzchnia jest otwarta</translation>
+    </message>
+    <message>
+        <source>Time step instead of the share (s, optional)</source>
+        <translation>Krok czasowy zamiast ułamka (s, opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Materials and temperatures</source>
+        <translation>Materiały i temperatury</translation>
+    </message>
+    <message>
+        <source>Alloy ID (optional: the alloy of the project)</source>
+        <translation>Identyfikator stopu (opcjonalnie: stop projektu)</translation>
+    </message>
+    <message>
+        <source>Sand material ID in the foundry profile</source>
+        <translation>Identyfikator masy formierskiej w profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Mold type (optional, for profile values that depend on it)</source>
+        <translation>Typ formy (opcjonalnie, dla wartości profilu, które od niego zależą)</translation>
+    </message>
+    <message>
+        <source>Pouring temperature (°C, optional: from the foundry profile)</source>
+        <translation>Temperatura zalewania (°C, opcjonalnie: z profilu odlewni)</translation>
+    </message>
+    <message>
+        <source>Mold temperature at the start (°C, optional: from the foundry profile)</source>
+        <translation>Temperatura formy na początku (°C, opcjonalnie: z profilu odlewni)</translation>
+    </message>
+    <message>
+        <source>Source keys, separated by commas</source>
+        <translation>Klucze źródeł, oddzielone przecinkami</translation>
+    </message>
+    <message>
+        <source>Sand and voxels</source>
+        <translation>Masa formierska i woksele</translation>
+    </message>
+    <message>
+        <source>A thickness of its own for every side</source>
+        <translation>Osobna grubość dla każdej strony</translation>
+    </message>
+    <message>
+        <source>Sand thickness around all metal (mm)</source>
+        <translation>Grubość masy wokół całego metalu (mm)</translation>
+    </message>
+    <message>
+        <source>Sand thickness on the side {side} (mm)</source>
+        <translation>Grubość masy po stronie {side} (mm)</translation>
+    </message>
+    <message>
+        <source>Voxel size (mm, optional: chosen automatically)</source>
+        <translation>Rozmiar woksela (mm, opcjonalnie: dobierany automatycznie)</translation>
+    </message>
+    <message>
+        <source>Thickness of the thinnest wall (mm, optional: estimated)</source>
+        <translation>Grubość najcieńszej ścianki (mm, opcjonalnie: szacowana)</translation>
+    </message>
+    <message>
+        <source>Open tops</source>
+        <translation>Otwarte górne powierzchnie</translation>
+    </message>
+    <message>
+        <source>The top of the casting is open</source>
+        <translation>Górna powierzchnia odlewu jest otwarta</translation>
+    </message>
+    <message>
+        <source>Direction that is up (optional: the mold top of the project)</source>
+        <translation>Kierunek do góry (opcjonalnie: góra formy z projektu)</translation>
+    </message>
+    <message>
+        <source>another direction</source>
+        <translation>inny kierunek</translation>
+    </message>
+    <message>
+        <source>{axis} of the direction (no unit)</source>
+        <translation>Składowa {axis} kierunku (bez jednostki)</translation>
+    </message>
+    <message>
+        <source>Mold above the highest open top (mm, optional)</source>
+        <translation>Forma nad najwyższą otwartą górną powierzchnią (mm, opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>(not given)</source>
+        <translation>(nie podano)</translation>
+    </message>
+    <message>
+        <source>Heat at the outer surfaces</source>
+        <translation>Ciepło na powierzchniach zewnętrznych</translation>
+    </message>
+    <message>
+        <source>heat transfer to the environment</source>
+        <translation>wymiana ciepła z otoczeniem</translation>
+    </message>
+    <message>
+        <source>no heat passes</source>
+        <translation>brak przepływu ciepła</translation>
+    </message>
+    <message>
+        <source>plane of symmetry</source>
+        <translation>płaszczyzna symetrii</translation>
+    </message>
+    <message>
+        <source>Open metal surface</source>
+        <translation>Otwarta powierzchnia metalu</translation>
+    </message>
+    <message>
+        <source>Side {name}</source>
+        <translation>Strona {name}</translation>
+    </message>
+    <message>
+        <source>Mold beside the shaft above an open top ({name})</source>
+        <translation>Ściana formy obok szybu nad otwartą górną powierzchnią ({name})</translation>
+    </message>
+    <message>
+        <source>Heat transfer coefficient (W/(m²·K))</source>
+        <translation>Współczynnik wymiany ciepła (W/(m²·K))</translation>
+    </message>
+    <message>
+        <source>Source key of the coefficient</source>
+        <translation>Klucz źródła współczynnika</translation>
+    </message>
+    <message>
+        <source>Temperature of the environment (°C)</source>
+        <translation>Temperatura otoczenia (°C)</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Body {number}</source>
+        <translation>Bryła {number}</translation>
+    </message>
+    <message>
+        <source>Thermocouple {number}</source>
+        <translation>Termopara {number}</translation>
+    </message>
+    <message>
+        <source>riser</source>
+        <translation>nadlew</translation>
+    </message>
+    <message>
+        <source>gating system</source>
+        <translation>układ wlewowy</translation>
+    </message>
+    <message>
+        <source>chill</source>
+        <translation>ochładzalnik</translation>
+    </message>
+    <message>
+        <source>sleeve</source>
+        <translation>otulina</translation>
+    </message>
+    <message>
+        <source>core</source>
+        <translation>rdzeń</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Nazwa</translation>
+    </message>
+    <message>
+        <source>Kind of body</source>
+        <translation>Rodzaj bryły</translation>
+    </message>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>Model file, in the coordinates of the casting</source>
+        <translation>Plik modelu, we współrzędnych odlewu</translation>
+    </message>
+    <message>
+        <source>Choose a file...</source>
+        <translation>Wybierz plik...</translation>
+    </message>
+    <message>
+        <source>Length unit of the file (needed for STL)</source>
+        <translation>Jednostka długości pliku (wymagana dla STL)</translation>
+    </message>
+    <message>
+        <source>Material ID (for a chill, a sleeve or a core; not for metal)</source>
+        <translation>Identyfikator materiału (dla ochładzalnika, otuliny lub rdzenia; nie dla metalu)</translation>
+    </message>
+    <message>
+        <source>{axis} (mm)</source>
+        <translation>{axis} (mm)</translation>
+    </message>
+</context>
+<context>
+    <name>SolidificationInputPanel</name>
+    <message>
+        <source>Open the inputs of a simulation</source>
+        <translation>Otwórz dane symulacji</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Input files (*{suffix})</source>
+        <translation>Pliki danych (*{suffix})</translation>
+    </message>
+    <message>
+        <source>{name} was not opened. The inputs in the form did not change.</source>
+        <translation>Plik {name} nie został otwarty. Dane w formularzu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>Cannot open the inputs</source>
+        <translation>Nie można otworzyć danych</translation>
+    </message>
+    <message>
+        <source>Save the inputs of a simulation</source>
+        <translation>Zapisz dane symulacji</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Cannot save the inputs</source>
+        <translation>Nie można zapisać danych</translation>
+    </message>
+    <message>
+        <source>Nothing was saved.</source>
+        <translation>Niczego nie zapisano.</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>This file is the model of a body, which would be lost.</source>
+        <translation>Ten plik jest modelem bryły, który zostałby utracony.</translation>
+    </message>
+    <message>
+        <source>{name} cannot be read, so changes by another program or comments in it may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone. Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Another program changed {name} after it was opened or saved here. Saving replaces those changes with the inputs in the form.</source>
+        <translation>Inny program zmienił plik {name} po tym, jak został tu otwarty lub zapisany. Zapis zastąpi te zmiany danymi z formularza.</translation>
+    </message>
+    <message>
+        <source>{name} has comments. Saving writes only the inputs, so the comments and the layout of the file will be lost.</source>
+        <translation>Plik {name} zawiera komentarze. Zapis obejmuje tylko dane, więc komentarze i układ pliku zostaną utracone.</translation>
+    </message>
+    <message>
+        <source>Cancel writes nothing and keeps the inputs in the form.</source>
+        <translation>Przycisk Anuluj niczego nie zapisuje i zachowuje dane w formularzu.</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zastąp</translation>
+    </message>
+    <message>
+        <source>Choose another file...</source>
+        <translation>Wybierz inny plik...</translation>
+    </message>
+    <message>
+        <source>The inputs have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Dane mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
+    </message>
+    <message>
+        <source>The inputs have unsaved changes. Save them?</source>
+        <translation>Dane mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The reason, in English: {message}</source>
+        <translation>Powód, po angielsku: {message}</translation>
+    </message>
+    <message>
+        <source>{name} was not saved.</source>
+        <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>Inputs of the solidification simulation</source>
+        <translation>Dane symulacji krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: the inputs are a file of their own, with SI units. No physical value has a default. A temperature or a coefficient without a source key is accepted, but the run warns about it.</source>
+        <translation>Dane nie są przechowywane w projekcie: są osobnym plikiem w jednostkach SI. Żadna wielkość fizyczna nie ma wartości domyślnej. Temperatura lub współczynnik bez klucza źródła są przyjmowane, ale symulacja ostrzega o tym.</translation>
+    </message>
+    <message>
+        <source>Open...</source>
+        <translation>Otwórz...</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Zapisz</translation>
+    </message>
+    <message>
+        <source>Save as...</source>
+        <translation>Zapisz jako...</translation>
+    </message>
+    <message>
+        <source>File: none yet</source>
+        <translation>Plik: jeszcze żaden</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>The inputs can be saved.</source>
+        <translation>Dane można zapisać.</translation>
+    </message>
+    <message>
+        <source>Values that are missing or wrong: {count}. Each one is named below its field.</source>
+        <translation>Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem.</translation>
+    </message>
+</context>
+<context>
     <name>SolidificationResultsWindow</name>
     <message>
         <source>Open results file</source>
