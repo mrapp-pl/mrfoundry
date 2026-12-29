@@ -832,7 +832,9 @@ largest of each and `result: converged` or `result: not converged: the hot spots
 grid`. When the two grids agree but the one at h/2 has a warning, the line is `result: no difference
 found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
 resolves is missing on both. A warning that some metal could belong to several zones does not count
-here. With warnings only about the grid at h the line stays `result: converged` and ends with `(the
+here, nor does one about a section thinner than the estimated thinnest wall when the grid at h/2 has
+at least 4 voxels across that section. With warnings only about the grid at h the line stays
+`result: converged` and ends with `(the
 grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
 start with `at h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on
 the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
@@ -1083,8 +1085,9 @@ that names it. Each of these five values has an option `--...-source` (for examp
 for the BibTeX key of the source it comes from; repeat it for several keys. The keys of a value
 are on its `input` line, and the `source keys` line at the end lists all of them once;
 `(no key given)` stands where there is none. The command checks only the form of a key, not whether
-it exists in a bibliography. A value without a key is used, and a `warning:` says that the result
-has low confidence. A source key for a value that is not given is a usage error.
+it exists in a bibliography. A value without a key is used, and one
+`warning:` lists all of them with their options and says that the result has low confidence. A
+source key for a value that is not given is a usage error.
 
 - `--margin-basis modulus`: the margin multiplies the modulus of the zone.
 - `--margin-basis time`: the margin multiplies the solidification time. This needs
@@ -1146,8 +1149,7 @@ riser modulus: 22 mm
 riser volume: 1045.36 cm3
 feed volume check: not run (needs --fed-volume-cm3, --feed-efficiency, --shrinkage)
 source keys: (no key given)
-warning: riser_modulus_margin = 1.1 was given without a source (TODO(source)); the result has low confidence
-warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
+warning: these 2 values were given without a source, so the result has low confidence: margin (--margin-source), height-to-diameter ratio (--height-to-diameter-source); give the BibTeX key of the source with the option in parentheses
 ```
 
 The feed volume check runs only when `--fed-volume-cm3`, `--feed-efficiency` and `--shrinkage` are
@@ -1181,9 +1183,8 @@ feed volume available: 313.609 cm3
 feed volume required: 604.536 cm3
 minimum riser volume: 2500 cm3
 source keys: FakeMargin2000, FakeShrinkage2000
-warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
+warning: these 2 values were given without a source, so the result has low confidence: height-to-diameter ratio (--height-to-diameter-source), feed efficiency (--feed-efficiency-source); give the BibTeX key of the source with the option in parentheses
 warning: the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; the riser needs at least 0.0025 m3
-warning: riser_feed_efficiency = 0.3 was given without a source (TODO(source)); the result has low confidence
 ```
 
 The results go to stdout and the warnings to stderr. Zero, a negative number, NaN and infinity are
@@ -1255,7 +1256,7 @@ compared.
 All values in the input file are in SI units (meters, kilograms, seconds), and points and levels are
 in the coordinates of the model. The module docstring of
 [`mrfoundry.app.gating_input_file`](../packages/mrf-app/src/mrfoundry/app/gating_input_file.py)
-lists every key. A value without source keys is used and gives a warning.
+lists every key. A value without source keys is used; one warning lists all such values with their fields.
 
 **Every value in this example is fictitious**: none is a value of a real alloy, foundry or filter,
 and the source keys name no real source. Do not copy them. The project is the 120 x 80 x 40 mm
@@ -1405,7 +1406,8 @@ warning: the volume profile covers the casting alone: the risers fill together w
   When they are too large, another input is wrong, for example a riser volume typed in cm3 instead
   of m3.
 - The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
-  them, with those of reading the casting model. When several warnings have the same text, each of
+  them, with those of reading the casting model. The values without a source share one warning; the
+  JSON and HTML output have one for each value. When several warnings have the same text, each of
   these lines has the code of the warning before the text. With `mold_class = "permanent"`, for
   example, the warning about the choke formula is printed as `warning: out_of_range: ...` and as
   `warning: low_confidence: ...`.
@@ -1552,7 +1554,7 @@ input body riser 1: riser, 20 x 20 x 20 mm, riser.stl
 material fictitious_alloy: alloy, solid density 1000 kg/m3, melting temperature 800 K (526.85 degC), latent heat 50000 J/kg, specific heat 100 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 10 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
 material fictitious_sand: sand, solid density 1000 kg/m3, specific heat 1000 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 1 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
 contact fictitious_alloy with fictitious_sand: heat transfer coefficient 1000 W/(m2*K)
-casting size in voxels: 40 x 40 x 40 mm
+casting size on the voxel grid: 40 x 40 x 40 mm
 voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
 estimate memory: 2.3 MB
@@ -1570,7 +1572,7 @@ body riser 1: riser, solid after 3.485 s, volume 8 cm3
 note on body riser 1: riser 'riser 1' was solid after 3.485 s, before the casting (6.416 s): from then on it feeds nothing
 last place to freeze: x 17.5, y 17.5, z 22.5 mm, in the casting
 warnings: 5, 3 of them printed before the run
-warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In 65 test cases with fictitious materials and a layer of 0 to 1 voxels the last solidification time was up to 386 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
+warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In 65 test cases with fictitious materials and a layer of 0 to 1 voxels the last solidification time was up to 386 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. It takes voxels of about 0.00063 m or smaller to avoid this. A run without this warning can still be inexact: compare the times of two voxel sizes
 warning: the alloy freezes at one temperature, so the time between liquidus and solidus of a cell is only the time that the front takes to cross a voxel, with any voxel size
 wrote cube.h5
 ```
@@ -1638,8 +1640,9 @@ wrote cube.h5
   after:` then says `not reached`, with the share of the metal that was not solid.
 - **The volume** is that of the voxels. It differs from the volume of the model when they are coarse.
 - **The warnings** go to stderr in full; the `warnings:` line counts them, those before the run
-  included. In the example the voxels
-  are far too coarse, and a warning says so: the times printed are then wrong, not only less exact.
+  included. The two temperatures share one line when both have no source; the results file has one
+  warning for each. In the example the voxels are far too coarse, and a warning says so: the times
+  printed are then wrong, not only less exact.
 - **The results file** (`-o`) holds the whole result as HDF5, described in
   [solidification-results-format.md](solidification-results-format.md). It holds every
   warning of the run. An existing file is

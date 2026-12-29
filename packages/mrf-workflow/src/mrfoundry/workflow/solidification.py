@@ -135,7 +135,7 @@ import statistics
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import ROUND_DOWN, Context
 from enum import StrEnum
@@ -148,9 +148,10 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
-from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import metal_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -163,8 +164,21 @@ from mrfoundry.mesh import (
     generate_material_domain,
     generate_voxel_grid,
 )
-from mrfoundry.mesh.generate import MAX_CELLS
-from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID
+from mrfoundry.mesh.alignment import COUNT_RTOL
+from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.generate import (
+    CELL_LIMIT_QUANTITY,
+    MAX_CELLS,
+    WALL_ESTIMATE_QUANTITY,
+    finer_spacing_possible,
+)
+from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID, fitting_spacing_m
+from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
+    HIDDEN_SECTION_QUANTITY,
+    wall_count_band_voxels,
+)
 from mrfoundry.project import AnalysisWarning, LoadedProject, load_project
 from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
 from mrfoundry.solid import (
@@ -317,6 +331,16 @@ _SIDES: Final = (
 TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
+
+MIN_VOXELS_LEFT_ACROSS_WALL: Final = 2.0
+"""Fewest voxels across the thinnest wall for a spacing that the cell limit sets, not the caller.
+
+A numerical criterion, not a physical constant. A wall of at least two voxels has two layers of
+cells wherever it lies on the grid. Below that it can have a single layer: no cell is then without
+contact with the mold, and the grid can make the wall a third thinner or thicker. In test runs with
+invented materials the last solidification time of a tray with 4 mm walls was 17 % too long with 2
+voxels and 86 % with 1.5.
+"""
 
 PROGRESS_INTERVAL_S: Final = 0.2
 """Shortest wall-clock time between two reports of the progress. A numerical parameter: short for
@@ -1139,30 +1163,77 @@ def prepare_solidification(
         mesh = model
 
     stages.start(STAGE_GRID_GENERATION)
-    grid = generate_voxel_grid(
-        mesh,
-        inputs.spacing_m,
-        thinnest_wall_m=inputs.thinnest_wall_m,
-        max_cells=limits.max_cells,
-    )
-    stages.start(STAGE_MATERIAL_DOMAIN)
     casting = MoldAssemblyBody(CASTING_BODY_NAME, BodyRole.CASTING, mesh)
     bodies = (casting, *inputs.bodies)
-    domain = generate_material_domain(
-        [
-            DomainBody(
-                body.name, body.role.category, body.material or given.alloy_id, body.surface_mesh
-            )
-            for body in bodies
-        ],
-        grid.grid,
-        sand_thickness_m=given.sand_thickness_m,
-        sand_material=given.sand_material,
-        open_tops=open_tops,
-        up=up,
-        mold_above_open_top_m=inputs.mold_above_open_top_m,
-        max_cells=limits.max_cells,
-    )
+    domain_bodies = [
+        DomainBody(
+            body.name, body.role.category, body.material or given.alloy_id, body.surface_mesh
+        )
+        for body in bodies
+    ]
+
+    def fitting_m(which: Sequence[DomainBody] = domain_bodies) -> float | None:
+        return fitting_spacing_m(
+            which,
+            mesh.bounds_m,
+            sand_thickness_m=given.sand_thickness_m,
+            open_tops=open_tops,
+            up=up,
+            mold_above_open_top_m=inputs.mold_above_open_top_m,
+            max_cells=limits.max_cells,
+        )
+
+    try:
+        grid = generate_voxel_grid(
+            mesh,
+            inputs.spacing_m,
+            thinnest_wall_m=inputs.thinnest_wall_m,
+            max_cells=limits.max_cells,
+        )
+    except CellLimitError as error:
+        if inputs.spacing_m is None:
+            raise
+        raise _with_fitting_spacing(error, fitting_m(), mesh) from None
+    if inputs.spacing_m is None and not finer_spacing_possible(grid.warnings):
+        _require_two_voxels_across_wall(
+            grid, f"the casting alone reaches max_cells={limits.max_cells}", "raise max_cells"
+        )
+    stages.start(STAGE_MATERIAL_DOMAIN)
+
+    def domain_on(grid: GeneratedVoxelGrid) -> GeneratedMaterialDomain:
+        return generate_material_domain(
+            domain_bodies,
+            grid.grid,
+            sand_thickness_m=given.sand_thickness_m,
+            sand_material=given.sand_material,
+            open_tops=open_tops,
+            up=up,
+            mold_above_open_top_m=inputs.mold_above_open_top_m,
+            max_cells=limits.max_cells,
+            finer_possible=finer_spacing_possible(grid.warnings),
+        )
+
+    too_large: CellLimitError | None = None
+    try:
+        domain = domain_on(grid)
+    except CellLimitError as error:
+        if inputs.spacing_m is not None:
+            raise _with_fitting_spacing(error, fitting_m(), mesh) from None
+        # Without the traceback, which would keep the arrays of the first attempt.
+        too_large = error.with_traceback(None)
+    if too_large is not None:
+        metal = [body for body in domain_bodies if body.category.is_metal]
+        without_m = fitting_m(metal)
+        # A core or chill is cut off at the end of the mold, but its whole box has to fit.
+        long = [
+            body.name
+            for body in domain_bodies
+            if not body.category.is_metal
+            and without_m is not None
+            and ((with_m := fitting_m([*metal, body])) is None or with_m > without_m)
+        ]
+        grid = _coarser_grid(mesh, grid, too_large, fitting_m(), limits, long)
+        domain = domain_on(grid)
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
     separate = _separate_bodies_warnings(bodies, check_cancelled)
@@ -1207,6 +1278,118 @@ def prepare_solidification(
             resolver,
         ),
         _timings_s=stages.timings_s,
+    )
+
+
+def _with_fitting_spacing(
+    error: CellLimitError, fitting_m: float | None, mesh: SurfaceMesh
+) -> CellLimitError:
+    """The error of a given spacing with the one that would fit.
+
+    None is named where the casting itself would then be fewer than two voxels thick.
+    """
+    if fitting_m is None:
+        return error
+    low, high = mesh.bounds_m
+    # The layout shortens the voxels until a whole number of them spans the casting.
+    if math.ceil(float(np.min(high - low)) / fitting_m) < MIN_VOXELS_LEFT_ACROSS_WALL:
+        return error
+    reason, found, rest = str(error).partition(";")
+    return CellLimitError(f"{reason} (a spacing of {fitting_m:g} m would fit){found}{rest}")
+
+
+def _require_two_voxels_across_wall(grid: GeneratedVoxelGrid, reason: str, remedy: str) -> None:
+    """Refuse an automatic ``grid`` at the cell limit that hardly resolves the thinnest wall."""
+    wall_m, left = grid.thinnest_wall_m, grid.voxels_across_thinnest_wall
+    if wall_m is None or left is None:
+        return  # not determined, and a warning says why
+    band_voxels = wall_count_band_voxels(grid.grid)
+    if left >= MIN_VOXELS_LEFT_ACROSS_WALL * (1.0 - COUNT_RTOL) - band_voxels:
+        return
+    left_text, least_text = outside_limit_texts(
+        left, MIN_VOXELS_LEFT_ACROSS_WALL, side="below", value_spec=".2g"
+    )
+    estimated = ""
+    if grid.thinnest_wall_source == "estimated":
+        estimated = " (an estimate)"
+        remedy += ", and give thinnest_wall_m if you know the wall"
+    raise CellLimitError(
+        f"{reason}, and the finest spacing that fits, {grid.grid.max_spacing_m:.3g} m, leaves "
+        f"only {left_text} voxels across the thinnest wall of {wall_m:.3g} m{estimated}, where an "
+        "automatic "
+        f"spacing needs at least {least_text} (a spacing_m that you give is used all the same); "
+        f"{remedy}"
+    )
+
+
+def _coarser_grid(
+    mesh: SurfaceMesh,
+    first: GeneratedVoxelGrid,
+    error: CellLimitError,
+    spacing_m: float | None,
+    limits: RunLimits,
+    long_bodies: Sequence[str],
+) -> GeneratedVoxelGrid:
+    """The grid of ``spacing_m`` in place of ``first``, refused with ``error`` for the cell limit.
+
+    The thinnest wall is the one found on ``first``: a coarser grid shows it less well. The
+    warnings say that the limit set the spacing (rule 11), and those of the coarser grid advise no
+    finer one.
+
+    ``long_bodies`` are the bodies other than metal without which a finer spacing would fit.
+    """
+    # What is too large stays in the message: it can be a body whose length unit is wrong.
+    reason, _, remedy = str(error).partition("; ")
+    remedy = remedy.replace("use a coarser spacing, less", "use less")
+    remedy = remedy.removeprefix("use a coarser spacing, ")
+    names = ", ".join(repr(name) for name in long_bodies)
+    if long_bodies:
+        reason = f"the box of {names} is too large for max_cells={limits.max_cells}"
+        remedy = f"cut {names} to the region around the casting"
+    if spacing_m is None:
+        raise CellLimitError(f"{reason}, and no voxel spacing fits; {remedy}")
+    wall_m = first.thinnest_wall_m
+    grid = generate_voxel_grid(
+        mesh,
+        spacing_m,
+        thinnest_wall_m=wall_m,
+        max_cells=limits.max_cells,
+        finer_possible=False,
+    )
+    grid = replace(grid, thinnest_wall_source=first.thinnest_wall_source)
+    _require_two_voxels_across_wall(grid, reason, remedy)
+    limit = f"the cell limit of {limits.max_cells} cells for the casting with its mold"
+    because = "; "
+    if long_bodies:
+        because = (
+            f", because of the size of {names}: cut to the region around the casting for a finer "
+            "one; without that "
+        )
+    wanted_m, used_m = max(first.requested_spacing_m), grid.grid.max_spacing_m
+    limited = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=CELL_LIMIT_QUANTITY,
+        value=used_m,
+        valid_range=ValidityRange(min=0.0, max=wanted_m, unit="m"),
+        message=(
+            f"{limit} forces a voxel spacing of {used_m:.6g} m instead of {wanted_m:.6g} m"
+            f"{because}a finer one is not possible for this model"
+        ),
+    )
+    # The wall comes from the first grid, so whether it is reliable does too.
+    on_wall = [
+        w.model_copy(
+            update={"message": w.message.replace(EXPLICIT_INPUT_ADVICE, EXPLICIT_WALL_ADVICE)}
+        )
+        for w in first.warnings
+        if w.quantity in (WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY)
+    ]
+    return replace(
+        grid,
+        spacing_mode="auto",
+        requested_spacing_m=first.requested_spacing_m,
+        thinnest_wall_uncertainty_m=first.thinnest_wall_uncertainty_m,
+        warnings=(limited, *on_wall, *grid.warnings),
     )
 
 

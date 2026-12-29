@@ -69,6 +69,7 @@ __all__ = [
     "ProgressJob",
     "ProgressReporter",
     "RegistrySource",
+    "RenderedReport",
     "SavedAs",
     "SolidNotStored",
     "StepSchema",
@@ -339,17 +340,30 @@ def save_shown_model_as_project(
     )
 
 
+@dataclass(frozen=True, eq=False)
+class RenderedReport:
+    """The result of :func:`export_report` and :func:`render_report_pdf_source`."""
+
+    output: Path
+    """The report file."""
+    loaded: LoadedProject
+    """The project as read from its file for the report, not as the window holds it."""
+    html: str
+    """The report, or the print HTML that the window converts to a PDF."""
+
+
 def _render_report_of_open_project(
     project: Path, held: LoadedProject, output: Path, fmt: str
-) -> str:
-    """Return the report HTML of ``project``, which must hold the model of ``held``.
+) -> RenderedReport:
+    """Return the report of ``project``, which must hold the model of ``held``.
 
     The arguments are checked first (as ``write_project_report`` does), then the file is
     read once: the same loaded project is compared with ``held`` and rendered, so a file
     replaced meanwhile cannot yield the report of another model. Raises
     :class:`ProjectReplacedError` when the file holds another model than ``held``; analyses
     another program added to the same model are not a mismatch, the report shows them, as
-    the project file is the source of the report.
+    the project file is the source of the report. Settings changed there are no mismatch either:
+    the window compares :attr:`RenderedReport.loaded` with what it shows.
     """
     check_report_arguments(project, output, overwrite=True, fmt=fmt)
     loaded, project_sha256 = read_project_once(project)
@@ -357,26 +371,27 @@ def _render_report_of_open_project(
         check_same_model(loaded, held)
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
-    return render_loaded_report_html(loaded, project_sha256, fmt)
+    html = render_loaded_report_html(loaded, project_sha256, fmt)
+    return RenderedReport(output=output, loaded=loaded, html=html)
 
 
 def export_report(
     project: Path, held: LoadedProject, output: Path, report_stage: StageReporter
-) -> Path:
+) -> RenderedReport:
     """Write the HTML report of the project file ``project`` to ``output`` (replacing it).
 
     ``held`` is the project the window shows; the file must hold the same casting model
     (:class:`ProjectReplacedError` otherwise, nothing is written).
     """
     report_stage(STAGE_PROJECT_FILE)
-    html = _render_report_of_open_project(project, held, output, "html")
-    write_report_bytes(output, html.encode("utf-8"))
-    return output
+    report = _render_report_of_open_project(project, held, output, "html")
+    write_report_bytes(output, report.html.encode("utf-8"))
+    return report
 
 
 def render_report_pdf_source(
     project: Path, held: LoadedProject, output: Path, report_stage: StageReporter
-) -> tuple[Path, str]:
+) -> RenderedReport:
     """Render the print HTML of the report for a PDF at ``output`` (no Qt, no file written).
 
     The checks are those of ``write_project_report``. The window converts the returned HTML
@@ -384,7 +399,7 @@ def render_report_pdf_source(
     (see ``main_window_report._write_report_pdf``).
     """
     report_stage(STAGE_PROJECT_FILE)
-    return output, _render_report_of_open_project(project, held, output, "pdf")
+    return _render_report_of_open_project(project, held, output, "pdf")
 
 
 def export_step(

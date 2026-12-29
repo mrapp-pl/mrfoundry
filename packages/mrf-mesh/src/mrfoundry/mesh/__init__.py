@@ -38,6 +38,7 @@ from mrfoundry.mesh.material_domain import (
     MaterialTable,
     MetalInterface,
     OpenTop,
+    fitting_spacing_m,
     generate_material_domain,
 )
 from mrfoundry.mesh.resolution import (
@@ -114,6 +115,7 @@ __all__ = [
     "checked_total_volume_m3",
     "cut_cell_fractions",
     "estimate_thinnest_wall",
+    "fitting_spacing_m",
     "flat_walls",
     "generate_material_domain",
     "generate_voxel_grid",
