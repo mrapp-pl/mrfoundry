@@ -1814,6 +1814,11 @@ def find_hot_spots(
             worst_text, above_text, threshold_text = _prominence_texts_mm(
                 worst_prominence, unresolved_above, min_prominence_m
             )
+            maxima, separate = (
+                ("1 maximum", "it may be a separate hot spot")
+                if len(mine) == 1
+                else (f"{len(mine)} maxima", "they may be separate hot spots")
+            )
             warnings.append(
                 RuleWarning(
                     code=WarningCode.OUT_OF_RANGE,
@@ -1821,11 +1826,11 @@ def find_hot_spots(
                     value=worst_prominence,
                     valid_range=ValidityRange(min=0.0, max=unresolved_above, unit="m"),
                     message=(
-                        f"the zone of hot spot {z + 1} holds {len(mine)} maxima with a "
+                        f"the zone of hot spot {z + 1} holds {maxima} with a "
                         f"prominence between {above_text} mm and the "
                         f"threshold {threshold_text} mm (the largest, "
-                        f"{worst_text} mm, at voxel {where}); they may be "
-                        f"separate hot spots that the grid does not resolve: {repeat}"
+                        f"{worst_text} mm, at voxel {where}); {separate} that the grid does "
+                        f"not resolve: {repeat}"
                     ),
                 )
             )

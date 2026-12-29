@@ -1269,4 +1269,5 @@ def test_grids_that_agree_but_warn_are_not_called_converged(
         "result: no difference found, but not confirmed, because of 1 warning about the grid at "
         "h/2: every hot spot has a counterpart"
     )
-    assert "warning: at h/2: the zone of hot spot 1 holds 1 maxima" in printed.err
+    assert "warning: at h/2: the zone of hot spot 1 holds 1 maximum with a" in printed.err
+    assert "; it may be a separate hot spot that the grid does not resolve: " in printed.err
