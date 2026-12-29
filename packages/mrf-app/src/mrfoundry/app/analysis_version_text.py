@@ -12,10 +12,10 @@ it again here would only add a result of an older method, so the user is asked t
 program.
 
 An analysis can also come from an older voxel grid. Since version 17 of the grid
-(:data:`~mrfoundry.mesh.GENERATOR_VERSION`), and since version 20 where bodies share an edge, the
-import turns single triangles that face the wrong way; before, the overlap of two bodies of such a
-model was empty in the grid (issue #2752). Only an analysis with the import warning about such
-triangles is concerned. Its stored warnings that come from those triangles advise to repair the
+(:data:`~mrfoundry.mesh.GENERATOR_VERSION`), since version 20 where bodies share an edge, and since
+version 24 where bodies touch in an STL file, the import turns single triangles that face the wrong
+way; before, the overlap of two bodies of such a model was empty in the grid (issue #2752). Only an
+analysis with the import warning about such triangles is concerned. Its stored warnings that come from those triangles advise to repair the
 model, which is needless when the import turns them today: :func:`without_unturned_triangles` leaves
 them out (issue #2774).
 

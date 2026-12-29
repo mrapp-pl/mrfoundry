@@ -166,7 +166,7 @@ the case in practice:
 
 Bodies that only touch on a flat face keep the exact volume, from a STEP file as from an STL file. A
 round body that lies on a flat face touches it along a line only; from an STL file, this can still
-count as an overlap.
+count as an overlap. So can any contact in a text STL file with few decimals (four or fewer, in mm).
 
 Models whose surface is not closed or whose triangles do not all face the same way are counted in
 whole voxels too. A single zone can then be several percent off, in measured cases up to 10 %, and

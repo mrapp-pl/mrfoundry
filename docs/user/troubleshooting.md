@@ -258,7 +258,8 @@ line prints the reason itself after `error:`. The reason is one of:
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
 are checked for watertightness one by one, so they do not cause this warning. An STL file rounds its
 coordinates, so touching bodies can cross in it by a tiny amount; that does not count as an overlap.
-A round body that lies on a flat face can still be reported as overlapping. An inverted body among
+A round body that lies on a flat face can still be reported as overlapping, and so can touching
+bodies in a text STL file with few decimals (four or fewer, in mm). An inverted body among
 them gives the "closed but its normals point inwards" warning below. The same holds for voids that
 meet, such as two cores that share a whole face. Overlapping bodies that share an edge, such as two
 bars of a frame that meet at a corner, are checked one by one, too, and give the warning about
