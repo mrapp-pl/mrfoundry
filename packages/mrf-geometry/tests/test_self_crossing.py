@@ -111,7 +111,7 @@ def test_the_import_names_the_crossing_and_the_volume_is_withheld() -> None:
     assert warning.code is ImportWarningCode.SELF_CROSSING
     assert warning.code in VOLUME_UNRELIABLE_CODES
     assert warning.message.startswith("the surface runs through itself; ")
-    assert "(0.000232 m3) counts about 8e-06 m3 more than once;" in warning.message
+    assert "(232 cm3) counts about 8 cm3 more than once;" in warning.message
     assert "into one solid in CAD" in warning.message
     # The analysis takes the metal there once.
     assert "modulus" not in warning.message
@@ -383,7 +383,7 @@ def test_an_end_of_a_void_that_is_turned_inside_out_is_added() -> None:
     # By hand: 60 cm3 of the void are the right way round, the last 20 cm3 are not.
     assert mesh.volume_m3 == pytest.approx(0.004 - 6e-5 + 2e-5)
     (warning,) = check_surface_mesh(mesh, source_unit="mm")
-    assert "adds about 2e-05 m3 where a void is turned inside out" in warning.message
+    assert "adds about 20 cm3 where a void is turned inside out" in warning.message
     assert "leaves out" not in warning.message
 
 

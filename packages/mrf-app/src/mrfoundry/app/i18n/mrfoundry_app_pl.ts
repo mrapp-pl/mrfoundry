@@ -604,6 +604,26 @@
         <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
     </message>
     <message>
+        <source>The route changed because two ways to a riser are nearly equally wide.</source>
+        <translation>Droga zmieniła się, bo dwie drogi do nadlewu są prawie równie szerokie.</translation>
+    </message>
+    <message>
+        <source>{zone} only at h</source>
+        <translation>{zone} tylko przy h</translation>
+    </message>
+    <message>
+        <source>The route changed because not every zone of the two routes exists on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie każda strefa tych dwóch dróg istnieje na obu siatkach: {zones}.</translation>
+    </message>
+    <message>
+        <source>{a} and {b} only at {grid}</source>
+        <translation>{a} i {b} tylko przy {grid}</translation>
+    </message>
+    <message>
+        <source>The route changed because not all neighboring zones of the two routes touch on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie wszystkie sąsiednie strefy tych dwóch dróg stykają się na obu siatkach: {zones}.</translation>
+    </message>
+    <message>
         <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>
         <translation>Większy niedobór pochodzi od gorącego węzła {zone} po drodze, więc nadlew w tym miejscu może być innym rozwiązaniem.</translation>
     </message>
@@ -1045,6 +1065,14 @@
     <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne.</translation>
+    </message>
+    <message>
+        <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers.</source>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości.</translation>
+    </message>
+    <message>
+        <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers. Run the analysis again.</source>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości. Uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>

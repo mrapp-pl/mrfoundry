@@ -57,6 +57,11 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
 )
 from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.resolution import (
+    EXPLICIT_WALL_ADVICE,
+    MIN_VOXELS_ACROSS_WALL,
+    SECTION_RESOLVED,
+)
 from mrfoundry.project import AnalysisWarning, MoldOrientation, load_project, save_project
 from mrfoundry.solid import (
     Adiabatic,
@@ -2346,6 +2351,7 @@ def test_an_automatic_spacing_makes_room_for_the_sand(max_cells: int) -> None:
     assert limited.value is not None
     assert limited.value > max(free.domain.domain.spacing_m)
     assert "with its mold forces a voxel spacing" in limited.message
+    assert f"spacing of {1000.0 * limited.value:.6g} mm instead of" in limited.message
     left = 0.02 / max(domain.spacing_m)
     few = [w for w in prepared.warnings if w.quantity == "voxels_across_thinnest_wall"]
     assert [w.value for w in few] == ([] if left > 3.999 else [pytest.approx(left)])
@@ -2417,11 +2423,22 @@ def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
     )
     step = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
     free = _automatic(step, 100_000_000)
-    limited = _automatic(step, free.domain.domain.cell_count - 1)
-    advised = ((free, "or the voxel spacing"), (limited, "wall thickness explicitly"))
-    for prepared, advice in advised:
+    # The 20 mm of the step have 16 voxels, then 4.5, then 3.
+    resolved = _automatic(step, 200_000, sand_thickness_m=0.1)
+    coarse = _automatic(step, 80_000, sand_thickness_m=0.1)
+    for prepared, end in (
+        (free, SECTION_RESOLVED),
+        (resolved, SECTION_RESOLVED),
+        (coarse, f"if that section is relevant, {EXPLICIT_WALL_ADVICE}"),
+    ):
         (hidden,) = [w for w in prepared.warnings if w.quantity == "hidden_section_thickness_m"]
-        assert advice in hidden.message
+        assert hidden.message.endswith(end)
+        assert hidden.value is not None
+        # The voxels are counted on the grid that is used, not on the first one.
+        voxels = hidden.value / max(prepared.domain.domain.spacing_m)
+        assert (voxels >= MIN_VOXELS_ACROSS_WALL) == (end == SECTION_RESOLVED)
+        if end == SECTION_RESOLVED:
+            assert f"about {voxels:.2g} voxels across that section" in hidden.message
 
 
 def test_a_body_in_the_wrong_unit_is_named_with_an_automatic_spacing() -> None:

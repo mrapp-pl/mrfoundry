@@ -125,6 +125,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.core.limit_text import percent_above_limit_text
+from mrfoundry.core.units import mm_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.alignment import FLOAT32_EPS, max_abs_coordinate_m
 from mrfoundry.mesh.voxel_grid import VoxelGrid
@@ -1116,7 +1117,8 @@ class SectionShare:
         the thickness from this text."""
         share = percent_above_limit_text(self.fraction, UNRESOLVED_SURFACE_TOLERANCE)
         return (
-            f"{share} of the surface lies on sections thinner than {self.thickness_m:.6g} m, "
+            f"{share} of the surface lies on sections thinner than "
+            f"{mm_text(self.thickness_m)} mm, "
             f"at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} is tolerated"
         )
 
@@ -1318,7 +1320,8 @@ def thin_section_warnings(
     share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
     proposal = ""
     if denser_spacing_m is not None:
-        proposal = f"; a denser grid with voxel edges of at most {denser_spacing_m:.6g} m "
+        proposal = "; a denser grid with voxel edges of at most "
+        proposal += f"{mm_text(denser_spacing_m)} mm "
         proposal += "is within this tolerance" if confirmed else "may need a further refinement"
     return [
         RuleWarning(
@@ -1328,7 +1331,7 @@ def thin_section_warnings(
             valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
             message=(
                 f"{share_text} of the surface lies on sections thinner than "
-                f"{check.thin_section_m:.6g} m, which get fewer voxels across them than "
+                f"{mm_text(check.thin_section_m)} mm, which get fewer voxels across them than "
                 f"required (at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so the "
                 "distance field there and the thinnest-wall estimate are unreliable; "
                 f"{FINER_INPUT_ADVICE if finer_possible else FINER_NOT_POSSIBLE}{proposal}"

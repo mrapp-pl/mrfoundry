@@ -71,10 +71,12 @@ the diagonal of a flat face. There it must reach farther from each plane than th
 points lie from their triangles. A crossing at an edge or corner of any other kind, or at the end
 of the crossing edge, is not counted. A void overlaps when one of its test
 points lies outside the material of the other shells: it leaves the body it is a void of.
-Shells that only touch (along a face, an edge or a vertex) do not overlap: a test point lies
-inside its own shell, off the touching face. Overlapping bodies make the volume enclosed by
-the surface (:attr:`SurfaceMesh.volume_m3`) count the overlap more than once; the voxel grid
-and everything computed from it use the union.
+Shells that only touch (along a face, an edge or a vertex) do not overlap: a test point lies inside
+its own shell, off the touching face, and a crossing no deeper than the rounding of an STL file
+(:func:`_pierce_tolerance_m`) is not counted. Limitation: a round body that lies on a flat face,
+which it touches along a line, can still be reported when it comes from an STL file. Overlapping
+bodies make the volume enclosed by the surface (:attr:`SurfaceMesh.volume_m3`) count the overlap
+more than once; the voxel grid and everything computed from it use the union.
 
 **Memory.** The tests above pair boxes on a uniform grid (a broad phase) and keep the
 triangles, boxes and grid entries of the shells they compare. The peak grows with the
@@ -135,6 +137,10 @@ _RAY_SHIFT_FRACTION: Final = (1e-9 * (math.sqrt(2.0) - 1.0), 1e-9 * (math.sqrt(3
 # noise of faces that only touch. A crossing point closer than this to an edge of the triangle
 # counts as lying on that edge, where the larger contact tolerance applies instead.
 _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
+# The same distance in float32 steps (2^-23) of the largest coordinate, where that is more. An STL
+# file moves each of two touching faces by up to 0.87 steps (contact_tolerance_m), so they cross by
+# up to 1.7 steps, and no file can tell that from an overlap.
+_PIERCE_FLOAT32_STEPS: Final = 2.0
 # Upper bound on the (edge, triangle) candidate pairs held at once by the overlap test, and
 # on the cell entries of its broad phase. Software limits on memory use.
 _PAIR_CHUNK: Final = 2_000_000
@@ -430,7 +436,7 @@ def _overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[i
         return ()
     triangles = mesh.triangles_m
     diagonal = mesh.diagonal_m
-    tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
+    tolerance = _pierce_tolerance_m(mesh)
     offset = mesh.contact_tolerance_m
     geometry = [
         _ShellGeometry(
@@ -1155,6 +1161,22 @@ def _enclosures(
     return shell.orientation * crossings
 
 
+def _pierce_tolerance_m(mesh: SurfaceMesh) -> float:
+    """Depth up to which two surfaces that cross count as touching; at most the contact tolerance.
+
+    The mesh does not say how precise its source was, so this holds for a STEP file, too. A real
+    overlap this shallow is then not reported, and the volume enclosed by the surface counts it
+    twice: near the origin about 1e-7 of the volume for thick bodies, and 1e-5 for two plates 3 mm
+    thick and 200 mm long. Far from the origin the depth grows, to 0.01 mm at 42 m. The voxel grid
+    warns about the distance from the origin once the depth exceeds 1/1600 of a voxel.
+    """
+    largest_m = float(np.abs(mesh.bounds_m).max())
+    rounding_m = _PIERCE_FLOAT32_STEPS * float(np.finfo(np.float32).eps) * largest_m
+    return max(
+        _PIERCE_TOLERANCE_FRACTION * mesh.diagonal_m, min(rounding_m, mesh.contact_tolerance_m)
+    )
+
+
 def _surfaces_cross(
     edge_shell: _ShellGeometry, target: _ShellGeometry, tolerance_m: float, offset_m: float
 ) -> bool:
@@ -1551,7 +1573,7 @@ def _pierces(
     p, q = segments[:, 0], segments[:, 1]
     triangles = target.triangles[face_index]
     a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
-    side = _sides(segments, triangles, tolerance_m)
+    side = _sides(segments, triangles, tolerance_m, tolerance_m)
     opposite = side != 0
     if not opposite.any():
         return False
@@ -1591,13 +1613,16 @@ def _pierces(
     # triangles costs the square of their number.
     crossings = np.hstack([segments[opposite][border].reshape(-1, 6), np.sort(ends, axis=1)])
     _, once = np.unique(crossings, axis=0, return_index=True)
-    return _passes_through_borders(segments[opposite][border][once], target, ends[once], offset_m)
+    return _passes_through_borders(
+        segments[opposite][border][once], target, ends[once], tolerance_m, offset_m
+    )
 
 
 def _passes_through_borders(
     segments: NDArray[np.float64],
     target: _ShellGeometry,
     ends: NDArray[np.int64],
+    tolerance_m: float,
     offset_m: float,
 ) -> bool:
     """Whether any segment goes from one side of the surface to the other at an edge or corner.
@@ -1621,7 +1646,7 @@ def _passes_through_borders(
         # Of the triangles at the first end, an edge has only those at the second end too.
         meet = np.any(target.faces[face] == ends[start:stop][pair, 1, None], axis=1)
         pair, face = pair[meet], face[meet]
-        side = _sides(segments[start:stop][pair], target.triangles[face], offset_m)
+        side = _sides(segments[start:stop][pair], target.triangles[face], offset_m, tolerance_m)
         total = np.bincount(pair, minlength=stop - start)
         for direction in (1, -1):
             if np.any(np.bincount(pair[side == direction], minlength=stop - start) == total):
@@ -1630,20 +1655,36 @@ def _passes_through_borders(
 
 
 def _sides(
-    segments: NDArray[np.float64], triangles: NDArray[np.float64], tolerance_m: float
+    segments: NDArray[np.float64],
+    triangles: NDArray[np.float64],
+    distance_m: float,
+    tolerance_m: float,
 ) -> NDArray[np.int64]:
     """Direction in which each segment passes through the plane of its paired triangle.
 
     1 along the normal, -1 against it, and 0 when the ends do not lie on opposite sides,
-    each farther from the plane than ``tolerance_m``, or the triangle has no area.
+    each farther from the plane than ``distance_m``, or the triangle has no area.
+
+    It is also 0 when the segment is so nearly parallel to the plane that its distance from it
+    changes by no more than twice ``tolerance_m`` over the triangle. The rounding of its corners
+    tilts the plane of a small or narrow triangle, and the far ends of a long edge that lies along
+    the triangle are then far from the plane, although the surfaces only touch. Over the triangle
+    itself, the distance from the plane is off by no more than the rounding of the two surfaces.
     """
     a = triangles[:, 0]
     normal = np.cross(triangles[:, 1] - a, triangles[:, 2] - a)
     length = np.linalg.norm(normal, axis=1)
-    limit = tolerance_m * length
+    limit = distance_m * length
     dp = np.einsum("ij,ij->i", normal, segments[:, 0] - a)
     dq = np.einsum("ij,ij->i", normal, segments[:, 1] - a)
-    valid = length > 0.0
+    # The longest line across the triangle in the direction of the segment, seen along the normal,
+    # is twice the area divided by the width of the triangle across that direction. So the
+    # longest line over the length of the segment, both seen along the normal, is length / across.
+    unit = normal / np.where(length > 0.0, length, 1.0)[:, None]
+    sideways = np.cross(unit, segments[:, 1] - segments[:, 0])
+    widths = np.einsum("ijk,ik->ij", triangles - a[:, None], sideways)
+    across = np.ptp(widths, axis=1)
+    valid = (length > 0.0) & (np.abs(dq - dp) > 2.0 * tolerance_m * across)
     along = valid & (dp < -limit) & (dq > limit)
     against = valid & (dp > limit) & (dq < -limit)
     sides: NDArray[np.int64] = along.astype(np.int64) - against.astype(np.int64)

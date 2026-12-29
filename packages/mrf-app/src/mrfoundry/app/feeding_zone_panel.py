@@ -70,7 +70,11 @@ from mrfoundry.analysis.feeding import (
     FeedingRoute,
     deficit_error_mm,
 )
-from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, RouteComparison
+from mrfoundry.analysis.feeding_convergence import (
+    FeedingRouteComparison,
+    RouteChangeCause,
+    RouteComparison,
+)
 from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
     HOT_SPOT_POSITION_OFFSET_QUANTITY,
@@ -1168,9 +1172,38 @@ class FeedingZonePanel(QDockWidget):
                 lines.append(self._warning_line(analysis_warning(warning), None))
                 continue
             subject = self.tr("Zone {zone}").format(zone=route.coarse.zone)
-            note = self._passed_hot_spot_text(route)
+            notes = (self._route_change_text(route), self._passed_hot_spot_text(route))
+            note = " ".join(filter(None, notes))
             lines.append(self._warning_line(analysis_warning(warning), subject, note))
         return self._warning_list(lines)
+
+    def _route_change_text(self, route: RouteComparison) -> str:
+        """Why the route changed, built from :attr:`RouteComparison.change`; empty without it."""
+        change = route.change
+        if change is None:
+            return ""
+        if change.cause is RouteChangeCause.EQUAL_WAYS:
+            return self.tr("The route changed because two ways to a riser are nearly equally wide.")
+        if change.cause is RouteChangeCause.ONE_GRID_ZONES:
+            at_h, at_h_half = self.tr("{zone} only at h"), self.tr("[{zone} at h/2]")
+            zones = [
+                (at_h if one.grid == _GRID_H else at_h_half).format(zone=one.zone)
+                for one in change.zones
+            ]
+            return self.tr(
+                "The route changed because not every zone of the two routes exists on both grids: "
+                "{zones}."
+            ).format(zones=_ZONE_LIST_SEPARATOR.join(zones))
+        contacts = [
+            self.tr("{a} and {b} only at {grid}").format(
+                a=one.zones[0], b=one.zones[1], grid=one.grid
+            )
+            for one in change.contacts
+        ]
+        return self.tr(
+            "The route changed because not all neighboring zones of the two routes touch on both "
+            "grids: {zones}."
+        ).format(zones=_ZONE_LIST_SEPARATOR.join(contacts))
 
     def _passed_hot_spot_text(self, route: RouteComparison) -> str:
         """The hot spot on the way that the larger deficit comes from; empty when it is that of the
