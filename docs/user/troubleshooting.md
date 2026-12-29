@@ -210,7 +210,7 @@ line prints the reason itself after `error:`. The reason is one of:
 | `the STEP reader process could not start (exit code N), so the file was not read: <path>` (unless N is negative, followed by ``. In a Python script the usual cause is a missing `if __name__ == "__main__":` around the main code``) | mrFOUNDRY reads STEP files in a separate process, and that process ended before it opened the file. So the message says nothing about the file, which need not be damaged. A negative exit code (Linux and macOS) means that a signal ended the process, for example for lack of memory: close other programs and open the file again. If you call mrFOUNDRY from a Python script of your own, put the main code of the script under `if __name__ == "__main__":`. In the app and in `mrf` the sentence about a Python script does not apply. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
 | `OCCT cannot read the file (...): <path>` | OCCT reported an error of its own while it read the file, which is usually damaged. The parentheses hold the type and the text of that error. Export the file again from CAD. If the type is `Standard_OutOfMemory`, the computer ran out of memory: close other programs and open the file again. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_picklable`) |
 | `the shape read from the STEP file could not be restored (...); export the file again from CAD: <path>` or `the shape read from the STEP file could not be restored: <path>` | OCCT read the file, but the shape it made could not be passed on to the program, for example because a number in the file is damaged and extremely large. The parentheses hold the type and the text of the error of OCCT. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_shape_from_brep`) |
-| `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... m when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
+| `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... mm when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `the STEP geometry of <path> is degenerate (collapsed below the OCCT tolerance or unbounded), so it has no measurable size; ...` | The geometry is so small that OCCT cannot measure it (for example coordinates written with a wrong exponent, or a length unit with a conversion factor that is far too small), or it is unbounded. Check the length unit of the file and the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (`_bounding_box_diagonal_m`) |
 | `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 | `casting model path is a folder, not a file: <path>` | `mrf import` was given a folder. Give the path of the model file inside it, not the folder. | `mrf-app/src/mrfoundry/app/cli.py` (`_import`) |
@@ -220,8 +220,8 @@ line prints the reason itself after `error:`. The reason is one of:
 ### The model is 1000 times too large or too small
 
 - **You see:** in the Casting model panel "The model size is implausible for a casting; check the
-  length unit." On the command line: `warning: the model's bounding-box diagonal is ... m when
-  read in 'mm', outside the plausible range 0.001 m to 10 m; check the length unit of the file`.
+  length unit." On the command line: `warning: the model's bounding-box diagonal is ... mm when
+  read in 'mm', outside the plausible range 1 mm to 10000 mm; check the length unit of the file`.
 - **Cause:** an STL file has no unit, so the unit chosen in "STL unit" (or `--unit`; the default
   is mm) was wrong. The check accepts bounding-box diagonals from 1 mm to 10 m. That range is a
   software sanity limit, not a casting rule.
@@ -237,8 +237,9 @@ line prints the reason itself after `error:`. The reason is one of:
   were not checked." The volume then reads "Volume: not available (the surface is not
   watertight)". The command line also gives the number of open edges.
 - **Cause:** holes, or edges that are not shared by exactly two triangles. A STEP file that stores a
-  part in two forms gives this too, although the model is sound: the import then also warns about two
-  shape representations in the same place, see [Other import warnings](#other-import-warnings).
+  part in two forms can give this too, although the model is sound, when one of the forms is not
+  closed or neither is a solid: the import then also warns about two shape representations in the
+  same place, see [Other import warnings](#other-import-warnings).
 - **What to do:** with that other warning, export the part again with only one of the two forms.
   Otherwise repair the model in CAD. The analysis cannot run on an open surface; the
   dialog "Analysis failed" gives the reason "The model is not a closed solid, so it cannot be
@@ -264,8 +265,12 @@ bodies that overlap. Some models are still reported only as not watertight, alth
 void is closed: the same body or void stored twice, an inverted body that shares a whole face with a
 correct one, overlapping bodies that share all edges around a face, such as two cylinders of
 different height on the same base circle, and a few models in which several bodies and several voids
-touch each other. Join such bodies, or such voids, into one in CAD. See
-[Warnings](../desktop-app.md#warnings).
+touch each other. Join such bodies, or such voids, into one in CAD.
+
+In a STEP file this concerns only bodies that are stored as loose surfaces, and voids of one solid.
+Each solid is checked on its own, so a solid that is stored twice, and two solids that share all
+edges around a face and overlap, give the "Separate bodies of the model overlap; ..." warning below,
+and the analysis runs. See [Warnings](../desktop-app.md#warnings).
 
 ### Other import warnings
 
@@ -347,17 +352,17 @@ column):
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The
   panel shows this one text for four cases. The tooltip of the warnings and the command line
   (`warning: ...`) name the case (`mrf-cad/src/mrfoundry/cad/step_reader.py`):
-  - `<file> declares no length unit; millimeters were assumed`: check "Size" in the Casting model
+  - `the model file declares no length unit; millimeters were assumed`: check "Size" in the Casting model
     panel.
-  - `<file> declares a length unit for some parts only; the parts without one were not converted
+  - `the model file declares a length unit for some parts only; the parts without one were not converted
     ...`: the numbers of the parts without a unit, or their positions, were read as meters, so
     those parts may be 1000 times too large or too far away if the author meant millimeters.
     Check their size in CAD.
-  - `<file> declares a length unit for some parts only; any numbers of the model without one, such
+  - `the model file declares a length unit for some parts only; any numbers of the model without one, such
     as the positions of parts, were read in the unit of other parts ...`: for example, an assembly
     gives no unit for the positions of its parts. Check the size of the model and the distances
     between its parts in the 3D view.
-  - `<file> declares different length units in different parts; ...`: each part was converted
+  - `the model file declares different length units in different parts; ...`: each part was converted
     with its own unit.
 
   One file can give the last case together with one of the two before it; the panel then shows
@@ -367,7 +372,7 @@ column):
   bodies that are switched off in CAD (an `INVISIBILITY` entity), for example an old version of the
   part or a tool body. The app cannot know whether such a body is material, so it keeps it: the
   volume and the modulus include it. The tooltip of the warnings and the command line give the number:
-  `<file> has bodies that are hidden in CAD (N found); ...`. Each copy in an assembly counts. Look
+  `the model file has bodies that are hidden in CAD (N found); ...`. Each copy in an assembly counts. Look
   for the bodies in the 3D view. If they belong to the casting, there is nothing to do. A file can
   mark the body itself although only one copy of the component is hidden (files written with the
   OCCT library do so); N then counts all its copies. A body hidden in only one view of a drawing gives no warning
@@ -382,7 +387,7 @@ column):
   export settings of the CAD program for the shape forms it writes, choose one, and export again. If
   the two shapes are different bodies, for example a pin in a recess, there is nothing to do. The
   tooltip of the warnings and the command line name the two:
-  `<file> has a part with two shape representations in the same place (N found, first: ... and ...); ...`
+  `the model file has a part with two shape representations in the same place (N found, first: ... and ...); ...`
   (`mrf-cad/src/mrfoundry/cad/step_repeated_shapes.py`, `overlapping_representations`).
 
 ## Opening and saving a project
@@ -569,6 +574,25 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   process stopped unexpectedly. ..."). The project file is complete, with or without the new result.
   Open the project again to see which, after saving it if the dialog says so, for the same reason as
   above; if the result is missing, close other programs and run the analysis again.
+
+### Analysis not run
+
+- **The dialog shows:** "Analysis not run": "The project file now holds another casting model than
+  the one shown, so the analysis was not stored. Reopen the project, then analyze again." If the
+  window lists analyses, it is: "The project file now holds another casting model than the one
+  shown, so the analysis was not stored. To keep the analyses listed in this window, first save the
+  project under another name (File > Save as), then analyze again. Opening the project again without
+  that drops them."
+- **Cause:** another program replaced the project file by a project of another casting model while
+  the window had it open. The app leaves that file as it is (`_project_replaced_text` in
+  `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** if the window lists analyses, only the window still holds them. Use **File > Save
+  as...** with a new file name: the new file holds them, and the window goes on with it. Right after
+  this save, "Analyses not merged" says that the analyses of the other casting model are not in the
+  new file; that is expected. Then analyze again. **File > Save** does not help, see [the next
+  entry](#save-says-the-file-holds-another-casting-model). Opening the project again without **Save
+  as...** shows the other casting model and drops the analyses of the window without a question.
+  Without analyses in the window, open the project again to work with the other casting model.
 
 ### Save says the file holds another casting model
 
@@ -847,9 +871,11 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   coordinates of the model are so large compared with the voxel spacing that rounding them, as an
   STL file does, may change which voxels lie inside the solid. Move the model nearer the origin in
   CAD, export it again and create the project again.
-- "A section of about T mm next to a thicker one is not counted as a wall ..." Give the thinnest
-  wall if that section matters. When the warning also says how much of the surface lies on such
-  sections, a share just above the limit is a close case, and a small thin place can be the reason.
+- "A section of about T mm next to a thicker one is not counted as a wall ..." Nothing has
+  to be done when the grid has enough voxels across that section; `mrf analyze` then says so.
+  Otherwise give the thinnest wall if that section matters. When the warning also says how much of
+  the surface lies on such sections, a share just above the limit is a close case, and a small thin
+  place can be the reason.
 
 All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnings),
 [report.md](../report.md).
@@ -940,6 +966,11 @@ in the log file; `mrf report` prints it after `error:`.
 - "The project file was replaced by another program. Reopen it, then export again." The file
   now holds another casting model than the window (`ProjectReplacedError`, app only; its details
   carry the message of [Save says the file holds another casting model](#save-says-the-file-holds-another-casting-model)).
+  If the window lists analyses, only the window still holds them, and the reason is: "The project
+  file was replaced by another program. To keep the analyses listed in this window, first save the
+  project under another name (File > Save as), then export again. Opening the project again without
+  that drops them." See also [Analysis not run](#analysis-not-run). "Cannot export STEP" gives the
+  same reasons.
 - "The PDF report needs fonts, and this Qt platform has none installed." (`PdfFontsMissingError`,
   `mrf-app/src/mrfoundry/app/report_pdf.py`).
 - `report file already exists: <path> (use --force)`. Only in `mrf report`; the save dialog of
@@ -1072,10 +1103,10 @@ available only when the project holds a STEP solid.
 | `error: project file already exists: <path> (use --force)` | `mrf import` does not overwrite. Choose another name, or add `--force` (it replaces the whole project, `cad/` included). | `cli.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py` |
 | `error: project file not found: <path>` | Wrong path. | `cli.py`, `step_export.py`, `report_export.py` |
 | `note: <file> carries no length unit; assuming 'mm' (use --unit)` | An STL file without `--unit`. Add `--unit` if the model is not in millimeters. | `cli.py` |
-| `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size; if the model is not in millimeters, import it again with `--unit`. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
-| `warning: <file> declares no length unit; the requested unit '<unit>' was used` | A STEP file without a unit, read in the unit given with `--unit`. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
-| `warning: <file> has bodies that are hidden in CAD (N found); they were read as part of the casting, ...` | A STEP file with bodies that are switched off in CAD. If they do not belong to the casting, delete them in CAD, export the model again and import it again; see [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
-| `warning: <file> has a part with two shape representations in the same place (N found, first: ... and ...); both were read, ...` | A STEP file that stores a part in two forms, for example exact and simplified. If both show the same part, export it again with only one of them; do not repair the model. See [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: the model file declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size; if the model is not in millimeters, import it again with `--unit`. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: the model file declares no length unit; the requested unit '<unit>' was used` | A STEP file without a unit, read in the unit given with `--unit`. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: the model file has bodies that are hidden in CAD (N found); they were read as part of the casting, ...` | A STEP file with bodies that are switched off in CAD. If they do not belong to the casting, delete them in CAD, export the model again and import it again; see [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
+| `warning: the model file has a part with two shape representations in the same place (N found, first: ... and ...); both were read, ...` | A STEP file that stores a part in two forms, for example exact and simplified. If both show the same part, export it again with only one of them; do not repair the model. See [Other import warnings](#other-import-warnings). | `mrf-cad/src/mrfoundry/cad/step_reader.py` (the text after `warning: `, which `cli.py` `_print_warnings` adds) |
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
 | `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: the project was created, but its solid could not be stored in 'cad/': the STEP model is not a closed solid` (during `mrf import`; with `: faces or shells lie outside a closed solid` at the end when a closed solid has extra faces or shells) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py` (`_store_solid`, the text up to the colon), `mrf-cad/src/mrfoundry/cad/project_solids.py` (`casting_model_to_cad`, `NotClosedSolidError`: the reason), called through `step_export.py` (`store_casting_solid`) |

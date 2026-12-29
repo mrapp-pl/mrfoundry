@@ -26,6 +26,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.units import cm3_text, m_to_mm, mm_text
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.project import ProvenanceStep
 
@@ -357,16 +358,19 @@ def check_surface_mesh(
     if not PLAUSIBLE_DIAGONAL_RANGE_M.contains(diagonal_m):
         limits = PLAUSIBLE_DIAGONAL_RANGE_M
         diagonal_text, _ = (
-            outside_limit_texts(diagonal_m, limits.max, side="above")
+            outside_limit_texts(m_to_mm(diagonal_m), m_to_mm(limits.max), side="above")
             if diagonal_m > limits.max
-            else outside_limit_texts(diagonal_m, limits.min, side="below")
+            else outside_limit_texts(m_to_mm(diagonal_m), m_to_mm(limits.min), side="below")
         )
+        if "e" in diagonal_text:  # far from the range, so it cannot read as its limit
+            diagonal_text = mm_text(diagonal_m)
         found.append(
             ImportWarning(
                 ImportWarningCode.IMPLAUSIBLE_SIZE,
-                f"the model's bounding-box diagonal is {diagonal_text} m when read in "
-                f"'{source_unit}', outside the plausible range {limits.min:g} m to "
-                f"{limits.max:g} m; check the length unit of the file",
+                f"the model's bounding-box diagonal is {diagonal_text} mm when read in "
+                f"'{source_unit}', outside the plausible range "
+                f"{m_to_mm(limits.min):g} mm to {m_to_mm(limits.max):g} mm; "
+                "check the length unit of the file",
             )
         )
     tri = mesh.to_trimesh()
@@ -465,8 +469,8 @@ def _inverted_warning(
         ImportWarningCode.INVERTED,
         f"{len(inverted)} of the {bodies} bodies (closed shells) of the surface {verb} normals "
         "pointing inwards (volume is not positive); the volume enclosed by the surface "
-        f"({mesh.volume_m3:.6g} m3) subtracts them instead of adding them, the bodies "
-        f"enclose {structure.material_volume_m3:.6g} m3; fix the orientation in CAD",
+        f"({cm3_text(mesh.volume_m3)} cm3) subtracts them instead of adding them, the bodies "
+        f"enclose {cm3_text(structure.material_volume_m3)} cm3; fix the orientation in CAD",
     )
 
 
@@ -583,28 +587,29 @@ def _self_crossing_warning(
     # In a void the signs are the other way round. The analysis leaves out what a body encloses
     # inside out, and fills it in a void.
     parts = (
-        ("counts about {} m3 more than once", sum(c.repeated_volume_m3 for c in bodies)),
+        ("counts about {} cm3 more than once", sum(c.repeated_volume_m3 for c in bodies)),
         (
-            "subtracts about {} m3 of a void more than once",
+            "subtracts about {} cm3 of a void more than once",
             sum(c.repeated_volume_m3 for c in voids),
         ),
         (
-            "subtracts about {} m3 where it is turned inside out, which the analysis leaves out",
+            "subtracts about {} cm3 where it is turned inside out, which the analysis leaves out",
             sum(c.inside_out_volume_m3 for c in bodies),
         ),
         (
-            "adds about {} m3 where a void is turned inside out, which the analysis fills with "
+            "adds about {} cm3 where a void is turned inside out, which the analysis fills with "
             "metal",
             sum(c.inside_out_volume_m3 for c in voids),
         ),
     )
-    counted = [text.format(f"{volume_m3:.3g}") for text, volume_m3 in parts if volume_m3 > 0.0]
+    counted = [text.format(cm3_text(volume_m3, 3)) for text, volume_m3 in parts if volume_m3 > 0.0]
     # What is enclosed twice is metal once in the analysis, and the faces in it do not cool.
     inside_out = any(crossing.inside_out_volume_m3 > 0.0 for crossing in crossings)
     wrong_modulus = ", so the modulus is wrong there" if inside_out else ""
     return ImportWarning(
         ImportWarningCode.SELF_CROSSING,
-        f"{subject}; the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) "
+        f"{subject}; the volume enclosed by the surface "
+        f"({cm3_text(mesh.volume_m3)} cm3) "
         f"{' and '.join(counted)}{wrong_modulus}; join the parts that run through each other into "
         "one solid in CAD, or repair the part that is turned inside out",
     )
@@ -619,7 +624,8 @@ def _overlap_warning(
     """Warning that closed shells overlap, for a watertight, consistently oriented mesh.
 
     A void whose normals point the wrong way has the same triangles as a body inside another one
-    (issue #2522), so the text names both. The void comes first: merging the bodies deletes it.
+    (issue #2522), so the text names both. The usual case, a riser drawn as a second body, comes
+    first, and the same sentence excepts the void, because merging deletes it.
     The other way round, a body whose normals point the wrong way counts as a void when at least
     half of its test points lie in another body, and is cut out of the metal (issue #3030). A sound
     void that a body crosses is named in the same way: the shells do not tell them apart.
@@ -661,12 +667,12 @@ def _overlap_warning(
     return ImportWarning(
         ImportWarningCode.OVERLAPPING_SHELLS,
         f"{text}; the analysis uses "
-        "the union of the bodies, so a void whose normals point the wrong way is filled with "
-        f"metal, and the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) is not that of "
-        f"the {'metal' if voids else 'union'}; {first}if "
-        "one of them is meant as a void or the space of a core, its normals must point into the "
-        "void: reverse them if they do not, and do not merge it, which would delete it; merge the "
-        "other bodies in CAD if they form one casting, and import the model again",
+        "the union of the bodies, and the volume enclosed by the surface "
+        f"({cm3_text(mesh.volume_m3)} cm3) is not that of the "
+        f"{'metal' if voids else 'union'}; {first}merge the bodies that form one "
+        "casting in CAD and import the model again, but do not merge a void or the space of a "
+        "core, which would delete it: the normals of a void must point into it, else it is filled "
+        "with metal, so reverse them if they do not",
     )
 
 
