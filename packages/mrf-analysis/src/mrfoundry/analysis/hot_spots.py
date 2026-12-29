@@ -447,6 +447,7 @@ from mrfoundry.analysis._checks import real_number_as_float
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.modulus import (
+    CASTING_NAME,
     RegionModulus,
     VolumeAttribution,
     _region_moduli,
@@ -1883,6 +1884,18 @@ def find_hot_spots(
     )
 
 
+def _zone_names(analysis: HotSpotAnalysis) -> list[str]:
+    """What the warnings of the moduli call the zones, in the order of the hot spots.
+
+    A zone with every voxel of the casting has the modulus and the warnings of the casting, so it
+    has its name too: the lists show equal warnings once.
+    """
+    spots = analysis.hot_spots
+    if len(spots) == 1 and np.count_nonzero(analysis.zones) == analysis.field.grid.inside_count:
+        return [CASTING_NAME]
+    return [f"zone {spot.zone}" for spot in spots]
+
+
 def zone_moduli(
     analysis: HotSpotAnalysis,
     surface: SurfaceMesh | ArrayLike,
@@ -1957,6 +1970,7 @@ def zone_moduli(
         attribution,
         volumes,
         finer_possible=analysis.field.finer_possible,
+        names=_zone_names(analysis),
     )
     if deviation_warning is None:
         return moduli

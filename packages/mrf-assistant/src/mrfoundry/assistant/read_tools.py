@@ -55,6 +55,7 @@ from mrfoundry.analysis.stored_analysis import (
     predates_grid_checks,
     predates_triangle_repair,
     turned_since_stored,
+    with_casting_named,
     without_unturned_triangles,
 )
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
@@ -602,7 +603,9 @@ def _hot_spots(
     context.raise_if_cancelled()
     result = analyze_hot_spots(field, imported.mesh)
     context.raise_if_cancelled()
-    stored = without_unturned_triangles(record.warnings, record, imported.warnings)
+    stored = with_casting_named(
+        without_unturned_triangles(record.warnings, record, imported.warnings)
+    )
     about_version = _analysis_version_warnings(
         record, _stored_values_advice(number, record, context)
     )

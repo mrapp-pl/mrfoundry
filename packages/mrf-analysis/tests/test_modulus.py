@@ -627,7 +627,9 @@ def test_surface_without_metal_is_no_reason_to_ask_for_a_finer_grid() -> None:
     )
 
     def values(attribution: SurfaceAttribution) -> dict[str | None, float | None]:
-        warnings = modulus._unattributed_surface_warnings(1, None, 0.0, attribution, volumes, True)
+        warnings = modulus._unattributed_surface_warnings(
+            "the casting", None, 0.0, attribution, volumes, True
+        )
         return {warning.quantity: warning.value for warning in warnings}
 
     assert values(attribution) == {
@@ -643,6 +645,21 @@ def test_surface_without_metal_is_no_reason_to_ask_for_a_finer_grid() -> None:
     assert values(only) == {MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: pytest.approx(0.08)}
     none = replace(attribution, unattributed_without_metal_m2=0.0)
     assert values(none) == {MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: pytest.approx(0.08)}
+
+
+def test_the_warnings_name_the_casting_and_not_a_region() -> None:
+    # Issue #2641: zone 1 of the casting has the same label as the casting.
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    wrong_m3 = 2.0 * solid.volume_m3
+    whole = casting_modulus(grid, solid.mesh, reference_volume_m3=wrong_m3)
+    (warning,) = whole.warnings
+    assert "the voxel volume of the casting differs" in warning.message
+    region = region_modulus(grid, grid.mask, 1, solid.mesh, reference_volume_m3=wrong_m3)
+    assert "the voxel volume of region 1 differs" in region.warnings[0].message
+    empty = replace(grid, mask=np.zeros_like(grid.mask))
+    messages = [w.message for w in casting_modulus(empty, solid.mesh).warnings]
+    assert "the casting has no voxel; its modulus is undefined" in messages
 
 
 def test_provenance_is_json() -> None:
