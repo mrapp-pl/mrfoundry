@@ -1052,6 +1052,7 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
         study=SimpleNamespace(coarse=study(0.002), fine=study(0.001)),
         fine=SimpleNamespace(warnings=()),
         warnings=(),
+        grid_warnings=((), ()),
     )
     out = io.StringIO()
     _print_convergence(result, out)  # type: ignore[arg-type]
