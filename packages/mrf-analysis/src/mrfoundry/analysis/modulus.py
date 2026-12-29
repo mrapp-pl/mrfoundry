@@ -192,15 +192,14 @@ second copies of a face are computed for at most ``_CHUNK`` samples at a time (a
 after the other. The label array is used as given, without a copy (a boolean mask as a
 ``uint8`` view, so :func:`casting_modulus` copies nothing); checking it and counting the
 contact area take a few one-byte arrays of the grid.
-So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` samples and the
-strips of long, thin triangles (some 20 MB), plus, for several bodies, the surface mesh rebuilt
-and cut where they meet, which grows with the triangles and with the pieces of faces that
-overlap in one plane, not with the samples (and the pairs of
-triangles of different shells in one plane, 8 bytes each and some 40 during the search, found and
-tested at most ``_CHUNK`` pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
-0.55e6 cells): 14 MB; the same plate as two touching bodies of 150 x 300 x 4 voxels, so that the
-surface is cut: 32 MB. Two balls of 8,096 triangles each in one place, whose facets
-all cross: 240 MB.
+So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` samples and the strips of
+long, thin triangles (some 20 MB), plus, for several bodies, the surface mesh rebuilt and cut where
+they meet, which grows with the triangles and with the pieces of faces that overlap in one plane,
+not with the samples (and the pairs of triangles of different shells in one plane, 8 bytes each and
+some 40 during the search, found and tested at most ``_CHUNK`` pairs at a time). Measured with
+``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples, 0.55e6 cells): 14 MB; the same
+plate as two touching bodies of 150 x 300 x 4 voxels, so that the surface is cut: 32 MB. Two balls
+of 8,096 triangles each in one place, whose facets all cross: 240 MB.
 
 The volume takes the memory of some arrays of about a million cells, whatever the size of the
 grid (:mod:`mrfoundry.mesh.volume_attribution`, "Memory").
