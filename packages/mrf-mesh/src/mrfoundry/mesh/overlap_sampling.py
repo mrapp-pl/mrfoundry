@@ -27,9 +27,9 @@ deviation of one axis from the mean of the three, but not more than the distance
 bound. Summed over the voxels without regard to the sign, that is an estimate and not a proven
 limit: only the two bounds of every voxel are certain.
 
-Measured on 960 random models of twelve kinds (risers sunk by 0 to 45 mm, bars end to end, with
+Measured on 5760 random models of twelve kinds (risers sunk by 0 to 45 mm, bars end to end, with
 flush sides and crossing, three bodies in one voxel, round risers, three walls at a corner), most
-turned, on the automatic grid with up to 0.7 million voxels: the volume was within 0.05 %, 95 of 100
+turned, on the automatic grid with up to 0.7 million voxels: the volume was within 0.07 %, 95 of 100
 models within 0.01 %. On 3000 models that are harder, mostly along the grid axes, on 2 to 6 voxels
 across the thinnest side (a block and its copy shifted by 0.1 to 2 mm, bars joined with an offset
 below 1 mm, crossing bars), it was within 0.25 %. The estimate was nowhere below the error by more
