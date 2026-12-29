@@ -105,7 +105,7 @@ from mrfoundry.assistant.provider import (
     UserMessage,
 )
 from mrfoundry.assistant.read_tools import read_only_registry
-from mrfoundry.assistant.tool_loop import NOT_RUN, StandIns
+from mrfoundry.assistant.tool_loop import NOT_RUN, StandIns, StopReason
 from mrfoundry.assistant.tools import EnteredGating, SelectedRisers, ToolContext, execute
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.geometry import SurfaceMesh, t0
@@ -903,6 +903,11 @@ def _toml_string(text: str) -> str:
     return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
+RECORDING_ENDED: Final = "the recording ends here, record it again"
+"""``RunScore.ending`` when the program wanted another turn than were recorded: it did not reject
+this answer when the run was recorded."""
+
+
 @dataclass(frozen=True)
 class RunScore:
     """The score of one run."""
@@ -919,6 +924,8 @@ class RunScore:
     """What the program said against each rejected answer. One is allowed."""
     calls: tuple[str, ...] = ()
     """The calls that the program ran, with their arguments."""
+    ending: str = StopReason.ANSWERED.value
+    """The ``StopReason`` of the run, or :data:`RECORDING_ENDED`."""
 
     @property
     def is_right(self) -> bool:
@@ -1113,8 +1120,7 @@ def run_scenario(
         )
         given, ending = result.answer, str(result.stop_reason)
     except ScriptExhaustedError:
-        # The program did not reject this answer when the run was recorded.
-        ending = "the recording ends here, record it again"
+        ending = RECORDING_ENDED
     # A request that the loop did not run was not checked, so it says nothing about the model.
     made = [r for r in log if r.error is None or r.error.type != NOT_RUN]
     problems = _score_calls(scenario, made, context)
@@ -1153,6 +1159,7 @@ def run_scenario(
         frozenset(not_judged),
         rejections,
         tuple(map(_call_text, made)),
+        ending,
     )
 
 

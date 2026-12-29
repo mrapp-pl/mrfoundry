@@ -48,7 +48,7 @@ the tool. The last line of every answer says that its sentences are not checked.
 """
 
 import re
-from collections.abc import Callable, Container, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
@@ -195,7 +195,7 @@ class ReferenceFinding:
 
 
 _REWORD: Final = "or write the sentence without it"
-_EXPLANATIONS: Final = {
+_EXPLANATIONS: Final[Mapping[ReferenceProblem | TextProblem, str]] = {
     ReferenceProblem.BROKEN: (
         "has a bracket that is no reference; copy the references of the tool results, and write "
         "no other square brackets"
@@ -261,6 +261,19 @@ _EXPLANATIONS: Final = {
         f"without this word, {_REWORD}"
     ),
 }
+
+
+def problems_of(explanation: str) -> frozenset[ReferenceProblem | TextProblem]:
+    """Return the problems that :meth:`ResolvedAnswer.explanation` names, for statistics.
+
+    It is empty when the answer was rejected for another reason, such as a copied note.
+    """
+    return frozenset(
+        problem
+        for line in explanation.splitlines()
+        for problem, text in _EXPLANATIONS.items()
+        if line.endswith(f" {text}")
+    )
 
 
 @dataclass(frozen=True, slots=True)
