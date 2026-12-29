@@ -365,3 +365,24 @@ def test_two_corners_on_one_point_leave_no_segment() -> None:
     needle = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
     clipped = _clip_to_convex(np.array([[[0.2, -0.1], [0.8, 0.1]]]), needle, SPLIT_TOLERANCE)
     assert clipped.shape == (0, 2, 2)
+
+
+def test_segments_within_the_tolerance_of_a_border_do_not_split() -> None:
+    triangle = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+    corners = np.hstack([triangle, np.zeros((3, 3))]).tolist()
+    near, apart = 0.5 * SPLIT_TOLERANCE, 5.0 * SPLIT_TOLERANCE
+
+    def pieces(segment: list[list[float]]) -> int:
+        return len(_split_few(corners, [segment], SPLIT_TOLERANCE))
+
+    assert pieces([[0.2, near], [0.8, near]]) == 1
+    assert pieces([[0.8, near], [0.2, near]]) == 1
+    assert pieces([[0.2, apart], [0.8, apart]]) == 2
+
+    def clipped(segment: list[list[float]]) -> int:
+        return len(_clip_to_convex(np.array([segment]), triangle, SPLIT_TOLERANCE))
+
+    assert clipped([[0.2, near], [0.8, near]]) == 0
+    assert clipped([[0.2, apart], [0.8, apart]]) == 1
+    assert clipped([[0.3, 0.3], [0.3 + near, 0.3]]) == 0  # nothing but a point
+    assert clipped([[0.3, 0.3], [0.3 + apart, 0.3]]) == 1
