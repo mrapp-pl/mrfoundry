@@ -338,22 +338,21 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   [same entry](user/troubleshooting.md#analysis-not-run) covers this case.
 
 After "Cannot show analysis" and "Analysis may not be stored", the app does not know what the
-project file holds. If another program replaced it by an older state, only the window still holds the
-earlier analyses, and opening the project again without saving drops them without a question: the
-app does not count them as unsaved changes, because normally the file has them. **File > Save** adds
-the ones that the file lacks and keeps the new one, so save first, then open the project again.
-What kept the app from reading the file can also make the save fail. The app then counts the earlier
-analyses as unsaved changes: until a save works, it asks "Unsaved changes" before it opens a project,
-creates a new one or closes. Choose Cancel there, remove the cause and save again; Discard drops the
-analyses that the file lacks. It may not ask if you did something else with analyses between the
-dialog and the failed save: started or showed one, or ran Find hot spots, Check convergence (h/2) or
-Feeding routes.
+project file holds. If another program replaced it by an older state, only the window still holds
+the earlier analyses. **File > Save** adds the ones that the file lacks and keeps the new one, so
+save first, then open the project again. If the window lists earlier analyses, the app asks "Unsaved
+changes" before it opens a project or a model, creates a new project or closes, until a save works
+or another analysis ends with all of them in the file. Save keeps the earlier analyses; Discard
+drops the ones that the file lacks. What kept the app from reading the file can also make the save
+(or **Save as**) fail. The title bar then marks the project as changed. Choose Cancel when the app
+asks, remove the cause and save again.
 
 After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses, and opening the project again drops them
-without a question. **File > Save as...** with a new name keeps them: the window then holds the new
-file, so analyze again there. "Analyses not merged" says that the analyses of the other casting
-model are not in the new file; the other file stays as it is.
+without a question, unless one of the two dialogs above came before and nothing was saved since.
+**File > Save as...** with a new name keeps them: the window then holds the new file, so analyze
+again there. "Analyses not merged" says that the analyses of the other casting model are not in the
+new file; the other file stays as it is.
 
 After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
 status bar then says what happened to the new analysis:

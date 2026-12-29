@@ -115,6 +115,7 @@ def window(
     yield window
     window.language_actions["en"].trigger()  # the translator belongs to the application
     window._set_modified(False)  # closing must not ask about analyses left unsaved
+    window._file_may_lack_analyses = False
     dispose_window(qapp, window)
 
 
@@ -498,7 +499,7 @@ def test_the_advice_after_an_unread_result_keeps_the_earlier_analyses(
     tr: Callable[[str], str],
     title: str,
 ) -> None:
-    """Issue #2956: opening the project again without saving drops them without a question."""
+    """Issue #2956: opening the project again without saving could drop them."""
     from mrfoundry.app.error_texts import describe_error
 
     old = load_project(project)
@@ -610,6 +611,170 @@ def test_after_a_failed_save_the_window_asks_before_it_drops_the_earlier_analyse
     _finish_job(window)
     assert questions == [_UNSAVED] * 3  # no question after a save that worked
     assert _rows(window) == 2
+
+
+def _analyze_with_zones_and_lose_it(window: "MainWindow", project: Path) -> None:
+    """Store an analysis, find its hot spots, then let another program restore the older file."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    assert window.find_hot_spots()
+    _finish_job(window)
+    window.feeding_zone_panel.select_zone(1)
+    _write(old, project)
+
+
+def _start_failing_analysis(window: "MainWindow", monkeypatch: pytest.MonkeyPatch) -> bool:
+    def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise ValueError("the calculation failed")
+
+    monkeypatch.setattr(child_jobs, "run_distance_analysis", fail)
+    return window.start_analysis(_FINE)
+
+
+_BETWEEN: dict[str, Callable[["MainWindow", pytest.MonkeyPatch], bool]] = {
+    "stored analysis": lambda window, _patch: window.show_stored_analysis(0),
+    "hot spots": lambda window, _patch: window.find_hot_spots(),
+    "convergence": lambda window, _patch: window.check_hot_spot_convergence(),
+    "routes": lambda window, _patch: window.find_feeding_routes(),
+    "failed analysis": _start_failing_analysis,
+}
+"""What the user can do between the dialog and the save; each ends the status bar message."""
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+@pytest.mark.parametrize("between", _BETWEEN)
+def test_another_action_before_the_failed_save_does_not_hide_the_earlier_analyses(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    questions: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+    between: str,
+) -> None:
+    """Issue #3108: these actions clear or replace the failure that the status bar names."""
+    _analyze_with_zones_and_lose_it(window, project)
+    _analyze_without_reading_back(window, monkeypatch, title)
+    failure = window._analysis_failure
+    with monkeypatch.context() as patch:
+        assert _BETWEEN[between](window, patch)
+        _finish_job(window)
+    assert window._analysis_failure is not failure
+
+    _save_fails(window, monkeypatch)
+
+    assert dialogs[-1][0] == _SAVE_FAILED
+    assert window.is_modified
+    assert not window.open_recent_project(project)
+    assert questions == [_UNSAVED]
+
+    _save(window)
+    assert not window.is_modified
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_a_failed_save_as_makes_the_earlier_analyses_an_unsaved_change(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    questions: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+) -> None:
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    _analyze_without_reading_back(window, monkeypatch, title)
+    copy = project.with_name("copy.mrcast")
+
+    def disk_full(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device", str(copy))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(background_jobs, "write_project", disk_full)
+        assert window.save_project_as(copy)
+        _finish_job(window)
+
+    assert [shown for shown, _text in dialogs] == [title, _SAVE_FAILED]
+    assert window.is_modified
+    assert not window.open_recent_project(project)
+    assert questions == [_UNSAVED]
+
+    assert window.save_project_as(copy)
+    _finish_job(window)
+    assert not window.is_modified
+    assert _spacings_mm(load_project(copy)) == [5.0, 4.0]
+    assert window.open_recent_project(project)
+    _finish_job(window)
+    assert questions == [_UNSAVED]
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_the_window_asks_before_any_save_was_tried(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    questions: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+) -> None:
+    """Without the advised save the loss is the same; Save in the question keeps the analyses."""
+    from PySide6.QtWidgets import QMessageBox
+
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    _analyze_without_reading_back(window, monkeypatch, title)
+
+    assert not window.open_recent_project(project)
+    assert not window.close()
+    assert questions == [_UNSAVED] * 2
+    assert not window.is_modified  # normally the file has them
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save)
+    assert window.open_recent_project(project)
+    _finish_job(window)  # the save
+    _finish_job(window)  # the opening
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+    assert _rows(window) == 2
+    assert [shown for shown, _text in dialogs] == [title]
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("cleared_by", ["analysis", "discard"])
+def test_nothing_is_asked_once_the_project_was_read_again(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    questions: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    cleared_by: str,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    _analyze(window, _COARSE)
+    _analyze_without_reading_back(window, monkeypatch, _NOT_SHOWN)
+    if cleared_by == "analysis":
+        _analyze(window, AnalysisResolution(spacing_mm=3.0))
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Discard)
+            assert window.open_recent_project(project)
+            _finish_job(window)
+    rows = _rows(window)
+    assert rows == (3 if cleared_by == "analysis" else 2)
+
+    _save_fails(window, monkeypatch)
+    assert not window.is_modified
+    assert window.open_recent_project(project)
+    _finish_job(window)
+    assert questions == []
+    assert _rows(window) == rows
+    assert [shown for shown, _text in dialogs] == [_NOT_SHOWN, _SAVE_FAILED]
 
 
 @pytest.mark.usefixtures("child_jobs_in_thread")

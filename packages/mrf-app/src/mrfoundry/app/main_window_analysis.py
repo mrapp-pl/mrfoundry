@@ -120,6 +120,13 @@ FAILURES_ABOUT_THE_FILE: Final = (
 """The failures that say what the project file holds, which can change with the next save."""
 
 
+_FAILURES_WITHOUT_READING_BACK: Final = (
+    AnalysisFailure.MAYBE_STORED,
+    AnalysisFailure.STORED_NOT_SHOWN,
+)
+"""The failures after which it is not known whether the file still holds the earlier analyses."""
+
+
 # Distance-field display.
 _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
@@ -491,9 +498,10 @@ def holds_earlier_analyses(window: "MainWindow") -> bool:
     """Whether the window lists analyses that opening the project again could drop.
 
     After an analysis whose project was not read back, the window does not know whether the file
-    still holds them: another program may have replaced it by an older state. They are not marked
-    as an unsaved change, because normally the file has them. The dialog advises to save first
-    instead: File > Save adds the ones that the file lacks.
+    still holds them: another program may have replaced it by an older state. The dialog advises to
+    save first: File > Save adds the ones that the file lacks. Until the project is saved or read
+    again (``MainWindow._file_may_lack_analyses``), the window asks before it drops them. They are
+    marked as an unsaved change only when a save has failed, because normally the file has them.
 
     When the file holds another casting model (:class:`ProjectReplacedError`, also from the
     exports), it does not hold them, and File > Save is refused: only File > Save as keeps them.
@@ -562,6 +570,8 @@ def on_analysis_failed(
     log_error(_log, "analysis", error)
     failure = _analysis_failure(window, error)
     window._analysis_failure = failure
+    if failure in _FAILURES_WITHOUT_READING_BACK and holds_earlier_analyses(window):
+        window._file_may_lack_analyses = True
     window.statusBar().showMessage(window.status_text())
     if isinstance(error, AnalysisTooLargeToStoreError):
         size_text, limit_text = (
