@@ -21,7 +21,9 @@ from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.analysis_worker import analyze_model, model_analysis_job
 from mrfoundry.app.cli_analysis import _flat_walls_lines
 from mrfoundry.app.field_analysis import ShownAnalysis
+from mrfoundry.app.flat_walls_text import flat_walls_text, percent_text
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh import better_spacing, flat_walls
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -308,3 +310,46 @@ def test_an_error_of_the_comparison_leaves_the_analysis(
     _assert_lines(_panel_lines(panel.info_text()), _FAILED)
     assert ran.result.analysis.max_distance_m > 0.0
     assert "MemoryError: no room for the walls" in caplog.text
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("with_project", [False, True], ids=["model", "project"])
+def test_the_window_says_that_the_comparison_failed(
+    window: "MainWindow",
+    u_profile_stl: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    with_project: bool,
+) -> None:
+    """Not "calculated only during an analysis": the analysis has just run."""
+
+    def fail(*_args: object) -> None:
+        raise ValueError("no comparison")
+
+    monkeypatch.setattr(child_jobs, "flat_walls_text", fail)
+    if with_project:
+        project = tmp_path / "u.mrcast"
+        assert cli.main(["import", str(u_profile_stl), "--unit", "mm", "-o", str(project)]) == 0
+        assert window.open_project(project)
+    else:
+        assert window.load_model(u_profile_stl, "mm")
+    _finish_job(window)
+    assert window.start_analysis(AnalysisResolution(spacing_mm=4.0))
+    _finish_job(window)
+
+    assert window.shown_analysis is not None
+    _assert_lines(_panel_lines(window.field_panel.info_label.text()), _FAILED)
+
+
+def test_the_proposed_spacing_uses_the_text_that_is_rounded_up() -> None:
+    mesh = _boxes(_BASE, _UPRIGHT)
+    grid = analyze_model(
+        mesh, AnalysisResolution(spacing_mm=4.0), lambda _stage: None
+    ).result.analysis.grid
+    proposed = better_spacing(flat_walls(grid, mesh), grid, mesh)
+    better = flat_walls_text(grid, mesh).better
+    assert proposed is not None
+    assert better is not None
+    assert better.error_percent is not None
+    assert better.error_percent != percent_text(proposed.error)  # else this shows nothing
+    assert float(better.error_percent) >= 100.0 * proposed.error
