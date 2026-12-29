@@ -122,10 +122,11 @@ from mrfoundry.workflow.solidification import (
     OBSERVER_FAILED_QUANTITY,
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
+    SEPARATE_CASTINGS_QUANTITY,
     SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
-    _separate_risers_warnings,
+    _separate_bodies_warnings,
     _shown_height_m,
     _step_count,
 )
@@ -785,6 +786,34 @@ def test_separate_risers_in_one_model_give_one_warning_per_model() -> None:
     assert "one common solidification time, that of the last one" in warning.message
 
 
+def test_two_castings_in_one_model_give_a_warning() -> None:
+    def warnings(*meshes: SurfaceMesh, bodies: tuple[MoldAssemblyBody, ...] = ()) -> list[str]:
+        casting = joined("casting", BodyRole.CASTING, *meshes).surface_mesh
+        prepared = prepare_solidification(casting, inputs(bodies=bodies))
+        found = [w for w in prepared._warnings if w.quantity == SEPARATE_CASTINGS_QUANTITY]
+        assert all(w.value == 2.0 for w in found)
+        return [w.message for w in found]
+
+    low = box((0.0, 0.0, 0.0), (0.02, 0.04, 0.04))
+    apart = box((0.04, 0.0, 0.0), (0.06, 0.04, 0.04))
+    [message] = warnings(low, apart)
+    assert message.startswith("the model of the casting holds 2 separate bodies. ")
+    # A runner between them does not make them one casting.
+    runner = MoldAssemblyBody(
+        "runner", BodyRole.GATING, box((0.02, 0.01, 0.01), (0.04, 0.03, 0.03))
+    )
+    assert len(warnings(low, apart, bodies=(runner,))) == 1
+    # A gap of 0.01 mm that a CAD export can leave.
+    assert len(warnings(low, box((0.02001, 0.0, 0.0), (0.04, 0.04, 0.04)))) == 1
+    # A casting with a cavity is one body.
+    hole = box((0.005, 0.01, 0.01), (0.015, 0.03, 0.03))
+    cavity = SurfaceMesh.from_arrays(hole.vertices_m, hole.faces[:, ::-1], merge_vertices=False)
+    assert not warnings(low, cavity)
+    # One casting, and one drawn as two solids that touch.
+    assert not warnings(low)
+    assert not warnings(low, box((0.02, 0.0, 0.0), (0.06, 0.04, 0.02)))
+
+
 def test_no_warning_for_risers_that_are_one_body_or_cannot_be_told_apart() -> None:
     assert not separate_risers(
         MoldAssemblyBody("left", BodyRole.RISER, LEFT),
@@ -840,7 +869,7 @@ def test_the_search_for_separate_risers_can_be_cancelled_at_every_check() -> Non
         nonlocal checks
         checks += 1
 
-    assert len(_separate_risers_warnings([both], count)) == 1
+    assert len(_separate_bodies_warnings([both], count)) == 1
     assert checks > 1  # not only before the search
     for passed in range(checks):
         left = iter(range(passed))
@@ -850,7 +879,7 @@ def test_the_search_for_separate_risers_can_be_cancelled_at_every_check() -> Non
                 raise Cancelled
 
         with pytest.raises(Cancelled):
-            _separate_risers_warnings([both], stop)
+            _separate_bodies_warnings([both], stop)
 
 
 def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:
@@ -2226,8 +2255,9 @@ def test_the_run_stops_at_every_checkpoint(tmp_path: Path) -> None:
         STAGE_SOLIDIFICATION,
     ]
     assert list(run.timings_s) == stages
-    # Five stages, three trial steps and the twelve steps of the run.
-    assert calls == 5 + 3 + 12
+    # Five stages, the search for separate castings, three trial steps and the twelve steps of the
+    # run.
+    assert calls == 5 + 1 + 3 + 12
 
     for last in range(1, calls + 1):
         left = last

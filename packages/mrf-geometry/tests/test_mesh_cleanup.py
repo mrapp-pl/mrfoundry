@@ -339,3 +339,74 @@ def test_unused_vertices_go_only_when_a_triangle_is_removed() -> None:
     assert len(mesh.vertices_m) == count
     np.testing.assert_array_equal(mesh.vertices_m, vertices)
     np.testing.assert_array_equal(mesh.faces, faces)
+
+
+# Boxes on a lattice of 20 mm inside the 100 mm casting: cores that meet.
+MEETING_CORES = {
+    "two in a row": [([1, 1, 1], [2, 4, 4]), ([2, 1, 1], [4, 4, 4])],
+    "three in a row": [([1, 1, 1], [2, 4, 4]), ([2, 1, 1], [3, 4, 4]), ([3, 1, 1], [4, 4, 4])],
+    # At the edge in the middle both pairing rules pair all triangles.
+    "four around an edge": [
+        ([i, j, 1], [i + 1 + (i == 2), j + 1 + (j == 2), 4]) for i in (1, 2) for j in (1, 2)
+    ],
+    "touching along an edge": [([1, 1, 1], [2, 2, 4]), ([2, 2, 1], [4, 4, 4])],
+}
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+@pytest.mark.parametrize("name", MEETING_CORES)
+def test_cores_that_meet_are_closed_voids(name: str, rotated: bool) -> None:
+    """Issue #2966, case 3: such a model was refused as not watertight."""
+    boxes = [_box(np.array(lo) * 0.02, np.array(hi) * 0.02) for lo, hi in MEETING_CORES[name]]
+    cores = [(vertices, faces[:, ::-1]) for vertices, faces in boxes]
+    rotation = Rotation.from_euler("xyz", [20.0, 35.0, 50.0], degrees=True).as_matrix()
+    merged = _mesh(CASTING, *cores, rotation=rotation if rotated else None)
+    assert not merged.is_watertight
+
+    mesh, separated = separate_touching_bodies(merged)
+
+    assert separated > 0
+    assert mesh.is_watertight
+    roles = [shell.role for shell in find_shells(mesh).shells]
+    assert roles.count(ShellRole.BODY) == 1
+    assert roles.count(ShellRole.VOID) == len(cores)
+    expected_m3 = _volume_m3(CASTING) - sum(_volume_m3(box) for box in boxes)
+    assert mesh.volume_m3 == pytest.approx(expected_m3, rel=1e-9)
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+def test_bodies_and_cores_that_meet_in_one_model_are_closed(rotated: bool) -> None:
+    """A riser on a casting, and a core in each that meet: every edge needs its own rule."""
+    bodies = [CASTING, _box([0.0, 0.0, 0.1], [0.1, 0.1, 0.15])]
+    cores = [
+        _box([0.03, 0.03, 0.05], [0.07, 0.07, 0.1]),
+        _box([0.03, 0.03, 0.1], [0.07, 0.07, 0.13]),
+    ]
+    rotation = Rotation.from_euler("xyz", [20.0, 35.0, 50.0], degrees=True).as_matrix()
+    merged = _mesh(
+        *bodies, *[(v, f[:, ::-1]) for v, f in cores], rotation=rotation if rotated else None
+    )
+    mesh, _ = separate_touching_bodies(merged)
+    assert mesh.is_watertight
+    roles = [shell.role for shell in find_shells(mesh).shells]
+    assert (roles.count(ShellRole.BODY), roles.count(ShellRole.VOID)) == (2, 2)
+    assert mesh.volume_m3 == pytest.approx(0.1**2 * 0.15 - 0.04**2 * 0.08, rel=1e-9)
+
+
+def test_two_inverted_bodies_that_share_a_whole_face_are_closed() -> None:
+    """Both inside out: closed with a negative volume, so the import names the real fault."""
+    boxes = [_box([0.0] * 3, [0.04] * 3), _box([0.04, 0.0, 0.0], [0.09, 0.04, 0.04])]
+    mesh, separated = separate_touching_bodies(_mesh(*[(v, f[:, ::-1]) for v, f in boxes]))
+    assert separated > 0
+    assert mesh.is_watertight
+    assert mesh.volume_m3 == pytest.approx(-0.09 * 0.04**2, rel=1e-9)
+
+
+def test_a_void_drawn_twice_is_not_separated() -> None:
+    """Two copies in the same place are not two cores that meet: the model stays refused."""
+    vertices, faces = _box([0.02, 0.02, 0.02], [0.06, 0.06, 0.06])
+    mesh, separated = separate_touching_bodies(
+        _mesh(CASTING, (vertices, faces[:, ::-1]), (vertices, faces[:, ::-1]))
+    )
+    assert separated == 0
+    assert not mesh.is_watertight

@@ -284,13 +284,13 @@ def _separate_riser_warnings(*names: str) -> list[AnalysisWarning]:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
     from mrfoundry.workflow import BodyRole, MoldAssemblyBody
     from mrfoundry.workflow.distance_analysis import _rule_warning
-    from mrfoundry.workflow.solidification import _separate_risers_warnings
+    from mrfoundry.workflow.solidification import _separate_bodies_warnings
 
     boxes = [((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)), ((2.0, 0.0, 0.0), (3.0, 1.0, 1.0))]
     both = t0.boxes_union_mesh(boxes)
     mesh = SurfaceMesh.from_arrays(both.vertices, both.faces)
     bodies = [MoldAssemblyBody(name, BodyRole.RISER, mesh) for name in names]
-    return [_rule_warning(warning) for warning in _separate_risers_warnings(bodies)]
+    return [_rule_warning(warning) for warning in _separate_bodies_warnings(bodies)]
 
 
 @pytest.mark.gui
@@ -662,6 +662,9 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
     finally:
         QCoreApplication.removeTranslator(translator)
     changed = {name for name in names if limited[name] != usual[name]}
+    spacing_advice = {"en": "or the voxel spacing explicitly", "pl": "albo rozmiar woksela"}
+    assert spacing_advice[language] in usual["thinnest_wall_estimate_change_voxels"]
+    assert not any(spacing_advice[language] in text for text in limited.values())
     assert changed >= field_panel._FINER_SPACING_QUANTITIES
     for name in field_panel._FINER_SPACING_QUANTITIES:
         first, _, last = usual[name].rpartition(". ")

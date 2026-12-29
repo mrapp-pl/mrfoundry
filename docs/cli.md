@@ -294,7 +294,7 @@ thinnest wall: not found
 ...
 warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 0.01 m (voxel 0.11 m); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
 warning: no voxel center lies inside the solid; the spacing is too coarse
-warning: region 1 has no voxel; its modulus is undefined
+warning: the casting has no voxel; its modulus is undefined
 warning: the modulus may be too large: 100.0% of the casting surface has no voxel of a region within one voxel (at most 1% allowed), so its cooling area is not counted; give a finer voxel spacing
 ```
 
@@ -1558,9 +1558,10 @@ wrote cube.h5
   `mrf solidify ... | tee log`, because a Ctrl-C in the terminal ends `tee` as well; `tee -i` goes on.
 - **`casting:` and `body ...:`** give the time and the volume of each metal body. Two risers in one
   model file, or a whole gating system, are one body with one time, that of the last of them: give each
-  riser a table `[[bodies]]` of its own. For a riser file with several bodies, a `warning:` before the
-  run says so. Chills, sleeves and cores have no line. The volume counts the
-  voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
+  riser a table `[[bodies]]` of its own. Two castings in one model have one time too, and every riser is
+  compared with it. For a riser file or a casting with several bodies, a `warning:` before the run says
+  so. Castings that a runner in the same model joins are one body and give no warning. Chills, sleeves
+  and cores have no line. The volume counts the voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
 - **`note on body ...:`** comes for each riser that was solid before the last voxel of the casting. It
   compares the calculated times, without a threshold, and is no verdict: another riser may feed the
   part that freezes later, and a small difference can come from the voxels.

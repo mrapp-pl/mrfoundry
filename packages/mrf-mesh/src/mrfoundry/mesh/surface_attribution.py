@@ -134,6 +134,7 @@ import itertools
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Final
 
 import numpy as np
@@ -145,6 +146,7 @@ from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.self_crossing import crossed_shells
 from mrfoundry.geometry.shells import (
+    MaterialBoundary,
     ShellRole,
     ShellStructure,
     find_shells,
@@ -235,8 +237,8 @@ _BESIDE_CONTACTS: Final = 0.5
 # coplanar triangles may differ when they are paired. Rounding the corners tilts the normal
 # of a triangle by about the rounding over its width: far less, unless a triangle with
 # single-precision corners is narrower than about 1e-4 of its largest coordinate. The
-# exact test on the points then decides. This is the value for a model near the origin; farther away
-# :func:`_extra_tilt_rad` adds to it. A software parameter.
+# exact test on the points then decides. For narrower triangles and for models
+# farther away :func:`_extra_tilt_rad` adds to it. A software parameter.
 _COPLANAR_SEARCH_RADIUS: Final = 1e-3
 # Extra tilt of a triangle far from the origin, in contact tolerances over its smallest altitude.
 # Two surfaces drawn over the same curve with facets that do not line up are both kept where the
@@ -248,6 +250,15 @@ _TILT_CONTACTS: Final = 5.0
 # Largest extra tilt, in radians: it bounds the search where a triangle is a sliver. A software
 # parameter.
 _MAX_EXTRA_TILT_RAD: Final = 0.25
+# The same near the origin, where only rounding counts, in float32 steps (2^-23) of the largest
+# coordinate over the smallest altitude (issue #2976). An STL file rounds every coordinate by up to
+# half a step, so a corner moves by up to 0.87 steps, and the plane of a triangle tilts by up to two
+# such moves over the altitude. A numerical tolerance, not a physical constant.
+_TILT_FLOAT32_STEPS: Final = 2.0
+# Largest extra tilt near the origin, in radians: only triangles narrower than 200 steps tilt by
+# more (6 micrometers where the largest coordinate is 0.3 m, 0.1 mm where it is 5 m). A wider search
+# for them would slow down models with slivers. A software parameter.
+_MAX_ROUNDING_TILT_RAD: Final = 0.01
 
 
 def joined_surface(
@@ -295,6 +306,9 @@ class SurfaceAttribution:
         area_by_label_m2: Cooling area of each label that owns part of the surface.
         unattributed_area_m2: Casting surface area with no labeled voxel among the 27
             voxels around it.
+        unattributed_without_metal_m2: The part of it with no metal on either side: the faces of
+            a part that is turned inside out, of a void that reaches the outside of its body, and of
+            a second body in two voids that overlap. No voxel grid, however fine, has metal there.
         total_area_m2: Area of the surface mesh (the sum of all the above and the
             internal area).
         internal_area_m2: Area of the surface mesh that is not on the boundary of the
@@ -317,6 +331,7 @@ class SurfaceAttribution:
     internal_area_m2: float = 0.0
     border_width_voxels: float = 1.0
     bodies_known: bool = True
+    unattributed_without_metal_m2: float = 0.0
 
     @property
     def casting_area_m2(self) -> float:
@@ -694,6 +709,8 @@ class _Bodies:
     """The bodies and voids of a surface with several shells, set up once: what is needed to find
     its internal surface (module docstring, "Internal surface")."""
 
+    mesh: SurfaceMesh
+    """The rebuilt mesh."""
     structure: ShellStructure
     meeting: NDArray[np.bool_]
     """Whether the boxes of two different shells are near each other
@@ -703,6 +720,8 @@ class _Bodies:
     corners: NDArray[np.float64]
     """The surface of the union (:func:`_outer_surface`): corners of its triangles, shape
     ``(triangles, 3, 3)``."""
+    whole: NDArray[np.int64]
+    """The triangle of :attr:`mesh` each of these is a part of."""
     normals: NDArray[np.float64]
     """Unit normal of every triangle of that surface, zero for one without area."""
     partner_start: NDArray[np.int64]
@@ -789,10 +808,12 @@ class _Bodies:
             _extra_tilt_rad(mesh)[face],
         )
         bodies = cls(
+            mesh,
             structure,
             meeting,
             crossed,
             outer,
+            face,
             normals,
             partner_start,
             partners,
@@ -810,6 +831,17 @@ class _Bodies:
             return True
         body = np.array([shell.role is ShellRole.BODY for shell in self.structure.shells])
         return bool((self.meeting & (body[:, None] == body[None, :])).any())
+
+    @cached_property
+    def _boundary(self) -> MaterialBoundary:
+        return MaterialBoundary(self.mesh, self.structure, self_crossing=self.crossed)
+
+    def without_metal(
+        self, points: NDArray[np.float64], faces: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """Whether each point, on the triangles ``faces`` of :attr:`corners`, has no metal on
+        either side."""
+        return ~self._boundary.has_material(points, self.whole[faces])
 
     def second_copy(
         self, points: NDArray[np.float64], faces: NDArray[np.int64]
@@ -867,20 +899,31 @@ def _outer_surface(
 
 
 def _extra_tilt_rad(mesh: SurfaceMesh) -> NDArray[np.float64]:
-    """By how much more the plane of each triangle may be tilted against that of a copy than near
-    the origin (:data:`_TILT_CONTACTS`): zero for a model whose contact tolerance is that of one
-    near the origin, so that its search stays as narrow and as fast as it was."""
+    """By how much more than :data:`_COPLANAR_SEARCH_RADIUS` the plane of each triangle may be
+    tilted against that of a copy.
+
+    Far from the origin :data:`_TILT_CONTACTS`. In a model whose contact tolerance is that of one
+    near the origin only the tilt from rounding (:data:`_TILT_FLOAT32_STEPS`), less half the radius
+    for each of the two triangles: zero for all but narrow triangles, so that the search of most
+    models stays as narrow and as fast as without it.
+    """
     corners = mesh.triangles_m
     contact_m = mesh.contact_tolerance_m
-    if contact_m <= CONTACT_FRACTION * mesh.diagonal_m:
-        return np.zeros(len(corners))
+    near_origin = contact_m <= CONTACT_FRACTION * mesh.diagonal_m
+    if near_origin:
+        step_m = float(np.finfo(np.float32).eps) * float(np.abs(corners).max(initial=0.0))
+        move_m, largest = _TILT_FLOAT32_STEPS * step_m, _MAX_ROUNDING_TILT_RAD
+    else:
+        move_m, largest = _TILT_CONTACTS * contact_m, _MAX_EXTRA_TILT_RAD
     edges = np.roll(corners, -1, axis=1) - corners
     longest = np.sqrt(np.einsum("ijk,ijk->ij", edges, edges).max(axis=1))
     # Twice the area; the smallest altitude is this over the longest edge.
     doubled = np.linalg.norm(np.cross(edges[:, 0], edges[:, 1]), axis=1)
     tilt = np.zeros(len(corners))
-    np.divide(_TILT_CONTACTS * contact_m * longest, doubled, out=tilt, where=doubled > 0.0)
-    return np.minimum(tilt, _MAX_EXTRA_TILT_RAD)
+    np.divide(move_m * longest, doubled, out=tilt, where=doubled > 0.0)
+    if near_origin:
+        tilt = np.maximum(tilt - 0.5 * _COPLANAR_SEARCH_RADIUS, 0.0)
+    return np.minimum(tilt, largest)
 
 
 def _coplanar_partners(
@@ -904,7 +947,8 @@ def _coplanar_partners(
     tilt of :data:`_COPLANAR_SEARCH_RADIUS` and the ``extra_tilt`` of both over the distance from
     the partner's corner, and the boxes of both triangles meet. The exact test is left to the points
     (:meth:`_Bodies.second_copy`). Only the triangles with a triangle of the other shell nearly in
-    their plane (:func:`_near_plane_candidates`, one search for all shells) are paired; the pairs
+    their plane (:class:`_NearFaces`, one search for all shells and one more where there are narrow
+    triangles) are paired; the pairs
     come from k-d trees over the centroids, one per size class of the partners, so that a pair is
     found from the distance of the centroids, at most ``_CHUNK`` pairs at a time.
 
@@ -929,35 +973,40 @@ def _coplanar_partners(
     low = corners.min(axis=1) - coincident
     high = corners.max(axis=1) + coincident
     with_area = np.flatnonzero(np.any(normals != 0.0, axis=1))
-    radius = _COPLANAR_SEARCH_RADIUS + 2.0 * float(extra_tilt[with_area].max(initial=0.0))
-    candidates = _near_plane_candidates(planes[with_area], face_shell[with_area], meeting, radius)
-    shell_count = len(meeting)
-    # The triangles of shell k with a plane of shell j nearby, for every pair (k, j).
-    keys = face_shell[with_area[candidates[:, 0]]] * shell_count + candidates[:, 1]
-    order = np.argsort(keys, kind="stable")
-    keys, candidate_faces = keys[order], with_area[candidates[order, 0]]
-
-    def near_faces(k: int, j: int) -> NDArray[np.int64]:
-        key = k * shell_count + j
-        first, last = np.searchsorted(keys, [key, key + 1])
-        selected: NDArray[np.int64] = candidate_faces[first:last]
-        return selected
+    # The wide search is slow, so it is kept to the pairs with a triangle that needs it: one sliver
+    # would otherwise slow down the search of the whole model.
+    tilted = extra_tilt > 0.0
+    wide = _COPLANAR_SEARCH_RADIUS + 2.0 * float(extra_tilt[with_area].max(initial=0.0))
+    level = with_area[~tilted[with_area]]
+    near_level = _NearFaces(planes, face_shell, meeting, level, _COPLANAR_SEARCH_RADIUS)
+    near_any = _NearFaces(
+        planes, face_shell, meeting, with_area if len(level) < len(with_area) else level[:0], wide
+    )
 
     found: list[tuple[NDArray[np.int64], NDArray[np.int64]]] = []
-    for k, j in np.argwhere(np.tril(meeting, -1) | np.diag(self_crossing)).tolist():
+    for (k, j), group in itertools.product(
+        np.argwhere(np.tril(meeting, -1) | np.diag(self_crossing)).tolist(), range(3)
+    ):
+        near_faces = near_level if group == 0 else near_any
+        radius = near_faces.radius
         if k == j:
-            own = other = with_area[face_shell[with_area] == k]
+            own = other = near_faces.of_shell(k)
         else:
             own, other = near_faces(k, j), near_faces(j, k)
+        if group == 1:
+            own = own[tilted[own]]
+        elif group == 2:
+            own, other = own[~tilted[own]], other[tilted[other]]
         if not len(own) or not len(other):
             continue
         # Size classes of the partners: radii within a factor of two.
         size_class = np.floor(np.log2(radii[other]))
         searches = [(own, size) for size in np.unique(size_class)]
         if k == j:
+            own_class = np.floor(np.log2(radii[own]))
             searches = [
-                (own[size_class == own_size], size)
-                for own_size, (_, size) in itertools.product(np.unique(size_class), searches)
+                (own[own_class == own_size], size)
+                for own_size, (_, size) in itertools.product(np.unique(own_class), searches)
             ]
         for own, size in searches:
             members = other[size_class == size]
@@ -1006,6 +1055,41 @@ def _coplanar_partners(
     start_of = np.zeros(count + 1, dtype=np.int64)
     np.cumsum(np.bincount(faces, minlength=count), out=start_of[1:])
     return start_of, partners[order]
+
+
+class _NearFaces:
+    """The triangles of a shell with a triangle of another shell nearly in their plane, from one
+    search (:func:`_near_plane_candidates`) among the given ``faces``."""
+
+    def __init__(
+        self,
+        planes: NDArray[np.float64],
+        face_shell: NDArray[np.int64],
+        meeting: NDArray[np.bool_],
+        faces: NDArray[np.int64],
+        radius: float,
+    ) -> None:
+        self.radius = radius
+        self._faces = faces
+        self._shell = face_shell[faces]
+        self._shell_count = len(meeting)
+        candidates = _near_plane_candidates(planes[faces], self._shell, meeting, radius)
+        # The triangles of shell k with a plane of shell j nearby, for every pair (k, j).
+        keys = self._shell[candidates[:, 0]] * self._shell_count + candidates[:, 1]
+        order = np.argsort(keys, kind="stable")
+        self._keys, self._candidates = keys[order], faces[candidates[order, 0]]
+
+    def __call__(self, k: int, j: int) -> NDArray[np.int64]:
+        """The triangles of shell ``k`` with a plane of shell ``j`` nearby."""
+        key = k * self._shell_count + j
+        first, last = np.searchsorted(self._keys, [key, key + 1])
+        selected: NDArray[np.int64] = self._candidates[first:last]
+        return selected
+
+    def of_shell(self, k: int) -> NDArray[np.int64]:
+        """All triangles of shell ``k``."""
+        selected: NDArray[np.int64] = self._faces[self._shell == k]
+        return selected
 
 
 def _near_plane_candidates(
@@ -1139,6 +1223,9 @@ def _together(areas: Sequence[SurfaceAttribution]) -> SurfaceAttribution:
         internal_area_m2=math.fsum(area.internal_area_m2 for area in areas),
         border_width_voxels=max(area.border_width_voxels for area in areas),
         bodies_known=all(area.bodies_known for area in areas),
+        unattributed_without_metal_m2=math.fsum(
+            area.unattributed_without_metal_m2 for area in areas
+        ),
     )
 
 
@@ -1168,30 +1255,34 @@ def _attribute(
     # A running sum per owner. Each area is added in the order of the samples, so the sums do
     # not depend on where the blocks begin.
     sums: list[dict[int, float]] = [{} for _ in label_arrays]
+    without_metal = [0.0] * len(label_arrays)
     for block in samples.blocks(_CHUNK):
         points = block.points
         if bodies is None:
             counted = None
         else:
             counted = ~bodies.second_copy(points, block.face)
-            points = points[counted]
+            points, faces, weights = points[counted], block.face[counted], block.weights[counted]
         cells = _SampleCells.of(points, origin, spacing, shape)
         ranges = _label_ranges_around(label_arrays, cells.cells, shape)
-        for labels, around, area in zip(label_arrays, ranges, sums, strict=True):
+        for k, (labels, around, area) in enumerate(zip(label_arrays, ranges, sums, strict=True)):
             owner = _owners(labels, around, points, cells, origin, spacing, shape)
-            if counted is not None:
+            if counted is not None and bodies is not None:
+                lost = np.flatnonzero(owner == 0)
+                bare = lost[bodies.without_metal(points[lost], faces[lost])]
+                without_metal[k] += float(weights[bare].sum())
                 own = owner
                 owner = np.full(len(counted), _INTERNAL, dtype=np.int64)
                 owner[counted] = own
             owners, position = np.unique(owner, return_inverse=True)
-            partial = np.array([area.get(k, 0.0) for k in owners.tolist()])
+            partial = np.array([area.get(label, 0.0) for label in owners.tolist()])
             np.add.at(partial, position.ravel(), block.weights)
             area.update(zip(owners.tolist(), partial.tolist(), strict=True))
     for area in sums:
         area[_INTERNAL] = area.get(_INTERNAL, 0.0) + cut_away
     return tuple(
-        _attribution(grid, labels, area, samples, edge, total_area, bodies, bodies_known)
-        for labels, area in zip(label_arrays, sums, strict=True)
+        _attribution(grid, labels, area, bare_m2, samples, edge, total_area, bodies, bodies_known)
+        for labels, area, bare_m2 in zip(label_arrays, sums, without_metal, strict=True)
     )
 
 
@@ -1199,6 +1290,7 @@ def _attribution(
     grid: VoxelGrid,
     label_array: NDArray[np.integer[Any]],
     sums: dict[int, float],
+    without_metal_m2: float,
     samples: _SurfaceSamples,
     edge: float,
     total_area: float,
@@ -1220,6 +1312,7 @@ def _attribution(
         internal_area_m2=internal_area,
         border_width_voxels=border_width,
         bodies_known=bodies_known,
+        unattributed_without_metal_m2=min(without_metal_m2, unattributed),
     )
 
 

@@ -1,0 +1,7 @@
+"""Write whole.stl and half.stl (O24_plate_block, cut at y = 0) for ``mrf solidify``."""
+
+import castings as c
+
+whole = c.fuse(c.box((-100, -60, 0), (200, 120, 30)), c.box((-30, -30, 30), (60, 60, 50)))
+c.mesh(whole).export("whole.stl")
+c.mesh(c.cut(whole, c.box((-200, 0, -10), (400, 200, 200)))).export("half.stl")

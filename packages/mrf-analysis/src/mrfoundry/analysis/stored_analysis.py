@@ -15,14 +15,21 @@ An analysis of the same model file can also have been calculated in another size
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final
 
 from mrfoundry.analysis.modulus import (
+    CASTING_NAME,
+    CASTING_REGION,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
+    MODULUS_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
@@ -43,6 +50,7 @@ __all__ = [
     "predates_grid_checks",
     "predates_triangle_repair",
     "turned_since_stored",
+    "with_casting_named",
     "without_unturned_triangles",
 ]
 
@@ -79,6 +87,20 @@ _TURNED_NOW_ADVICE: Final = (
     f"an analysis by this version gives this warning too, {FINER_INPUT_ADVICE}"
 )
 """What stands instead of it when the import turns the triangles today."""
+
+_OLD_CASTING_NAME: Final = re.compile(rf"\bregion {CASTING_REGION}\b")
+"""What the warnings of the modulus of the casting called it before issue #2641."""
+
+_CASTING_NAME_QUANTITIES: Final = frozenset(
+    {
+        MODULUS_SURFACE_QUANTITY,
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        MODULUS_VOLUME_QUANTITY,
+    }
+)
+"""Quantities of the warnings of a modulus that say which one it is."""
 
 
 _SIZE_MARGIN_VOXELS: Final = 1.0
@@ -230,6 +252,20 @@ def _without_repair_advice(warning: AnalysisWarning) -> AnalysisWarning:
         return warning
     message = message.removesuffix(_REPAIR_FIRST_ADVICE) + _TURNED_NOW_ADVICE
     return warning.model_copy(update={"message": message})
+
+
+def with_casting_named(stored: Iterable[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
+    """``stored`` with the casting named as in the warnings of today.
+
+    Earlier versions called it "region 1", which reads like zone 1, and the warnings of a casting
+    with one zone would be listed twice. A stored analysis has only the modulus of the casting.
+    """
+    return tuple(
+        w.model_copy(update={"message": _OLD_CASTING_NAME.sub(CASTING_NAME, w.message, count=1)})
+        if w.quantity in _CASTING_NAME_QUANTITIES
+        else w
+        for w in stored
+    )
 
 
 def _is_about_orientation(warning: AnalysisWarning) -> bool:

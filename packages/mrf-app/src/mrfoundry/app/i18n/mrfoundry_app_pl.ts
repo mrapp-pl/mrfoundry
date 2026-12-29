@@ -1111,6 +1111,10 @@
         <translation>Żaden środek woksela nie leży wewnątrz bryły; rozmiar woksela jest zbyt duży.</translation>
     </message>
     <message>
+        <source>The thinnest-wall estimate is unreliable: the cell limit stopped the refinement of the voxel grid. Give the thinnest wall thickness explicitly.</source>
+        <translation>Szacunek najcieńszej ścianki jest niepewny: limit liczby komórek zatrzymał zagęszczanie siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined. Give the thinnest wall thickness or the voxel spacing explicitly.</source>
         <translation>Szacunek najcieńszej ścianki jest niepewny: nie ustalił się przy zagęszczaniu siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki albo rozmiar woksela.</translation>
     </message>
@@ -1317,6 +1321,10 @@
     <message>
         <source>The height of the mold above the open top was not given, so the sand thickness sets it: {height} mm above the highest open top. If the open top is level with the mold, the metal freezes sooner in the calculation than in reality. Give the real height of the mold above the open top.</source>
         <translation>Nie podano wysokości formy nad otwartą powierzchnią metalu, więc wyznacza ją grubość masy: {height} mm nad najwyższą otwartą powierzchnią. Jeśli otwarta powierzchnia jest na poziomie wierzchu formy, metal krzepnie w obliczeniach szybciej niż w rzeczywistości. Podaj rzeczywistą wysokość formy nad otwartą powierzchnią metalu.</translation>
+    </message>
+    <message>
+        <source>The model of the casting holds {count} separate bodies. They have one common solidification time, that of the last one, so a body that is solid earlier does not show. If they belong to one casting, join them in CAD, and delete stray fragments. If they are separate castings, every riser is compared with that one time: it can be reported as solid before the casting although its own casting was solid first. A results file has the time of every voxel.</source>
+        <translation>Model odlewu zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać bryły, która zakrzepła wcześniej. Jeśli należą do jednego odlewu, połącz je w programie CAD, a zbędne fragmenty usuń. Jeśli to osobne odlewy, każdy nadlew jest porównywany z tym jednym czasem: program może podać, że nadlew zakrzepł przed odlewem, choć jego własny odlew zakrzepł pierwszy. Plik wyników zawiera czas każdego woksela.</translation>
     </message>
     <message>
         <source>The model of riser {name} holds {count} separate bodies. They have one common solidification time, that of the last one, so a riser that is solid earlier does not show. Give each riser a file of its own.</source>
@@ -1545,6 +1553,10 @@
     <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>Up to {share} % of the cooling surface of the solidification modulus has no voxel of the casting nearby and is not counted, because it has no metal on either side, whatever the voxel spacing: a part of the model is turned inside out, voids overlap, or a void reaches the outside of its body. The modulus is wrong where a part is turned inside out. Repair such a part in CAD.</source>
+        <translation>Do {share} % powierzchni oddawania ciepła modułu krzepnięcia nie ma w pobliżu woksela odlewu i nie jest liczone, bo nie ma tam metalu po żadnej stronie, niezależnie od rozmiaru woksela: część modelu jest wywrócona na drugą stronę, pustki nachodzą na siebie albo pustka sięga na zewnątrz swojej bryły. Moduł jest błędny tam, gdzie część jest wywrócona na drugą stronę. Popraw taką część w programie CAD.</translation>
     </message>
     <message>
         <source>The solidification modulus is unreliable: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted. The triangles of the model are not consistently oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, and the modulus can be too large or too small. Repair the orientation in CAD.</source>

@@ -168,6 +168,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Height of the mold above an open top not given | `mrfoundry.workflow.solidification` | `mold_height_above_open_top_m` | `test_the_mold_can_end_level_with_an_open_top` |
 | Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
+| The model of the casting holds several separate bodies, which get one time | `mrfoundry.workflow.solidification` | `separate_bodies_in_casting` | `test_two_castings_in_one_model_give_a_warning` |
 | The model of one riser holds several separate bodies, which get one time | `mrfoundry.workflow.solidification` | `separate_bodies_in_riser` | `test_separate_risers_in_one_model_give_one_warning_per_model` |
 | Symmetry plane in the mold, so it does not cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_in_the_mold_gives_a_warning` |
 | An observer failed after the last step, so its results are missing | `mrfoundry.workflow.solidification` | `solidification_observer_failed` | `test_an_observer_that_fails_after_the_last_step_does_not_lose_the_run` |
@@ -200,7 +201,7 @@ for body in run.bodies:
 - The casting comes first, then the other metal bodies in the order of the inputs. Chills, sleeves and cores are not in the list.
 - The volume is that of the voxels the body keeps. A voxel where two bodies overlap belongs to one of them only, so the volume can be smaller than that of the drawn body.
 - The time is `None` when part of the body was not solid at the end of the run, or when it has no voxel (`volume_m3` is 0; the run warns about it).
-- Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own; the run warns when one riser model holds several bodies.
+- Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own; the run warns when the model of the casting or of one riser holds several bodies. Bodies that touch, or that a runner in the same model joins, count as one.
 
 `compare_risers_with_casting` tells which was solid first, each riser or the last voxel of the casting:
 
@@ -218,6 +219,7 @@ print(RISER_COMPARISON_LIMITS)
 It is not a verdict:
 
 - It compares with the whole casting, not with the part that the riser is meant to feed. A small riser on a thin part can be solid before a thick part that belongs to another riser, and still do its work.
+- When the casting model holds several castings, it compares with the last of them. A riser can then be `before` the casting although its own casting was solid first. The run warns about such a model.
 - A small difference can come from the voxel grid alone, and so can its sign, because a riser and the casting get a little more or less volume in voxels than they are drawn with. Repeat the run with a smaller voxel.
 - It does not cover the riser necks, the feeding distance or centerline porosity. A riser that is solid after the casting can still fail to feed it, for example because its neck froze early.
 

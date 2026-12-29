@@ -60,8 +60,9 @@ Cancelling
 ----------
 
 ``check_cancelled`` is called before every stage and before every time step, those of the trial
-included (ADR 0018), and during the search for separate bodies in a riser. It raises to stop the
-run; the exception reaches the caller unchanged. Any other single stage or step is not interrupted.
+included (ADR 0018), and during the search for separate bodies in the casting or a riser. It
+raises to stop the run; the exception reaches the caller unchanged. Any other single stage or step
+is not interrupted.
 
 Progress and stopping
 ---------------------
@@ -213,6 +214,7 @@ __all__ = [
     "PROFILE_MATERIALS_QUANTITY",
     "RISER_COMPARISON_LIMITS",
     "RUN_BYTES_PER_CELL",
+    "SEPARATE_CASTINGS_QUANTITY",
     "SEPARATE_RISERS_QUANTITY",
     "STAGE_MATERIAL_DOMAIN",
     "STAGE_RUN_ESTIMATE",
@@ -336,6 +338,9 @@ MOLD_HEIGHT_QUANTITY: Final = "mold_height_above_open_top_m"
 
 UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
 """Quantity of the warning that a side has no sand, but the casting does not reach it."""
+
+SEPARATE_CASTINGS_QUANTITY: Final = "separate_bodies_in_casting"
+"""Quantity of the warning that the casting consists of separate bodies, which share one time."""
 
 SEPARATE_RISERS_QUANTITY: Final = "separate_bodies_in_riser"
 """Quantity of the warning that one riser consists of separate bodies, which share one time."""
@@ -1150,7 +1155,7 @@ def prepare_solidification(
     )
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
-    separate_risers = _separate_risers_warnings(inputs.bodies, check_cancelled)
+    separate = _separate_bodies_warnings(bodies, check_cancelled)
 
     stages.start(STAGE_RUN_ESTIMATE)
     estimate, input_warnings = _estimate(
@@ -1163,7 +1168,7 @@ def prepare_solidification(
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
-        *(_rule_warning(w) for w in separate_risers),
+        *(_rule_warning(w) for w in separate),
         # Those of the solver, in its order: the result has them again, and each only once.
         *(_rule_warning(w) for w in (*domain.warnings, *input_warnings)),
     ]
@@ -2161,19 +2166,19 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
     )
 
 
-def _separate_risers_warnings(
+def _separate_bodies_warnings(
     bodies: Sequence[MoldAssemblyBody], check_cancelled: CancelCheck | None = None
 ) -> tuple[RuleWarning, ...]:
-    """Risers whose surface holds more than one separate body: they get one time (#2699).
+    """Castings and risers whose surface holds more than one separate body: they get one time.
 
-    A gating system often has several bodies, so it gives no warning. Neither does a surface that
-    is not consistently oriented, because its bodies cannot be told apart reliably. A shell that
-    is on average thinner than twice the contact tolerance of ``mrf-geometry`` (a stray sheet)
-    holds no metal. It does not count, and it does not join two bodies that it touches.
+    A gating system often has several bodies, so it gives no warning (#2699, #3007). Neither does a
+    surface that is not consistently oriented, because its bodies cannot be told apart reliably. A
+    shell that is on average thinner than twice the contact tolerance of ``mrf-geometry`` (a stray
+    sheet) holds no metal. It does not count, and it does not join two bodies that it touches.
     """
     warnings = []
     for body in bodies:
-        if body.role is not BodyRole.RISER:
+        if body.role not in (BodyRole.CASTING, BodyRole.RISER):
             continue
         if check_cancelled is not None:
             check_cancelled()
@@ -2195,6 +2200,24 @@ def _separate_risers_warnings(
         label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
         count = int(label.max()) + 1
         if count < 2:
+            continue
+        if body.role is BodyRole.CASTING:
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=SEPARATE_CASTINGS_QUANTITY,
+                    value=float(count),
+                    message=(
+                        f"the model of the casting holds {count} separate bodies. They have one "
+                        "common solidification time, that of the last one, so a body that is solid "
+                        "earlier does not show. If they belong to one casting, join them in CAD, "
+                        "and delete stray fragments. If they are separate castings, every riser is "
+                        "compared with that one time: it can be reported as solid before the "
+                        "casting although its own casting was solid first. A results file has the "
+                        "time of every voxel"
+                    ),
+                )
+            )
             continue
         warnings.append(
             RuleWarning(
