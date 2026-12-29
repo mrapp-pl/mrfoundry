@@ -139,7 +139,10 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
 ## Read the result
 
 - `result:` says first whether the run is complete. After `INCOMPLETE` the times below it are not those
-  of the whole casting.
+  of the whole casting. Look for the warning `the grid may be too coarse ...` before you give a later
+  `end_time_s`: too large voxels make the metal freeze too late, and then a later end only costs time.
+  The warning names a freezing time: only a casting that takes longer than that can do with your
+  voxels.
 - `all metal solid after:` is the time from the full mold until the last metal is solid.
 - `casting:` and a line `body ...:` for each riser and the gating system have the time of that body. A
   riser that is solid before the casting can no longer feed it, and a line `note on body ...:` says so. It
@@ -369,4 +372,4 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 | `bodies touch on the grid although the model has a gap` | The drawing leaves a gap that is narrower than a voxel, and the simulation closes it: a riser above it feeds the casting as if they were one piece. The message gives the width of the gap. If the bodies are meant to touch, close the gap in the drawing. |
 | `the metal cannot freeze` or `the metal cannot become fully solid` | The mold starts so hot that nothing can take the heat of the metal away. Often the pouring temperature was written in `mold_temperature_k`. A larger `end_time_s` does not help. If the mold really is that hot, give the side that cools it its condition (`[outer.sides...]`). |
 | `the outer mold cells warmed by up to ... K` | There are two reasons. With an open top, check first that the upper side of the mold has its condition ([step 2](#step-2-write-the-input-file)): a larger `sand_thickness_m` does not help there, because `mold_above_open_top_m` replaces it on that side. Otherwise the sand around the metal is too thin: give a larger `sand_thickness_m`. |
-| `all metal solid after: not reached` | The run ended first: give a larger `end_time_s`, unless a warning says that the metal cannot freeze. |
+| `all metal solid after: not reached` | The run ended first. If there is a warning `the grid may be too coarse ...`, smaller voxels can be the answer ([Read the result](#read-the-result)). Otherwise give a larger `end_time_s`, unless a warning says that the metal cannot freeze. |

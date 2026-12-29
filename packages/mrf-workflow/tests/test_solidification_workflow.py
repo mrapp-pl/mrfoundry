@@ -1773,6 +1773,51 @@ def test_a_coarse_grid_reaches_the_result() -> None:
 def test_a_thin_heated_layer_reaches_the_result() -> None:
     settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
     assert "heated_mold_layer_voxels" in _warned(settings=settings, spacing_m=0.01)
+    # An unfinished run says so as well: the coarse grid can be what makes the metal freeze late.
+    unfinished = RunSettings(end_time_s=1.0, stop_when_solid=True)
+    found = _warned(settings=unfinished, spacing_m=0.01)
+    assert {"heated_mold_layer_voxels", "metal_not_solid_volume_m3"} <= found
+
+
+_CUBE_40 = ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04))
+
+
+@pytest.mark.parametrize(
+    ("boxes", "quantity"),
+    [
+        # A fin of 0.5 mm.
+        ([_CUBE_40, ((0.04, 0.0, 0.0213), (0.08, 0.04, 0.0218))], "unresolved_surface_fraction"),
+        # A slot of 0.2 mm in one body.
+        (
+            [
+                _CUBE_40,
+                ((0.04, 0.0, 0.0), (0.0402, 0.04, 0.01)),
+                ((0.0402, 0.0, 0.0), (0.08, 0.04, 0.04)),
+            ],
+            "unresolved_gap_fraction",
+        ),
+        # Two bodies 0.2 mm apart: only the domain gives this one.
+        ([_CUBE_40, ((0.0402, 0.0, 0.0), (0.08, 0.04, 0.04))], "unresolved_gap_fraction"),
+        # A flange of 14 mm: the grid goes on with a denser grid to use, the domain does not.
+        (
+            [((0.0, 0.0, 0.0), (0.1, 0.1, 0.03)), ((0.1, 0.0, 0.005), (0.108, 0.1, 0.019))],
+            "thin_section_fraction",
+        ),
+    ],
+    ids=["missing fin", "closed slot", "closed gap", "thin flange"],
+)
+def test_a_casting_that_the_grid_does_not_resolve_is_reported_once(
+    boxes: list[Any], quantity: str
+) -> None:
+    union = t0.boxes_union_mesh(boxes)
+    mesh = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+    prepared = prepare_solidification(mesh, inputs(spacing_m=0.005))
+    [warning] = [w for w in prepared.warnings if w.quantity == quantity]
+    assert warning.message.startswith("body 'casting': ")
+    if quantity == "thin_section_fraction":
+        assert "; a denser grid with voxel edges of at most" in warning.message
+    [again] = [w for w in prepared.run().warnings if w.quantity == quantity]
+    assert again == warning
 
 
 def test_a_small_mold_box_reaches_the_result() -> None:

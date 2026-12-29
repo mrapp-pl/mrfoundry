@@ -1323,9 +1323,10 @@ def prepare_solidification(
     )
     stages.stop()
 
+    domain, on_grid = _casting_checked_once(domain, grid.warnings)
     warnings = [
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
-        *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
+        *(_rule_warning(w) for w in (*given.warnings, *on_grid)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
         *(_rule_warning(w) for w in separate),
@@ -1435,6 +1436,31 @@ def _finer_grid(
         or w.value < enough_m
     )
     return replace(grid, spacing_mode="auto", warnings=warnings)
+
+
+def _casting_checked_once(
+    domain: GeneratedMaterialDomain, on_grid: Sequence[RuleWarning]
+) -> tuple[GeneratedMaterialDomain, list[RuleWarning]]:
+    """The domain and the warnings of the grid without those that both give for the casting.
+
+    The domain checks the casting on the same grid again and puts its name in front. The text of
+    the grid can go on with a denser grid to use, so the domain takes that text: the solver gives
+    the warnings of the domain with its result.
+    """
+    left = list(on_grid)
+    warnings = []
+    for warning in domain.warnings:
+        same = [
+            w
+            for w in left
+            if f"body {CASTING_BODY_NAME!r}: {w.message}".startswith(warning.message)
+        ]
+        for w in same[:1]:
+            left.remove(w)
+            named = f"body {CASTING_BODY_NAME!r}: {w.message}"
+            warning = warning.model_copy(update={"message": named})
+        warnings.append(warning)
+    return replace(domain, warnings=tuple(warnings)), left
 
 
 def _coarser_grid(
