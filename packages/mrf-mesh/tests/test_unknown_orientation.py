@@ -61,13 +61,16 @@ def test_a_repaired_body_that_touches_does_not_leave_an_overlap_empty() -> None:
         trimesh.creation.box(bounds=[(0.0, 0.0, 0.0), (0.12, 0.08, 0.04)]),
         trimesh.creation.box(bounds=[(0.1, 0.02, 0.01), (0.18, 0.06, 0.03)]),
     ]
-    model = trimesh.util.concatenate([*blocks, riser])
-    faces = np.array(model.faces)
+    parts = [*blocks, riser]
+    points_m = np.vstack([part.vertices for part in parts])
+    offsets = np.cumsum([0, *(len(part.vertices) for part in parts[:-1])])
+    sound_faces = np.vstack([p.faces + offset for p, offset in zip(parts, offsets, strict=True)])
+    faces = sound_faces.copy()
     faces[-len(riser.faces) + 1 :: 4] = faces[-len(riser.faces) + 1 :: 4, ::-1]
     for rotation in Rotation.random(5, random_state=np.random.default_rng(31)):
-        points_mm = (rotation.apply(model.vertices) * 1000.0).astype(np.float32)
+        points_mm = (rotation.apply(points_m) * 1000.0).astype(np.float32)
         vertices = points_mm.astype(np.float64) / 1000.0
-        sound = SurfaceMesh.from_arrays(vertices, model.faces, merge_vertices=False)
+        sound = SurfaceMesh.from_arrays(vertices, sound_faces, merge_vertices=False)
         turned = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
         repaired = orient_triangles(turned).mesh
         grid = generate_voxel_grid(repaired, 4e-3).grid
