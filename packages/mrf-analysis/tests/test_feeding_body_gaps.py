@@ -8,6 +8,7 @@ layer of centers and is below the two voxel edges up to which bodies are near.
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Collection
 
 import numpy as np
@@ -31,6 +32,7 @@ from mrfoundry.analysis.feeding import (
     FEEDING_RISER_GAP_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
     FeedingAnalysis,
+    _across_gap_text,
     _gaps_along,
     feeding_routes,
 )
@@ -47,7 +49,7 @@ from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
-from mrfoundry.mesh.near_bodies import NearBodies, near_bodies
+from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS, NearBodies, near_bodies
 
 H = 0.004
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
@@ -86,6 +88,12 @@ def _without_gaps(analysis: HotSpotAnalysis, risers: tuple[int, ...]) -> Feeding
     return feeding_routes(dataclasses.replace(analysis, field=bare), risers)
 
 
+def _places_mm(message: str) -> list[tuple[float, ...]]:
+    """The places that a message gives, in millimeters."""
+    found = re.findall(r"at \((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\) mm", message)
+    return [tuple(float(value) for value in place) for place in found]
+
+
 def _assert_same_numbers(feeding: FeedingAnalysis, bare: FeedingAnalysis) -> None:
     for route, other in zip(feeding.routes, bare.routes, strict=True):
         assert other.gaps == ()
@@ -115,6 +123,7 @@ def test_a_neck_in_the_gap_between_two_cubes() -> None:
     assert warning.quantity == FEEDING_ACROSS_GAP_QUANTITY
     assert warning.value == route.max_deficit_m
     assert "0.2 mm at (" in warning.message
+    assert _places_mm(warning.message) == [pytest.approx((40.1, 34.0, 20.0), abs=4.0)]
     assert "at the neck between zones 2 and 1" in warning.message
     assert "merge them in CAD" in warning.message
     assert "pad the necks" not in warning.message
@@ -214,6 +223,7 @@ def test_an_unfed_zone_names_the_riser_that_the_grid_kept_apart() -> None:
     (warning,) = near.warnings
     assert warning.quantity == FEEDING_UNFED_ZONE_QUANTITY
     assert f"riser zone {high} lies behind a gap of 5 mm at" in warning.message
+    assert _places_mm(warning.message) == [pytest.approx((20.0, 20.0, 87.5), abs=4.0)]
     far = feeding.route(low)
     assert far is not None
     assert far.kept_apart is not None
@@ -249,6 +259,13 @@ def test_a_riser_that_does_not_touch_is_named_when_every_zone_has_a_riser() -> N
     assert [w.quantity for w in feeding.warnings] == [FEEDING_RISER_GAP_QUANTITY] * 2
     assert [w.value for w in feeding.warnings] == [gap.gap_m for gap in feeding.riser_gaps]
     text = " ".join(w.message for w in feeding.warnings)
+    places = {round(p[0], -1): p for p in _places_mm(text)}
+    assert places == {
+        20.0: pytest.approx((20.0, 20.0, 40.1), abs=4.0),
+        100.0: pytest.approx((100.0, 20.0, 42.5), abs=4.0),
+    }
+    low, high = gaps[5.0].zones
+    assert f"zones {low} and {high} lie on the two sides of a gap between two separate" in text
     assert "0.2 mm at (" in text
     assert "which the voxel grid joined" in text
     assert "5 mm at (" in text
@@ -528,6 +545,44 @@ def test_a_zone_cut_off_by_a_gap_on_the_fine_grid_only_names_the_gap() -> None:
         assert other.quantity == FEEDING_FED_ON_ONE_GRID_QUANTITY
 
 
+def test_a_zone_cut_off_by_a_gap_on_the_coarse_grid_only_names_the_gap() -> None:
+    """Two cubes with a gap from x = 40.6 to 41.4 mm: voxels of 2 mm have a center at 41 mm in it,
+    voxels of 1 mm have centers at 40.5 and 41.5 mm and join the cubes."""
+    mesh = _mesh(
+        (((0.0, 0.0, 0.0), (0.0406, 0.04, 0.04)),), (((0.0414, 0.028, 0.0), (0.082, 0.068, 0.04)),)
+    )
+    grids = [find_hot_spots(distance_field_m(generate_voxel_grid(mesh, h))) for h in (0.002, 0.001)]
+    comparison = compare_feeding_routes(feeding_routes(grids[0], [1]), compare_hot_spots(*grids))
+    (route,) = comparison.routes
+    assert not route.coarse.fed
+    assert route.fine.gaps
+    assert route.warning is not None
+    assert route.warning.quantity == FEEDING_GAP_ON_ONE_GRID_QUANTITY
+    assert route.warning.value == pytest.approx(0.0008, rel=0.01)
+    assert "joins at h/2 and keeps apart at h; if they form one casting" in route.warning.message
+    # The widest of several gaps is the one to look at first.
+    (gap,) = route.fine.gaps
+    wide = dataclasses.replace(gap, gap_m=0.003, bodies=(7, 8))
+    more = dataclasses.replace(route, fine=dataclasses.replace(route.fine, gaps=(gap, wide)))
+    widest = _route_warning(more, frozenset())
+    assert widest is not None
+    assert widest.value == 0.003
+
+
+def test_a_route_across_many_gaps_lists_the_first_and_counts_the_rest() -> None:
+    gaps = tuple(
+        RouteGap((1,), 1e-4 * k, (0.01 * k, 0.0, 0.0), (0, k))
+        for k in range(1, MAX_LISTED_PAIRS + 4)
+    )
+    whole = _across_gap_text((2, 1), gaps[:MAX_LISTED_PAIRS])
+    assert len(_places_mm(whole)) == MAX_LISTED_PAIRS
+    assert "more" not in whole
+    text = _across_gap_text((2, 1), gaps)
+    assert _places_mm(text) == _places_mm(whole)
+    assert "; and 3 more):" in text
+    assert f"leads across {MAX_LISTED_PAIRS + 3} gaps" in text
+
+
 def test_bodies_that_a_third_one_joins_can_have_their_neck_at_an_edge_of_voxels() -> None:
     """Two blocks, 0.2 mm apart in x and in y, face each other only across an edge. A plate 0.2 mm
     below both makes one piece of them on the grid, so the hot spot analysis finds a neck at the
@@ -656,6 +711,150 @@ def test_a_route_across_two_gaps_gives_both_from_the_zone_to_the_riser() -> None
     assert [round(gap.place_m[0] > 0.08) for gap in route.gaps] == [0, 1]
     assert all(gap.gap_m == pytest.approx(2e-4, rel=0.01) for gap in route.gaps)
     assert "leads across 2 gaps between separate bodies" in route.warnings[0].message
+
+
+CHAIN_GAP_M = 2e-4
+
+
+def chain_of_blocks(seed: int) -> list[Box]:
+    """Three to five blocks of 20 mm to 60 mm in random directions, each 0.2 mm from the one before
+    it and at least 10 mm from all others. They begin away from the origin."""
+    rng = np.random.default_rng(seed)
+    low = rng.uniform(-0.1, 0.1, 3)
+    blocks = [(low, low + rng.uniform(0.02, 0.06, 3))]
+    length = int(rng.integers(3, 6))
+    while len(blocks) < length:
+        low, high = blocks[-1]
+        size = rng.uniform(0.02, 0.06, 3)
+        axis = int(rng.integers(3))
+        # They face each other over at least 60 % of the smaller one.
+        share = np.minimum(size, high - low)
+        start = rng.uniform(low + 0.6 * share - size, high - 0.6 * share)
+        start[axis] = (
+            high[axis] + CHAIN_GAP_M if rng.random() < 0.5 else low[axis] - CHAIN_GAP_M - size[axis]
+        )
+        free = all(
+            np.any((start >= other[1] + 0.01) | (start + size <= other[0] - 0.01))
+            for other in blocks[:-1]
+        )
+        if free:
+            blocks.append((start, start + size))
+    return [(tuple(low.tolist()), tuple(high.tolist())) for low, high in blocks]
+
+
+@pytest.mark.parametrize("seed", [6, 7, 8, 9, 10, 12, 19, 22, 23, 26, 124, 146, 261])
+def test_a_route_along_a_chain_of_blocks_names_every_gap_it_crosses(seed: int) -> None:
+    """The way from one block to another is the only one there is, so the gaps on it, their order
+    and the faces they lie between follow from the drawing."""
+    blocks = chain_of_blocks(seed)
+    analysis = _analyze(*((block,) for block in blocks))
+    corners_m = np.array(blocks)
+    # A gap that holds a voxel center stays open on the grid.
+    apart = set()
+    for k in range(1, len(blocks)):
+        low, high = corners_m[k - 1 : k + 1, 0].max(axis=0), corners_m[k - 1 : k + 1, 1].min(axis=0)
+        (axis,) = np.flatnonzero(low > high)
+        centers_m = np.asarray(analysis.field.grid.centers_m(int(axis)))
+        # Not so near to a face that the tiny shift of the sampled points decides.
+        assert np.abs(centers_m[:, None] - [high[axis], low[axis]]).min() > 1e-5
+        if np.any((centers_m > high[axis]) & (centers_m < low[axis])):
+            apart.add((k - 1, k))
+    hot_m = np.array([spot.position_m for spot in analysis.hot_spots])
+    outside_m = np.maximum(corners_m[:, 0] - hot_m[:, None], hot_m[:, None] - corners_m[:, 1])
+    block_of = np.argmin(outside_m.max(axis=2), axis=1)
+    zones = range(1, len(hot_m) + 1)
+    routes = [
+        (riser, route) for riser in zones for route in feeding_routes(analysis, [riser]).routes
+    ]
+    assert len(routes) == len(zones) * (len(zones) - 1) > 0
+    for riser, route in routes:
+        start, end = int(block_of[route.zones[0] - 1]), int(block_of[riser - 1])
+        step = 1 if start < end else -1
+        crossed = [(min(k, k + step), max(k, k + step)) for k in range(start, end, step)]
+        if broken := [pair for pair in crossed if pair in apart]:
+            assert not route.fed
+            assert route.kept_apart is not None
+            assert route.kept_apart.bodies in broken
+            assert route.kept_apart.gap_m == pytest.approx(CHAIN_GAP_M, rel=0.01)
+            continue
+        assert route.fed
+        assert [gap.bodies for gap in route.gaps] == crossed
+        for gap in route.gaps:
+            assert gap.gap_m == pytest.approx(CHAIN_GAP_M, rel=0.01)
+            # Where the two blocks face each other, across the axis of the gap.
+            two = corners_m[list(gap.bodies)]
+            low, high = two[:, 0].max(axis=0), two[:, 1].min(axis=0)
+            (axis,) = np.flatnonzero(low > high)
+            place_m = np.array(gap.place_m)
+            assert place_m[axis] == pytest.approx(0.5 * (low + high)[axis], abs=0.75 * H)
+            across = np.delete(np.arange(3), axis)
+            assert np.all(place_m[across] > low[across])
+            assert np.all(place_m[across] < high[across])
+            steps = [route.zones.index(zone) for zone in gap.zones]
+            assert steps in ([steps[0]], [steps[0], steps[0] + 1])
+        named = [w.quantity == FEEDING_ACROSS_GAP_QUANTITY for w in route.warnings]
+        assert any(named) == bool(route.gaps)
+
+
+def test_a_riser_far_from_a_plate_joined_to_the_casting_is_measured_from_the_plate() -> None:
+    """The thin plate on the block has no hot spot of its own, and the grid joins it to the block.
+    The riser stands 20 mm from the plate and 26.2 mm from the block, and nearer to another block
+    on its other side. Each of the two blocks names it with its own gap."""
+    analysis = _analyze(
+        (((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)),),
+        (((0.0, 0.0, 0.05 + CHAIN_GAP_M), (0.05, 0.05, 0.0562)),),
+        (((0.0, 0.0, 0.0762), (0.05, 0.05, 0.1262)),),
+        (((0.0, 0.0, 0.1382), (0.05, 0.05, 0.1882)),),
+    )
+    assert len(analysis.hot_spots) == 3
+    casting, riser, other = (_zone_near(analysis, (0.025, 0.025, z)) for z in (0.02, 0.1, 0.16))
+    feeding = feeding_routes(analysis, [riser])
+    beside, route = feeding.route(other), feeding.route(casting)
+    assert beside is not None
+    assert beside.kept_apart is not None
+    assert beside.kept_apart.bodies == (2, 3)
+    assert beside.kept_apart.gap_m == pytest.approx(0.012, rel=0.01)
+    assert route is not None
+    assert route.kept_apart is not None
+    assert (route.kept_apart.zone, route.kept_apart.bodies) == (riser, (1, 2))
+    assert route.kept_apart.gap_m == pytest.approx(0.02, rel=0.01)
+    assert route.kept_apart.place_m == pytest.approx((0.025, 0.025, 0.0662), abs=H)
+    (warning,) = route.warnings
+    assert f"riser zone {riser} lies behind a gap of 20 mm at" in warning.message
+
+
+def test_the_gap_at_the_only_other_piece_is_given_once() -> None:
+    """The first two blocks meet over a part of their faces, with a riser on the lower one. The
+    third block, a riser, stands 5 mm above them: less than two voxel edges, so its gap is a near
+    one already."""
+    side = 0.04
+    top = side + CHAIN_GAP_M + side
+    analysis = _analyze(
+        (((0.0, 0.0, 0.0), (side, side, side)),),
+        (((0.02, 0.0, side + CHAIN_GAP_M), (0.02 + side, side, top)),),
+        (((0.02, 0.0, top + 0.005), (0.02 + side, side, top + 0.005 + side)),),
+    )
+    assert len(analysis.hot_spots) == 3
+    low = _zone_near(analysis, (0.02, 0.02, 0.02))
+    high = _zone_near(analysis, (0.04, 0.02, top + 0.025))
+    gaps = feeding_routes(analysis, sorted((low, high))).riser_gaps
+    (gap,) = [gap for gap in gaps if not gap.joined]
+    assert high in gap.zones
+    assert gap.gap_m == pytest.approx(0.005, rel=0.01)
+
+
+def test_the_place_of_a_gap_is_the_middle_of_a_long_contact() -> None:
+    """The contact of two long bars is equally wide along its middle line. The place given is the
+    middle of that line, not one of its ends."""
+    low = (0.3, 0.2, 0.1)
+    bars = [
+        (low, (0.5, 0.24, 0.14)),
+        ((0.3, 0.24 + CHAIN_GAP_M, 0.1), (0.5, 0.3, 0.14)),
+    ]
+    analysis = _analyze(*((bar,) for bar in bars))
+    (gap,) = feeding_routes(analysis, [1]).riser_gaps
+    assert gap.joined
+    assert gap.place_m == pytest.approx((0.4, 0.2401, 0.12), abs=1.01 * H)
 
 
 @pytest.mark.parametrize("on", ["h", "h/2"])
