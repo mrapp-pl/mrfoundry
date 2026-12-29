@@ -78,6 +78,7 @@ __all__ = [
     "OLD_DISTANCE_ANALYSIS_QUANTITY",
     "OTHER_SIZE_QUANTITY",
     "PADDING_NOTE",
+    "TURNED_CONVERGENCE_NOTE",
     "TURNED_SURFACE_REASON",
     "UNTURNED_TRIANGLES_QUANTITY",
     "OtherSize",
@@ -130,6 +131,14 @@ CONVERGENCE_NOTE: Final = (
 )
 """Shown with the convergence check of a field that was :func:`measured_to_voxel_centers`; the
 general warning (:func:`old_distance_analysis_warnings`) does not know of the check."""
+TURNED_CONVERGENCE_NOTE: Final = (
+    "the import now turns triangles that face the wrong way, which it did not do when the analysis "
+    "was stored, so the check can be about another shape: do not take its result for the hot "
+    "spots, necks and feeding routes of the stored analysis"
+)
+"""Shown right after a result of the convergence check when :func:`surface_turned_since_stored`:
+the check looks at the model as it is read today (issue #2908). The shape is another one where
+bodies overlap or touch; turned triangles of a body on its own do not change the voxel grid."""
 PADDING_NOTE: Final = (
     "the deficits come from the old distance field, so the padding of the necks can be too small"
 )
