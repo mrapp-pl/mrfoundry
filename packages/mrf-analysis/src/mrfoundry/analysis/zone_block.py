@@ -25,7 +25,12 @@ The block
    sharper than about 29 degrees counts as a thin wall.
 
 The surface and the volume are split like those of the zones, with the rest of the solid as a
-region of its own (:func:`attribute_zones_and_blocks`).
+region of its own (:func:`attribute_zones_and_blocks`). A wall thinner than a voxel can have no
+voxel, so the block cannot leave it out. Its surface is far from every voxel and does not count for
+the block, but it does for the zone (issue #2528); its metal counts for both. On 7 made-up castings
+with walls of 3 and 4 mm and voxels of 8 to 15 mm, the modulus of the block was 4.5 % below to 5.2 %
+above that at 1.5 mm wherever both grids gave the same zones. It was three times as high for a housing whose floor of 6 mm had no voxel at
+15 mm.
 
 The numbers are our own choices for a numerical definition, not physical constants. Solids
 without a thin part (a cube, a plate, a disk, bars, cylinders, a prism with angles of 60 degrees,
@@ -353,6 +358,7 @@ def block_moduli(
         surface,
         parts.block_surface,
         parts.block_volumes,
+        with_far_surface=False,
     )
 
 

@@ -133,7 +133,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Any, Final
 
@@ -154,6 +154,7 @@ from mrfoundry.geometry.shells import (
 )
 from mrfoundry.geometry.surface_mesh import CONTACT_FRACTION, SurfaceMesh, recorded_deflection_m
 from mrfoundry.mesh.body_parts import body_parts, divides_the_casting
+from mrfoundry.mesh.nearest_voxel import FAR_VOXELS, nearest_labels
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
@@ -323,6 +324,11 @@ class SurfaceAttribution:
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
             "Internal surface"). If not, the internal surface is part of the areas above. Also
             true for bodies that are apart from each other, which have no internal surface.
+        far_area_by_label_m2: The unattributed area by the region of the nearest voxel of the
+            casting, at any distance, as its metal is given to the regions. It is part of
+            ``unattributed_area_m2``, which also holds what belongs to no region: the area without
+            metal, the area beyond the grid and that nearest to a voxel without a label.
+            :meth:`with_far_surface` gives it to the regions.
     """
 
     area_by_label_m2: dict[int, float]
@@ -332,6 +338,7 @@ class SurfaceAttribution:
     border_width_voxels: float = 1.0
     bodies_known: bool = True
     unattributed_without_metal_m2: float = 0.0
+    far_area_by_label_m2: dict[int, float] = field(default_factory=dict)
 
     @property
     def casting_area_m2(self) -> float:
@@ -345,6 +352,25 @@ class SurfaceAttribution:
         if casting <= 0.0:
             return 0.0
         return self.unattributed_area_m2 / casting
+
+    def with_far_surface(self) -> SurfaceAttribution:
+        """The same with the area far from every voxel given to the region of the nearest one.
+
+        Only for a surface that is known to be that of the grid (module docstring).
+        """
+        if not self.far_area_by_label_m2:
+            return self
+        areas = dict(self.area_by_label_m2)
+        for label, area_m2 in self.far_area_by_label_m2.items():
+            areas[label] = areas.get(label, 0.0) + area_m2
+        rest_m2 = self.unattributed_area_m2 - math.fsum(self.far_area_by_label_m2.values())
+        return replace(
+            self,
+            area_by_label_m2=dict(sorted(areas.items())),
+            # Not below the part without metal, by the rounding of the sums.
+            unattributed_area_m2=max(rest_m2, self.unattributed_without_metal_m2),
+            far_area_by_label_m2={},
+        )
 
 
 def coarse_samples_warning(attribution: SurfaceAttribution) -> RuleWarning | None:
@@ -1212,12 +1238,9 @@ def attribute_label_arrays(
 
 def _together(areas: Sequence[SurfaceAttribution]) -> SurfaceAttribution:
     """The areas of the bodies of one casting added up."""
-    by_label: dict[int, float] = {}
-    for area in areas:
-        for label, area_m2 in area.area_by_label_m2.items():
-            by_label[label] = by_label.get(label, 0.0) + area_m2
     return SurfaceAttribution(
-        area_by_label_m2=dict(sorted(by_label.items())),
+        area_by_label_m2=_added_up([area.area_by_label_m2 for area in areas]),
+        far_area_by_label_m2=_added_up([area.far_area_by_label_m2 for area in areas]),
         unattributed_area_m2=math.fsum(area.unattributed_area_m2 for area in areas),
         total_area_m2=math.fsum(area.total_area_m2 for area in areas),
         internal_area_m2=math.fsum(area.internal_area_m2 for area in areas),
@@ -1227,6 +1250,14 @@ def _together(areas: Sequence[SurfaceAttribution]) -> SurfaceAttribution:
             area.unattributed_without_metal_m2 for area in areas
         ),
     )
+
+
+def _added_up(areas: Sequence[dict[int, float]]) -> dict[int, float]:
+    by_label: dict[int, float] = {}
+    for area in areas:
+        for label, area_m2 in area.items():
+            by_label[label] = by_label.get(label, 0.0) + area_m2
+    return dict(sorted(by_label.items()))
 
 
 def _attribute(
@@ -1256,6 +1287,7 @@ def _attribute(
     # not depend on where the blocks begin.
     sums: list[dict[int, float]] = [{} for _ in label_arrays]
     without_metal = [0.0] * len(label_arrays)
+    far = [_FarSurface(grid, labels) for labels in label_arrays]
     for block in samples.blocks(_CHUNK):
         points = block.points
         if bodies is None:
@@ -1267,10 +1299,18 @@ def _attribute(
         ranges = _label_ranges_around(label_arrays, cells.cells, shape)
         for k, (labels, around, area) in enumerate(zip(label_arrays, ranges, sums, strict=True)):
             owner = _owners(labels, around, points, cells, origin, spacing, shape)
+            lost = owner == 0
             if counted is not None and bodies is not None:
-                lost = np.flatnonzero(owner == 0)
-                bare = lost[bodies.without_metal(points[lost], faces[lost])]
+                candidates = np.flatnonzero(lost)
+                bare = candidates[bodies.without_metal(points[candidates], faces[candidates])]
                 without_metal[k] += float(weights[bare].sum())
+                lost[bare] = False
+            lost_near = lost[cells.near]
+            far[k].add(
+                cells.voxel[lost_near],
+                (block.weights if counted is None else weights)[cells.near[lost_near]],
+            )
+            if counted is not None:
                 own = owner
                 owner = np.full(len(counted), _INTERNAL, dtype=np.int64)
                 owner[counted] = own
@@ -1281,9 +1321,59 @@ def _attribute(
     for area in sums:
         area[_INTERNAL] = area.get(_INTERNAL, 0.0) + cut_away
     return tuple(
-        _attribution(grid, labels, area, bare_m2, samples, edge, total_area, bodies, bodies_known)
-        for labels, area, bare_m2 in zip(label_arrays, sums, without_metal, strict=True)
+        replace(
+            _attribution(
+                grid, labels, area, bare_m2, samples, edge, total_area, bodies, bodies_known
+            ),
+            far_area_by_label_m2=far_surface.by_label(),
+        )
+        for labels, area, bare_m2, far_surface in zip(
+            label_arrays, sums, without_metal, far, strict=True
+        )
     )
+
+
+class _FarSurface:
+    """Surface without a labeled voxel around it, by the region of the nearest voxel of the mask."""
+
+    def __init__(self, grid: VoxelGrid, labels: NDArray[np.integer[Any]]) -> None:
+        self._grid = grid
+        self._labels = labels
+        self._cells: list[NDArray[np.int64]] = []
+        self._areas: list[NDArray[np.float64]] = []
+        self._count = 0
+        self._sums: dict[int, float] = {}
+
+    def add(self, voxels: NDArray[np.int64], areas_m2: NDArray[np.float64]) -> None:
+        """Add samples by the voxel that holds each of them, shape ``(n, 3)``."""
+        if not len(voxels):
+            return
+        linear = np.ravel_multi_index(tuple(voxels.T), self._grid.shape)
+        cells, position = np.unique(linear, return_inverse=True)
+        self._cells.append(cells)
+        self._areas.append(np.bincount(position.ravel(), weights=areas_m2))
+        self._count += len(cells)
+        if self._count >= FAR_VOXELS:
+            self._look_up()
+
+    def _look_up(self) -> None:
+        cells, position = np.unique(np.concatenate(self._cells), return_inverse=True)
+        areas = np.bincount(position.ravel(), weights=np.concatenate(self._areas))
+        voxels = np.stack(np.unravel_index(cells, self._grid.shape), axis=1)
+        found, position = np.unique(
+            nearest_labels(self._grid, self._labels, voxels), return_inverse=True
+        )
+        for label, area in zip(
+            found.tolist(), np.bincount(position.ravel(), weights=areas).tolist(), strict=True
+        ):
+            self._sums[label] = self._sums.get(label, 0.0) + area
+        self._cells, self._areas, self._count = [], [], 0
+
+    def by_label(self) -> dict[int, float]:
+        """The area of each label; that nearest to a voxel without a label is left out."""
+        if self._count:
+            self._look_up()
+        return {label: area for label, area in sorted(self._sums.items()) if label != 0}
 
 
 def _attribution(
