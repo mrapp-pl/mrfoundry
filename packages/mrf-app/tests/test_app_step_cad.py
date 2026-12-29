@@ -52,8 +52,10 @@ def window(
     # modal "Unsaved changes" question and block the run. Answer it with Discard.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
-        created.set_language("en")
-        dispose_window(qapp, created)
+        try:
+            dispose_window(qapp, created)
+        finally:
+            created._switcher.set_language("en")
 
 
 @pytest.fixture
@@ -486,14 +488,18 @@ def _open_in_new_window(qapp: "QApplication", tmp_path: Path, project: Path) -> 
 
 
 @pytest.fixture
-def reopened(window: "MainWindow", qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def reopened(
+    window: "MainWindow",
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     """A window that opened a project with a stored solid created by another window."""
     project = tmp_path / "casting.mrcast"
     _create(window, _step_model(tmp_path), project)
     second = _open_in_new_window(qapp, tmp_path, project)
     yield second
-    second.close()
-    qapp.processEvents()
+    dispose_window(qapp, second)
 
 
 def test_opened_project_with_a_stored_solid_exports_a_valid_step(
@@ -522,6 +528,7 @@ def test_opened_project_without_a_solid_disables_export_step(
     qapp: "QApplication",
     tmp_path: Path,
     warnings_shown: list[tuple[str, str]],
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> None:
     project = tmp_path / "shell.mrcast"
     _create(window, _open_shell_step(tmp_path), project)
@@ -536,8 +543,7 @@ def test_opened_project_without_a_solid_disables_export_step(
         assert not (tmp_path / "out.step").exists()
         assert warnings_shown == []
     finally:
-        second.close()
-        qapp.processEvents()
+        dispose_window(qapp, second)
 
 
 def test_opened_project_asks_before_replacing_a_step_when_the_suffix_is_added(

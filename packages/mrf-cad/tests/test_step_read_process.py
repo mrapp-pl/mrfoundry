@@ -15,6 +15,7 @@ import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from multiprocessing import util
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,6 +34,7 @@ from mrfoundry.cad import (
     StepReadCrashError,
     StepReader,
     StepReadTimeoutError,
+    close_idle_step_readers,
     read_step,
     read_step_with_unit,
     shape_signature,
@@ -175,11 +177,115 @@ def test_an_absolute_path_is_read_when_the_working_directory_was_deleted(
 ) -> None:
     path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
     assert not read_step(path).IsNull()  # leaves an idle reader
+    _go_to_a_deleted_folder(tmp_path, monkeypatch)
+    assert not read_step(path).IsNull()
+
+
+def _go_to_a_deleted_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     gone = tmp_path / "gone"
     gone.mkdir()
     monkeypatch.chdir(gone)
     gone.rmdir()
-    assert not read_step(path).IsNull()
+
+
+@pytest.fixture
+def no_idle_reader(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The next read starts a reader process, as the first one of a program does."""
+    idle: list[_StepReader] = []
+    monkeypatch.setattr(step_read_process, "_idle_step_readers", idle)
+    yield
+    for reader in idle:
+        reader.close()
+
+
+@pytest.fixture
+def deleted_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The current folder is one that was deleted (#2813)."""
+    if sys.platform == "win32":
+        pytest.skip("Windows does not delete the current folder of a program")
+    _go_to_a_deleted_folder(tmp_path, monkeypatch)
+
+
+def _assert_in_the_deleted_folder() -> None:
+    """The program is still there, where a relative path names no file by accident."""
+    with pytest.raises(FileNotFoundError):
+        os.getcwd()
+    assert not step_read_process._CURRENT_FOLDER_LOCK.locked()
+
+
+@pytest.mark.usefixtures("no_idle_reader", "deleted_folder")
+def test_the_first_read_of_an_absolute_path_works_in_a_deleted_folder(tmp_path: Path) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    shape = read_step(path)
+    assert shape_signature(shape).volume_m3 == pytest.approx(0.1 * 0.2 * 0.3)
+    _assert_in_the_deleted_folder()
+
+
+@pytest.mark.usefixtures("no_idle_reader", "deleted_folder")
+@pytest.mark.parametrize("first_read", [True, False], ids=["first-read", "running-reader"])
+def test_a_relative_path_in_a_deleted_folder_does_not_name_another_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_read: bool
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    if not first_read:
+        assert not read_step(path).IsNull()  # leaves an idle reader
+    # On Linux ".." of a deleted folder still names its parent, so the caller finds the file. The
+    # reader is in another folder and would open another file.
+    relative = Path("..") / path.name
+    monkeypatch.setattr("mrfoundry.cad.step_io._existing_step_file", Path)
+    message = f"STEP file not found: {relative} (the path is relative"
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(message)}"):
+        read_step(relative)
+    # The reader was not asked, so it is kept.
+    assert len(step_read_process._idle_step_readers) == 1
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_failed_start_leaves_the_program_in_the_deleted_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(name: str) -> None:
+        assert os.getcwd() == os.sep
+        raise OSError("no process")
+
+    monkeypatch.setattr("multiprocessing.spawn.get_preparation_data", fail)
+    with pytest.raises(OSError, match="no process"):
+        _StepReader()
+    _assert_in_the_deleted_folder()
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_start_closes_its_descriptor_of_the_deleted_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if sys.platform == "win32":  # the fixture has skipped the test; this is for mypy
+        return
+    used: list[int] = []
+    go_to = os.fchdir
+
+    def recording_fchdir(descriptor: int) -> None:
+        used.append(descriptor)
+        go_to(descriptor)
+
+    monkeypatch.setattr(os, "fchdir", recording_fchdir)
+    with step_read_process._current_folder_for_start():
+        pass
+    assert len(used) == 1
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(used[0])
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_read_does_not_take_the_folder_of_a_start_for_the_current_one() -> None:
+    folders: list[str | None] = []
+    thread = threading.Thread(target=lambda: folders.append(step_read_process._current_folder()))
+    with step_read_process._current_folder_for_start():
+        assert os.getcwd() == os.sep
+        thread.start()
+        thread.join(0.2)
+        assert folders == []  # it waits
+    thread.join()
+    assert folders == [None]
 
 
 @pytest.mark.parametrize(
@@ -321,6 +427,105 @@ def test_a_script_with_a_main_guard_reads_the_file(tmp_path: Path) -> None:
     assert done.stdout.strip() == "6"
 
 
+# The reader process imports this script as ``__mp_main__`` before it runs any code of mrFOUNDRY. It
+# then sends itself the SIGINT that a Ctrl-C in a terminal sends to all processes of a program. The
+# handler is set because a process started with SIGINT ignored (``pytest &``) hands that on.
+_SCRIPT_INTERRUPTED_READER = f"""{_SCRIPT_START}
+import os, signal, threading
+
+if __name__ == "__mp_main__":
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    os.kill(os.getpid(), signal.SIGINT)
+    print("the reader goes on", flush=True)
+
+def read():
+    {_READ_AND_PRINT}
+if __name__ == "__main__":
+    # Joined: Python forgets the path of a script that has ended, and the reader needs it.
+    START
+"""
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signal mask")
+
+
+@posix_only
+@pytest.mark.parametrize(
+    "start",
+    ["read()", "thread = threading.Thread(target=read); thread.start(); thread.join()"],
+    ids=["main-thread", "worker-thread"],
+)
+def test_a_ctrl_c_during_its_start_does_not_reach_the_reader(tmp_path: Path, start: str) -> None:
+    _, done = _run_script(tmp_path, _SCRIPT_INTERRUPTED_READER.replace("START", start))
+    assert done.stderr == ""
+    assert done.stdout == "the reader goes on\n6\n"
+    assert done.returncode == 0
+
+
+@pytest.fixture
+def default_sigint() -> Iterator[None]:
+    """SIGINT raises ``KeyboardInterrupt``, also when the tests were started with it ignored."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, previous)
+
+
+@pytest.fixture
+def other_thread() -> Iterator[int]:
+    """The id of a waiting thread, which does not block SIGINT."""
+    end = threading.Event()
+    thread = threading.Thread(target=end.wait)
+    thread.start()
+    assert thread.ident is not None
+    yield thread.ident
+    end.set()
+    thread.join()
+
+
+@posix_only
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize("taken_by_another_thread", [False, True])
+def test_a_ctrl_c_while_a_reader_starts_interrupts_the_caller_and_leaves_no_reader(
+    monkeypatch: pytest.MonkeyPatch, other_thread: int, taken_by_another_thread: bool
+) -> None:
+    """The system gives the signal to any thread that does not block it."""
+    if sys.platform == "win32":  # for mypy
+        return
+    pids: list[int] = []
+    spawn = util.spawnv_passfds
+
+    def interrupt_from_another_thread() -> None:
+        noted, note = os.pipe()
+        os.set_blocking(note, False)
+        previous = signal.set_wakeup_fd(note)
+        try:
+            signal.pthread_kill(other_thread, signal.SIGINT)
+            os.read(noted, 1)  # Python has the signal and runs its handler next, in this thread
+        finally:
+            signal.set_wakeup_fd(previous)
+            os.close(noted)
+            os.close(note)
+
+    def spawn_then_interrupt(path: bytes, args: list[str], descriptors: list[int]) -> int:
+        pid = spawn(path, args, descriptors)
+        if any("spawn_main" in str(arg) for arg in args):  # not the resource tracker
+            pids.append(pid)
+            if taken_by_another_thread:
+                interrupt_from_another_thread()
+            else:
+                signal.raise_signal(signal.SIGINT)
+        return pid
+
+    monkeypatch.setattr(util, "spawnv_passfds", spawn_then_interrupt)
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    with pytest.raises(KeyboardInterrupt):
+        _StepReader()
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, ()) == mask
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    (pid,) = pids
+    with pytest.raises(ProcessLookupError):  # ended, and its exit code was fetched
+        os.kill(pid, 0)
+
+
 def test_a_dead_idle_reader_is_replaced(tmp_path: Path) -> None:
     path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
     assert not read_step(path).IsNull()  # leaves an idle reader
@@ -351,6 +556,55 @@ def test_a_reader_beyond_the_idle_ones_that_are_kept_is_stopped(
     finally:
         for reader in (*kept, extra):
             reader.close()
+
+
+def test_the_idle_reader_is_ended_and_a_later_read_starts_a_new_one(
+    tmp_path: Path, no_idle_reader: None
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    close_idle_step_readers()  # nothing to end
+    assert not read_step(path).IsNull()
+    (first,) = step_read_process._idle_step_readers
+
+    close_idle_step_readers()
+
+    assert not first.is_alive()
+    assert first._connection.closed
+    assert step_read_process._idle_step_readers == []
+    assert not read_step(path).IsNull()
+    (second,) = step_read_process._idle_step_readers
+    assert second is not first
+    assert second.is_alive()
+
+
+def test_a_reader_that_another_thread_reads_with_is_not_ended(
+    tmp_path: Path, no_idle_reader: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    assert not read_step(path).IsNull()
+    (idle,) = step_read_process._idle_step_readers
+    reading, go_on = threading.Event(), threading.Event()
+    wait_for_message = _StepReader._wait_for_message
+
+    def wait_later(self: _StepReader, deadline: float) -> list[object]:
+        reading.set()  # the request is sent
+        assert go_on.wait(_READER_START_WAIT_S)
+        return wait_for_message(self, deadline)
+
+    monkeypatch.setattr(_StepReader, "_wait_for_message", wait_later)
+    shapes: list[TopoDS_Shape] = []
+    thread = threading.Thread(target=lambda: shapes.append(read_step(path)))
+    thread.start()
+    try:
+        assert reading.wait(_READER_START_WAIT_S)
+        close_idle_step_readers()
+        assert idle.is_alive()
+    finally:
+        go_on.set()
+        thread.join()
+
+    assert len(shapes) == 1
+    assert step_read_process._idle_step_readers == [idle]
 
 
 @pytest.mark.parametrize("timeout_s", [0.0, -1.0, float("nan"), float("inf"), True])

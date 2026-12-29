@@ -1,7 +1,7 @@
 """The offline user guide window: pages, links between them, links it does not follow."""
 
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,7 +26,9 @@ _REPO_GUIDE = Path(__file__).resolve().parents[3] / USER_GUIDE_RELATIVE_PATH
 
 
 @pytest.fixture
-def viewer(qapp: "QApplication") -> Iterator["HelpViewer"]:
+def viewer(
+    qapp: "QApplication", dispose_window: Callable[["QApplication", "QWidget"], None]
+) -> Iterator["HelpViewer"]:
     from mrfoundry.app.help_viewer import HelpViewer
 
     help_viewer = HelpViewer(user_guide_dir())
@@ -34,9 +36,7 @@ def viewer(qapp: "QApplication") -> Iterator["HelpViewer"]:
     help_viewer.show()
     qapp.processEvents()
     yield help_viewer
-    help_viewer.close()
-    help_viewer.deleteLater()
-    qapp.processEvents()
+    dispose_window(qapp, help_viewer)
 
 
 def _click(viewer: "HelpViewer", href: str) -> None:
@@ -93,6 +93,7 @@ def test_the_window_opens_no_larger_than_the_screen_of_its_parent(
     monkeypatch: pytest.MonkeyPatch,
     available_px: tuple[int, int],
     expected_px: tuple[int, int],
+    dispose_window: Callable[["QApplication", "QWidget"], None],
 ) -> None:
     from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QWidget
@@ -113,9 +114,9 @@ def test_the_window_opens_no_larger_than_the_screen_of_its_parent(
         assert minimum.width() <= expected_px[0]
         assert minimum.height() <= expected_px[1]
     finally:
-        help_viewer.deleteLater()
-        parent.deleteLater()
-        qapp.processEvents()
+        monkeypatch.undo()  # before the parent is deleted, not on a deleted object
+        dispose_window(qapp, help_viewer)
+        dispose_window(qapp, parent)
 
 
 @pytest.mark.parametrize(
@@ -133,6 +134,7 @@ def test_the_window_opens_over_its_parent_and_within_the_screen(
     monkeypatch: pytest.MonkeyPatch,
     parent_px: tuple[int, int, int, int],
     expected_px: tuple[int, int],
+    dispose_window: Callable[["QApplication", "QWidget"], None],
 ) -> None:
     """The screen of the parent is right of another one, with a taskbar at its upper edge."""
     from PySide6.QtCore import QPoint, QRect, QSize
@@ -155,9 +157,9 @@ def test_the_window_opens_over_its_parent_and_within_the_screen(
         room_for_frame = QSize(16, 40)
         assert available.contains(QRect(help_viewer.pos(), help_viewer.size() + room_for_frame))
     finally:
-        help_viewer.deleteLater()
-        parent.deleteLater()
-        qapp.processEvents()
+        monkeypatch.undo()  # before the parent is deleted, not on a deleted object
+        dispose_window(qapp, help_viewer)
+        dispose_window(qapp, parent)
 
 
 def test_back_and_contents_return_to_the_index(viewer: "HelpViewer") -> None:
@@ -276,7 +278,10 @@ def test_a_path_that_cannot_be_checked_is_classified_missing(tmp_path: Path) -> 
 
 
 def test_a_page_that_is_not_utf8_is_not_shown_and_raises_nothing(
-    qapp: "QApplication", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qapp: "QApplication",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dispose_window: Callable[["QApplication", "QWidget"], None],
 ) -> None:
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QTextDocument
@@ -293,14 +298,17 @@ def test_a_page_that_is_not_utf8_is_not_shown_and_raises_nothing(
     )
     help_viewer.show_index()
     qapp.processEvents()
-    help_viewer.deleteLater()
-    qapp.processEvents()
+    dispose_window(qapp, help_viewer)
     assert resource is None
     assert reported == []
 
 
 @pytest.fixture
-def copied_viewer(qapp: "QApplication", tmp_path: Path) -> Iterator["HelpViewer"]:
+def copied_viewer(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "QWidget"], None],
+) -> Iterator["HelpViewer"]:
     """A viewer of a copy of the guide, whose page files a test may remove."""
     import shutil
 
@@ -313,9 +321,7 @@ def copied_viewer(qapp: "QApplication", tmp_path: Path) -> Iterator["HelpViewer"
     help_viewer.show()
     qapp.processEvents()
     yield help_viewer
-    help_viewer.close()
-    help_viewer.deleteLater()
-    qapp.processEvents()
+    dispose_window(qapp, help_viewer)
 
 
 def _missing_notice(page: Path) -> str:
@@ -386,7 +392,9 @@ def test_the_browser_keys_to_a_removed_page_keep_the_page_and_say_so(
 
 
 def test_contents_before_any_page_says_the_index_is_missing(
-    qapp: "QApplication", tmp_path: Path
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "QWidget"], None],
 ) -> None:
     from mrfoundry.app.help_viewer import HelpViewer
 
@@ -398,8 +406,7 @@ def test_contents_before_any_page_says_the_index_is_missing(
         assert help_viewer.browser.toPlainText() == ""
         assert help_viewer.link_notice.text() == _missing_notice(tmp_path / USER_GUIDE_INDEX_NAME)
     finally:
-        help_viewer.deleteLater()
-        qapp.processEvents()
+        dispose_window(qapp, help_viewer)
 
 
 def test_the_missing_page_notice_follows_a_language_switch(
@@ -534,11 +541,9 @@ def test_every_page_renders_all_its_headings(viewer: "HelpViewer", page: str) ->
         if block.blockFormat().headingLevel() > 0:
             headings.append(block.text())
         block = block.next()
-    source_headings = [
-        line
-        for line in (_REPO_GUIDE / page).read_text(encoding="utf-8").splitlines()
-        if line.startswith("#")
-    ]
+    # Every second part is a code block, where ``#`` starts a comment.
+    prose = (_REPO_GUIDE / page).read_text(encoding="utf-8").split("```")[::2]
+    source_headings = [line for part in prose for line in part.splitlines() if line.startswith("#")]
     assert len(headings) == len(source_headings)
     assert all(text.strip() for text in headings), headings
     assert "\\<" not in viewer.browser.toPlainText()

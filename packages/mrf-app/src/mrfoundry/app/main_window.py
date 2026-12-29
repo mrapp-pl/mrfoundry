@@ -10,7 +10,7 @@ window opens it as these File menu actions do (:mod:`mrfoundry.app.main_window_d
 
 Casting models are read through ``mrfoundry.workflow`` with the reader registry of
 :mod:`mrfoundry.app.model_readers` (ADR 0008). Analyze runs the workflow's analysis in a
-background thread (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
+child process (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
 behind ``mrf analyze``, which stores the entry and the results file in the project, so the
 window and the command show the same numbers; without a project the same analysis without
 persistence. The project panel lists the stored analyses; selecting one shows its stored
@@ -53,6 +53,10 @@ meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts i
 - :mod:`mrfoundry.app.main_window_report`: the report export;
 - :mod:`mrfoundry.app.main_window_step`: the STEP export.
 
+The solidification simulation has a window and jobs of its own
+(:mod:`mrfoundry.app.main_window_solidification`); while one runs or a results file is read, this
+window counts as busy.
+
 Starting a job and handling its progress, its result and its end is in
 :mod:`mrfoundry.app.main_window_jobs`.
 """
@@ -87,6 +91,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QToolBar,
+    QToolButton,
     QWidget,
 )
 from pyvistaqt import QtInteractor
@@ -110,6 +115,7 @@ from mrfoundry.app import (
     main_window_recent,
     main_window_report,
     main_window_save_as,
+    main_window_solidification,
     main_window_step,
     main_window_texts,
     main_window_zones,
@@ -333,6 +339,9 @@ class MainWindow(QMainWindow):
     gating_inputs_action: QAction
     calculate_gating_action: QAction
     export_gating_action: QAction
+    # Created by main_window_solidification.add_actions.
+    solidification_action: QAction
+    open_solidification_results_action: QAction
     # Created by main_window_menus.build_menus, in the order of the menus.
     file_menu: QMenu
     new_project_action: QAction
@@ -406,6 +415,8 @@ class MainWindow(QMainWindow):
         self._worker_kind: str | None = None
         self._job_status_kind: str | None = None
         self._job_stage: str | None = None
+        self._job_canceling = False  # the job accepted a cancel and is about to end
+        self._job_cancel_refused = False  # a cancel of the job came too late
         self._job_succeeded = False
         self._job_handler_failed = False  # the success handler reported a failure
         self._job_success_handler: Callable[[object], None] | None = None
@@ -427,7 +438,7 @@ class MainWindow(QMainWindow):
         self._elapsed_timer.timeout.connect(self._on_elapsed_tick)
         self._closed = False
         self._legend_refit_pending = False
-        self._analysis_failed = False
+        self._analysis_failure: main_window_analysis.AnalysisFailure | None = None
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
         # The open project as the window last read it from its file or wrote it, without the
@@ -470,6 +481,8 @@ class MainWindow(QMainWindow):
         self._zone_markers: ZoneMarkerView | None = None
         self._gating = main_window_gating.GatingState()
         main_window_gating.add_gating_panels(self)
+        self._solidification = main_window_solidification.SolidificationWindows()
+        main_window_solidification.add_actions(self)
         self.find_hot_spots_action = QAction(self)
         self.field_panel.slice_changed.connect(self._on_slice_changed)
         self.field_panel.import_warning_text = self.model_panel.message_for_code
@@ -489,6 +502,15 @@ class MainWindow(QMainWindow):
         self.progress_bar.setMaximumWidth(_PROGRESS_BAR_WIDTH_PX)
         self.progress_bar.hide()
         self.statusBar().addPermanentWidget(self.progress_bar)
+        # Cancels the running job; there only while a job runs that can be canceled. Like the
+        # entry in the Analysis menu, which has the same action.
+        self.cancel_job_action = QAction(self)
+        self.cancel_job_action.setVisible(False)
+        self.cancel_job_button = QToolButton(self)
+        self.cancel_job_button.setObjectName("cancelJobButton")
+        self.cancel_job_button.setDefaultAction(self.cancel_job_action)
+        self.cancel_job_button.hide()
+        self.statusBar().addPermanentWidget(self.cancel_job_button)
         # The foundry profile in use (File > Foundry profile): a permanent label, so the
         # messages of the status bar do not hide it.
         self._profile_check: ProfileSettingCheck | None = None
@@ -661,7 +683,13 @@ class MainWindow(QMainWindow):
                 "the result is not saved in the project"
             )
         )
+        self.cancel_job_action.setText(self.tr("Cancel the &running operation"))
+        self.cancel_job_action.setIconText(self.tr("Cancel"))  # the text of the button
+        cancel_tip = self.tr("Stop the running operation; the results shown stay as they are")
+        self.cancel_job_action.setStatusTip(cancel_tip)
+        self.cancel_job_action.setToolTip(cancel_tip)
         main_window_gating.retranslate_gating_actions(self)
+        main_window_solidification.retranslate_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
             self.tr("Choose how many processor threads the distance field of the analysis uses")
@@ -746,6 +774,10 @@ class MainWindow(QMainWindow):
     def job_text(self, kind: str) -> str:
         """Return the status bar message while a background job of ``kind`` runs."""
         return main_window_texts.job_text(self, kind)
+
+    def job_canceled_text(self, kind: str) -> str:
+        """Return the status bar message after a background job of ``kind`` was canceled."""
+        return main_window_texts.job_canceled_text(self, kind)
 
     def _job_message(self) -> str | None:
         """Return the message of the running job without its elapsed time, if a job runs."""
@@ -1118,6 +1150,7 @@ class MainWindow(QMainWindow):
         # Every change of the open project ends here (mold top, parting plane, alloy).
         self.workflow_steps_panel.set_project(self._loaded_project)
         self._update_gating()
+        main_window_solidification.update_state(self)
 
     @property
     def mold_orientation(self) -> MoldOrientation | None:
@@ -1265,6 +1298,7 @@ class MainWindow(QMainWindow):
         # _show_import sets their heights, once the model of the project is known.
         self._project_panels_appeared = loaded is not None and self._left_panel_heights.any_hidden()
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
+        main_window_analysis.update_current_analysis(self)
         self.project_panel.setVisible(loaded is not None)
         self.parting_plane_panel.forget_controls_range()
         self.parting_plane_panel.setVisible(loaded is not None)
@@ -1284,7 +1318,9 @@ class MainWindow(QMainWindow):
         main_window_gating.model_replaced(self, result)
         self.show_surface(result.mesh)
         self._import_result = result
-        self.model_panel.set_result(result)
+        main_window_analysis.update_current_analysis(self)  # compares the sizes with the model
+        self.project_panel.set_import_warnings(result.warnings)
+        self.model_panel.set_result(result, self._loaded_project)
         self.model_panel.show()
         self._update_actions()
         main_window_mold.show_mold_top(self, turn_view=False)
@@ -1379,8 +1415,12 @@ class MainWindow(QMainWindow):
 
     @property
     def is_busy(self) -> bool:
-        """Whether a background job (analysis, import, open, save or export) is running."""
-        return self._worker is not None
+        """Whether a background job (analysis, import, open, save or export) is running.
+
+        Also while a solidification simulation is estimated or run in its own window, and while
+        a results window reads a file.
+        """
+        return self._worker is not None or main_window_solidification.is_busy(self)
 
     @property
     def is_analysis_running(self) -> bool:
@@ -1415,7 +1455,7 @@ class MainWindow(QMainWindow):
         main_window_analysis.analyze_with_chosen_resolution(self)
 
     def start_analysis(self, resolution: AnalysisResolution = AUTOMATIC) -> bool:
-        """Start the distance-field analysis of the shown model in a background thread.
+        """Start the distance-field analysis of the shown model in a child process.
 
         See :func:`mrfoundry.app.main_window_analysis.start_analysis`.
         """
@@ -1424,6 +1464,14 @@ class MainWindow(QMainWindow):
     def choose_compute_settings_dialog(self) -> bool:
         """Show the computation settings and store the choice for the next analyses."""
         return compute_settings_dialog.choose_compute_settings_dialog(self)
+
+    def show_solidification_dialog(self) -> None:
+        """Show the window that estimates and starts a solidification simulation."""
+        main_window_solidification.show_dialog(self)
+
+    def open_solidification_results_dialog(self) -> None:
+        """Ask for the results file of a solidification simulation and play it."""
+        main_window_solidification.open_results_dialog(self)
 
     # -- hot spots and feeding zones ---------------------------------------------------
 
@@ -1519,6 +1567,10 @@ class MainWindow(QMainWindow):
             first_stage=first_stage,
         )
 
+    def cancel_job(self) -> bool:
+        """Cancel the running job; ``False`` when it is too late or it cannot be canceled."""
+        return main_window_jobs.cancel_job(self)
+
     def _job_is_current(self) -> bool:
         """Whether a signal of the job worker should still be handled."""
         return main_window_jobs.job_is_current(self)
@@ -1551,6 +1603,9 @@ class MainWindow(QMainWindow):
 
     def _on_job_failed(self, error: BaseException) -> None:
         main_window_jobs.on_job_failed(self, error)
+
+    def _on_job_canceled(self) -> None:
+        main_window_jobs.on_job_canceled(self)
 
     def _after_job_handler(self) -> None:
         main_window_jobs.after_job_handler(self)
@@ -1626,6 +1681,7 @@ class MainWindow(QMainWindow):
         self._update_view_actions()
         self._update_parting_plane_panel()
         self._update_gating()
+        main_window_solidification.update_state(self)
 
     def _has_project_model(self) -> bool:
         """Return whether a project with a casting model is open."""
@@ -1735,20 +1791,28 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         """Close the window, but not while any job runs (Save included).
 
-        A job cannot be interrupted. Quit is disabled while one runs; closing the window
-        otherwise (its close button) is refused with a message in the status bar, so the
-        window does not freeze until the job ends. A running save is not waited for
-        either: it may still fail, and the window must stay open then so the unsaved
-        changes are not lost.
+        Closing cancels no job, also not one that can be canceled (:meth:`cancel_job`). Quit
+        is disabled while one runs; closing the window otherwise (its close button) is
+        refused with a message in the status bar, so the window does not freeze until the
+        job ends. A running save is not waited for either: it may still fail, and the window
+        must stay open then so the unsaved changes are not lost.
 
         Without a job, unsaved changes of the project are offered for saving first. When
         the user saves, the window closes once the save has succeeded; when it fails, the
         window stays open. Unsaved gating inputs are asked about last, so that closing again
         after the save does not ask twice.
+
+        The windows of the solidification simulation are children of this one. Qt does not ask
+        them when their parent closes, so a job of theirs is asked about here.
         """
         if self._worker is not None:
             event.ignore()
             self.statusBar().showMessage(self.close_refused_text())
+            return
+        refused = main_window_solidification.close_refused_text(self)
+        if refused:
+            event.ignore()
+            self.statusBar().showMessage(refused)
             return
         self.parting_plane_panel.commit_pending_input()
         if self._modified and self._project_path is not None:
@@ -1764,6 +1828,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         main_window_gating.close_gating(self)
+        main_window_solidification.close_windows(self)
         save_window_layout(self._settings, self)
         self._closed = True
         self._job_success_handler = None

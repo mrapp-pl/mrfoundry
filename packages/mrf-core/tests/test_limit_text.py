@@ -1,4 +1,4 @@
-"""Tests of the texts of a value outside its limit (issues #1765 and #1997)."""
+"""Tests of the texts of a value outside its limit (issues #1765, #1997 and #2990)."""
 
 import math
 from decimal import Decimal
@@ -7,7 +7,13 @@ import pytest
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
-from mrfoundry.core.limit_text import outside_limit_texts, percent_above_limit_text
+from mrfoundry.core.limit_text import (
+    at_least_text,
+    distinct_texts,
+    outside_limit_texts,
+    percent_above_limit_text,
+    value_text,
+)
 
 
 @pytest.mark.parametrize(
@@ -144,3 +150,71 @@ def test_a_percentage_can_carry_its_sign() -> None:
 def test_the_smallest_fraction_above_the_limit_reads_above_it(limit: float) -> None:
     text = percent_above_limit_text(math.nextafter(limit, 1.0), limit)
     assert Decimal(text.rstrip("%")) > 100 * Decimal(repr(limit))
+
+
+@pytest.mark.parametrize(
+    ("values", "texts"),
+    [
+        ((0.07000000074505806, 0.05), ("0.07", "0.05")),
+        ((0.655694276244002, 0.5), ("0.655694", "0.5")),
+        ((0.5000004, 0.5), ("0.5000004", "0.5")),  # six digits would write 0.5 twice
+        ((1.0, 1.0, 0.99999999), ("1", "1", "0.99999999")),
+        ((-0.00001234, 0.0), ("-0.00001234", "0")),  # no exponent
+        ((0.1 + 0.2,), ("0.3",)),
+        # The larger one gets an exponent, and with six digits both would be the same number.
+        ((1e15, 999999999999999.0), ("1e+15", "999999999999999")),
+        ((0.1 + 0.2, 0.3), ("0.30000000000000004", "0.29999999999999999")),
+    ],
+)
+def test_compared_numbers_have_as_many_digits_as_they_need(
+    values: tuple[float, ...], texts: tuple[str, ...]
+) -> None:
+    assert distinct_texts(*values) == texts
+
+
+@pytest.mark.parametrize(
+    ("minimum", "text"),
+    [(0.0025, "0.0025"), (0.0337107401, "0.0337108"), (1234561.0, "1234570"), (1e-7, "0.0000001")],
+)
+def test_a_minimum_is_rounded_up(minimum: float, text: str) -> None:
+    assert at_least_text(minimum) == text
+
+
+@pytest.mark.parametrize(
+    ("values", "text"),
+    [
+        ((1.0,), "1.0"),  # as Python writes it
+        ((1e-05,), "1e-05"),
+        ((25.123000000000005,), "25.123"),
+        ((0.1 + 0.2,), "0.3"),
+        ((0.6000004, 0.6), "0.6000004"),  # six digits would write the limit
+        ((0.1 + 0.2, 0.3), "0.30000000000000004"),
+        ((2.4051251060766923, 0.4, math.inf), "2.40513"),
+        ((math.nan, 0.0, 1.0), "nan"),
+        ((math.inf, 0.0, 1.0), "inf"),
+    ],
+)
+def test_a_value_has_no_needless_digits(values: tuple[float, ...], text: str) -> None:
+    assert value_text(*values) == text
+
+
+@given(st.floats(-1e6, 1e6), st.integers(-5, 5))
+def test_a_value_reads_on_its_side_of_a_limit_with_all_digits(limit: float, steps: int) -> None:
+    value = limit
+    for _ in range(abs(steps)):
+        value = math.nextafter(value, math.copysign(math.inf, steps))
+    text = Decimal(value_text(value, limit))
+    assert (value < limit) == (text < Decimal(repr(limit)))
+    assert (value > limit) == (text > Decimal(repr(limit)))
+
+
+@given(st.lists(st.floats(-1e6, 1e6), min_size=2, max_size=3), st.integers(1, 5))
+def test_compared_numbers_read_in_their_order(values: list[float], steps: int) -> None:
+    near = values[0]
+    for _ in range(steps):
+        near = math.nextafter(near, math.inf)
+    numbers = [*values, near]
+    texts = [Decimal(text) for text in distinct_texts(*numbers)]
+    for one, one_text in zip(numbers, texts, strict=True):
+        for other, other_text in zip(numbers, texts, strict=True):
+            assert (one < other) == (one_text < other_text)

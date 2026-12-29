@@ -1,8 +1,15 @@
 """Indicative cost of the hot spot step and of the convergence check
-(docs/measurements/hot-spots.md, section "Box and metal (2026-12-25)")."""
+(docs/measurements/hot-spots.md, sections "Box and metal (2026-12-25)", "The window and its
+child process (2026-12-28)", "Times of the window (2026-12-28)" and "Times of the step after #2977
+and #2982 (2026-12-29)")."""
 
 import inspect
+import json
 import math
+import statistics
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,17 +26,22 @@ from mrfoundry.app.hot_spot_cost import (
     CONVERGENCE_TIME_RANGE_S,
     CONVERGENCE_WARNING_CELLS,
     CONVERGENCE_WARNING_VOXELS,
+    CONVERGENCE_WINDOW_TIME_RANGE_S,
     MEASURED_MAX_CELLS,
     MEASURED_VOXELS_RANGE,
     REFINEMENT_VOXEL_FACTOR,
     TIME_RANGE_AT_WARNING_S,
     WARNING_CELLS,
     WARNING_VOXELS,
+    WINDOW_TIME_RANGE_AT_WARNING_S,
+    HotSpotCost,
     convergence_check_cost,
     hot_spot_step_cost,
 )
 
 MIB = 1024 * 1024
+DATA = Path(__file__).parents[3] / "docs" / "measurements" / "data"
+STEP_TIMES = DATA / "step-times-2026-12-29"
 
 # Rows of the tables of the page: shape, voxels in the metal, cells of the box, median time in
 # s, largest added memory of the 3 runs in MiB (rounded up to 0.1).
@@ -89,7 +101,52 @@ CONVERGENCE_ROWS: list[Row] = [
     ("plate_80_bosses", 304_076, 2_949_408, 12.04, 703.1),
     ("plate_80_bosses", 1_009_206, 9_650_330, 41.38, 2197.4),
 ]
+# Section "The window and its child process (2026-12-28)": model, voxels in the metal, cells of the
+# box, largest memory in MiB that the window and its child process added together in 3 runs.
+WindowRow = tuple[str, int, int, float]
+WINDOW_STEP_ROWS: list[WindowRow] = [
+    ("tiny", 6_175, 8_505, 148.7),
+    ("block_5e6", 5_069_638, 5_256_240, 392.6),
+    ("block_3e7", 30_233_088, 30_843_512, 1600.0),
+    ("plate_5e6", 5_062_423, 22_069_308, 795.8),
+    ("plate_1e7", 10_076_709, 43_746_801, 1342.8),
+    ("housing_42e6", 1_578_820, 42_549_834, 1244.5),
+    ("housing_81e6", 3_020_222, 81_120_360, 2285.9),
+    ("large_step", 4_971_628, 46_957_680, 1307.6),
+    ("large_stl", 4_985_214, 46_957_680, 1486.1),
+    ("large_bodies", 4_984_236, 46_957_680, 1682.5),
+]
+# The same for the check: counts at h.
+WINDOW_CONVERGENCE_ROWS: list[WindowRow] = [
+    ("tiny", 6_175, 8_505, 140.4),
+    ("block_625k", 635_460, 682_682, 589.0),
+    ("block_1e6", 1_029_000, 1_093_968, 794.7),
+    ("block_3e6_h", 3_000_000, 3_131_808, 1819.4),
+    ("plate_1e6", 1_022_183, 4_524_760, 1571.7),
+    ("housing_8e6", 305_706, 8_344_314, 2698.1),
+    ("usual_stl", 1_011_040, 8_273_265, 2741.2),
+    ("usual_bodies", 1_010_964, 8_273_265, 2660.8),
+    ("large_step_1e6", 1_017_165, 9_726_600, 3074.8),
+]
+# The figures of issue #2892, another session on the same kind of machine: 3 runs, check 5.
+ISSUE_STEP_ROWS: list[WindowRow] = [
+    ("80 bosses, STEP", 4_971_628, 46_957_680, 1319),
+    ("80 bosses, STL", 4_985_214, 46_957_680, 1487),
+    ("81 bodies, STL", 4_984_236, 46_957_680, 1682),
+]
+ISSUE_CONVERGENCE_ROWS: list[WindowRow] = [
+    ("12 bosses, STL", 1_011_040, 8_273_265, 2688),
+    ("13 bodies, STL", 1_010_964, 8_273_265, 2669),
+]
 SHAPES_OF_EVERY_SIZE = ("block", "tilted_plate", "tilted_cylinder")
+
+
+def _with_cost_of(cost: HotSpotCost, other: HotSpotCost) -> HotSpotCost:
+    return replace(
+        cost,
+        memory_estimate_bytes=other.memory_estimate_bytes,
+        time_range_s=other.time_range_s,
+    )
 
 
 def _largest(rows: list[Row], shape: str) -> int:
@@ -119,6 +176,46 @@ def test_the_margin_covers_the_repeated_runs(voxels: int, cells: int, peak_mib: 
     # The runs of the check that went above the fit without its 10 % (``repeat_*.json``).
     estimate = convergence_check_cost(voxels, cells_at_h=cells).memory_estimate_bytes
     assert 1.05 * peak_mib * MIB <= estimate
+
+
+@pytest.mark.parametrize("row", WINDOW_STEP_ROWS + ISSUE_STEP_ROWS, ids=lambda row: row[0])
+def test_the_window_estimate_of_the_step_covers_window_and_child(row: WindowRow) -> None:
+    _model, voxels, cells, peak_mib = row
+    cost = hot_spot_step_cost(voxels, cells=cells, in_child_process=True)
+    assert peak_mib * MIB <= cost.memory_estimate_bytes <= 1.45 * peak_mib * MIB
+
+
+@pytest.mark.parametrize(
+    "row", WINDOW_CONVERGENCE_ROWS + ISSUE_CONVERGENCE_ROWS, ids=lambda row: row[0]
+)
+def test_the_window_estimate_of_the_check_covers_window_and_child(row: WindowRow) -> None:
+    _model, voxels, cells, peak_mib = row
+    cost = convergence_check_cost(voxels, cells_at_h=cells, in_child_process=True)
+    assert peak_mib * MIB <= cost.memory_estimate_bytes <= 1.4 * peak_mib * MIB
+
+
+def test_one_process_and_the_window_with_its_child_have_different_estimates() -> None:
+    """Issue #2892: the figures of one process are below what the window and its child add.
+
+    The command runs the check in its own process and keeps those figures.
+    """
+    for _model, voxels, cells, peak_mib in ISSUE_STEP_ROWS:
+        one = hot_spot_step_cost(voxels, cells=cells)
+        window = hot_spot_step_cost(voxels, cells=cells, in_child_process=True)
+        assert one.memory_estimate_bytes == cells * 18 + voxels * 42
+        assert one.memory_estimate_bytes < peak_mib * MIB <= window.memory_estimate_bytes
+        # Only the memory and the time depend on the process.
+        assert window.time_range_s == WINDOW_TIME_RANGE_AT_WARNING_S
+        assert one.time_range_s == TIME_RANGE_AT_WARNING_S
+        assert _with_cost_of(window, one) == one
+    for _model, voxels, cells, peak_mib in ISSUE_CONVERGENCE_ROWS:
+        one = convergence_check_cost(voxels, cells_at_h=cells)
+        window = convergence_check_cost(voxels, cells_at_h=cells, in_child_process=True)
+        assert one.memory_estimate_bytes == cells * 250 + voxels * 543
+        assert one.memory_estimate_bytes < peak_mib * MIB <= window.memory_estimate_bytes
+        assert window.time_range_s == CONVERGENCE_WINDOW_TIME_RANGE_S
+        assert one.time_range_s == CONVERGENCE_TIME_RANGE_S
+        assert _with_cost_of(window, one) == one
 
 
 def test_the_thin_housing_is_asked_about_and_gets_the_memory_of_its_box() -> None:
@@ -158,24 +255,87 @@ def test_the_cells_of_the_box_have_no_default() -> None:
 
 
 def test_step_time_range_is_that_of_the_rows_from_a_limit_on() -> None:
-    times = [
-        seconds
-        for _shape, voxels, cells, seconds, _peak in STEP_ROWS
+    rows = json.loads((STEP_TIMES / "one_process.json").read_text(encoding="utf-8"))
+    times = {
+        (row["shape"], row["inside_voxels"]): statistics.median(row["seconds"])
+        for row in rows
+        if row["job"] == "hot"
+        and (row["inside_voxels"] >= WARNING_VOXELS or row["cells"] >= WARNING_CELLS)
+    }
+    # The rows of the older table at or above a limit, measured again.
+    assert set(times) == {
+        (shape, voxels)
+        for shape, voxels, cells, _seconds, _peak in STEP_ROWS
         if voxels >= WARNING_VOXELS or cells >= WARNING_CELLS
-    ]
-    assert (min(times), max(times)) == TIME_RANGE_AT_WARNING_S
+    }
+    assert (min(times.values()), max(times.values())) == TIME_RANGE_AT_WARNING_S
 
 
 def test_convergence_time_range_is_that_of_the_rows_from_1e6_at_h() -> None:
     times = [seconds for _shape, voxels, _cells, seconds, _peak in CONVERGENCE_ROWS if voxels > 1e6]
     assert (min(times), max(times)) == CONVERGENCE_TIME_RANGE_S
-    # The texts say "fewer voxels took less"; only the plate with 1 290 432 triangles did not.
+    # The texts say that many triangles take longer, even with fewer voxels: this is that shape.
     longer = {
         shape
         for shape, voxels, _cells, seconds, _peak in CONVERGENCE_ROWS
         if voxels < 1e6 and seconds > CONVERGENCE_TIME_RANGE_S[1]
     }
     assert longer == {"plate_80_bosses_fine"}
+
+
+def _window_medians(job: str) -> tuple[list[float], list[float]]:
+    """Medians of the rows under the rule of the range: of its session, and of the other one.
+
+    The other session measured the memory, before the step became faster. It has no row of the
+    check on one thread.
+    """
+    folder = STEP_TIMES if job == "hot" else DATA / "window-times-2026-12-28"
+    text = (folder / "times.json").read_text(encoding="utf-8")
+    session = [(row, row["seconds"]) for row in json.loads(text)]
+    other = []
+    for path in sorted((DATA / "window-and-child-2026-12-28").glob("*.json")):
+        row = json.loads(path.read_text(encoding="utf-8"))
+        other.append((row, [run["seconds"] for run in row["runs"]]))
+
+    def under_the_rule(row: dict[str, Any]) -> bool:
+        if row["job"] != job:
+            return False
+        if job == "hot":
+            return bool(row["inside_voxels"] >= WARNING_VOXELS or row["cells"] >= WARNING_CELLS)
+        return bool(row["inside_voxels"] > 1e6 and row["triangles"] <= 8332)
+
+    first, second = (
+        [statistics.median(seconds) for row, seconds in rows if under_the_rule(row)]
+        for rows in (session, other)
+    )
+    return first, second
+
+
+@pytest.mark.parametrize(
+    ("job", "time_range_s", "rows", "other_rows"),
+    [
+        ("hot", WINDOW_TIME_RANGE_AT_WARNING_S, 9, 9),
+        ("conv", CONVERGENCE_WINDOW_TIME_RANGE_S, 10, 5),
+    ],
+)
+def test_window_time_ranges_are_those_of_the_raw_data(
+    job: str, time_range_s: tuple[float, float], rows: int, other_rows: int
+) -> None:
+    # Issue #2920: the range of one process ended below what the window took.
+    session, other = _window_medians(job)
+    assert (len(session), len(other)) == (rows, other_rows)
+    assert (min(session), max(session)) == time_range_s
+    if job == "hot":
+        # The other session is older than the changes that made the step faster.
+        assert min(other) > time_range_s[0]
+        assert max(other) > time_range_s[1]
+        return
+    # Rows of two computers are not mixed in one range. No median of the faster one is above it;
+    # only the block, its shortest row, is below, by less than half a second.
+    assert max(other) <= time_range_s[1]
+    below = [seconds for seconds in other if seconds < time_range_s[0]]
+    assert below == [min(other)]
+    assert time_range_s[0] - below[0] < 0.5
 
 
 def test_measured_sizes_are_those_of_the_rows() -> None:
@@ -206,6 +366,22 @@ def test_the_limits_of_the_check_are_those_of_the_step_at_h_over_2() -> None:
     assert (WARNING_VOXELS, WARNING_CELLS) == (5_000_000, 20_000_000)
     assert CONVERGENCE_WARNING_VOXELS * REFINEMENT_VOXEL_FACTOR == WARNING_VOXELS
     assert CONVERGENCE_WARNING_CELLS * REFINEMENT_VOXEL_FACTOR == WARNING_CELLS
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "metal", "box"),
+    [
+        (WARNING_VOXELS, WARNING_CELLS - 1, True, False),
+        (WARNING_VOXELS - 1, WARNING_CELLS, False, True),
+        (WARNING_VOXELS, WARNING_CELLS, True, True),
+        (WARNING_VOXELS - 1, WARNING_CELLS - 1, False, False),
+    ],
+)
+def test_the_cost_says_which_size_reached_its_limit(
+    voxels: int, cells: int, metal: bool, box: bool
+) -> None:
+    cost = hot_spot_step_cost(voxels, cells=cells)
+    assert (cost.many_inside_voxels, cost.many_cells) == (metal, box)
 
 
 @pytest.mark.parametrize(
@@ -297,7 +473,7 @@ def test_the_limits_are_parameters() -> None:
         (10, 10, {"warning_cells": -1}),
     ],
 )
-def test_bad_arguments_are_rejected(voxels: int, cells: int, limits: dict[str, int]) -> None:
+def test_bad_arguments_are_rejected(voxels: int, cells: int, limits: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="must be"):
         hot_spot_step_cost(voxels, cells=cells, **limits)
     with pytest.raises(ValueError, match="must be"):

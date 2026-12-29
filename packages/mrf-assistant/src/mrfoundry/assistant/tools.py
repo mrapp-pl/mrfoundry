@@ -165,6 +165,10 @@ class ToolContext:
         density_solid_kg_per_m3: The density of the solid metal that the engineer entered, or
             ``None``. The one in ``gating`` counts as entered too, so this is for a density
             without the other gating inputs. There is no default.
+        current_analysis_number: The number, counted from 1, of the stored analysis that is
+            current, or ``None``. The application decides which one it is
+            (``current_field_analysis`` of ``mrfoundry.app.workflow_status``). The tools name it
+            where they would ask for a new analysis otherwise.
     """
 
     loaded: LoadedProject
@@ -174,6 +178,7 @@ class ToolContext:
     max_grid_check_voxels: int | None = None
     check_cancelled: Callable[[], None] | None = None
     density_solid_kg_per_m3: SourcedValue | None = None
+    current_analysis_number: int | None = None
 
     def raise_if_cancelled(self) -> None:
         """Stop the running tool if the engineer wants to. For the function of a tool."""

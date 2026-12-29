@@ -7,6 +7,7 @@ The names of the solidification modules are imported on first use: they need the
 import importlib
 from typing import TYPE_CHECKING
 
+from mrfoundry.geometry.mirrored_model import ModelSide
 from mrfoundry.workflow.distance_analysis import (
     ANALYSIS_STEP_NAME,
     DISTANCE_FIELD_ARRAYS,
@@ -67,11 +68,18 @@ from mrfoundry.workflow.hot_spots import (
 from mrfoundry.workflow.model_import import (
     IMPORT_STEP_NAME,
     ImportResult,
+    StoredModelScaleError,
     TemporaryFolderError,
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
     require_casting_model_file,
+)
+from mrfoundry.workflow.pockets import (
+    MIN_POCKET_CELLS,
+    CutOffPocket,
+    CutOffPockets,
+    cut_off_pockets,
 )
 from mrfoundry.workflow.project_merge import (
     MODEL_IDENTITY_FIELDS,
@@ -140,6 +148,7 @@ __all__ = [
     "INGATE_ABOVE_METAL_QUANTITY",
     "INGATE_LEVEL_QUANTITY",
     "LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY",
+    "MIN_POCKET_CELLS",
     "MODEL_IDENTITY_FIELDS",
     "OPEN_INGATE_AREA_QUANTITY",
     "POURED_MASS_QUANTITY",
@@ -164,6 +173,8 @@ __all__ = [
     "CastingModelAnalysis",
     "ChartPourTime",
     "Circumstance",
+    "CutOffPocket",
+    "CutOffPockets",
     "DistanceAnalysisRun",
     "EstimatedObserver",
     "FeedingZone",
@@ -182,6 +193,7 @@ __all__ = [
     "LossCoefficientInput",
     "ManualPourTime",
     "MissingInputsError",
+    "ModelSide",
     "MoldAssemblyBody",
     "MoldSetting",
     "ObserverFailedError",
@@ -208,6 +220,7 @@ __all__ = [
     "SqrtMassPourTime",
     "StageReporter",
     "StopRequest",
+    "StoredModelScaleError",
     "TemporaryFolderError",
     "UnmatchedHotSpot",
     "UnmatchedRegion",
@@ -221,6 +234,7 @@ __all__ = [
     "check_same_model",
     "compare_risers_with_casting",
     "create_project_from_import",
+    "cut_off_pockets",
     "format_megabytes",
     "import_casting_model",
     "import_casting_model_from_project",

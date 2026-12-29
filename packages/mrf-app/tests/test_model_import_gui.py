@@ -6,7 +6,7 @@ OpenGL; the import path is the same with the view.
 """
 
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -27,7 +27,11 @@ _POLL_INTERVAL_S = 0.001
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -35,7 +39,10 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     main_window = create_main_window(qapp, settings, language="en", view_3d=False)
     yield main_window
-    main_window.close()
+    try:
+        dispose_window(qapp, main_window)
+    finally:
+        main_window._switcher.set_language("en")
 
 
 def _step_file(path: Path) -> Path:
@@ -164,10 +171,12 @@ def test_overlapping_bodies_are_reported_in_both_languages(
     assert result is not None
     assert [warning.code for warning in result.warnings] == [ImportWarningCode.OVERLAPPING_SHELLS]
     source = (
-        "Separate bodies of the model overlap; the analysis uses their union, but the volume of "
-        "the surface is not that of the union. If a body inside another one is meant as a void, "
-        "its normals must point into the void, or it is filled with metal; do not merge it. Merge "
-        "the other bodies in CAD if they form one casting."
+        "Separate bodies of the model overlap; the analysis uses the union of the bodies, but the"
+        " volume of the surface is not that of the union. A body whose normals point inwards can "
+        "count as a void and is then cut out of the metal: if a void is meant as a body, reverse "
+        "its normals. If a body inside another one is meant as a void, its normals must point "
+        "into the void, or it is filled with metal; do not merge it. Merge the other bodies in "
+        "CAD if they form one casting."
     )
     assert source in window.model_panel.warnings_text()
 

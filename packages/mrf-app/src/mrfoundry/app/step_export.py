@@ -2,7 +2,8 @@
 
 When the solid is the one made from the STEP casting model, the model under ``input/`` is read
 first: a model that is refused today stops the export, because an older version may have stored
-an incomplete solid from it (#2305).
+an incomplete solid from it (#2305). The solid must also have the size of that model as it is
+read today, because an older version may have stored it 1000 times too small (#2906).
 The solid is read from the project with :func:`mrfoundry.cad.read_cad_solid`, checked with
 OCCT's ``BRepCheck_Analyzer`` (:func:`mrfoundry.cad.is_valid`) and written with
 :func:`mrfoundry.cad.write_step`, which reads the new file back and compares it with the solid
@@ -19,6 +20,7 @@ re-exports :class:`~mrfoundry.cad.StepError` for the CLI's error handling.
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -28,8 +30,10 @@ from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.cad import (
     STEP_SUFFIXES,
+    STEP_VERIFY_RTOL,
     InvalidShapeError,
     NotClosedSolidError,
+    ShapeSignature,
     StepError,
     StepSchema,
     StepVerificationError,
@@ -37,10 +41,11 @@ from mrfoundry.cad import (
     is_valid,
     read_cad_solid,
     shape_from_step_bytes,
+    shape_signature,
     volume_m3,
     write_step,
 )
-from mrfoundry.core.units import LENGTH_UNITS
+from mrfoundry.core.units import LENGTH_UNITS, format_significant
 from mrfoundry.project import CAD_DIR, LoadedProject, load_project, save_project
 
 __all__ = [
@@ -49,11 +54,16 @@ __all__ = [
     "NotClosedSolidError",
     "StepError",
     "StepVerificationError",
+    "StoredSolidSizeError",
     "check_step_arguments",
     "export_loaded_solid",
     "export_project_solid",
     "store_casting_solid",
 ]
+
+
+class StoredSolidSizeError(StepError):
+    """The solid in ``cad/`` does not have the size of the STEP model it was made from."""
 
 
 @dataclass(frozen=True)
@@ -105,21 +115,26 @@ def _select_solid(names: list[str], requested: str | None, model_path: str | Non
     return name
 
 
-def _require_readable_model(loaded: LoadedProject, name: str) -> None:
-    """Raise a :class:`StepError` if ``name`` was made from a STEP model that is refused today.
+def _require_readable_model(loaded: LoadedProject, name: str) -> ShapeSignature | None:
+    """Measure the STEP model ``name`` was made from, as it is read today.
+
+    A model that is refused today raises a :class:`StepError`.
 
     ``mrf import`` stores the solid of ``input/<file>`` as ``cad/<file>``. A reader that did not
     refuse the model yet may have left out a part of it, and the solid in ``cad/`` is then a
     sound STEP file of the wrong part, which no check of the solid alone can notice. A solid
-    with another name was not made from the model, so the model is not read for it.
+    with another name was not made from the model, so the model is not read for it and the
+    result is ``None``.
     """
     model = loaded.project.casting_model
     if model is None or name != f"{CAD_DIR}{PurePosixPath(model.path).name}":
-        return
+        return None
     # The same unit rule as ``casting_model_to_cad``, which made the solid.
     assumed = model.original_units if model.original_units in LENGTH_UNITS else None
     try:
-        shape_from_step_bytes(loaded.files[model.path], assumed_unit=assumed, source=model.path)
+        shape = shape_from_step_bytes(
+            loaded.files[model.path], assumed_unit=assumed, source=model.path
+        )
     except StepError as exc:
         # The same type: the window picks its text by type.
         raise type(exc)(
@@ -127,6 +142,36 @@ def _require_readable_model(loaded: LoadedProject, name: str) -> None:
             f"may be incomplete: {exc}; nothing was written; export the model again from CAD "
             "and make a new project from it"
         ) from exc
+    return shape_signature(shape)
+
+
+def _require_model_size(name: str, stored: ShapeSignature, today: ShapeSignature) -> None:
+    """Raise a :class:`StoredSolidSizeError` unless the solid ``name`` is as large as its model.
+
+    ``stored`` measures the solid and ``today`` the model as it is read today.
+
+    Before #352 a STEP file could be read 1000 times too small, and ``mrf import`` stored a
+    solid of that size. It is a sound STEP file, so only the model can tell (#2906).
+
+    Both shapes are exact (B-rep), not the surface mesh, so no chordal tolerance is involved:
+    the solid was written from the model, and :data:`~mrfoundry.cad.STEP_VERIFY_RTOL` is the
+    bound for the volume and area of a solid after that. The volume is compared only for a
+    model with a solid: that of an open shell is not a size and may be rounding noise.
+    """
+    pairs = [(stored.area_m2, today.area_m2)]
+    if today.solids:
+        pairs.append((stored.volume_m3, today.volume_m3))
+    if all(math.isclose(got, want, rel_tol=STEP_VERIFY_RTOL) for got, want in pairs):
+        return
+    raise StoredSolidSizeError(
+        f"the solid {name!r} does not have the size of the STEP model it was made from: "
+        f"volume {format_significant(stored.volume_m3, 9)} m3 and area "
+        f"{format_significant(stored.area_m2, 9)} m2, but the model as read today has "
+        f"{format_significant(today.volume_m3, 9)} m3 and "
+        f"{format_significant(today.area_m2, 9)} m2; "
+        "an earlier version may have stored the solid in the wrong size; nothing was written; "
+        "create a new project from the STEP file"
+    )
 
 
 def check_step_arguments(project: Path, output: Path, *, overwrite: bool) -> None:
@@ -160,18 +205,22 @@ def export_loaded_solid(
 
     Raises:
         ValueError: the project has no (or no such, or several) solid.
-        InvalidShapeError, StepError, OSError: as in :func:`export_project_solid`.
+        InvalidShapeError, StoredSolidSizeError, StepError, OSError: as in
+            :func:`export_project_solid`.
     """
     model = loaded.project.casting_model
     name = _select_solid(
         _step_solids(loaded.cad_files), solid, model.path if model is not None else None
     )
-    _require_readable_model(loaded, name)
+    model_size = _require_readable_model(loaded, name)
     try:
         shape = read_cad_solid(loaded.files, name)
     except StepError as exc:
         # The same type with the solid's name in the message: the window picks its text by type.
         raise type(exc)(f"cannot read the solid {name!r}: {exc}") from exc
+    # Before the validity check: a solid stored too small may fail it for its size alone.
+    if model_size is not None:
+        _require_model_size(name, shape_signature(shape), model_size)
     if not is_valid(shape):
         raise InvalidShapeError(
             f"the solid {name!r} fails the OCCT validity check (BRepCheck_Analyzer); "
@@ -208,6 +257,8 @@ def export_project_solid(
             the project has no (or no such, or several) solid.
         ProjectFileError: ``project`` cannot be read.
         InvalidShapeError: the solid fails the OCCT validity check (nothing is written).
+        StoredSolidSizeError: the solid does not have the size of the STEP casting model it was
+            made from, as the model is read today (nothing is written).
         StepError: the STEP casting model the solid was made from cannot be read, so the solid
             may be incomplete; or the stored solid cannot be read or written (a subclass such as
             :class:`NotClosedSolidError` is kept, with the solid's name in the message), or

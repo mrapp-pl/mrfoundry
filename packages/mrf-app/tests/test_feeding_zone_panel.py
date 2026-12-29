@@ -22,7 +22,6 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
-from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
@@ -36,10 +35,8 @@ if TYPE_CHECKING:
 
     from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
-    from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.project import AnalysisWarning
-    from mrfoundry.workflow import StageReporter
 
 pytestmark = pytest.mark.gui
 
@@ -216,15 +213,16 @@ def test_a_new_analysis_or_model_clears_panel_and_markers(analyzed: MainWindow) 
     assert not analyzed.find_hot_spots_action.isEnabled()
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_failed_job_shows_the_error_dialog_and_leaves_the_panel_empty(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    def fail(*_args: object) -> None:
+    def fail(*_args: object, **_options: object) -> None:
         raise ValueError("the mesh is not the mesh of the field")
 
-    monkeypatch.setattr("mrfoundry.app.main_window_zones.analyze_shown_feeding_zones", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.analyze_hot_spots", fail)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
@@ -243,7 +241,9 @@ def _large_cost(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         "mrfoundry.app.main_window_zones.hot_spot_step_cost",
-        lambda _count, *, cells: hot_spot_step_cost(20_000_000, cells=20_500_000),
+        lambda _count, *, cells, in_child_process: hot_spot_step_cost(
+            20_000_000, cells=20_500_000, in_child_process=in_child_process
+        ),
     )
 
 
@@ -265,12 +265,19 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Find hot spots"
-    assert "20,000,000 voxels" in text
-    assert "about 2.5 to 81.6 s on the measurement computer" in text
-    assert "about 1.1 GiB" in text  # 20.5e6 cells x 18 B + 20e6 voxels x 42 B
+    assert text.startswith(
+        "The grid is large: it has 20,000,000 voxels in the metal and 20,500,000 cells in the "
+        "box around the solid. Finding hot spots took about 2.9 to 35.9 s on the measurement "
+        "computer for grids large enough for this question. The longest time comes from a shape "
+        "with very many triangles: a model with many triangles takes longer. "
+    )
+    assert "GiB, from the cells of the box and the voxels in the metal." in text
+    assert "overestimates" not in text
+    assert "about 1.2 GiB" in text  # 164 MiB + 20.5e6 cells x 36 B + 20e6 voxels x 19 B
     assert "measured only on a plain block" in text  # 2e7: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
+    assert "a slower computer takes longer" in text
     assert _panel(analyzed).analysis is None
 
 
@@ -313,24 +320,114 @@ def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
     assert "Finding hot spots took" not in text  # the figures are those of the whole check
 
 
-def test_both_questions_say_that_the_computation_cannot_be_canceled(analyzed: MainWindow) -> None:
+@pytest.mark.parametrize(
+    ("voxels", "cells", "english", "polish"),
+    [
+        (
+            5_000_000,
+            19_999_999,
+            "The grid is large: it has 5,000,000 voxels in the metal. ",
+            "Siatka jest duża: liczba wokseli w metalu wynosi 5 000 000. ",
+        ),
+        (  # the thin turned housing of issue #2619
+            1_574_253,
+            42_427_212,
+            "The grid is large: the box around the solid has 42,427,212 cells, 1,574,253 of them "
+            "in the metal. ",
+            "Siatka jest duża: liczba komórek prostopadłościanu wokół bryły wynosi 42 427 212, "
+            "z czego 1 574 253 w metalu. ",
+        ),
+        (
+            5_000_000,
+            20_000_000,
+            "The grid is large: it has 5,000,000 voxels in the metal and 20,000,000 cells in the "
+            "box around the solid. ",
+            "Siatka jest duża: liczba wokseli w metalu wynosi 5 000 000, a liczba komórek "
+            "prostopadłościanu wokół bryły 20 000 000. ",
+        ),
+    ],
+    ids=["metal", "box", "both"],
+)
+def test_the_step_question_names_the_size_that_caused_it(
+    analyzed: MainWindow, voxels: int, cells: int, english: str, polish: str
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    cost = hot_spot_step_cost(voxels, cells=cells)
+    assert cost.warn
+    for language, start in (("en", english), ("pl", polish)):
+        analyzed.set_language(language)
+        text = _panel(analyzed).cost_warning_text(cost)
+        assert text.replace("\u00a0", " ").startswith(start)
+
+
+@pytest.mark.parametrize(
+    ("voxels", "cells", "english", "polish"),
+    [
+        (
+            625_000,
+            2_499_999,
+            "At h/2 the solid has about 5,000,000 voxels: 625,000 at h times 8, the cube of ",
+            "Przy h/2 liczba wokseli bryły wynosi około 5 000 000: 625 000 przy h razy 8, ",
+        ),
+        (
+            126_440,
+            3_486_000,
+            "At h/2 the box around the solid has about 27,888,000 cells: 3,486,000 at h times 8, ",
+            "Przy h/2 liczba komórek prostopadłościanu wokół bryły wynosi około 27 888 000: "
+            "3 486 000 przy h razy 8, ",
+        ),
+        (
+            625_000,
+            2_500_000,
+            "At h/2 the solid has about 5,000,000 voxels and the box around it about 20,000,000 "
+            "cells: 8 times as many as at h, ",
+            "Przy h/2 liczba wokseli bryły wynosi około 5 000 000, a liczba komórek "
+            "prostopadłościanu wokół niej około 20 000 000: 8 razy więcej niż przy h, ",
+        ),
+    ],
+    ids=["metal", "box", "both"],
+)
+def test_the_convergence_question_names_the_size_that_caused_it(
+    analyzed: MainWindow, voxels: int, cells: int, english: str, polish: str
+) -> None:
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost
+
+    cost = convergence_check_cost(voxels, cells_at_h=cells)
+    assert cost.warn
+    for language, start in (("en", english), ("pl", polish)):
+        analyzed.set_language(language)
+        text = _panel(analyzed).convergence_cost_text(cost)
+        assert text.replace("\u00a0", " ").startswith(start)
+
+
+def test_a_box_above_the_measured_ones_is_an_extrapolation_of_the_grid(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    # The metal is within the measured sizes, only the box is not.
+    text = _panel(analyzed).cost_warning_text(hot_spot_step_cost(3_006_773, cells=80_760_967))
+    assert "The grid is outside the measured sizes, so these figures are an extrapolation." in text
+
+
+def test_both_questions_ask_last_and_do_not_say_that_a_cancel_is_impossible(
+    analyzed: MainWindow,
+) -> None:
     from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
 
     panel = _panel(analyzed)
-
-    def questions() -> list[str]:
-        return [
+    for language, end, forbidden in (
+        ("en", "Continue?", "cancel"),
+        ("pl", "Kontynuować?", "anulow"),
+    ):
+        analyzed.set_language(language)
+        for text in (
             panel.cost_warning_text(hot_spot_step_cost(6_000_000, cells=6_000_000)),
             panel.convergence_cost_text(convergence_check_cost(800_000, cells_at_h=800_000)),
-        ]
-
-    for text in questions():
-        assert "The computation cannot be canceled once it has started." in text
-        assert text.endswith("Continue?")  # the question itself stays last
-    analyzed.set_language("pl")
-    for text in questions():
-        assert "Rozpoczętych obliczeń nie można anulować." in text
-        assert text.endswith("Kontynuować?")
+        ):
+            assert text.endswith(end)
+            assert forbidden not in text
 
 
 def test_the_step_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
@@ -338,17 +435,18 @@ def test_the_step_hands_over_the_voxels_in_the_metal_and_the_cells_of_the_box(
 ) -> None:
     from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
 
-    counts: list[tuple[int, int]] = []
+    counts: list[tuple[int, int, bool]] = []
 
-    def small_cost(count: int, *, cells: int) -> object:
-        counts.append((count, cells))
+    def small_cost(count: int, *, cells: int, in_child_process: bool) -> object:
+        counts.append((count, cells, in_child_process))
         return hot_spot_step_cost(count, cells=cells)
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.hot_spot_step_cost", small_cost)
     _find(analyzed)
     shown = analyzed.shown_analysis
     assert shown is not None
-    assert counts == [(shown.inside_count, shown.field.grid.mask.size)]
+    # The step runs in a child process, whose memory counts too (issue #2892).
+    assert counts == [(shown.inside_count, shown.field.grid.mask.size, True)]
     assert shown.field.grid.mask.size > shown.inside_count
 
 
@@ -449,6 +547,8 @@ def test_buttons_follow_the_zones_the_selection_and_the_job(analyzed: MainWindow
 def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     analyzed: MainWindow,
 ) -> None:
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
     _find(analyzed)
     panel = _panel(analyzed)
     _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
@@ -471,6 +571,24 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     assert "the offset is within its limit" in text
     assert "Not stored in the project" in text
     assert "No warnings." in text
+    assert "not confirmed" not in text
+    # a warning of the grid at h/2 makes the agreement doubtful, one at h is only counted (#2208)
+    warning = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity="hot_spot_unresolved_prominence",
+        value=0.0025,
+        message="raw",
+    )
+    doubtful = replace(comparison, fine=replace(comparison.fine, warnings=(warning,)))
+    panel.set_convergence(replace(result, comparison=doubtful))
+    text = panel.convergence_label.text()
+    assert "Result: no difference found, but not confirmed, because the check has" in text
+    assert "converged" not in text
+    coarse = replace(comparison, coarse=replace(comparison.coarse, warnings=(warning,)))
+    panel.set_convergence(replace(result, comparison=coarse))
+    text = panel.convergence_label.text()
+    assert "its position converged" in text
+    assert "The grid at h has warnings: 1." in text
 
 
 def test_routes_for_riser_zone_1_fill_the_route_table(analyzed: MainWindow) -> None:
@@ -559,9 +677,11 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert shown is not None
     counts: list[tuple[int, int]] = []
 
-    def large_cost(count: int, *, cells_at_h: int) -> object:
+    def large_cost(count: int, *, cells_at_h: int, in_child_process: bool) -> object:
         counts.append((count, cells_at_h))
-        return convergence_check_cost(1_000_000, cells_at_h=4_000_000)
+        return convergence_check_cost(
+            1_000_000, cells_at_h=4_000_000, in_child_process=in_child_process
+        )
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.convergence_check_cost", large_cost)
     asked: list[tuple[str, str]] = []
@@ -578,17 +698,22 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Check convergence (h/2)"
-    assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
+    assert text.startswith(
+        "At h/2 the solid has about 8,000,000 voxels and the box around it about 32,000,000 "
+        "cells: 8 times as many as at h, the cube of the refinement factor of the check. "
+    )
     assert (
-        "The whole check took about 5.0 to 41.4 s on the measurement computer "
-        "for 1 million voxels at h and more; fewer voxels took less. "
-        "The measured shapes have few triangles; a model with many triangles takes longer."
+        "The whole check took about 6.3 to 52.3 s on the measurement computer "
+        "for shapes with few triangles and 1 million voxels or more in the metal at h. "
+        "A model with many triangles can take longer, even with fewer voxels. "
     ) in text
-    assert "about 1.4 GiB" in text  # 4e6 cells x 250 B + 1e6 voxels x 543 B
+    # 149 MiB + 4e6 cells x 338 B + 1e6 voxels x 461 B: the window and its child (issue #2892)
+    assert "about 1.8 GiB, from the cells of the box and the voxels in the metal at h." in text
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
     assert "one computer only" in text
+    assert "a slower computer takes longer" in text
     assert _panel(analyzed).convergence is None
 
 
@@ -630,7 +755,7 @@ def _failed_convergence_dialogs(
     def fail(*_args: object, **_options: object) -> None:
         raise error
 
-    monkeypatch.setattr("mrfoundry.app.main_window_zones.run_hot_spot_convergence", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.hot_spot_convergence", fail)
     shown: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         QMessageBox,
@@ -643,31 +768,28 @@ def _failed_convergence_dialogs(
     return shown
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_convergence_check_uses_the_chosen_number_of_threads(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mrfoundry.app import main_window_zones
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+    from mrfoundry.app import child_jobs, main_window_zones
 
     seen: list[object] = []
 
-    def check(
-        shown: ShownAnalysis,
-        mesh: SurfaceMesh,
-        prominence_m: float | None,
-        stage: StageReporter,
-        **options: object,
-    ) -> HotSpotConvergence:
-        seen.append(options["threads"])
-        return run_hot_spot_convergence(shown, mesh, prominence_m, stage)
+    def check(*args: Any, **options: Any) -> HotSpotConvergence:
+        seen.append(options["parallel"])
+        return hot_spot_convergence(*args, **options)
 
     monkeypatch.setattr(main_window_zones, "chosen_threads", lambda _window: 3)
-    monkeypatch.setattr(main_window_zones, "run_hot_spot_convergence", check)
+    monkeypatch.setattr(child_jobs, "hot_spot_convergence", check)
     _find(analyzed)
     _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
     assert seen == [3]
     assert _panel(analyzed).convergence is not None
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -688,6 +810,7 @@ def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check
     assert detail in shown[0][2]
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_other_convergence_errors_keep_the_general_error_text(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -703,6 +826,7 @@ def test_other_convergence_errors_keep_the_general_error_text(
     ]
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_cell_limit_text_of_the_convergence_check_is_translated(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -946,6 +1070,81 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
         error = f"{deficit_error_mm(route.max_deficit_error_m):.2f}"
         assert en.endswith(f" the deficit on this route can be larger, by at most {error} mm.")
         assert pl.endswith(f" może być większy, o co najwyżej {error.replace('.', ',')} mm.")
+
+
+def test_a_route_across_a_gap_says_so_instead_of_padding_the_neck(window: MainWindow) -> None:
+    """Two blocks 0.2 mm apart, which the grid joins (issue #2681)."""
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0402, 0.028, 0.0), (0.0822, 0.068, 0.04)))
+    panel = _zones_of(window, boxes, 4.0)
+    panel.select_zone(1)
+    _wait_for_job(window, window.find_feeding_routes())
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith(
+        "Zone 2: The route from this feeding zone to the riser leads across a gap"
+    )
+    assert (
+        "The neck between zones 2 and 1 lies in the gap between two bodies. The gap is 0.2 mm"
+        in item
+    )
+    assert "pad the necks" not in item
+    assert "the deficit on this route" not in item
+    window.set_language("pl")
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert "leży w szczelinie między dwiema bryłami. Szczelina ma szerokość 0,2 mm" in item
+
+
+def test_a_route_across_many_gaps_lists_the_first_ones_and_counts_the_others(
+    window: MainWindow,
+) -> None:
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0402, 0.028, 0.0), (0.0822, 0.068, 0.04)))
+    panel = _zones_of(window, boxes, 4.0)
+    panel.select_zone(1)
+    _wait_for_job(window, window.find_feeding_routes())
+    assert panel._routes is not None
+    (route,) = panel._routes.routes
+    (gap,) = route.gaps
+    spacing_m = panel._routes.analysis.field.grid.spacing_m
+    many = replace(route, gaps=(gap, *[replace(gap, zones=(1,))] * 9))
+    text = panel._gaps_text(many, spacing_m)
+    assert text.count("Zone 1 runs across a gap of 0.2 mm at") == 7
+    assert text.endswith("More gaps on this route: 2.")
+
+
+def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindow) -> None:
+    """Three cubes of 40 mm in a column, 5 mm apart, with the riser on one at the end."""
+    boxes = tuple(((0.0, 0.0, z), (0.04, 0.04, z + 0.04)) for z in (0.0, 0.045, 0.09))
+    panel = _zones_of(window, boxes, 4.0)
+    assert panel.analysis is not None
+    height = {spot.zone: spot.position_m[2] for spot in panel.analysis.hot_spots.hot_spots}
+    low, middle, high = sorted(height, key=height.__getitem__)
+    panel.select_zone(high)
+    _wait_for_job(window, window.find_feeding_routes())
+    items = _warning_items(panel.routes_warnings_text())
+    (above,) = [item for item in items if item.startswith(f"Zone {middle}:")]
+    assert "Add a riser to it." not in above  # one is drawn already
+    assert f"Zone {high}, which carries a riser, lies behind a gap of 5 mm at " in above
+    (below,) = [item for item in items if item.startswith(f"Zone {low}:")]
+    assert f"Zone {middle} lies behind a gap of 5 mm at " in below
+    window.set_language("pl")
+    assert f"Strefa {high}, na której stoi nadlew, leży za szczeliną o szerokości 5 mm" in (
+        panel.routes_warnings_text()
+    )
+
+
+def test_a_riser_that_does_not_touch_is_named_without_a_route(window: MainWindow) -> None:
+    """Two cubes 5 mm apart, both chosen as riser zones: there is no route to check."""
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)))
+    _zones_of(window, boxes, 4.0)
+    panel = _panel(window)
+    panel.zone_table.selectAll()
+    _wait_for_job(window, window.find_feeding_routes())
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith("Zones 1 and 2, position 18; 18; 4")
+    assert "There is a gap of 5 mm between two separate bodies here." in item
+    window.set_language("pl")
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.startswith("Strefy 1 i 2, położenie ")
+    assert "jest tu szczelina o szerokości 5 mm" in item
 
 
 def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> None:
@@ -1268,31 +1467,56 @@ def _project_of(window: MainWindow, folder: Path, boxes: _Boxes, spacing_mm: flo
     _wait_idle(window)
 
 
+# Meters. A block with a fin of 1 mm that no voxel of 5 mm finds: one zone.
+_BLOCK_AND_FIN = (
+    ((0.0, 0.0, 0.0), (0.05, 0.06, 0.06)),
+    ((0.05, 0.0, 0.0306), (0.1, 0.06, 0.0316)),
+)
+
+
+def test_the_warning_of_a_casting_with_one_zone_is_listed_once(window: MainWindow) -> None:
+    """Also when an earlier version stored it and called the casting "region 1" (issue #2641)."""
+    panel = _zones_of(window, _BLOCK_AND_FIN, 5.0)
+    assert panel.analysis is not None
+    assert len(panel.analysis.zones) == 1
+    stored = panel._stored_warnings
+    old = tuple(
+        w.model_copy(update={"message": w.message.replace("of the casting has", "of region 1 has")})
+        for w in stored
+    )
+    assert old != stored
+    items = _warning_items(panel.warnings_label.text())
+    assert len(items) == len(stored)
+    assert not any("Zone 1" in item for item in items)
+    panel.set_analysis(panel.analysis, old)
+    assert _warning_items(panel.warnings_label.text()) == items
+
+
 def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWindow) -> None:
     """Issue #2262: the panel said "No warnings." although the grid had closed the gap."""
     panel = _zones_of(window, _TWO_CUBES, 4.5)
     assert panel.analysis is not None
     assert len(panel.analysis.zones) == 1  # the two cubes became one
     assert panel.analysis.warnings == ()  # the hot spot step cannot see it
-    for language, start, joined_start, gap_start in (
+    for language, start, pair in (
         (
             "en",
-            "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface",
-            "The voxel grid joins separate bodies of the casting model (pairs of bodies: 1)",
-            "Separate bodies of the model lie less than one voxel diagonal (7.73 mm) apart",
+            "Separate bodies of the casting model nearly touch but have a gap between them "
+            "(pairs of bodies: 1)",
+            "1 mm at",
         ),
         (
             "pl",
-            "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni",
-            "Siatka wokseli łączy osobne bryły modelu odlewu (par brył: 1)",
-            "Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela (7,73 mm)",
+            "Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
+            "(par brył: 1)",
+            "1 mm",
         ),
     ):
         window.set_language(language)
-        item, joined, gap = _warning_items(panel.warnings_label.text())
+        # One gap, one text: not also a closed gap and one below a voxel diagonal (issue #2681).
+        (item,) = _warning_items(panel.warnings_label.text())
         assert item.startswith(start)
-        assert joined.startswith(joined_start)
-        assert gap.startswith(gap_start)
+        assert pair in item
         assert panel.warnings_label.text() == window.field_panel.warnings_label.text()
 
 
@@ -1300,11 +1524,11 @@ def test_the_stored_warnings_are_those_of_the_selected_analysis(
     window: MainWindow, tmp_path: Path
 ) -> None:
     _project_of(window, tmp_path, _TWO_CUBES, 4.5)
-    # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
-    assert window.start_analysis(AnalysisResolution(spacing_mm=0.55))
+    # Two voxels are less than the gap of 1 mm, so this analysis has nothing to warn about.
+    assert window.start_analysis(AnalysisResolution(spacing_mm=0.49))
     _wait_idle(window)
     panel = _panel(window)
-    for index, zones, warnings in ((0, 1, 3), (1, 2, 0), (0, 1, 3)):
+    for index, zones, warnings in ((0, 1, 1), (1, 2, 0), (0, 1, 1)):
         window.show_stored_analysis(index)
         _wait_idle(window)
         assert panel.warnings_label.text() == ""  # the zones of the other analysis are gone
@@ -1335,6 +1559,7 @@ def test_a_check_with_two_kinds_of_field_has_its_own_text(
     assert window.field_panel.warning_message(warning).startswith(start)
 
 
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_stored_warnings_come_first_and_the_same_text_once(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1377,7 +1602,8 @@ def test_zones_of_an_old_distance_field_come_with_a_notice(
     assert len(items) == len(shown.warnings) + warns
     if warns:
         assert items.index(notices[0]) == 0
-        assert "Run the analysis again." in notices[0]
+        # The project itself holds the current analysis, so the notice names it (issue #2775).
+        assert notices[0].endswith("is current: show that one instead.")
 
 
 def test_a_thin_wall_found_by_both_steps_is_listed_once(window: MainWindow) -> None:
@@ -2001,8 +2227,10 @@ def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
     analyzed: MainWindow,
 ) -> None:
     from mrfoundry.analysis.feeding_convergence import (
+        FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY,
         FEEDING_DEFICIT_CHANGE_QUANTITY,
         FEEDING_FED_ON_ONE_GRID_QUANTITY,
+        FEEDING_GAP_ON_ONE_GRID_QUANTITY,
         FEEDING_ROUTES_UNCHECKED_QUANTITY,
     )
     from mrfoundry.project import AnalysisWarning
@@ -2011,21 +2239,29 @@ def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
         AnalysisWarning(code="out_of_range", quantity=quantity, value=value, message="raw")
         for quantity, value in (
             (FEEDING_DEFICIT_CHANGE_QUANTITY, 0.0125),
+            (FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY, 0.0075),
             (FEEDING_FED_ON_ONE_GRID_QUANTITY, 0.004),
+            (FEEDING_GAP_ON_ONE_GRID_QUANTITY, 0.0002),
             (FEEDING_ROUTES_UNCHECKED_QUANTITY, 3.0),
         )
     ]
     message = analyzed.field_panel.warning_message
-    changed, one_grid, unchecked = map(message, warnings)
+    changed, across, one_grid, gap, unchecked = map(message, warnings)
     assert "feeding route of a zone changes by 12.5 mm, more than" in changed
     assert "Plan for at least the larger deficit, or check on a finer grid." in changed
+    assert "changes by 7.5 mm between the two voxel spacings" in across
+    assert "padding does not close a gap" in across
+    assert "larger deficit" not in across
     assert one_grid.startswith("A feeding zone is fed at one voxel spacing and unfed at the other.")
+    assert "a gap between two separate bodies that only one of the grids joins" in gap
     assert "was not checked (zones: 3)" in unchecked
 
     analyzed.set_language("pl")
-    changed, one_grid, unchecked = map(message, warnings)
+    changed, across, one_grid, gap, unchecked = map(message, warnings)
     assert "drodze zasilania strefy zmienia się o 12,5 mm" in changed
+    assert "zmienia się między dwoma rozmiarami woksela o 7,5 mm" in across
     assert one_grid.startswith("Strefa zasilania jest zasilana przy jednym rozmiarze woksela")
+    assert "które łączy tylko jedna z siatek" in gap
     assert "(strefy: 3)" in unchecked
 
 

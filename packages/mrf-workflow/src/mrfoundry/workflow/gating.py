@@ -94,10 +94,10 @@ are SI.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, fields, replace
 from enum import StrEnum
-from typing import Final, get_args
+from typing import Any, Final, get_args
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -115,6 +115,7 @@ from mrfoundry.analysis.gating_inputs import (
     mass_balance,
     snap_ingates,
 )
+from mrfoundry.core.limit_text import distinct_texts
 from mrfoundry.core.profile import EffectiveHeadMethod
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.units import format_significant, m2_to_cm2
@@ -150,6 +151,7 @@ from mrfoundry.rules.sources import (
     check_finite,
     check_source_keys,
     missing_source_warning,
+    without_placeholder_keys,
 )
 
 __all__ = [
@@ -222,6 +224,14 @@ choke, or does not say so."""
 
 _SIZING_HEAD_METHOD: Final[EffectiveHeadMethod] = "fill_profile"
 """The method of the effective head that sizes the choke: the head from the real shape."""
+
+_HEAD_METHOD_WORDS: Final[Mapping[EffectiveHeadMethod, str]] = {
+    "fill_profile": "from the real shape",
+    "two_heights": "from two heights",
+    "other": "by another method",
+}
+"""How an effective head was obtained, in the words of ``mrfoundry.report.gating_words``, which this
+package cannot import. A test of ``mrf-report`` compares the two."""
 
 _LEVEL_FRACTION: Final = 1e-6
 """Largest difference between two levels, as a fraction of the largest coordinate of the casting,
@@ -386,6 +396,27 @@ class FilterInput:
     filter_to_choke_ratio: SourcedValue | None = None
 
 
+def _without_placeholder_keys(given: Any) -> Any:
+    """``given`` without the source keys that only stand for "no source", as the rules read them.
+
+    A parameter with ``source_keys`` or a group of such parameters. Anything else, and keys that are
+    not in a tuple or list, is left for the calculation to refuse.
+    """
+    if isinstance(given, SqrtMassPourTime | VelocityLimitInput | FilterInput):
+        return replace(
+            given,
+            **{
+                field.name: _without_placeholder_keys(getattr(given, field.name))
+                for field in fields(given)
+            },
+        )
+    if isinstance(
+        given, SourcedValue | LossCoefficientInput | ChartPourTime | GatingRatioInput
+    ) and isinstance(given.source_keys, tuple | list):
+        return replace(given, source_keys=without_placeholder_keys(given.source_keys))
+    return given
+
+
 @dataclass(frozen=True, kw_only=True)
 class GatingInputs:
     """Everything :func:`calculate_gating` needs besides the casting mesh and ``up``.
@@ -427,6 +458,21 @@ class GatingInputs:
     riser_volumes_m3: Sequence[float] = ()
     flow_split: Sequence[float] | None = None
     filters: FilterInput | None = None
+
+    def __post_init__(self) -> None:
+        # So the calculation, a report and a listing of the inputs name the same sources
+        # (issue #246).
+        for name in (
+            "density_liquid_kg_per_m3",
+            "density_solid_kg_per_m3",
+            "loss_coefficient",
+            "gravity_m_per_s2",
+            "pour_time",
+            "gating_ratio",
+            "velocity_limit",
+            "filters",
+        ):
+            object.__setattr__(self, name, _without_placeholder_keys(getattr(self, name)))
 
 
 # ---------------------------------------------------------------------------
@@ -646,9 +692,10 @@ def calculate_gating(
     heights = steps.take(casting_heights(mesh, up, gate_level_m=inputs.gate_level_m))
     metal_level = check_finite(inputs.metal_level_m, name="metal_level_m")
     if metal_level <= heights.reference_level_m:
+        level_text, gate_text = distinct_texts(metal_level, heights.reference_level_m)
         raise ValueError(
-            f"the metal level, {metal_level} m, must be above the reference gate level, "
-            f"{heights.reference_level_m} m: no metal flows into the casting"
+            f"the metal level, {level_text} m, must be above the reference gate level, "
+            f"{gate_text} m: no metal flows into the casting"
         )
     head = metal_level - heights.reference_level_m
     profile = steps.take(
@@ -939,22 +986,24 @@ def _head_method_warnings(method: EffectiveHeadMethod | None) -> list[RuleWarnin
         )
     if method == _SIZING_HEAD_METHOD:
         return []
+    how = _HEAD_METHOD_WORDS[_SIZING_HEAD_METHOD]
+    sizing = f"the effective head {how}, which sizes the choke"
     if method is None:
         message = (
-            "the loss coefficient states no effective_head_method, so it was not checked that it "
-            f"belongs to the effective head that sizes the choke, {_SIZING_HEAD_METHOD!r}"
+            "the loss coefficient does not say how the effective head that it was determined with "
+            f"was obtained, so it was not checked that it belongs to {sizing}"
         )
     elif method == "other":
         message = (
-            "the loss coefficient has effective_head_method 'other', which does not say which "
-            "method it is, so it was not checked that it belongs to the effective head that "
-            f"sizes the choke, {_SIZING_HEAD_METHOD!r}"
+            "the loss coefficient was determined with an effective head obtained "
+            f"{_HEAD_METHOD_WORDS[method]}, without saying which one, so it was not checked that "
+            f"it belongs to {sizing}"
         )
     else:
         message = (
-            f"the loss coefficient was calibrated with effective_head_method {method!r}, but the "
-            f"effective head that sizes the choke is {_SIZING_HEAD_METHOD!r}: the difference "
-            "between the two methods goes into the choke area"
+            "the loss coefficient was determined with the effective head "
+            f"{_HEAD_METHOD_WORDS[method]}, not with {sizing}: the difference between the two "
+            "methods goes into the choke area"
         )
     return [
         RuleWarning(

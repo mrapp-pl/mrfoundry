@@ -92,7 +92,10 @@ still need more memory than your computer has free.
 - With the automatic spacing or a given thinnest wall, the program takes a coarser spacing that
   fits and warns. The app says "The cell limit forces a coarser voxel spacing of \<spacing> mm.";
   `mrf` prints a `warning:` line with the spacing in meters. The result is then less accurate than
-  you asked for; read the other warnings as well.
+  you asked for; read the other warnings as well. None of the warnings in the
+  app, `mrf analyze` or `mrf hot-spots` then advises a finer spacing, because the limit does not
+  allow one. For an analysis that an earlier version stored, `mrf hot-spots`, a report and the
+  assistant can still do so.
 - If the automatic spacing finds no voxel inside the model even at the finest spacing that fits (a
   very thin model), the analysis fails. The app then advises to enter a voxel spacing, `mrf` to
   give `--spacing-mm`.
@@ -102,6 +105,12 @@ See [Troubleshooting: Analysis](troubleshooting.md#analysis) for these and the o
 **When the memory runs out.** If the operating system refuses the program more memory, the analysis
 fails. The app shows "Not enough memory. Try a coarser resolution or close other programs."; `mrf`
 ends with an `error:` line and exit code 1.
+
+The operating system can also end the process that computes. The app then shows "The computation
+process stopped unexpectedly. A lack of memory is a possible cause. If so, a coarser resolution or
+closing other programs can help." The program cannot tell why the process ended: another program can
+end it too, or it can crash. What to do is in the row with this text in
+[Troubleshooting: Analysis](troubleshooting.md#analysis).
 
 **Later steps.** Before a large **Find hot spots** or **Check convergence (h/2)**, the app shows an
 estimate of the time and memory and asks whether to continue. The estimate comes from measurements

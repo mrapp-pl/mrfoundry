@@ -123,7 +123,11 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bool]]:
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -131,7 +135,10 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     main_window = create_main_window(qapp, settings, language="en", view_3d=False)
     yield main_window
-    main_window.close()
+    try:
+        dispose_window(qapp, main_window)
+    finally:
+        main_window._switcher.set_language("en")
 
 
 def _wait_for_the_job(window: "MainWindow") -> None:
@@ -238,20 +245,11 @@ def test_unsupported_file_is_refused_without_building_the_registry(
 
 @pytest.mark.gui
 @pytest.mark.parametrize("suffix", [".stl", ".step"])
-@pytest.mark.parametrize(
-    "action",
-    [
-        lambda window, project: window.open_project(project),
-        lambda window, project: window.start_analysis(),
-    ],
-    ids=["open_project", "analyze_project"],
-)
-def test_project_jobs_read_the_model_in_the_background(
+def test_opening_a_project_reads_the_model_in_the_background(
     window: "MainWindow",
     builds: list[bool],
     reads: list[tuple[str, bool]],
     tmp_path: Path,
-    action: Callable[["MainWindow", Path], bool],
     suffix: str,
 ) -> None:
     from mrfoundry.app.model_readers import ReaderRegistryProvider
@@ -265,9 +263,32 @@ def test_project_jobs_read_the_model_in_the_background(
     builds.clear()
     reads.clear()
 
-    assert action(window, project)
+    assert window.open_project(project)
     _wait_for_the_job(window)
 
     assert window.project_path == project
     assert builds == [False]
     assert reads == [(suffix.removeprefix("."), False)]
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("suffix", [".stl", ".step"])
+def test_the_analysis_of_a_project_reads_the_model_in_its_own_process(
+    window: "MainWindow",
+    builds: list[bool],
+    reads: list[tuple[str, bool]],
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    project = tmp_path / "part.mrcast"
+    assert window.create_project(_model_file(tmp_path, suffix), "mm", project)
+    _wait_for_the_job(window)
+    builds.clear()
+    reads.clear()
+
+    assert window.start_analysis()
+    _wait_for_the_job(window)
+
+    assert window.shown_analysis is not None
+    assert builds == []
+    assert reads == []

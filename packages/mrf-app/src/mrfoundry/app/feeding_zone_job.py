@@ -31,15 +31,18 @@ watertight, or encloses no positive volume, gives the warning
 :data:`~mrfoundry.workflow.ZONE_REFERENCE_VOLUME_QUANTITY` instead; the unattributed-surface
 warning (:data:`~mrfoundry.analysis.modulus.MODULUS_UNATTRIBUTED_SURFACE_QUANTITY`, or
 :data:`~mrfoundry.analysis.modulus.MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY` when the
-triangles are not consistently oriented) can come too, and the one that the volume is counted
+triangles are not consistently oriented, or
+:data:`~mrfoundry.analysis.modulus.MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY` where the surface
+has no metal on either side) can come too, and the one that the volume is counted
 in whole voxels because the mesh is of another solid
 (:data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_COUNTED_QUANTITIES`). A mesh close enough
 to the one of the field can pass without any warning.
 
 :func:`shown_feeding_zones_job` is the first of the two in a child process, where it can be canceled
 (:mod:`mrfoundry.app.child_jobs`), and :func:`hot_spot_convergence_job` is the same for the
-convergence check of :mod:`mrfoundry.app.feeding_zone_extras_job`. The window does not use them
-yet.
+convergence check of :mod:`mrfoundry.app.feeding_zone_extras_job`.
+:func:`compared_convergence_job` is that check when there are feeding routes to compare with
+those at h/2. The window starts these three.
 
 All quantities are SI; the stages are ``STAGE_HOT_SPOTS`` and ``STAGE_ZONE_MODULI`` of
 ``mrfoundry.workflow``.
@@ -47,9 +50,16 @@ All quantities are SI; the stages are ``STAGE_HOT_SPOTS`` and ``STAGE_ZONE_MODUL
 
 from __future__ import annotations
 
+from mrfoundry.analysis.feeding import FeedingAnalysis
+from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app.background_jobs import OpenedProject
-from mrfoundry.app.child_jobs import ChildJob, convergence_in_child, feeding_zones_in_child
+from mrfoundry.app.child_jobs import (
+    ChildJob,
+    compared_convergence_in_child,
+    convergence_in_child,
+    feeding_zones_in_child,
+)
 from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.feeding_zone_extras_job import STAGE_HOT_SPOT_CONVERGENCE
 from mrfoundry.app.field_analysis import ShownAnalysis
@@ -65,6 +75,7 @@ from mrfoundry.workflow import (
 __all__ = [
     "analyze_shown_feeding_zones",
     "analyze_stored_feeding_zones",
+    "compared_convergence_job",
     "hot_spot_convergence_job",
     "shown_feeding_zones_job",
 ]
@@ -137,4 +148,23 @@ def hot_spot_convergence_job(
         min_prominence_m,
         analysis_threads() if threads is None else threads,
         STAGE_HOT_SPOT_CONVERGENCE,
+    )
+
+
+def compared_convergence_job(
+    shown: ShownAnalysis,
+    mesh: SurfaceMesh,
+    min_prominence_m: float | None,
+    routes: FeedingAnalysis,
+    *,
+    threads: int | None = None,
+) -> ChildJob[tuple[HotSpotConvergence, FeedingRouteComparison]]:
+    """:func:`hot_spot_convergence_job` that also compares ``routes`` with those at h/2."""
+    return compared_convergence_in_child(
+        mesh,
+        shown.spacing_m,
+        min_prominence_m,
+        analysis_threads() if threads is None else threads,
+        STAGE_HOT_SPOT_CONVERGENCE,
+        routes,
     )

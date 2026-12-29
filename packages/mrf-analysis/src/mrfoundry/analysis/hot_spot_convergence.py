@@ -154,6 +154,11 @@ the grid. The two grids agree when their two ranges share a value. The distance 
 **radius limit** on the change of ``b``. The rounding error of the two field values is added. The
 limit is at most half the sum of the two voxel diagonals, apart from this rounding.
 
+A change so small that the rounding of the coordinates and of the field can make it has no
+direction: a file in inches can give a larger ``b`` on the one grid, and the same model in
+millimeters on the other. It gets the smaller of the limits for the two directions, which holds
+whichever ``b`` is larger (issue #2954).
+
 This takes ``n`` to be the same number for both grids, although each measures it between its own two
 hot spot voxels. It is, when the two voxels of a matched pair are joined by a way on which the
 distance is nowhere below ``n``, as it is when both lie on the same hot spot. A larger change means
@@ -189,6 +194,8 @@ from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
     HotSpot,
     HotSpotAnalysis,
     _neck_uncertainties_m,
@@ -199,7 +206,12 @@ from mrfoundry.analysis.hot_spots import (
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.alignment import FLOAT32_EPS
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    MIN_VOXELS_ACROSS_WALL,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -223,6 +235,7 @@ __all__ = [
     "NeckComparison",
     "UnmatchedHotSpot",
     "compare_hot_spots",
+    "coordinate_rounding_m",
     "hot_spot_convergence",
     "position_reach_m",
     "position_regions_m",
@@ -251,6 +264,16 @@ tolerance (module docstring, "Match tolerance", step 4), not a derived bound and
 physical constant: the guaranteed bound would be 1.5 diagonals, but no tested solid needed
 more than the half diagonal of the sampling (step 2) plus a small overestimate at the
 peak."""
+
+_NOT_ABOUT_EXISTENCE: Final = frozenset(
+    {
+        # Which zone some metal belongs to. Its hot spots are found either way.
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    }
+)
+"""Quantity names of the warnings about a grid that cannot hide or invent a hot spot, so that they
+leave the agreement of two grids alone (:attr:`HotSpotConvergence.doubtful_warnings`)."""
 
 HOT_SPOT_COUNT_CHANGE_QUANTITY: Final = "hot_spot_count_change"
 """Quantity name of the warning about a different number of hot spots on the two grids
@@ -482,7 +505,8 @@ class NeckComparison:
         coarse_range_m: Lowest and highest true radius that the coarse grid allows for that way;
             ``None`` when no bound is known (the field of a bare grid).
         fine_range_m: The same for the fine grid.
-        limit_m: The largest change of the widest way with which both grids can be right;
+        limit_m: The largest change of the widest way with which both grids can be right, for a
+            change within the rounding the smaller of the limits for the two directions;
             ``None`` when no bound is known on one of them. A pair that only one grid joins
             disagrees whatever the change.
         warning: The warning (rule 11) when the grids disagree, otherwise ``None``.
@@ -801,18 +825,34 @@ def _way_range_m(field: DistanceField, way_m: float) -> tuple[float, float] | No
     return None if below_m is None or above_m is None else (way_m - below_m, way_m + above_m)
 
 
+def coordinate_rounding_m(field: DistanceField) -> float:
+    """How much the rounding of the coordinates of a file to float32 can change a distance on this
+    grid: on each axis half a unit in the last place for the surface and as much for the voxel
+    centers, which are laid out from it."""
+    grid = field.grid
+    ends = zip(grid.origin_m, grid.shape, grid.spacing_m, strict=True)
+    largest_m = max(max(abs(low), abs(low + n * step)) for low, n, step in ends)
+    return math.sqrt(3.0) * FLOAT32_EPS * largest_m
+
+
 def _way_limit_m(
     coarse: DistanceField, fine: DistanceField, coarse_way_m: float, fine_way_m: float
 ) -> float | None:
     """Largest change of the widest way with which both grids can be right (module docstring,
     "Neck convergence")."""
-    larger, smaller = sorted(((coarse_way_m, coarse), (fine_way_m, fine)), key=lambda x: -x[0])
-    below_m, _ = _neck_uncertainties_m(larger[1], larger[0], larger[0])
-    _, above_m = _neck_uncertainties_m(smaller[1], smaller[0], smaller[0])
-    if below_m is None or above_m is None:
+    coarse_below_m, coarse_above_m = _neck_uncertainties_m(coarse, coarse_way_m, coarse_way_m)
+    fine_below_m, fine_above_m = _neck_uncertainties_m(fine, fine_way_m, fine_way_m)
+    if coarse_below_m is None or coarse_above_m is None:
         return None
-    rounding_m = math.fsum(field.rounding_rtol(way) * way for way, field in (larger, smaller))
-    return below_m + above_m + rounding_m
+    if fine_below_m is None or fine_above_m is None:
+        return None
+    falls_m, rises_m = coarse_below_m + fine_above_m, fine_below_m + coarse_above_m
+    rounding_m = coarse.rounding_rtol(coarse_way_m) * coarse_way_m
+    rounding_m += fine.rounding_rtol(fine_way_m) * fine_way_m
+    undirected_m = rounding_m + coordinate_rounding_m(coarse) + coordinate_rounding_m(fine)
+    if abs(fine_way_m - coarse_way_m) <= undirected_m:
+        return min(falls_m, rises_m) + rounding_m
+    return (rises_m if fine_way_m > coarse_way_m else falls_m) + rounding_m
 
 
 def _neck_warning(neck: NeckComparison) -> RuleWarning | None:
@@ -1107,6 +1147,63 @@ class HotSpotConvergence:
         return (
             tuple(w for w in listed if not any(w is left_out for left_out in repeated))
             + self.comparison.warnings
+        )
+
+    @property
+    def grid_warnings(self) -> tuple[tuple[RuleWarning, ...], tuple[RuleWarning, ...]]:
+        """The warnings of :attr:`warnings` about one grid: those at h and those at h/2."""
+        coarse, fine = (
+            tuple(
+                w
+                for w in grid + spots
+                if not any(w is left_out for left_out in _repeated_wall_warnings(grid, spots))
+            )
+            for grid, spots in (
+                (self.study.coarse.warnings, self.coarse.warnings),
+                (self.study.fine.warnings, self.fine.warnings),
+            )
+        )
+        return coarse, fine
+
+    @property
+    def doubtful_warnings(self) -> tuple[RuleWarning, ...]:
+        """The warnings that make an agreement of the two grids doubtful (issue #2208).
+
+        Those about the grid at h/2. What only the grid at h does not resolve is no doubt: the grid
+        at h/2 resolves it and finds the same hot spots. The quantities of
+        :data:`_NOT_ABOUT_EXISTENCE` are left out. So is the warning that the thinnest-wall estimate
+        misses a thinner section, when that section has at least
+        :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels across at h/2. That
+        warning is about the estimate, and a riser sunk into a block often gives it. This does not
+        show that no hot spot is missing: a grid at h/4 gave other hot spots in 4 of 42 made-up
+        castings with only this warning, and in 8 of 115 that were confirmed without it.
+        """
+        _, fine = self.grid_warnings
+        resolved_m = MIN_VOXELS_ACROSS_WALL * max(self.study.fine.grid.spacing_m)
+        return tuple(
+            w
+            for w in fine
+            if w.quantity not in _NOT_ABOUT_EXISTENCE
+            and not (
+                w.quantity == HIDDEN_SECTION_QUANTITY
+                and w.value is not None
+                and w.value >= resolved_m
+            )
+        )
+
+    @property
+    def is_confirmed(self) -> bool:
+        """Whether the comparison finds no difference and nothing makes that doubtful.
+
+        Two grids can agree and both be wrong: a hot spot that neither of them resolves is
+        missing on both, and then only a warning tells (issue #2208). So
+        :attr:`HotSpotComparison.agrees` alone does not show that the hot spots have converged. A
+        neck without a limit does not count here either (:attr:`HotSpotComparison.necks_agree`).
+        """
+        return (
+            self.comparison.agrees
+            and not self.doubtful_warnings
+            and not self.study.comparison_warnings
         )
 
     @property

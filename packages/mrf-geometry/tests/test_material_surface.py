@@ -14,10 +14,22 @@ import trimesh
 from numpy.typing import NDArray
 
 from mrfoundry.geometry import SurfaceMesh, t0
-from mrfoundry.geometry.material_surface import MaterialSurface, material_surface
+from mrfoundry.geometry.material_surface import (
+    MaterialSurface,
+    _clip_to_convex,
+    _half_segments,
+    _halves,
+    _split_few,
+    material_surface,
+)
 from mrfoundry.geometry.shells import find_shells
 
 type Point = tuple[float, float, float]
+
+SPLIT_TOLERANCE = 1e-9
+ROUNDING = 1e-12
+"""Largest difference from the array version, whose last digits depend on the processor, for a
+triangle of size 1. A numerical tolerance, not a physical constant."""
 
 
 def _box(lo: Point, hi: Point) -> trimesh.Trimesh:
@@ -124,6 +136,46 @@ def test_flush_faces_of_overlapping_bodies_stay_twice() -> None:
     mesh = _bodies(CUBE, _box((0.0, 0.0, 0.05), (0.1, 0.1, 0.15)))
     surface = material_surface(mesh)
     assert _area(surface) == pytest.approx(0.08 + 4 * 0.1 * 0.05)
+
+
+@pytest.mark.parametrize("seed", [None, 1, 2])
+def test_cut_at_copies_cuts_flush_faces_where_the_overlap_ends(seed: int | None) -> None:
+    sunk = 0.023
+    mesh = _bodies(CUBE, _box((0.0, 0.0, 0.1 - sunk), (0.1, 0.1, 0.15)))
+    if seed is not None:
+        mesh = _rotated(mesh, seed)
+    surface = material_surface(mesh)
+    triangles, row = surface.cut_at_copies()
+
+    # Only the sides of the two bodies, two triangles each, hold a part of a copy.
+    assert set(surface.piece_face_index.tolist()) <= set(surface.face_index.tolist())
+    assert len(set(surface.piece_face_index.tolist())) == 16
+    assert np.all(np.diff(row) >= 0)
+    assert _areas(triangles).sum() == pytest.approx(_area(surface), rel=1e-12)
+    np.testing.assert_allclose(
+        np.bincount(row, _areas(triangles)),
+        _areas(surface.triangles_m),
+        atol=1e-15,
+    )
+    if seed is None:
+        # No triangle reaches across an end of the overlap.
+        for level in (0.1 - sunk, 0.1):
+            height = triangles[:, :, 2] - level
+            assert not np.any((height.min(axis=1) < -1e-12) & (height.max(axis=1) > 1e-12))
+    # The surface for the distances is not cut there.
+    assert len(surface.triangles_m) == len(np.unique(surface.face_index)) == 24 - 4
+    np.testing.assert_array_equal(mesh.triangles_m[surface.face_index], surface.triangles_m)
+
+
+def test_cut_at_copies_changes_nothing_without_flush_faces() -> None:
+    for riser in (
+        _box((0.03, 0.03, 0.08), (0.07, 0.07, 0.15)),  # reaches into the top
+        _box((0.0, 0.0, 0.1), (0.1, 0.1, 0.15)),  # stands on it
+    ):
+        surface = material_surface(_bodies(CUBE, riser))
+        triangles, row = surface.cut_at_copies()
+        assert triangles is surface.triangles_m
+        np.testing.assert_array_equal(row, np.arange(len(triangles)))
 
 
 @pytest.mark.parametrize("sections", [7, 64, 257])
@@ -277,3 +329,100 @@ def test_two_threads_that_ask_at_once_get_the_same_surface() -> None:
     for surface in surfaces:
         np.testing.assert_array_equal(surface.triangles_m, surfaces[0].triangles_m)
         np.testing.assert_array_equal(surface.face_index, surfaces[0].face_index)
+
+
+def _split_with_arrays(
+    polygon: NDArray[np.float64], inside: NDArray[np.float64], tolerance_m: float
+) -> list[NDArray[np.float64]]:
+    """The array version of ``_split_few``, which it replaced for pieces with few segments."""
+    done: list[NDArray[np.float64]] = []
+    todo = [(polygon, inside)]
+    while todo:
+        polygon, inside = todo.pop()
+        while len(inside):
+            start, end = inside[0]
+            along = (end - start) / np.linalg.norm(end - start)
+            across = np.array([-along[1], along[0]])
+            rest = inside[1:]
+            halves = _halves(
+                polygon,
+                rest,
+                (polygon[:, :2] - start) @ across,
+                (rest - start) @ across,
+                tolerance_m,
+            )
+            if halves:
+                todo.extend(halves)
+                break
+            inside = rest
+        else:
+            done.append(polygon[:, 2:])
+    return done
+
+
+def _distinct_corners(piece: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The corners without those that repeat the one before.
+
+    Where a cut goes through a corner, the last digits decide if the corner comes once or twice.
+    """
+    step = np.linalg.norm(piece - np.roll(piece, 1, axis=0), axis=1)
+    return piece[step > SPLIT_TOLERANCE]
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_splitting_with_plain_numbers_gives_the_pieces_of_the_array_version(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    count = int(rng.integers(0, 17))
+    triangle = np.array([[0.0, 0.0], [1.0, 0.0], [rng.uniform(-0.5, 1.5), rng.uniform(0.1, 1.0)]])
+    segments = rng.uniform(-0.3, 1.3, (count, 2, 2))
+    if count > 4:
+        segments[1] = segments[0][::-1]  # the same line again
+        segments[2, 0] = triangle[0]  # through a corner
+        segments[3] = triangle[:2]  # along a side
+    clipped = _clip_to_convex(segments, triangle, SPLIT_TOLERANCE)
+    expected_clipped = segments
+    for k in range(3):
+        edge = triangle[k] - triangle[k - 1]
+        inward = np.array([-edge[1], edge[0]]) / np.linalg.norm(edge)
+        expected_clipped = _half_segments(
+            expected_clipped, (expected_clipped - triangle[k - 1]) @ inward, SPLIT_TOLERANCE
+        )
+    assert clipped.shape == expected_clipped.shape
+    np.testing.assert_allclose(clipped, expected_clipped, rtol=0.0, atol=ROUNDING)
+    # Any values can be carried along as the position in space.
+    corners = np.hstack([triangle, rng.normal(size=(3, 3))])
+    pieces = _split_few(corners.tolist(), clipped.tolist(), SPLIT_TOLERANCE)
+    expected = _split_with_arrays(corners, clipped, SPLIT_TOLERANCE)
+    assert len(pieces) == len(expected)
+    for piece, other in zip(pieces, expected, strict=True):
+        points, other_points = _distinct_corners(piece), _distinct_corners(other)
+        assert points.shape == other_points.shape
+        np.testing.assert_allclose(points, other_points, rtol=0.0, atol=10 * ROUNDING)
+
+
+def test_two_corners_on_one_point_leave_no_segment() -> None:
+    # A needle with corners about one rounding step apart: they can fall on one point of its plane.
+    needle = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
+    clipped = _clip_to_convex(np.array([[[0.2, -0.1], [0.8, 0.1]]]), needle, SPLIT_TOLERANCE)
+    assert clipped.shape == (0, 2, 2)
+
+
+def test_segments_within_the_tolerance_of_a_border_do_not_split() -> None:
+    triangle = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+    corners = np.hstack([triangle, np.zeros((3, 3))]).tolist()
+    near, apart = 0.5 * SPLIT_TOLERANCE, 5.0 * SPLIT_TOLERANCE
+
+    def pieces(segment: list[list[float]]) -> int:
+        return len(_split_few(corners, [segment], SPLIT_TOLERANCE))
+
+    assert pieces([[0.2, near], [0.8, near]]) == 1
+    assert pieces([[0.8, near], [0.2, near]]) == 1
+    assert pieces([[0.2, apart], [0.8, apart]]) == 2
+
+    def clipped(segment: list[list[float]]) -> int:
+        return len(_clip_to_convex(np.array([segment]), triangle, SPLIT_TOLERANCE))
+
+    assert clipped([[0.2, near], [0.8, near]]) == 0
+    assert clipped([[0.2, apart], [0.8, apart]]) == 1
+    assert clipped([[0.3, 0.3], [0.3 + near, 0.3]]) == 0  # nothing but a point
+    assert clipped([[0.3, 0.3], [0.3 + apart, 0.3]]) == 1

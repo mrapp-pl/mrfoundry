@@ -5,7 +5,7 @@ exists and every number is made up.
 """
 
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,7 +74,9 @@ class _Shown:
 
 
 @pytest.fixture
-def shown(qapp: QApplication) -> Iterator[_Shown]:
+def shown(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> Iterator[_Shown]:
     window = QMainWindow()
     window.setCentralWidget(QWidget())
     panel = GatingInputPanel(window)
@@ -86,10 +88,14 @@ def shown(qapp: QApplication) -> Iterator[_Shown]:
     window.show()
     result.settle()
     yield result
-    result.set_language("en")
-    window.close()
-    window.deleteLater()
-    result.settle()
+    # The window is really deleted, and before the language changes: every window that is left
+    # alive is translated and laid out again at each change of the language in a later test.
+    try:
+        dispose_window(qapp, window)
+    finally:
+        # Not result.set_language(), which also translates the panel that is deleted now.
+        switcher.set_language("en")
+        result.settle()
 
 
 @pytest.fixture

@@ -25,8 +25,10 @@ import threading
 import time
 from collections.abc import Iterator
 from ctypes import wintypes
+from multiprocessing import resource_tracker
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
+from types import FrameType
 
 from OCP.BinTools import BinTools
 from OCP.TopoDS import TopoDS_Shape
@@ -278,7 +280,8 @@ def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) 
     answer is ``(BRep bytes, unit, findings)`` or the
     exception :func:`_read_step_in_process` raised (see :func:`_picklable`). The loop
     ends when the parent closes the pipe; during a read the operating system ends the process
-    then (#2652). Ctrl+C is left to the parent, which stops this process if it is interrupted.
+    then (#2652). Ctrl+C is left to the parent, which stops this process if it is interrupted;
+    before this function runs, :func:`_sigint_held_back_for_start` keeps it away (not on Windows).
     ``closed_at_start``: see :func:`_silence_standard_streams`.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
@@ -378,6 +381,106 @@ def _standard_descriptors_filled() -> Iterator[None]:
                 os.close(descriptor)
 
 
+# Where a reader starts when the current folder of the program was deleted (POSIX only). It always
+# exists, and only an administrator can put a file there that the reader would import.
+_FALLBACK_FOLDER = os.sep
+
+# Held while a start may have moved the program to that folder.
+_CURRENT_FOLDER_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _current_folder_for_start() -> Iterator[None]:
+    """Give this program a current folder while the block starts a reader process.
+
+    ``spawn`` asks for the current folder to pass it to the process, and fails when that was
+    deleted (#2813). :data:`_FALLBACK_FOLDER` then takes its place, for all threads of the program,
+    so the block must be short. Afterwards the program is back in the deleted folder: in any other
+    one a relative path could name a wrong file. An ``os.chdir`` of another thread during the block
+    is undone with it.
+
+    Nothing to do on Windows, which does not delete the current folder of a program.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    with _CURRENT_FOLDER_LOCK:
+        try:
+            os.getcwd()
+        except FileNotFoundError:
+            # ``O_PATH`` (Linux) needs no permission to read the folder.
+            deleted = os.open(".", getattr(os, "O_PATH", os.O_RDONLY))
+        else:
+            yield
+            return
+        try:
+            os.chdir(_FALLBACK_FOLDER)
+            try:
+                yield
+            finally:
+                os.fchdir(deleted)
+        finally:
+            os.close(deleted)
+
+
+def _current_folder() -> str | None:
+    """The current folder, never the one a start uses for a moment.
+
+    ``None`` if the system cannot name it, as a rule because it was deleted.
+    """
+    with _CURRENT_FOLDER_LOCK:
+        try:
+            return os.getcwd()
+        except OSError:
+            return None
+
+
+@contextlib.contextmanager
+def _sigint_held_back_for_start() -> Iterator[None]:
+    """Hold SIGINT back while the block starts a reader process.
+
+    A Ctrl-C in a terminal goes to that process too, and while it still imports its modules, it
+    would end with a traceback (#2929). It inherits the signal mask of this thread, so SIGINT is
+    blocked here.
+
+    That alone does not keep the signal from this program: the system gives it to another thread,
+    and Python runs the handler in the main thread. A ``KeyboardInterrupt`` in the middle of the
+    start would leave a process nobody knows. So in the main thread the handler only notes the
+    signal, and the signal is sent again at the end of the block.
+
+    Nothing to do on Windows, which has no signal mask.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    came = False
+
+    def note(signum: int, frame: FrameType | None) -> None:
+        nonlocal came
+        came = True
+
+    handler = signal.getsignal(signal.SIGINT)
+    # Not callable: the signal is ignored, or it ends the program at once.
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    replaced = in_main_thread and callable(handler)
+    if replaced:
+        signal.signal(signal.SIGINT, note)
+    try:
+        # ``spawn`` starts this helper process when it is missing, and in Python 3.13.0 that
+        # start unblocks SIGINT. So it must run before.
+        resource_tracker.ensure_running()
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    finally:
+        if replaced:
+            signal.signal(signal.SIGINT, handler)
+            if came:
+                signal.raise_signal(signal.SIGINT)
+
+
 class _StepReader:
     """A reader process (:func:`_serve_step_reads`) and the parent's end of its pipe.
 
@@ -396,7 +499,17 @@ class _StepReader:
                 name="mrfoundry-step-reader",
                 daemon=True,
             )
-            self._process.start()
+            try:
+                with _current_folder_for_start(), _sigint_held_back_for_start():
+                    self._process.start()
+            except BaseException:
+                # For example a Ctrl-C, held back until the process ran: nobody else can stop it.
+                here.close()
+                there.close()
+                if self._process.pid is not None:
+                    self._process.kill()
+                    self._process.join()
+                raise
         if sys.platform == "win32":
             # Before the first request, so no read runs outside the job.
             try:
@@ -415,16 +528,22 @@ class _StepReader:
     ) -> tuple[bytes, StepLengthUnit, StepFindings] | BaseException:
         """Send one read and wait for its answer; raise if there is none within ``timeout_s``.
 
+        A relative path is not sent when :func:`_current_folder` is ``None``; the answer is then a
+        :class:`FileNotFoundError`. The reader is in another folder, where the path could name
+        another file: ``../part.step`` still names one in the caller on Linux.
+
         Raises:
             StepReadTimeoutError: no answer within ``timeout_s``.
             StepReadCrashError: the process ended without answering; the message tells a
                 process that could not start from one that stopped while reading.
         """
         deadline = time.monotonic() + timeout_s
-        try:
-            working_directory: str | None = os.getcwd()
-        except OSError:  # deleted; an absolute path still names the file
-            working_directory = None
+        working_directory = _current_folder()
+        if working_directory is None and not file_path.is_absolute():
+            return FileNotFoundError(
+                f"STEP file not found: {file_path} (the path is relative, and the current folder "
+                f"was deleted or cannot be read)"
+            )
         try:
             self._connection.send((str(file_path), assumed_unit, working_directory))
             while True:
@@ -534,3 +653,18 @@ def _return_step_reader(reader: _StepReader) -> None:
             _idle_step_readers.append(reader)
             return
     reader.close()
+
+
+def close_idle_step_readers() -> None:
+    """End the reader processes that wait for a next read, to free their memory.
+
+    An idle reader holds a few hundred MiB. For a program that has read its last STEP file but
+    goes on for a while; without this the reader ends with the program. Call it from any thread:
+    a reader that another thread reads with is not idle and goes on. A later read starts a new
+    reader.
+    """
+    with _IDLE_STEP_READERS_LOCK:
+        readers = _idle_step_readers.copy()
+        _idle_step_readers.clear()
+    for reader in readers:
+        reader.close()
