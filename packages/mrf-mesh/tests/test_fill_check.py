@@ -16,6 +16,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_TOLERANCE,
     VOLUME_DEVIATION_QUANTITY,
     VOLUME_DEVIATION_RTOL,
+    _Boundary,
     check_fill,
     fill_check_warnings,
     sections_thinner_than,
@@ -413,3 +414,20 @@ def test_a_closed_gap_between_surfaces_without_metal_is_not_counted() -> None:
     # Metal only at the part of the first cube that is far from the gap.
     bare = replace(source, has_material=lambda points, _: points[:, 0] < 0.03)
     assert bare.check(filled, None).unresolved_gap_fraction == 0.0
+
+
+def test_the_total_does_not_ask_again_about_points_on_the_boundary() -> None:
+    points = np.arange(30, dtype=np.float64).reshape(10, 3)
+    asked: list[int] = []
+
+    def between_voids(some: NDArray[np.float64], _: NDArray[np.int64]) -> NDArray[np.bool_]:
+        numbers = (some[:, 0] / 3).astype(np.int64)
+        asked.extend(numbers.tolist())
+        flags: NDArray[np.bool_] = numbers >= 7
+        return flags
+
+    boundary = _Boundary(points, np.arange(10), lambda some, _: some[:, 0] < 12.0, between_voids)
+    assert boundary.of(np.arange(6)).tolist() == [True] * 4 + [False] * 2
+    order = np.array([9, 0, 5, 3, 7, 6])
+    assert boundary.in_total(order).tolist() == [False, True, True, True, False, True]
+    assert asked == [9, 5, 7, 6]

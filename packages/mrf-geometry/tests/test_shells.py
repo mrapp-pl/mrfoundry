@@ -985,6 +985,45 @@ def test_the_kept_broad_phase_does_not_change_the_point_in_shell_test(
     assert (shell.columns is None) == (max_entries is not None)
 
 
+@pytest.mark.parametrize("chunk", [None, 100], ids=["one-chunk", "chunks"])
+def test_a_shell_of_few_triangles_gives_the_same_result_without_a_grid(
+    monkeypatch: pytest.MonkeyPatch, chunk: int | None
+) -> None:
+    # Points in, on and around two boxes that overlap, in one shell.
+    vertices, faces = _box_100mm()
+    both = np.vstack([vertices, vertices + 0.05])
+    joined = np.vstack([faces, faces + len(vertices)])
+    assert len(joined) <= shells_module._FEW_TRIANGLES
+    shell = shells_module._ShellGeometry(both, joined, both[joined], 2e-3)
+    random = np.random.default_rng(2711).uniform(-0.02, 0.17, (3000, 3))
+    on_corners = np.array(list(itertools.product([0.0, 0.05, 0.1, 0.15], repeat=3)))
+    points = np.concatenate([random, on_corners])
+    if chunk is not None:
+        monkeypatch.setattr(shells_module, "_PAIR_CHUNK", chunk)
+    direct = shells_module._enclosures(points, shell, 1.0)
+    monkeypatch.setattr(shells_module, "_FEW_TRIANGLES", 0)
+    np.testing.assert_array_equal(direct, shells_module._enclosures(points, shell, 1.0))
+    assert set(direct.tolist()) == {0, 1, 2}
+
+
+def test_the_material_count_is_the_sum_over_all_shells() -> None:
+    # Points in no order, some on the boxes of the shells, some outside all of them.
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.02] * 3, [0.06] * 3, inward=True),
+        _box([0.04] * 3, [0.08] * 3, inward=True),
+        _box([0.05, 0.05, 0.05], [0.2, 0.07, 0.07]),
+    )
+    boundary = MaterialBoundary(mesh, find_shells(mesh))
+    random = np.random.default_rng(2711).uniform(-0.02, 0.22, (3000, 3))
+    points = np.concatenate([random, mesh.vertices_m, [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]])
+    expected = np.zeros(len(points), dtype=np.int64)
+    for role_sign, geometry in boundary._shells:
+        expected += role_sign * shells_module._enclosures(points, geometry, mesh.diagonal_m)
+    np.testing.assert_array_equal(boundary._material_count(points), expected)
+    assert set(expected.tolist()) == {-1, 0, 1, 2}
+
+
 def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:
     sphere = t0.sphere(0.05).mesh
     points = sphere.triangles_m.mean(axis=1)

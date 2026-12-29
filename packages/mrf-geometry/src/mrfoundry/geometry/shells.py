@@ -149,6 +149,10 @@ _FIRST_POINTS: Final = 4096
 # Candidate triangles per point, beyond one per triangle of the shell, up to which a kept
 # broad phase is used. A software limit, for speed only.
 _KEPT_CANDIDATES_PER_POINT: Final = 64
+# Up to this many triangles of a shell, comparing every ray with every triangle takes less time than
+# a grid: 0.34 to 0.57 of it, measured on prisms with 1 to 100 000 rays. A software limit, for speed
+# only.
+_FEW_TRIANGLES: Final = 128
 
 # First cell, cells per axis and cell count of every box of a broad phase.
 type _Cells = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
@@ -640,11 +644,23 @@ class MaterialBoundary:
         return moved
 
     def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
-        count = np.zeros(len(points), dtype=np.int64)
-        for role_sign, geometry in self._shells:
-            count += role_sign * _enclosures(
-                points, geometry, self._diagonal_m, keep_columns=not self._single_use
-            )
+        _require_finite(points, "points")
+        # Sorted along x, the points that can lie in the box of a shell are one run: with many
+        # small shells, going through all points for each of them took most of the time.
+        order = np.argsort(points[:, 0], kind="stable")
+        points = points[order]
+        low = np.array([geometry.bounds[0, 0] for _, geometry in self._shells])
+        high = np.array([geometry.bounds[1, 0] for _, geometry in self._shells])
+        first = np.searchsorted(points[:, 0], low, side="left")
+        last = np.searchsorted(points[:, 0], high, side="right")
+        counted = np.zeros(len(points), dtype=np.int64)
+        for (role_sign, geometry), i, j in zip(self._shells, first, last, strict=True):
+            if i < j:
+                counted[i:j] += role_sign * _enclosures(
+                    points[i:j], geometry, self._diagonal_m, keep_columns=not self._single_use
+                )
+        count = np.empty_like(counted)
+        count[order] = counted
         return count
 
 
@@ -982,6 +998,21 @@ class _Columns:
         )
 
 
+def _pairs_with_few_boxes(
+    px: NDArray[np.float64], py: NDArray[np.float64], boxes: NDArray[np.float64]
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+    """The pairs of :func:`_box_pairs` for +z rays and the xy boxes of a few triangles, without
+    tolerance: every ray is compared with every box, in chunks."""
+    step = max(_PAIR_CHUNK // len(boxes), 1)
+    low, high = boxes[:, 0, :, None], boxes[:, 1, :, None]
+    for start in range(0, len(px), step):
+        x, y = px[start : start + step], py[start : start + step]
+        meet = (low[:, 0] <= x) & (x <= high[:, 0]) & (low[:, 1] <= y) & (y <= high[:, 1])
+        triangle_index, point_index = np.nonzero(meet)
+        if len(point_index):
+            yield point_index + start, triangle_index
+
+
 def _near_box(
     boxes: NDArray[np.float64],
     bounds: NDArray[np.float64],
@@ -1040,14 +1071,20 @@ def _enclosures(
     px = points[:, 0] + _RAY_SHIFT_FRACTION[0] * diagonal_m
     py = points[:, 1] + _RAY_SHIFT_FRACTION[1] * diagonal_m
     # Broad phase in the xy plane: a ray meets a triangle only where their xy boxes meet.
-    point_boxes = np.zeros((len(points), 2, 3))
-    point_boxes[:, :, 0] = px[:, None]
-    point_boxes[:, :, 1] = py[:, None]
-    # The broad phase rejects rays that are not finite even when no triangle is near them.
-    _require_finite(point_boxes, "box coordinates")
     crossings = np.zeros(len(points), dtype=np.int64)
-    columns = shell.columns if keep_columns else None
-    pairs = None if columns is None else columns.pairs(point_boxes)
+    pairs: Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]] | None
+    if len(triangles) <= _FEW_TRIANGLES:
+        _require_finite(px, "box coordinates")
+        _require_finite(py, "box coordinates")
+        pairs = _pairs_with_few_boxes(px, py, shell.triangle_boxes)
+    else:
+        point_boxes = np.zeros((len(points), 2, 3))
+        point_boxes[:, :, 0] = px[:, None]
+        point_boxes[:, :, 1] = py[:, None]
+        # The broad phase rejects rays that are not finite even when no triangle is near them.
+        _require_finite(point_boxes, "box coordinates")
+        columns = shell.columns if keep_columns else None
+        pairs = None if columns is None else columns.pairs(point_boxes)
     if pairs is None:
         # Only the triangles whose xy boxes meet the xy box of all the rays can be hit: the
         # broad phase gets those alone, not the whole shell. The comparisons are those of the
