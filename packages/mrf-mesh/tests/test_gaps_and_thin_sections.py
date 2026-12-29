@@ -367,6 +367,21 @@ def test_the_narrow_place_between_two_round_voids_is_named() -> None:
     assert warning.value == pytest.approx(0.009, abs=0.0005)
 
 
+def test_a_low_pad_on_a_thick_block_is_no_thin_section() -> None:
+    # Its sides are 15 mm apart, but the metal under it is 41 mm thick.
+    pad = _mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.09, 0.07, 0.04)),
+            ((0.03, 0.03, 0.04), (0.045, 0.045, 0.041)),
+        ]
+    )
+    share = sections_thinner_than(pad.triangles_m, _inward_normals(pad), 0.03, (0.001,) * 3)
+    assert share.narrowest_m is None
+    generated = generate_voxel_grid(pad, max_cells=1_000_000)
+    assert not generated.warnings
+    assert generated.thinnest_wall_uncertainty_m is not None
+
+
 def test_the_narrowest_section_needs_nearly_parallel_faces() -> None:
     # Half the opening of 20 degrees has a sine of 0.17, that of 30 degrees one of 0.26.
     for angle_deg, found in ((20.0, True), (30.0, False)):
@@ -390,6 +405,9 @@ def test_a_wall_that_an_earlier_pass_found_is_not_forgotten() -> None:
     passes = (estimate_pass(0.002, 0.008), estimate_pass(0.002, 0.006), estimate_pass(0.001, None))
     assert _thinner_earlier(passes, estimate, 4.0) == 0.008
     assert _thinner_earlier(passes[1:], estimate, 4.0) is None
+    # A coarser try after the selected pass was rejected.
+    selected = dataclasses.replace(passes[2], selected=True)
+    assert _thinner_earlier((selected, passes[0]), estimate, 4.0) is None
     assert _thinner_earlier((estimate_pass(0.001, 0.017),), estimate, 4.0) is None
 
 

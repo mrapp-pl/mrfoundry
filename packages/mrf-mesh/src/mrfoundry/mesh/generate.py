@@ -1023,8 +1023,8 @@ def _thinner(found: _Pass, before: _Pass) -> bool:
 def _thinner_earlier(
     passes: tuple[EstimatePass, ...], estimate: WallEstimate, min_voxels: float
 ) -> float | None:
-    """The thinnest wall that a pass found with ``min_voxels`` voxels across it, when it is
-    thinner than the estimate allows.
+    """The thinnest wall that a pass up to the selected one found with ``min_voxels`` voxels
+    across it, when it is thinner than the estimate allows. A later pass was tried and rejected.
 
     A narrow place under a pointed tip, such as the end of a drilled hole, is a ridge on some
     grids only, so the pass that ends the search can miss it.
@@ -1035,7 +1035,7 @@ def _thinner_earlier(
     enough = min_voxels * (1.0 - DISTANCE_FIELD_RTOL)
     found = [
         each.thinnest_wall_m
-        for each in passes
+        for each in passes[: next((i + 1 for i, p in enumerate(passes) if p.selected), None)]
         if each.thinnest_wall_m is not None and each.thinnest_wall_m >= enough * each.spacing_m
     ]
     thinnest_m = min(found, default=math.inf)

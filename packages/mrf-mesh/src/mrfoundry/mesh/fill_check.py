@@ -339,6 +339,11 @@ is the sine of half their opening, so the ridge of a rib with a draft of up to 1
 side counts. The same limit holds for the narrowest section of :class:`SectionShare`."""
 
 
+_FREE_BALL_TOLERANCE = 0.15
+"""Share by which the ball of the narrowest section may be smaller than half the section. The
+thickness at a sample is a little inexact, and a real section of 9 mm between two voids has to
+pass. A numerical tolerance, not a physical constant."""
+
 BoundaryTest = Callable[[NDArray[np.float64], NDArray[np.int64]], NDArray[np.bool_]]
 """Which surface points (given with the index of their triangle) lie on the boundary of
 the material, as :func:`~mrfoundry.geometry.shells.on_material_boundary` tells."""
@@ -621,9 +626,37 @@ def _thin_sections(
     share = len(thickness) / len(queried) if len(queried) else 0.0
     # The two contacts of a ball push along the normals, so the growth rate between them is half
     # the length of their sum (:mod:`mrfoundry.mesh.medial_growth`).
-    walls = thickness[np.sqrt(0.5 * np.maximum(1.0 - facing, 0.0)) <= SECTION_GROWTH_RATE]
+    slow = np.sqrt(0.5 * np.maximum(1.0 - facing, 0.0)) <= SECTION_GROWTH_RATE
+    asked = queried[thin][slow]
+    walls = thickness[slow]
+    if len(walls):  # only then is the boundary test needed
+        walls = _free_balls(points, inward, used[boundary.of(used)], asked, walls)
     narrowest = float(walls.min()) if len(walls) else None
     return _ThinSections(share, target, narrowest, queried, thin)
+
+
+def _free_balls(
+    points: NDArray[np.float64],
+    inward: NDArray[np.float64],
+    surface: NDArray[np.int64],
+    asked: NDArray[np.int64],
+    thickness_m: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """The thicknesses whose ball, touching the surface at the asked point, holds no other surface.
+
+    The faces of a pad lower than it is wide face each other, but its top cuts the ball between
+    them, and the metal below is thick: that is no thin section. ``surface`` are the points
+    of the surface; as they are samples, the ball may be smaller by
+    :data:`_FREE_BALL_TOLERANCE`.
+    """
+    from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
+
+    centers = points[asked] + 0.5 * thickness_m[:, None] * inward[asked]
+    nearest, _ = cKDTree(points[surface]).query(centers)
+    free: NDArray[np.float64] = thickness_m[
+        nearest >= 0.5 * thickness_m * (1.0 - _FREE_BALL_TOLERANCE)
+    ]
+    return free
 
 
 def _section_thicknesses(
@@ -1081,7 +1114,8 @@ class SectionShare:
         narrowest_m: The thinnest section found between two nearly parallel faces, where the
             depth grows no faster than
             :data:`SECTION_GROWTH_RATE`, whatever its share of the
-            surface; ``None`` when no sample lies on one. Between two round surfaces, such as two
+            surface, and where the ball between them holds no other surface; ``None`` when no sample
+            lies on one. Between two round surfaces, such as two
             spherical voids, the narrow place is no ridge of the distance field and takes little
             of the surface, so neither the ridges nor the share show it.
     """
