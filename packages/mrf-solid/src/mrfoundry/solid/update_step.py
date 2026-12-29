@@ -80,7 +80,7 @@ def split_step(step: UpdateStep, box: CellBox) -> SplitStep | None:
 class NumpyUpdateStep:
     """The reference step: readable and vectorized, not fast."""
 
-    name = "mrfoundry.solid.update_step.NumpyUpdateStep 1"
+    name = "mrfoundry.solid.update_step.NumpyUpdateStep 2"
 
     def __init__(
         self, problem: ConductionProblem, contact_m2_k_per_w: Sequence[FloatArray] | None = None
