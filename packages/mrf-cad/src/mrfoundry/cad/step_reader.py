@@ -27,8 +27,19 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad.step_io import StepError, _read_step_with_findings
-from mrfoundry.cad.tessellation import TessellationError, tessellate
-from mrfoundry.core.units import format_significant, length_unit_scale_to_m, m_to_mm
+from mrfoundry.cad.step_units import StepLengthUnit
+from mrfoundry.cad.tessellation import (
+    TessellationError,
+    UntriangulatedFaceError,
+    tessellate,
+)
+from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
+    display_zero,
+    format_significant,
+    length_unit_scale_to_m,
+    m_to_mm,
+)
 from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
 from mrfoundry.geometry.model_readers import (
     ModelImportError,
@@ -268,6 +279,12 @@ class StepReader:
                     mesh, separated = separate_touching_bodies(oriented.mesh)
         except ModelImportError:
             raise  # already names the file and the cause
+        except UntriangulatedFaceError as exc:
+            raise ModelImportError(
+                f"cannot tessellate {path}: {exc}{_place_of_face(exc, unit)}; export the model "
+                "as STL instead, or repair that face in CAD and export it again"
+                f"{_size_hint(diagonal_m, unit.message_name)}"
+            ) from exc
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(
                 f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.message_name)}"
@@ -370,6 +387,29 @@ def _same_unit(source_unit: str, scale_to_m: float) -> bool:
     except ValueError:
         return False
     return math.isclose(requested_m, scale_to_m, rel_tol=_UNIT_MATCH_RTOL)
+
+
+def _place_of_face(error: UntriangulatedFaceError, unit: StepLengthUnit) -> str:
+    """Where the first face without triangles lies, in the length unit of the file, for a message.
+
+    A CAD program does not show the number of a face, but it can measure coordinates.
+    """
+    if error.corners_m is None:
+        return ""
+    low, high = (
+        "("
+        + ", ".join(
+            format_significant(display_zero(value_m, LENGTH_ZERO_BELOW_M) / unit.scale_to_m, 4)
+            for value_m in corner_m
+        )
+        + ")"
+        for corner_m in error.corners_m
+    )
+    which = "it" if error.missing == 1 else "the first one"
+    return (
+        f"; {which} lies between the points {low} and {high} of the model, "
+        f"measured in '{unit.message_name}'"
+    )
 
 
 def _size_hint(diagonal_m: float, unit_name: str) -> str:
