@@ -916,3 +916,152 @@ def test_a_field_with_the_focus_is_scrolled_into_view(shown: _Window) -> None:
     viewport = panel.scroll_area.viewport()
     middle = editor.mapTo(viewport, editor.rect().center()).y()
     assert 0 <= middle <= viewport.height()
+
+
+# -- labels, notes and layout ------------------------------------------------------------
+
+_LABELS = {
+    "end_time": ("(s)", "(s)"),
+    "output_times": ("(s,", "(s,"),
+    "time_step": ("(s,", "(s,"),
+    "pour_temperature.number": ("Pouring temperature (°C", "Temperatura zalewania (°C"),
+    "mold_temperature.number": ("Mold temperature at the start (°C", "Temperatura formy na"),
+    "sand_thickness": ("Sand thickness around all metal (mm)", "Grubość masy wokół"),
+    "spacing": ("Voxel size (mm", "Rozmiar woksela (mm"),
+    "thinnest_wall": ("Thickness of the thinnest wall (mm", "Grubość najcieńszej ścianki (mm"),
+    "mold_above": ("Mold above the highest open top (mm", "Forma nad najwyższą"),
+    "open_metal.kind": ("Open metal surface", "Otwarta powierzchnia metalu"),
+    "open_metal.coefficient": ("(W/(m²·K))", "(W/(m²·K))"),
+    "open_metal.environment": ("Temperature of the environment (°C)", "Temperatura otoczenia (°C)"),
+    "sides.outside.kind": ("Mold beside the shaft", "Ściana formy obok szybu"),
+    **{f"sand_sides.{number}": (f"{side} (mm)",) * 2 for number, side in enumerate(list(Side)[:6])},
+    **{f"sides.{side}.kind": (f"Side {side}", f"Strona {side}") for side in list(Side)[:6]},
+    **{f"up_vector.{number}": (axis, axis) for number, axis in enumerate("XYZ")},
+    **{
+        f"thermocouples.rows.0.position.{number}": (f"{axis} (mm)",) * 2
+        for number, axis in enumerate("XYZ")
+    },
+}
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_every_quantity_has_its_own_label_with_its_unit(shown: _Window, language: str) -> None:
+    form = shown.panel.form
+    form.thermocouples.add_button.click()
+    shown.set_language(language)
+    for name, texts in _LABELS.items():
+        assert texts[language == "pl"] in _entry(form, name).label.text(), name
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_every_choice_has_its_own_word(shown: _Window, language: str) -> None:
+    form = shown.panel.form
+    form.bodies.add_button.click()
+    shown.set_language(language)
+    polish = language == "pl"
+    kinds = {
+        "convection": ("heat transfer to the environment", "wymiana ciepła z otoczeniem"),
+        "adiabatic": ("no heat passes", "brak przepływu ciepła"),
+        "symmetry_plane": ("plane of symmetry", "płaszczyzna symetrii"),
+    }
+    roles = {
+        "riser": ("riser", "nadlew"),
+        "gating": ("gating system", "układ wlewowy"),
+        "chill": ("chill", "ochładzalnik"),
+        "sleeve": ("sleeve", "otulina"),
+        "core": ("core", "rdzeń"),
+    }
+    directions = {"+x": "+X", "-x": "−X", "+y": "+Y", "-y": "−Y", "+z": "+Z", "-z": "−Z"}  # noqa: RUF001
+    for choice, words in kinds.items():
+        form.sides[Side.X_MIN].kind.set_choice(choice)
+        assert form.sides[Side.X_MIN].kind.box.currentText() == words[polish]
+    role = form.bodies.rows[0].role
+    for choice, words in roles.items():
+        role.set_choice(choice)
+        assert role.box.currentText() == words[polish]
+    for choice, word in directions.items():
+        form.up.set_choice(choice)
+        assert form.up.box.currentText() == word
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_narrow_form_is_not_cut_off(shown: _Window, tmp_path: Path, language: str) -> None:
+    shown.set_language(language)
+    panel = shown.panel
+    panel.resize(320, 700)
+    panel.show()
+    shown.settle()
+    assert panel.open_file(_write(tmp_path / "in.toml", FULL))
+    shown.settle()
+    assert panel.form.width() <= panel.scroll_area.viewport().width()
+    width = panel.width()
+    panel.form.spacing.edit.setText("6")
+    shown.settle()
+    assert panel.width() == width
+
+
+def test_a_path_with_a_nul_character_is_named_at_its_field(
+    panel: SolidificationInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", REQUIRED.replace("core.step", "a\\u0000.step"))
+    assert panel.open_file(path)
+    assert list(panel.form.problems()) == [panel.form.bodies.rows[0].file]
+    assert not panel.save()
+    assert len(dialogs.errors) == 1
+
+
+def test_the_other_times_of_a_list_keep_their_digits(form: SolidificationInputForm) -> None:
+    times = (0.30000000000000004, 0.3333333333333333)
+    form.output_times.set_values(times, ",")
+    edit = form.output_times.edit
+    edit.setText(f"{edit.text()}; 5")
+    assert form.output_times.values == (*times, 5.0)
+
+
+def test_a_text_that_a_line_edit_cannot_show_is_kept(
+    panel: SolidificationInputPanel, tmp_path: Path
+) -> None:
+    text = 'alloy_id = "\\uFEFFa"\npour_temperature_k = {value = 1000, source_keys = ["\\uFEFFb"]}'
+    path = _write(tmp_path / "in.toml", text)
+    before = read_solidification_input_file(path)
+    assert panel.open_file(path)
+    assert _digits(panel.form.content(path)) == _digits(before)
+
+
+def test_a_negative_zero_in_the_direction_is_kept(
+    panel: SolidificationInputPanel, tmp_path: Path
+) -> None:
+    path = _write(tmp_path / "in.toml", "up = [-0.0, 0, 1]")
+    assert panel.open_file(path)
+    assert repr(panel.form.content(path).up) == "(-0.0, 0.0, 1.0)"
+
+
+def test_what_belongs_to_an_open_top_is_noted_without_one(form: SolidificationInputForm) -> None:
+    form.mold_above.edit.setText("5")
+    entries = (form.mold_above, form.open_metal.kind, form.sides[Side.OUTSIDE].kind)
+    for entry in entries[1:]:
+        entry.set_choice("adiabatic")
+    assert all("because nothing has an open top" in entry.note for entry in entries)
+    form.open_casting_top.box.setChecked(True)
+    assert all(entry.note == "" for entry in entries)
+
+
+def test_a_hidden_thickness_and_the_name_of_the_casting_are_noted(
+    form: SolidificationInputForm,
+) -> None:
+    form.sand_thickness.edit.setText("30")
+    assert form.sand_by_side.note == ""
+    form.sand_by_side.box.setChecked(True)
+    assert "will not be saved" in form.sand_by_side.note
+    form.bodies.add_button.click()
+    form.bodies.rows[0].name.edit.setText("casting")
+    assert form.bodies.rows[0].name.note.startswith("A run refuses this name")
+
+
+def test_a_save_tells_the_owner(panel: SolidificationInputPanel, tmp_path: Path) -> None:
+    saved: list[object] = []
+    panel.saved.connect(saved.append)
+    assert not panel.save()
+    assert saved == []
+    assert panel.save_file(tmp_path / "in.toml")
+    assert saved == [tmp_path / "in.toml"]

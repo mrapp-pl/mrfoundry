@@ -155,6 +155,11 @@ class KeysEntry(_SourceEntry):
         return self.keys
 
 
+def _shown(value: float) -> str:
+    """``value`` as a field shows it, with a dot."""
+    return format_significant(display_zero(value), _SHOWN_DIGITS)
+
+
 class NumberListEntry(_TextEntry):
     """Numbers in their SI unit, separated by semicolons."""
 
@@ -183,7 +188,14 @@ class NumberListEntry(_TextEntry):
         """The numbers, or ``None`` when a part of the text is not one."""
         if self._shows_loaded:
             return self._loaded
-        numbers = [parse_decimal(part) for part in self._parts()]
+        # A number that still stands there as it was loaded keeps its digits.
+        texts = [_shown(value) for value in self._loaded]
+        exact = {
+            text: value
+            for text, value in zip(texts, self._loaded, strict=True)
+            if texts.count(text) == 1
+        }
+        numbers = [exact.get(part, parse_decimal(part)) for part in self._parts()]
         given = tuple(number for number in numbers if number is not None)
         return given if len(given) == len(numbers) else None
 
@@ -203,7 +215,7 @@ class NumberListEntry(_TextEntry):
         return tuple(format_significant(value, _SHOWN_DIGITS) for value in values)
 
     def set_values(self, values: Sequence[float], decimal_point: str) -> None:
-        texts = [format_significant(display_zero(value), _SHOWN_DIGITS) for value in values]
+        texts = [_shown(value) for value in values]
         self._loaded = tuple(values)
         self._loaded_shown = self._join(texts)
         self._show(localize_number(self._loaded_shown, decimal_point))

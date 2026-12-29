@@ -105,7 +105,7 @@ class SolidificationInputPanel(QWidget):
         self.scroll_area = QScrollArea(self)
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.scroll_area.setWidget(self.form)
 
         buttons = QHBoxLayout()
@@ -122,6 +122,10 @@ class SolidificationInputPanel(QWidget):
         self._focus_timer.setSingleShot(True)
         self._focus_timer.setInterval(0)
         self._focus_timer.timeout.connect(self._show_focused)
+        self._width_timer = QTimer(self)
+        self._width_timer.setSingleShot(True)
+        self._width_timer.setInterval(0)
+        self._width_timer.timeout.connect(self._fit_width)
         self.open_button.clicked.connect(lambda: self.open_dialog())
         self.save_button.clicked.connect(lambda: self.save())
         self.save_as_button.clicked.connect(lambda: self.save_as_dialog())
@@ -161,7 +165,7 @@ class SolidificationInputPanel(QWidget):
     def _refresh(self) -> None:
         self.file_label.set_full_text(self.file_text())
         self.status_label.setText(self.status_text())
-        fit_width_to_body(self.scroll_area)
+        self._width_timer.start()
 
     def _set_tab_order(self) -> None:
         """Let Tab follow the form down: Qt puts a new row after everything else."""
@@ -174,6 +178,11 @@ class SolidificationInputPanel(QWidget):
         ]
         for before, after in itertools.pairwise((self.scroll_area, *stops)):
             QWidget.setTabOrder(before, after)
+
+    def _fit_width(self) -> None:
+        # New rows have no width before they are laid out.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        fit_width_to_body(self.scroll_area)
 
     def _show_focused(self) -> None:
         """Scroll to the field that has the focus, with what stands below it."""
@@ -486,8 +495,8 @@ class SolidificationInputPanel(QWidget):
         self.note_label.setText(
             self.tr(
                 "Not stored in the project: the inputs are a file of their own, with SI units. No "
-                "value has a default. A value without a source key is accepted, but the run warns "
-                "about it."
+                "physical value has a default. A temperature or a coefficient without a source key "
+                "is accepted, but the run warns about it."
             )
         )
         self.open_button.setText(self.tr("Open..."))

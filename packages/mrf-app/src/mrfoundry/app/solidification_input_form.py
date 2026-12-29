@@ -68,6 +68,7 @@ from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry.model_readers import StlReader, UnsupportedFormatError
 from mrfoundry.solid import OuterConditions, Side, Thermocouple
 from mrfoundry.workflow import BodyRole
+from mrfoundry.workflow.solidification import CASTING_BODY_NAME
 
 __all__ = ["SolidificationInputForm", "empty_content"]
 
@@ -130,7 +131,9 @@ def _needs_unit(path: Path) -> bool | None:
         return None
 
 
-def _is_writable_text(path: Path) -> bool:
+def _can_be_a_path(path: Path) -> bool:
+    if "\0" in str(path):  # no system has such a file
+        return False
     try:
         str(path).encode("utf-8")
     except UnicodeEncodeError:
@@ -477,13 +480,17 @@ class SolidificationInputForm(QWidget):
         unused = self._unused_entries()
         for entry in self._fixed_entries():
             entry.setVisible(entry not in unused)
+        side_kinds = [condition.kind for condition in self.sides.values()]
         problems = self.problems()
         notes: dict[_Entry, str] = {}
         for entry, text in self._notes():
             notes.setdefault(entry, text)
         for entry in (*self._fixed_entries(), *self._row_entries()):
             shown = entry not in unused and entry not in problems
-            entry.set_messages(problems.get(entry, ""), notes.get(entry, "") if shown else "")
+            beside = (self.outer_note.text(),) if entry in side_kinds else ()
+            entry.set_messages(
+                problems.get(entry, ""), notes.get(entry, "") if shown else "", beside
+            )
 
     def problems(self) -> dict[_Entry, str]:
         """The entries that keep the inputs from being saved, from top to bottom, and why."""
@@ -512,8 +519,8 @@ class SolidificationInputForm(QWidget):
         if isinstance(entry, FileEntry):
             if entry.path is None:
                 return self.tr("Missing: choose a file.")
-            if not _is_writable_text(entry.path):
-                return self.tr("The path has a character that the input file cannot hold.")
+            if not _can_be_a_path(entry.path):
+                return self.tr("The path has a character that cannot be used here.")
             return ""
         if isinstance(entry, NumberListEntry):
             if entry.values is None:
@@ -628,7 +635,17 @@ class SolidificationInputForm(QWidget):
             yield self.up_vector[0], self.tr("A run refuses a direction of length 0.")
         yield from self._open_top_notes()
         yield from self._body_notes()
+        for row in self.bodies.rows:
+            if row.name.value == CASTING_BODY_NAME:
+                yield row.name, self.tr("A run refuses this name, which is that of the casting.")
         yield from self._same_name_notes([row.name for row in self.bodies.rows])
+        by_side = self.sand_by_side.box.isChecked()
+        hidden = (self.sand_thickness,) if by_side else self.sand_sides
+        if any(not entry.is_blank for entry in hidden):
+            yield (
+                self.sand_by_side,
+                self.tr("The thickness entered the other way is hidden and will not be saved."),
+            )
         yield from self._same_name_notes([row.name for row in self.thermocouples.rows])
         yield from self._reading_notes()
 
@@ -747,7 +764,9 @@ class SolidificationInputForm(QWidget):
             self.tr("Times to store the fields at (s, optional), separated by semicolons")
         )
         self.safety_factor.set_label(
-            self.tr("Share of the largest possible time step (a fraction, optional)")
+            self.tr(
+                "Share of the largest possible time step (a fraction, optional: set by the program)"
+            )
         )
         self.time_step.set_label(self.tr("Time step instead of the share (s, optional)"))
 
@@ -803,21 +822,21 @@ class SolidificationInputForm(QWidget):
 
     def _retranslate_conditions(self) -> None:
         self.outer_heading.setText(self.tr("Heat at the outer surfaces"))
-        self.outer_note.setText(
-            self.tr(
-                "A side without a condition lets no heat pass. The side outside is the wall of "
-                "the mold beside the shaft above an open top."
-            )
-        )
+        self.outer_note.setText(self.tr("A side without a condition lets no heat pass."))
         kinds = {
             CONVECTION: self.tr("heat transfer to the environment"),
             ADIABATIC: self.tr("no heat passes"),
             SYMMETRY_PLANE: self.tr("plane of symmetry"),
         }
         names = [self.tr("Open metal surface")]
-        names += [self.tr("Side {name}").format(name=side.value) for side in self.sides]
+        names += [self.tr("Side {name}").format(name=side.value) for side in _BOX_SIDES]
+        names.append(
+            self.tr("Mold beside the shaft above an open top ({name})").format(
+                name=Side.OUTSIDE.value
+            )
+        )
         for condition, name in zip(self._conditions(), names, strict=True):
-            condition.kind.set_label(name)
+            condition.kind.set_label(name, of=self.outer_heading.text())
             condition.kind.set_texts(self._not_given(), kinds.__getitem__)
             condition.coefficient.set_label(self.tr("Heat transfer coefficient (W/(m²·K))"), name)
             condition.source.set_label(self.tr("Source key of the coefficient"), name)
@@ -855,9 +874,7 @@ class SolidificationInputForm(QWidget):
             body.material.set_label(
                 self.tr("Material ID (for a chill, a sleeve or a core; not for metal)"), of
             )
-            body.open_top.set_label(
-                self.tr("The top is open (only for a riser or a gating system)"), of
-            )
+            body.open_top.set_label(self.tr("The top is open"), of)
         for place in self.thermocouples.rows:
             of = place.heading.text()
             place.name.set_label(self.tr("Name"), of)

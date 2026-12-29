@@ -5122,8 +5122,8 @@ wall [mm]</source>
         <translation>Brak: wybierz plik.</translation>
     </message>
     <message>
-        <source>The path has a character that the input file cannot hold.</source>
-        <translation>Ścieżka zawiera znak, którego nie można zapisać w pliku danych.</translation>
+        <source>The path has a character that cannot be used here.</source>
+        <translation>Ścieżka zawiera znak, którego nie można tu użyć.</translation>
     </message>
     <message>
         <source>Not a list of numbers. Separate the numbers with semicolons, and type digits with a comma or a dot as the decimal separator.</source>
@@ -5188,6 +5188,14 @@ wall [mm]</source>
     <message>
         <source>A run refuses a direction of length 0.</source>
         <translation>Symulacja nie przyjmie kierunku o długości 0.</translation>
+    </message>
+    <message>
+        <source>A run refuses this name, which is that of the casting.</source>
+        <translation>Symulacja nie przyjmie tej nazwy, ponieważ oznacza ona odlew.</translation>
+    </message>
+    <message>
+        <source>The thickness entered the other way is hidden and will not be saved.</source>
+        <translation>Grubość podana w drugi sposób jest ukryta i nie zostanie zapisana.</translation>
     </message>
     <message>
         <source>Missing. A run with an open top needs this condition.</source>
@@ -5266,8 +5274,16 @@ wall [mm]</source>
         <translation>Czasy, w których zapisać pola (s, opcjonalnie), oddzielone średnikami</translation>
     </message>
     <message>
-        <source>Share of the largest possible time step (a fraction, optional)</source>
-        <translation>Część największego możliwego kroku czasowego (ułamek, opcjonalnie)</translation>
+        <source>Share of the largest possible time step (a fraction, optional: set by the program)</source>
+        <translation>Część największego możliwego kroku czasowego (ułamek, opcjonalnie: ustala program)</translation>
+    </message>
+    <message>
+        <source>A side without a condition lets no heat pass.</source>
+        <translation>Strona bez warunku nie przepuszcza ciepła.</translation>
+    </message>
+    <message>
+        <source>The top is open</source>
+        <translation>Górna powierzchnia jest otwarta</translation>
     </message>
     <message>
         <source>Time step instead of the share (s, optional)</source>
@@ -5358,10 +5374,6 @@ wall [mm]</source>
         <translation>Ciepło na powierzchniach zewnętrznych</translation>
     </message>
     <message>
-        <source>A side without a condition lets no heat pass. The side outside is the wall of the mold beside the shaft above an open top.</source>
-        <translation>Strona bez warunku nie przepuszcza ciepła. Strona outside to ściana formy obok szybu nad otwartą górną powierzchnią.</translation>
-    </message>
-    <message>
         <source>heat transfer to the environment</source>
         <translation>wymiana ciepła z otoczeniem</translation>
     </message>
@@ -5380,6 +5392,10 @@ wall [mm]</source>
     <message>
         <source>Side {name}</source>
         <translation>Strona {name}</translation>
+    </message>
+    <message>
+        <source>Mold beside the shaft above an open top ({name})</source>
+        <translation>Ściana formy obok szybu nad otwartą górną powierzchnią ({name})</translation>
     </message>
     <message>
         <source>Heat transfer coefficient (W/(m²·K))</source>
@@ -5452,10 +5468,6 @@ wall [mm]</source>
     <message>
         <source>Material ID (for a chill, a sleeve or a core; not for metal)</source>
         <translation>Identyfikator materiału (dla ochładzalnika, otuliny lub rdzenia; nie dla metalu)</translation>
-    </message>
-    <message>
-        <source>The top is open (only for a riser or a gating system)</source>
-        <translation>Górna powierzchnia jest otwarta (tylko dla nadlewu lub układu wlewowego)</translation>
     </message>
     <message>
         <source>{axis} (mm)</source>
@@ -5565,8 +5577,8 @@ wall [mm]</source>
         <translation>Dane symulacji krzepnięcia</translation>
     </message>
     <message>
-        <source>Not stored in the project: the inputs are a file of their own, with SI units. No value has a default. A value without a source key is accepted, but the run warns about it.</source>
-        <translation>Dane nie są przechowywane w projekcie: są osobnym plikiem w jednostkach SI. Żadna wartość nie jest przyjmowana domyślnie. Wartość bez klucza źródła jest przyjmowana, ale symulacja ostrzega o tym.</translation>
+        <source>Not stored in the project: the inputs are a file of their own, with SI units. No physical value has a default. A temperature or a coefficient without a source key is accepted, but the run warns about it.</source>
+        <translation>Dane nie są przechowywane w projekcie: są osobnym plikiem w jednostkach SI. Żadna wielkość fizyczna nie ma wartości domyślnej. Temperatura lub współczynnik bez klucza źródła są przyjmowane, ale symulacja ostrzega o tym.</translation>
     </message>
     <message>
         <source>Open...</source>
