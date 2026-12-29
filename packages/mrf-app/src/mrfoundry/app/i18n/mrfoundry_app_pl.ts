@@ -1163,6 +1163,10 @@
         <translation>{share} % powierzchni oddawania ciepła leży w szczelinach węższych niż woksel między bryłami, które siatka wokselowa łączy. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest poprawny. Jeśli bryły stykają się w tym miejscu, jest on za mały: bez tej powierzchni wynosi {joined} mm, przy czym szersze części szczelin nadal się liczą. Połącz bryły w jedną w programie CAD albo narysuj jedną z nich tak, żeby wchodziła w drugą, bez otworu na nią. Mniejszy rozmiar woksela tego nie poprawi.</translation>
     </message>
     <message>
+        <source>{share} % of the surface of the casting lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so this surface is not in the cooling area. If the gaps are real, the solidification modulus of {modulus} mm is too large: with that surface it is {with_gaps} mm. Join bodies that touch into one in the CAD program.</source>
+        <translation>{share} % powierzchni odlewu leży w szczelinach między bryłami, nie szerszych niż błąd siatki trójkątów tego modelu. Liczą się one jako styk, więc ta powierzchnia nie wchodzi do powierzchni oddawania ciepła. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest za duży: z tą powierzchnią wynosi {with_gaps} mm. Bryły, które się stykają, połącz w jedną w programie CAD.</translation>
+    </message>
+    <message>
         <source>A finer voxel spacing may help with a gap, but not with a notch.</source>
         <translation>Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie.</translation>
     </message>
