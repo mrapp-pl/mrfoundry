@@ -970,7 +970,8 @@ def test_an_error_goes_when_the_project_is_changed(
 # -- the keyboard ------------------------------------------------------------------------------
 #
 # After a job these tests ask ``dialog.focusWidget()``, not ``hasFocus()``: another window can be
-# active by then, and ``hasFocus()`` is false in that case (it was once on the Windows CI).
+# active by then, and ``hasFocus()`` is false in that case (so on the Windows CI, where several
+# test runs share one desktop).
 
 
 def _activate(window: QWidget) -> None:
@@ -980,12 +981,12 @@ def _activate(window: QWidget) -> None:
     assert QTest.qWaitForWindowActive(window), "the keys need an active window"
 
 
-def _press(qapp: QApplication, key: str) -> None:
-    """Press ``key`` in the widget that has the focus."""
+def _press(window: QWidget, key: str) -> None:
+    """Press ``key`` in the widget of ``window`` that has the focus when the window is active."""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    focused = qapp.focusWidget()
+    focused = window.focusWidget()
     assert focused is not None
     QTest.keyClick(focused, getattr(Qt.Key, f"Key_{key}"))
 
@@ -999,14 +1000,14 @@ def _select_all(label: QWidget) -> None:
     QTest.keyRelease(label, Qt.Key.Key_Control)
 
 
-def _press_button(qapp: QApplication, button: QWidget) -> None:
+def _press_button(button: QWidget) -> None:
     """Go to ``button`` with Tab and press the space bar."""
-    _activate(button.window())  # another window can have become active during a job
+    window = button.window()
     for _stop in range(20):
-        if button.hasFocus():
-            _press(qapp, "Space")
+        if window.focusWidget() is button:
+            _press(window, "Space")
             return
-        _press(qapp, "Tab")
+        _press(window, "Tab")
     pytest.fail("Tab does not reach the button")
 
 
@@ -1022,9 +1023,8 @@ def _start_held(
     _estimate(qapp, dialog, bench)
     dialog._results = bench.results
     _activate(dialog)
-    _press_button(qapp, dialog.start_button)
+    _press_button(dialog.start_button)
     helpers.wait_until(qapp, lambda: _is_held(dialog))
-    _activate(dialog)
 
 
 def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
@@ -1034,7 +1034,7 @@ def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
     dialog.notes_label.setFocus()
     stops = [qapp.focusWidget()]
     for _stop in range(20):
-        _press(qapp, "Tab")
+        _press(dialog, "Tab")
         if qapp.focusWidget() is stops[0]:
             break
         stops.append(qapp.focusWidget())
@@ -1064,14 +1064,15 @@ def test_after_stop_the_focus_is_on_the_message(
     def keep(_old: object, new: object) -> None:
         gained.append(new)
 
+    _activate(dialog)  # Qt reports a change of the focus only in the active window
     qapp.focusChanged.connect(keep)
-    _press_button(qapp, dialog.end_button)
+    _press_button(dialog.end_button)
     qapp.focusChanged.disconnect(keep)
 
     assert gained == [dialog.end_button, dialog.message_label]  # never "Cancel", not even briefly
     assert dialog.message_label.text().startswith("Stopping after the current time step.")
-    _press(qapp, "Space")
-    _press(qapp, "Space")
+    _press(dialog, "Space")
+    _press(dialog, "Space")
     assert asked == []
     bench.let_go()
     _end(qapp, dialog)
@@ -1086,21 +1087,21 @@ def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
     _activate(dialog)
     dialog.notes_label.setFocus()
 
-    _press_button(qapp, dialog.estimate_button)
+    _press_button(dialog.estimate_button)
     assert dialog.focusWidget() is dialog.message_label
-    _press_button(qapp, dialog.cancel_button)
+    _press_button(dialog.cancel_button)
     assert dialog.focusWidget() is dialog.message_label
     _end(qapp, dialog)
     assert dialog.focusWidget() is dialog.message_label
     assert "The estimate was canceled." in dialog.message_label.text()
 
-    _press_button(qapp, dialog.estimate_button)
+    _press_button(dialog.estimate_button)
     _end(qapp, dialog)
     assert dialog.focusWidget() is dialog.message_label
     assert dialog.message_label.text().startswith("Check the estimate")
 
     bench.write("unknown_key = 1\n" + helpers.INPUTS)
-    _press_button(qapp, dialog.estimate_button)
+    _press_button(dialog.estimate_button)
     _end(qapp, dialog)
     assert dialog.focusWidget() is dialog.message_label
     assert "cannot be used" in dialog.message_label.text()
