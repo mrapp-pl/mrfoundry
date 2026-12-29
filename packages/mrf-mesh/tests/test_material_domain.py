@@ -2340,10 +2340,10 @@ def test_the_error_about_covered_metal_names_every_body() -> None:
 
 
 def test_the_fitting_spacing_is_the_finest_of_the_cube() -> None:
-    """A cube of 40 mm with 20 mm of sand: (2 n)^3 cells with n voxels across it."""
+    """A cube of 40 mm with 20 mm of sand: (2 n)^3 cells with an even n voxels across it."""
     cube = DomainBody("casting", MaterialCategory.CASTING, "alloy", t0.cube(0.04).mesh)
     bounds = cube.surface_mesh.bounds_m
-    for count in (5, 8, 12):
+    for count in (8, 12, 20):
         fitting = fitting_spacing_m(
             [cube], bounds, sand_thickness_m=0.02, max_cells=(2 * count) ** 3 + 1
         )

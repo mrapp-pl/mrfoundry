@@ -340,7 +340,7 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 | `the pouring temperature ... must be above the liquidus` | The same, or the wrong alloy is set in the project. |
 | `... would have ... cells` | The voxels are too small, the sand thickness was written in mm, or a body or the casting has the wrong unit. If all of them are right, give the `spacing_m` that the message names, or a larger one. |
 | `the cell limit ... forces a voxel spacing of ...` | A warning: with the sand, the voxel size that suits the thinnest wall needs more voxels than the program allows, so it took about the finest that fits. Such a run can take hours: look at the estimate, and give a larger `spacing_m` if it is too long. |
-| `the cell limit ... allows only ... voxels across the thinnest wall` | The casting is large for its thin walls. Less sand helps a little. With a `spacing_m` of your own the run starts, but thin walls can then be missing on the grid. |
+| `... the finest spacing that fits ... leaves only ... voxels across the thinnest wall` | The casting is large for its thin walls. Less sand helps a little. With a `spacing_m` of your own the run starts, but thin walls can then be missing on the grid. |
 | `the domain cuts off ... cells` | A chill, a sleeve or a core is thicker than the sand. `sand_thickness_m` is measured from the metal: make it larger than the thickest of them. |
 | `body '...' has no cell in the domain` | The body lies outside the mold: its `unit` is wrong, or it has other coordinates than the casting. |
 | `on the grid these bodies have no contact with the casting` | The `unit` or the coordinates of the body are wrong, or the drawing leaves a gap. A riser that does not touch the casting cannot feed it. |
