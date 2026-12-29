@@ -443,7 +443,7 @@ def _facet_slit_m(triangles_m: NDArray[np.float64], rounding_m: float) -> NDArra
     normals, double_area = _unit(cross), np.linalg.norm(cross, axis=1)
     sides_m = np.linalg.norm(np.roll(triangles_m, -1, axis=1) - triangles_m, axis=2)
     longest = np.argmax(sides_m, axis=1)
-    contact_m = CONTACT_FRACTION * float(np.linalg.norm(np.ptp(corners, axis=0)))
+    contact_m = contact_tolerance_m(corners)
     longest_m = sides_m.max(axis=1)
     height_m = double_area / np.where(longest_m == 0.0, 1.0, longest_m)
     sliver = height_m <= max(contact_m, rounding_m)
