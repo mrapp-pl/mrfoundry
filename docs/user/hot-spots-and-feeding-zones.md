@@ -212,7 +212,12 @@ moduli that are far too large.
 For an analysis from before the program turned triangles that face the wrong way at import, of a
 model that has such triangles, the same warning gives this as a second cause: the overlap of two
 bodies was then empty in the voxel grid, so the necks, the radii and the modulus can be much too
-small.
+small. The convergence check reads the model as it is today, so it looks at another shape than such an
+analysis and can find no difference for other hot spots than those in the list. Next to its result
+stands then: "The import now turns triangles that face the wrong way, which it did not do when the
+analysis was stored, so the check is about another shape: the result does not hold for the hot spots,
+necks and feeding routes of the stored analysis." `mrf hot-spots` prints the same as `result note:`,
+and as `route result note:` for the routes. Run **Analyze** again and check the new analysis.
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies face each other

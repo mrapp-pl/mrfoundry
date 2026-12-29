@@ -287,6 +287,7 @@ class FeedingZonePanel(QDockWidget):
         self._analysis: FeedingZoneAnalysis | None = None
         self._stored_warnings: tuple[AnalysisWarning, ...] = ()
         self._old_field = False
+        self._surface_turned = False
         self._convergence: HotSpotConvergence | None = None
         self._routes: FeedingAnalysis | None = None
         self._route_comparison: FeedingRouteComparison | None = None
@@ -438,6 +439,8 @@ class FeedingZonePanel(QDockWidget):
         analysis: FeedingZoneAnalysis | None,
         stored_warnings: Iterable[AnalysisWarning] = (),
         record: AnalysisRecord | None = None,
+        *,
+        surface_turned: bool = False,
     ) -> None:
         """Show ``analysis`` (or clear the panel) from the top, with no row chosen.
 
@@ -446,8 +449,11 @@ class FeedingZonePanel(QDockWidget):
         analysis, or ``None`` when it is not in a project. When its field was
         measured to the voxel centers
         (:func:`~mrfoundry.app.analysis_version_text.measured_to_voxel_centers`), the convergence
-        check and the padding advice say what that means for them. A volume check of an older
-        modulus method is not listed.
+        check and the padding advice say what that means for them. ``surface_turned`` says that the
+        import turned triangles only after that analysis was stored
+        (:func:`~mrfoundry.app.analysis_version_text.surface_turned_since_stored`): the results of
+        the convergence check then say that they do not hold for the zones shown. A volume check of
+        an older modulus method is not listed.
         The convergence check and the routes of the previous zones are dropped.
         """
         self._analysis = analysis
@@ -456,6 +462,7 @@ class FeedingZonePanel(QDockWidget):
             without_old_volume_check(stored_warnings, modulus)
         )
         self._old_field = measured_to_voxel_centers(record)
+        self._surface_turned = surface_turned
         self._convergence = None
         self._routes = None
         self._route_comparison = None
@@ -957,6 +964,8 @@ class FeedingZonePanel(QDockWidget):
         joining = grids_joining_bodies(result)
         if joining:
             lines.append(self._joined_bodies_text(joining))
+        if self._surface_turned:
+            lines.append(self._turned_surface_text())
         if comparison.agrees and result.is_confirmed and result.grid_warnings[0]:
             lines.append(
                 self.tr("The grid at h has warnings: {count}.").format(
@@ -994,6 +1003,14 @@ class FeedingZonePanel(QDockWidget):
             "so this result is about the joined shape. Close the gap in CAD or resolve it with "
             "the voxel grid: see the warning about the bodies."
         ).format(grid=grids[0])
+
+    def _turned_surface_text(self) -> str:
+        """The note on a result of the check when the zones are those of another shape."""
+        return self.tr(
+            "The import now turns triangles that face the wrong way, which it did not do when the "
+            "analysis was stored, so the check is about another shape: the result does not hold "
+            "for the hot spots, necks and feeding routes of the stored analysis."
+        )
 
     def _new_fields_text(self) -> str:
         """The note on the numbers of the check when the zones come from an old field."""
@@ -1095,6 +1112,8 @@ class FeedingZonePanel(QDockWidget):
                 )
             )
         lines.append(self._route_verdict(result))
+        if self._surface_turned:
+            lines.append(self._turned_surface_text())
         if self._old_field:
             lines.append(self._new_fields_text())
         lines.append(self.stored_text())

@@ -548,6 +548,10 @@
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
     </message>
     <message>
+        <source>The import now turns triangles that face the wrong way, which it did not do when the analysis was stored, so the check is about another shape: the result does not hold for the hot spots, necks and feeding routes of the stored analysis.</source>
+        <translation>Import odwraca teraz trójkąty o złej orientacji, czego nie robił, gdy zapisywano analizę, więc sprawdzenie dotyczy innego kształtu: wynik nie odnosi się do gorących węzłów, przewężeń i dróg zasilania z zapisanej analizy.</translation>
+    </message>
+    <message>
         <source>The check calculates new distance fields with the current version, so its numbers cannot be compared with those of the stored field.</source>
         <translation>Sprawdzenie oblicza nowe pola odległości obecną wersją, więc jego liczb nie można porównywać z liczbami z zapisanego pola.</translation>
     </message>
