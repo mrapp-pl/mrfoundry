@@ -206,7 +206,7 @@ from numpy.typing import ArrayLike, NDArray
 from pydantic import BaseModel, ConfigDict
 
 from mrfoundry.analysis.gating_inputs import _finite, casting_heights
-from mrfoundry.core.units import format_significant
+from mrfoundry.core.units import format_significant, mm_text
 from mrfoundry.core.validity import (
     Result,
     RuleWarning,
@@ -641,11 +641,9 @@ def _resolution_warning(
     refined: _Refined, *, layer_count: int, metal_level_m: float | None
 ) -> RuleWarning:
     """Return the warning that the levels do not resolve the shape of the casting."""
-    head = f"{format_significant(refined.at_head_m)} m above the gate"
+    head = f"{mm_text(refined.at_head_m)} mm above the gate"
     if refined.at_given_metal_level and metal_level_m is not None:
-        where = (
-            f"at the given metal level, {format_significant(metal_level_m)} m along up and {head}"
-        )
+        where = f"at the given metal level, {mm_text(metal_level_m)} mm along up and {head}"
     else:
         where = f"with the metal level {head}, the worst of those checked"
     percent = format_significant(100.0 * refined.head_error, 2)
