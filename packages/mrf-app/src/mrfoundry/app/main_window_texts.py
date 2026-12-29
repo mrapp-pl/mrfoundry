@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app import main_window_solidification
-from mrfoundry.app.analysis_version_text import without_unturned_triangles
+from mrfoundry.app.analysis_version_text import analyzed_in_another_size, listed_warnings
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
     STAGE_HOT_SPOT_CONVERGENCE,
@@ -187,8 +187,11 @@ def _shown_analysis_text(window: "MainWindow", shown: ShownAnalysis) -> str:
     earlier = window._analysis_failure is not None
     spacing = format_spacing_mm(shown.spacing_m, decimal_point=window.decimal_point())
     imported = window._import_result
-    warnings = without_unturned_triangles(
-        shown.warnings, shown.record, () if imported is None else imported.warnings
+    warnings = listed_warnings(
+        shown.warnings,
+        shown.record,
+        () if imported is None else imported.warnings,
+        analyzed_in_another_size(shown.record, imported),
     )
     count = len(warnings)
     if window._shown_is_stored and shown.created_at is not None:
@@ -237,15 +240,10 @@ def status_text(window: "MainWindow") -> str:
         parts.append(_shown_analysis_text(window, shown))
         if shown.overwritten:
             parts.append(
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "Not stored in the project: another program replaced the file.",
-                )
+                QCoreApplication.translate("MainWindow", "Not stored in the project.")
                 if failure is None
                 else QCoreApplication.translate(
-                    "MainWindow",
-                    "The earlier analysis is not stored in the project: another program "
-                    "replaced the file.",
+                    "MainWindow", "The earlier analysis is not stored in the project."
                 )
             )
         if window.plotter is None:

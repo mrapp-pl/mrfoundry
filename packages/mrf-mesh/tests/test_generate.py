@@ -43,6 +43,7 @@ from mrfoundry.mesh.generate import (
 )
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
     RIDGE_TOLERANCE_VOXELS,
@@ -838,7 +839,7 @@ def test_an_estimate_that_cannot_settle_under_a_tight_cell_limit_warns() -> None
     assert unsettled.code is WarningCode.OUT_OF_RANGE
     assert "unreliable" in unsettled.message
     assert "cell limit" in unsettled.message
-    assert EXPLICIT_INPUT_ADVICE in unsettled.message
+    assert unsettled.message.endswith(EXPLICIT_WALL_ADVICE)
 
 
 def test_a_given_thickness_is_used_as_given() -> None:

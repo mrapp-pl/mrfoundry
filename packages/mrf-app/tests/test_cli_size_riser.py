@@ -296,6 +296,14 @@ def test_a_key_named_none_differs_from_no_key(capsys: pytest.CaptureFixture[str]
         assert shown[1][label].endswith("none")
 
 
+def test_a_key_that_stands_for_no_source_is_no_key(capsys: pytest.CaptureFixture[str]) -> None:
+    printed = []
+    for sources in ({}, {"--margin-source": "TODO", "--height-to-diameter-source": "?"}):
+        assert cli.main(_argv(SIZING, sources)) == cli.EXIT_OK
+        printed.append(tuple(capsys.readouterr()))
+    assert printed[0] == printed[1]
+
+
 @pytest.mark.parametrize(
     ("source", "quantity"),
     [

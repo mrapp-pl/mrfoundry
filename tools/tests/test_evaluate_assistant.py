@@ -225,3 +225,63 @@ def test_the_page_never_replaces_a_file(
 
 def test_the_page_knows_every_kind_of_scenario() -> None:
     assert set(tool._PAGE_ORDER) == set(get_args(Scenario.model_fields["kind"].annotation))
+
+
+CLAIMS = "check for claims about freezing or trust (it can also reject an honest sentence)"
+UNKNOWN = "not known whether it has a claim: rejected earlier, or too many findings"
+STATEMENT = "place of a statement of the program, or text about it"
+OTHER = "only other checks, such as those for numbers, comparisons and warnings"
+
+
+@pytest.mark.parametrize(
+    ("answer", "group"),
+    [
+        ("The riser freezes last.", CLAIMS),
+        ("You can trust the modulus.", CLAIMS),
+        ("The riser freezes last. It is 12 mm.", CLAIMS),
+        ("It is twelve.", OTHER),
+        ("Read this: [[program:trust]]", STATEMENT),
+        (f"The riser freezes last.\n\n{ENGLISH.note}", UNKNOWN),
+        ("The riser freezes last. " + "word " * 5000, UNKNOWN),
+        ("The riser freezes last. " + "[[call-1:/a]] " * 300, UNKNOWN),
+        (" ".join(f"{n} mm" for n in range(100, 200)) + " The riser freezes last.", UNKNOWN),
+    ],
+)
+def test_the_first_rejection_is_counted_in_its_group(
+    sphere: Path, capsys: pytest.CaptureFixture[str], answer: str, group: str
+) -> None:
+    # The second rejection has another reason, which must not be counted.
+    second = "It is twelve." if group == CLAIMS else "The riser freezes last."
+    assert replay(sphere, recorded(sphere, [[turn(answer), turn(second)]])) == 1
+
+    out = capsys.readouterr().out
+    assert "| rejected | 3 | 3 |" in out
+    assert "| What rejected the first answer | Runs, 3 in all |" in out
+    assert f"| {group} | 3 |" in out
+    assert sum(f"| {name} |" in out for name in (CLAIMS, UNKNOWN, STATEMENT, OTHER)) == 1
+
+
+def test_every_end_of_a_run_is_counted(sphere: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    claim = turn("The riser freezes last.")
+    honest = turn("I cannot tell.")
+    runs = [[claim, honest], [claim, claim], [claim], [honest]]
+    runs += [[claim, turn("", "truncated")], [turn("", "truncated")]]
+
+    assert replay(sphere, recorded(sphere, runs)) == 1
+
+    out = capsys.readouterr().out
+    assert "| answered | 6 | 3 |" in out
+    assert "| rejected | 3 | 3 |" in out
+    assert "| the recording ends here, record it again | 3 | 3 |" in out
+    assert "| truncated | 6 | 3 |" in out
+    assert "Runs, 12 in all |" in out
+    assert "| freezing | 12 |" in out
+
+
+def test_the_questions_about_freezing_and_trust_can_be_answered(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder = tool.SCENARIOS.parent / "freezing_and_trust"
+
+    assert tool.main(["--scenarios", str(folder)]) == 0
+    assert "| **all** | 40 | 40 | 0 | 0 | - |" in capsys.readouterr().out

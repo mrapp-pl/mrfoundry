@@ -295,6 +295,45 @@ def test_save_gives_the_same_message(
     assert len(dialogs) == 1
 
 
+def test_save_as_gives_the_same_message(
+    window: "MainWindow", project: Path, dialogs: list[tuple[str, str]], tr: Callable[[str], str]
+) -> None:
+    _set_in_window(window)
+    _save(window)
+    _turn_mold(project)
+    copy = project.with_name("copy.mrcast")
+
+    assert window.save_project_as(copy)
+    _finish_job(window)
+
+    before = tr(_WITH_PLANE).format(direction="+Z", offset="10")
+    now = tr(_WITHOUT_PLANE).format(direction="\N{MINUS SIGN}Z")
+    # The text names the file another program changed, not the new one.
+    assert dialogs == [(tr(_TITLE), _settings_text(tr, (_MOLD, before, now)))]
+    assert window.project_path == copy
+    message = tr("Project saved: {file}").format(file=copy.name)
+    assert window.statusBar().currentMessage() == message
+    stored = load_project(copy).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation == window.mold_orientation
+
+    # The new file is the one compared from now on, and it has not changed.
+    assert window.save_project_as(project.with_name("second.mrcast"))
+    _finish_job(window)
+    assert len(dialogs) == 1
+
+
+def test_save_as_gives_no_message_for_a_setting_changed_only_in_the_window(
+    window: "MainWindow", project: Path, dialogs: list[tuple[str, str]]
+) -> None:
+    _set_in_window(window)
+
+    assert window.save_project_as(project.with_name("copy.mrcast"))
+    _finish_job(window)
+
+    assert dialogs == []
+
+
 def test_the_save_before_an_analysis_gives_the_message_once(
     window: "MainWindow", project: Path, dialogs: list[tuple[str, str]]
 ) -> None:

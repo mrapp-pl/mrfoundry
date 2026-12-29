@@ -600,18 +600,27 @@ def test_a_long_name_does_not_make_the_window_wider(
     short_px, _ = _smallest(qapp, window)
     assert window.file_label.y() < window.open_button.geometry().bottom()  # beside the button
 
-    # The name is made up and not on the disk, where the path could be too long for Windows.
-    monkeypatch.setattr(
-        "mrfoundry.app.solidification_results_window.load_playback",
-        lambda path: load_playback(results if path.name.startswith("a") else path),
-    )
+    # The reading goes on until the test has seen both messages, however busy the machine is.
+    go_on = threading.Event()
+
+    def read(path: Path) -> SolidificationPlayback:
+        # The name is made up and not on the disk, where the path could be too long for Windows.
+        if not path.name.startswith("a"):
+            return load_playback(path)
+        assert go_on.wait(_READ_TIMEOUT_S)
+        return load_playback(results)
+
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.load_playback", read)
     long = tmp_path / ("a" * 192 + "<b>_1.h5")
-    assert window.open_file(long)
-    for close in (False, True):  # "Reading ...", then "... is still being read"
-        if close:
-            assert not window.close()
-        assert long.name in window.message_label.full_text()
-        assert _smallest(qapp, window)[0] <= short_px
+    try:
+        assert window.open_file(long)
+        for close in (False, True):  # "Reading ...", then "... is still being read"
+            if close:
+                assert not window.close()
+            assert long.name in window.message_label.full_text()
+            assert _smallest(qapp, window)[0] <= short_px
+    finally:
+        go_on.set()
     _wait(qapp, lambda: not window.is_busy)
     assert window.path == long
     assert _smallest(qapp, window)[0] <= short_px

@@ -97,7 +97,7 @@ from mrfoundry.mesh.alignment import (
     coordinate_band_voxels,
     max_abs_coordinate_m,
 )
-from mrfoundry.mesh.errors import OpenSurfaceError
+from mrfoundry.mesh.errors import NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.voxel_grid import (
     GENERATOR_NAME,
     VoxelGrid,
@@ -251,8 +251,12 @@ def fill_material(
             y, such as one with corners at +-1e300 m and 2 mm cells) overflows them, which
             would otherwise give a wrong grid with numpy warnings and no error (issue
             #1656).
+        NegativeMaterialError: If the material counts of all voxels add up to less than zero
+            (issue #2966).
     """
     grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights, largest_coordinate_m)
+    if stacked < 0:
+        raise NegativeMaterialError
     stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
     return MaterialFill(grid=grid, stacked_volume_m3=stacked_volume_m3)
 
@@ -312,8 +316,8 @@ def sample_shift_m(
     """How far from its center each voxel is sampled, per axis (module docstring).
 
     A voxel is solid when the point at its center plus this shift is in the solid; the center
-    itself can lie outside it by as much. ``largest_coordinate_m`` is that of
-    :func:`fill_material`.
+    itself can lie outside it by as much. The bounding box of the triangles serves as well as
+    ``triangles_m``. ``largest_coordinate_m`` is that of :func:`fill_material`.
     """
     largest_m = max(max_abs_coordinate_m(triangles_m), largest_coordinate_m)
     band = coordinate_band_voxels(largest_m, spacing_m)

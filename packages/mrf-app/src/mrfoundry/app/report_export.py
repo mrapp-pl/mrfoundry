@@ -198,8 +198,10 @@ def read_project_once(project: Path) -> tuple[LoadedProject, str]:
 def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: str) -> str:
     """Return the report HTML of an already loaded project (the bytes of ``render_report_html``)."""
     # Here, because the child processes of the window import this module and write no report.
+    from mrfoundry.app.workflow_status import current_field_analysis
     from mrfoundry.report import render_html
 
+    current = current_field_analysis(loaded)
     return render_html(
         loaded,
         project_sha256=project_sha256,
@@ -207,6 +209,7 @@ def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: s
         current_modulus_version=current_modulus_version(),
         current_analysis_version=ANALYSIS_VERSION,
         predates_triangle_repair=predates_triangle_repair,
+        current_analysis_number=None if current is None else current + 1,
     )
 
 

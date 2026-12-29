@@ -142,6 +142,7 @@ def update_state(window: MainWindow) -> None:
     if dialog is not None:
         dialog.set_state(
             window._project_path,
+            saved=window._saved_project,
             modified=window.is_modified,
             blocked=window._worker is not None or is_reading(window),
             profile=load_profile_dir(window._settings),

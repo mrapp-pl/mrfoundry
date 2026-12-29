@@ -41,9 +41,10 @@ earlier because all metal is solid. The *memory* is that of the solver with the 
 any of it is taken, of the body numbers of the metal cells, which the domain holds already, and of
 the observers. Each observer says how much it holds at most (:class:`EstimatedObserver`). The sum
 is as a rule somewhat too high, because the solver and the observers do not need their most at the
-same time. The *duration* is that of the solver without observers. It is measured: the first
-:data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
-on what else runs on it.
+same time. The *duration* is measured: the first :data:`TRIAL_STEPS` steps are computed without
+observers, timed and thrown away. An observer with a method ``step_duration_s(domain)``, such as
+:class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
+others is not counted. The duration depends on the machine and on what else runs on it.
 
 Time step
 ---------
@@ -59,8 +60,9 @@ Cancelling
 ----------
 
 ``check_cancelled`` is called before every stage and before every time step, those of the trial
-included (ADR 0018). It raises to stop the run; the exception reaches the caller unchanged. A
-single stage or step is not interrupted.
+included (ADR 0018), and during the search for separate bodies in the casting or a riser. It
+raises to stop the run; the exception reaches the caller unchanged. Any other single stage or step
+is not interrupted.
 
 Progress and stopping
 ---------------------
@@ -89,7 +91,7 @@ the times and temperatures. Their warnings are in the ``warnings`` of the run, t
 provenance; their results are read from the observers once the run has returned. A run that is
 stopped finishes them. If the run raises, do not use the observers: they may be empty, hold an
 earlier run, or hold this one. The estimate and the limits count their memory, for which each needs
-the method of :class:`EstimatedObserver`, but not their time.
+the method of :class:`EstimatedObserver`, and their time as said under "Estimate".
 
 An observer that raises at the start or during the steps ends the run without a result, as in the
 solver; the error says in a note which observer it was and at what time of the run. One that raises
@@ -133,7 +135,7 @@ import statistics
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import ROUND_DOWN, Context
 from enum import StrEnum
@@ -146,10 +148,13 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
-from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.separate_bodies import separate_bodies
+from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
     DomainBody,
@@ -160,8 +165,21 @@ from mrfoundry.mesh import (
     generate_material_domain,
     generate_voxel_grid,
 )
-from mrfoundry.mesh.generate import MAX_CELLS
-from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID
+from mrfoundry.mesh.alignment import COUNT_RTOL
+from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.generate import (
+    CELL_LIMIT_QUANTITY,
+    MAX_CELLS,
+    WALL_ESTIMATE_QUANTITY,
+    finer_spacing_possible,
+)
+from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID, fitting_spacing_m
+from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
+    HIDDEN_SECTION_QUANTITY,
+    wall_count_band_voxels,
+)
 from mrfoundry.project import AnalysisWarning, LoadedProject, load_project
 from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
 from mrfoundry.solid import (
@@ -210,6 +228,8 @@ __all__ = [
     "PROFILE_MATERIALS_QUANTITY",
     "RISER_COMPARISON_LIMITS",
     "RUN_BYTES_PER_CELL",
+    "SEPARATE_CASTINGS_QUANTITY",
+    "SEPARATE_RISERS_QUANTITY",
     "STAGE_MATERIAL_DOMAIN",
     "STAGE_RUN_ESTIMATE",
     "STAGE_SOLIDIFICATION",
@@ -313,6 +333,16 @@ TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
 
+MIN_VOXELS_LEFT_ACROSS_WALL: Final = 2.0
+"""Fewest voxels across the thinnest wall for a spacing that the cell limit sets, not the caller.
+
+A numerical criterion, not a physical constant. A wall of at least two voxels has two layers of
+cells wherever it lies on the grid. Below that it can have a single layer: no cell is then without
+contact with the mold, and the grid can make the wall a third thinner or thicker. In test runs with
+invented materials the last solidification time of a tray with 4 mm walls was 17 % too long with 2
+voxels and 86 % with 1.5.
+"""
+
 PROGRESS_INTERVAL_S: Final = 0.2
 """Shortest wall-clock time between two reports of the progress. A numerical parameter: short for
 the eye, long compared with drawing a progress bar."""
@@ -332,6 +362,12 @@ MOLD_HEIGHT_QUANTITY: Final = "mold_height_above_open_top_m"
 
 UNCUT_CASTING_QUANTITY: Final = "casting_not_at_symmetry_plane"
 """Quantity of the warning that a side has no sand, but the casting does not reach it."""
+
+SEPARATE_CASTINGS_QUANTITY: Final = "separate_bodies_in_casting"
+"""Quantity of the warning that the casting consists of separate bodies, which share one time."""
+
+SEPARATE_RISERS_QUANTITY: Final = "separate_bodies_in_riser"
+"""Quantity of the warning that one riser consists of separate bodies, which share one time."""
 
 _TRACKED_DISTRIBUTIONS = (
     "mrf-core",
@@ -470,7 +506,11 @@ class RunLimits:
 
 
 class EstimatedObserver(StepObserver, Protocol):
-    """An observer that can say before the run how much memory it needs."""
+    """An observer that can say before the run how much memory it needs.
+
+    One that also has a method ``step_duration_s(domain)``, the most wall-clock time per step in
+    seconds, has it counted in :attr:`RunEstimate.duration_s`.
+    """
 
     def memory_bytes(self, domain: MaterialDomain) -> int:
         """Most memory it holds at one time during a run on ``domain``; changes nothing."""
@@ -491,8 +531,9 @@ class RunEstimate:
         time_step_s: length of a time step.
         time_steps: number of time steps up to the end time.
         limiting_material: material of the cell that sets the step limit.
-        duration_s: time these steps take on this machine without the observers; like their
-            number an upper bound when the run may stop earlier because all metal is solid.
+        duration_s: time these steps take on this machine, with the observers that say how long
+            they take at most; like the number of steps an upper bound when the run may stop
+            earlier because all metal is solid.
     """
 
     cells: int
@@ -716,6 +757,42 @@ class RiserComparison:
             return None
         return self.riser_time_s - self.casting_time_s
 
+    def describe_early(self, *, separate_castings: bool = False) -> str | None:
+        """One line for a riser that was solid before the casting, ``None`` for any other.
+
+        An observation of the calculated times for the table of results, not a warning and without a
+        threshold: a riser can rightly be solid before a part of the casting that another riser
+        feeds, and a small lead can come from the grid (:data:`RISER_COMPARISON_LIMITS`). Only
+        times that are equal but for the rounding of the calculation count as equal.
+
+        Args:
+            separate_castings: whether the run warned that the casting model holds separate bodies
+                (:data:`SEPARATE_CASTINGS_QUANTITY`). The line then says that the riser is
+                compared with all of them together.
+        """
+        if self.order is not SolidificationOrder.BEFORE:
+            return None
+        assert self.riser_time_s is not None
+        more = (
+            ". The casting model holds separate bodies, and the riser is compared with all of them "
+            "together: the casting that this riser feeds may have been solid first"
+            if separate_castings
+            else ""
+        )
+        if self.casting_time_s is None:
+            riser_s, end_s = _told_apart(self.riser_time_s, self.end_time_s)
+            return (
+                f"riser {self.name!r} was solid after {riser_s} s, before the casting (part of it "
+                f"not solid at the end of the run, {end_s} s): from then on it feeds nothing{more}"
+            )
+        if math.isclose(self.riser_time_s, self.casting_time_s, rel_tol=_TIME_ROUNDING_RTOL):
+            return None
+        riser_s, casting_s = _told_apart(self.riser_time_s, self.casting_time_s)
+        return (
+            f"riser {self.name!r} was solid after {riser_s} s, before the casting "
+            f"({casting_s} s): from then on it feeds nothing{more}"
+        )
+
     def describe(self) -> str:
         """The comparison in words. Three digits each; a least lead is rounded down."""
         riser, end = f"Riser {self.name!r}", _three_digits(self.end_time_s)
@@ -752,6 +829,24 @@ class RiserComparison:
 
 def _three_digits(value: float) -> str:
     return f"{float(f'{value:.3g}'):g}"
+
+
+_TIME_ROUNDING_RTOL: Final = 1e-9
+"""Relative difference of two calculated times that is taken as rounding. In a symmetric mold two
+equal bodies can differ by the last digit of a float."""
+
+
+def _digits(value: float, digits: int = 4) -> str:
+    return np.format_float_positional(float(f"{value:.{digits}g}"), trim="-")
+
+
+def _told_apart(first: float, second: float) -> tuple[str, str]:
+    """Two values with four digits, or as many as it takes to tell them apart."""
+    for digits in range(4, 18):  # 17 digits tell any two floats apart
+        texts = _digits(first, digits), _digits(second, digits)
+        if texts[0] != texts[1]:
+            return texts
+    return _digits(first), _digits(second)
 
 
 def _lead(difference_s: float) -> str:
@@ -879,7 +974,9 @@ class PreparedSolidification:
 
     @property
     def warnings(self) -> tuple[AnalysisWarning, ...]:
-        """What is known before the run; the result has these warnings and those of the run."""
+        """What is known before the run: about the import, the inputs, the materials, the grid,
+        the bodies in it and the places of the thermocouples. The result has these
+        warnings and those of the run."""
         return self._warnings
 
     def run(
@@ -1067,35 +1164,85 @@ def prepare_solidification(
         mesh = model
 
     stages.start(STAGE_GRID_GENERATION)
-    grid = generate_voxel_grid(
-        mesh,
-        inputs.spacing_m,
-        thinnest_wall_m=inputs.thinnest_wall_m,
-        max_cells=limits.max_cells,
-    )
-    stages.start(STAGE_MATERIAL_DOMAIN)
     casting = MoldAssemblyBody(CASTING_BODY_NAME, BodyRole.CASTING, mesh)
     bodies = (casting, *inputs.bodies)
-    domain = generate_material_domain(
-        [
-            DomainBody(
-                body.name, body.role.category, body.material or given.alloy_id, body.surface_mesh
-            )
-            for body in bodies
-        ],
-        grid.grid,
-        sand_thickness_m=given.sand_thickness_m,
-        sand_material=given.sand_material,
-        open_tops=open_tops,
-        up=up,
-        mold_above_open_top_m=inputs.mold_above_open_top_m,
-        max_cells=limits.max_cells,
-    )
+    domain_bodies = [
+        DomainBody(
+            body.name, body.role.category, body.material or given.alloy_id, body.surface_mesh
+        )
+        for body in bodies
+    ]
+
+    def fitting_m(which: Sequence[DomainBody] = domain_bodies) -> float | None:
+        return fitting_spacing_m(
+            which,
+            mesh.bounds_m,
+            sand_thickness_m=given.sand_thickness_m,
+            open_tops=open_tops,
+            up=up,
+            mold_above_open_top_m=inputs.mold_above_open_top_m,
+            max_cells=limits.max_cells,
+        )
+
+    try:
+        grid = generate_voxel_grid(
+            mesh,
+            inputs.spacing_m,
+            thinnest_wall_m=inputs.thinnest_wall_m,
+            max_cells=limits.max_cells,
+        )
+    except CellLimitError as error:
+        if inputs.spacing_m is None:
+            raise
+        raise _with_fitting_spacing(error, fitting_m(), mesh) from None
+    if inputs.spacing_m is None and not finer_spacing_possible(grid.warnings):
+        _require_two_voxels_across_wall(
+            grid, f"the casting alone reaches max_cells={limits.max_cells}", "raise max_cells"
+        )
+    stages.start(STAGE_MATERIAL_DOMAIN)
+
+    def domain_on(grid: GeneratedVoxelGrid) -> GeneratedMaterialDomain:
+        return generate_material_domain(
+            domain_bodies,
+            grid.grid,
+            sand_thickness_m=given.sand_thickness_m,
+            sand_material=given.sand_material,
+            open_tops=open_tops,
+            up=up,
+            mold_above_open_top_m=inputs.mold_above_open_top_m,
+            max_cells=limits.max_cells,
+            finer_possible=finer_spacing_possible(grid.warnings),
+        )
+
+    too_large: CellLimitError | None = None
+    try:
+        domain = domain_on(grid)
+    except CellLimitError as error:
+        if inputs.spacing_m is not None:
+            raise _with_fitting_spacing(error, fitting_m(), mesh) from None
+        # Without the traceback, which would keep the arrays of the first attempt.
+        too_large = error.with_traceback(None)
+    if too_large is not None:
+        metal = [body for body in domain_bodies if body.category.is_metal]
+        without_m = fitting_m(metal)
+        # A core or chill is cut off at the end of the mold, but its whole box has to fit.
+        long = [
+            body.name
+            for body in domain_bodies
+            if not body.category.is_metal
+            and without_m is not None
+            and ((with_m := fitting_m([*metal, body])) is None or with_m > without_m)
+        ]
+        grid = _coarser_grid(mesh, grid, too_large, fitting_m(), limits, long)
+        domain = domain_on(grid)
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
+    separate = _separate_bodies_warnings(bodies, check_cancelled)
 
     stages.start(STAGE_RUN_ESTIMATE)
-    estimate = _estimate(domain, inputs, given, limits, update_step, observers, check_cancelled)
+    estimate, input_warnings = _estimate(
+        domain, inputs, given, limits, update_step, observers, check_cancelled
+    )
     stages.stop()
 
     warnings = [
@@ -1103,6 +1250,9 @@ def prepare_solidification(
         *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
+        *(_rule_warning(w) for w in separate),
+        # Those of the solver, in its order: the result has them again, and each only once.
+        *(_rule_warning(w) for w in (*domain.warnings, *input_warnings)),
     ]
     return PreparedSolidification(
         domain=domain,
@@ -1129,6 +1279,118 @@ def prepare_solidification(
             resolver,
         ),
         _timings_s=stages.timings_s,
+    )
+
+
+def _with_fitting_spacing(
+    error: CellLimitError, fitting_m: float | None, mesh: SurfaceMesh
+) -> CellLimitError:
+    """The error of a given spacing with the one that would fit.
+
+    None is named where the casting itself would then be fewer than two voxels thick.
+    """
+    if fitting_m is None:
+        return error
+    low, high = mesh.bounds_m
+    # The layout shortens the voxels until a whole number of them spans the casting.
+    if math.ceil(float(np.min(high - low)) / fitting_m) < MIN_VOXELS_LEFT_ACROSS_WALL:
+        return error
+    reason, found, rest = str(error).partition(";")
+    return CellLimitError(f"{reason} (a spacing of {fitting_m:g} m would fit){found}{rest}")
+
+
+def _require_two_voxels_across_wall(grid: GeneratedVoxelGrid, reason: str, remedy: str) -> None:
+    """Refuse an automatic ``grid`` at the cell limit that hardly resolves the thinnest wall."""
+    wall_m, left = grid.thinnest_wall_m, grid.voxels_across_thinnest_wall
+    if wall_m is None or left is None:
+        return  # not determined, and a warning says why
+    band_voxels = wall_count_band_voxels(grid.grid)
+    if left >= MIN_VOXELS_LEFT_ACROSS_WALL * (1.0 - COUNT_RTOL) - band_voxels:
+        return
+    left_text, least_text = outside_limit_texts(
+        left, MIN_VOXELS_LEFT_ACROSS_WALL, side="below", value_spec=".2g"
+    )
+    estimated = ""
+    if grid.thinnest_wall_source == "estimated":
+        estimated = " (an estimate)"
+        remedy += ", and give thinnest_wall_m if you know the wall"
+    raise CellLimitError(
+        f"{reason}, and the finest spacing that fits, {grid.grid.max_spacing_m:.3g} m, leaves "
+        f"only {left_text} voxels across the thinnest wall of {wall_m:.3g} m{estimated}, where an "
+        "automatic "
+        f"spacing needs at least {least_text} (a spacing_m that you give is used all the same); "
+        f"{remedy}"
+    )
+
+
+def _coarser_grid(
+    mesh: SurfaceMesh,
+    first: GeneratedVoxelGrid,
+    error: CellLimitError,
+    spacing_m: float | None,
+    limits: RunLimits,
+    long_bodies: Sequence[str],
+) -> GeneratedVoxelGrid:
+    """The grid of ``spacing_m`` in place of ``first``, refused with ``error`` for the cell limit.
+
+    The thinnest wall is the one found on ``first``: a coarser grid shows it less well. The
+    warnings say that the limit set the spacing (rule 11), and those of the coarser grid advise no
+    finer one.
+
+    ``long_bodies`` are the bodies other than metal without which a finer spacing would fit.
+    """
+    # What is too large stays in the message: it can be a body whose length unit is wrong.
+    reason, _, remedy = str(error).partition("; ")
+    remedy = remedy.replace("use a coarser spacing, less", "use less")
+    remedy = remedy.removeprefix("use a coarser spacing, ")
+    names = ", ".join(repr(name) for name in long_bodies)
+    if long_bodies:
+        reason = f"the box of {names} is too large for max_cells={limits.max_cells}"
+        remedy = f"cut {names} to the region around the casting"
+    if spacing_m is None:
+        raise CellLimitError(f"{reason}, and no voxel spacing fits; {remedy}")
+    wall_m = first.thinnest_wall_m
+    grid = generate_voxel_grid(
+        mesh,
+        spacing_m,
+        thinnest_wall_m=wall_m,
+        max_cells=limits.max_cells,
+        finer_possible=False,
+    )
+    grid = replace(grid, thinnest_wall_source=first.thinnest_wall_source)
+    _require_two_voxels_across_wall(grid, reason, remedy)
+    limit = f"the cell limit of {limits.max_cells} cells for the casting with its mold"
+    because = "; "
+    if long_bodies:
+        because = (
+            f", because of the size of {names}: cut to the region around the casting for a finer "
+            "one; without that "
+        )
+    wanted_m, used_m = max(first.requested_spacing_m), grid.grid.max_spacing_m
+    limited = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=CELL_LIMIT_QUANTITY,
+        value=used_m,
+        valid_range=ValidityRange(min=0.0, max=wanted_m, unit="m"),
+        message=(
+            f"{limit} forces a voxel spacing of {used_m:.6g} m instead of {wanted_m:.6g} m"
+            f"{because}a finer one is not possible for this model"
+        ),
+    )
+    # The wall comes from the first grid, so whether it is reliable does too.
+    on_wall = [
+        w.model_copy(
+            update={"message": w.message.replace(EXPLICIT_INPUT_ADVICE, EXPLICIT_WALL_ADVICE)}
+        )
+        for w in first.warnings
+        if w.quantity in (WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY)
+    ]
+    return replace(
+        grid,
+        spacing_mode="auto",
+        requested_spacing_m=first.requested_spacing_m,
+        thinnest_wall_uncertainty_m=first.thinnest_wall_uncertainty_m,
+        warnings=(limited, *on_wall, *grid.warnings),
     )
 
 
@@ -1707,6 +1969,24 @@ def _observer_memory_bytes(observer: EstimatedObserver, domain: MaterialDomain) 
     return int(given)
 
 
+def _observer_step_s(observer: EstimatedObserver, domain: MaterialDomain) -> float:
+    """The most time per step that an observer says it takes; 0 for one that does not say it."""
+    measure = getattr(observer, "step_duration_s", None)
+    if measure is None:
+        return 0.0
+    try:
+        given: object = measure(domain)
+    except Exception as error:
+        _add_note(error, f"raised by step_duration_s of the observer {observer.name!r}")
+        raise
+    if isinstance(given, bool) or not isinstance(given, Real) or not 0.0 <= float(given) < math.inf:
+        raise ValueError(
+            f"step_duration_s of the observer {observer.name!r} must return a time in seconds, "
+            f"got {given!r}"
+        )
+    return float(given)
+
+
 def _check_callable(**functions: object) -> None:
     """A wrong callback is an error before the grid is made, not after it."""
     for name, function in functions.items():
@@ -1744,6 +2024,7 @@ class _Trial:
         self.starts: list[float] = []
         self.time_step_s = 0.0
         self.problem: ConductionProblem | None = None
+        self.input_warnings: tuple[RuleWarning, ...] = ()
 
     def __call__(self, problem: ConductionProblem) -> UpdateStep:
         self.problem = problem
@@ -1751,6 +2032,24 @@ class _Trial:
 
     def seconds_per_step(self) -> float:
         return statistics.median(np.diff(self.starts).tolist())
+
+
+class _InputWarnings:
+    """Observer of the trial that keeps what the solver says about the inputs."""
+
+    name: Final = "mrfoundry.workflow.input_warnings"
+
+    def __init__(self, trial: _Trial) -> None:
+        self._trial = trial
+
+    def start(self, run: ObservedRun) -> None:
+        self._trial.input_warnings = run.input_warnings
+
+    def observe(self, step: ObservedStep) -> None:
+        pass
+
+    def finish(self) -> ObserverReport:
+        return ObserverReport()
 
 
 class _TimedStep:
@@ -1780,8 +2079,9 @@ def _estimate(
     update_step: UpdateStepFactory,
     observers: Sequence[EstimatedObserver],
     check_cancelled: CancelCheck | None,
-) -> RunEstimate:
-    """Estimate the run and refuse it above a limit."""
+) -> tuple[RunEstimate, tuple[RuleWarning, ...]]:
+    """Estimate the run and refuse it above a limit; with the warnings of the solver about the
+    inputs, which its trial finds."""
     cells = domain.domain.cell_count
     metal_cells = sum(domain.domain.cells_of(n) for n in domain.domain.table.metal_ids)
     # The state at the end is stored after the last step, when the memory of the step is free.
@@ -1799,7 +2099,15 @@ def _estimate(
 
     trial = _Trial(update_step, check_cancelled)
     try:
-        _simulate(domain, inputs, given.materials, given.pour, given.mold, trial)
+        _simulate(
+            domain,
+            inputs,
+            given.materials,
+            given.pour,
+            given.mold,
+            trial,
+            observers=[_InputWarnings(trial)],
+        )
         trial.starts.append(time.perf_counter())  # a run of fewer steps than the trial
     except _TrialOver:
         pass
@@ -1814,10 +2122,14 @@ def _estimate(
         time_step_s=trial.time_step_s,
         time_steps=steps,
         limiting_material=None if limiting is None else domain.domain.table[limiting].material,
-        duration_s=steps * trial.seconds_per_step(),
+        duration_s=steps
+        * (
+            trial.seconds_per_step()
+            + math.fsum(_observer_step_s(observer, domain.domain) for observer in observers)
+        ),
     )
     _refuse_above(estimate, limits, inputs.settings)
-    return estimate
+    return estimate, trial.input_warnings
 
 
 def _bytes_per_cell(update_step: UpdateStepFactory) -> int:
@@ -2046,6 +2358,74 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
             ),
         ),
     )
+
+
+def _separate_bodies_warnings(
+    bodies: Sequence[MoldAssemblyBody], check_cancelled: CancelCheck | None = None
+) -> tuple[RuleWarning, ...]:
+    """Castings and risers whose surface holds more than one separate body: they get one time.
+
+    A gating system often has several bodies, so it gives no warning (#2699, #3007). Neither does a
+    surface that is not consistently oriented, because its bodies cannot be told apart reliably. A
+    shell that is on average thinner than twice the contact tolerance of ``mrf-geometry`` (a stray
+    sheet) holds no metal. It does not count, and it does not join two bodies that it touches.
+    """
+    warnings = []
+    for body in bodies:
+        if body.role not in (BodyRole.CASTING, BodyRole.RISER):
+            continue
+        if check_cancelled is not None:
+            check_cancelled()
+        mesh = body.surface_mesh
+        structure = find_shells(mesh)
+        if not structure.oriented or len(structure.shells) < 2:
+            continue
+        a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
+        triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
+        area_m2 = np.bincount(structure.face_shell, triangle_m2)
+        volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
+        # The contact tolerance on each side: a plate as thin as twice that is a sheet.
+        is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
+        if np.count_nonzero(is_metal) < 2:
+            continue
+        if not np.all(is_metal):
+            mesh = SurfaceMesh(mesh.vertices_m, mesh.faces[is_metal[structure.face_shell]])
+            structure = find_shells(mesh)
+        label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
+        count = int(label.max()) + 1
+        if count < 2:
+            continue
+        if body.role is BodyRole.CASTING:
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=SEPARATE_CASTINGS_QUANTITY,
+                    value=float(count),
+                    message=(
+                        f"the model of the casting holds {count} separate bodies. They have one "
+                        "common solidification time, that of the last one, so a body that is solid "
+                        "earlier does not show. If they belong to one casting, join them in CAD, "
+                        "and delete stray fragments. If they are separate castings, every riser is "
+                        "compared with that one time: it can be reported as solid before the "
+                        "casting although its own casting was solid first. A results file has the "
+                        "time of every voxel"
+                    ),
+                )
+            )
+            continue
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=SEPARATE_RISERS_QUANTITY,
+                value=float(count),
+                message=(
+                    f"the model of riser {body.name!r} holds {count} separate bodies. They have "
+                    "one common solidification time, that of the last one, so a riser that is "
+                    "solid earlier does not show. Give each riser a file of its own"
+                ),
+            )
+        )
+    return tuple(warnings)
 
 
 def _uncut_casting_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:

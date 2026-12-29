@@ -50,7 +50,7 @@ import math
 import os
 import time
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,6 +59,7 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.analysis.closed_gaps import closed_gap_warning
 from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_NAME,
     ANALYSIS_VERSION,
@@ -80,9 +81,13 @@ from mrfoundry.analysis.modulus import (
     union_reference_volume_m3,
 )
 from mrfoundry.core.validity import RuleWarning
+from mrfoundry.geometry.mirrored_model import ModelSide, mirrored_model
 from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.generate import finer_spacing_possible
+from mrfoundry.mesh.shell_gaps import closed_gap_area_m2
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
@@ -177,6 +182,15 @@ class CastingModelAnalysis:
     modulus: RegionModulus
 
     @property
+    def surface_mesh(self) -> SurfaceMesh:
+        """The mesh that was analyzed, which the distance field holds: the one given, or the whole
+        model when it was mirrored at a plane of symmetry."""
+        mesh = self.analysis.field.surface_mesh
+        if mesh is None:
+            raise ValueError("the surface mesh was removed from the distance field")
+        return mesh
+
+    @property
     def modulus_record(self) -> ModulusRecord:
         """The modulus in the form a project stores it."""
         return modulus_record(self.modulus)
@@ -192,6 +206,7 @@ def analyze_casting_model(
     spacing_m: float | None = None,
     *,
     thinnest_wall_m: float | None = None,
+    cut_sides: Collection[ModelSide] = (),
     parallel: int = 1,
     report_stage: StageReporter | None = None,
 ) -> CastingModelAnalysis:
@@ -205,6 +220,14 @@ def analyze_casting_model(
         spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate.
+        cut_sides: The sides of the bounding box where the model is cut at a plane of symmetry.
+            The model is mirrored there (:func:`~mrfoundry.geometry.mirrored_model.
+            mirrored_model`), and every result is that of the whole casting. ``thinnest_wall_m``
+            is that of the whole casting too. The mirrored mesh is
+            :attr:`CastingModelAnalysis.surface_mesh`: give it to every later step.
+            :func:`~mrfoundry.workflow.hot_spots.analyze_hot_spots` refuses the cut mesh, but the
+            convergence check, the mass and the gating would take it and give the values of
+            the part. A whole model with a flat face on that side is doubled without a warning.
         parallel: Number of threads of the exact distance to the surface, at least 1. The
             distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,
@@ -212,10 +235,12 @@ def analyze_casting_model(
 
     Raises:
         ValueError: ``spacing_m`` or ``thinnest_wall_m`` is not positive and finite, or the
-            mesh cannot be voxelized (for example, it is open).
+            mesh cannot be voxelized (for example, it is open). Also if the model cannot be
+            mirrored at ``cut_sides``, for example because it has no flat face there.
     """
     _check_positive("spacing_m", spacing_m)
     _check_positive("thinnest_wall_m", thinnest_wall_m)
+    mesh = mirrored_model(mesh, cut_sides)
     if report_stage is not None:
         report_stage(STAGE_GRID_GENERATION)
     start = time.perf_counter()
@@ -232,10 +257,25 @@ def analyze_casting_model(
     volumes = attribute_volume(generated.grid, generated.grid.mask, mesh)
     reference_volume_m3, reference_warnings = _reference_volume(generated, mesh, volumes)
     modulus = casting_modulus(
-        generated.grid, mesh, reference_volume_m3=reference_volume_m3, volumes=volumes
+        generated.grid,
+        mesh,
+        reference_volume_m3=reference_volume_m3,
+        volumes=volumes,
+        finer_possible=finer_spacing_possible(generated.warnings),
     )
-    if reference_warnings:
-        modulus = replace(modulus, warnings=(*modulus.warnings, *reference_warnings))
+    more_warnings = list(reference_warnings)
+    # The field is measured to voxel centers only where parts of one body, which touch or overlap,
+    # face each other across less than a voxel diagonal. Without that none of them has a gap
+    # narrower than a voxel. Bodies that touch nowhere have the warning of the grid about them.
+    if analysis.field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER:
+        gap_area_m2 = closed_gap_area_m2(
+            generated.grid, mesh, body_of_face=separate_bodies(mesh), threads=parallel
+        )
+        gap_warning = closed_gap_warning(modulus, gap_area_m2)
+        if gap_warning is not None:
+            more_warnings.append(gap_warning)
+    if more_warnings:
+        modulus = replace(modulus, warnings=(*modulus.warnings, *more_warnings))
     timings = {**analysis.timings_s, STAGE_MODULUS: time.perf_counter() - start}
     return CastingModelAnalysis(
         analysis=analysis,
@@ -625,6 +665,7 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
             if from_voxel_centers
             else DistanceReference(arrays[DISTANCE_REFERENCE_ARRAY].item())
         ),
+        finer_possible=finer_spacing_possible(record.warnings),
     )
 
 

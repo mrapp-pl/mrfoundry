@@ -4,7 +4,7 @@ Usage::
 
     mrf solidify <project.mrcast> --inputs FILE [--profile DIR] [--public-materials DIR]
                  (-o RESULTS | --no-file | --estimate-only) [--yes]
-                 [--max-minutes N] [--max-memory-mb N] [--threads N] [--force]
+                 [--max-minutes N] [--max-memory-mb N] [--threads N] [--pockets] [--force]
 
 It runs :func:`mrfoundry.workflow.prepare_solidification` (ADR 0014) with the inputs of a TOML file,
 whose format is in :mod:`mrfoundry.app.solidification_input_file`, and prints the rows of
@@ -32,6 +32,10 @@ that fails keeps the rest from being done: a stdout without a reader does not st
 ``-o`` stores the whole result as an HDF5 file (``docs/solidification-results-format.md``). It
 needs h5py; without it ``-o`` is refused before the run. The file holds every warning of the run.
 
+``--pockets`` also prints the pockets of :mod:`mrfoundry.workflow.pockets`: metal that was cut off
+from every riser while it was not solid. It is an option because the run takes longer with it; its
+memory and time are in the estimate. The results file has no place for the pockets.
+
 The results go to stdout and the warnings to stderr. Exit codes: 0 success (warnings allowed, also
 when not all metal is solid at the end time), 1 error, a refused run or the answer no, 2 invalid
 command line, 130 or the end by SIGINT after Ctrl-C. This module does not import Qt.
@@ -41,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import logging
 import os
 import re
 import secrets
@@ -59,6 +64,7 @@ from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE, positive_len
 from mrfoundry.app.cli_gating import _require_replaceable, _same_file
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import (
     MaterialLoadError,
     ResolvedMaterial,
@@ -81,10 +87,11 @@ if TYPE_CHECKING:
     from mrfoundry.app.solidification_input_file import SolidificationInputFile
     from mrfoundry.app.solidification_rows import EstimateRows, SolidificationRows, TimeCell
     from mrfoundry.geometry.model_readers import ReaderRegistry
-    from mrfoundry.mesh import MaterialDomain
+    from mrfoundry.mesh import MaterialDomain, OpenTop
     from mrfoundry.project import LoadedProject
-    from mrfoundry.solid import OuterCondition
+    from mrfoundry.solid import LiquidRegions, OuterCondition
     from mrfoundry.workflow import (
+        CutOffPockets,
         MoldAssemblyBody,
         PreparedSolidification,
         RunProgress,
@@ -96,10 +103,13 @@ __all__ = [
     "add_solidify_parser",
     "estimate_lines",
     "material_lines",
+    "pocket_lines",
     "run_solidify",
     "solidification_lines",
     "warning_texts",
 ]
+
+_log = logging.getLogger(__name__)
 
 NOT_VALIDATED: Final = "simulation of the heat flow, not compared with measured castings"
 NOT_STORED: Final = "nothing is stored in the project"
@@ -155,6 +165,21 @@ _REMEDIES: Final[Mapping[str, str]] = {
     ),
 }
 """What helps for a missing input, by the start of its line in ``MissingInputsError``."""
+
+_POCKET_CAUSES: Final[Mapping[str, str]] = {
+    "no_riser": "not connected to a riser from the start",
+    "cut_off": "the metal between it and the riser was solid",
+    "riser_froze": "the riser it was connected to was solid first",
+    "remelted": "it was solid and melted again",
+}
+"""Why a pocket has no riser, by the value of ``IsolationCause``; ``inherited`` is never listed."""
+
+_NO_RISER_FOR_POCKETS: Final = (
+    "pockets: not listed, because there is no riser: all metal is without one from the start"
+)
+
+_MAX_POCKET_LINES: Final = 10
+"""Pockets that are printed; the number of the others is said."""
 
 _KELVIN: Final = re.compile(r"\d K\b")
 
@@ -262,6 +287,14 @@ def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
         ),
     )
     parser.add_argument(
+        "--pockets",
+        action="store_true",
+        help=(
+            "also list the pockets of metal that were cut off from every riser while they were "
+            "not solid (the run takes longer)"
+        ),
+    )
+    parser.add_argument(
         "--force", action="store_true", help="overwrite the results file if it exists"
     )
     parser.set_defaults(handler=run_solidify)
@@ -319,7 +352,8 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
         bodies = given.load_bodies(registry)
     except SolidificationInputFileError as exc:
         raise ValueError(str(exc)) from exc
-    prepared = _prepare(args, loaded, given, bodies.bodies, registry, resolver, err)
+    regions = _regions_to_follow(bodies.bodies) if args.pockets else None
+    prepared = _prepare(args, loaded, given, bodies.bodies, registry, resolver, regions, err)
     if output is not None:
         _require_room(output, prepared, given)
 
@@ -330,7 +364,7 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
     printer = _Printer(out)
     printer.show(
         [
-            *input_lines(given, bodies.bodies),
+            *input_lines(given, bodies.bodies, prepared.domain.open_tops),
             *material_lines(given, prepared.domain.domain, resolver.materials),
             f"casting size in voxels: {_size(casting_size_m(prepared.domain.domain))}",
             f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm",
@@ -353,11 +387,16 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
         return EXIT_ERROR
 
     with _stop_on_ctrl_c() as interrupted:
-        run = _simulate(prepared, err, interrupted)
+        run, complete = _simulate(prepared, err, interrupted)
         # The command has read the models of the bodies, so the run does not know their warnings.
         run = replace(run, warnings=(*bodies.warnings, *run.warnings))
+        pockets = (
+            _pocket_lines_of(run, regions, complete=complete, cut=_is_cut_model(given))
+            if args.pockets
+            else []
+        )
         try:
-            _finish(run, shown, output, printer, err, overwrite=args.force)
+            _finish(run, shown, pockets, output, printer, err, overwrite=args.force)
         except BrokenPipeError:  # stderr has no reader
             if not interrupted():
                 raise
@@ -374,6 +413,7 @@ def _prepare(
     bodies: Sequence[MoldAssemblyBody],
     registry: ReaderRegistry,
     resolver: ProfileResolver | None,
+    regions: LiquidRegions | None,
     err: TextIO,
 ) -> PreparedSolidification:
     """Check the inputs and make the grid; every error is in the words of the input file."""
@@ -405,6 +445,7 @@ def _prepare(
             resolver=resolver,
             limits=limits,
             update_step=partial(NativeUpdateStep, threads=args.threads),
+            observers=() if regions is None else (regions,),
             report_stage=lambda stage: print_progress(_stage_text(stage), err),
         )
     except MissingInputsError as exc:
@@ -428,6 +469,7 @@ def _prepare(
 def _finish(
     run: SolidificationRun,
     shown: tuple[str, ...],
+    pockets: Sequence[str],
     output: Path | None,
     printer: _Printer,
     err: TextIO,
@@ -449,6 +491,7 @@ def _finish(
         printer.show_result(
             [
                 *solidification_lines(run, solidification_rows(run)),
+                *pockets,
                 f"warnings: {len(warnings)}{before}",
             ],
             err,
@@ -747,16 +790,76 @@ def _in_file_words(text: str) -> str:
 
 def _simulate(
     prepared: PreparedSolidification, err: TextIO, stop_requested: Callable[[], bool]
-) -> SolidificationRun:
+) -> tuple[SolidificationRun, bool]:
+    """The run, and whether its observers have their results too."""
+    from mrfoundry.workflow import ObserverFailedError
+
     line = _ProgressLine(err)
     try:
-        return prepared.run(
+        run = prepared.run(
             report_stage=lambda stage: print_progress(_stage_text(stage), err),
             report_progress=line.show,
             stop_requested=stop_requested,
         )
+    except ObserverFailedError as exc:  # only the pockets are lost; a warning of the run says so
+        return exc.run, False
     finally:
         line.end()
+    return run, True
+
+
+def _regions_to_follow(bodies: Sequence[MoldAssemblyBody]) -> LiquidRegions | None:
+    """What finds the pockets during the run; ``None`` without a riser, where it finds none."""
+    from mrfoundry.solid import LiquidRegions
+    from mrfoundry.workflow import BodyRole
+
+    return LiquidRegions() if any(body.role is BodyRole.RISER for body in bodies) else None
+
+
+def _is_cut_model(given: SolidificationInputFile) -> bool:
+    """Whether a side of the model is a plane of symmetry."""
+    from mrfoundry.solid import SymmetryPlane
+
+    sides = {} if given.outer is None else given.outer.sides
+    return any(isinstance(condition, SymmetryPlane) for condition in sides.values())
+
+
+def _pocket_lines_of(
+    run: SolidificationRun, regions: LiquidRegions | None, *, complete: bool, cut: bool
+) -> list[str]:
+    """The lines for ``--pockets``; ``cut`` says that the model ends at a plane of symmetry."""
+    from mrfoundry.app.solidification_rows import time_cell
+    from mrfoundry.mesh import MaterialCategory
+    from mrfoundry.workflow import cut_off_pockets
+
+    if regions is None:
+        return [_NO_RISER_FOR_POCKETS]
+    if not complete:
+        return ["pockets: not known, see the warnings"]
+    domain = run.result.domain
+    try:
+        found = cut_off_pockets(regions.result, domain)
+        lines = pocket_lines(found, domain)
+    except Exception as exc:  # whatever it is, it must not cost the result of the run
+        _log.exception("unexpected error in the list of pockets")
+        text = f": {exc}" if str(exc) else ""
+        return [f"pockets: not known, because of an unexpected {type(exc).__name__}{text}"]
+    if cut and found.pockets:
+        lines.append(
+            "pockets of a cut model: the volumes are those of the simulated part, up to the plane "
+            "of symmetry; the shares are also those of the whole casting"
+        )
+    # Once the casting is solid, only metal that melts again could make another pocket.
+    casting_is_open = any(
+        body.category is MaterialCategory.CASTING and body.unfinished_volume_m3 > 0.0
+        for body in run.bodies
+    )
+    if found.has_riser and casting_is_open:
+        end = _time(time_cell(regions.result.end_time_s))
+        lines.append(
+            f"pockets after {end} are not known: the casting was not solid at the end of the run"
+        )
+    return lines
 
 
 @contextlib.contextmanager
@@ -900,15 +1003,24 @@ def _condition(condition: OuterCondition) -> str:
         return (
             f"{_shown(condition.heat_transfer_coefficient_w_per_m2_k)} W/(m2*K), environment "
             f"{_temperature(condition.environment_temperature_k)}, "
-            + ("no source" if "TODO" in condition.source else f"source {condition.source}")
+            + (
+                "no source"
+                if is_placeholder_key(condition.source)
+                else f"source {condition.source}"
+            )
         )
     return "plane of symmetry" if isinstance(condition, SymmetryPlane) else "adiabatic"
 
 
-def input_lines(given: SolidificationInputFile, bodies: Sequence[MoldAssemblyBody]) -> list[str]:
+def input_lines(
+    given: SolidificationInputFile,
+    bodies: Sequence[MoldAssemblyBody],
+    open_tops: Sequence[OpenTop],
+) -> list[str]:
     """The inputs of the file, before the run, so that a wrong unit shows there.
 
-    ``bodies`` are the loaded models of ``given.bodies``.
+    ``bodies`` are the loaded models of ``given.bodies``. ``open_tops`` are those of the
+    domain. They tell which direction is up; without one it changes nothing and is not named.
     """
     thickness = given.sand_thickness_m
     assert thickness is not None  # missing_inputs has named it otherwise
@@ -931,6 +1043,10 @@ def input_lines(given: SolidificationInputFile, bodies: Sequence[MoldAssemblyBod
     if given.mold_above_open_top_m is not None:  # takes the place of the sand thickness there
         height = _shown(m_to_mm(given.mold_above_open_top_m))
         lines.insert(3, f"input mold above the open top: {height} mm")
+    if open_tops:
+        first = open_tops[0]  # up is the same for all of them
+        source = "the mold top of the project" if given.up is None else "from the input file"
+        lines.insert(3, f"input up: {'+' if first.upwards else '-'}{'xyz'[first.axis]}, {source}")
     if given.outer is not None:
         if given.outer.open_metal is not None:
             lines.append(f"input open metal: {_condition(given.outer.open_metal)}")
@@ -1057,6 +1173,9 @@ def _outcome(rows: SolidificationRows) -> str:
 
 def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> list[str]:
     """The printed lines of a result, without its warnings and the voxel size."""
+    from mrfoundry.workflow import compare_risers_with_casting
+    from mrfoundry.workflow.solidification import SEPARATE_CASTINGS_QUANTITY
+
     inputs = run.provenance["inputs"]
     lines = [
         f"result: {_outcome(rows)}",
@@ -1092,6 +1211,11 @@ def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> li
         else:
             text = f"{body.unfinished_percent} % not solid at the end"
         lines.append(f"{label} {text}, volume {body.volume_cm3} cm3")
+    separate = any(w.quantity == SEPARATE_CASTINGS_QUANTITY for w in run.warnings)
+    for comparison in compare_risers_with_casting(run.bodies, run.result.end_time_s):
+        early = comparison.describe_early(separate_castings=separate)
+        if early is not None:
+            lines.append(f"note on body {comparison.name}: {early}")
     if rows.last_place is not None:
         x, y, z = rows.last_place.position_mm
         lines.append(
@@ -1106,4 +1230,46 @@ def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> li
         )
     if rows.remelted_cells:
         lines.append(f"voxels that melted again after they were solid: {rows.remelted_cells}")
+    return lines
+
+
+def pocket_lines(found: CutOffPockets, domain: MaterialDomain) -> list[str]:
+    """The printed lines of the pockets of a run on ``domain``."""
+    from mrfoundry.app.solidification_rows import pocket_rows
+    from mrfoundry.workflow import MIN_POCKET_CELLS
+
+    if not found.has_riser:  # its model has no voxel on this grid
+        return [_NO_RISER_FOR_POCKETS]
+    rows = pocket_rows(found, domain)
+    if rows:
+        head = (
+            f"pockets: {len(rows)} cut off from every riser while not solid; places to look at, "
+            "not a verdict"
+        )
+    else:
+        head = (
+            "pockets: none was found that was cut off from every riser while not solid; this does "
+            "not mean that the casting is fed: a riser can run empty while it is still connected"
+        )
+    lines = [head]
+    for number, row in enumerate(rows[:_MAX_POCKET_LINES], start=1):
+        x, y, z = row.position_mm
+        when = "from the start" if row.time is None else f"at {_time(row.time)}"
+        again = (
+            ""
+            if row.connected_again is None
+            else f", it or a part of it was connected with a riser again at "
+            f"{_time(row.connected_again)}"
+        )
+        lines.append(
+            f"pocket {number}: {when}, near x {x}, y {y}, z {z} mm, {row.volume_cm3} cm3 not solid "
+            f"({row.casting_percent} % of the casting), {_POCKET_CAUSES[row.cause.value]}{again}"
+        )
+    if len(rows) > _MAX_POCKET_LINES:
+        lines.append(f"smaller pockets not shown: {len(rows) - _MAX_POCKET_LINES}")
+    if found.small_count:
+        lines.append(
+            f"pockets too small for this grid: {found.small_count} of fewer than "
+            f"{MIN_POCKET_CELLS} voxels, not listed; a smaller voxel can show whether they are real"
+        )
     return lines

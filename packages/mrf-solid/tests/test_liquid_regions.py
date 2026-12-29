@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import tracemalloc
 from collections import deque
 from collections.abc import Sequence
 from itertools import product
@@ -1047,3 +1048,100 @@ def test_a_run_cut_off_early_warns_about_its_regions() -> None:
     metal = run.domain.material_ids == CASTING
     left = np.count_nonzero(metal & np.isnan(run.solidification_time_s))
     assert warning.value == pytest.approx(left * 1e-6)
+
+
+# --- the casting part of an isolated region, and the time of a step ------------------------
+
+
+def casting_parts(region: LiquidRegion) -> list[tuple[int, Any]]:
+    """Casting cells of each isolation, and the (row, column) of their center."""
+    found = []
+    for event in region.isolations:
+        place = None
+        if event.casting_center_m is not None:
+            x, y, z = event.casting_center_m
+            place = (round((x - 1.0) / 0.01 - 0.5, 6), round((y - 2.0) / 0.02 - 0.5, 6))
+            assert z == pytest.approx(3.015)
+        found.append((event.casting_cell_count, place))
+    return found
+
+
+def test_an_isolated_region_counts_its_casting_cells_without_the_gating() -> None:
+    result = track("RCCCCCGG", "########", "#.######")
+    [cut] = [region for region in result.regions if region.isolated]
+    assert cut.isolations[0].cell_count == 6
+    # Columns 2 to 5 are casting; their mean lies between 3 and 4, and the lower index wins.
+    assert casting_parts(cut) == [(4, (0.0, 3.0))]
+
+
+def test_an_isolated_region_of_gating_alone_has_no_casting_cell() -> None:
+    result = track("RCCCGG", "######", "##..##")
+    [cut] = [region for region in result.regions if region.isolated]
+    assert casting_parts(cut) == [(0, None)]
+
+
+def test_the_center_of_a_bent_region_lies_in_its_metal() -> None:
+    bodies = ["CCCCCCC", "CssssCC", "CssssCC"]
+    [region] = track(bodies, ["#######", "#....##", "#....##"], ["......."] * 3).regions
+    [(count, place)] = casting_parts(region)
+    assert count == 13
+    # The mean is row 9/13, column 43/13: in the sand.
+    assert place == (0.0, 3.0)
+
+
+def test_each_region_of_one_labeling_has_its_own_casting_part() -> None:
+    liquid = ["#########"] * 3
+    result = track(["CCCsCCCCC", "sssssssss", "CsCCCsssR"], liquid, liquid)
+    found = [casting_parts(region) for region in result.regions if region.isolated]
+    assert found == [[(3, (0.0, 1.0))], [(5, (0.0, 6.0))], [(1, (2.0, 0.0))], [(3, (2.0, 3.0))]]
+
+
+def test_a_riser_that_froze_leaves_the_casting_cells_of_that_time() -> None:
+    [region] = track("RCCCC", "#####", "..###", "...#.").regions
+    assert casting_parts(region) == [(3, (0.0, 3.0))]
+
+
+@pytest.mark.parametrize("shape", [(2, 200, 200), (200, 2, 200), (200, 200, 2)])
+def test_an_isolation_in_a_thin_plate_stays_within_the_stated_memory(
+    shape: tuple[int, int, int],
+) -> None:
+    ids = np.full(shape, CASTING, dtype=np.uint8)
+    along = 0 if shape[0] > 2 else 1
+    np.moveaxis(ids, along, 0)[:4] = RISER
+    late = ids == CASTING
+    observer, run = LiquidRegions(), observed_run(ids)
+    solid = run.metal_table.fully_solid_enthalpy_j_per_m3
+    assert solid is not None
+    states = [
+        ThermalState(field, field)
+        for field in (np.full(shape, solid + 1.0), np.where(late, solid + 1.0, solid))
+    ]
+    liquid_regions.label_regions(late, 6)  # loads SciPy, which would count otherwise
+    tracemalloc.start()
+    try:
+        observer.start(run)
+        observer.observe(ObservedStep(0.0, 1.0, 1.0, states[0], states[1]))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    observer.observe(ObservedStep(1.0, 1.0, 2.0, states[1], states[1]))
+    observer.finish()
+    assert peak <= observer.memory_bytes(run.domain)
+    [region] = observer.result.regions
+    assert region.isolations[0].casting_cell_count == np.count_nonzero(late)
+    assert region.isolations[0].casting_center_m is not None
+
+
+def test_the_time_of_a_step_is_measured_and_grows_with_the_labelings() -> None:
+    ids = np.full((40, 40, 40), CASTING, dtype=np.uint8)
+    ids[:, :, 30:] = RISER
+    domain = MaterialDomain(ids, ORIGIN_M, SPACING_M, TABLE)
+    each, seldom = LiquidRegions(), LiquidRegions(every_steps=1000)
+    assert 0.0 < seldom.step_duration_s(domain) < each.step_duration_s(domain)
+    with pytest.raises(RuntimeError):  # it is no run
+        each.result  # noqa: B018
+
+
+def test_a_domain_without_metal_takes_no_time() -> None:
+    domain = MaterialDomain(np.full((2, 2, 2), SAND, dtype=np.uint8), ORIGIN_M, SPACING_M, TABLE)
+    assert LiquidRegions().step_duration_s(domain) == 0.0

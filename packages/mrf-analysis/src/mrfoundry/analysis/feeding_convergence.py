@@ -14,7 +14,8 @@ necks, because it depends on where the risers are.
 What counts as a difference
 ---------------------------
 
-* **The zone is fed on one grid only.** This is always a difference.
+* **The zone is fed on one grid only.** This is always a difference. When the route leads across a
+  gap between two bodies and the other grid keeps a body near the zone apart, the warning says so.
 * **The largest deficit** of the route. Each grid allows a range for the true value. With ``r`` the
   radius of the hot spot behind a neck, ``k`` the neck radius and ``g`` the voxel diagonal, the true
   hot spot radius is not below ``r`` and at most ``g / 2`` above it, and the true neck radius is at
@@ -30,7 +31,10 @@ What counts as a difference
     limit is ``max_deficit_error_m`` of the smaller deficit: how much more the grid with that
     deficit says can be needed at most. Beyond it, the other grid contradicts that statement.
 
-  The rounding error of the radii is added to both.
+  The rounding error of the radii is added to both. A change within that error and the
+  rounding of the coordinates has no direction, so the smaller of the limits for the two directions
+  is given: it holds whichever way the deficit goes, and is the same for a file in another length
+  unit (issue #2954).
 * **The route itself**, that is its zones and the riser zone it ends at, is reported, but a change
   is no difference by itself. Where zones meet around a point, the position of the grid decides
   which of them touch, and a route can gain or lose a zone without a change of the padding that is
@@ -48,6 +52,12 @@ the grids show it:
 * *A zone on one of the routes that exists on one grid only.*
 * *Zones that touch on one grid only.* Neither grid has both ways, so their widths cannot be
   compared.
+
+When a route leads across a gap between two bodies (:mod:`.feeding`, step 7), the warning says so
+and does not advise padding: that does not close a gap.
+
+:attr:`RouteComparison.change` holds the same cause as a value, for a program that writes its own
+text.
 
 It also names the hot spot behind the larger deficit when that is not the hot spot of the fed zone:
 a riser there is an alternative to the padding.
@@ -74,21 +84,29 @@ from __future__ import annotations
 import itertools
 import math
 from dataclasses import dataclass, replace
-from typing import Any, Final
+from enum import StrEnum
+from typing import Any, Final, Literal
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, feeding_routes
-from mrfoundry.analysis.hot_spot_convergence import HotSpotComparison
+from mrfoundry.analysis.hot_spot_convergence import HotSpotComparison, coordinate_rounding_m
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, ZoneConnection
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 
 __all__ = [
     "FEEDING_CONVERGENCE_METHOD",
     "FEEDING_CONVERGENCE_VERSION",
+    "FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY",
     "FEEDING_DEFICIT_CHANGE_QUANTITY",
     "FEEDING_FED_ON_ONE_GRID_QUANTITY",
+    "FEEDING_GAP_ON_ONE_GRID_QUANTITY",
     "FEEDING_ROUTES_UNCHECKED_QUANTITY",
     "FeedingRouteComparison",
+    "Grid",
+    "OneGridContact",
+    "OneGridZone",
+    "RouteChange",
+    "RouteChangeCause",
     "RouteComparison",
     "compare_feeding_routes",
 ]
@@ -96,7 +114,7 @@ __all__ = [
 FEEDING_CONVERGENCE_METHOD: Final = "mrfoundry.analysis.feeding_convergence.compare_feeding_routes"
 """Name of the comparison recorded in the provenance."""
 
-FEEDING_CONVERGENCE_VERSION: Final = "1"
+FEEDING_CONVERGENCE_VERSION: Final = "2"
 """Version of the comparison. Bump it whenever the same two analyses and risers would give a
 different verdict or other warnings."""
 
@@ -104,13 +122,95 @@ FEEDING_DEFICIT_CHANGE_QUANTITY: Final = "feeding_deficit_change"
 """Quantity name of the warning about a zone whose largest deficit changes by more than its limit
 (the size of the change in meters, valid up to the limit)."""
 
+FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY: Final = "feeding_deficit_change_across_gap"
+"""Quantity name of the same warning when a route leads across a gap between two separate bodies
+that the grid joined; value and limit are the same."""
+
 FEEDING_FED_ON_ONE_GRID_QUANTITY: Final = "feeding_fed_on_one_grid"
 """Quantity name of the warning about a zone that is fed on one grid only; its value is the largest
 deficit of the zone on that grid, in meters."""
 
+FEEDING_GAP_ON_ONE_GRID_QUANTITY: Final = "feeding_gap_on_one_grid"
+"""Quantity name of the same warning when a gap between two separate bodies, which only one of the
+grids joins, makes the difference; its value is the gap in meters, the widest one when there are
+several such gaps on the route."""
+
 FEEDING_ROUTES_UNCHECKED_QUANTITY: Final = "feeding_routes_unchecked"
 """Quantity name of the one warning about zones whose deficit was not checked; its value is their
 number."""
+
+
+Grid = Literal["h", "h/2"]
+"""The grid that a cause is about."""
+
+
+class RouteChangeCause(StrEnum):
+    """Why the route and its deficit changed with the grid (module docstring, "Why the deficit
+    changed")."""
+
+    EQUAL_WAYS = "equal_ways"
+    """Two ways to the riser are nearly equally wide."""
+    ONE_GRID_ZONES = "one_grid_zones"
+    """Zones on the routes exist on one grid only (:attr:`RouteChange.zones`)."""
+    ONE_GRID_CONTACTS = "one_grid_contacts"
+    """Zones on the routes touch on one grid only (:attr:`RouteChange.contacts`)."""
+
+
+@dataclass(frozen=True)
+class OneGridZone:
+    """A zone without a counterpart: its label on the grid ``grid``, the only one that has it."""
+
+    zone: int
+    grid: Grid
+
+
+@dataclass(frozen=True)
+class OneGridContact:
+    """Two zones that touch only on the grid ``grid``, the smaller label first. Both labels are
+    those at h, whichever grid it is."""
+
+    zones: tuple[int, int]
+    grid: Grid
+
+
+@dataclass(frozen=True)
+class RouteChange:
+    """The cause of a changed route.
+
+    Attributes:
+        cause: Which of the cases it is.
+        zones: The zones that exist on one grid only, those at h first, each in the order of its
+            route; empty in the other cases.
+        contacts: The zones that touch on one grid only, likewise.
+    """
+
+    cause: RouteChangeCause
+    zones: tuple[OneGridZone, ...] = ()
+    contacts: tuple[OneGridContact, ...] = ()
+
+    @property
+    def text(self) -> str:
+        """The cause in the words of the warning."""
+        if self.cause is RouteChangeCause.EQUAL_WAYS:
+            return "two ways to the riser are nearly equally wide"
+        if self.cause is RouteChangeCause.ONE_GRID_ZONES:
+            return ", ".join(
+                f"zone {one.zone} at {one.grid} has no counterpart at "
+                f"{'h/2' if one.grid == 'h' else 'h'}"
+                for one in self.zones
+            )
+        touching = ", ".join(
+            f"{one.zones[0]} and {one.zones[1]} only at {one.grid}" for one in self.contacts
+        )
+        return f"zones that touch on one grid only: {touching}"
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record."""
+        return {
+            "cause": self.cause.value,
+            "zones": [{"zone": one.zone, "grid": one.grid} for one in self.zones],
+            "contacts": [{"zones": list(one.zones), "grid": one.grid} for one in self.contacts],
+        }
 
 
 @dataclass(frozen=True)
@@ -123,7 +223,8 @@ class RouteComparison:
         fine_zones: The zones of ``fine`` in the labels at h; ``None`` for a zone without a match.
         limit_m: The largest change of the deficit that is no difference (module docstring, "What
             counts as a difference"); ``None`` when unfed or on the field of a bare grid.
-        cause: Why the deficit differs, if the grids show it (module docstring); otherwise ``None``.
+        change: Why the deficit differs, if the grids show it (module docstring); otherwise
+            ``None``.
         warning: The warning (rule 11) when the grids disagree, otherwise ``None``.
     """
 
@@ -131,8 +232,13 @@ class RouteComparison:
     fine: FeedingRoute
     fine_zones: tuple[int | None, ...]
     limit_m: float | None
-    cause: str | None = None
+    change: RouteChange | None = None
     warning: RuleWarning | None = None
+
+    @property
+    def cause(self) -> str | None:
+        """The text of :attr:`change`, as in the warning."""
+        return None if self.change is None else self.change.text
 
     @property
     def same_route(self) -> bool:
@@ -192,6 +298,7 @@ class RouteComparison:
             "deficit_change_m": self.deficit_change_m,
             "limit_m": self.limit_m,
             "cause": self.cause,
+            "change": None if self.change is None else self.change.to_provenance(),
             "agrees": self.agrees,
         }
 
@@ -311,38 +418,42 @@ def _equal_ways(
     return low_m <= other_high_m and other_low_m <= high_m
 
 
-def _cause(
+def _change(
     coarse: HotSpotAnalysis, fine: HotSpotAnalysis, route: RouteComparison, to_fine: dict[int, int]
-) -> str | None:
+) -> RouteChange | None:
     """Why the two routes differ, if the grids show it (module docstring)."""
     coarse_way = tuple(to_fine.get(zone) for zone in route.coarse.zones)
     equal = _equal_ways(fine, coarse_way, route.fine.zones)
     if equal is None:
         equal = _equal_ways(coarse, route.fine_zones, route.coarse.zones)
     if equal:
-        return "two ways to the riser are nearly equally wide"
-    lost = [
-        f"zone {zone} at {on} has no counterpart at {other}"
-        for zones, matches, on, other in (
-            (route.coarse.zones, coarse_way, "h", "h/2"),
-            (route.fine.zones, route.fine_zones, "h/2", "h"),
-        )
+        return RouteChange(RouteChangeCause.EQUAL_WAYS)
+    sides: tuple[tuple[tuple[int, ...], tuple[int | None, ...], Grid], ...] = (
+        (route.coarse.zones, coarse_way, "h"),
+        (route.fine.zones, route.fine_zones, "h/2"),
+    )
+    lost = tuple(
+        OneGridZone(zone, on)
+        for zones, matches, on in sides
         for zone, match in zip(zones, matches, strict=True)
         if match is None
-    ]
+    )
     if lost:
-        return ", ".join(lost)
+        return RouteChange(RouteChangeCause.ONE_GRID_ZONES, zones=lost)
     # In the labels at h: every zone on the two routes has a match.
-    contacts = [
-        f"{min(a, b)} and {max(a, b)} only at {on}"
-        for way, matched_way, on, analysis in (
-            (route.coarse.zones, coarse_way, "h", fine),
-            (route.fine_zones, route.fine_zones, "h/2", coarse),
-        )
+    ways: tuple[
+        tuple[tuple[int | None, ...], tuple[int | None, ...], Grid, HotSpotAnalysis], ...
+    ] = (
+        (route.coarse.zones, coarse_way, "h", fine),
+        (route.fine_zones, route.fine_zones, "h/2", coarse),
+    )
+    contacts = tuple(
+        OneGridContact((min(a, b), max(a, b)), on)
+        for way, matched_way, on, analysis in ways
         for (a, b), pair in zip(itertools.pairwise(way), _pairs(matched_way), strict=True)
         if a is not None and b is not None and pair not in _necks(analysis)
-    ]
-    return f"zones that touch on one grid only: {', '.join(contacts)}" if contacts else None
+    )
+    return RouteChange(RouteChangeCause.ONE_GRID_CONTACTS, contacts=contacts) if contacts else None
 
 
 def _past_hot_spot(route: FeedingRoute, zone_texts: list[str]) -> str:
@@ -354,7 +465,11 @@ def _past_hot_spot(route: FeedingRoute, zone_texts: list[str]) -> str:
     return f", past hot spot {zone_texts[route.zones.index(worst.far_peak_zone)]}"
 
 
-def _route_warning(route: RouteComparison) -> RuleWarning | None:
+def _route_warning(
+    route: RouteComparison, joined_on_other: frozenset[tuple[int, int]] | None = None
+) -> RuleWarning | None:
+    """The warning of a route that does not agree. ``joined_on_other`` are the pairs of bodies that
+    the grid on which the zone is unfed joins, if the mesh tells them."""
     if route.agrees is not False:
         return None
     zone = route.coarse.zone
@@ -364,6 +479,25 @@ def _route_warning(route: RouteComparison) -> RuleWarning | None:
             (route.coarse, "h", "h/2") if route.coarse.fed else (route.fine, "h/2", "h")
         )
         path = coarse_path if route.coarse.fed else route.fine_route_text
+        # A gap on the route that both grids join is not what makes the difference.
+        opened = (
+            []
+            if joined_on_other is None
+            else [gap.gap_m for gap in fed.gaps if gap.bodies not in joined_on_other]
+        )
+        if opened:
+            return RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=FEEDING_GAP_ON_ONE_GRID_QUANTITY,
+                value=max(opened),
+                message=(
+                    f"zone {zone} is fed at {grid} (route {path}) but unfed at {other}: the route "
+                    "leads across a gap between two separate bodies that the voxel grid joins at "
+                    f"{grid} and keeps apart at {other}; if they form one casting, merge them in "
+                    "CAD and repeat the analysis; if the gap is meant, give the zone a riser of "
+                    "its own"
+                ),
+            )
         return RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
             quantity=FEEDING_FED_ON_ONE_GRID_QUANTITY,
@@ -386,19 +520,47 @@ def _route_warning(route: RouteComparison) -> RuleWarning | None:
         beyond = "the grid at h/2 allows for its route"
         coarse_past = _past_hot_spot(route.coarse, [str(zone) for zone in route.coarse.zones])
     cause = "" if route.cause is None else f"; {route.cause}"
+    across = [on for on, of in (("h", route.coarse), ("h/2", route.fine)) if of.gaps]
+    advice = (
+        f"the route at {' and at '.join(across)} leads across a gap between two separate bodies "
+        "that the voxel grid joined, and padding does not close a gap: if they form one casting, "
+        "merge them in CAD and repeat the analysis; if the gap is meant, give the zone a riser of "
+        "its own"
+        if across
+        else "plan for at least the larger deficit, or check on a finer grid"
+    )
     message = (
         f"zone {zone}: largest deficit {route.coarse.max_deficit_m * 1e3:.2f} mm at h (route "
         f"{coarse_path}{coarse_past}) but {route.fine.max_deficit_m * 1e3:.2f} mm at h/2 (route "
-        f"{route.fine_route_text}{fine_past}), more than {beyond}{cause}: plan for at least the "
-        "larger deficit, or check on a finer grid"
+        f"{route.fine_route_text}{fine_past}), more than {beyond}{cause}: {advice}"
     )
+    change_m = abs(route.deficit_change_m)
+    allowed = ValidityRange(min=0.0, max=route.limit_m, unit="m")
+    if across:
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=FEEDING_DEFICIT_CHANGE_ACROSS_GAP_QUANTITY,
+            value=change_m,
+            valid_range=allowed,
+            message=message,
+        )
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=FEEDING_DEFICIT_CHANGE_QUANTITY,
-        value=abs(route.deficit_change_m),
-        valid_range=ValidityRange(min=0.0, max=route.limit_m, unit="m"),
+        value=change_m,
+        valid_range=allowed,
         message=message,
     )
+
+
+def _change_limit_m(larger: FeedingRoute, smaller: FeedingRoute, same_route: bool) -> float | None:
+    """The deficit limit between these two routes without the rounding error (module docstring);
+    ``None`` without bounds."""
+    larger_range_m = _deficit_range_m(larger)
+    if larger_range_m is None or smaller.max_deficit_error_m is None:
+        return None
+    down_m = larger.max_deficit_m - larger_range_m[0] if same_route else 0.0
+    return smaller.max_deficit_error_m + down_m
 
 
 def _compare_route(
@@ -416,23 +578,22 @@ def _compare_route(
         limit_m=None,
     )
     if route.deficit_change_m is None:  # unfed on a grid
-        return replace(route, warning=_route_warning(route))
-    larger, smaller = coarse_route, fine_route
-    if route.deficit_change_m > 0.0:
-        larger, smaller = smaller, larger
-    larger_range_m = _deficit_range_m(larger)
-    if larger_range_m is not None and smaller.max_deficit_error_m is not None:
-        limit_m = math.fsum(
-            (
-                smaller.max_deficit_error_m,
-                larger.max_deficit_m - larger_range_m[0] if route.same_route else 0.0,
-                _rounding_m(coarse.analysis, coarse_route),
-                _rounding_m(fine.analysis, fine_route),
-            )
-        )
-        route = replace(route, limit_m=limit_m)
+        unfed_on = fine if coarse_route.fed else coarse
+        return replace(route, warning=_route_warning(route, unfed_on.joined_bodies))
+    rounding_m = _rounding_m(coarse.analysis, coarse_route) + _rounding_m(fine.analysis, fine_route)
+    falls = _change_limit_m(coarse_route, fine_route, route.same_route)
+    rises = _change_limit_m(fine_route, coarse_route, route.same_route)
+    if falls is not None and rises is not None:
+        # A deficit is the difference of two radii, each with the rounding of the coordinates.
+        fields = coarse.analysis.field, fine.analysis.field
+        undirected_m = rounding_m + 2.0 * sum(map(coordinate_rounding_m, fields))
+        if abs(route.deficit_change_m) <= undirected_m:
+            limit_m = min(falls, rises)
+        else:
+            limit_m = rises if route.deficit_change_m > 0.0 else falls
+        route = replace(route, limit_m=limit_m + rounding_m)
     if route.agrees is False and not route.same_route:
-        route = replace(route, cause=_cause(coarse.analysis, fine.analysis, route, to_fine))
+        route = replace(route, change=_change(coarse.analysis, fine.analysis, route, to_fine))
     return replace(route, warning=_route_warning(route))
 
 

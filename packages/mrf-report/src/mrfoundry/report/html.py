@@ -125,6 +125,12 @@ _PREDATES_TRIANGLE_REPAIR: ContextVar[Callable[[AnalysisRecord], bool] | None] =
     "mrf_report_predates_triangle_repair", default=None
 )
 
+# The number in the report of the analysis that the notes about an older one name, or ``None``
+# (then they ask for a new one). Which analysis is current is known to the caller, not here.
+_CURRENT_ANALYSIS_NUMBER: ContextVar[int | None] = ContextVar(
+    "mrf_report_current_analysis_number", default=None
+)
+
 # SHA-256 (hex) of each archive member already hashed in the current ``render_html`` call, keyed
 # by member name. Several analyses usually refer to the same (often large) model file, and the
 # summary, each analysis section and the hash table all show its hash; the cache hashes every
@@ -141,11 +147,12 @@ def render_project_file(
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
+    current_analysis_number: int | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print``, the two current versions and ``predates_triangle_repair`` are passed to
-    :func:`render_html`.
+    ``for_print``, the two current versions, ``predates_triangle_repair`` and
+    ``current_analysis_number`` are passed to :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
     the same bytes, so a file replaced during the call cannot make them disagree.
@@ -170,6 +177,7 @@ def render_project_file(
         current_modulus_version=current_modulus_version,
         current_analysis_version=current_analysis_version,
         predates_triangle_repair=predates_triangle_repair,
+        current_analysis_number=current_analysis_number,
     )
 
 
@@ -181,6 +189,7 @@ def render_html(
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
+    current_analysis_number: int | None = None,
 ) -> str:
     """Return the HTML report of ``loaded``.
 
@@ -202,6 +211,10 @@ def render_html(
     triangles that face the wrong way, on a model that has some; such an analysis gets a note to
     run it again. ``None`` (the default) adds no note.
 
+    ``current_analysis_number`` is the number in the report of an analysis that is current. The
+    notes about an older one then name it instead of asking to run the analysis again. ``None`` (the
+    default) names none.
+
     The two versions and ``predates_triangle_repair`` also tell which analyses an older program
     ran; those do not replace the import warnings of the import step. What is ``None`` is not
     checked.
@@ -210,11 +223,13 @@ def render_html(
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
     analysis_token = _CURRENT_ANALYSIS_VERSION.set(current_analysis_version)
     repair_token = _PREDATES_TRIANGLE_REPAIR.set(predates_triangle_repair)
+    number_token = _CURRENT_ANALYSIS_NUMBER.set(current_analysis_number)
     digests_token = _MEMBER_DIGESTS.set({})
     try:
         return _render(loaded, project_sha256)
     finally:
         _MEMBER_DIGESTS.reset(digests_token)
+        _CURRENT_ANALYSIS_NUMBER.reset(number_token)
         _PREDATES_TRIANGLE_REPAIR.reset(repair_token)
         _CURRENT_ANALYSIS_VERSION.reset(analysis_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
@@ -344,16 +359,27 @@ def _newer_note(method: str, stored: str, current: str) -> str:
     )
 
 
+def _new_analysis_advice() -> str:
+    """What to do about a result of an older program: use the current analysis or make one."""
+    number = _CURRENT_ANALYSIS_NUMBER.get()
+    return "run the analysis again" if number is None else f"analysis {number} is current"
+
+
 def _triangle_repair_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     predates = _PREDATES_TRIANGLE_REPAIR.get()
     if predates is None or not predates(record):
         return []
+    first, asking = (
+        ("run the analysis again first, and", "the new analysis")
+        if _CURRENT_ANALYSIS_NUMBER.get() is None
+        else (f"{_new_analysis_advice()};", "that one")
+    )
     return [
         (
             "Analysis note",
             "stored before the program turned triangles that face the wrong way at import; the "
-            "modulus, the hot spots and the necks can be wrong; run the analysis again first, and "
-            "repair the orientation in CAD only if the new analysis still asks for it",
+            f"modulus, the hot spots and the necks can be wrong; {first} repair the orientation in "
+            f"CAD only if {asking} still asks for it",
         )
     ]
 
@@ -370,7 +396,34 @@ def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
         (
             "Analysis note",
             f"computed with an older distance analysis (v{_e(record.version)}, current "
-            f"v{_e(current)}); run the analysis again",
+            f"v{_e(current)}); {_new_analysis_advice()}",
+        )
+    ]
+
+
+def _assumed_unit_note(record: AnalysisRecord) -> list[tuple[str, str]]:
+    """The note for an old analysis of a STEP model that may have been read in the wrong size.
+
+    Early versions read some STEP files 1000 times too small, and stored that the unit was assumed
+    and the size implausible. The report does not read the model, so it says "may". When a current
+    analysis is named, no other advice is needed.
+    """
+    codes = {w.code for w in record.warnings if w.quantity == _IMPORT_QUANTITY}
+    if (
+        _CURRENT_ANALYSIS_NUMBER.get() is not None
+        or PurePosixPath(record.input_model.path).suffix.lower() not in _STEP_SUFFIXES
+        or not codes >= {_UNIT_UNKNOWN_CODE, _IMPLAUSIBLE_SIZE_CODE}
+        or not _by_an_older_program(record)
+    ):
+        return []
+    return [
+        (
+            "Analysis note",
+            "the length unit of the STEP file was assumed and the model size was implausible (see "
+            "the warnings), so an older program may have read the model in the wrong size; do not "
+            "use the results before you have compared the size that the program shows for the "
+            "model today with the drawing; if the program refuses the model, the analysis cannot "
+            "be run again: create a new project from the STEP file",
         )
     ]
 
@@ -378,6 +431,7 @@ def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
 def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject) -> str:
     rows = [
         ("Analysis", f"{_e(record.name)} v{_e(record.version)}"),
+        *_assumed_unit_note(record),
         *_analysis_note(record),
         *_triangle_repair_note(record),
         ("Run at (UTC)", _e(record.created_at.isoformat())),
@@ -686,7 +740,9 @@ _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
-_UNIT_UNKNOWN_CODE = "unit_unknown"  # mrfoundry.geometry.surface_mesh.ImportWarningCode
+# mrfoundry.geometry.surface_mesh.ImportWarningCode; a test in mrf-app keeps them equal.
+_UNIT_UNKNOWN_CODE = "unit_unknown"
+_IMPLAUSIBLE_SIZE_CODE = "implausible_size"
 # Import warning codes about the request at the import, not about the model. An analysis reads the
 # model in the unit the project stores, so it never gives them, and they stay true.
 _IMPORT_STEP_ONLY_CODES: Final = frozenset({"unit_ignored"})
@@ -719,10 +775,12 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
             "orientation in CAD."
         ),
         "overlapping_shells": (
-            "Separate bodies of the model overlap; the analysis uses their union, but the volume "
-            "of the surface is not that of the union. If a body inside another one is meant as a "
-            "void, its normals must point into the void, or it is filled with metal; do not merge "
-            "it. Merge the other bodies in CAD if they form one casting."
+            "Separate bodies of the model overlap; the analysis uses the union of the bodies, but"
+            " the volume of the surface is not that of the union. A body whose normals point "
+            "inwards can count as a void and is then cut out of the metal: if a void is meant as "
+            "a body, reverse its normals. If a body inside another one is meant as a void, its "
+            "normals must point into the void, or it is filled with metal; do not merge it. Merge"
+            " the other bodies in CAD if they form one casting."
         ),
         "self_crossing": (
             "The surface of the model runs through itself, so its volume is wrong: it counts "
@@ -751,8 +809,9 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
 # and no text before it. Add a code here when the advice of its message in mrf-geometry or mrf-cad
 # is corrected; a test in mrf-app checks the words against the message of today.
 _CORRECTED_IMPORT_ADVICE: Final[Mapping[str, str]] = MappingProxyType(
-    # Up to #2561 the text advised to merge the bodies, which deletes a void.
-    {"overlapping_shells": "do not merge it"}
+    # Up to #2561 the text advised to merge the bodies, which deletes a void. Up to #3030 it said
+    # that the analysis uses "their union", also where a body was cut out as a void.
+    {"overlapping_shells": "the union of the bodies"}
 )
 # Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
 # report does not depend on mrf-mesh); a test in mrf-app keeps it equal to the three mesh
@@ -1496,7 +1555,7 @@ def _modulus_rows(
             (
                 "Modulus note",
                 f"computed with an older modulus method (v{_e(modulus.version)}, current "
-                f"v{_e(current)}); run the analysis again",
+                f"v{_e(current)}); {_new_analysis_advice()}",
             )
         )
     elif current is not None and modulus.is_newer_than(current):

@@ -79,6 +79,7 @@ from mrfoundry.mesh import (
     WallEstimate,
     estimate_thinnest_wall,
 )
+from mrfoundry.mesh.generate import finer_spacing_possible
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_WALL_QUANTITY,
@@ -289,6 +290,7 @@ def analyze_distance_field(
                 _wall_source(source),
                 min_voxels=minimum,
                 band_voxels=wall_count_band_voxels(voxel_grid),
+                finer_possible=finer_spacing_possible(generated.warnings),
             )
             count = check.value
             warnings.extend(check.warnings)

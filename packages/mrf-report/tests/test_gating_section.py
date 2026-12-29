@@ -1021,7 +1021,6 @@ def test_a_velocity_warning_has_rounded_numbers_and_the_number_of_its_ingate() -
     result = _calculate(inputs)
     warned = [w for w in result.warnings if w.code is WarningCode.INGATE_VELOCITY_EXCEEDED]
     assert len(warned) == 2
-    assert all(re.search(r"\d\.\d{12,}", warning.message) for warning in warned)
     out = render_gating_section(inputs, result)
     for number, warning in zip((2, 3), warned, strict=True):
         assert warning.value is not None
@@ -1029,7 +1028,7 @@ def test_a_velocity_warning_has_rounded_numbers_and_the_number_of_its_ingate() -
             f"ingate {number} of 3: the metal velocity {warning.value:.6g} m/s is above the limit "
             "0.3 m/s (Fake&lt;Limit&gt;2000)"
         ) in out
-        assert html.escape(warning.message) not in out
+        assert html.escape(warning.message) in out
 
 
 def test_a_velocity_just_above_its_limit_does_not_read_as_the_limit() -> None:

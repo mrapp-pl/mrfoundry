@@ -26,6 +26,8 @@ from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.solidification_input_file import SolidificationInputFileError
 from mrfoundry.app.solidification_job import (
     InputsChangedError,
+    ProjectMissingError,
+    ResultsFolderMissingError,
     ResultsNotSavedError,
     SolidificationOutcome,
 )
@@ -39,11 +41,12 @@ from mrfoundry.app.solidification_preview import (
 )
 from mrfoundry.app.solidification_rows import estimate_rows
 from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts
+from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import UNLOADED_PATH_MESSAGE, MaterialLoadError
 from mrfoundry.core.profile import MATERIALS_DIR, ProfileLoadError, ProfileResolutionError
 from mrfoundry.core.units import format_significant, k_to_degc, m_to_mm
 from mrfoundry.geometry.model_readers import ModelImportError
-from mrfoundry.mesh import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.solid import (
     Convection,
@@ -64,7 +67,7 @@ __all__ = [
 
 _BULLET = "• "
 
-_KNOWN_VALUE_ERRORS = (ModelImportError, OpenSurfaceError)
+_KNOWN_VALUE_ERRORS = (ModelImportError, OpenSurfaceError, NegativeMaterialError)
 """Kinds of ``ValueError`` about the casting model, for which ``describe_error`` has a text."""
 
 
@@ -369,7 +372,7 @@ def _size(size_m: Sequence[float], decimal_point: str) -> str:
 
 def _condition(condition: OuterCondition, decimal_point: str) -> str:
     if isinstance(condition, Convection):
-        source = _sources(() if "TODO" in condition.source else (condition.source,))
+        source = _sources(() if is_placeholder_key(condition.source) else (condition.source,))
         return QCoreApplication.translate(
             "SolidificationDialog", "{coefficient} W/(m2*K), environment {temperature}, {source}"
         ).format(
@@ -570,6 +573,18 @@ def _reason(error: BaseException, decimal_point: str) -> str:
             "SolidificationDialog",
             "{file} was changed after the estimate. Estimate again before you start.",
         ).format(file=error.path.name)
+    if isinstance(error, ProjectMissingError):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The project {file} was not found. It may have been moved, renamed or deleted. Put "
+            "the file back, or open the project from its new place, then estimate again.",
+        ).format(file=Path(error.filename).name)
+    if isinstance(error, ResultsFolderMissingError):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The folder {folder}, chosen for the results file, was not found. Create the folder "
+            "or choose another results file, then start the simulation.",
+        ).format(folder=_folder_name(Path(error.filename)))
     if isinstance(error, SolidificationInputFileError):
         return QCoreApplication.translate(
             "SolidificationDialog", "The input file cannot be used. The reason is below."

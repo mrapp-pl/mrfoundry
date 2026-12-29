@@ -70,4 +70,7 @@ def test_a_spacing_forced_by_the_cell_limit_reads_coarser_than_the_target(
     used_m: float, target_m: float, texts: tuple[str, str]
 ) -> None:
     message = _cell_limit_warning(used_m, target_m, 1000).message
-    assert message.endswith(f"forces a voxel spacing of {texts[0]} m instead of {texts[1]} m")
+    assert message.endswith(
+        f"forces a voxel spacing of {texts[0]} m instead of {texts[1]} m; "
+        "a finer one is not possible for this model"
+    )

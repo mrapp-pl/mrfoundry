@@ -18,7 +18,12 @@ from mrfoundry.analysis.feeding_convergence import (
     FEEDING_FED_ON_ONE_GRID_QUANTITY,
     FEEDING_ROUTES_UNCHECKED_QUANTITY,
     FeedingRouteComparison,
+    OneGridContact,
+    OneGridZone,
+    RouteChange,
+    RouteChangeCause,
     RouteComparison,
+    _deficit_range_m,
     _equal_ways,
     _past_hot_spot,
     compare_feeding_routes,
@@ -148,6 +153,7 @@ def test_a_route_that_turns_to_another_way_is_reported(
     changed = _zone(result, 4)
     assert (changed.coarse.zones, changed.fine_zones) == (at_h, at_half_h)
     assert changed.agrees is False
+    assert changed.change == RouteChange(RouteChangeCause.EQUAL_WAYS)
     assert changed.cause == EQUAL_WAYS
     assert result.agrees is False
     assert changed.deficit_change_m is not None
@@ -220,6 +226,7 @@ def test_an_unchanged_route_beyond_its_limit_names_the_grid_error() -> None:
     assert route.agrees is True
     assert changed.same_route
     assert changed.agrees is False
+    assert changed.change is None
     assert changed.cause is None
     assert changed.warning is not None
     assert "past hot spot" not in changed.warning.message
@@ -269,19 +276,22 @@ def test_a_neck_that_both_ways_share_does_not_make_them_equally_wide() -> None:
 
 
 @pytest.mark.parametrize(
-    ("seed", "zone", "cause"),
+    ("seed", "zone", "lost", "cause"),
     [
-        (3, 3, "zone 1 at h has no counterpart at h/2"),
-        (45, 3, "zone 1 at h/2 has no counterpart at h"),
+        (3, 3, OneGridZone(1, "h"), "zone 1 at h has no counterpart at h/2"),
+        (45, 3, OneGridZone(1, "h/2"), "zone 1 at h/2 has no counterpart at h"),
     ],
 )
-def test_a_zone_on_one_grid_only_is_named_as_the_cause(seed: int, zone: int, cause: str) -> None:
+def test_a_zone_on_one_grid_only_is_named_as_the_cause(
+    seed: int, zone: int, lost: OneGridZone, cause: str
+) -> None:
     comparison = _plate(seed)
     assert comparison.matches[0].coarse_zone == comparison.matches[0].fine_zone == 1
     changed = _zone(
         _routes(dataclasses.replace(comparison, matches=comparison.matches[1:]), 2), zone
     )
     assert changed.agrees is False
+    assert changed.change == RouteChange(RouteChangeCause.ONE_GRID_ZONES, zones=(lost,))
     assert changed.cause == cause
     assert changed.warning is not None
     assert cause in changed.warning.message
@@ -292,6 +302,13 @@ def test_zones_that_touch_on_one_grid_only_are_named_as_the_cause() -> None:
     assert (changed.coarse.zones, changed.fine_zones) == ((3, 1, 2), (3, 2))
     assert changed.agrees is False
     # Neither grid has both ways.
+    contacts = (OneGridContact((1, 3), "h"), OneGridContact((2, 3), "h/2"))
+    assert changed.change == RouteChange(RouteChangeCause.ONE_GRID_CONTACTS, contacts=contacts)
+    assert changed.change.to_provenance() == {
+        "cause": "one_grid_contacts",
+        "zones": [],
+        "contacts": [{"zones": [1, 3], "grid": "h"}, {"zones": [2, 3], "grid": "h/2"}],
+    }
     cause = "zones that touch on one grid only: 1 and 3 only at h, 2 and 3 only at h/2"
     assert changed.cause == cause
     assert changed.warning is not None
@@ -345,6 +362,36 @@ def test_the_limit_comes_from_the_errors_of_both_grids() -> None:
             + rounding_m,
             rel=1e-12,
         )
+
+
+@pytest.mark.parametrize("rounding_m", [-2e-9, 2e-9])
+def test_equal_deficits_get_the_smaller_limit_whatever_the_rounding(rounding_m: float) -> None:
+    """Issue #2954: the last digits of the coordinates do not choose the direction of the change."""
+    # Two cubes of 40 mm, joined by a bar of 10 mm x 10 mm: 15 mm at h = 4 mm and at h/2.
+    boxes: tuple[Box, ...] = (
+        ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+        ((0.04, 0.015, 0.015), (0.08, 0.025, 0.025)),
+        ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+    )
+    coarse, fine = _analyze(boxes, 0.004), _analyze(boxes, 0.002)
+    spots = tuple(
+        dataclasses.replace(s, inscribed_radius_m=s.inscribed_radius_m + rounding_m)
+        for s in fine.hot_spots
+    )
+    fine = dataclasses.replace(fine, hot_spots=spots)
+    (route,) = _routes(compare_hot_spots(coarse, fine), 1).routes
+    assert route.same_route
+    assert route.coarse.max_deficit_m == pytest.approx(0.015, abs=1e-8)
+    assert route.deficit_change_m is not None
+    assert math.copysign(1.0, route.deficit_change_m) == math.copysign(1.0, rounding_m)
+    limits = []
+    for larger, smaller in ((route.coarse, route.fine), (route.fine, route.coarse)):
+        low_m, _ = _deficit_range_m(larger) or (math.nan, math.nan)
+        assert smaller.max_deficit_error_m is not None
+        limits.append(larger.max_deficit_m - low_m + smaller.max_deficit_error_m)
+    assert limits == pytest.approx([0.005591, 0.008196], abs=1e-6)
+    assert route.limit_m == pytest.approx(0.005591, abs=1e-6)
+    assert route.agrees is True
 
 
 def test_the_zones_and_the_risers_are_carried_over_by_the_matches() -> None:
@@ -488,5 +535,6 @@ def test_the_provenance_is_json() -> None:
     (changed,) = (r for r in record["routes"] if r["zone"]["coarse"] == 4)
     assert changed["zones"] == {"coarse": [4, 1, 3], "fine": [4, 3]}
     assert changed["cause"] == EQUAL_WAYS
+    assert changed["change"] == {"cause": "equal_ways", "zones": [], "contacts": []}
     assert changed["limit_m"] == _zone(result, 4).limit_m
     assert record["warnings"][0]["message"] == result.warnings[0].message

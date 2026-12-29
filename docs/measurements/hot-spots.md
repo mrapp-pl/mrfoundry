@@ -6,12 +6,100 @@ the figures of the review of #179 (S3), and gives the input for a possible GUI w
 reports numbers; it decides nothing. The convergence step (`hot_spot_convergence`) and the feeding routes are measured
 in their own section below.
 
+## Times of the step after #2977 and #2982 (2026-12-29)
+
+Three changes made the hot spot step faster on models with many triangles: shells found once (#2974), exact volume
+fractions (#2977), and a mesh that keeps its shells on the way to the child process (#2982). The range in the question of the window for the step now comes
+from this section, and so does the range of the step in one process. The ranges of the convergence check stay those of the
+sections below: with up to 8 332 triangles, as in their rows, it did not become measurably faster.
+
+**Results in short**
+
+- **Step in the window: 2.9 to 35.9 s**, by the rule of the section "Times of the window (2026-12-28)", on the same nine
+  rows (block, 5 069 638 voxels; plate with 1 290 432 triangles). It was 4.0 to 100.4 s.
+- **Step in one process: 2.0 to 27.3 s** (block, 5 041 316 voxels; the finely divided plate), on the rows of the
+  table "Step in one process". It was 2.5 to 81.6 s. The plate took longer, 34.0 s, in one process with the project file of the window
+  (table "Step in the window"); why was not examined.
+- Not all of that comes from the code. This computer is faster: with the code from before the changes it needed 17 to
+  22 % less time than the one of "Times of the window", in all six rows of the table "Before and after".
+- On this computer alone the code brought the finely divided plate from 83 to 37 s, and the plate as STEP from 24 to 22 s.
+  The block and the housing changed by about 5 %, close to the spread of the runs.
+- **Check of the finely divided plate in one process: 30.4 s**, against 46.5 s on the older computer (638 611 voxels at h
+  there, 629 900 here). That is more than the faster computer explains, so the code probably helps there too. It was not
+  compared on one computer, and the plate is in no range.
+
+The time ranges that the app gives, and where each was measured (all: Linux container, Intel Xeon, 4 cores):
+
+| Range | Where it is shown | Seconds | Day | Processor |
+|---|---|---:|---|---|
+| step, window | question before "Find hot spots" | 2.9 to 35.9 | 2026-12-29 | 2.30 GHz |
+| check, window | question before "Check convergence (h/2)" | 6.3 to 52.3 | 2026-12-28 | 2.10 GHz |
+| check, one process | `mrf hot-spots --convergence` | 5.0 to 41.4 | 2026-12-25 | 2.10 GHz |
+| step, one process | not shown | 2.0 to 27.3 | 2026-12-29 | 2.30 GHz |
+
+**How.** The scripts, models and commands are those of "Times of the window (2026-12-28)" and of "Box and metal
+(2026-12-25)", 3 runs per row, one measurement at a time. During the first two rounds in the window files were read and
+edited and a few short programs ran. For the comparison both versions ran in turn, three rounds, on the
+same project files; short `git` and GitHub commands ran during it.
+
+**Machine:** Linux container, Ubuntu 24.04.5 LTS, kernel 6.18.44, Intel Xeon at 2.30 GHz (2.10 GHz in the sections below), 4 cores. Code:
+main at c24a9a9c; "before" is main at 40a66e8a. Other changes lie
+between the two as well. Raw data: [`data/step-times-2026-12-29/`](data/step-times-2026-12-29/).
+
+Before and after on this computer, in the window, median (runs) in s:
+
+| Job | Model | Triangles | Before | After |
+|---|---|---:|---|---|
+| step | block, 5 x 10^6 cells | 12 | 3.21 (3.31, 3.11, 3.21) | 3.06 (2.95, 3.06, 3.17) |
+| step | plate, 80 bosses, STEP, 47 x 10^6 cells | 8 332 | 24.04 (24.47, 23.76, 24.04) | 21.89 (21.89, 21.50, 22.84) |
+| step | plate, 80 bosses, STL, 47 x 10^6 cells | 1 290 432 | 82.55 (84.54, 76.88, 82.55) | 37.47 (36.71, 37.59, 37.47) |
+| step | housing_turned, 81 x 10^6 cells | 1 238 | 30.17 (30.94, 29.92, 30.17) | 28.68 (28.07, 28.68, 28.77) |
+| check, 4 threads | block, 1.0 x 10^6 voxels at h | 12 | 5.26 (5.37, 5.21, 5.26) | 5.21 (5.00, 5.21, 5.24) |
+| check, 1 thread | plate, 80 bosses, STEP, 1.0 x 10^6 voxels at h | 8 332 | 41.46 (41.46, 41.58, 40.59) | 41.59 (40.90, 42.85, 41.59) |
+
+Step in the window:
+
+| Shape | Triangles | Voxels in the metal | Cells of the box | Window s, median (runs) | One process s, same project, median (runs) |
+|---|---:|---:|---:|---|---|
+| block | 12 | 5 069 638 | 5 256 240 | 2.92 (3.12, 2.92, 2.70) | 2.16 (2.25, 2.16, 2.00) |
+| plate, 80 bosses, STL | 1 290 432 | 4 985 214 | 46 957 680 | 35.86 (37.37, 35.86, 33.54) | 34.02 (35.24, 34.02, 32.78) |
+| block | 12 | 30 233 088 | 30 843 512 | 13.01 (13.37, 13.01, 12.59) | not measured |
+| tilted_plate | 12 | 5 062 423 | 22 069 308 | 8.56 (9.09, 8.56, 8.40) | not measured |
+| tilted_plate | 12 | 10 076 709 | 43 746 801 | 17.17 (18.28, 16.77, 17.17) | not measured |
+| housing_turned | 1 238 | 1 578 820 | 42 549 834 | 16.13 (17.59, 16.12, 16.13) | not measured |
+| housing_turned | 1 238 | 3 020 222 | 81 120 360 | 28.86 (30.13, 28.26, 28.86) | not measured |
+| plate, 80 bosses, STEP | 8 332 | 4 971 628 | 46 957 680 | 21.31 (21.84, 21.31, 20.86) | 20.18 (20.61, 19.74, 20.18) |
+| plate and 80 cylinders, 81 bodies, STL | 30 732 | 4 984 236 | 46 957 680 | 27.25 (28.23, 27.25, 26.43) | not measured |
+
+Step in one process:
+
+| Shape | Voxels in the metal | Cells of the box | Time s, median (runs) | Added memory MiB, median (runs) |
+|---|---:|---:|---|---|
+| block | 5 041 316 | 5 227 200 | 1.99 (1.99, 1.99, 1.99) | 134 (159, 134, 115) |
+| block | 10 091 250 | 10 385 704 | 4.06 (4.00, 4.06, 4.06) | 350 (350, 350, 330) |
+| block | 30 163 104 | 30 772 444 | 10.93 (11.06, 10.81, 10.93) | 957 (1094, 957, 956) |
+| housing | 5 062 202 | 29 693 118 | 10.48 (10.38, 10.48, 10.80) | 452 (512, 438, 452) |
+| housing_turned | 1 004 897 | 27 157 634 | 8.43 (8.41, 8.47, 8.43) | 394 (435, 394, 392) |
+| housing_turned | 1 574 253 | 42 427 212 | 13.47 (13.56, 13.45, 13.47) | 705 (706, 705, 698) |
+| housing_turned | 3 006 773 | 80 760 966 | 23.90 (23.74, 23.95, 23.90) | 1334 (1348, 1334, 1327) |
+| plate_80_bosses | 5 015 329 | 47 368 776 | 19.46 (19.46, 19.38, 19.71) | 805 (820, 805, 794) |
+| plate_80_bosses_fine | 5 029 102 | 47 368 776 | 27.26 (27.50, 27.26, 26.99) | 566 (708, 553, 566) |
+| tilted_plate | 5 023 517 | 21 917 348 | 6.89 (7.21, 6.89, 6.75) | 372 (420, 372, 361) |
+| tilted_plate | 10 022 951 | 43 506 960 | 13.99 (14.00, 13.99, 13.90) | 830 (830, 840, 822) |
+| tilted_cylinder | 5 037 498 | 22 365 200 | 6.37 (6.37, 6.22, 6.42) | 375 (414, 375, 371) |
+| tilted_cylinder | 10 033 651 | 44 351 142 | 12.18 (12.18, 12.53, 12.14) | 798 (798, 787, 798) |
+
+- No run is above the memory estimate of the section "Box and metal (2026-12-25)", neither here nor in the rows of the check.
+- The convergence check was measured too; its rows are in the raw data. In the window it took 5.05 to 41.68 s on the rows of its range, against
+  6.31 to 52.32 s. The comparison shows that this is the computer, so the question keeps the longer times.
+- **Not measured:** Windows, the window with the 3D view, real castings.
+
 ## The window and its child process (2026-12-28)
 
 Since #2780 the window runs the hot spot step and the convergence check in a child process. The child has its own Python
 and libraries, and its own copy of the mesh and of the distance field or the grids. The section below measures the job
 inside one process, so its estimates left that out (#2892). The question of the window now takes its memory from this
-section. `mrf hot-spots --convergence` runs the check in its own process and keeps the estimate of the section below.
+section, its time for the check from the next one and its time for the step from the section above. `mrf hot-spots --convergence` runs the check in its own process and keeps the estimate of the section below.
 
 **Results in short**
 
@@ -80,18 +168,88 @@ these too:
 | plate, 12 bosses, STL | check | 1 011 040 | 8 273 265 | 2680 (2658 to 2688) | 3260 |
 | plate and 12 cylinders, 13 bodies, STL | check | 1 010 964 | 8 273 265 | 2664 (2657 to 2669) | 3260 |
 
-- **Time.** The ranges of the questions are still those of the section below. The plate with 1 290 432 triangles took 92 s in
-  the window (89 to 92), longer than the 81.6 s at the end of the range of the step.
+- **Time.** The range in the question before the check comes from the next section, that before the step from the section
+  above.
 - **More metal than measured.** For a solid block above about 3.7 x 10^7 voxels, more than any row here, the estimate of the
   window falls below that of one process, which is far above what a block adds in one process (1736 against 1101 MiB at
   3.0 x 10^7 voxels). Such a size is an extrapolation, and the question says so.
 - **Not measured:** Windows, where the child starts and shares memory in another way, the window with the 3D view, real
   castings, other numbers of threads, `tilted_cylinder` and `housing`, and the check with more than 193 728 triangles.
 
+## Times of the window (2026-12-28)
+
+**Newer times of the step** are in the section of 2026-12-29 above; the question of the check still uses this section.
+
+The questions of the window gave the times of a job inside one process, 2.5 to 81.6 s for the step and 5.0 to 41.4 s for
+the check, but the window runs both in a child process (#2920). They now give the times of the window. `mrf hot-spots
+--convergence` runs the check in its own process and keeps 5.0 to 41.4 s.
+
+**Results in short**
+
+- **Step: 4.0 to 100.4 s**, the smallest and the largest median of the nine rows with at least 5 x 10^6 voxels in the metal
+  or 2 x 10^7 cells (block, 5 069 638 voxels; plate with 1 290 432 triangles).
+- **Check: 6.3 to 52.3 s**, the same of the ten rows from 1.0 x 10^6 voxels at h with at most 8 332 triangles, on four
+  threads and on one (block on four, plate with 80 bosses on one).
+- The window took longer than one process in every row where both were measured: the step by 1.1 s on the block (38 %) and
+  by 4.3 s on the finely divided plate (5 %), the check by 16 to 22 %.
+- Two sessions differ by more than that: the finely divided plate took 91.8 s in the window in the section above and
+  100.4 s here. So only a part of the step from 81.6 s to 100.4 s comes from the child process.
+
+**What the time is.** It goes from the call that the menu entry makes, whose question the script answers at once, until the
+window has taken over the result and is idle again. So it holds the start of the child and the way of the data to it and
+back. The window was offscreen and without the 3D view; the time to draw the markers is not in it. The section above
+measured its times in the same way, with the same script.
+
+**How.** `bench_times.py.txt` starts the script of the section above for every run. "One process" is the same job called
+directly in a new process, right after the run in the window. Only the runs in the window had a second process that read
+their memory every 10 ms, so a small part of the difference can come from that. 3 rounds over the rows, one measurement at a
+time. The seven rows of the step without a figure for one process were measured less than an hour after the others, on the
+same machine. During the first group files were read and edited, and `ruff` and `git` ran for a moment.
+
+**Machine:** the same kind as above (Intel Xeon at 2.10 GHz, 4 cores, kernel 6.18.44), but another session, and slower: all
+nine rows of the step took longer than in the section above. Code: the branch of #2913 at 210ae320, for the seven later rows
+with the new ranges of the question. The models and spacings are those of the section above. Raw data and script:
+[`data/window-times-2026-12-28/`](data/window-times-2026-12-28/).
+
+Hot spot step; it does not use the number of threads:
+
+| Shape | Triangles | Voxels in the metal | Cells of the box | Window s, median (runs) | One process s, median (runs) |
+|---|---:|---:|---:|---|---|
+| block | 12 | 5 069 638 | 5 256 240 | 4.03 (4.03, 4.21, 3.99) | 2.92 (2.92, 3.00, 2.83) |
+| plate, 80 bosses, STL | 1 290 432 | 4 985 214 | 46 957 680 | 100.38 (98.30, 105.55, 100.38) | 96.04 (95.12, 96.04, 96.27) |
+| block | 12 | 30 233 088 | 30 843 512 | 17.31 (18.12, 17.31, 17.10) | not measured |
+| tilted_plate | 12 | 5 062 423 | 22 069 308 | 11.28 (11.52, 11.28, 11.11) | not measured |
+| tilted_plate | 12 | 10 076 709 | 43 746 801 | 22.24 (21.42, 22.55, 22.24) | not measured |
+| housing_turned | 1 238 | 1 578 820 | 42 549 834 | 22.63 (22.09, 22.67, 22.63) | not measured |
+| housing_turned | 1 238 | 3 020 222 | 81 120 360 | 38.54 (38.54, 38.36, 38.81) | not measured |
+| plate, 80 bosses, STEP | 8 332 | 4 971 628 | 46 957 680 | 30.53 (30.77, 30.30, 30.53) | not measured |
+| plate and 80 cylinders, 81 bodies, STL | 30 732 | 4 984 236 | 46 957 680 | 34.78 (34.78, 35.45, 34.16) | not measured |
+
+Convergence check, after the step in the same window:
+
+| Shape | Triangles | Voxels in the metal at h | Cells of the box at h | Threads | Window s, median (runs) | One process s, median (runs) |
+|---|---:|---:|---:|---:|---|---|
+| block | 12 | 1 029 000 | 1 093 968 | 4 | 6.31 (6.31, 6.01, 6.66) | 5.44 (5.62, 5.08, 5.44) |
+| plate, 80 bosses, STEP | 8 332 | 1 017 165 | 9 726 600 | 4 | 48.59 (49.08, 48.36, 48.59) | 39.87 (38.95, 40.06, 39.87) |
+| block | 12 | 1 029 000 | 1 093 968 | 1 | 7.14 (7.12, 7.14, 7.64) | 6.09 (5.92, 6.10, 6.09) |
+| plate, 80 bosses, STEP | 8 332 | 1 017 165 | 9 726 600 | 1 | 52.32 (52.32, 51.85, 52.92) | 44.33 (43.49, 44.57, 44.33) |
+| block | 12 | 3 000 000 | 3 131 808 | 4 | 17.02 (17.02, 17.12, 16.91) | not measured |
+| tilted_plate | 12 | 1 022 183 | 4 524 760 | 4 | 19.44 (19.44, 19.37, 19.55) | not measured |
+| plate and 12 cylinders, 13 bodies, STL | 6 156 | 1 010 964 | 8 273 265 | 4 | 39.86 (39.86, 39.46, 43.27) | not measured |
+| block | 12 | 3 000 000 | 3 131 808 | 1 | 19.62 (19.62, 19.16, 20.05) | not measured |
+| tilted_plate | 12 | 1 022 183 | 4 524 760 | 1 | 19.92 (19.92, 19.50, 20.10) | not measured |
+| plate and 12 cylinders, 13 bodies, STL | 6 156 | 1 010 964 | 8 273 265 | 1 | 46.48 (46.48, 45.51, 48.50) | not measured |
+
+- **Both ranges come from this session.** That of the step was replaced on 2026-12-29 (first section of this page). Rows of two computers are not mixed in one range. The section above has no row of
+  the check on one thread. None of its medians is above a range here; the block is below both, with 3.6 s for the step and
+  5.9 s for the check on four threads.
+- **Not measured:** Windows, the window with the 3D view, real castings, and the check in the window on a plate with
+  1 290 432 triangles.
+
 ## Box and metal (2026-12-25)
 
-The app's cost note (`hot_spot_cost.py`) takes its figures from this section, except the memory in the questions of the
-window, which comes from the section above. The hot spot step and the convergence
+The app's cost note (`hot_spot_cost.py`) takes its figures from this section, except the memory and the times in the
+questions of the window and the time of the step, which come from the sections above. The hot spot step and the convergence
 check were measured again on the code of the day, after the memory of the wall estimate fell (#2620), and on shapes that
 fill little of their box (#2619) or have many triangles (#2688). These are software measurements of one computer on
 fictitious shapes. They are not properties of castings, and another computer will differ.
@@ -209,8 +367,8 @@ Convergence check, one thread:
 - **Limits of the question.** The app asks from 5 x 10^6 voxels in the metal, as before, or from 2 x 10^7 cells of the
   box. The tilted shapes have 2.2 x 10^7 cells at 5 x 10^6 voxels. For the check both are divided by 8 (625 000 and
   2.5 x 10^6 at h), because h/2 has 8 times as many cells.
-- **Time ranges in the app.** Step: 2.51 s (block, 5 041 316 voxels) to 81.59 s (the finely divided plate), all medians at
-  or above a limit. Check: 4.97 s (block, four threads) to 41.38 s (plate with 80 bosses, one thread), the medians from
+- **Time ranges in one process.** The command gives that of the check; the window has its own (section above).
+  Step, replaced on 2026-12-29: 2.51 s (block, 5 041 316 voxels) to 81.59 s (the finely divided plate), all medians at or above a limit. Check: 4.97 s (block, four threads) to 41.38 s (plate with 80 bosses, one thread), the medians from
   1.0 x 10^6 voxels at h. The question before the check already says that a model with many triangles takes longer, so
   the finely divided plate is not in that range: 46.52 s at only 638 611 voxels at h.
 - **Not measured:** Windows, real castings, the check on `housing`, the check on the finely divided plate with one

@@ -84,7 +84,9 @@ def make_dialog(
             has_public_materials=has_public_materials,
         )
         made.append(dialog)
-        dialog.set_state(bench.project, modified=False, blocked=False, profile=bench.profile)
+        dialog.set_state(
+            bench.project, saved=None, modified=False, blocked=False, profile=bench.profile
+        )
         dialog.set_inputs(bench.inputs)
         dialog.show()
         return dialog
@@ -274,10 +276,12 @@ def test_the_choice_holds_while_the_main_window_goes_on(
 ) -> None:
     choose(public)
 
-    dialog.set_state(None, modified=False, blocked=False, profile=None)
+    dialog.set_state(None, saved=None, modified=False, blocked=False, profile=None)
     dialog.close()
     dialog.show()
-    dialog.set_state(bench.project, modified=False, blocked=False, profile=bench.profile)
+    dialog.set_state(
+        bench.project, saved=None, modified=False, blocked=False, profile=bench.profile
+    )
 
     assert dialog.public_edit.text() == str(public)
     assert dialog.can_estimate
@@ -478,7 +482,8 @@ def test_a_missing_alloy_is_set_with_the_command(
     bare = bench.folder / "bare.mrcast"
     args = ["import", str(bench.folder / "cube.stl"), "-o", str(bare), "--unit", "mm"]
     assert cli.main(args) == cli.EXIT_OK
-    dialog.set_state(bare, modified=False, blocked=False, profile=bench.profile)
+    dialog.set_state(bare, saved=None, modified=False, blocked=False, profile=bench.profile)
+    dialog.set_inputs(bench.inputs)
     choose(public)
 
     _estimate(qapp, dialog)

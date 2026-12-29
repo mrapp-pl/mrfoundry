@@ -26,6 +26,7 @@ from collections.abc import Collection
 from dataclasses import replace
 from enum import Enum, auto
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from zipfile import BadZipFile
 
@@ -39,7 +40,10 @@ from mrfoundry.app.analysis_resolution import (
     AnalysisResolutionDialog,
     last_resolution,
 )
-from mrfoundry.app.analysis_version_text import surface_turned_since_stored
+from mrfoundry.app.analysis_version_text import (
+    analyzed_in_another_size,
+    surface_turned_since_stored,
+)
 from mrfoundry.app.analysis_worker import (
     ProjectAnalysis,
     model_analysis_job,
@@ -50,6 +54,7 @@ from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.compute_settings import load_compute_settings, threads_to_use
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.field_analysis import DISTANCE_MM_ARRAY, ShownAnalysis, distance_slice
+from mrfoundry.app.field_panel import format_spacing_range_mm
 from mrfoundry.app.legend_labels import (
     LEGEND_LABEL_COUNT,
     LEGEND_POSITION,
@@ -67,9 +72,12 @@ from mrfoundry.app.main_window_settings import (
     tell_settings_changed,
 )
 from mrfoundry.app.number_text import localize_number
+from mrfoundry.app.project_panel import DATE_FORMAT, format_analysis_time
 from mrfoundry.app.report_export import ProjectReplacedError
 from mrfoundry.app.solver_process import SolverProcessError
+from mrfoundry.app.workflow_status import current_field_analysis
 from mrfoundry.core.units import m_to_mm
+from mrfoundry.project import AnalysisRecord
 from mrfoundry.workflow import (
     STAGE_GRID_GENERATION,
     STAGE_MODEL_IMPORT,
@@ -199,64 +207,121 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
 
 
 def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
-    changes: tuple[SettingChange, ...] = ()
     if isinstance(result, ProjectAnalysis):
-        analyses = result.loaded.project.analyses
-        record = result.run.record
-        # There is no file lock: a program that read the file before this analysis was saved
-        # and wrote it afterwards has dropped the analysis.
-        overwritten = record not in analyses
-        shown = replace(
-            ShownAnalysis.from_record(record, result.run.analysis.field), overwritten=overwritten
-        )
-        window._show_analysis(shown, stored=False)
-        shown_mold = (window.mold_orientation, window.parting_plane)
-        # The project was read back from the file, where another program (`mrf set-mold`) may
-        # have changed the settings since the window read or saved it.
-        changes = changed_settings(window._loaded_project, result.loaded)
-        window._refresh_project(result.loaded)
-        main_window_mold.show_refreshed_mold(window, shown_mold)
-        window.project_panel.set_shown(None if overwritten else analyses.index(record))
-    elif isinstance(result, CastingModelAnalysis):
+        _on_project_analyzed(window, result)
+        return
+    if isinstance(result, CastingModelAnalysis):
         window._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
+    main_window_camera.refit_untouched_view(window)
+
+
+def _on_project_analyzed(window: "MainWindow", result: ProjectAnalysis) -> None:
+    analyses = result.loaded.project.analyses
+    record = result.run.record
+    # There is no file lock: a program that read the file before this analysis was saved
+    # and wrote it afterwards has dropped the analysis.
+    overwritten = record not in analyses
+    shown = replace(
+        ShownAnalysis.from_record(record, result.run.analysis.field), overwritten=overwritten
+    )
+    window._show_analysis(shown, stored=False)
+    shown_mold = (window.mold_orientation, window.parting_plane)
+    # The project was read back from the file, where another program (`mrf set-mold`) may
+    # have changed the settings since the window read or saved it.
+    changes = changed_settings(window._loaded_project, result.loaded)
+    window._refresh_project(result.loaded)
+    main_window_mold.show_refreshed_mold(window, shown_mold)
+    window.project_panel.set_shown(None if overwritten else analyses.index(record))
+    if result.put_back_error is not None:
+        # Only the window holds these analyses: File > Save writes them, and closing asks.
+        window._set_modified(True)
+    elif result.put_back:
+        put_back = QCoreApplication.translate(
+            "MainWindow",
+            "Earlier analyses stored in the project file again: {count}.",
+        ).format(count=len(result.put_back))
+        window._job_done_message = f"{window.status_text()} {put_back}"
     # Last, so that the view is fitted to the mold settings of the file as well.
     main_window_camera.refit_untouched_view(window)
-    if window._shown is not None and window._shown.overwritten:
-        _tell_analysis_overwritten(window, changes)
+    if overwritten or result.put_back_error is not None:
+        _tell_analyses_not_stored(window, result, changes, overwritten=overwritten)
     elif changes:
         assert window._project_path is not None  # only a project has settings
         tell_settings_changed(window, window._project_path, changes)
 
 
-def _tell_analysis_overwritten(window: "MainWindow", changes: Collection[SettingChange]) -> None:
-    """Say that another program replaced the project file, so the analysis is not in it.
+def _tell_analyses_not_stored(
+    window: "MainWindow",
+    result: ProjectAnalysis,
+    changes: Collection[SettingChange],
+    *,
+    overwritten: bool,
+) -> None:
+    """Say in one message which analyses are not in the project file, replaced by another program.
 
+    That is the new one (``overwritten``), earlier ones that could not be written again, or both.
     The same message names ``changes``, the settings the window took over from that file.
     """
     path = window._project_path
     assert path is not None  # only an analysis of a project is stored
-    _log.warning("analysis: another program replaced %s, the new analysis is not in it", path.name)
-    text = QCoreApplication.translate(
-        "MainWindow",
-        "The analysis finished, but another program replaced the project file {name} while "
-        "the result was being stored. The analysis shown is not stored in the project.\n"
-        "Run the analysis again to store it.",
-    ).format(name=path.name)
-    if changes:
-        not_restored = QCoreApplication.translate(
-            "MainWindow", "Running the analysis again does not restore the earlier settings."
+    parts: list[str] = []
+    if overwritten:
+        _log.warning(
+            "analysis: another program replaced %s, the new analysis is not in it", path.name
         )
-        text = f"{text}\n\n{settings_changed_text(window, path, changes)}\n\n{not_restored}"
-    box = QMessageBox(
-        QMessageBox.Icon.Warning,
-        QCoreApplication.translate("MainWindow", "Analysis not stored"),
-        text,
-        QMessageBox.StandardButton.Ok,
-        window,
-    )
+        title = QCoreApplication.translate("MainWindow", "Analysis not stored")
+        parts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "The analysis finished, but another program replaced the project file {name} while "
+                "the result was being stored. The analysis shown is not stored in the project.\n"
+                "Run the analysis again to store it.",
+            ).format(name=path.name)
+        )
+    else:
+        title = QCoreApplication.translate("MainWindow", "Earlier analyses not stored")
+    error = result.put_back_error
+    if error is not None:
+        log_error(_log, "storing earlier analyses again", error)
+        parts.append(_not_put_back_text(window, path, result.put_back, error))
+    if changes:
+        parts.append(settings_changed_text(window, path, changes))
+        if overwritten:
+            parts.append(
+                QCoreApplication.translate(
+                    "MainWindow",
+                    "Running the analysis again does not restore the earlier settings.",
+                )
+            )
+    text = "\n\n".join(parts)
+    if error is not None:
+        show_error_dialog(window, title, text, error)
+        return
+    box = QMessageBox(QMessageBox.Icon.Warning, title, text, QMessageBox.StandardButton.Ok, window)
     box.setTextFormat(Qt.TextFormat.PlainText)  # a file name may look like markup
     box.exec()
     box.deleteLater()
+
+
+def _not_put_back_text(
+    window: "MainWindow", path: Path, records: Collection[AnalysisRecord], error: Exception
+) -> str:
+    """Name ``records``, which the file ``path`` has lost and which only the window holds."""
+    decimal_point = window.decimal_point()
+    named = "\n".join(
+        QCoreApplication.translate("MainWindow", "- {date}, voxel spacing {spacing} mm").format(
+            date=format_analysis_time(record.created_at, DATE_FORMAT),
+            spacing=format_spacing_range_mm(record.spacing_m, decimal_point=decimal_point),
+        )
+        for record in records
+    )
+    return QCoreApplication.translate(
+        "MainWindow",
+        "Another program replaced the project file {name}, and these earlier analyses are no "
+        "longer in it:\n{analyses}\nThey could not be stored again:\n{reason}\n"
+        "Only this window still holds them. To store them, save the project. To go on without "
+        "them, open the project again without saving.",
+    ).format(name=path.name, analyses=named, reason=describe_error(error))
 
 
 def show_stored_analysis(window: "MainWindow", index: int) -> bool:
@@ -328,10 +393,12 @@ def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -
     window._shown_is_stored = stored
     newly_shown = window.field_panel.isHidden()
     imported = window._import_result
+    update_current_analysis(window)
     window.field_panel.set_result(
         shown,
         () if imported is None else imported.warnings,
         surface_turned=surface_turned_since_stored(shown.record, imported),
+        other_size=analyzed_in_another_size(shown.record, imported),
     )
     window.field_panel.show()
     if newly_shown:
@@ -339,6 +406,27 @@ def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -
     window._show_slice()
     window._update_hot_spot_action()
     window.statusBar().showMessage(window.status_text())
+
+
+def update_current_analysis(window: "MainWindow") -> None:
+    """Tell the panels which stored analysis to name in the notices about an older one.
+
+    The Project panel also gets the model as it is read now, to compare its size.
+
+    The Project panel lists the analyses in the order of the project, so the index is the row.
+    """
+    loaded = window._loaded_project
+    imported = window._import_result
+    index = None if loaded is None else current_field_analysis(loaded, imported)
+    window.project_panel.set_current_analysis(index, imported)
+    if loaded is None or index is None:
+        changed = window.field_panel.set_current_analysis(None)
+    else:
+        created_at = loaded.project.analyses[index].created_at
+        date = format_analysis_time(created_at, DATE_FORMAT)
+        changed = window.field_panel.set_current_analysis(index + 1, date)
+    if changed:
+        window.feeding_zone_panel.retranslate_ui()
 
 
 def fit_field_panel_height(window: "MainWindow") -> None:

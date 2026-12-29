@@ -1298,6 +1298,7 @@ class MainWindow(QMainWindow):
         # _show_import sets their heights, once the model of the project is known.
         self._project_panels_appeared = loaded is not None and self._left_panel_heights.any_hidden()
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
+        main_window_analysis.update_current_analysis(self)
         self.project_panel.setVisible(loaded is not None)
         self.parting_plane_panel.forget_controls_range()
         self.parting_plane_panel.setVisible(loaded is not None)
@@ -1317,8 +1318,9 @@ class MainWindow(QMainWindow):
         main_window_gating.model_replaced(self, result)
         self.show_surface(result.mesh)
         self._import_result = result
+        main_window_analysis.update_current_analysis(self)  # compares the sizes with the model
         self.project_panel.set_import_warnings(result.warnings)
-        self.model_panel.set_result(result)
+        self.model_panel.set_result(result, self._loaded_project)
         self.model_panel.show()
         self._update_actions()
         main_window_mold.show_mold_top(self, turn_view=False)

@@ -50,6 +50,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
+from mrfoundry.core.limit_text import distinct_texts
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 from mrfoundry.rules.gating import (
     HEAD_QUANTITY,
@@ -212,9 +213,10 @@ def effective_head_from_fill_profile(
     ]
     bottom, top = layers[0][0], layers[-1][1]
     if head <= bottom:
+        head_text, bottom_text = distinct_texts(head, bottom)
         raise ValueError(
-            f"the metal head H = {head} m does not reach the bottom of the casting, {bottom} m "
-            "above the gate level, so no metal reaches the casting"
+            f"the metal head H = {head_text} m does not reach the bottom of the casting, "
+            f"{bottom_text} m above the gate level, so no metal reaches the casting"
         )
 
     # The heads are taken relative to H, so a part that fills at the full head has the weight
@@ -259,6 +261,8 @@ def effective_head_from_fill_profile(
     warnings: tuple[RuleWarning, ...] = ()
     if head < top:
         share = _computed(min(filled_volume / volumes[-1], 1.0), name="filled_volume_fraction")
+        head_text, top_text = distinct_texts(head, top)
+        share_text, _ = distinct_texts(share, 1.0)
         warnings = (
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -266,9 +270,10 @@ def effective_head_from_fill_profile(
                 value=head,
                 valid_range=ValidityRange(min=top, max=math.inf, unit="m"),
                 message=(
-                    f"the metal head H = {head} m is below the top of the casting, {top} m above "
-                    "the gate level, so the casting cannot fill: the share of its volume that "
-                    f"fills is {share}, and the effective head is that of this part"
+                    f"the metal head H = {head_text} m is below the top of the casting, "
+                    f"{top_text} m above the gate level, so the casting cannot fill: the share of "
+                    f"its volume that fills is {share_text}, and the effective head is that of "
+                    "this part"
                 ),
             ),
         )

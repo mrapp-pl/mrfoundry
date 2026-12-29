@@ -39,7 +39,10 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
-OLD_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
+OLD_GRID = "16"
+"""The last version of the grid before the import turned any triangle."""
+LAST_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
+"""The last version before the import turned triangles of bodies that share an edge."""
 OLD_MODULUS = "9"
 """The newest modulus method that a version of the program had together with ``OLD_GRID``."""
 SPACING = ["--spacing-mm", "4"]
@@ -69,15 +72,42 @@ def _boxes(target: Path, *, turned: int) -> Path:
     return target
 
 
+def _boxes_sharing_an_edge(target: Path) -> Path:
+    """Three equal boxes: one with a turned triangle, one that overlaps nearly all of it, and
+    one that shares an edge with it."""
+    boxes = [trimesh.creation.box((100.0, 60.0, 40.0)).subdivide() for _ in range(3)]
+    faces = np.array(boxes[0].faces)
+    faces[0] = faces[0, ::-1]
+    boxes[0] = trimesh.Trimesh(boxes[0].vertices, faces, process=False)
+    boxes[1].apply_translation((2.0, 2.0, 2.0))
+    boxes[2].apply_translation((0.0, 60.0, -40.0))
+    three = trimesh.util.concatenate(boxes)
+    assert isinstance(three, trimesh.Trimesh)
+    three.export(target)
+    return target
+
+
 def _with_old_versions(project: Path) -> None:
+    def change(record: dict[str, Any]) -> None:
+        record["modulus"]["version"] = OLD_MODULUS
+        # No program with a grid before version 17 gave this warning.
+        record["warnings"] = [
+            w for w in record["warnings"] if w["quantity"] != "surface_orientation"
+        ]
+
+    _with_grid(project, OLD_GRID, change)
+
+
+def _with_grid(
+    project: Path, version: str, change: Callable[[dict[str, Any]], None] = lambda record: None
+) -> None:
+    """Give the stored analysis this version of the grid, and ``change`` its record."""
     with zipfile.ZipFile(project) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
     data = json.loads(members["project.json"])
     record = data["analyses"][0]
-    record["grid"]["generator"]["version"] = OLD_GRID
-    record["modulus"]["version"] = OLD_MODULUS
-    # No program with a grid before version 17 gave this warning.
-    record["warnings"] = [w for w in record["warnings"] if w["quantity"] != "surface_orientation"]
+    record["grid"]["generator"]["version"] = version
+    change(record)
     members["project.json"] = json.dumps(data).encode()
     with zipfile.ZipFile(project, "w") as archive:
         for name, content in members.items():
@@ -114,6 +144,20 @@ def sound(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def unrepaired(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """As old, but half of a box faces the wrong way, which the import does not turn today."""
     return _stored(tmp_path_factory.mktemp("unrepaired"), turned=24)
+
+
+@pytest.fixture(scope="module")
+def shared_edge(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Boxes that share an edge, with the grid and all warnings of the version before the import
+    turned triangles of such bodies (issue #2560)."""
+    folder = tmp_path_factory.mktemp("shared")
+    stl, project = _boxes_sharing_an_edge(folder / "three.stl"), folder / "three.mrcast"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(model_readers, "orient_triangles", OrientedSurface)
+        assert cli.main(["import", str(stl), "-o", str(project), "--unit", "mm"]) == cli.EXIT_OK
+        assert cli.main(["analyze", str(project), *SPACING]) == cli.EXIT_OK
+    _with_grid(project, LAST_GRID)
+    return project
 
 
 @pytest.fixture(scope="module")
@@ -169,8 +213,11 @@ def test_only_an_old_grid_of_a_surface_with_turned_triangles_is_reported(
     [
         ("1", True),
         ("16", True),
-        ("17", False),
-        ("18", False),
+        # Turned at import, but not yet where bodies share an edge (issue #2560).
+        ("17", True),
+        (str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1), True),
+        (str(FIRST_TRIANGLE_REPAIR_GRID_VERSION), False),
+        (str(FIRST_TRIANGLE_REPAIR_GRID_VERSION + 1), False),
         ("x", False),
         ("9" * 5000, False),
         (16, False),
@@ -207,8 +254,10 @@ def test_info_asks_for_a_new_analysis(
     assert f"{STEP_6}not_set (analysis_needs_rerun)" in lines  # its modulus method is older too
 
     lines = _run("info", repeated, capsys)[0].splitlines()
-    assert lines.count(CLI_NOTE) == 1
-    assert lines.index(CLI_NOTE) < lines.index("analysis 2:")  # the old one is still in the file
+    assert CLI_NOTE not in lines
+    named = f"{CLI_NOTE.partition('; run the')[0]}; analysis 2 is current"
+    assert lines.count(named) == 1
+    assert lines.index(named) < lines.index("analysis 2:")  # the old one is still in the file
     assert f"{STEP_6}done" in lines
 
 
@@ -227,8 +276,16 @@ def test_hot_spots_warn_first_about_the_old_analysis(
 def test_the_report_has_a_note_at_the_old_analysis_only(
     old: Path, sound: Path, repeated: Path
 ) -> None:
-    row = f"<th>Analysis note</th><td>{REPORT_NOTE}</td>"
-    for project, count in ((old, 1), (sound, 0), (repeated, 1)):
+    named = (
+        f"{NOTE.partition('; run the')[0]}; analysis 2 is current; repair the orientation in CAD "
+        "only if that one still asks for it"
+    )
+    for project, count, note in (
+        (old, 1, REPORT_NOTE),
+        (sound, 0, REPORT_NOTE),
+        (repeated, 1, named),
+    ):
+        row = f"<th>Analysis note</th><td>{note}</td>"
         for fmt in ("html", "pdf"):
             report = render_loaded_report_html(load_project(project), "0" * 64, fmt)
             assert report.count(CAUSE) == count
@@ -336,6 +393,23 @@ def test_hot_spots_leave_out_the_warnings_that_a_new_analysis_makes_needless(
     assert f"warnings: {len(warnings)}" in out.splitlines()
 
 
+def test_bodies_that_share_an_edge_get_the_notice_and_no_advice_to_repair(
+    shared_edge: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = _record(shared_edge)
+    assert predates_triangle_repair(record)
+    stored = {w.quantity: w.message for w in record.warnings}
+    assert "surface_orientation" in stored
+    assert _asks_for_a_repair(stored["unresolved_surface_fraction"])
+    err = _run("hot-spots", shared_edge, capsys)[1]
+    assert err.startswith(HOT_SPOTS_NOTE)
+    assert "was turned to match" in err
+    assert not _asks_for_a_repair(err)
+    # Thin walls can cause this one too, so it stays.
+    assert "has no voxel inside the solid" in err
+    assert "the triangles that faced the wrong way can be the cause" in err
+
+
 def test_hot_spots_keep_the_advice_when_the_import_cannot_turn_the_triangles(
     unrepaired: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -363,6 +437,9 @@ def test_only_warnings_about_the_orientation_are_left_out(old: Path, repeated: P
         warning("unresolved_surface_fraction", value=0.2),
     )
     assert without_unturned_triangles(others, record, [TURNED]) == others
+
+    for quantity in ("surface_orientation", "modulus_unattributed_surface_unknown_orientation"):
+        assert without_unturned_triangles([warning(quantity)], record, [TURNED]) == ()
 
     unknown = warning("surface_bodies", "low_confidence")
     assert without_unturned_triangles([unknown], record, [TURNED]) == ()

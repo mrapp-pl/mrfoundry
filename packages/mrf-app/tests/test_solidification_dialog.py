@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 from collections.abc import Callable, Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +20,7 @@ import pytest
 
 from mrfoundry.app import cli, solidification_job
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
+from mrfoundry.project import MoldOrientation, MoldUpAxis, load_project, save_project
 from mrfoundry.solid import load_solidification_result
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE
 
@@ -72,7 +74,13 @@ def dialog(
 
 
 def _set_state(dialog: SolidificationDialog, bench: Any, **changes: Any) -> None:
-    state = {"modified": False, "blocked": False, "profile": bench.profile, **changes}
+    state = {
+        "saved": load_project(bench.project),
+        "modified": False,
+        "blocked": False,
+        "profile": bench.profile,
+        **changes,
+    }
     dialog.set_state(state.pop("project", bench.project), **state)
 
 
@@ -317,6 +325,82 @@ def test_the_results_file_gets_a_suffix(
     assert dialog.results_edit.text() == str(bench.folder / "my run.h5")
 
 
+def _choose_files(monkeypatch: pytest.MonkeyPatch, during: Callable[[], object]) -> None:
+    """Answer the questions for a file with ``x.toml`` and ``x.h5``, after ``during()``."""
+    from PySide6.QtWidgets import QFileDialog
+
+    def answer(name: str) -> Callable[..., tuple[str, str]]:
+        def choose(*_args: object, **_options: object) -> tuple[str, str]:
+            during()
+            return name, ""
+
+        return choose
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", answer("x.toml"))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", answer("x.h5"))
+
+
+def test_another_project_drops_the_files_of_the_one_before(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+    _set_state(dialog, bench)
+    assert dialog.inputs_edit.text() == str(bench.inputs)  # the same project keeps them
+    assert dialog.results_edit.text() == str(bench.results)
+
+    _set_state(dialog, bench, project=None)
+    _set_state(dialog, bench)
+    assert dialog.inputs_edit.text() == str(bench.inputs)
+    assert dialog.results_edit.text() == str(bench.results)
+
+    _set_state(dialog, bench, project=None)
+    _set_state(dialog, bench, project=bench.folder / "another.mrcast")
+
+    assert dialog.inputs_edit.text() == ""
+    assert dialog.results_edit.text() == ""
+    assert not dialog.can_estimate
+    assert dialog.message_text() == "Choose the input file, then estimate the run."
+    assert dialog.profile_edit.text() == str(bench.profile)
+
+
+def test_files_chosen_before_a_project_is_open_stay(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _set_state(dialog, bench, project=None)
+    dialog.set_inputs(bench.inputs)
+
+    _set_state(dialog, bench)
+
+    assert dialog.can_estimate
+
+
+def test_a_file_chosen_while_another_project_opens_is_not_taken(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects = iter(bench.folder / name for name in ("b.mrcast", "c.mrcast"))
+    _choose_files(monkeypatch, lambda: _set_state(dialog, bench, project=next(projects)))
+
+    dialog.choose_inputs()
+    assert dialog.choose_results() is False
+
+    assert dialog.inputs_edit.text() == ""
+    assert dialog.results_edit.text() == ""
+
+
+def test_another_input_file_drops_the_results_file(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    dialog._results = bench.results
+    dialog.set_inputs(bench.inputs)
+    dialog.set_inputs(bench.inputs)
+    assert dialog.results_edit.text() == str(bench.results)
+
+    dialog.set_inputs(bench.folder / "second.toml")
+
+    assert dialog.results_edit.text() == ""
+
+
 # -- the run -----------------------------------------------------------------------------------
 
 
@@ -473,7 +557,9 @@ def test_a_file_is_replaced_only_after_a_question(
 
     started = dialog.start()
 
-    assert asked == ["out.h5 already exists. Do you want to replace it?"]
+    assert asked == [
+        f"out.h5 already exists in the folder {bench.folder}. Do you want to replace it?"
+    ]
     assert started is (answer == "Yes")
     _end(qapp, dialog)
     assert (bench.results.read_bytes() == OLD) is (answer == "No")
@@ -638,6 +724,79 @@ def test_a_file_of_the_inputs_is_no_place_for_the_result(
     assert bench.project.read_bytes() == before
 
 
+def test_a_folder_is_no_place_for_the_result(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.profile
+    _answer(monkeypatch, "Yes")
+
+    dialog.start()
+    _end(qapp, dialog)
+
+    assert "The results file cannot be written there." in dialog.message_label.text()
+    assert "cannot be a folder" in dialog.details_text.toPlainText()
+
+
+def test_a_missing_results_folder_is_named_before_the_run(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, switcher: LanguageSwitcher
+) -> None:
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.folder / "gone" / "out.h5"
+
+    dialog.start()
+    _end(qapp, dialog)
+
+    assert dialog.message_label.text() == (
+        "The folder gone, chosen for the results file, was not found. Create the folder or choose "
+        "another results file, then start the simulation."
+    )
+    assert repr(str(bench.folder / "gone")) in dialog.details_text.toPlainText()
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert "Nie znaleziono folderu gone, wybranego dla pliku" in dialog.message_label.text()
+
+
+def test_a_results_folder_that_goes_during_the_run_is_named(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = bench.folder / "results"
+    folder.mkdir()
+    _hold_run(monkeypatch, bench, job_helpers.SIMULATED)
+    _estimate(qapp, dialog, bench)
+    dialog._results = folder / "out.h5"
+
+    dialog.start()
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
+    folder.rmdir()
+    bench.let_go()
+    _end(qapp, dialog)
+
+    message = dialog.message_label.text()
+    assert "only the summary below is left. The folder results, chosen for the" in message
+    details = dialog.details_text.toPlainText()
+    assert repr(str(folder)) in details
+    assert ".mrf-" not in details
+    assert "Result:" in details
+
+
+def test_a_missing_project_is_named(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, switcher: LanguageSwitcher
+) -> None:
+    bench.project.unlink()
+
+    _estimate(qapp, dialog, bench)
+
+    assert dialog.message_label.text() == (
+        "The project cube.mrcast was not found. It may have been moved, renamed or deleted. Put "
+        "the file back, or open the project from its new place, then estimate again."
+    )
+    assert repr(str(bench.project)) in dialog.details_text.toPlainText()
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert "Nie znaleziono projektu cube.mrcast." in dialog.message_label.text()
+
+
 def test_a_canceled_estimate_says_nothing_about_a_results_file(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any
 ) -> None:
@@ -648,6 +807,148 @@ def test_a_canceled_estimate_says_nothing_about_a_results_file(
 
     assert "The estimate was canceled." in dialog.message_label.text()
     assert "results file" not in dialog.message_label.text()
+
+
+# -- a saved change of the project -------------------------------------------------------------
+
+ESTIMATE_IS_OLD = "The project was changed after the estimate. Estimate again before you start."
+RESULT_IS_OLD = "The project was changed after this simulation."
+
+
+def _change(bench: Any, *, mold_top: MoldUpAxis | None = None, **changes: Any) -> None:
+    """Write the project again with ``changes``, with ``mold_top`` and with a later time."""
+    loaded = load_project(bench.project)
+    project = loaded.project
+    if mold_top is not None:
+        assert project.casting_model is not None
+        orientation = MoldOrientation.from_axis(mold_top)
+        changes["casting_model"] = project.casting_model.model_copy(
+            update={"mold_orientation": orientation, "parting_plane": None}
+        )
+    changes = {"modified_at": project.modified_at + timedelta(seconds=1), **changes}
+    save_project(
+        project.model_copy(update=changes),
+        bench.project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+
+
+def _run(qapp: QApplication, dialog: SolidificationDialog, bench: Any) -> None:
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    dialog.start()
+    _end(qapp, dialog)
+    assert dialog.message_label.text() == "The results file out.h5 was written."
+
+
+def test_a_changed_project_drops_the_estimate(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _estimate(qapp, dialog, bench)
+    _set_state(dialog, bench)  # read again without a change
+    assert dialog.can_start
+
+    _change(bench, mold_top="+x")
+    _set_state(dialog, bench)
+
+    assert dialog.message_label.text() == ESTIMATE_IS_OLD
+    assert dialog.details_text.toPlainText() == ""
+    assert not dialog.start_button.isEnabled()
+    assert dialog.estimate_button.isEnabled()
+    assert dialog.inputs_edit.text() == str(bench.inputs)
+    _estimate(qapp, dialog, bench)
+    assert ESTIMATE_IS_OLD not in dialog.message_label.text()
+    assert dialog.can_start
+
+
+def test_a_changed_project_keeps_the_result_and_says_that_it_is_older(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _change(bench, mold_top="+z")
+    _set_state(dialog, bench)
+    _run(qapp, dialog, bench)
+    summary = dialog.details_text.toPlainText()
+    assert "All metal is solid after" in summary
+    opened: list[Path] = []
+    dialog.results_requested.connect(opened.append)
+
+    _change(bench)  # as by a stored analysis: nothing that the simulation reads
+    _set_state(dialog, bench)
+    assert RESULT_IS_OLD not in dialog.message_label.text()
+    assert ESTIMATE_IS_OLD in dialog.message_label.text()
+
+    _change(bench, mold_top="+x")
+    _set_state(dialog, bench)
+    lines = dialog.message_label.text().splitlines()
+    assert lines[0] == "The results file out.h5 was written."
+    assert lines[1].startswith(RESULT_IS_OLD)
+    assert lines[2:] == [ESTIMATE_IS_OLD]
+    assert dialog.details_text.toPlainText() == summary
+    assert not dialog.start_button.isEnabled()
+    dialog.show_results_button.click()
+    assert opened == [bench.results]
+
+    _change(bench, mold_top="+z")  # changed back
+    _set_state(dialog, bench)
+    assert RESULT_IS_OLD not in dialog.message_label.text()
+    assert not dialog.start_button.isEnabled()
+
+
+def test_a_change_by_another_program_before_the_estimate_is_no_change_after_it(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _change(bench, mold_top="+z")  # the main window still holds the project without it
+    _run(qapp, dialog, bench)
+
+    _set_state(dialog, bench)  # the main window reads it at last
+
+    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.can_start
+
+
+def test_another_model_under_the_same_name_makes_the_result_older(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _run(qapp, dialog, bench)
+    loaded = load_project(bench.project)
+    assert loaded.project.casting_model is not None
+    name = loaded.project.casting_model.path
+    files = {**loaded.files, name: (bench.folder / "chill.stl").read_bytes()}
+
+    save_project(loaded.project, bench.project, files, provenance=loaded.provenance)
+    _set_state(dialog, bench)
+
+    assert RESULT_IS_OLD in dialog.message_label.text()
+
+
+def test_a_new_project_over_the_file_of_the_one_before_is_another_one(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _run(qapp, dialog, bench)
+
+    _change(bench, created_at=load_project(bench.project).project.created_at + timedelta(hours=-1))
+    _set_state(dialog, bench)
+
+    assert dialog.inputs_edit.text() == ""
+    assert dialog.results_edit.text() == ""
+    assert not dialog.show_results_button.isEnabled()
+    assert dialog.message_label.text() == "Choose the input file, then estimate the run."
+
+
+def test_an_error_goes_when_the_project_is_changed(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    bench.write("unknown_key = 1\n" + helpers.INPUTS)
+    _estimate(qapp, dialog, bench)
+    _set_state(dialog, bench)  # read again without a change
+    assert "cannot be used" in dialog.message_label.text()
+
+    _change(bench, mold_top="+x")
+    _set_state(dialog, bench)
+
+    assert dialog.message_label.text() == "Estimate the run first. Nothing is simulated yet."
+    assert dialog.details_text.toPlainText() == ""
 
 
 # -- texts -------------------------------------------------------------------------------------

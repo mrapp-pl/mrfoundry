@@ -223,7 +223,7 @@ def test_outdated_advice_of_a_stored_import_warning_is_replaced(tmp_path: Path) 
     assert "fictitious old text" not in report
     sentence = (
         "<li><strong>overlapping_shells</strong>: Separate bodies of the model overlap; the "
-        "analysis uses their union"
+        "analysis uses the union of the bodies"
     )
     assert report.count(sentence) == 2  # under the import and under the analysis
     assert report.count("do not merge it. Merge the other bodies in CAD") == 2
@@ -235,7 +235,7 @@ def test_outdated_advice_of_a_stored_import_warning_is_replaced(tmp_path: Path) 
 def test_a_stored_import_warning_with_the_corrected_advice_keeps_its_figures(
     tmp_path: Path,
 ) -> None:
-    message = "fictitious 2 of 2 shells, 0.000224 m3; do not merge it, which would delete it"
+    message = "fictitious 2 of 2 shells, 0.000224 m3; the analysis uses the union of the bodies"
     stored = AnalysisWarning(code="overlapping_shells", message=message, quantity="import")
     report = _report(tmp_path, [_record(warnings=(stored,))])
     assert f"<li><strong>overlapping_shells</strong>: {message}" in report

@@ -286,7 +286,7 @@ def test_modulus_warnings_are_propagated() -> None:
         assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
         possible_m2 = zone.cooling_area_m2 + unattributed_m2
         assert warning.value == pytest.approx(unattributed_m2 / possible_m2)
-        assert f"region {zone.zone}" in warning.message
+        assert f"cooling surface of zone {zone.zone} has" in warning.message
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
     assert record["zones"][0]["warnings"] == [result.warnings[0].model_dump(mode="json")]
 

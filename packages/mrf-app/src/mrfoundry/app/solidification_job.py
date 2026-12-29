@@ -56,7 +56,6 @@ from pathlib import Path
 from typing import Any
 
 from mrfoundry.app.child_jobs import ChildJob, _name_temporary_paths, _temporary_folder
-from mrfoundry.app.cli_args import require_output_folder
 from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.cli_solidify import (
@@ -105,6 +104,8 @@ from mrfoundry.workflow import (
 __all__ = [
     "STAGE_BODY_IMPORT",
     "InputsChangedError",
+    "ProjectMissingError",
+    "ResultsFolderMissingError",
     "ResultsNotSavedError",
     "SolidificationEstimate",
     "SolidificationOutcome",
@@ -128,6 +129,14 @@ class InputsChangedError(RuntimeError):
     def __init__(self, path: Path) -> None:
         super().__init__(f"{path} was changed after the solidification run was estimated")
         self.path = path
+
+
+class ProjectMissingError(FileNotFoundError):
+    """The project file does not exist any more; ``filename`` is its path."""
+
+
+class ResultsFolderMissingError(FileNotFoundError):
+    """The folder for the results file does not exist; ``filename`` is that folder."""
 
 
 @dataclass(frozen=True)
@@ -243,6 +252,8 @@ class SolidificationRunJob(ChildJob[SolidificationOutcome]):
         Raises:
             InputsChangedError: a file is not that of the estimate any more.
             FileExistsError: the results file exists already.
+            ProjectMissingError: the project file is gone.
+            ResultsFolderMissingError: the folder for the results file is gone.
             ResultsNotSavedError: the simulation is done, but the file could not be written.
         """
 
@@ -385,7 +396,8 @@ def _run_job(
     try:
         written = _save(report, run, results, overwrite=overwrite)
     except Exception as error:  # whatever it is, the run can have taken hours
-        raise ResultsNotSavedError(results, outcome, error) from error
+        missing = _missing_folder(results) if isinstance(error, OSError) else None
+        raise ResultsNotSavedError(results, outcome, missing or error) from error
     return replace(outcome, results=written)
 
 
@@ -404,7 +416,9 @@ class _Read:
 def _read(request: SolidificationRequest, report_stage: StageReporter) -> _Read:
     """Read all files of ``request``; the hashes are those of the content that was read."""
     registry = build_reader_registry()
-    if path_exists(request.project) and not (
+    if not path_exists(request.project):
+        raise ProjectMissingError(errno.ENOENT, "project file not found", str(request.project))
+    if not (
         path_is_file(request.project) or path_is_dir(request.project)
     ):  # opening a named pipe would wait forever; the reader names a folder itself
         raise OSError(errno.EINVAL, "not a regular file", str(request.project))
@@ -490,7 +504,8 @@ def _require_results_place(
 ) -> None:
     """Refuse, before the run, a place where the file could not or must not be written."""
     results_file._require_h5py()
-    require_output_folder(results)
+    if path_is_dir(results):
+        raise ValueError(f"the results file cannot be a folder: {results}")
     for name, path in (("project", request.project), ("input", request.inputs)):
         if _same_file(results, path):
             raise ValueError(f"the results file must differ from the {name} file: {results}")
@@ -499,6 +514,11 @@ def _require_results_place(
     target = Path(os.path.realpath(results))
     if target.is_symlink():  # ``realpath`` stops at a loop of links
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(results))
+    missing = _missing_folder(results)
+    if missing is not None:
+        raise missing
+    if not path_is_dir(target.parent):
+        raise ValueError(f"the results file cannot be in what is not a folder: {results}")
     if path_exists(target):
         if not path_is_file(target):  # a device: writing would replace it by a file
             raise ValueError(f"the results file cannot replace what is not a file: {results}")
@@ -509,12 +529,25 @@ def _require_results_place(
     for folder in (request.profile, request.public_materials):
         if folder is not None and target.is_relative_to(os.path.realpath(folder)):
             raise ValueError(f"the results file cannot be in a folder with materials: {results}")
+    # As in the save, whose paths are longer than that of the results file.
+    with _work_folder(report, target.parent) as work:
+        (work / _LONGEST_WORK_FILE).touch()
+
+
+def _missing_folder(results: Path) -> ResultsFolderMissingError | None:
+    """The error for a results file whose folder, or that of the file it links to, is gone.
+
+    It names the folder that the user chose, and another one only when the file is a link to it.
+    """
+    folder = results.parent
     try:
-        # As in the save, whose paths are longer than that of the results file.
-        with _work_folder(report, target.parent) as work:
-            (work / _LONGEST_WORK_FILE).touch()
-    except OSError as error:
-        raise OSError(error.errno, error.strerror, str(target.parent)) from error
+        if path_exists(folder):
+            folder = Path(os.path.realpath(results)).parent  # raises for some network errors
+            if path_exists(folder):
+                return None
+    except OSError:  # not known; the other error says why
+        return None
+    return ResultsFolderMissingError(errno.ENOENT, "output folder not found", str(folder))
 
 
 def _require_room(
@@ -567,12 +600,23 @@ def _work_folder(report: JobReport, parent: Path) -> Iterator[Path]:
 
     Not with ``tempfile``: on Windows its folders are for one user only, and a file keeps those
     permissions when it leaves the folder.
+
+    An ``OSError``, also one raised while the folder is in use, names ``parent`` and not the
+    folder, whose name means nothing to the user.
     """
     folder = parent / f".mrf-{secrets.token_hex(8)}"
     report.temporary_path(str(folder))
-    folder.mkdir()
     try:
-        yield folder
-    finally:
-        # That this fails (a virus scanner reads the file) loses no result.
-        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
+        try:
+            yield folder
+        finally:
+            # That this fails (a virus scanner reads the file) loses no result.
+            shutil.rmtree(folder, ignore_errors=True)
+    except OSError as error:
+        reason = error.strerror or str(error)  # some errors have only a text
+        for name in (repr(str(folder))[1:-1], str(folder)):  # a quoted path doubles backslashes
+            reason = reason.replace(name, "the temporary folder")
+        if error.errno is None:
+            raise OSError(f"{reason}: {parent}") from error
+        raise OSError(error.errno, reason, str(parent)) from error

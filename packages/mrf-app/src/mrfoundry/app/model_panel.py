@@ -29,6 +29,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
+from mrfoundry.app.model_unit import model_import_warnings, unit_was_assumed
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import (
     SelectableLabel,
@@ -48,6 +49,7 @@ from mrfoundry.geometry import (
     ImportWarning,
     ImportWarningCode,
 )
+from mrfoundry.project import LoadedProject, Project, Provenance
 from mrfoundry.workflow import ImportResult
 
 __all__ = [
@@ -128,6 +130,16 @@ class _MeshNumbers:
         )
 
 
+def _project_of(result: ImportResult) -> LoadedProject:
+    """The project that File > Save as would make of ``result``, with its import step only.
+
+    So a model without a project gets the same texts as the project made from it.
+    """
+    step = result.provenance
+    project = Project(name="-", created_at=step.timestamp, modified_at=step.timestamp)
+    return LoadedProject(project=project, provenance=Provenance(steps=[step]))
+
+
 class ModelPanel(QDockWidget):
     """Dock widget that describes the imported casting model and lists its import warnings.
 
@@ -141,6 +153,9 @@ class ModelPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._result: ImportResult | None = None
+        self._unit_assumed = False
+        self._warnings: list[ImportWarning] = []
+        """The import warnings of the model; see :meth:`_read_unit_origin`."""
         self._numbers: tuple[ImportResult, _MeshNumbers] | None = None
         """The quantities of ``_numbers[0].mesh``; see :meth:`_mesh_numbers`."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -164,11 +179,33 @@ class ModelPanel(QDockWidget):
         self.scroll_area = set_scrollable_body(self, body)
         self.retranslate_ui()
 
-    def set_result(self, result: ImportResult | None) -> None:
-        """Describe ``result`` (or nothing) and list its import warnings."""
+    def set_result(self, result: ImportResult | None, loaded: LoadedProject | None = None) -> None:
+        """Describe ``result`` (or nothing) and list its import warnings.
+
+        ``loaded`` is the project that holds the model, if any. Its import step says whether the
+        length unit was assumed; ``result`` cannot, because its own step does not record that for
+        an STL file of a project, and a save can take over a newer import step.
+        """
         self._result = result
         self._numbers = None  # read again for the new result; do not keep the old mesh
+        self._read_unit_origin(loaded)
         self.retranslate_ui()
+
+    def set_project(self, loaded: LoadedProject) -> None:
+        """Read the origin of the unit again from ``loaded``, which holds the same model."""
+        self._read_unit_origin(loaded)
+        self.retranslate_ui()
+
+    def _read_unit_origin(self, loaded: LoadedProject | None) -> None:
+        """Set whether the unit was assumed, and the warnings that say so."""
+        result = self._result
+        if result is None:
+            self._unit_assumed, self._warnings = False, []
+            return
+        if loaded is None:
+            loaded = _project_of(result)
+        self._unit_assumed = unit_was_assumed(loaded, result)
+        self._warnings = model_import_warnings(loaded, result)
 
     def _mesh_numbers(self) -> _MeshNumbers | None:
         """Return the quantities of the current result, read once per result object."""
@@ -192,11 +229,7 @@ class ModelPanel(QDockWidget):
         self.info_label.set_full_text(self.info_text())
         self.warnings_label.setText(self.warnings_text())
         # The technical (English) details of every warning, for a support request.
-        details = (
-            "\n".join(warning.message for warning in self._result.warnings)
-            if self._result is not None
-            else ""
-        )
+        details = "\n".join(warning.message for warning in self._warnings)
         self.warnings_label.setToolTip(plain_tool_tip(details))
         fit_width_to_body(self.scroll_area)
 
@@ -212,7 +245,7 @@ class ModelPanel(QDockWidget):
         lines = [
             self.tr("File: {name}").format(name=result.source_path.name),
             self.tr("Format: {reader}").format(reader=result.reader.upper()),
-            self.tr("Length unit of the file: {unit}").format(unit=result.source_unit),
+            self.unit_line(result),
             self.tr("Size: {x} × {y} × {z} mm").format(  # noqa: RUF001
                 x=format_mm(x_m, decimal_point=point),
                 y=format_mm(y_m, decimal_point=point),
@@ -226,6 +259,19 @@ class ModelPanel(QDockWidget):
             # density values for the alloys (partner A); no density source exists yet.
         ]
         return "\n".join(lines)
+
+    def unit_line(self, result: ImportResult) -> str:
+        """Return the length unit of the import.
+
+        An assumed unit is marked with the words of the gating page and is not called the unit of
+        the file, because the file gives none.
+        """
+        text = (
+            self.tr("Length unit: {unit}, assumed")
+            if self._unit_assumed
+            else self.tr("Length unit of the file: {unit}")
+        )
+        return text.format(unit=result.source_unit)
 
     def area_line(self) -> str:
         """Return the surface area in cm², or a note that says why it is withheld.
@@ -272,10 +318,10 @@ class ModelPanel(QDockWidget):
         """Return the import warnings, or a note that there are none."""
         if self._result is None:
             return ""
-        if not self._result.warnings:
+        if not self._warnings:
             return self.tr("No import warnings.")
         lines = [self.tr("Import warnings:")]
-        lines += [f"• {self.warning_message(warning)}" for warning in self._result.warnings]
+        lines += [f"• {self.warning_message(warning)}" for warning in self._warnings]
         return "\n".join(lines)
 
     def warning_message(self, warning: ImportWarning) -> str:
@@ -322,10 +368,12 @@ class ModelPanel(QDockWidget):
                 "orientation in CAD."
             ),
             ImportWarningCode.OVERLAPPING_SHELLS: self.tr(
-                "Separate bodies of the model overlap; the analysis uses their union, but the "
-                "volume of the surface is not that of the union. If a body inside another one is "
-                "meant as a void, its normals must point into the void, or it is filled with "
-                "metal; do not merge it. Merge the other bodies in CAD if they form one casting."
+                "Separate bodies of the model overlap; the analysis uses the union of the bodies,"
+                " but the volume of the surface is not that of the union. A body whose normals "
+                "point inwards can count as a void and is then cut out of the metal: if a void is"
+                " meant as a body, reverse its normals. If a body inside another one is meant as "
+                "a void, its normals must point into the void, or it is filled with metal; do not"
+                " merge it. Merge the other bodies in CAD if they form one casting."
             ),
             ImportWarningCode.SELF_CROSSING: self.tr(
                 "The surface of the model runs through itself, so its volume is wrong: it counts "

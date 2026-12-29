@@ -170,6 +170,7 @@ from mrfoundry.mesh.alignment import (
     coordinate_band_voxels,
     max_abs_coordinate_m,
 )
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
@@ -179,6 +180,7 @@ __all__ = [
     "EDT_MIN_SQUARED_SPACING_M2",
     "EDT_THREADS",
     "EXPLICIT_INPUT_ADVICE",
+    "EXPLICIT_WALL_ADVICE",
     "GIVEN_WALL_ABOVE_EXTENT_QUANTITY",
     "HIDDEN_RIDGE_MIN_VOXELS",
     "HIDDEN_SECTION_QUANTITY",
@@ -449,6 +451,7 @@ def model_extent_warnings(
     given_wall_m: float | None = None,
     min_voxels: float = MIN_VOXELS_ACROSS_WALL,
     band_voxels: float = 0.0,
+    finer_possible: bool = True,
 ) -> list[RuleWarning]:
     """Warning that the grid is too coarse for the model as a whole (rule 11, issue #327).
 
@@ -477,6 +480,8 @@ def model_extent_warnings(
         min_voxels: Required minimum number of voxels across the extent.
         band_voxels: Rounding allowance of the grid in voxels (zero, or the value of
             :func:`wall_count_band_voxels`).
+        finer_possible: ``False`` when the cell limit set the grid: the warning then says so
+            instead of the advice to give a finer spacing.
 
     Returns:
         No warning, or one: with quantity :data:`VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY`
@@ -530,8 +535,11 @@ def model_extent_warnings(
     if wall_above:
         remedies.append("give the thinnest wall of the model itself")
     if too_few:
-        remedies.append("a finer voxel spacing" if wall_above else "give a finer voxel spacing")
-    message = "; ".join(details) + "; " + ", or ".join(remedies)
+        if not finer_possible:
+            remedies.append(FINER_NOT_POSSIBLE)
+        else:
+            remedies.append("a finer voxel spacing" if wall_above else "give a finer voxel spacing")
+    message = "; ".join(details) + "; " + (", or " if finer_possible else "; ").join(remedies)
     if too_few:
         return [
             RuleWarning(
@@ -989,6 +997,13 @@ HIDDEN_SECTION_QUANTITY = "hidden_section_thickness_m"
 EXPLICIT_INPUT_ADVICE = "give the thinnest wall thickness or the voxel spacing explicitly"
 """Advice appended to the warnings about an unreliable thinnest-wall estimate."""
 
+EXPLICIT_WALL_ADVICE = "give the thinnest wall thickness explicitly"
+"""The same on a grid at the cell limit: no voxel spacing given by hand can be finer there."""
+
+
+def _input_advice(finer_possible: bool) -> str:
+    return EXPLICIT_INPUT_ADVICE if finer_possible else EXPLICIT_WALL_ADVICE
+
 
 def wall_resolution_check(
     thickness_m: float,
@@ -997,6 +1012,7 @@ def wall_resolution_check(
     *,
     min_voxels: float = MIN_VOXELS_ACROSS_WALL,
     band_voxels: float = 0.0,
+    finer_possible: bool = True,
 ) -> Result[float]:
     """Voxels across the thinnest wall and the warning when there are too few (rule 11).
 
@@ -1012,6 +1028,8 @@ def wall_resolution_check(
         band_voxels: Rounding allowance of a given wall, see :func:`voxels_across_wall`.
             Not used for an estimate, which is taken on the grid itself and so does not
             depend on how the voxel edge was rounded.
+        finer_possible: ``False`` when the cell limit set the spacing, so that the warning
+            about an estimate does not ask for another one.
 
     Returns:
         The number of voxels (unit ``"1"``) with a warning when it is below
@@ -1046,26 +1064,29 @@ def wall_resolution_check(
             f"only about {count_text} voxels across the thinnest wall (estimated "
             f"{thickness_m:.6g} m, voxel {largest:.6g} m); at least {min_text} are "
             "needed, so the distance field and the thinnest-wall estimate are unreliable; "
-            f"{EXPLICIT_INPUT_ADVICE}"
+            f"{_input_advice(finer_possible)}"
         ),
     )
     return Result[float](value=count, unit="1", warnings=(warning,))
 
 
-def hidden_section_warnings(estimate: WallEstimate) -> list[RuleWarning]:
+def hidden_section_warnings(
+    estimate: WallEstimate, *, finer_possible: bool = True
+) -> list[RuleWarning]:
     """Warning about a hidden ridge that the estimate does not count as a wall (rule 11).
 
     The estimate takes the ridges only, so a thinner section that ends in a thicker one
     within the ridge-test window is left out (see the module docstring); this says so.
+    ``finer_possible`` is as in :func:`wall_resolution_check`.
     """
     hidden = estimate.hidden_thickness_m
     if hidden is None:
         return []
-    return [thinner_section_warning(hidden, estimate)]
+    return [thinner_section_warning(hidden, estimate, finer_possible=finer_possible)]
 
 
 def thinner_section_warning(
-    section_m: float, estimate: WallEstimate, *, share_text: str = ""
+    section_m: float, estimate: WallEstimate, *, share_text: str = "", finer_possible: bool = True
 ) -> RuleWarning:
     """Warning about a section thinner than the estimate that it does not count (rule 11).
 
@@ -1078,6 +1099,7 @@ def thinner_section_warning(
         estimate: The thinnest-wall estimate that leaves it out.
         share_text: How much of the surface is concerned, where it was measured, as a clause
             of the message.
+        finer_possible: As in :func:`wall_resolution_check`.
     """
     share_clause = f" ({share_text})" if share_text else ""
     section_text, estimate_text = outside_limit_texts(section_m, estimate.thickness_m, side="below")
@@ -1089,6 +1111,7 @@ def thinner_section_warning(
         message=(
             f"a section of about {section_text} m next to a thicker one is not counted as "
             f"a wall, so the thinnest-wall estimate ({estimate_text} m) may be "
-            f"too large{share_clause}; if that section is relevant, {EXPLICIT_INPUT_ADVICE}"
+            f"too large{share_clause}; if that section is relevant, "
+            f"{_input_advice(finer_possible)}"
         ),
     )
