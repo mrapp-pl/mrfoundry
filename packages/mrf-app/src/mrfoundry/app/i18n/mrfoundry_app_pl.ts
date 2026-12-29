@@ -2804,6 +2804,10 @@ prędkości</translation>
         <translation>Pokaż wersję programu i jego plik dziennika</translation>
     </message>
     <message>
+        <source>Analyzing: generating a finer voxel grid for the hot spots...</source>
+        <translation>Analiza: generowanie drobniejszej siatki wokselowej dla gorących węzłów...</translation>
+    </message>
+    <message>
         <source>Analyzing: generating the voxel grid...</source>
         <translation>Analiza: generowanie siatki wokselowej...</translation>
     </message>

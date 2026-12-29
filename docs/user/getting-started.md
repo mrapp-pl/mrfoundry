@@ -112,7 +112,7 @@ the surface of the casting; these distances together are the *distance field*.
 
 1. **Analysis > Analyze** (or the **Analyze** button on the tool bar) opens the dialog "Analysis
    resolution". With both options unticked, the voxel spacing is chosen automatically from the
-   estimated thinnest wall, and finer where the grid then has fewer than about 4 million cells, which is what `mrf analyze` does without options. Tick "Given
+   estimated thinnest wall, and finer where the hot spots need it, which is what `mrf analyze` does without options. Tick "Given
    thinnest wall thickness (mm):" or "Explicit voxel spacing (mm):" (or both) to override. The
    dialog starts with the choice of the project's last analysis, and `.` and `,` both work as
    the decimal separator. The same choices exist as `--thinnest-wall-mm` and `--spacing-mm` in
@@ -142,8 +142,8 @@ The numbers a first session needs:
   resolved)" means that the voxel grid gives no reliable figure.
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning. Often there are many more: the
-  hot spots need a finer grid than the wall, so the program refines a small grid to about 4 million
-  cells. The ± of the thinnest wall belongs to the coarser grid that the wall was estimated on.
+  hot spots need a finer grid than the wall, so the program refines a small grid to about 1 million
+  cells, and once more, to about 25 million, when hot spots stay unclear. The ± of the thinnest wall belongs to the coarser grid that the wall was estimated on.
 - "Maximum distance": the largest distance from a voxel center inside the casting to its surface. It
   can be up to half a voxel diagonal below the radius of the largest inscribed sphere. The
   colors of the slice run from 0 at the surface to this value.

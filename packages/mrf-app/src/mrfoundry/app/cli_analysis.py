@@ -118,7 +118,7 @@ def add_grid_options(parser: argparse.ArgumentParser) -> None:
         metavar="X",
         help=(
             "largest voxel edge length in mm, fitted to the model per axis "
-            "(default: chosen from the thinnest wall, and finer up to about 4 million cells)"
+            "(default: chosen from the thinnest wall, and finer for the hot spots)"
         ),
     )
     parser.add_argument(
@@ -180,6 +180,7 @@ def _stage_text(stage: str) -> str:
     texts = {
         stages.STAGE_MODEL_IMPORT: "reading the casting model of the project...",
         stages.STAGE_GRID_GENERATION: "generating the voxel grid...",
+        stages.STAGE_FINER_GRID: "generating a finer voxel grid for the hot spots...",
         stages.STAGE_DISTANCE_FIELD: "computing the distance field...",
         stages.STAGE_MODULUS: "computing the solidification modulus...",
         stages.STAGE_RESULTS_FILE: "saving the results in the project...",
@@ -529,6 +530,14 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     edges = [format_length_mm(h) for h in record.spacing_m]
     spacing = edges[0] if len(set(edges)) == 1 else " x ".join(edges)
     print(f"{indent}spacing: {spacing} mm", file=out)
+    first = record.grid.get("first_grid")
+    if isinstance(first, dict) and isinstance(first_edges := first.get("spacing_m"), list):
+        coarse = max(h for h in first_edges if isinstance(h, float))
+        print(
+            f"{indent}finer grid: the hot spots were unclear on the first grid, with voxels of "
+            f"{format_length_mm(coarse)} mm",
+            file=out,
+        )
     if wall_not_determined(record.thinnest_wall_m, record.thinnest_wall_source, record.warnings):
         print(
             f"{indent}thinnest wall: not determined (part of the solid is not resolved)",

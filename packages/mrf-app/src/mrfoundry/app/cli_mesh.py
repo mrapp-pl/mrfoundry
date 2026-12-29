@@ -168,7 +168,7 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
             parallel=analysis_threads(),
             locate_quality=True,
-            refine_to_cells=ANALYSIS_GRID_CELLS,  # the grid that mrf analyze makes
+            refine_to_cells=ANALYSIS_GRID_CELLS,  # the first grid of mrf analyze
         )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc

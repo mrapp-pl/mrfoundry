@@ -40,6 +40,7 @@ from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, format_analysis_time
 from mrfoundry.workflow import (
     STAGE_DISTANCE_FIELD,
+    STAGE_FINER_GRID,
     STAGE_GRID_GENERATION,
     STAGE_HOT_SPOTS,
     STAGE_MODEL_IMPORT,
@@ -73,6 +74,9 @@ def stage_text(window: "MainWindow", stage: str) -> str:
         ),
         STAGE_GRID_GENERATION: QCoreApplication.translate(
             "MainWindow", "Analyzing: generating the voxel grid..."
+        ),
+        STAGE_FINER_GRID: QCoreApplication.translate(
+            "MainWindow", "Analyzing: generating a finer voxel grid for the hot spots..."
         ),
         STAGE_DISTANCE_FIELD: QCoreApplication.translate(
             "MainWindow", "Analyzing: computing the distance field..."

@@ -45,6 +45,7 @@ timestamp, so the same input gives the same bytes.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import math
 import os
@@ -69,6 +70,10 @@ from mrfoundry.analysis.distance_analysis import (
     analyze_distance_field,
 )
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+    find_hot_spots,
+)
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
@@ -114,14 +119,18 @@ __all__ = [
     "ANALYSIS_STEP_NAME",
     "DISTANCE_FIELD_ARRAYS",
     "DISTANCE_REFERENCE_ARRAY",
+    "REFINED_GRID_CELLS",
     "STAGE_DISTANCE_FIELD",
+    "STAGE_FINER_GRID",
     "STAGE_GRID_GENERATION",
+    "STAGE_HOT_SPOT_CHECK",
     "STAGE_MODEL_IMPORT",
     "STAGE_MODULUS",
     "STAGE_RESULTS_FILE",
     "AnalysisTooLargeToStoreError",
     "CastingModelAnalysis",
     "DistanceAnalysisRun",
+    "FirstGrid",
     "StageReporter",
     "analyze_casting_model",
     "format_megabytes",
@@ -131,18 +140,26 @@ __all__ = [
     "run_distance_analysis",
 ]
 
-ANALYSIS_GRID_CELLS: Final = 4_000_000
+ANALYSIS_GRID_CELLS: Final = 1_000_000
 """Cells that the automatic grid of the analysis uses even where the thinnest wall needs fewer.
 
-A software parameter, not a physical constant: a compromise between hot spots found and run time.
-Against a grid of 8 million cells, 480 runs of 80 invented castings missed hot spots in 37 with four
-voxels across the wall alone, in 17 with 2 million cells and in 2 with 4 million
-(``docs/measurements/data/thinnest-wall-2026-12-29``). Castings with many hot spots of nearly the
-same size can need more; the warning about unresolved maxima then says so.
+A software parameter, not a physical constant, like :data:`REFINED_GRID_CELLS`: both are a
+compromise between hot spots found and run time. Against a grid of 8 million cells, 480 runs of 80
+invented castings missed hot spots in 37 with four voxels across the wall alone and in 20 with 1
+million cells, and each of these 20 had the warning that asks for the second grid
+(``docs/measurements/data/thinnest-wall-2026-12-29``).
 
 It counts the cells around the casting. A solidification run has a budget of its own, which is
 smaller and holds the mold too, because its cost grows much faster with the cells: it does not use
 this number.
+"""
+
+REFINED_GRID_CELLS: Final = 25_000_000
+"""Cells of the second automatic grid, which is made only where the first one leaves hot spots open.
+
+The first grid leaves them open when the hot spot search warns about maxima below the prominence
+threshold (:data:`~mrfoundry.analysis.hot_spots.HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`). There is
+one refinement: when the second grid has the warning too, it stays.
 """
 
 ANALYSIS_STEP_NAME = "analysis"
@@ -153,6 +170,13 @@ STAGE_MODEL_IMPORT = "model_import"
 
 STAGE_MODULUS = "modulus"
 """Timing key of the solidification modulus of the whole casting."""
+
+STAGE_FINER_GRID = "finer_grid"
+"""Stage key of the second, finer grid (:data:`REFINED_GRID_CELLS`), reported in place of
+:data:`STAGE_GRID_GENERATION`. Its time is part of the timings of the grid generation."""
+
+STAGE_HOT_SPOT_CHECK = "hot_spot_check"
+"""Timing key of the search for maxima that the first automatic grid leaves open."""
 
 STAGE_RESULTS_FILE = "results_file"
 """Timing key of writing the results file (the stage also saves the project)."""
@@ -178,6 +202,30 @@ _VOXEL_CENTER_VERSIONS = frozenset({"1", "2", "3", "4"})
 nearest outside voxel center; later ones store what it is measured to."""
 
 
+@dataclass(frozen=True)
+class FirstGrid:
+    """The first automatic grid, where a second, finer one took its place.
+
+    Attributes:
+        spacing_m: Voxel edge lengths of the first grid.
+        cell_count: Its number of cells.
+        open_zones: Number of its hot spots whose zones hold maxima that it leaves open.
+    """
+
+    spacing_m: tuple[float, float, float]
+    cell_count: int
+    open_zones: int
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record of the first grid and of why it was refined."""
+        return {
+            "spacing_m": list(self.spacing_m),
+            "cell_count": self.cell_count,
+            "open_zones": self.open_zones,
+            "refined_because_of": HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+        }
+
+
 @dataclass(frozen=True, eq=False)
 class CastingModelAnalysis:
     """A distance-field analysis of a casting model's surface mesh, not stored anywhere.
@@ -189,12 +237,15 @@ class CastingModelAnalysis:
         warnings: Warnings of the grid generation, of the analysis and of the modulus, in
             the form a project stores them (rule 11).
         modulus: The solidification modulus of the whole casting (ADR 0005, option 1).
+        first_grid: The first automatic grid, when a finer one was made for the hot spots;
+            ``None`` when the analysis has only one grid.
     """
 
     analysis: DistanceAnalysis
     timings_s: Mapping[str, float]
     warnings: tuple[AnalysisWarning, ...]
     modulus: RegionModulus
+    first_grid: FirstGrid | None = None
 
     @property
     def surface_mesh(self) -> SurfaceMesh:
@@ -230,6 +281,12 @@ def analyze_casting_model(
     This is the analysis that :func:`run_distance_analysis` stores in a project; called on
     its own, nothing is stored.
 
+    Without ``spacing_m`` there can be two grids. The first has up to :data:`ANALYSIS_GRID_CELLS`
+    cells, or more where the thinnest wall needs them. When the hot spot search warns that it leaves
+    maxima open, the analysis is made on a second grid of up to :data:`REFINED_GRID_CELLS` cells,
+    and :attr:`CastingModelAnalysis.first_grid` says so. If the memory does not suffice for the
+    second grid, the result is that of the first one.
+
     Args:
         mesh: Watertight surface mesh in meters.
         spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
@@ -246,7 +303,8 @@ def analyze_casting_model(
         parallel: Number of threads of the exact distance to the surface, at least 1. The
             distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,
-            :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage.
+            :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage; before a
+            second grid with :data:`STAGE_FINER_GRID`, and then :data:`STAGE_DISTANCE_FIELD` again.
 
     Raises:
         ValueError: ``spacing_m`` or ``thinnest_wall_m`` is not positive and finite, or the
@@ -256,20 +314,43 @@ def analyze_casting_model(
     _check_positive("spacing_m", spacing_m)
     _check_positive("thinnest_wall_m", thinnest_wall_m)
     mesh = mirrored_model(mesh, cut_sides)
-    if report_stage is not None:
-        report_stage(STAGE_GRID_GENERATION)
-    start = time.perf_counter()
-    generated = generate_voxel_grid(
-        mesh,
-        spacing_m,
-        thinnest_wall_m=thinnest_wall_m,
-        parallel=parallel,
-        refine_to_cells=ANALYSIS_GRID_CELLS,
-    )
-    grid_s = time.perf_counter() - start
-    if report_stage is not None:
-        report_stage(STAGE_DISTANCE_FIELD)
-    analysis = analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
+
+    def on_grid(stage: str, cells: int) -> DistanceAnalysis:
+        if report_stage is not None:
+            report_stage(stage)
+        start = time.perf_counter()
+        generated = generate_voxel_grid(
+            mesh,
+            spacing_m,
+            thinnest_wall_m=thinnest_wall_m,
+            parallel=parallel,
+            refine_to_cells=cells,
+        )
+        grid_s = time.perf_counter() - start
+        if report_stage is not None:
+            report_stage(STAGE_DISTANCE_FIELD)
+        return analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
+
+    analysis = on_grid(STAGE_GRID_GENERATION, ANALYSIS_GRID_CELLS)
+    timings = dict(analysis.timings_s)
+    first_grid: FirstGrid | None = None
+    if spacing_m is None and analysis.grid.cell_count < REFINED_GRID_CELLS:
+        start = time.perf_counter()
+        open_zones = _zones_with_open_maxima(analysis.field)
+        timings[STAGE_HOT_SPOT_CHECK] = time.perf_counter() - start
+        if open_zones:
+            finer: DistanceAnalysis | None = None
+            # Too little memory: the first result stays, with its warning.
+            with contextlib.suppress(MemoryError):
+                finer = on_grid(STAGE_FINER_GRID, REFINED_GRID_CELLS)
+            if finer is not None and finer.grid.max_spacing_m < analysis.grid.max_spacing_m:
+                for stage, seconds in finer.timings_s.items():
+                    timings[stage] = timings.get(stage, 0.0) + seconds
+                first = analysis.grid
+                first_grid = FirstGrid(first.spacing_m, first.cell_count, open_zones)
+                analysis = finer
+    generated = analysis.generated
+    assert generated is not None  # analyze_distance_field carries the generated grid
     if report_stage is not None:
         report_stage(STAGE_MODULUS)
     start = time.perf_counter()
@@ -295,12 +376,23 @@ def analyze_casting_model(
             more_warnings.append(gap_warning)
     if more_warnings:
         modulus = replace(modulus, warnings=(*modulus.warnings, *more_warnings))
-    timings = {**analysis.timings_s, STAGE_MODULUS: time.perf_counter() - start}
+    timings[STAGE_MODULUS] = time.perf_counter() - start
     return CastingModelAnalysis(
         analysis=analysis,
         timings_s=timings,
         warnings=tuple(_rule_warning(w) for w in (*analysis.warnings, *modulus.warnings)),
         modulus=modulus,
+        first_grid=first_grid,
+    )
+
+
+def _zones_with_open_maxima(field: DistanceField) -> int:
+    """How many hot spots have the warning about maxima that the grid leaves open."""
+    if not field.grid.mask.any():
+        return 0
+    return sum(
+        warning.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+        for warning in find_hot_spots(field).warnings
     )
 
 
@@ -532,6 +624,9 @@ def run_distance_analysis(
     if field_npz is not None:
         results_file = next_results_file(files)
         files[results_file] = field_npz
+    grid_record = generated.to_provenance()
+    if result.first_grid is not None:
+        grid_record["first_grid"] = result.first_grid.to_provenance()
     record = AnalysisRecord(
         name=ANALYSIS_NAME,
         version=ANALYSIS_VERSION,
@@ -542,7 +637,7 @@ def run_distance_analysis(
             source_unit=imported.source_unit,
             scale_to_m=imported.scale_to_m,
         ),
-        grid=generated.to_provenance(),
+        grid=grid_record,
         spacing_m=analysis.grid.spacing_m,
         max_distance_m=analysis.max_distance_m,
         thinnest_wall_m=analysis.thinnest_wall_m,
