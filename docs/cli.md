@@ -1526,7 +1526,7 @@ body riser 1: riser, solid after 3.485 s, volume 8 cm3
 note on body riser 1: riser 'riser 1' was solid after 3.485 s, before the casting (6.416 s): from then on it feeds nothing
 last place to freeze: x 17.5, y 17.5, z 22.5 mm, in the casting
 warnings: 5, 3 of them printed before the run
-warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In 65 test cases with fictitious materials and a layer of 0 to 1 voxels the last solidification time was up to 386 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
+warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In 65 test cases with fictitious materials and a layer of 0 to 1 voxels the last solidification time was up to 386 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. It takes voxels of about 0.00063 m or smaller to avoid this. A run without this warning can still be inexact: compare the times of two voxel sizes
 warning: the alloy freezes at one temperature, so the time between liquidus and solidus of a cell is only the time that the front takes to cross a voxel, with any voxel size
 wrote cube.h5
 ```

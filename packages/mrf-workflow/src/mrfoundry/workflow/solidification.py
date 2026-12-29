@@ -1173,9 +1173,9 @@ def prepare_solidification(
         for body in bodies
     ]
 
-    def fitting_m(which: Sequence[DomainBody]) -> float | None:
+    def fitting_m() -> float | None:
         return fitting_spacing_m(
-            which,
+            domain_bodies,
             mesh.bounds_m,
             sand_thickness_m=given.sand_thickness_m,
             open_tops=open_tops,
@@ -1194,7 +1194,11 @@ def prepare_solidification(
     except CellLimitError as error:
         if inputs.spacing_m is None:
             raise
-        raise _with_fitting_spacing(error, fitting_m(domain_bodies), mesh) from None
+        raise _with_fitting_spacing(error, fitting_m(), mesh) from None
+    if inputs.spacing_m is None and not finer_spacing_possible(grid.warnings):
+        _require_two_voxels_across_wall(
+            grid, f"the casting alone reaches max_cells={limits.max_cells}", "raise max_cells"
+        )
     stages.start(STAGE_MATERIAL_DOMAIN)
 
     def domain_on(grid: GeneratedVoxelGrid) -> GeneratedMaterialDomain:
@@ -1215,15 +1219,11 @@ def prepare_solidification(
         domain = domain_on(grid)
     except CellLimitError as error:
         if inputs.spacing_m is not None:
-            raise _with_fitting_spacing(error, fitting_m(domain_bodies), mesh) from None
+            raise _with_fitting_spacing(error, fitting_m(), mesh) from None
         # Without the traceback, which would keep the arrays of the first attempt.
         too_large = error.with_traceback(None)
     if too_large is not None:
-        # A chill or core too large for the limit is for the user to cut, not for a coarser grid.
-        spacing_m = fitting_m([body for body in domain_bodies if body.category.is_metal])
-        if spacing_m is not None and spacing_m <= max(grid.grid.spacing_m):
-            raise too_large
-        grid = _coarser_grid(mesh, grid, too_large, spacing_m, limits)
+        grid = _coarser_grid(mesh, grid, too_large, fitting_m(), limits)
         domain = domain_on(grid)
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
@@ -1279,11 +1279,33 @@ def _with_fitting_spacing(
 
     None is named where the casting itself would then be fewer than two voxels thick.
     """
+    if fitting_m is None:
+        return error
     low, high = mesh.bounds_m
-    if fitting_m is None or fitting_m * MIN_VOXELS_LEFT_ACROSS_WALL > float(np.min(high - low)):
+    # The layout shortens the voxels until a whole number of them spans the casting.
+    if math.ceil(float(np.min(high - low)) / fitting_m) < MIN_VOXELS_LEFT_ACROSS_WALL:
         return error
     reason, found, rest = str(error).partition(";")
     return CellLimitError(f"{reason} (a spacing of {fitting_m:g} m would fit){found}{rest}")
+
+
+def _require_two_voxels_across_wall(grid: GeneratedVoxelGrid, reason: str, remedy: str) -> None:
+    """Refuse an automatic ``grid`` at the cell limit that hardly resolves the thinnest wall."""
+    wall_m, left = grid.thinnest_wall_m, grid.voxels_across_thinnest_wall
+    if wall_m is None or left is None:
+        return  # not determined, and a warning says why
+    band_voxels = wall_count_band_voxels(grid.grid)
+    if left >= MIN_VOXELS_LEFT_ACROSS_WALL * (1.0 - COUNT_RTOL) - band_voxels:
+        return
+    left_text, least_text = outside_limit_texts(
+        left, MIN_VOXELS_LEFT_ACROSS_WALL, side="below", value_spec=".2g"
+    )
+    raise CellLimitError(
+        f"{reason}, and the finest spacing that fits, {grid.grid.max_spacing_m:.3g} m, leaves "
+        f"only {left_text} voxels across the thinnest wall of {wall_m:.3g} m, where an automatic "
+        f"spacing needs at least {least_text} (a spacing_m that you give is used all the same); "
+        f"{remedy}"
+    )
 
 
 def _coarser_grid(
@@ -1300,9 +1322,11 @@ def _coarser_grid(
     finer one.
     """
     # What is too large stays in the message: it can be a body whose length unit is wrong.
-    reason, _, remedy = str(error).partition(";")
+    reason, _, remedy = str(error).partition("; ")
+    remedy = remedy.replace("use a coarser spacing, less", "use less")
+    remedy = remedy.removeprefix("use a coarser spacing, ")
     if spacing_m is None:
-        raise CellLimitError(f"{reason}, and no voxel spacing fits;{remedy}")
+        raise CellLimitError(f"{reason}, and no voxel spacing fits; {remedy}")
     wall_m = first.thinnest_wall_m
     grid = generate_voxel_grid(
         mesh,
@@ -1311,23 +1335,8 @@ def _coarser_grid(
         max_cells=limits.max_cells,
         finer_possible=False,
     )
-    left = grid.voxels_across_thinnest_wall
-    if (
-        wall_m is not None
-        and left is not None
-        and left
-        < MIN_VOXELS_LEFT_ACROSS_WALL * (1.0 - COUNT_RTOL) - wall_count_band_voxels(grid.grid)
-    ):
-        left_text, least_text = outside_limit_texts(
-            left, MIN_VOXELS_LEFT_ACROSS_WALL, side="below", value_spec=".2g"
-        )
-        raise CellLimitError(
-            f"{reason}, and the finest spacing that fits, {grid.grid.max_spacing_m:.3g} m, leaves "
-            f"only {left_text} voxels across the thinnest wall of {wall_m:.3g} m, where an "
-            f"automatic spacing needs at least {least_text} (a spacing_m that you give is used "
-            f"all the same);{remedy}"
-        )
-    limit = f"the cell limit of {limits.max_cells} cells for the casting with its sand"
+    _require_two_voxels_across_wall(grid, reason, remedy)
+    limit = f"the cell limit of {limits.max_cells} cells for the casting with its mold"
     wanted_m, used_m = max(first.requested_spacing_m), grid.grid.max_spacing_m
     limited = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
