@@ -15,6 +15,7 @@ from collections.abc import Iterator
 import edt
 import numpy as np
 import pytest
+import scipy.spatial
 import trimesh
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
@@ -1142,3 +1143,31 @@ def test_a_ball_that_just_reaches_a_target_is_kept(axis: int, side: float) -> No
                 at, normals, radius_m, at + reach * direction, direction
             )
             assert (near is not None) == kept
+
+
+@pytest.mark.parametrize("thickness_m", [0.1, 0.012])
+def test_only_a_thin_wall_is_searched(thickness_m: float, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The two faces of a thick plate are out of reach of each other: nothing to look for.
+    side_m = 0.3
+    rng = np.random.default_rng(4)
+    points = rng.uniform(0.0, side_m, (4000, 3))
+    points[:2000, 2], points[2000:, 2] = 0.0, thickness_m
+    inward = np.zeros((4000, 3))
+    inward[:2000, 2], inward[2000:, 2] = 1.0, -1.0
+    searched = 0
+    real = scipy.spatial.cKDTree
+
+    def counting(data: NDArray[np.float64]) -> object:
+        nonlocal searched
+        searched += len(data)
+        return real(data)
+
+    monkeypatch.setattr(scipy.spatial, "cKDTree", counting)
+    every = np.arange(4000)
+    thin, _ = fill_check._section_thicknesses(points, inward, np.zeros(4000), every, every, 0.02)
+    if thickness_m < 0.02:
+        assert thin.mean() > 0.9  # a few samples have no other one opposite to them
+        assert searched > 0
+    else:
+        assert not thin.any()
+        assert searched == 0

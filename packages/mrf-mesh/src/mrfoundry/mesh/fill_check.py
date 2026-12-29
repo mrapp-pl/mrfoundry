@@ -713,21 +713,24 @@ def _within_reach(
         The positions of the balls and of the targets that are left; ``None`` when none are.
     """
     # Far above the rounding of the products.
-    largest_m = float(max(np.abs(at).max(), np.abs(targets).max()))
+    largest_m = float(max(abs(end) for x in (at, targets) for end in (x.min(), x.max())))
     margin_m = ball_radius_m + 2.0**7 * float(np.finfo(np.float64).eps) * largest_m
     balls = np.arange(len(at))
     left = np.arange(len(targets))
     centers = at + ball_radius_m * normals
-    for direction in (axis, *np.eye(3)):
-        across = centers[balls] @ direction
-        along = targets[left] @ direction
+    for k in range(-1, 3):
+        across = centers @ axis if k < 0 else centers[balls, k]
+        along = targets @ axis if k < 0 else targets[left, k]
         kept = (across >= along.min() - margin_m) & (across <= along.max() + margin_m)
         if not kept.any():
             return None
         balls, across = balls[kept], across[kept]
-        left = left[(along >= across.min() - margin_m) & (along <= across.max() + margin_m)]
-        if not len(left):
-            return None
+        low, high = across.min() - margin_m, across.max() + margin_m
+        # Of a wall thinner than a ball all targets are left, millions of them on a fine grid.
+        if along.min() < low or along.max() > high:
+            left = left[(along >= low) & (along <= high)]
+            if not len(left):
+                return None
     return balls, left
 
 
