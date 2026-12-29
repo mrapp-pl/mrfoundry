@@ -888,8 +888,10 @@ of warnings of the zone. A value that is missing is printed as `-`: zone 1 above
 and the same holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for
 comparison only, not a classification of the shape. A zone that warns about its thick part also has
 `M thick part = ... mm` after `M`, the modulus to use for its riser. A zone with walls that the grid
-does not resolve has `M for a riser >= ... mm`, unless its thick part has a modulus at least as large: size the
-riser from that value and not from `M`. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that could as
+does not resolve has `M for a riser >= ... mm` when that is larger: size the riser from that value and
+not from `M`. `M not for a riser (see the warning)` means that the grid is too coarse for any such
+value: use a finer voxel spacing. A zone that warns about undecided metal has
+`V undecided = ... % (could be in: ...)`: the share of its volume that could as
 well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
 `--convergence`, `undecided:` lines give the same for the zones at h/2 when one warning stands for
 more than four of them. The `volumes:` line says whether the volumes are exact or counted in whole

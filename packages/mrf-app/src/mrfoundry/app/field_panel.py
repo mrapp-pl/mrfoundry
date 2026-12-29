@@ -57,6 +57,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -121,6 +122,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     UNRESOLVED_SURFACE_TOLERANCE,
     VOLUME_DEVIATION_QUANTITY,
+    VOLUME_DEVIATION_RTOL,
 )
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.material_domain import (
@@ -219,6 +221,7 @@ _FINER_SPACING_QUANTITIES = frozenset(
         UNRESOLVED_GAP_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
         MODULUS_UNRESOLVED_WALLS_QUANTITY,
         HOT_SPOT_VOXELS_ACROSS_QUANTITY,
         HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
@@ -1326,11 +1329,21 @@ class FieldPanel(QDockWidget):
                 "Size a riser from {without} mm or more, not from the solidification modulus "
                 "V/A = {modulus} mm: more than {limit} % of the cooling surface is on walls that "
                 "the voxel grid does not resolve, and a thick part beside them freezes later than "
-                "V/A says. Give a finer voxel spacing."
+                "V/A says. Beside many such walls the first value can be too small as well. Give a "
+                "finer voxel spacing."
             ).format(
                 without=self.mm(warning.value),
                 modulus=self.mm(warning.valid_max),
                 limit=self.number(format_significant(100.0 * UNRESOLVED_SURFACE_TOLERANCE)),
+            )
+        if warning.quantity == MODULUS_FOR_RISER_UNKNOWN_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Size no riser on this voxel grid, also not from the solidification modulus: "
+                "{share} % of the metal has no voxel (at most {limit} % allowed), so the grid "
+                "cannot tell the modulus of the thick part. Give a finer voxel spacing."
+            ).format(
+                share=self.number(f"{100.0 * warning.value:.1f}"),
+                limit=self.number(format_significant(100.0 * VOLUME_DEVIATION_RTOL)),
             )
         if warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY:
             return self.tr(

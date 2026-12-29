@@ -1592,8 +1592,12 @@ class FeedingZonePanel(QDockWidget):
             last = len(zone_row.cells()) - 1
             for column, text in enumerate(zone_row.cells()):
                 # A riser sized from this modulus can be too small: the sign stands at the number.
-                larger = zone_row.thick_part_modulus_mm or zone_row.riser_modulus_mm
-                marked = column == _ZONE_MODULUS_COLUMN and larger is not None
+                too_small = (
+                    zone_row.riser_modulus_unknown
+                    or zone_row.thick_part_modulus_mm is not None
+                    or zone_row.riser_modulus_mm is not None
+                )
+                marked = column == _ZONE_MODULUS_COLUMN and too_small
                 item = QTableWidgetItem(f"{text} \u26a0" if marked else text)
                 alignment = Qt.AlignmentFlag.AlignVCenter | (
                     Qt.AlignmentFlag.AlignLeft if column <= 1 else Qt.AlignmentFlag.AlignRight

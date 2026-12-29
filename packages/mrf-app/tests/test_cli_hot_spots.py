@@ -1187,6 +1187,26 @@ def test_one_zone_with_a_lost_wall_has_one_number_for_a_riser(
     assert err.count("warning: size a riser for the casting from ") == 1
 
 
+def test_a_zone_whose_modulus_for_a_riser_the_grid_cannot_tell_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    boxes = [((0.0, 0.0, 0.0), (0.06, 0.06, 0.06))]
+    for y in (0.0085, 0.0185, 0.0285, 0.0385):
+        boxes += [
+            ((0.06, y, 0.0), (0.16, y + 0.003, 0.06)),
+            ((-0.1, y, 0.0), (0.0, y + 0.003, 0.06)),
+        ]
+    project = _project(tmp_path, boxes, "ribs", spacing_mm="10")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    [zone] = [line for line in out.splitlines() if line.startswith("zone 1: ")]
+    assert " mm, M not for a riser (see the warning), A cooling = " in zone
+    assert "M thick part" not in zone
+    assert "warning: size no riser for the casting on this voxel grid, " in err
+    assert "size it from the thick part's modulus" not in err
+
+
 def _trays(count: int) -> _Boxes:
     """Separate trays of 160 mm with four equal bosses each: the walls go to one of them."""
     boxes: _Boxes = []

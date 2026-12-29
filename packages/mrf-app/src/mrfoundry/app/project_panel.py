@@ -573,16 +573,18 @@ class ProjectPanel(QDockWidget):
                     "the modulus can be wrong. Run the analysis again."
                 )
             )
-        if notices and instead:
-            notices.append(instead)
-        if has_unresolved_walls(record.warnings):
-            notices.append(
+        asks = bool(notices)  # the rest ask for a new analysis
+        if size is None and has_unresolved_walls(record.warnings):
+            notices.insert(
+                0,
                 self.tr(
                     "Size no riser from this modulus: it counts walls that the voxel grid does not "
                     "resolve, and a thick part beside them freezes later. The feeding zones give a "
                     "modulus for each riser."
-                )
+                ),
             )
+        if asks and instead:
+            notices.append(instead)
         return notices
 
     def current_analysis_text(self) -> str:

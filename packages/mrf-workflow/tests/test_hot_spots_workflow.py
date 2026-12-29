@@ -20,6 +20,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
@@ -30,11 +31,16 @@ from mrfoundry.analysis.modulus import (
     SHAPE_FACTORS,
     Shape,
 )
-from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
+from mrfoundry.analysis.zone_block import (
+    ZONE_BLOCK_MODULUS_QUANTITY,
+    ZONE_BLOCK_ZONES_QUANTITY,
+    block_moduli,
+)
 from mrfoundry.core.units import format_significant
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VolumeFallback, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.fill_check import VOLUME_DEVIATION_RTOL
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
@@ -322,11 +328,9 @@ def test_the_first_number_for_a_riser_is_not_below_the_thick_part() -> None:
     assert raised == 2
 
 
-def test_the_first_number_for_a_riser_is_at_least_a_third_of_the_radius() -> None:
-    # Issue #2528: a cube of 60 mm with four faces full of ribs of 2 mm that have no voxel. Their
-    # roots lie near the voxels and make the modulus of the block too small. A convex body that
-    # holds a ball of radius r has V/A >= r/3; the cube alone has 10 mm.
-    side, long, thick = 0.06, 0.03, 0.002
+def _cube_with_ribs(thick: float) -> SurfaceMesh:
+    """A cube of 60 mm with four faces full of ribs, each midway between two voxel centers."""
+    side, long = 0.06, 0.03
     ribs = []
     for y in (0.01 * n - thick / 2 for n in range(1, 6)):
         ribs += [
@@ -335,19 +339,46 @@ def test_the_first_number_for_a_riser_is_at_least_a_third_of_the_radius() -> Non
             ((0.0, y, side), (side, y + thick, side + long)),
             ((0.0, y, -long), (side, y + thick, 0.0)),
         ]
-    mesh = _boxes(((0.0, 0.0, 0.0), (side, side, side)), *ribs)
+    return _boxes(((0.0, 0.0, 0.0), (side, side, side)), *ribs)
+
+
+def test_the_first_number_for_a_riser_is_at_least_a_third_of_the_radius() -> None:
+    # Issue #2528: the roots of the ribs lie near the voxels and make the modulus of the block too
+    # small. A convex body that holds a ball of radius r has V/A >= r/3; the cube alone has 10 mm.
+    mesh = _cube_with_ribs(0.0015)
     casting = analyze_casting_model(mesh, 0.01)
-    (zone,) = analyze_hot_spots(casting, mesh).zones
+    result = analyze_hot_spots(casting, mesh)
+    (zone,) = result.zones
+    (block,) = block_moduli(result.hot_spots, mesh)
+    assert block.modulus_m is not None
+    assert zone.inscribed_radius_m / 3 > block.modulus_m
     warnings = {w.quantity: w for w in zone.warnings}
     walls = warnings[MODULUS_UNRESOLVED_WALLS_QUANTITY]
-    thick_part_m = warnings[ZONE_BLOCK_MODULUS_QUANTITY].value
-    assert thick_part_m is not None
-    assert zone.inscribed_radius_m / 3 > thick_part_m
     assert walls.value == pytest.approx(zone.inscribed_radius_m / 3)
     assert walls.message.startswith("size a riser for the casting from 8.333 mm or more, ")
-    # The warning of the whole casting has no other number for a riser.
+    # Neither the thick part nor the whole casting names another number for a riser.
+    assert ZONE_BLOCK_MODULUS_QUANTITY not in warnings
     (stored,) = (w for w in casting.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY)
     assert stored.value is None
+
+
+def test_a_zone_with_too_much_lost_metal_has_no_number_for_a_riser() -> None:
+    # Issue #2528: ribs of 3 mm without a voxel hold 130 of the 346 cm3. The values of such a grid
+    # say nothing: here they are too small, and for a housing they were three times too large.
+    mesh = _cube_with_ribs(0.003)
+    result = analyze_hot_spots(analyze_casting_model(mesh, 0.01), mesh)
+    (zone,) = result.zones
+    warnings = {w.quantity: w for w in zone.warnings}
+    unknown = warnings[MODULUS_FOR_RISER_UNKNOWN_QUANTITY]
+    assert unknown.value == pytest.approx(1.0 - 0.06**3 / mesh.volume_m3, rel=1e-3)
+    assert unknown.valid_max == VOLUME_DEVIATION_RTOL
+    assert unknown.message.startswith("size no riser for the casting on this voxel grid, ")
+    assert {MODULUS_UNRESOLVED_WALLS_QUANTITY, ZONE_BLOCK_MODULUS_QUANTITY}.isdisjoint(warnings)
+    # A finer grid gives the modulus of the thick part.
+    fine = analyze_hot_spots(analyze_casting_model(mesh, 0.0015), mesh)
+    quantities = {w.quantity for w in fine.zones[0].warnings}
+    assert MODULUS_FOR_RISER_UNKNOWN_QUANTITY not in quantities
+    assert ZONE_BLOCK_MODULUS_QUANTITY in quantities
 
 
 def test_a_lost_fin_on_a_small_zone_is_in_its_modulus_and_warns() -> None:

@@ -1431,7 +1431,8 @@ def _checked_routes(
 def _zone_moduli(
     hot_spots: HotSpotAnalysis, mesh: SurfaceMesh, reference_volume_m3: float | None
 ) -> tuple[RegionModulus, ...]:
-    """The zone moduli with the warnings that ``mrf hot-spots`` gives with them."""
+    """The zone moduli, with the same modulus for a riser in their warnings about unresolved walls
+    as ``mrf hot-spots``. The warning about thick parts is not among them."""
     parts = attribute_zones_and_blocks(hot_spots, mesh)
     moduli = zone_moduli(
         hot_spots,

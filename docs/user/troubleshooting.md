@@ -798,6 +798,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   voxel grid does not resolve ..." Walls thinner than a voxel are in the modulus with their metal and
   their surface, and a thick part beside them freezes later than that modulus says. Size the riser
   from the N of its zone or more, or give a finer spacing.
+- "Size no riser on this voxel grid, also not from the solidification modulus: N % of the metal has no
+  voxel ..." The grid is too coarse to tell the modulus of the thick part. Give a finer spacing.
 - "The solidification modulus may be too large: up to N % of its cooling surface has no voxel of the
   casting nearby ..." Walls thinner than a voxel are missing from the cooling area. The modulus can
   be up to N % lower than the value shown. Give a finer spacing.

@@ -152,6 +152,8 @@ from mrfoundry.analysis.zone_block import (
     block_moduli,
     block_modulus_warning,
     blocks_modulus_warning,
+    names_larger_riser_modulus,
+    riser_modulus_unknown,
     with_riser_moduli,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -405,6 +407,9 @@ def analyze_hot_spots(
     thick_moduli_m: dict[int, tuple[float, float]] = {}
     for modulus, block in zip(moduli, blocks, strict=True):
         zone_m, block_m = modulus.modulus_m, block.modulus_m
+        # One number for a riser per zone: none on a grid that cannot tell it, else the larger one.
+        if riser_modulus_unknown(hot_spots, modulus) or names_larger_riser_modulus(modulus, block):
+            continue
         warning = block_modulus_warning(modulus.region, zone_m, block_m)
         if warning is not None and zone_m is not None and block_m is not None:
             thick_parts[modulus.region] = warning

@@ -1493,6 +1493,18 @@ def test_the_warning_of_a_casting_with_one_zone_is_listed_once(window: MainWindo
     assert _warning_items(panel.warnings_label.text()) == items
 
 
+def test_a_zone_without_a_modulus_for_a_riser_has_the_warning_sign(window: MainWindow) -> None:
+    # Issue #2528: more than 30 % of the metal is in fins of 3 mm that have no voxel of 10 mm.
+    block = ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06))
+    fins = [((0.06, y, 0.0), (0.16, y + 0.003, 0.06)) for y in (0.0085, 0.0185, 0.0285, 0.0385)]
+    fins += [((-0.1, y, 0.0), (0.0, y + 0.003, 0.06)) for y in (0.0085, 0.0185, 0.0285, 0.0385)]
+    panel = _zones_of(window, (block, *fins), 10.0)
+    item = panel.zone_table.item(0, 5)
+    assert item is not None
+    assert item.text().endswith(" \u26a0")
+    assert "Size no riser on this voxel grid" in item.toolTip()
+
+
 def test_a_modulus_that_is_too_small_for_a_riser_has_the_warning_sign(window: MainWindow) -> None:
     # Issue #2528: V/A counts the fin, and the block freezes later than that.
     block = ((0.0, 0.0, 0.0), (0.05, 0.06, 0.06))

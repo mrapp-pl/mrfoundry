@@ -794,6 +794,8 @@ def _zone_line(row: ZoneRow) -> str:
         f"M thick part = {row.thick_part_modulus_mm} mm, " if row.thick_part_modulus_mm else ""
     )
     riser = f"M for a riser >= {row.riser_modulus_mm} mm, " if row.riser_modulus_mm else ""
+    if row.riser_modulus_unknown:
+        riser = "M not for a riser (see the warning), "
     undecided = (
         f"V undecided = {row.undecided_percent} % (could be in: {row.undecided_with}), "
         if row.undecided_percent
