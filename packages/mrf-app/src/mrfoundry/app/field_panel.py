@@ -111,6 +111,7 @@ from mrfoundry.core.units import (
     display_zero,
     format_significant,
     m_to_mm,
+    mm_to_m,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning
 from mrfoundry.mesh.fill_check import (
@@ -372,10 +373,11 @@ def format_spacing_range_mm(
 
 _SECTION_SHARE: Final = re.compile(
     r"\((?P<share>[\d.]+)% of the surface lies on sections thinner than "
-    r"(?P<thickness>[-+\d.e]+) m, at most (?P<limit>[\d.]+)% is tolerated\)"
+    r"(?P<thickness>[-+\d.e]+) (?P<unit>mm|m), at most (?P<limit>[\d.]+)% is tolerated\)"
 )
 """The part of the hidden-section warning that says how much of the surface is concerned
-(:attr:`mrfoundry.mesh.fill_check.SectionShare.limit_text`)."""
+(:attr:`mrfoundry.mesh.fill_check.SectionShare.limit_text`). Projects stored by an earlier version
+have the thickness in meters."""
 
 
 class FieldPanel(QDockWidget):
@@ -1019,12 +1021,14 @@ class FieldPanel(QDockWidget):
         found = _SECTION_SHARE.search(message)
         if found is None:
             return ""
+        thickness = float(found["thickness"])
+        thickness_m = mm_to_m(thickness) if found["unit"] == "mm" else thickness
         return " " + self.tr(
             "{share} % of the surface lies on sections thinner than {thickness} mm; at most "
             "{limit} % is tolerated."
         ).format(
             share=self.number(found["share"]),
-            thickness=self.mm(float(found["thickness"])),
+            thickness=self.mm(thickness_m),
             limit=self.number(found["limit"]),
         )
 

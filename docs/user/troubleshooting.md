@@ -220,8 +220,8 @@ line prints the reason itself after `error:`. The reason is one of:
 ### The model is 1000 times too large or too small
 
 - **You see:** in the Casting model panel "The model size is implausible for a casting; check the
-  length unit." On the command line: `warning: the model's bounding-box diagonal is ... m when
-  read in 'mm', outside the plausible range 0.001 m to 10 m; check the length unit of the file`.
+  length unit." On the command line: `warning: the model's bounding-box diagonal is ... mm when
+  read in 'mm', outside the plausible range 1 mm to 10000 mm; check the length unit of the file`.
 - **Cause:** an STL file has no unit, so the unit chosen in "STL unit" (or `--unit`; the default
   is mm) was wrong. The check accepts bounding-box diagonals from 1 mm to 10 m. That range is a
   software sanity limit, not a casting rule.
@@ -868,9 +868,11 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   coordinates of the model are so large compared with the voxel spacing that rounding them, as an
   STL file does, may change which voxels lie inside the solid. Move the model nearer the origin in
   CAD, export it again and create the project again.
-- "A section of about T mm next to a thicker one is not counted as a wall ..." Give the thinnest
-  wall if that section matters. When the warning also says how much of the surface lies on such
-  sections, a share just above the limit is a close case, and a small thin place can be the reason.
+- "A section of about T mm next to a thicker one is not counted as a wall ..." Nothing has
+  to be done when the grid has enough voxels across that section; `mrf analyze` then says so.
+  Otherwise give the thinnest wall if that section matters. When the warning also says how much of
+  the surface lies on such sections, a share just above the limit is a close case, and a small thin
+  place can be the reason.
 
 All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnings),
 [report.md](../report.md).

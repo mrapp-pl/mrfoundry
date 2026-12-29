@@ -151,6 +151,7 @@ from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
+from mrfoundry.core.units import m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import metal_bodies
@@ -178,6 +179,7 @@ from mrfoundry.mesh.resolution import (
     EXPLICIT_WALL_ADVICE,
     HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
+    hidden_section_warning_on,
     wall_count_band_voxels,
 )
 from mrfoundry.project import AnalysisWarning, LoadedProject, load_project
@@ -1461,19 +1463,23 @@ def _coarser_grid(
             "one; without that "
         )
     wanted_m, used_m = max(first.requested_spacing_m), grid.grid.max_spacing_m
+    used_text, wanted_text = outside_limit_texts(m_to_mm(used_m), m_to_mm(wanted_m), side="above")
     limited = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=CELL_LIMIT_QUANTITY,
         value=used_m,
         valid_range=ValidityRange(min=0.0, max=wanted_m, unit="m"),
         message=(
-            f"{limit} forces a voxel spacing of {used_m:.6g} m instead of {wanted_m:.6g} m"
+            f"{limit} forces a voxel spacing of {used_text} mm instead of {wanted_text} mm"
             f"{because}a finer one is not possible for this model"
         ),
     )
     # The wall comes from the first grid, so whether it is reliable does too.
+    # Whether a hidden section is resolved is told for the grid that is used.
     on_wall = [
-        w.model_copy(
+        hidden_section_warning_on(w, grid.grid.spacing_m, finer_possible=False)
+        if w.quantity == HIDDEN_SECTION_QUANTITY
+        else w.model_copy(
             update={"message": w.message.replace(EXPLICIT_INPUT_ADVICE, EXPLICIT_WALL_ADVICE)}
         )
         for w in first.warnings
