@@ -20,6 +20,7 @@ import gc
 import importlib.util
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -308,7 +309,7 @@ def child_jobs_in_thread(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
     """
     if request.node.get_closest_marker("real_child_process") is not None:
         return
-    from mrfoundry.app import child_jobs
+    from mrfoundry.app import child_jobs, solidification_job, solidification_preview
 
     class Report:
         def __init__(self, job: child_jobs.ChildJob[Any], report_stage: Callable[[str], None]):
@@ -320,12 +321,18 @@ def child_jobs_in_thread(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
         def wait_for_go_ahead(self) -> None:
             self._job._save_allowed = True
 
+        def temporary_path(self, _path: str) -> None:
+            """Only for the parent of a killed child process, which removes what is left."""
+
     def run(job: child_jobs.ChildJob[Any], report_stage: Callable[[str], None]) -> Any:
         return job._job(Report(job, report_stage), *job._args)
 
     monkeypatch.setattr(child_jobs.ChildJob, "_run", run)
     # It adds an audit hook, which would stay for the whole test run.
-    monkeypatch.setattr(child_jobs, "_name_temporary_paths", lambda _report, _project: None)
+    for module in (child_jobs, solidification_job, solidification_preview):
+        monkeypatch.setattr(module, "_name_temporary_paths", lambda _report, _project: None)
+    # A job sets it for its process.
+    monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
