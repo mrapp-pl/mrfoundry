@@ -944,6 +944,10 @@
         <translation>Strefy przy h</translation>
     </message>
     <message>
+        <source>The check finds the zones at h again, so for an analysis that another version stored the numbers can differ from those of the zone table</source>
+        <translation>Sprawdzenie wyznacza strefy przy h ponownie, więc dla analizy zapisanej w innej wersji numery mogą się różnić od numerów w tabeli stref</translation>
+    </message>
+    <message>
         <source>Zones at h/2</source>
         <translation>Strefy przy h/2</translation>
     </message>

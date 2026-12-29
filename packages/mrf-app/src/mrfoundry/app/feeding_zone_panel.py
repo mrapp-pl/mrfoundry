@@ -1785,7 +1785,13 @@ class FeedingZonePanel(QDockWidget):
             "other zones; the note then gives it"
         )
         headers = [
-            (self.tr("Zones at h"), ""),
+            (
+                self.tr("Zones at h"),
+                self.tr(
+                    "The check finds the zones at h again, so for an analysis that another "
+                    "version stored the numbers can differ from those of the zone table"
+                ),
+            ),
             (
                 self.tr("Zones at h/2"),
                 self.tr("The numbers of the same zones on the grid with half the voxel spacing"),

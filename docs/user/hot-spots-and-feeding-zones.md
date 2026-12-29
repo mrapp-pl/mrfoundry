@@ -696,9 +696,9 @@ opens at the bottom of the window. It shows:
   (the number of warnings of the zone). The columns are those of
   [How to read the table](#how-to-read-the-table); a value that does not exist is an em dash.
   The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Większy o najwyżej (mm)", "Wysokość
-  maksimum (mm)",
-  "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia. When it is not known
-  how much larger the radius can be, that column has em dashes and a line below the table says why:
+  maksimum (mm)", "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia. When
+  it is not known how much larger the radius can be, that column has em dashes and a line below the
+  table says why:
   "Uncertainty of r not known: the distances were not measured to the surface." or "Uncertainty of r not
   known for this analysis: it was stored by another version of mrFOUNDRY, or with another surface or size
   of the model.";
@@ -749,7 +749,8 @@ result (see [Not yet](#not-yet)). New zones remove both results too.
   em dash when the two zones do not touch on that grid. The change is that of the widest way between
   the zones; when it leads through other zones, the note gives it: "Widest way between the zones: N
   mm at h, N mm at h/2." The note is "Joined on one grid only." or "No limit is known." when there is
-  no limit. A casting with many necks has a long table, which scrolls by itself.
+  no limit. The check finds the zones at h again, so for an analysis that another version stored their
+  numbers can differ from those of the zone table. A casting with many necks has a long table, which scrolls by itself.
   The status bar shows the stage of the job.
 - **Feeding routes** (Polish: "Drogi zasilania") needs at least one row chosen in the zone
   table; several rows can be chosen (Ctrl+click). The chosen zones are the riser zones;
