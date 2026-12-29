@@ -650,7 +650,8 @@ def test_convergence_prints_h_and_half_h(
         "result: converged: every hot spot has a counterpart on the other grid and its "
         "position is within its offset limit (the shift can exceed the limit where the "
         "geometry does not fix one position); the necks change by no more than their limits, "
-        "which does not show that a radius is accurate (see the true radius that each grid allows)",
+        "which does not show that a radius is accurate (see the true radius that each grid "
+        "allows) (the grid at h has 1 warning)",
     ]
     assert "zones: 2" in out
     assert not any(line.startswith("feeding routes") for line in out)
@@ -895,7 +896,7 @@ def test_a_route_that_depends_on_the_grid_is_printed(
     assert cli.main(args) == cli.EXIT_OK
     captured = capsys.readouterr()
     out = captured.out.splitlines()
-    assert any(line.startswith("result: converged") for line in out)
+    assert any(line.startswith("result: no difference found") for line in out)
     assert any("route 4 -> 1 -> 3 at h, 4 -> 3 at h/2 (zone numbers at h)" in line for line in out)
     assert out[-1] == "route result: not converged: the feeding depends on the grid (zones: 4)"
     last = _warning_lines(captured.err)[-1]
@@ -907,12 +908,12 @@ def test_routes_that_cannot_be_compared_are_said_so(capsys: pytest.CaptureFixtur
     result = FeedingRouteComparison(
         riser_zones=(3,), fine=None, routes=(), unmatched_zones=(), not_compared="reason"
     )
-    _print_route_comparison(result, sys.stdout)
+    _print_route_comparison(result, sys.stdout, confirmed=True)
     assert capsys.readouterr().out == "route result: not compared: reason\n"
     result = dataclasses.replace(
         result, not_compared=None, unmatched_zones=(2,), unmatched_fine_zones=(5,)
     )
-    _print_route_comparison(result, sys.stdout)
+    _print_route_comparison(result, sys.stdout, confirmed=True)
     assert capsys.readouterr().out.splitlines() == [
         "unmatched route: zone 2 at h has no counterpart at h/2",
         "unmatched route: zone 5 at h/2 has no counterpart at h",
@@ -1062,7 +1063,14 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
 
 def _printed_convergence(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> list[str]:
     study = SimpleNamespace(coarse=coarse, fine=fine)
-    result = SimpleNamespace(comparison=compare_hot_spots(coarse, fine), study=study, fine=fine)
+    result = SimpleNamespace(
+        comparison=compare_hot_spots(coarse, fine),
+        study=study,
+        fine=fine,
+        is_confirmed=True,
+        grid_warnings=((), ()),
+        doubtful_warnings=(),
+    )
     out = io.StringIO()
     _print_convergence(result, out)  # type: ignore[arg-type]
     return [line for line in out.getvalue().splitlines() if "neck" in line]
@@ -1215,3 +1223,50 @@ def test_undecided_lines_come_only_with_one_warning_for_all() -> None:
     assert _undecided_lines(collected) == [  # type: ignore[arg-type]
         "undecided: zone 3 at h/2: 24 % of V (could be in: 1, 2)"
     ]
+
+
+def test_fields_that_do_not_measure_the_same_are_not_called_converged(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from mrfoundry.analysis.edt_field import DistanceReference
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+    from mrfoundry.app.cli_hot_spots import _print_convergence
+    from mrfoundry.geometry import t0
+
+    result = hot_spot_convergence(t0.cube(0.06).mesh, 0.005)
+    assert result.is_confirmed
+    fine = result.study.fine
+    (other,) = set(DistanceReference) - {fine.field.reference}
+    field = dataclasses.replace(fine.field, reference=other)
+    study = dataclasses.replace(result.study, fine=dataclasses.replace(fine, field=field))
+    _print_convergence(dataclasses.replace(result, study=study), sys.stdout)
+    assert (
+        "result: no difference found, but not confirmed, because of the warning that the two "
+        "fields are not measured to the same thing: every hot spot"
+    ) in capsys.readouterr().out
+
+
+def test_grids_that_agree_but_warn_are_not_called_converged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #2208: a T junction next to a boss is missing on both grids. Only the grid at h/2 warns
+    # about a maximum that it does not resolve.
+    boxes = (
+        ((0.0, 0.0, 0.0), (0.3, 0.06, 0.02)),
+        ((0.0, 0.0, -0.01), (0.04, 0.06, 0.03)),
+        ((0.19, 0.0, 0.0), (0.21, 0.06, 0.1)),
+    )
+    model, project = tmp_path / "junction.stl", tmp_path / "junction.mrcast"
+    boxes_union_mesh(boxes).export(model)
+    assert cli.main(["import", str(model), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", "5"]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    printed = capsys.readouterr()
+    assert "hot spots: 1 at h, 1 at h/2, 1 matched" in printed.out
+    (verdict,) = (line for line in printed.out.splitlines() if line.startswith("result: "))
+    assert verdict.startswith(
+        "result: no difference found, but not confirmed, because of 1 warning about the grid at "
+        "h/2: every hot spot has a counterpart"
+    )
+    assert "warning: at h/2: the zone of hot spot 1 holds 1 maxima" in printed.err
