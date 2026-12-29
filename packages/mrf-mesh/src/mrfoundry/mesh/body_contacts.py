@@ -95,10 +95,14 @@ _COPLANAR_ANGLE_RAD: Final = 2e-3
 """Neighboring triangles with a smaller angle between their normals are parts of one flat facet. A
 numerical parameter."""
 
-_CURVED_ANGLE_RAD: Final = math.radians(31.0)
-"""Neighboring facets with a smaller angle between their normals can stand for a curved surface. It
-is just above the angle of the default STEP import (0.5 rad) and leaves out a chamfer of 45 degrees.
-A numerical parameter."""
+_ROUNDED_ANGLE_RAD: Final = 0.05
+"""The same for triangles so small that the rounding of their corners can tilt them. A numerical
+parameter."""
+
+_CURVED_ANGLE_RAD: Final = math.radians(41.0)
+"""Neighboring facets with a smaller angle between their normals can stand for a curved surface: a
+cylinder of 9 facets or more. It leaves out a chamfer of 45 degrees, and with it a cylinder of 8
+facets. A numerical parameter."""
 
 _CURVED_AREA_RATIO: Final = 5.0
 """Neighboring facets of one curved surface have areas within this ratio. A flat face beside a
@@ -274,7 +278,7 @@ def _pair_gaps(
         for k, row in zip(ends, rows, strict=True):
             triangles_m = parts[k].triangles_m
             assert triangles_m is not None
-            slit_m += _facet_slit_m(triangles_m)[row]
+            slit_m += _facet_slit_m(triangles_m, ROUNDING_GAP_VOXELS * float(spacing.min()))[row]
         wide |= narrow & (distance_m > slit_m)
     names = (parts[i].name, parts[j].name)
     kinds: list[tuple[float, bool, NDArray[np.bool_]]] = [
@@ -421,11 +425,12 @@ def _facing(one: BodyPart, other: BodyPart, spacing: NDArray[np.float64]) -> _Fa
     )
 
 
-def _facet_slit_m(triangles_m: NDArray[np.float64]) -> NDArray[np.float64]:
+def _facet_slit_m(triangles_m: NDArray[np.float64], rounding_m: float = 0.0) -> NDArray[np.float64]:
     """How far the curved surface that each triangle of a body stands for can lie from it.
 
-    Triangles in one plane are first put together to a facet, and slivers to the facet across their
-    longest side. Two facets stand for a curved surface when the angle ``a`` between them is below
+    Triangles in one plane, up to a rounding of the corners by ``rounding_m``, are first put
+    together to a facet, and slivers no deeper than that to the facet across their longest side.
+    Two facets stand for a curved surface when the angle ``a`` between them is below
     :data:`_CURVED_ANGLE_RAD` and their areas ``A`` and ``B`` are within
     :data:`_CURVED_AREA_RATIO`. With the length ``l`` of their common edge, the width of the first
     is at most ``w = 2 A / l`` (a triangle; a strip is half as wide). It is the chord of an arc of
@@ -444,7 +449,9 @@ def _facet_slit_m(triangles_m: NDArray[np.float64]) -> NDArray[np.float64]:
     sides_m = np.linalg.norm(np.roll(triangles_m, -1, axis=1) - triangles_m, axis=2)
     longest = np.argmax(sides_m, axis=1)
     contact_m = CONTACT_FRACTION * float(np.linalg.norm(np.ptp(corners, axis=0)))
-    sliver = double_area <= contact_m * sides_m.max(axis=1)
+    longest_m = sides_m.max(axis=1)
+    height_m = double_area / np.where(longest_m == 0.0, 1.0, longest_m)
+    sliver = height_m <= max(contact_m, rounding_m)
 
     # Pairs of triangles that share an edge.
     ends = np.sort(np.stack([faces, np.roll(faces, -1, axis=1)], axis=2).reshape(-1, 2), axis=1)
@@ -455,7 +462,13 @@ def _facet_slit_m(triangles_m: NDArray[np.float64]) -> NDArray[np.float64]:
     one, other, length_m = a // 3, b // 3, sides_m.ravel()[a]
 
     in_plane = np.einsum("ij,ij->i", normals[one], normals[other])
-    joined = in_plane >= math.cos(_COPLANAR_ANGLE_RAD)
+    between = np.arccos(np.clip(in_plane, -1.0, 1.0))
+    joined = between <= _COPLANAR_ANGLE_RAD
+    # Rounding tilts each of the two by up to its depth over its height. Facets of a curve that this
+    # joins have an arc far below the rounding.
+    joined |= (between <= _ROUNDED_ANGLE_RAD) & (
+        between * np.minimum(height_m[one], height_m[other]) <= 2.0 * rounding_m
+    )
     joined &= ~(sliver[one] | sliver[other])
     joined |= sliver[one] & (longest[one] == a % 3)
     joined |= sliver[other] & (longest[other] == b % 3)

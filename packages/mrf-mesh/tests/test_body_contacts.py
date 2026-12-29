@@ -186,11 +186,32 @@ def test_facets_cut_into_coplanar_triangles_give_no_warning(
     assert not _found(_domain(casting, _from("neck", RISER, _split(neck, times))))
 
 
-def test_a_sliver_between_two_facets_does_not_make_them_flat() -> None:
+@pytest.mark.parametrize(("radius_mm", "sections"), [(5, 9), (5, 10), (8, 11)])
+def test_a_neck_with_few_facets_in_its_hole_gives_no_warning(radius_mm: int, sections: int) -> None:
+    radius_m = radius_mm / 1e3
+    hole = trimesh.creation.annulus(radius_m, radius_m + 0.03, 0.05, sections=sections)
+    neck = _cylinder(radius_m, 0.05, sections, np.pi / sections)
+    assert not _found(_domain(_from("casting", CASTING, hole), _from("neck", RISER, neck)))
+
+
+@pytest.mark.parametrize("times", [1, 3])
+def test_facets_cut_into_triangles_with_rounded_corners_give_no_warning(times: int) -> None:
+    def rounded(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+        mesh = _split(mesh, times)
+        return trimesh.Trimesh(np.round(mesh.vertices, 5), mesh.faces, process=False)
+
+    hole = trimesh.creation.annulus(0.035, 0.065, 0.05, sections=30)
+    neck = _cylinder(0.035, 0.05, 24, 0.1)
+    casting = _from("casting", CASTING, rounded(hole))
+    assert not _found(_domain(casting, _from("neck", RISER, rounded(neck))))
+
+
+@pytest.mark.parametrize("depth_m", [0.0, 1e-6, 5e-6])
+def test_a_sliver_between_two_facets_does_not_make_them_flat(depth_m: float) -> None:
     # A square in the plane z = 0 beside one that is turned by 20 degrees, with a sliver between.
     slope = np.array([np.cos(np.radians(20)), 0.0, np.sin(np.radians(20))]) * 0.01
     a, b, c, d = np.array([(-0.01, 0, 0), (0, 0, 0), (0, 0.01, 0), (-0.01, 0.01, 0)])
-    middle = (b + c) / 2
+    middle = (b + c) / 2 - (depth_m, 0, 0)
     e, f = b + slope, c + slope
     plain = np.array([(a, b, d), (b, c, d), (b, e, c), (e, f, c)])
     with_sliver = np.array(
@@ -199,7 +220,7 @@ def test_a_sliver_between_two_facets_does_not_make_them_flat() -> None:
     expected = body_contacts._facet_slit_m(plain)
     assert expected == pytest.approx(expected[0])
     assert expected[0] > 0.5 * 0.01 * np.tan(np.radians(20) / 4)  # the height of the arc
-    assert body_contacts._facet_slit_m(with_sliver) == pytest.approx(expected[0])
+    assert body_contacts._facet_slit_m(with_sliver, 1e-5) == pytest.approx(expected[0], rel=0.01)
 
 
 @pytest.mark.parametrize("angle_deg", [10.0, 20.0, 45.0])
