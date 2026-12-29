@@ -12,6 +12,7 @@ import pytest
 
 from mrfoundry.core.profile import profile_source_key
 from mrfoundry.core.validity import WarningCode
+from mrfoundry.rules.riser import required_riser_modulus_m
 from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
 
 
@@ -354,3 +355,24 @@ def test_check_finite_rejects_a_numpy_timedelta_as_not_a_number() -> None:
     # error is the TypeError of any other non-number, not float()'s own message.
     with pytest.raises(TypeError, match=r"^x must be a number, got timedelta64$"):
         check_finite(np.timedelta64(1, "s"), name="x")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("key", ["TODO", "todo", "Unknown", "TBD", "?", "???", "-", "unknown?"])
+def test_a_key_that_stands_for_no_source_is_left_out(key: str) -> None:
+    # Issue #246: such a key switched off the missing_source warning.
+    assert check_source_keys((key,), parameter="margin") == ()
+    assert check_source_keys(("Smith2001", key), parameter="margin") == ("Smith2001",)
+
+
+@pytest.mark.parametrize("key", ["unknown2020", "Todorov1999", "none", "x-y", "Müller2001"])
+def test_a_key_that_only_contains_such_a_word_is_kept(key: str) -> None:
+    assert check_source_keys((key,), parameter="margin") == (key,)
+
+
+def test_a_riser_margin_with_a_placeholder_key_has_the_missing_source_warning() -> None:
+    placeholder, none = (
+        required_riser_modulus_m(0.02, margin=1.2, basis="modulus", source_keys=keys)
+        for keys in (("TODO",), ())
+    )
+    assert placeholder == none
+    assert [warning.code for warning in placeholder.warnings] == [WarningCode.MISSING_SOURCE]
