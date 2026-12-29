@@ -17,6 +17,7 @@ from mrfoundry.report.gating_words import (
     WARNING_CODE_WORDS,
 )
 from mrfoundry.rules.gating import FilterCriterion, GatingElement, MassBasis, MoldClass, SystemType
+from mrfoundry.workflow import gating as gating_workflow
 
 
 @pytest.mark.parametrize(
@@ -38,3 +39,8 @@ def test_every_identifier_has_its_own_words(words: Mapping[str, str], names: Ite
     assert set(words) == set(names)
     assert len(set(words.values())) == len(words)
     assert not any("_" in text for text in words.values())
+
+
+def test_the_warning_about_the_head_method_has_the_words_of_the_inputs() -> None:
+    """``mrf-workflow`` cannot import the words of this package, so it has a copy (#2778)."""
+    assert gating_workflow._HEAD_METHOD_WORDS == HEAD_METHOD_WORDS
