@@ -1047,6 +1047,14 @@
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne.</translation>
     </message>
     <message>
+        <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers.</source>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości.</translation>
+    </message>
+    <message>
+        <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers. Run the analysis again.</source>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
         <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>

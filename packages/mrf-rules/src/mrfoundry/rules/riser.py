@@ -43,6 +43,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict
 
 from mrfoundry.core.limit_text import at_least_text, distinct_texts, value_text
+from mrfoundry.core.units import m3_to_cm3
 from mrfoundry.core.validity import (
     Result,
     RuleWarning,
@@ -667,8 +668,8 @@ def riser_feed_volume_check(
                 f"{value_text(beta, efficiency)}"
             )
         else:
-            remedy = f"the riser needs at least {at_least_text(minimum)} m3"
-        available_text, required_text = distinct_texts(available, required)
+            remedy = f"the riser needs at least {at_least_text(m3_to_cm3(minimum))} cm3"
+        available_text, required_text = distinct_texts(m3_to_cm3(available), m3_to_cm3(required))
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -676,8 +677,8 @@ def riser_feed_volume_check(
                 value=available / required,
                 valid_range=FEED_VOLUME_RATIO_RANGE,
                 message=(
-                    f"the riser can give {available_text} m3 but the fed zone and the riser "
-                    f"need {required_text} m3; {remedy}"
+                    f"the riser can give {available_text} cm3 but the fed zone and the riser "
+                    f"need {required_text} cm3; {remedy}"
                 ),
             )
         )

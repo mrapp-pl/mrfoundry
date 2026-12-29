@@ -28,6 +28,7 @@ from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
     HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
     WallEstimate,
@@ -143,7 +144,7 @@ def test_the_warnings_about_the_estimate_name_the_spacing_only_when_it_can_be_fi
 ) -> None:
     estimate = WallEstimate(
         max_distance_m=0.02,
-        spacing_m=0.001,
+        spacing_m=0.0025,  # 3.2 voxels across the hidden section
         thickness_m=0.04,
         hidden_max_distance_m=0.004,
         hidden_thickness_m=0.008,
@@ -175,11 +176,14 @@ SHORT_WEB = _mesh(
 @pytest.mark.parametrize(
     ("mesh", "max_cells", "share"), [(LOW_BOSS, 50_000, False), (SHORT_WEB, 10_000, True)]
 )
-def test_a_section_that_is_not_counted_at_the_cell_limit_asks_only_for_the_wall(
+def test_a_section_that_is_not_counted_at_the_cell_limit_does_not_ask_for_a_finer_grid(
     mesh: SurfaceMesh, max_cells: int, share: bool
 ) -> None:
     limited = generate_voxel_grid(mesh, max_cells=max_cells)
-    messages = {w.quantity: w.message for w in limited.warnings}
-    assert set(messages) == {CELL_LIMIT_QUANTITY, HIDDEN_SECTION_QUANTITY}
-    assert ("% of the surface" in messages[HIDDEN_SECTION_QUANTITY]) == share
-    assert messages[HIDDEN_SECTION_QUANTITY].endswith(EXPLICIT_WALL_ADVICE)
+    warnings = {w.quantity: w for w in limited.warnings}
+    assert set(warnings) == {CELL_LIMIT_QUANTITY, HIDDEN_SECTION_QUANTITY}
+    hidden = warnings[HIDDEN_SECTION_QUANTITY]
+    assert ("% of the surface" in hidden.message) == share
+    # 16 and 5 voxels across the section, so the warning asks for nothing (issue #3044).
+    assert hidden.message.endswith(SECTION_RESOLVED)
+    assert EXPLICIT_INPUT_ADVICE not in hidden.message

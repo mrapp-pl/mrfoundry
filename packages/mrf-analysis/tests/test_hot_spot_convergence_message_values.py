@@ -10,10 +10,10 @@ from mrfoundry.analysis.hot_spots import HotSpot, find_hot_spots
 from mrfoundry.mesh import VoxelGrid
 
 CASES = [
-    (0.006, 0.005, ("0.006", "0.005")),
-    (0.0050000004, 0.005, ("0.0050000004", "0.005")),
+    (0.006, 0.005, ("6", "5")),
+    (0.0050000004, 0.005, ("5.0000004", "5")),
     # Six digits write this limit above the distance.
-    (0.0012345691, 0.0012345678, ("0.00123457", "0.001234568")),
+    (0.0012345691, 0.0012345678, ("1.23457", "1.234568")),
 ]
 
 
@@ -32,8 +32,8 @@ def test_an_offset_beyond_its_limit_reads_beyond_it(
     spot = _spot()
     warning = _position_warning(spot, spot, 0.007, offset_m, limit_m)
     assert warning is not None
-    assert f"but lies {texts[0]} m from the position region" in warning.message
-    assert f"beyond the {texts[1]} m that the two voxel sizes allow" in warning.message
+    assert f"but lies {texts[0]} mm from the position region" in warning.message
+    assert f"beyond the {texts[1]} mm that the two voxel sizes allow" in warning.message
     assert _position_warning(spot, spot, 0.007, limit_m, limit_m) is None
 
 
@@ -45,6 +45,6 @@ def test_a_hot_spot_beyond_the_match_tolerance_reads_beyond_it(
     unmatched = _unmatched("coarse", _spot(), 0.0, np.array([distance_m]), (tolerance_m,))
     assert unmatched.nearest_tolerance_m == tolerance_m
     assert (
-        f"is {texts[0]} m away, beyond the match tolerance of {texts[1]} m"
+        f"is {texts[0]} mm away, beyond the match tolerance of {texts[1]} mm"
         in unmatched.warning.message
     )
