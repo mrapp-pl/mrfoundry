@@ -603,6 +603,42 @@ class MaterialBoundary:
         off: NDArray[np.float64] = points + self._mesh.contact_tolerance_m * away
         return off
 
+    def has_material(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """Whether there is material just off the triangle of each point, on either side.
+
+        There is none at a part that is turned inside out, and none where a face of a void lies in
+        another void or outside its body: no voxel grid, however fine, has metal next to such a face
+        (issue #2751). A wall thinner than the offset of the test points is not seen.
+        The arguments and errors are those of a call of the object. Always true where that test
+        takes every point for a point of the boundary without looking.
+        """
+        points = np.asarray(points_m, dtype=np.float64)
+        _require_finite(points, "points")
+        weights = self._weights
+        found = np.ones(len(points), dtype=bool)
+        if weights is None or len(points) == 0:
+            return found
+        points = self._off_the_edges(points, face_index)
+        off = self._off_the_material(points, face_index, weights)
+        empty = np.flatnonzero(self._material_count(2.0 * points - off) <= 0)
+        found[empty] = self._material_count(off[empty]) > 0
+        return found
+
+    def _off_the_edges(
+        self, points: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.float64]:
+        """The points moved toward the centroid of their triangle by the contact tolerance, at most
+        half of the way. Beside a point on an edge of a body, the test point lies in the plane of
+        the face beyond the edge, where its ray can miss the metal."""
+        toward = self._mesh.vertices_m[self._mesh.faces[face_index]].mean(axis=1) - points
+        distance = np.linalg.norm(toward, axis=1)
+        distance[distance == 0.0] = 1.0  # a point at the centroid stays there
+        step = np.minimum(self._mesh.contact_tolerance_m / distance, 0.5)
+        moved: NDArray[np.float64] = points + step[:, None] * toward
+        return moved
+
     def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
         count = np.zeros(len(points), dtype=np.int64)
         for role_sign, geometry in self._shells:

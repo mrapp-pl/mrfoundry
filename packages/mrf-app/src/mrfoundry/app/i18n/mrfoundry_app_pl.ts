@@ -1111,6 +1111,10 @@
         <translation>Żaden środek woksela nie leży wewnątrz bryły; rozmiar woksela jest zbyt duży.</translation>
     </message>
     <message>
+        <source>The thinnest-wall estimate is unreliable: the cell limit stopped the refinement of the voxel grid. Give the thinnest wall thickness explicitly.</source>
+        <translation>Szacunek najcieńszej ścianki jest niepewny: limit liczby komórek zatrzymał zagęszczanie siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined. Give the thinnest wall thickness or the voxel spacing explicitly.</source>
         <translation>Szacunek najcieńszej ścianki jest niepewny: nie ustalił się przy zagęszczaniu siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki albo rozmiar woksela.</translation>
     </message>
@@ -1541,6 +1545,10 @@
     <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>Up to {share} % of the cooling surface of the solidification modulus has no voxel of the casting nearby and is not counted, because it has no metal on either side, whatever the voxel spacing: a part of the model is turned inside out, voids overlap, or a void reaches the outside of its body. The modulus is wrong where a part is turned inside out. Repair such a part in CAD.</source>
+        <translation>Do {share} % powierzchni oddawania ciepła modułu krzepnięcia nie ma w pobliżu woksela odlewu i nie jest liczone, bo nie ma tam metalu po żadnej stronie, niezależnie od rozmiaru woksela: część modelu jest wywrócona na drugą stronę, pustki nachodzą na siebie albo pustka sięga na zewnątrz swojej bryły. Moduł jest błędny tam, gdzie część jest wywrócona na drugą stronę. Popraw taką część w programie CAD.</translation>
     </message>
     <message>
         <source>The solidification modulus is unreliable: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted. The triangles of the model are not consistently oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, and the modulus can be too large or too small. Repair the orientation in CAD.</source>

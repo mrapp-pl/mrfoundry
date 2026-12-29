@@ -255,14 +255,17 @@ line prints the reason itself after `error:`. The reason is one of:
   closed cavity inside a body is a separate shell too, so N can be larger than the number of
   bodies.
 
-Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
-riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
-one among them gives the "closed but its normals point inwards" warning below. Overlapping bodies
-that share an edge, such as two bars of a frame that meet at a corner, are checked one by one, too,
-and give the warning about bodies that overlap. Three cases are still reported only as not
-watertight, although each body is closed: the same body stored twice, an inverted body that shares a
-whole face with another one, and overlapping bodies that share all edges around a face, such as two
-cylinders of different height on the same base circle. Join such bodies into one in CAD. See [Warnings](../desktop-app.md#warnings).
+Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
+are checked for watertightness one by one, so they do not cause this warning; an inverted one among
+them gives the "closed but its normals point inwards" warning below. The same holds for voids that
+meet, such as two cores that share a whole face. Overlapping bodies that share an edge, such as two
+bars of a frame that meet at a corner, are checked one by one, too, and give the warning about
+bodies that overlap. Some models are still reported only as not watertight, although each body and
+void is closed: the same body or void stored twice, an inverted body that shares a whole face with a
+correct one, overlapping bodies that share all edges around a face, such as two cylinders of
+different height on the same base circle, and a few models in which several bodies and several voids
+touch each other. Join such bodies, or such voids, into one in CAD. See
+[Warnings](../desktop-app.md#warnings).
 
 ### Other import warnings
 
@@ -319,7 +322,9 @@ column):
   instead of 16 s with 870,000, with up to twice the memory. With many long, narrow triangles it
   takes far longer still: 25 s with 15,000 triangles. A part can also be turned inside out, for
   example a sweep that twists over; its volume is then subtracted, and the analysis leaves that part
-  out, so the modulus is wrong. A finer voxel spacing does not bring it back. Join the parts into
+  out, so the modulus is wrong. A finer voxel spacing does not bring it back, and the automatic
+  spacing does not try. A warning then says how much of the cooling surface has no metal on either
+  side. Join the parts into
   one solid in CAD (a Boolean union, not only a common file), or repair the twisted part, and import
   the model again. The command line says how much volume counts wrongly. A crossing is not reported
   when it is smaller than 0.1 % of the volume of the body and also thinner than 0.5 % of its
@@ -724,7 +729,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   such a fine grid: close it in CAD.
 - "The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined.
   Give the thinnest wall thickness or the voxel spacing explicitly." Tick one of them in
-  "Analysis resolution".
+  "Analysis resolution". When the cell limit set the grid, the text is "The thinnest-wall estimate is
+  unreliable: the cell limit stopped the refinement of the voxel grid. Give the thinnest wall
+  thickness explicitly.", because a finer spacing is not possible there.
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
@@ -795,10 +802,15 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   too large or too small. Repair the orientation in CAD, see
   [Other import warnings](#other-import-warnings). A finer spacing does not fill an overlap; it only
   brings back walls thinner than a voxel.
+- "Up to N % of the cooling surface of the solidification modulus has no voxel of the casting nearby
+  and is not counted, because it has no metal on either side, ..." A finer spacing does not
+  change this. If a part of the model is turned inside out, the modulus is wrong there: repair the
+  part in CAD, see [Other import warnings](#other-import-warnings). Where voids overlap, or a void
+  reaches the outside of its body, that surface does not cool the casting, and leaving it out is right.
 - "N % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid
   joins. ..." The program cannot tell a real narrow gap from two bodies that touch along a curved
   face, such as a round neck in its hole, so it gives two moduli. If the gap is real, the modulus
-  shown is right. If the bodies touch there, the one shown is too small: 18 % for a neck of 35 mm
+  shown is right, as far as the gap is concerned. If the bodies touch there, the one shown is too small: 18 % for a neck of 35 mm
   radius in a 50 mm plate. The other one leaves out that area. It is no limit: it is too large if
   some of the gaps are real, and too small if parts of them are wider than a voxel, as on a coarse
   STL file or a fine grid. Do not size a riser by either. Join the bodies into one in the CAD
@@ -816,8 +828,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The surface of the casting is large for this voxel spacing: ..." The area of a small feeding zone
   and its modulus are less certain. A finer spacing does not help; a coarser one
   removes the warning, but the borders are then as coarse as its voxels.
-- "The solidification modulus is undefined: ..." The region has no voxel or touches no casting
-  surface.
+- "The solidification modulus is undefined: ..." The casting or the zone has no voxel or
+  touches no casting surface.
 - "No voxel center lies inside the solid; the spacing is too coarse."
 - "The model lies far from the origin compared with the voxel spacing: ..." The
   coordinates of the model are so large compared with the voxel spacing that rounding them, as an

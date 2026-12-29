@@ -1447,6 +1447,31 @@ def _project_of(window: MainWindow, folder: Path, boxes: _Boxes, spacing_mm: flo
     _wait_idle(window)
 
 
+# Meters. A block with a fin of 1 mm that no voxel of 5 mm finds: one zone.
+_BLOCK_AND_FIN = (
+    ((0.0, 0.0, 0.0), (0.05, 0.06, 0.06)),
+    ((0.05, 0.0, 0.0306), (0.1, 0.06, 0.0316)),
+)
+
+
+def test_the_warning_of_a_casting_with_one_zone_is_listed_once(window: MainWindow) -> None:
+    """Also when an earlier version stored it and called the casting "region 1" (issue #2641)."""
+    panel = _zones_of(window, _BLOCK_AND_FIN, 5.0)
+    assert panel.analysis is not None
+    assert len(panel.analysis.zones) == 1
+    stored = panel._stored_warnings
+    old = tuple(
+        w.model_copy(update={"message": w.message.replace("of the casting has", "of region 1 has")})
+        for w in stored
+    )
+    assert old != stored
+    items = _warning_items(panel.warnings_label.text())
+    assert len(items) == len(stored)
+    assert not any("Zone 1" in item for item in items)
+    panel.set_analysis(panel.analysis, old)
+    assert _warning_items(panel.warnings_label.text()) == items
+
+
 def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWindow) -> None:
     """Issue #2262: the panel said "No warnings." although the grid had closed the gap."""
     panel = _zones_of(window, _TWO_CUBES, 4.5)

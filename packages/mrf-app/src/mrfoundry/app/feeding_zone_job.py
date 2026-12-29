@@ -31,7 +31,9 @@ watertight, or encloses no positive volume, gives the warning
 :data:`~mrfoundry.workflow.ZONE_REFERENCE_VOLUME_QUANTITY` instead; the unattributed-surface
 warning (:data:`~mrfoundry.analysis.modulus.MODULUS_UNATTRIBUTED_SURFACE_QUANTITY`, or
 :data:`~mrfoundry.analysis.modulus.MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY` when the
-triangles are not consistently oriented) can come too, and the one that the volume is counted
+triangles are not consistently oriented, or
+:data:`~mrfoundry.analysis.modulus.MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY` where the surface
+has no metal on either side) can come too, and the one that the volume is counted
 in whole voxels because the mesh is of another solid
 (:data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_COUNTED_QUANTITIES`). A mesh close enough
 to the one of the field can pass without any warning.
