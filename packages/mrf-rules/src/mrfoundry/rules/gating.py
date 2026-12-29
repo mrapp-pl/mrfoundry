@@ -60,7 +60,7 @@ from typing import Final, NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 
-from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.limit_text import distinct_texts, outside_limit_texts
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import (
     Result,
@@ -617,6 +617,7 @@ def effective_head_m(
 
     warnings: list[RuleWarning] = []
     if not 0.0 <= above <= height:
+        above_text, height_text, clamped_text = distinct_texts(above, height, top_above_gate_m)
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -624,14 +625,15 @@ def effective_head_m(
                 value=above,
                 valid_range=ValidityRange(min=0.0, max=height, unit="m"),
                 message=(
-                    f"the casting height above the gate level, {above} m, is outside "
-                    f"[0, {height}] m (the casting height) and was clamped to "
-                    f"{top_above_gate_m} m"
-                    + ("" if fills else ", the height of the part that fills")
+                    f"the casting height above the gate level, {above_text} m, is outside "
+                    f"[0, {height_text}] m (the casting height) and was clamped to "
+                    f"{clamped_text} m" + ("" if fills else ", the height of the part that fills")
                 ),
             )
         )
     if not fills:
+        head_text, above_text = distinct_texts(head, above)
+        filled_text, height_text = distinct_texts(filled_height_m, height)
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -639,15 +641,16 @@ def effective_head_m(
                 value=head,
                 valid_range=ValidityRange(min=above, max=math.inf, unit="m"),
                 message=(
-                    f"the metal head H = {head} m is below the casting height above the gate "
-                    f"level P = {above} m: the metal level is below the top of the casting, so "
-                    f"it cannot fill. It fills up to {filled_height_m} m of its height of "
-                    f"{height} m, and the effective head is that of this part"
+                    f"the metal head H = {head_text} m is below the casting height above the gate "
+                    f"level P = {above_text} m: the metal level is below the top of the casting, "
+                    f"so it cannot fill. It fills up to {filled_text} m of its height of "
+                    f"{height_text} m, and the effective head is that of this part"
                 ),
             )
         )
     if above > 0.0 and head / above < MIN_HEAD_RATIO:
         ratio = head / above
+        ratio_text, min_ratio_text = distinct_texts(ratio, MIN_HEAD_RATIO)
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -656,13 +659,14 @@ def effective_head_m(
                 valid_range=ValidityRange(min=MIN_HEAD_RATIO, max=math.inf, unit="1"),
                 message=(
                     f"the metal head over the casting height above the gate level, H / P = "
-                    f"{ratio}, is below {MIN_HEAD_RATIO}: with a metal level this low the "
+                    f"{ratio_text}, is below {min_ratio_text}: with a metal level this low the "
                     "effective head formula makes the choke of a casting with a constant "
                     "cross-section too small"
                 ),
             )
         )
     if riser_top is not None and not head > riser_top:
+        head_text, riser_top_text = distinct_texts(head, riser_top)
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -672,8 +676,8 @@ def effective_head_m(
                 # is the float below H.
                 valid_range=ValidityRange(min=0.0, max=math.nextafter(head, 0.0), unit="m"),
                 message=(
-                    f"the metal head H = {head} m does not exceed the highest riser top, "
-                    f"{riser_top} m above the gate level: the metal level is too low to fill "
+                    f"the metal head H = {head_text} m does not exceed the highest riser top, "
+                    f"{riser_top_text} m above the gate level: the metal level is too low to fill "
                     "the risers"
                 ),
             )
@@ -1376,6 +1380,7 @@ def ingate_velocities(
             )
         )
         if exceeds:
+            velocity_text, limit_text = distinct_texts(velocity, limit)
             warnings.append(
                 RuleWarning(
                     code=WarningCode.INGATE_VELOCITY_EXCEEDED,
@@ -1383,20 +1388,21 @@ def ingate_velocities(
                     value=velocity,
                     valid_range=valid,
                     message=(
-                        f"ingate {index + 1} of {len(areas)}: the metal velocity {velocity} m/s "
-                        f"is above the limit {limit} m/s ({sources})"
+                        f"ingate {index + 1} of {len(areas)}: the metal velocity {velocity_text} "
+                        f"m/s is above the limit {limit_text} m/s ({sources})"
                     ),
                 )
             )
     if not velocity_limit_verified:
+        (limit_text,) = distinct_texts(limit)
         warnings.append(
             RuleWarning(
                 code=WarningCode.UNVERIFIED_THRESHOLD,
                 quantity=VELOCITY_LIMIT_QUANTITY,
                 value=limit,
                 message=(
-                    f"the ingate velocity limit {limit} m/s ({sources}) has no verified source "
-                    "for this alloy family; the velocity check has low confidence"
+                    f"the ingate velocity limit {limit_text} m/s ({sources}) has no verified "
+                    "source for this alloy family; the velocity check has low confidence"
                 ),
             )
         )

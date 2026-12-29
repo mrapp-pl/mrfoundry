@@ -17,10 +17,13 @@ from typing import Final, Literal
 
 from mrfoundry.core.units import format_significant
 
-__all__ = ["outside_limit_texts", "percent_above_limit_text"]
+__all__ = ["distinct_texts", "outside_limit_texts", "percent_above_limit_text"]
 
 _SPEC: Final = re.compile(r"\.(\d+)([fg])")
 """The format specs the functions can extend: a precision and the type ``f`` or ``g``."""
+
+_USUAL_DIGITS: Final = 6
+"""Significant digits of a number in a message, as :func:`format_significant` has them."""
 
 _SMALL_VALUE_DIGITS: Final = 3
 """Significant digits of a value that its usual decimals would write as zero."""
@@ -32,6 +35,29 @@ def _with_digits(number: float, spec: str, extra: int) -> str:
     if match is None:
         raise ValueError(f"the format spec must be like '.2f' or '.6g', got {spec!r}")
     return f"{number:.{int(match[1]) + extra}{match[2]}}"
+
+
+def distinct_texts(*values: float) -> tuple[str, ...]:
+    """Numbers of one message that are compared with each other, as written there.
+
+    All have six significant digits (:func:`~mrfoundry.core.units.format_significant`), or the
+    fewest more with which numbers that differ also read as different. All are rounded in the same
+    way, so the larger one also reads as the larger one. For more numbers than a value and its
+    limit, or where :func:`outside_limit_texts` would write an exponent.
+
+    Args:
+        values: The numbers, in one unit; finite.
+
+    Returns:
+        Their texts, in the same order.
+    """
+    digits = _USUAL_DIGITS
+    # Ends at 17 digits at the latest: they tell any two different floats apart.
+    while True:
+        texts = tuple(format_significant(value, digits) for value in values)
+        if len(set(texts)) >= len(set(values)):
+            return texts
+        digits += 1
 
 
 def outside_limit_texts(

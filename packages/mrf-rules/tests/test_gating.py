@@ -282,7 +282,7 @@ def test_a_metal_level_below_the_casting_top_gives_the_head_of_the_part_that_fil
     assert "cannot fill" in warning.message
     stated = re.search(r"fills up to (\S+) m of its height", warning.message)
     assert stated is not None
-    assert float(stated.group(1)) == pytest.approx(filled_m, rel=1e-14)
+    assert float(stated.group(1)) == pytest.approx(filled_m, rel=5e-6)  # six digits
     # The low-head warning uses the given P, and so does the one about the gate level.
     low_head = warning_on(result, HEAD_RATIO_QUANTITY)
     assert low_head.value == head_m / above_m
@@ -319,7 +319,8 @@ def test_a_metal_level_just_above_the_casting_bottom_is_calculated() -> None:
     # A layer C' of one float step fills. The decided formula gives H - C'/2, about H (issue
     # #1674). It does not model that this layer, above the gate, has almost no head over it.
     assert result.value == pytest.approx(0.25, rel=1e-15)
-    assert f"fills up to {head_m - 0.25} m" in warning_on(result, HEAD_QUANTITY).message
+    message = warning_on(result, HEAD_QUANTITY).message
+    assert f"fills up to {head_m - 0.25:.6g} m of its height of 0.5 m" in message
 
 
 def test_the_height_that_fills_is_rounded_once() -> None:
@@ -1723,6 +1724,85 @@ def test_given_flow_split_and_exceeded_limit_name_the_ingate() -> None:
     assert warning.valid_range == ValidityRange(min=0.0, max=0.5, unit="m/s")
     assert "ingate 2 of 2" in warning.message
     assert "Fixture2000" in warning.message
+
+
+@pytest.mark.parametrize(
+    ("velocity_m_per_s", "text"),
+    [(0.655694276244002, "0.655694 m/s"), (0.5000001, "0.5000001 m/s")],
+)
+def test_the_velocity_warning_is_rounded_but_never_to_the_limit(
+    velocity_m_per_s: float, text: str
+) -> None:
+    # Issue #2990: 16 digits. The value of the warning stays exact.
+    result = ingate_velocities(
+        velocity_m_per_s,
+        ingate_areas_m2=(1.0,),
+        velocity_limit_m_per_s=0.5,
+        velocity_limit_source_keys=KEY,
+        velocity_limit_verified=True,
+    )
+    (warning,) = result.warnings
+    assert warning.value == velocity_m_per_s
+    assert f"the metal velocity {text} is above the limit 0.5 m/s" in warning.message
+
+
+def test_an_unverified_velocity_limit_is_rounded() -> None:
+    result = ingate_velocities(
+        0.1,
+        ingate_areas_m2=(1.0,),
+        velocity_limit_m_per_s=0.1 + 0.2,
+        velocity_limit_source_keys=KEY,
+        velocity_limit_verified=False,
+    )
+    (warning,) = result.warnings
+    assert warning.value == 0.1 + 0.2
+    assert "the ingate velocity limit 0.3 m/s (" in warning.message
+
+
+def test_the_heights_of_a_warning_are_rounded_but_differ_where_they_do() -> None:
+    noise = 1.4901161e-09  # the rounding of an STL coordinate
+    result = effective_head_m(
+        0.05, casting_height_above_gate_m=0.07 + noise, casting_height_m=0.1 + noise
+    )
+    message = warning_on(result, HEAD_QUANTITY).message
+    assert "H = 0.05 m is below the casting height above the gate level P = 0.07 m" in message
+    assert "fills up to 0.08 m of its height of 0.1 m" in message
+    assert "H / P = 0.714286, is below 1.5" in warning_on(result, HEAD_RATIO_QUANTITY).message
+
+    close = effective_head_m(
+        0.07, casting_height_above_gate_m=0.07 + noise, casting_height_m=0.07 + noise / 2
+    )
+    message = warning_on(close, HEAD_QUANTITY).message
+    shown = [float(text) for text in re.findall(r"(\d\.\d+) m\b", message)]
+    head, above, filled, height = shown
+    assert head < above
+    assert filled < height
+    message = warning_on(close, CASTING_HEIGHT_ABOVE_GATE_QUANTITY).message
+    found = re.search(r"level, (\S+) m, is outside \[0, (\S+)\] m .* clamped to (\S+) m", message)
+    assert found is not None
+    above, height, clamped = map(float, found.groups())
+    assert clamped < height < above
+
+
+def test_a_head_ratio_just_below_its_limit_does_not_read_as_the_limit() -> None:
+    result = effective_head_m(
+        1.5 * (1.0 - 1e-9), casting_height_above_gate_m=1.0, casting_height_m=1.0
+    )
+    assert "H / P = 1.499999999, is below 1.5" in warning_on(result, HEAD_RATIO_QUANTITY).message
+
+
+def test_a_riser_top_just_above_the_metal_level_does_not_read_as_level_with_it() -> None:
+    def message(riser_top_m: float) -> str:
+        result = effective_head_m(
+            0.5,
+            casting_height_above_gate_m=0.1,
+            casting_height_m=0.1,
+            riser_top_height_above_gate_m=riser_top_m,
+        )
+        return warning_on(result, RISER_TOP_QUANTITY).message
+
+    assert "H = 0.5 m does not exceed the highest riser top, 0.5 m above" in message(0.5)
+    assert "riser top, 0.500000001 m above" in message(0.500000001)
 
 
 def test_an_accepted_flow_split_is_renormalized() -> None:
