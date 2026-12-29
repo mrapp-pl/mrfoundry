@@ -28,8 +28,8 @@ type Point = tuple[float, float, float]
 
 SPLIT_TOLERANCE = 1e-9
 ROUNDING = 1e-12
-"""Difference by which NumPy can round a product otherwise than the plain numbers, on a processor
-without a fused multiply-add. A numerical tolerance, not a physical constant."""
+"""Largest difference from the array version, whose last digits depend on the processor, for a
+triangle of size 1. A numerical tolerance, not a physical constant."""
 
 
 def _box(lo: Point, hi: Point) -> trimesh.Trimesh:
@@ -320,8 +320,17 @@ def _split_with_arrays(
     return done
 
 
+def _distinct_corners(piece: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The corners without those that repeat the one before.
+
+    Where a cut goes through a corner, the last digits decide if the corner comes once or twice.
+    """
+    step = np.linalg.norm(piece - np.roll(piece, 1, axis=0), axis=1)
+    return piece[step > SPLIT_TOLERANCE]
+
+
 @pytest.mark.parametrize("seed", range(40))
-def test_splitting_with_plain_numbers_is_the_array_version(seed: int) -> None:
+def test_splitting_with_plain_numbers_gives_the_pieces_of_the_array_version(seed: int) -> None:
     rng = np.random.default_rng(seed)
     count = int(rng.integers(0, 17))
     triangle = np.array([[0.0, 0.0], [1.0, 0.0], [rng.uniform(-0.5, 1.5), rng.uniform(0.1, 1.0)]])
@@ -338,14 +347,17 @@ def test_splitting_with_plain_numbers_is_the_array_version(seed: int) -> None:
         expected_clipped = _half_segments(
             expected_clipped, (expected_clipped - triangle[k - 1]) @ inward, SPLIT_TOLERANCE
         )
-    np.testing.assert_array_equal(clipped, expected_clipped)
+    assert clipped.shape == expected_clipped.shape
+    np.testing.assert_allclose(clipped, expected_clipped, rtol=0.0, atol=ROUNDING)
     # Any values can be carried along as the position in space.
     corners = np.hstack([triangle, rng.normal(size=(3, 3))])
     pieces = _split_few(corners.tolist(), clipped.tolist(), SPLIT_TOLERANCE)
     expected = _split_with_arrays(corners, clipped, SPLIT_TOLERANCE)
-    assert [len(piece) for piece in pieces] == [len(piece) for piece in expected]
+    assert len(pieces) == len(expected)
     for piece, other in zip(pieces, expected, strict=True):
-        np.testing.assert_array_equal(piece, other)
+        points, other_points = _distinct_corners(piece), _distinct_corners(other)
+        assert points.shape == other_points.shape
+        np.testing.assert_allclose(points, other_points, rtol=0.0, atol=10 * ROUNDING)
 
 
 def test_two_corners_on_one_point_leave_no_segment() -> None:
