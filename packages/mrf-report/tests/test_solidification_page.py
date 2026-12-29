@@ -696,11 +696,13 @@ def test_a_wall_that_was_not_found_and_a_step_without_a_limit_are_named(
     changed = dataclasses.replace(
         run,
         provenance={**run.provenance, "grid": {"generation": generation}},
+        estimate=dataclasses.replace(run.estimate, metal_cells=None),
         result=dataclasses.replace(run.result, time_step=step),
     )
     out = render_solidification_section(inputs, changed)
     assert _row(out, "Thinnest wall of the casting")[0].startswith("not known")
     assert _row(out, "Voxels across the thinnest wall") == ["not known"]
+    assert _row(out, "Metal voxels") == ["not known"]
     assert _row(out, "Step limit") == ["none: no heat can flow"]
     assert _row(out, "Material that sets the step limit") == ["none"]
     assert "inf s" not in out

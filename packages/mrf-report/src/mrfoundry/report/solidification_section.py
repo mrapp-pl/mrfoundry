@@ -662,6 +662,7 @@ def _grid_table(run: SolidificationRun) -> str:
     grid = run.result.domain
     generation = run.provenance["grid"]["generation"]
     voxels = generation["voxels_across_thinnest_wall"]
+    metal_cells = run.estimate.metal_cells
     return _table(
         [
             (
@@ -677,7 +678,7 @@ def _grid_table(run: SolidificationRun) -> str:
                 " x ".join(_exact(count) for count in grid.shape),
             ),
             ("Voxels in all", _exact(run.estimate.cells)),
-            ("Metal voxels", _exact(run.estimate.metal_cells)),
+            ("Metal voxels", "not known" if metal_cells is None else _exact(metal_cells)),
             ("Sand in whole voxels", _sides(run.domain.sand_cells, _exact)),
             ("Thinnest wall of the casting", _wall(generation)),
             (
