@@ -31,17 +31,26 @@ from mrfoundry.app.feeding_zone_rows import MISSING, position_mm_texts
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.core.units import format_significant, m3_to_cm3, s_to_min
 from mrfoundry.mesh import MaterialCategory, MaterialDomain
-from mrfoundry.workflow import RunEstimate, RunProgress, SolidificationRun, format_megabytes
+from mrfoundry.solid import IsolationCause
+from mrfoundry.workflow import (
+    CutOffPockets,
+    RunEstimate,
+    RunProgress,
+    SolidificationRun,
+    format_megabytes,
+)
 
 __all__ = [
     "BodyRow",
     "EstimateRows",
     "LastPlace",
+    "PocketRow",
     "ProgressRow",
     "SolidificationRows",
     "TimeCell",
     "casting_size_m",
     "estimate_rows",
+    "pocket_rows",
     "progress_row",
     "solidification_rows",
     "spacing_mm_texts",
@@ -90,6 +99,27 @@ class LastPlace:
 
     position_mm: tuple[str, str, str]
     category: MaterialCategory
+
+
+@dataclass(frozen=True)
+class PocketRow:
+    """Metal that was cut off from every riser while it was not solid.
+
+    Attributes:
+        cause: why.
+        time: when; ``None`` for metal that had no riser from the start.
+        position_mm: a place in the middle of it, in millimeters.
+        volume_cm3: volume of its casting voxels that were not solid then.
+        casting_percent: share of this volume in that of the casting.
+        connected_again: when it was connected with a riser again, or ``None``.
+    """
+
+    cause: IsolationCause
+    time: TimeCell | None
+    position_mm: tuple[str, str, str]
+    volume_cm3: str
+    casting_percent: str
+    connected_again: TimeCell | None
 
 
 @dataclass(frozen=True)
@@ -203,6 +233,27 @@ def solidification_rows(
         remelted_cells=result.remelted_cells,
         spacing_mm=spacing_mm_texts(result.domain, decimal_point),
         warning_count=len({warning.message for warning in run.warnings}),
+    )
+
+
+def pocket_rows(
+    found: CutOffPockets, domain: MaterialDomain, decimal_point: str = C_DECIMAL_POINT
+) -> tuple[PocketRow, ...]:
+    """The display texts of the pockets of a run on ``domain``, the largest first."""
+    return tuple(
+        PocketRow(
+            cause=pocket.cause,
+            time=None if pocket.time_s == 0.0 else time_cell(pocket.time_s, decimal_point),
+            position_mm=position_mm_texts(pocket.center_m, domain.spacing_m, decimal_point),
+            volume_cm3=_number(m3_to_cm3(pocket.volume_m3), decimal_point),
+            casting_percent=_percent(pocket.casting_share, decimal_point),
+            connected_again=(
+                None
+                if pocket.connected_again_s is None
+                else time_cell(pocket.connected_again_s, decimal_point)
+            ),
+        )
+        for pocket in found.pockets
     )
 
 

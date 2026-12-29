@@ -374,9 +374,6 @@ def _convergence_job(
     stage: str,
 ) -> HotSpotConvergence:
     report(stage)
-    # The result holds the mesh. Its arrays lost their read-only flag on the way to this process;
-    # making the mesh again sets it.
-    mesh = replace(mesh)
     return hot_spot_convergence(
         mesh, spacing_m, min_prominence_m=min_prominence_m, parallel=threads
     )

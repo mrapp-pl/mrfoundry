@@ -49,8 +49,8 @@ from weakref import WeakKeyDictionary
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.shells import _INSIDE_OFFSET_FRACTION, ShellStructure
-from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
+from mrfoundry.geometry.shells import ShellStructure
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_tolerance_m, recorded_deflection_m
 
 __all__ = [
     "MAX_HITS",
@@ -171,8 +171,14 @@ def find_self_crossings(
     # Around the center of the model: turning large coordinates would lose digits.
     corners = (mesh.vertices_m - mesh.bounds_m.mean(axis=0)) @ _DIRECTIONS.T
     diagonal = _shell_diagonals(mesh, structure)
-    # Shorter lengths are the rounding noise between faces that only touch.
-    noise_m = _INSIDE_OFFSET_FRACTION * diagonal
+    # Shorter lengths are the rounding noise between faces that only touch, for the size and the
+    # place of each shell.
+    noise_m = np.array(
+        [
+            contact_tolerance_m(mesh.vertices_m[mesh.faces[shell.face_indices]])
+            for shell in structure.shells
+        ]
+    )
     first = _count_along(corners, mesh.faces, structure, 2, noise_m)
     # Nearly every mesh ends here, after one of the three directions.
     if not np.any(first.wrong > 0.0):

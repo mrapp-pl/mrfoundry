@@ -56,7 +56,7 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.material_surface import CONTACT_FRACTION
+from mrfoundry.geometry.surface_mesh import contact_tolerance_m
 from mrfoundry.mesh.fill_check import (
     OPPOSITE_FACE_ANGLE_RAD,
     SAMPLES_PER_VOXEL_FACE,
@@ -350,7 +350,7 @@ def _facing(
     normals, facing = _unit(_cross(mine))[face], _unit(_cross(theirs))[nearest]
     height_m = np.einsum("ij,ij->i", points - theirs[nearest, 0], facing)
     limit = math.cos(OPPOSITE_FACE_ANGLE_RAD)
-    contact_m = CONTACT_FRACTION * float(np.linalg.norm(np.ptp(corners, axis=0)))
+    contact_m = contact_tolerance_m(corners)
     # A gap of one voxel, up to rounding, is one that the grid shows.
     hit = distance_m < (np.abs(facing) @ spacing) * (1.0 - 1e-6)
     hit &= np.einsum("ij,ij->i", normals, facing) <= -limit

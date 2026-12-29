@@ -356,6 +356,16 @@ def block_moduli(
     )
 
 
+_RISER_ADVICE: Final = (
+    "and can freeze after a riser sized from the zone modulus; size it from the thick part's "
+    "modulus: usually safe, but can be larger than needed, much larger if walls join on several "
+    "sides; feed the whole zone; the grid divides thinner parts between zones, so its volume can "
+    "be too small or too large"
+)
+"""End of both warnings. Short, because the assistant cuts a stored text after 500 characters. How
+the grid divides the metal between zones: issues #2209 and #2518."""
+
+
 def block_modulus_warning(
     zone: int, zone_modulus_m: float | None, block_modulus_m: float | None
 ) -> RuleWarning | None:
@@ -382,10 +392,7 @@ def block_modulus_warning(
             f"the modulus of zone {zone}, {zone_modulus_m * 1e3:.2f} mm, includes its "
             f"thinner parts (walls, bars or a taper): the thick part alone has about "
             f"{block_modulus_m * 1e3:.2f} mm, {more_text} % more (the program warns above "
-            f"{limit_text} %); a riser sized from the modulus of the zone can freeze before the "
-            "thick part, so use the modulus of the thick part for the riser; that is usually on "
-            "the safe side and can make the riser larger than needed, much larger where walls join "
-            "the thick part on several sides; the volume to feed stays that of the whole zone"
+            f"{limit_text} %), {_RISER_ADVICE}"
         ),
     )
 
@@ -413,10 +420,6 @@ def blocks_modulus_warning(moduli_m: Mapping[int, tuple[float, float]]) -> RuleW
         message=(
             f"the moduli of {len(excess)} zones ({zone_list_text(list(excess))}) include their "
             "thinner parts (walls, bars or a taper): the thick part alone has a modulus more than "
-            f"{limit_text} % higher, up to {more_text} % in zone {worst}; a riser sized from the "
-            "modulus of the zone can freeze before the thick part, so use the modulus of the thick "
-            "part for the riser; that is usually on the safe side and can make the riser larger "
-            "than needed, much larger where walls join the thick part on several sides; "
-            "the volume to feed stays that of the whole zone"
+            f"{limit_text} % higher, up to {more_text} % in zone {worst}, {_RISER_ADVICE}"
         ),
     )

@@ -50,6 +50,8 @@ from mrfoundry.analysis.modulus import (
     casting_modulus,
 )
 from mrfoundry.analysis.stored_analysis import (
+    IMPORT_QUANTITY,
+    predates_grid_checks,
     predates_triangle_repair,
     turned_since_stored,
     without_unturned_triangles,
@@ -125,6 +127,7 @@ __all__ = [
     "CASTING_MASS",
     "FEEDING_ROUTES",
     "FEEDING_ZONES",
+    "FEWER_GRID_CHECKS_CODE",
     "GATING_CALCULATION",
     "GRID_CHECK",
     "INCONSISTENT_MODULUS_CODE",
@@ -153,6 +156,9 @@ UNTURNED_TRIANGLES_CODE: Final = "stored_before_triangle_repair"
 """Code of the warning that an analysis was stored before the import turned triangles that face the
 wrong way, and the model has such triangles."""
 
+FEWER_GRID_CHECKS_CODE: Final = "stored_before_a_grid_check"
+"""Code of the warning that an analysis was stored before a check of the voxel grid was added."""
+
 NEWER_DISTANCE_ANALYSIS_CODE: Final = "newer_distance_analysis"
 """Code of the warning that a stored distance field comes from a newer version of the analysis."""
 
@@ -174,7 +180,7 @@ ROUTES_NOT_CHECKED_CODE: Final = "feeding_routes_not_checked"
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
     | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
-    | {OLD_DISTANCE_ANALYSIS_CODE, UNTURNED_TRIANGLES_CODE}
+    | {OLD_DISTANCE_ANALYSIS_CODE, UNTURNED_TRIANGLES_CODE, FEWER_GRID_CHECKS_CODE}
     | {NEWER_DISTANCE_ANALYSIS_CODE, NEWER_MODULUS_METHOD_CODE}
     | {OTHER_VALUES_CODE, ROUTES_NOT_CHECKED_CODE}
     | {UNKNOWN_ERROR_CODE, EVEN_FLOW_CODE}
@@ -248,6 +254,19 @@ def _warnings(
         found += [item for item in new if (item.code, item.message, item.value) not in seen]
         seen.update((item.code, item.message, item.value) for item in new)
     return tuple(found)
+
+
+def _without_repeated_import(
+    stored: Iterable[AnalysisWarning], current: Iterable[ImportWarning]
+) -> tuple[AnalysisWarning, ...]:
+    """Return ``stored`` without the import warnings that reading the model now gives again.
+
+    A stored warning has the text of the version that stored it, whose advice can be out of date,
+    so the code tells which finding it is about. One whose code does not come again stays. Two
+    findings with one code are not told apart: when only one of them comes again, the other is lost.
+    """
+    codes = {warning.code.value for warning in current}
+    return tuple(w for w in stored if w.quantity != IMPORT_QUANTITY or w.code not in codes)
 
 
 # --- Summary of the model -----------------------------------------------------------------
@@ -566,6 +585,7 @@ def _hot_spots(
     context.raise_if_cancelled()
     result = analyze_hot_spots(field, imported.mesh)
     context.raise_if_cancelled()
+    stored = without_unturned_triangles(record.warnings, record, imported.warnings)
     about_version = _analysis_version_warnings(
         record, _stored_values_advice(number, record, context)
     )
@@ -576,7 +596,7 @@ def _hot_spots(
     warnings = _warnings(
         imported.warnings,
         *steps,
-        without_unturned_triangles(record.warnings, record, imported.warnings),
+        _without_repeated_import(stored, imported.warnings),
     )
     last = len(context.loaded.project.analyses)
     return (
@@ -586,7 +606,8 @@ def _hot_spots(
         _max_radius_shortfall_m(field),
         (
             *_older_analysis_warnings(number, last),
-            *about_version,
+            # Another version is the more serious reason; one new analysis is enough for both.
+            *(about_version or _grid_checks_warnings(record)),
             *warnings,
         ),
     )
@@ -654,6 +675,25 @@ def _analysis_version_warnings(record: AnalysisRecord, advice: str) -> tuple[Log
             ),
         )
     return ()
+
+
+def _grid_checks_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
+    """Say that a check of the voxel grid was added after the analysis was stored.
+
+    The advice names no current analysis: one with the present versions can lack the check, too.
+    """
+    if not predates_grid_checks(record):
+        return ()
+    advice = "update mrFOUNDRY" if _is_of_newer_program(record) else "run the analysis again"
+    return (
+        LoggedWarning(
+            code=FEWER_GRID_CHECKS_CODE,
+            message=(
+                "the analysis was stored before a check of the voxel grid was added, so a warning "
+                f"can be missing; the missing check does not change the values; {advice}"
+            ),
+        ),
+    )
 
 
 def _argument_origins(inputs: AnalysisInput) -> dict[str, NumberOrigin]:
@@ -1420,7 +1460,10 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
         *map(logged_warning, () if feeding is None else feeding.warnings),
         *map(logged_warning, () if routes is None else routes.warnings),
         *(() if routes is None else _inversion_warnings(routes)),
-        *stored_warnings,  # the stored ones last
+        # The stored ones last. The bodies in the grids were checked again here, so the warning that
+        # a check was added is not needed. A new check of the wall given for the analysis or of the
+        # automatic spacing would need it (GRID_CHECKS_VERSION).
+        *(one for one in stored_warnings if one.code != FEWER_GRID_CHECKS_CODE),
     ]
     comparison = check.comparison
     coarse_count, fine_count = len(check.coarse.hot_spots), len(check.fine.hot_spots)

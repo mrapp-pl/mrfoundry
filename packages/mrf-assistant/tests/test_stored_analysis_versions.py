@@ -2,7 +2,8 @@
 
 The model is two invented boxes that overlap; one triangle of the first faces the wrong way. The
 old project is made as an older version made it: the import leaves the triangle as it is, so the
-overlap is empty in the grid and the modulus comes out too small (issue #2752).
+overlap is empty in the grid and the modulus comes out too small (issue #2752). The text of a stored
+import warning can be that of an older version, too (issue #2747).
 """
 
 import dataclasses
@@ -23,6 +24,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.stored_analysis import FIRST_TRIANGLE_REPAIR_GRID_VERSION
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning
 from mrfoundry.assistant.read_tools import (
+    FEWER_GRID_CHECKS_CODE,
     INCONSISTENT_MODULUS_CODE,
     NEWER_DISTANCE_ANALYSIS_CODE,
     NEWER_MODULUS_METHOD_CODE,
@@ -38,7 +40,7 @@ from mrfoundry.geometry import model_readers
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 from mrfoundry.geometry.triangle_orientation import OrientedSurface
-from mrfoundry.mesh import GENERATOR_VERSION
+from mrfoundry.mesh import GENERATOR_VERSION, GRID_CHECKS_VERSION
 from mrfoundry.project import AnalysisRecord, load_project
 from mrfoundry.workflow import (
     create_project_from_import,
@@ -53,6 +55,7 @@ NEWER_GRID = str(int(GENERATOR_VERSION) + 1)
 NEWER_ANALYSIS = str(int(ANALYSIS_VERSION) + 1)
 NEWER_MODULUS = str(int(MODULUS_METHOD_VERSION) + 1)
 VERSION_CODES = {
+    FEWER_GRID_CHECKS_CODE,
     NEWER_DISTANCE_ANALYSIS_CODE,
     NEWER_MODULUS_METHOD_CODE,
     OLD_DISTANCE_ANALYSIS_CODE,
@@ -62,12 +65,12 @@ VERSION_CODES = {
 STORED_ANALYSIS_TOOLS = ["modulus_and_hot_spots", "feeding_zones", "feeding_routes", "grid_check"]
 
 
-def _project(folder: Path) -> Path:
+def _project(folder: Path, *, wrong_triangles: int = 1) -> Path:
     first = trimesh.creation.box((100.0, 60.0, 40.0)).subdivide()
     second = trimesh.creation.box((60.0, 60.0, 40.0)).subdivide()
     second.apply_translation((60.0, 0.0, 30.0))
     faces = np.array(first.faces)
-    faces[0] = faces[0, ::-1]
+    faces[:wrong_triangles] = faces[:wrong_triangles, ::-1]
     first = trimesh.Trimesh(first.vertices, faces, process=False)
     stl, path = folder / "two.stl", folder / "two.mrcast"
     both = trimesh.util.concatenate([first, second])
@@ -162,9 +165,53 @@ def test_the_warned_modulus_is_much_too_small(current: ToolContext, unturned: To
 def test_the_repair_that_the_import_makes_today_is_not_advised(unturned: ToolContext) -> None:
     stored = {warning.code for warning in _record(unturned).warnings}
     assert ImportWarningCode.INCONSISTENT_WINDING.value in stored
-    codes = {warning.code for warning in _warnings(unturned, "modulus_and_hot_spots")}
+    assert any(
+        "repair the orientation" in warning.message for warning in _record(unturned).warnings
+    )
+    warnings = _warnings(unturned, "modulus_and_hot_spots")
+    assert not any("repair the orientation" in warning.message for warning in warnings)
+    codes = {warning.code for warning in warnings}
     assert ImportWarningCode.TRIANGLES_TURNED.value in codes
     assert ImportWarningCode.INCONSISTENT_WINDING.value not in codes
+
+
+@pytest.fixture(scope="module")
+def overlapping(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
+    """The same boxes without a wrong triangle: the import warns about the overlap."""
+    return _context(_project(tmp_path_factory.mktemp("overlapping"), wrong_triangles=0))
+
+
+OVERLAP = ImportWarningCode.OVERLAPPING_SHELLS.value
+FORMER_TEXT = "2 of the 2 closed shells of the surface intersect; merge the bodies in CAD"
+
+
+def _with_former_text(record: AnalysisRecord, **changes: Any) -> AnalysisRecord:
+    """Return the record with another text of its warning about the overlap (issue #2642)."""
+    assert OVERLAP in {warning.code for warning in record.warnings}
+    update = {"message": FORMER_TEXT, **changes}
+    warnings = [
+        one.model_copy(update=update) if one.code == OVERLAP else one for one in record.warnings
+    ]
+    return record.model_copy(update={"warnings": warnings})
+
+
+@pytest.mark.parametrize("tool", STORED_ANALYSIS_TOOLS)
+def test_a_reworded_import_warning_comes_once_in_its_present_words(
+    overlapping: ToolContext, tool: str
+) -> None:
+    (present,) = (w.message for w in overlapping.imported.warnings if w.code.value == OVERLAP)
+    former = _with_former_text(_record(overlapping))
+    found = _warnings(_with_analyses(overlapping, former), tool)
+    assert found == _warnings(overlapping, tool)
+    assert [w.message for w in found if w.code == OVERLAP] == [present]
+
+
+def test_a_stored_warning_that_the_import_does_not_repeat_stays(overlapping: ToolContext) -> None:
+    record = _record(overlapping)
+    for changes in ({"code": ImportWarningCode.NOT_WATERTIGHT.value}, {"quantity": "other"}):
+        context = _with_analyses(overlapping, _with_former_text(record, **changes))
+        messages = [w.message for w in _warnings(context, "feeding_zones")]
+        assert messages.count(FORMER_TEXT) == 1
 
 
 def test_both_reasons_for_a_new_analysis_give_one_warning(unturned: ToolContext) -> None:
@@ -180,6 +227,59 @@ def test_the_current_analysis_is_named_instead_of_a_new_one(unturned: ToolContex
     )
     messages = {w.code: w.message for w in _warnings(context, "feeding_zones", analysis_number=1)}
     assert messages[UNTURNED_TRIANGLES_CODE].endswith("; use the current analysis 2")
+
+
+def _with_checks_version(record: AnalysisRecord, version: object) -> AnalysisRecord:
+    """Return the record with another version of the grid checks, with ``None`` without one."""
+    generation = record.grid["generation"]
+    assert isinstance(generation, dict)
+    generation = {key: value for key, value in generation.items() if key != "checks_version"}
+    if version is not None:
+        generation["checks_version"] = version  # type: ignore[assignment]
+    return record.model_copy(update={"grid": {**record.grid, "generation": generation}})
+
+
+@pytest.mark.parametrize("tool", ["modulus_and_hot_spots", "feeding_zones", "feeding_routes"])
+@pytest.mark.parametrize("version", [None, "0", "x", 1])
+def test_an_analysis_from_before_a_grid_check_says_that_a_warning_can_be_missing(
+    overlapping: ToolContext, tool: str, version: object
+) -> None:
+    older = _with_checks_version(_record(overlapping), version)
+    warnings = _warnings(_with_analyses(overlapping, older), tool)
+    assert _about_versions(warnings) == [FEWER_GRID_CHECKS_CODE]
+    (warning,) = (one for one in warnings if one.code == FEWER_GRID_CHECKS_CODE)
+    assert warning.message.endswith(
+        "the missing check does not change the values; run the analysis again"
+    )
+
+
+def test_a_grid_check_misses_no_check(overlapping: ToolContext) -> None:
+    """It makes and checks the grids itself."""
+    older = _with_checks_version(_record(overlapping), None)
+    found = _warnings(_with_analyses(overlapping, older), "grid_check")
+    assert found == _warnings(overlapping, "grid_check")
+
+
+@pytest.mark.parametrize("version", [GRID_CHECKS_VERSION, str(int(GRID_CHECKS_VERSION) + 1)])
+def test_the_present_or_newer_grid_checks_give_no_warning(
+    overlapping: ToolContext, version: str
+) -> None:
+    record = _with_checks_version(_record(overlapping), version)
+    assert _about_versions(_warnings(_with_analyses(overlapping, record), "feeding_zones")) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"version": "4"}, OLD_DISTANCE_ANALYSIS_CODE),
+        ({"version": NEWER_ANALYSIS}, NEWER_DISTANCE_ANALYSIS_CODE),
+    ],
+)
+def test_a_missing_check_adds_nothing_to_a_more_serious_warning(
+    overlapping: ToolContext, changes: dict[str, str], code: str
+) -> None:
+    older = _with_checks_version(_record(overlapping), None).model_copy(update=changes)
+    assert _about_versions(_warnings(_with_analyses(overlapping, older), "feeding_zones")) == [code]
 
 
 @pytest.mark.parametrize("tool", STORED_ANALYSIS_TOOLS)
@@ -249,6 +349,29 @@ def test_a_newer_modulus_asks_for_an_update(current: ToolContext) -> None:
         assert messages[code].endswith("; update mrFOUNDRY")
     messages = {one.code: one.message for one in _warnings(context, "grid_check")}
     assert messages[OTHER_VALUES_CODE].endswith("; update mrFOUNDRY")
+
+
+def test_fewer_grid_checks_name_no_other_analysis(current: ToolContext) -> None:
+    """Analysis 2 counts as current, but it can lack the same check."""
+    record = _with_checks_version(_record(current), None)
+    context = dataclasses.replace(
+        _with_analyses(current, record, record), current_analysis_number=2
+    )
+    for number in (1, 2):
+        warnings = _warnings(context, "feeding_zones", analysis_number=number)
+        (warning,) = (one for one in warnings if one.code == FEWER_GRID_CHECKS_CODE)
+        assert warning.message.endswith("; run the analysis again")
+
+
+def test_fewer_grid_checks_leave_the_advice_about_another_surface(unturned: ToolContext) -> None:
+    record = _record(unturned)
+    generator = record.grid["generator"]
+    assert isinstance(generator, dict)
+    grid = {**record.grid, "generator": {**generator, "version": GENERATOR_VERSION}}
+    older = _with_checks_version(record.model_copy(update={"grid": grid}), None)
+    for tool in ("feeding_zones", "grid_check"):
+        message = _about_the_surface(_warnings(_with_analyses(unturned, older), tool))
+        assert message.endswith("; run the analysis again on this model")
 
 
 def test_the_model_sees_the_codes() -> None:
