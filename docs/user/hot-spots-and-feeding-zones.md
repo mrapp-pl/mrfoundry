@@ -366,9 +366,10 @@ modulus V/A = M mm: more than 1 % of the cooling surface is on walls that the vo
 resolve, and a thick part beside them freezes later than V/A says. Give a finer voxel spacing." M
 counts the metal and the surface of these walls. N is the largest of three values: the modulus
 without that surface, the modulus of the thick part of the zone, and a third of the inscribed radius
-of the hot spot, which is the least that a compact thick part can have. N can still be too small, in
-our test cases by up to 5 % beside a few walls and by up to 40 % beside many closely spaced ribs. So
-take it as the least value, and use a finer voxel spacing where there are many ribs. The modulus of
+of the hot spot, which is the least that a compact thick part can have. N is still a value
+from a coarse grid. Beside many closely spaced ribs it can be less than half of the right value, and
+beside a thin sheet it can also be too large. So do not use it without a check: give a finer voxel
+spacing where you can, and always where there are many ribs. The modulus of
 the whole casting has the same warning without N, because it is an average of thick and thin parts.
 
 "Size no riser on this voxel grid, also not from the solidification modulus: N % of the metal has no

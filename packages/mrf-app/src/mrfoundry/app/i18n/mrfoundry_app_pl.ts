@@ -1555,8 +1555,8 @@
         <translation>Na tej siatce wokselowej nie dobieraj nadlewu, także według modułu krzepnięcia: {share} % metalu nie ma woksela (dopuszczalne najwyżej {limit} %), więc siatka nie pozwala określić modułu grubej części. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
-        <source>Size no riser from the solidification modulus: more than {limit} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. The feeding zones give a modulus for each riser. Give a finer voxel spacing.</source>
-        <translation>Nie dobieraj nadlewu według modułu krzepnięcia: ponad {limit} % powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później, niż wynika z V/A. Moduł dla każdego nadlewu podają strefy zasilania. Podaj mniejszy rozmiar woksela.</translation>
+        <source>Size no riser from the solidification modulus: more than {limit} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. The feeding zones give a modulus for each riser where the grid allows it. Give a finer voxel spacing.</source>
+        <translation>Nie dobieraj nadlewu według modułu krzepnięcia: ponad {limit} % powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później, niż wynika z V/A. Moduł dla każdego nadlewu podają strefy zasilania, jeśli siatka na to pozwala. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>Size a riser from {without} mm or more, not from the solidification modulus V/A = {modulus} mm: more than {limit} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. Beside many such walls the first value can be too small as well. Give a finer voxel spacing.</source>
@@ -4450,8 +4450,8 @@ wall [mm]</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
     </message>
     <message>
-        <source>Size no riser from this modulus: it counts walls that the voxel grid does not resolve, and a thick part beside them freezes later. The feeding zones give a modulus for each riser.</source>
-        <translation>Nie dobieraj nadlewu według tego modułu: uwzględnia on ścianki, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później. Moduł dla każdego nadlewu podają strefy zasilania.</translation>
+        <source>Size no riser from this modulus: it counts walls that the voxel grid does not resolve, and a thick part beside them freezes later. The feeding zones give a modulus for each riser where the grid allows it.</source>
+        <translation>Nie dobieraj nadlewu według tego modułu: uwzględnia on ścianki, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później. Moduł dla każdego nadlewu podają strefy zasilania, jeśli siatka na to pozwala.</translation>
     </message>
     <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong.</source>

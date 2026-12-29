@@ -381,7 +381,10 @@ def block_moduli(
 
 
 def lost_metal_share(analysis: HotSpotAnalysis, modulus: RegionModulus) -> float:
-    """The share of the volume of a zone that its voxels do not hold, 0 when they hold more."""
+    """The share of the volume of a zone that its voxels do not hold, 0 when they hold more.
+
+    It is a net share: voxels that stick out of the thick part make up for metal without a voxel, so
+    it can be below the share of the walls that the grid loses."""
     dx, dy, dz = analysis.field.grid.spacing_m
     if modulus.volume_m3 <= 0.0:
         return 0.0

@@ -231,9 +231,9 @@ how the volume was taken
 
 - `exact, from the part of every voxel that is metal`. If more than 1 % of the cooling surface is on
   walls that the grid does not resolve, the `modulus:` line ends with `not for a riser, see the
-  warning`: a riser sized from it can be too small. `mrf hot-spots` gives a modulus for each riser. An analysis stored before modulus
-  method version 16 has a `modulus interval:` line instead, with the two ends between which the
-  modulus lies.
+  warning`: a riser sized from it can be too small. `mrf hot-spots` gives a modulus for each riser
+  where the grid allows it. An analysis stored before modulus method version 16 has a
+  `modulus interval:` line instead, with the two ends between which the modulus lies.
 - `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
   line then gives the difference from the volume of the model, an error that the modulus carries. A
   warning says what to do.

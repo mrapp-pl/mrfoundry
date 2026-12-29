@@ -1350,7 +1350,7 @@ class FieldPanel(QDockWidget):
                 "Size no riser from the solidification modulus: more than {limit} % of the cooling "
                 "surface is on walls that the voxel grid does not resolve, and a thick part beside "
                 "them freezes later than V/A says. The feeding zones give a modulus for each "
-                "riser. Give a finer voxel spacing."
+                "riser where the grid allows it. Give a finer voxel spacing."
             ).format(limit=self.number(format_significant(100.0 * UNRESOLVED_SURFACE_TOLERANCE)))
         if (
             warning.quantity == MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY

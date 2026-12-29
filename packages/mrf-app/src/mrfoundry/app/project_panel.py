@@ -580,7 +580,7 @@ class ProjectPanel(QDockWidget):
                 self.tr(
                     "Size no riser from this modulus: it counts walls that the voxel grid does not "
                     "resolve, and a thick part beside them freezes later. The feeding zones give a "
-                    "modulus for each riser."
+                    "modulus for each riser where the grid allows it."
                 ),
             )
         if asks and instead:

@@ -984,7 +984,7 @@ def _unresolved_walls_of_casting_warning(share: float, finer_possible: bool) -> 
         quantity=MODULUS_UNRESOLVED_WALLS_QUANTITY,
         message=(
             f"size no riser from the modulus of {CASTING_NAME}: {_walls_text(share)}; the feeding "
-            f"zones give a modulus for each riser; {_finer_advice(finer_possible)}"
+            f"zones give a modulus for each riser where the grid allows it; {_finer_advice(finer_possible)}"
         ),
     )
 
