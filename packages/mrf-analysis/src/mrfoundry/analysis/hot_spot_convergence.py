@@ -207,6 +207,7 @@ from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
 from mrfoundry.mesh.alignment import FLOAT32_EPS
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import (
     HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
@@ -274,6 +275,10 @@ _NOT_ABOUT_EXISTENCE: Final = frozenset(
 )
 """Quantity names of the warnings about a grid that cannot hide or invent a hot spot, so that they
 leave the agreement of two grids alone (:attr:`HotSpotConvergence.doubtful_warnings`)."""
+
+_ABOUT_THE_WALL_ESTIMATE: Final = frozenset({HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY})
+"""Quantity names of the warnings that the thinnest-wall estimate is too large. Their value is the
+thickness of the metal it misses."""
 
 HOT_SPOT_COUNT_CHANGE_QUANTITY: Final = "hot_spot_count_change"
 """Quantity name of the warning about a different number of hot spots on the two grids
@@ -1171,8 +1176,8 @@ class HotSpotConvergence:
 
         Those about the grid at h/2. What only the grid at h does not resolve is no doubt: the grid
         at h/2 resolves it and finds the same hot spots. The quantities of
-        :data:`_NOT_ABOUT_EXISTENCE` are left out. So is the warning that the thinnest-wall estimate
-        misses a thinner section, when that section has at least
+        :data:`_NOT_ABOUT_EXISTENCE` are left out. So is a warning that the thinnest-wall estimate
+        misses a thinner section or a narrow place, when the metal there has at least
         :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels across at h/2. That
         warning is about the estimate, and a riser sunk into a block often gives it. This does not
         show that no hot spot is missing: a grid at h/4 gave other hot spots in 4 of 42 made-up
@@ -1185,7 +1190,7 @@ class HotSpotConvergence:
             for w in fine
             if w.quantity not in _NOT_ABOUT_EXISTENCE
             and not (
-                w.quantity == HIDDEN_SECTION_QUANTITY
+                w.quantity in _ABOUT_THE_WALL_ESTIMATE
                 and w.value is not None
                 and w.value >= resolved_m
             )

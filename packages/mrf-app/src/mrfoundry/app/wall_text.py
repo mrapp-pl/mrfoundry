@@ -12,7 +12,8 @@ translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.pro
   Physics), so an uncertainty of millimeters never comes with two decimals. An estimate of
   fewer than four voxels has no stated uncertainty (it may come from a step of the voxelized
   surface) and shows the value alone, next to the warning that the grid is too coarse and
-  the estimate unreliable; so do analyses stored before the uncertainty was recorded.
+  the estimate unreliable; so do analyses stored before the uncertainty was recorded. Nor has an
+  estimate one when a warning names a narrow place of the metal thinner than it allows.
 * A **given** thinnest wall is shown as given, without an uncertainty.
 * The **voxels across** the thinnest wall that the analysis flags as too few (the warning
   ``VOXELS_ACROSS_WALL_QUANTITY``) are never shown as the minimum: :func:`voxel_count_below`

@@ -27,7 +27,8 @@ from mrfoundry.app.cli import main
 from mrfoundry.cad import make_box_with_cylinder, write_step
 from mrfoundry.core.units import format_significant, m2_to_cm2, m3_to_cm3, m_to_mm
 
-SPACING_MM = 6.0
+SPACING_MM = 7.5
+"""At this spacing the estimate has an uncertainty and one warning (a hidden section)."""
 # format_significant keeps 6 significant digits, so a shown value is this close to the exact one.
 DISPLAY_REL_TOL = 1e-5
 MODEL_NAME = "odlew żeliwny.step"

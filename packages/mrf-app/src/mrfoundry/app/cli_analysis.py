@@ -369,6 +369,7 @@ def _print_analysis_notes(
         UNRESOLVED_GAP_QUANTITY,
     )
     from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
     from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
@@ -380,6 +381,7 @@ def _print_analysis_notes(
     estimate_quantities = {
         WALL_ESTIMATE_QUANTITY,
         HIDDEN_SECTION_QUANTITY,
+        NARROW_PLACE_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
     }
     # Warnings that a finer spacing answers; some of them come without a hint of their own.
@@ -458,16 +460,21 @@ def _print_analysis_notes(
                 f"{FINER_NOT_POSSIBLE} for this model; if you know its thinnest wall, give it "
                 "with --thinnest-wall-mm"
             )
+        elif not _spacing_given(args) and quantities & (
+            estimate_quantities | coarse_grid_quantities
+        ) == {NARROW_PLACE_QUANTITY}:
+            # No spacing makes the grid show such a place.
+            remedy = "if that place matters, give its thickness with --thinnest-wall-mm"
         elif not _spacing_given(args):
             remedy = (
                 "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
                 "--spacing-mm"
             )
         elif not quantities & coarse_grid_quantities:
-            # Only HIDDEN_SECTION_QUANTITY is left.
+            # Only HIDDEN_SECTION_QUANTITY and NARROW_PLACE_QUANTITY are left.
             remedy = (
-                "if the section next to a thicker one matters, keep --spacing-mm and add the "
-                "thickness of that section with --thinnest-wall-mm"
+                "if the thinner section or place matters, keep --spacing-mm and add its "
+                "thickness with --thinnest-wall-mm"
             )
         else:
             remedy = finer_spacing_or_wall_instead
