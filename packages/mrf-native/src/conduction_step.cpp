@@ -155,6 +155,26 @@ void heat_through(std::size_t count, double area, double contact,
     }
 }
 
+// The heat rate into `count` cells of a row from the heat through their faces: x_lower to z_heat are
+// those of the first cell, and z_heat[i] is the heat through the lower face of cell i. Then the upper
+// x face becomes the lower one of the next plane.
+void heat_rates(std::size_t count, double* __restrict x_lower, const double* __restrict x_upper,
+                const double* __restrict y_lower, const double* __restrict y_upper,
+                const double* __restrict z_heat, double* __restrict rate) noexcept {
+    for (std::size_t i = 0; i < count; ++i) {
+        rate[i] = x_upper[i] - x_lower[i] + y_upper[i] - y_lower[i] + z_heat[i + 1] - z_heat[i];
+        x_lower[i] = x_upper[i];
+    }
+}
+
+// The new enthalpies of `count` cells.
+void new_enthalpies(std::size_t count, double step_per_volume, const double* __restrict old,
+                    const double* __restrict rate, double* __restrict result) noexcept {
+    for (std::size_t i = 0; i < count; ++i) {
+        result[i] = old[i] + step_per_volume * rate[i];
+    }
+}
+
 // A sum that carries the rounding error of every addition along and adds it at the end. Its own
 // error is about one rounding of the result, however many values there are.
 class CompensatedSum {
@@ -748,11 +768,9 @@ std::size_t ConductionStep::advance_planes(std::size_t begin, std::size_t end,
 
             double* __restrict rate = work.heat_rate.data();
             for (const Span& cells : row_cells) {
-                for (std::size_t z = cells.begin; z < cells.end; ++z) {
-                    rate[z] = x_upper[z] - x_lower[z] + y_upper[z] - y_lower[z] + z_heat[z + 1] -
-                              z_heat[z];
-                    x_lower[z] = x_upper[z];
-                }
+                const std::size_t z = cells.begin;
+                heat_rates(cells.end - z, x_lower + z, x_upper + z, y_lower + z, y_upper + z,
+                           z_heat + z, rate + z);
             }
             if (only_around && crossed) {
                 std::fill(x_lower + box.begin[2], x_lower + box.end[2], 0.0);
@@ -782,9 +800,9 @@ std::size_t ConductionStep::advance_planes(std::size_t begin, std::size_t end,
             const double* __restrict old_enthalpy = before.enthalpy + first;
             double* __restrict new_enthalpy = after.enthalpy + first;
             for (const Span& cells : row_cells) {
-                for (std::size_t z = cells.begin; z < cells.end; ++z) {
-                    new_enthalpy[z] = old_enthalpy[z] + step_per_volume * rate[z];
-                }
+                const std::size_t z = cells.begin;
+                new_enthalpies(cells.end - z, step_per_volume, old_enthalpy + z, rate + z,
+                               new_enthalpy + z);
             }
             if (only_around) {
                 add_box_heat(part, x, y, new_enthalpy);

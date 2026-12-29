@@ -804,16 +804,19 @@ class _Run:
             enthalpy *= share
             enthalpy += old
             return ThermalState(enthalpy, self._problem.temperature_k(enthalpy)), 0.0
-        state = ThermalState.empty(self._problem.shape)
+        shape = self._problem.shape
+        state = ThermalState(np.zeros(shape), np.zeros(shape))
         around_j = long.around_at(state, at_s, share)
         cells = long.plan.box.slices
         part = new[cells] - old[cells]
         part *= share
         part += old[cells]
         state.enthalpy_j_per_m3[cells] = part
-        whole = state.enthalpy_j_per_m3
-        whole[self._problem.material_ids == 0] = 0.0
-        return ThermalState(whole, self._problem.temperature_k(whole)), around_j
+        ids, temperature = self._problem.material_ids[cells], state.temperature_k[cells]
+        for number, table in self._problem.enthalpy_tables.items():
+            chosen = ids == number
+            temperature[chosen] = table.temperature_k(part[chosen])
+        return state, around_j
 
     def _store(self, time_s: float, state: ThermalState, outer_heat_j: float) -> None:
         temperature = np.where(self._problem.material_ids == 0, np.nan, state.temperature_k)

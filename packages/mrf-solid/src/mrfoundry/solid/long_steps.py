@@ -40,8 +40,9 @@ In 14 cases with fictitious materials (blocks, thin plates, chills, a core, an o
 riser, other conductivities of alloy and sand) the last solidification time was too short by up to
 0.11 long steps. That matters early in a run, when the temperatures at the wall change fast, and
 for thin walls. So a long step also stays below :data:`LONG_STEP_TIME_SHARE` of the time since
-pouring. With that, the last and the mean solidification time of the 14 cases differed by at most
-0.04 % from those with equal steps. This is measured; no bound for every casting is known.
+pouring. With that, the last and the mean solidification time of the 14 cases differed by less than
+0.06 % from those with equal steps (docs/measurements/long-mold-steps.md). This is measured; no
+bound for every casting is known.
 
 Choice of the box
 -----------------
