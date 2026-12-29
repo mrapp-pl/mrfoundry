@@ -360,26 +360,26 @@ def test_the_warning_of_a_changed_route_names_its_cause(
     cases = (
         (
             RouteChange(RouteChangeCause.EQUAL_WAYS),
-            "The route changed because two ways to the riser are nearly equally wide.",
+            "The route changed because two ways to a riser are nearly equally wide.",
             "Droga zmieniła się, bo dwie drogi do nadlewu są prawie równie szerokie.",
         ),
         (
             RouteChange(
                 RouteChangeCause.ONE_GRID_ZONES, zones=(OneGridZone(1, "h"), OneGridZone(5, "h/2"))
             ),
-            "The route changed because not every zone on the two routes exists on both grids: "
-            "1 at h, [5 at h/2].",
-            "Droga zmieniła się, bo nie każda strefa na obu drogach istnieje na obu siatkach: "
-            "1 przy h, [5 przy h/2].",
+            "The route changed because not every zone of the two routes exists on both grids: "
+            "1 only at h, [5 at h/2].",
+            "Droga zmieniła się, bo nie każda strefa tych dwóch dróg istnieje na obu siatkach: "
+            "1 tylko przy h, [5 przy h/2].",
         ),
         (
             RouteChange(
                 RouteChangeCause.ONE_GRID_CONTACTS,
                 contacts=(OneGridContact((1, 4), "h"), OneGridContact((3, 4), "h/2")),
             ),
-            "The route changed because not all neighboring zones on the two routes touch on both "
+            "The route changed because not all neighboring zones of the two routes touch on both "
             "grids: 1 and 4 only at h, 3 and 4 only at h/2.",
-            "Droga zmieniła się, bo nie wszystkie sąsiednie strefy na obu drogach stykają się na "
+            "Droga zmieniła się, bo nie wszystkie sąsiednie strefy tych dwóch dróg stykają się na "
             "obu siatkach: 1 i 4 tylko przy h, 3 i 4 tylko przy h/2.",
         ),
     )

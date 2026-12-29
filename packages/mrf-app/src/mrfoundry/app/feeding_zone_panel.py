@@ -1136,17 +1136,15 @@ class FeedingZonePanel(QDockWidget):
         if change is None:
             return ""
         if change.cause is RouteChangeCause.EQUAL_WAYS:
-            return self.tr(
-                "The route changed because two ways to the riser are nearly equally wide."
-            )
+            return self.tr("The route changed because two ways to a riser are nearly equally wide.")
         if change.cause is RouteChangeCause.ONE_GRID_ZONES:
-            at_h, at_h_half = self.tr("{zone} at h"), self.tr("[{zone} at h/2]")
+            at_h, at_h_half = self.tr("{zone} only at h"), self.tr("[{zone} at h/2]")
             zones = [
                 (at_h if one.grid == _GRID_H else at_h_half).format(zone=one.zone)
                 for one in change.zones
             ]
             return self.tr(
-                "The route changed because not every zone on the two routes exists on both grids: "
+                "The route changed because not every zone of the two routes exists on both grids: "
                 "{zones}."
             ).format(zones=_ZONE_LIST_SEPARATOR.join(zones))
         contacts = [
@@ -1156,7 +1154,7 @@ class FeedingZonePanel(QDockWidget):
             for one in change.contacts
         ]
         return self.tr(
-            "The route changed because not all neighboring zones on the two routes touch on both "
+            "The route changed because not all neighboring zones of the two routes touch on both "
             "grids: {zones}."
         ).format(zones=_ZONE_LIST_SEPARATOR.join(contacts))
 

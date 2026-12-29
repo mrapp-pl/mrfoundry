@@ -588,24 +588,24 @@
         <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
     </message>
     <message>
-        <source>The route changed because two ways to the riser are nearly equally wide.</source>
+        <source>The route changed because two ways to a riser are nearly equally wide.</source>
         <translation>Droga zmieniła się, bo dwie drogi do nadlewu są prawie równie szerokie.</translation>
     </message>
     <message>
-        <source>{zone} at h</source>
-        <translation>{zone} przy h</translation>
+        <source>{zone} only at h</source>
+        <translation>{zone} tylko przy h</translation>
     </message>
     <message>
-        <source>The route changed because not every zone on the two routes exists on both grids: {zones}.</source>
-        <translation>Droga zmieniła się, bo nie każda strefa na obu drogach istnieje na obu siatkach: {zones}.</translation>
+        <source>The route changed because not every zone of the two routes exists on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie każda strefa tych dwóch dróg istnieje na obu siatkach: {zones}.</translation>
     </message>
     <message>
         <source>{a} and {b} only at {grid}</source>
         <translation>{a} i {b} tylko przy {grid}</translation>
     </message>
     <message>
-        <source>The route changed because not all neighboring zones on the two routes touch on both grids: {zones}.</source>
-        <translation>Droga zmieniła się, bo nie wszystkie sąsiednie strefy na obu drogach stykają się na obu siatkach: {zones}.</translation>
+        <source>The route changed because not all neighboring zones of the two routes touch on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie wszystkie sąsiednie strefy tych dwóch dróg stykają się na obu siatkach: {zones}.</translation>
     </message>
     <message>
         <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>

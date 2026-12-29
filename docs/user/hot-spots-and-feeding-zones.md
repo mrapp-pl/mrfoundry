@@ -720,11 +720,11 @@ background. It shows:
   another hot spot on the way, the app adds: "The larger deficit comes from hot spot N on the way,
   so a riser there can be an alternative." When the grids show why the route changed, the warning
   names the cause, as `mrf hot-spots` does:
-  - "The route changed because two ways to the riser are nearly equally wide.";
-  - "The route changed because not every zone on the two routes exists on both grids: ...", with
-    each such zone, for example "3 at h" or "[4 at h/2]";
-  - "The route changed because not all neighboring zones on the two routes touch on both grids:
-    ...", with each such pair, for example "2 and 3 only at h/2". Both numbers are those at `h`.
+  - "The route changed because two ways to a riser are nearly equally wide.";
+  - "The route changed because not every zone of the two routes exists on both grids: ...", with
+    each such zone as "\<zone> only at h" or "[\<zone> at h/2]";
+  - "The route changed because not all neighboring zones of the two routes touch on both grids:
+    ...", with each such pair as "\<a> and \<b> only at \<grid>". Both numbers are those at `h`.
 
 Choosing other rows in the zone table removes the routes and the comparison, because both are for
 the riser zones chosen before; click **Feeding routes** again for the new ones. The same happens
