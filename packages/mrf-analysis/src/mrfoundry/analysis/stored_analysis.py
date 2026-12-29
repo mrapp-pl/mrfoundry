@@ -43,7 +43,6 @@ __all__ = [
     "IMPORT_QUANTITY",
     "predates_grid_checks",
     "predates_triangle_repair",
-    "reworded",
     "turned_since_stored",
     "with_casting_named",
     "without_unturned_triangles",
@@ -203,14 +202,6 @@ def with_casting_named(stored: Iterable[AnalysisWarning]) -> tuple[AnalysisWarni
         else w
         for w in stored
     )
-
-
-def reworded(stored: Iterable[AnalysisWarning]) -> tuple[AnalysisWarning, ...]:
-    """``stored`` with every change of words that a function of this module can make.
-
-    For telling whether a text comes from the file. Add each new change of words here.
-    """
-    return with_casting_named(_without_repair_advice(warning) for warning in stored)
 
 
 def _is_about_orientation(warning: AnalysisWarning) -> bool:
