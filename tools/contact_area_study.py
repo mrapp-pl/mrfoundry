@@ -134,10 +134,10 @@ def time_s(case: Case, domain: GeneratedMaterialDomain, contact_w_per_m2_k: floa
     return float(np.nanmax(times))
 
 
-def one_dimensional_s(shape: str) -> Callable[[float], float]:
-    """The reference for a wall of 40 mm."""
+def one_dimensional_s(shape: str, wall_m: float = 0.04) -> Callable[[float], float]:
+    """The reference for a wall or a diameter."""
     return lambda contact: float(
-        study.reference(shape, 0.04, contact, SAND_M).solidification_time_s
+        study.reference(shape, wall_m, contact, SAND_M).solidification_time_s
     )
 
 
@@ -163,13 +163,15 @@ def along_the_grid_s(mesh: Callable[[], SurfaceMesh]) -> Callable[[float], float
 
 
 ONE_LAYER: Final[SidePairs] = ((SAND_M, SAND_M), (SAND_M, SAND_M), (0.0, 0.0))
-PLATE: Final = t0.plate(0.04, 0.12, 0.12).mesh
+PLATE: Final = t0.plate(0.02, 0.12, 0.12).mesh
+"""So wide that its edges do not reach its middle before that is solid."""
 CASES: Final[dict[str, Case]] = {
+    "plate, along the grid": Case(lambda _: PLATE, one_dimensional_s("plate", 0.02), middle=True),
     "plate, turned 0/30/0": Case(
-        lambda _: turned(PLATE, 0, 30, 0), one_dimensional_s("plate"), middle=True
+        lambda _: turned(PLATE, 0, 30, 0), one_dimensional_s("plate", 0.02), middle=True
     ),
     "plate, turned 20/30/10": Case(
-        lambda _: turned(PLATE, 20, 30, 10), one_dimensional_s("plate"), middle=True
+        lambda _: turned(PLATE, 20, 30, 10), one_dimensional_s("plate", 0.02), middle=True
     ),
     "endless cylinder": Case(
         lambda h: t0.cylinder(0.02, 2 * h).mesh, one_dimensional_s("cylinder"), ONE_LAYER
