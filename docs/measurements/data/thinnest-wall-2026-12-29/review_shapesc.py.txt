@@ -1,0 +1,32 @@
+from shapes import *
+S.clear()
+L=lambda n,t,f: add(n,t,f,'solid')
+sq=lambda a,z:[[-a/2,-a/2,z],[a/2,-a/2,z],[a/2,a/2,z],[-a/2,a/2,z]]
+L('frustum_sq20_40',20,lambda:hull(sq(40,0)+sq(20,50)))        # half angle 11.3
+L('frustum_sq20_60',20,lambda:hull(sq(60,0)+sq(20,50)))        # 21.8
+L('frustum_sq16_30x40',16,lambda:hull(sq(30,0)+sq(16,40)))     # 9.9
+L('paralle60',35,lambda:hull([[0,0,0],[60,0,0],[0,50,0],[60,50,0],[23,0,40],[83,0,40],[23,50,40],[83,50,40]]))
+L('paral_doubleskew',28,lambda:hull(np.array([[i,j,k] for i in(0,1) for j in(0,1) for k in(0,1)])@np.array([[60,0,0],[20,50,0],[18,15,42]])))
+L('prism_47_66_67',30,lambda:hull([[0,y,0] for y in(0,60)]+[[60,y,0] for y in(0,60)]+[[60*.5,y,65] for y in(0,60)]))
+L('prism_47_obl',15,lambda:hull([[0,0,0],[60,0,0],[30,-18,65],[0,60,0],[60,75,0],[30,66,65]]))
+L('roundedge_plate20',20,lambda:tess(fillet(box((0,0,0),(80,60,20)),9.9,lambda m:abs(m[1]-30)<1 or abs(m[0]-40)<1),.05))
+L('box_fillet_5',40,lambda:tess(fillet(box((0,0,0),(80,60,40)),5,lambda m:True),.05))
+L('box_bigfillet_edge18',40,lambda:tess(fillet(box((0,0,0),(80,60,40)),18,lambda m:abs(m[1]-30)<1),.05))
+L('halfball',30,lambda:tess(common(sph((0,0,0),40),box((-50,-50,-10),(50,50,50))),.1))
+L('sphere_seg_rim80',20,lambda:tess(common(sph((0,0,0),40),box((-50,-50,7),(50,50,50))),.1))
+L('shaft_30_50',30,lambda:tess(fuse(cyl((0,0,0),(0,0,1),15,45),cyl((0,0,45),(0,0,1),25,30)),.05))
+L('cone_trunc_6deg',24,lambda:tess(cone((0,0,0),(0,0,1),17,12,48),.05))
+L('cone_trunc_11deg',24,lambda:tess(cone((0,0,0),(0,0,1),22,12,51),.05))
+L('cone_trunc_12.5',24,lambda:tess(cone((0,0,0),(0,0,1),23,12,50),.05))
+L('ell_2_1_1',36,lambda:(trimesh.creation.icosphere(4).vertices*[40,20,20],np.array(trimesh.creation.icosphere(4).faces)))
+L('ell_3_2_1.5',30,lambda:(trimesh.creation.icosphere(4).vertices*[45,30,15],np.array(trimesh.creation.icosphere(4).faces)))
+L('torus25_12',22,lambda:tess(torus(25,12),.05))
+L('cyl8facets',40,lambda:fin(trimesh.creation.cylinder(22,60,sections=8)))
+L('cyl_slivers',36,lambda:fin(trimesh.creation.cylinder(20,60,sections=400)))
+L('draftblock3',40,lambda:hull(sq(50,0)+sq(44,60)))
+L('draftrib_base20_a3',20,lambda:taper(20,45,3))
+L('draftrib_rate.195',8,lambda:taper(8,40,math.degrees(math.asin(.195))))
+L('draftrib_rate.205',8,lambda:taper(8,40,math.degrees(math.asin(.205))))
+L('gusset',10,lambda:tess(fuse(box((0,0,0),(80,60,20)),box((0,0,20),(20,60,70)),prism([(20,20),(50,20),(20,55)],10))))
+L('ycross',12,lambda:tess(fuse(*[prism([(0,0),(12*math.cos(a),12*math.sin(a)),(12*math.cos(a)-45*math.sin(a),12*math.sin(a)+45*math.cos(a)),(-45*math.sin(a),45*math.cos(a))],50) for a in(0,2.1,4.2)])))
+L('pocket_draft5_fil',12,lambda:tess(cut(box((0,0,0),(100,80,45)),fillet(BRepPrimAPI_MakeCone(gp_Ax2(P(50,40,12),gp_Dir(0,0,1)),20,23,40).Shape(),5,lambda m:abs(m[2]-12)<1e-6)),.05))

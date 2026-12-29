@@ -1,0 +1,22 @@
+from shapes import *
+import shapes
+S.clear()
+def inv(m,t): return np.array(m.vertices)+t, np.array(m.faces)[:,::-1]
+def ico(r,t,n=4): return inv(trimesh.creation.icosphere(n,r),t)
+B=lambda *e: fin(trimesh.creation.box(e))
+def drill(w,r,H,a=59): # through depth: flat bore + drill point, floor w below tip
+    z=w+r/T(a); return lambda: tess(cut(box((0,0,0),(80,70,H)),cyl((40,35,z),(0,0,1),r,H),cone((40,35,z),(0,0,-1),r,0.0,r/T(a))),.05)
+add('drill118_r6_f8',8,drill(8,6,40)); add('drill118_r10_f6',6,drill(6,10,40)); add('drill118_r15_f10',10,drill(10,15,50)); add('drill90_r8_f7',7,drill(7,8,40,45))
+add('voids_g9_r12',9,lambda:join(B(100,70,60),ico(12,[16.5,0,0]),ico(12,[-16.5,0,0])))
+add('voids_g9_r8',9,lambda:join(B(80,50,50),ico(8,[12.5,0,0]),ico(8,[-12.5,0,0])))
+add('voids_g6_r15',6,lambda:join(B(100,80,70),ico(15,[18,0,0]),ico(15,[-18,0,0])))
+add('voids_g12_r20',12,lambda:join(B(140,90,90),ico(20,[26,0,0]),ico(20,[-26,0,0])))
+add('void_wall7_r12',7,lambda:join(B(100,80,70),ico(12,[0,0,16])))
+add('void_wall10_r10',10,lambda:join(B(90,80,60),ico(10,[0,0,10])))
+add('pores_hemis_8',8,lambda:tess(cut(box((0,0,0),(80,70,38)),sph((40,35,0),15),sph((40,35,38),15)),.05))
+add('crosscyl_g5_r12',5,lambda:tess(cut(box((0,0,0),(80,80,70)),cyl((-1,40,20),(1,0,0),12,90),cyl((40,-1,49),(0,1,0),12,90)),.05))
+add('crosscyl_g8_r6',8,lambda:tess(cut(box((0,0,0),(80,80,60)),cyl((-1,40,20),(1,0,0),6,90),cyl((40,-1,40),(0,1,0),6,90)),.05))
+add('parcyl_g8_r12',8,lambda:tess(cut(box((0,0,0),(100,60,60)),cyl((34,-1,30),(0,1,0),12,90),cyl((66,-1,30),(0,1,0),12,90)),.05))
+add('csink_f7',7,lambda:tess(cut(box((0,0,0),(80,70,35)),cone((40,35,7),(0,0,1),4,32,28)),.05))
+add('vgroove_flat3_9',9,lambda:tess(prism([(0,0),(80,0),(80,40),(55,40),(41.5,9),(38.5,9),(25,40),(0,40)],50)))
+add('hourglass_neck12',12,lambda:tess(fuse(cone((0,0,0),(0,0,1),25,6,30),cone((0,0,30),(0,0,1),6,25,30)),.05))
