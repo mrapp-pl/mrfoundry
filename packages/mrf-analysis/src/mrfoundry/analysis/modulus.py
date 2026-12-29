@@ -116,12 +116,11 @@ Warnings (rule 11)
   too large or too small; the warning says so and asks to repair the orientation, not for a
   finer spacing (:data:`MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY`, issue #2571).
   Where a part is turned inside out, a second body has a face in two voids that overlap, or a void
-  reaches the outside of its body, there is no metal on either side of the surface. When the rest of
-  ``U`` alone is within the tolerance for the region, the warning says that instead of asking for a
-  finer spacing
-  (:data:`MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY`, issue #2751). Otherwise ``U`` in the
-  interval and in the warning is that rest, which a finer grid can bring back, and a second warning
-  gives the surface without metal when it is above the tolerance too.
+  reaches the outside of its body, there is no metal on either side of the surface. ``U`` in the
+  interval and in the warning is then the rest, which a finer grid can bring back, and a warning of
+  its own gives the surface without metal
+  (:data:`MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY`, issue #2751). Each comes only when its own
+  share is above the tolerance.
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
@@ -820,9 +819,11 @@ def _unattributed_surface_warnings(
         else cooling_area_m2 + recoverable
     )
     total = attribution.casting_area_m2 if modulus_m is None else cooling_area_m2 + unattributed
+    warnings = []
+    if without_metal > UNRESOLVED_SURFACE_TOLERANCE * total:
+        warnings.append(_without_metal_warning(region, modulus_m, without_metal / total))
     if recoverable <= UNRESOLVED_SURFACE_TOLERANCE * cooling:
-        return [_without_metal_warning(region, modulus_m, share)]
-    without_metal_share = without_metal / total
+        return warnings
     # Only this part can come back on a finer grid, and only this part cools the casting.
     share = recoverable / cooling
     share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
@@ -842,18 +843,14 @@ def _unattributed_surface_warnings(
                 for value in (modulus_m * (1.0 - share), modulus_m)
             )
             text += f", so the modulus lies between V/(A+U) = {low} mm and V/A = {high} mm"
-    warnings = [
-        RuleWarning(
-            code=WarningCode.OUT_OF_RANGE,
-            quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
-            value=share,
-            valid_range=valid_range,
-            message=f"{text}; {_finer_advice(finer_possible)}",
-        )
-    ]
-    if without_metal_share > UNRESOLVED_SURFACE_TOLERANCE:
-        warnings.append(_without_metal_warning(region, modulus_m, without_metal_share))
-    return warnings
+    lost = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        value=share,
+        valid_range=valid_range,
+        message=f"{text}; {_finer_advice(finer_possible)}",
+    )
+    return [lost, *warnings]
 
 
 def _without_metal_warning(region: int, modulus_m: float | None, share: float) -> RuleWarning:
@@ -870,11 +867,10 @@ def _without_metal_warning(region: int, modulus_m: float | None, share: float) -
         valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
         message=(
             f"{surface} has no voxel of a region within one voxel (at most "
-            f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed) and is not counted; apart from at most "
-            f"{UNRESOLVED_SURFACE_TOLERANCE:.0%}, it has no metal on either side, whatever the "
-            "voxel spacing: a part of the model is turned inside out, voids overlap, or a void "
-            "reaches the outside of its body; the modulus is wrong where a part is turned inside "
-            "out: repair such a part in CAD"
+            f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed) and is not counted, because it has no "
+            "metal on either side, whatever the voxel spacing: a part of the model is turned "
+            "inside out, voids overlap, or a void reaches the outside of its body; the modulus is "
+            "wrong where a part is turned inside out: repair such a part in CAD"
         ),
     )
 

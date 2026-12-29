@@ -797,7 +797,7 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   [Other import warnings](#other-import-warnings). A finer spacing does not fill an overlap; it only
   brings back walls thinner than a voxel.
 - "Up to N % of the cooling surface of the solidification modulus has no voxel of the casting nearby
-  and is not counted. Nearly all of it has no metal on either side, ..." A finer spacing does not
+  and is not counted, because it has no metal on either side, ..." A finer spacing does not
   change this. If a part of the model is turned inside out, the modulus is wrong there: repair the
   part in CAD, see [Other import warnings](#other-import-warnings). Where voids overlap, or a void
   reaches the outside of its body, that surface does not cool the casting, and leaving it out is right.

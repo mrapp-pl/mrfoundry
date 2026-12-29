@@ -1,6 +1,7 @@
 """Tests of the check that a voxel grid resolves the whole solid (thin walls that vanish)."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -8,7 +9,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
-from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, generate_voxel_grid
+from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, generate_voxel_grid, layout_voxel_grid
 from mrfoundry.mesh.fill_check import (
     FINER_INPUT_ADVICE,
     UNRESOLVED_SURFACE_QUANTITY,
@@ -20,10 +21,14 @@ from mrfoundry.mesh.fill_check import (
     sections_thinner_than,
 )
 from mrfoundry.mesh.generate import (
+    DEFAULT_ALIGNMENT,
     MAX_ESTIMATE_PASSES,
     WALL_ESTIMATE_QUANTITY,
     GeneratedVoxelGrid,
+    _denser_spacing,
+    _FillSource,
 )
+from mrfoundry.mesh.resolution import WallEstimate
 
 T0_SOLIDS = [
     (t0.plate(0.02, 0.2, 0.15), 0.02),
@@ -344,6 +349,32 @@ def test_surface_without_metal_does_not_hide_a_thin_section() -> None:
     assert shares[1] > 0.5
 
 
+def test_every_thin_section_measure_leaves_surface_without_metal_out() -> None:
+    mesh, plate_faces = _plate_and_large_cube()
+    generated = generate_voxel_grid(mesh, 0.004)
+    all_metal = _FillSource.of(mesh)
+    bare_cube = replace(all_metal, has_material=lambda _, faces: faces < plate_faces)
+    filled = all_metal.fill(layout_voxel_grid(mesh.bounds_m, 0.004, DEFAULT_ALIGNMENT))
+    # The fill check, on the whole surface and by triangle.
+    assert all_metal.check(filled, 0.004).sections_resolved
+    assert not bare_cube.check(filled, 0.004).sections_resolved
+    located = bare_cube.locate(generated.grid, 0.004)
+    assert located.thin_section_samples is not None
+    assert located.thin_section_samples[:plate_faces].any()
+    assert not located.thin_section_samples[plate_faces:].any()
+    # The section that the thinnest-wall estimate does not show.
+    estimate = WallEstimate(max_distance_m=0.15, spacing_m=0.004, thickness_m=0.3)
+    assert estimate.uncertainty_m is not None
+    assert all_metal.thinner_section(generated.grid, estimate, 4.0) is None
+    assert bare_cube.thinner_section(generated.grid, estimate, 4.0) is not None
+    # The denser spacing to propose: 4 voxels across the 2 mm of the plate, also where the section
+    # was measured too thick at first.
+    fill = replace(bare_cube.check(filled, 0.004), thin_section_target_m=0.003)
+    edge, confirmed = _denser_spacing(bare_cube, mesh.bounds_m, DEFAULT_ALIGNMENT, fill, 4.0)
+    assert confirmed
+    assert edge == pytest.approx(0.0005, rel=0.02)
+
+
 def test_a_grid_of_surface_without_metal_has_no_lost_surface_and_no_closed_gap() -> None:
     mesh, _ = _plate_and_large_cube()
     grid = generate_voxel_grid(mesh, 0.01).grid
@@ -359,3 +390,26 @@ def test_a_grid_of_surface_without_metal_has_no_lost_surface_and_no_closed_gap()
     )
     assert bare.unresolved_surface_fraction == 0.0
     assert bare.unresolved_gap_fraction == 0.0
+
+
+def test_a_closed_gap_between_surfaces_without_metal_is_not_counted() -> None:
+    # Two cubes 1 mm apart, which 10 mm voxels join, and a plate that they lose.
+    boxes = (
+        ((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)),
+        ((0.051, 0.0, 0.0), (0.1, 0.05, 0.05)),
+        ((0.2, 0.0, 0.006), (0.25, 0.05, 0.007)),
+    )
+    solids = [t0.boxes_union_mesh([box]) for box in boxes]
+    offsets = np.cumsum([0] + [len(solid.vertices) for solid in solids[:-1]])
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([solid.vertices for solid in solids]),
+        np.concatenate([solid.faces + n for solid, n in zip(solids, offsets, strict=True)]),
+    )
+    source = _FillSource.of(mesh)
+    filled = source.fill(layout_voxel_grid(mesh.bounds_m, 0.01, DEFAULT_ALIGNMENT))
+    known = source.check(filled, None)
+    assert known.unresolved_gap_fraction > UNRESOLVED_SURFACE_TOLERANCE
+    assert known.unresolved_surface_fraction > UNRESOLVED_SURFACE_TOLERANCE
+    # Metal only at the part of the first cube that is far from the gap.
+    bare = replace(source, has_material=lambda points, _: points[:, 0] < 0.03)
+    assert bare.check(filled, None).unresolved_gap_fraction == 0.0

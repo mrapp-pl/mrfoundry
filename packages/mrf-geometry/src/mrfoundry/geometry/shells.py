@@ -620,31 +620,24 @@ class MaterialBoundary:
         found = np.ones(len(points), dtype=bool)
         if weights is None or len(points) == 0:
             return found
+        points = self._off_the_edges(points, face_index)
         off = self._off_the_material(points, face_index, weights)
         empty = np.flatnonzero(self._material_count(2.0 * points - off) <= 0)
         found[empty] = self._material_count(off[empty]) > 0
-        # The test point of a point on an edge of a body lies on the face beyond the edge, and its
-        # ray can miss the metal: what is known without a ray holds.
-        empty = np.flatnonzero(~found)
-        found[empty] = self._metal_behind(points[empty], face_index[empty])
         return found
 
-    def _metal_behind(
+    def _off_the_edges(
         self, points: NDArray[np.float64], face_index: NDArray[np.int64]
-    ) -> NDArray[np.bool_]:
-        """Whether each point lies on a body that does not run through itself, away from the
-        bounding box of every void: such a face has the metal of the body behind it."""
-        shell = self._structure.face_shell[face_index]
-        if self._self_crossing is None:
-            return np.zeros(len(points), dtype=bool)
-        bodies = np.array([s.role is ShellRole.BODY for s in self._structure.shells], dtype=bool)
-        behind: NDArray[np.bool_] = (bodies & ~self._self_crossing)[shell]
-        reach_m = self._mesh.contact_tolerance_m
-        for role_sign, geometry in self._shells:
-            if role_sign < 0 and behind.any():
-                low, high = geometry.bounds
-                behind &= np.any((points < low - reach_m) | (points > high + reach_m), axis=1)
-        return behind
+    ) -> NDArray[np.float64]:
+        """The points moved toward the centroid of their triangle by the contact tolerance, at most
+        half of the way. Beside a point on an edge of a body, the test point lies in the plane of
+        the face beyond the edge, where its ray can miss the metal."""
+        toward = self._mesh.vertices_m[self._mesh.faces[face_index]].mean(axis=1) - points
+        distance = np.linalg.norm(toward, axis=1)
+        distance[distance == 0.0] = 1.0  # a point at the centroid stays there
+        step = np.minimum(self._mesh.contact_tolerance_m / distance, 0.5)
+        moved: NDArray[np.float64] = points + step[:, None] * toward
+        return moved
 
     def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
         count = np.zeros(len(points), dtype=np.int64)

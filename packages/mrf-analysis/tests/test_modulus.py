@@ -634,6 +634,11 @@ def test_surface_without_metal_is_no_reason_to_ask_for_a_finer_grid() -> None:
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: pytest.approx(0.02 / 0.94),
         MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: pytest.approx(0.06),
     }
+    # Each share is held against the tolerance on its own.
+    small = replace(attribution, unattributed_area_m2=0.018, unattributed_without_metal_m2=0.009)
+    assert values(small) == {}
+    small = replace(attribution, unattributed_area_m2=0.029, unattributed_without_metal_m2=0.009)
+    assert values(small) == {MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: pytest.approx(0.02 / 0.991)}
     only = replace(attribution, unattributed_without_metal_m2=0.08)
     assert values(only) == {MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: pytest.approx(0.08)}
     none = replace(attribution, unattributed_without_metal_m2=0.0)

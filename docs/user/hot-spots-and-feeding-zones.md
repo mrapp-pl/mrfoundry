@@ -366,8 +366,8 @@ therefore get the warning too, and a small zone gets a larger N than a big one. 
 above 1 %. If the triangles of the model are not consistently oriented, the message is different:
 "The solidification modulus is unreliable: ..." The voxel grid is then empty where bodies overlap,
 whatever its spacing, so the modulus can be too large or too small. Repair the orientation in CAD.
-If nearly all of the surface has no metal on either side, for example at a part that is turned inside
-out, the message says so; a finer voxel spacing does not change it.
+Surface with no metal on either side, for example at a part that is turned inside out, is not part
+of N. Where it is more than 1 %, a message of its own says so; a finer voxel spacing does not change it.
 Two further messages say that the modulus is undefined because a zone touches no casting surface or
 contains no voxel.
 

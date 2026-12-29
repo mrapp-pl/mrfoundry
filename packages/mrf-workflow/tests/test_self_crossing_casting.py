@@ -411,6 +411,24 @@ def test_lost_surface_and_surface_without_metal_each_have_a_warning_with_their_s
     assert f"V/(A+U) = {low_mm} mm" in lost.message
 
 
+def test_a_sound_body_in_an_inside_out_part_does_not_refine_the_grid() -> None:
+    # The metal of the small block and the part turned inside out cancel: no grid has metal there.
+    bar = _twisted_bar()
+    end = bar.triangles_m[np.all(bar.triangles_m[:, :, 0] == bar.vertices_m[:, 0].max(), axis=1)]
+    x, y, z = (float(c) for c in end.reshape(-1, 3).mean(axis=0))
+    half = 0.2 * BAR_M
+    low, high = (x - 0.015, y - half, z - half), (x - 0.005, y + half, z + half)
+    block = t0.boxes_union_mesh([(low, high)])
+    mesh = _joined(bar, SurfaceMesh.from_arrays(block.vertices, block.faces))
+    structure = find_shells(mesh)
+    boundary = MaterialBoundary(mesh, structure, self_crossing=crossed_shells(mesh, structure))
+    faces = np.arange(len(bar.faces), len(mesh.faces))
+    assert not boundary.has_material(mesh.triangles_m[faces].mean(axis=1), faces).any()
+    generated = generate_voxel_grid(mesh, max_cells=100_000)
+    assert generated.fill_check is not None
+    assert generated.fill_check.unresolved_surface_fraction <= UNRESOLVED_SURFACE_TOLERANCE
+
+
 def test_a_point_on_an_edge_of_a_sound_body_has_metal() -> None:
     # Its test points lie in the plane of the face beyond the edge, where a ray can miss the metal.
     mesh = _block_with_crossing_voids()

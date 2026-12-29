@@ -1305,7 +1305,7 @@ class FieldPanel(QDockWidget):
         ):
             return self.tr(
                 "Up to {share} % of the cooling surface of the solidification modulus has no "
-                "voxel of the casting nearby and is not counted. Nearly all of it has no metal on "
+                "voxel of the casting nearby and is not counted, because it has no metal on "
                 "either side, whatever the voxel spacing: a part of the model is turned inside "
                 "out, voids overlap, or a void reaches the outside of its body. The modulus is "
                 "wrong where a part is turned inside out. Repair such a part in CAD."
