@@ -145,16 +145,16 @@ def test_cut_at_copies_cuts_flush_faces_where_the_overlap_ends(seed: int | None)
     if seed is not None:
         mesh = _rotated(mesh, seed)
     surface = material_surface(mesh)
-    triangles, face = surface.cut_at_copies()
+    triangles, row = surface.cut_at_copies()
 
     # Only the sides of the two bodies, two triangles each, hold a part of a copy.
     assert set(surface.piece_face_index.tolist()) <= set(surface.face_index.tolist())
     assert len(set(surface.piece_face_index.tolist())) == 16
-    assert np.all(np.diff(face) >= 0)
+    assert np.all(np.diff(row) >= 0)
     assert _areas(triangles).sum() == pytest.approx(_area(surface), rel=1e-12)
     np.testing.assert_allclose(
-        np.bincount(face, _areas(triangles), minlength=len(mesh.faces)),
-        np.bincount(surface.face_index, _areas(surface.triangles_m), minlength=len(mesh.faces)),
+        np.bincount(row, _areas(triangles)),
+        _areas(surface.triangles_m),
         atol=1e-15,
     )
     if seed is None:
@@ -173,7 +173,9 @@ def test_cut_at_copies_changes_nothing_without_flush_faces() -> None:
         _box((0.0, 0.0, 0.1), (0.1, 0.1, 0.15)),  # stands on it
     ):
         surface = material_surface(_bodies(CUBE, riser))
-        assert surface.cut_at_copies() == (surface.triangles_m, surface.face_index)
+        triangles, row = surface.cut_at_copies()
+        assert triangles is surface.triangles_m
+        np.testing.assert_array_equal(row, np.arange(len(triangles)))
 
 
 @pytest.mark.parametrize("sections", [7, 64, 257])

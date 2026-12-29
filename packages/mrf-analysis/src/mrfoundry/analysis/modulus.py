@@ -194,7 +194,8 @@ after the other. The label array is used as given, without a copy (a boolean mas
 contact area take a few one-byte arrays of the grid.
 So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` samples and the
 strips of long, thin triangles (some 20 MB), plus, for several bodies, the surface mesh rebuilt
-and cut where they meet, which grows with the triangles, not with the samples (and the pairs of
+and cut where they meet, which grows with the triangles and with the pieces of faces that
+overlap in one plane, not with the samples (and the pairs of
 triangles of different shells in one plane, 8 bytes each, found and tested at most ``_CHUNK``
 pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
 0.55e6 cells): 14 MB; the same plate as two touching bodies of 150 x 300 x 4 voxels, so that the
@@ -302,8 +303,9 @@ counts nearly equal copies of a face once, also where they are about the contact
 tilted by a hair; version 13 finds the contact of bodies far from the origin, too, where the
 coordinates of an STL file are coarser; version 14 leaves out the surface of a void inside another
 void; version 15 counts the shared curved surface of long, thin bodies once also where rounding
-tilts their narrow facets, if the facets of both line up; version 16 cuts coinciding faces of
-overlapping bodies where the overlap ends, instead of testing them at sample points."""
+tilts their narrow facets, if the facets of both line up; version 16 also cuts coinciding faces of
+overlapping bodies where the overlap ends, so that each sample point stands for a piece that lies
+wholly on a second copy or not at all."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""

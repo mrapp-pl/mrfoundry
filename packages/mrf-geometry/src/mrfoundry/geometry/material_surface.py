@@ -50,7 +50,8 @@ such a slit are returned, in the middle of the metal or of the void: the triangl
 it from a real gap. :mod:`mrfoundry.mesh.shell_gaps` finds these cases for a voxel grid.
 
 Where faces are cut or left out, the result is kept with the mesh (80 bytes per triangle of the
-result) and given again when the same mesh object is asked for once more.
+result and per piece kept for :meth:`MaterialSurface.cut_at_copies`) and given again when the same
+mesh object is asked for once more.
 
 The shells of a mesh that is not consistently oriented have no known roles, so
 such a mesh is returned as it is (its voxel fill uses the parity rule, for which every
@@ -146,20 +147,22 @@ class MaterialSurface:
         """The same surface with every triangle also cut where a copy of a part of it ends.
 
         Where two overlapping bodies have coinciding faces with the material on the same side, both
-        copies are returned (module docstring). Here no triangle lies partly on such a copy, so an
-        area can count each of them once.
+        copies are returned (module docstring). Here no triangle lies partly on such a copy, within
+        the contact tolerance and for copies tilted by less than :data:`_COPY_ANGLE_RAD`, so an area
+        can count each of them once.
 
         Returns:
-            The corners of the triangles, shape ``(k, 3, 3)``, and their rows in
-            :attr:`~.SurfaceMesh.faces`, never decreasing.
+            The corners of the triangles, shape ``(k, 3, 3)``, and the row in :attr:`triangles_m` of
+            the triangle each is a part of, never decreasing.
         """
         if not len(self.pieces_m):
-            return self.triangles_m, self.face_index
-        whole = ~np.isin(self.face_index, self.piece_face_index)
-        face_index = np.concatenate([self.face_index[whole], self.piece_face_index])
-        order = np.argsort(face_index, kind="stable")
+            return self.triangles_m, np.arange(len(self.triangles_m))
+        whole = np.flatnonzero(~np.isin(self.face_index, self.piece_face_index))
+        # A triangle with pieces here was returned whole, so it has one row.
+        row = np.concatenate([whole, np.searchsorted(self.face_index, self.piece_face_index)])
+        order = np.argsort(row, kind="stable")
         triangles = np.concatenate([self.triangles_m[whole], self.pieces_m])
-        return triangles[order], face_index[order]
+        return triangles[order], row[order]
 
 
 def material_surface(
