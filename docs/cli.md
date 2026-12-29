@@ -794,7 +794,8 @@ largest of each and `result: converged` or `result: not converged: the hot spots
 grid`. When the two grids agree but the one at h/2 has a warning, the line is `result: no difference
 found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
 resolves is missing on both. A warning that some metal could belong to several zones does not count
-here. With warnings only about the grid at h the line stays `result: converged` and ends with `(the
+here, nor does one about a section thinner than the estimated thinnest wall when the grid at h/2 has
+at least 4 voxels across that section. With warnings only about the grid at h the line stays `result: converged` and ends with `(the
 grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
 start with `at h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on
 the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its

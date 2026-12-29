@@ -207,7 +207,11 @@ from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
 from mrfoundry.mesh.alignment import FLOAT32_EPS
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    MIN_VOXELS_ACROSS_WALL,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -1167,10 +1171,24 @@ class HotSpotConvergence:
 
         Those about the grid at h/2. What only the grid at h does not resolve is no doubt: the grid
         at h/2 resolves it and finds the same hot spots. The quantities of
-        :data:`_NOT_ABOUT_EXISTENCE` are left out.
+        :data:`_NOT_ABOUT_EXISTENCE` are left out. So is the warning that the thinnest-wall estimate
+        misses a thinner section, when that section has at least
+        :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels across at h/2: only the
+        estimate is too large then, and the grid resolves the section. A riser sunk into a block
+        often gives this warning.
         """
         _, fine = self.grid_warnings
-        return tuple(w for w in fine if w.quantity not in _NOT_ABOUT_EXISTENCE)
+        resolved_m = MIN_VOXELS_ACROSS_WALL * max(self.study.fine.grid.spacing_m)
+        return tuple(
+            w
+            for w in fine
+            if w.quantity not in _NOT_ABOUT_EXISTENCE
+            and not (
+                w.quantity == HIDDEN_SECTION_QUANTITY
+                and w.value is not None
+                and w.value >= resolved_m
+            )
+        )
 
     @property
     def is_confirmed(self) -> bool:
