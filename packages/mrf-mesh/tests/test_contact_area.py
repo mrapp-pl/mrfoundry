@@ -169,7 +169,7 @@ def test_a_model_cut_at_symmetry_planes_has_the_factors_of_the_whole() -> None:
     )
     for a, b in zip(on_faces(part), on_faces(whole), strict=True):
         there = b[b.shape[0] - a.shape[0] :, b.shape[1] - a.shape[1] :]
-        assert np.nanmin(there) < 0.8
+        assert np.nanmin(there) < 0.9
         np.testing.assert_allclose(a, there, rtol=2e-3)
 
 

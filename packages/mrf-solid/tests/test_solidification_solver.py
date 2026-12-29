@@ -33,6 +33,7 @@ from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import (
     DomainBody,
+    GeneratedMaterialDomain,
     MaterialCategory,
     MaterialDomain,
     MaterialEntry,
@@ -40,6 +41,7 @@ from mrfoundry.mesh import (
     generate_material_domain,
     generate_voxel_grid,
 )
+from mrfoundry.mesh.contact_area import ContactAreaFactors
 from mrfoundry.solid import (
     DEFAULT_SAFETY_FACTOR,
     MIN_HEATED_LAYER_VOXELS,
@@ -2511,6 +2513,99 @@ def test_the_warnings_of_the_domain_go_into_the_result() -> None:
     assert set(generated.warnings) <= set(result.warnings)
     assert "domain_checks" not in quantities(result)
     assert result.provenance["domain"] == generated.to_provenance()
+
+
+def ball_in_sand() -> GeneratedMaterialDomain:
+    surface = t0.sphere(radius_m=0.02).mesh
+    return generate_material_domain(
+        [DomainBody("ball", MaterialCategory.CASTING, "fictitious_alloy", surface)],
+        lattice=generate_voxel_grid(surface, spacing_m=0.005).grid,
+        sand_material="fictitious_sand",
+        sand_thickness_m=0.01,
+    )
+
+
+def with_factor(domain: GeneratedMaterialDomain, factor: float) -> GeneratedMaterialDomain:
+    """The same factor on every face between metal and mold."""
+    ids = domain.domain.material_ids
+    metal = ids == METAL
+    cells = []
+    for axis in range(3):
+        differs = np.zeros(ids.shape, dtype=bool)
+        differs[tuple(slice(None, -1) if a == axis else slice(None) for a in range(3))] = np.diff(
+            metal, axis=axis
+        )
+        cells.append(np.flatnonzero(differs))
+    x, y, z = cells
+    fx, fy, fz = (np.full(len(c), factor) for c in cells)
+    return replace(
+        domain, contact_area=ContactAreaFactors(domain.domain.shape, (x, y, z), (fx, fy, fz))
+    )
+
+
+def freeze(domain: GeneratedMaterialDomain, h: float) -> SolidificationResult:
+    return simulate_solidification(
+        domain,
+        by_id(alloy(), mold(), interface(h)),
+        initial=FILL,
+        settings=RunSettings(end_time_s=1e5, stop_when_solid=True),
+        outer=OuterConditions(open_metal=Adiabatic()),
+    )
+
+
+def test_a_contact_area_factor_multiplies_the_heat_transfer_coefficient() -> None:
+    domain = ball_in_sand()
+    half = freeze(with_factor(domain, 0.5), 400.0)
+    np.testing.assert_array_equal(
+        half.solidification_time_s, freeze(with_factor(domain, 1.0), 200.0).solidification_time_s
+    )
+    assert half.time_step.limit_s == freeze(with_factor(domain, 1.0), 200.0).time_step.limit_s
+    assert half.provenance["domain"]["generation"]["contact_area"]["smallest_factor"] == 0.5
+
+
+def test_the_factors_of_the_domain_make_a_ball_freeze_later() -> None:
+    domain = ball_in_sand()
+    corrected = float(np.nanmax(freeze(domain, 100.0).solidification_time_s))
+    plain = float(
+        np.nanmax(freeze(replace(domain, contact_area=None), 100.0).solidification_time_s)
+    )
+    # The faces have 1.55 times the area of the ball, and the poor contact sets the time.
+    assert 1.3 < corrected / plain < 1.55
+
+
+def test_the_heat_through_a_face_with_a_factor_by_hand() -> None:
+    # Two cells of 10 mm, metal and sand: the contact 1 / (f h) between two half cells d / k.
+    domain = bar([METAL, SAND])
+    setup = set_up_run(
+        domain,
+        by_id(alloy(), mold(), interface(100.0)),
+        FILL,
+        OuterConditions(open_metal=Adiabatic()),
+        contact_area=ContactAreaFactors(
+            (2, 1, 1),
+            (np.array([0]), np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)),
+            (np.array([0.8]), np.zeros(0), np.zeros(0)),
+        ),
+    )
+    resistance = 2 * 0.005 / CONDUCTIVITY + 1.0 / (0.8 * 100.0)
+    assert step_limit(setup.problem).time_step_s == pytest.approx(0.01 * CAPACITY * resistance)
+    old = ThermalState.empty((2, 1, 1))
+    for number, enthalpy in setup.initial_enthalpy_j_per_m3.items():
+        old.enthalpy_j_per_m3[domain.material_ids == number] = enthalpy
+        old.temperature_k[domain.material_ids == number] = setup.initial_temperature_k[number]
+    for step in (NumpyUpdateStep(setup.problem), NativeUpdateStep(setup.problem)):
+        new = ThermalState.empty((2, 1, 1))
+        step.advance(old, new, 0.1)
+        gained = (new.enthalpy_j_per_m3 - old.enthalpy_j_per_m3).reshape(-1)
+        expected = 0.1 * (POUR_K - MOLD_K) / resistance / 0.01
+        assert gained == pytest.approx([-expected, expected])
+
+
+def test_factors_of_another_grid_are_refused() -> None:
+    domain = ball_in_sand()
+    other = replace(domain, domain=box((3, 3, 3), 2))
+    with pytest.raises(ValueError, match="contact area factors are for a grid of"):
+        freeze(other, 400.0)
 
 
 def test_the_provenance_is_json_and_holds_the_inputs() -> None:
