@@ -248,6 +248,10 @@ class ShellStructure:
 _KNOWN: WeakKeyDictionary[SurfaceMesh, ShellStructure] = WeakKeyDictionary()
 
 
+# The result of overlapping_shells per structure, for as long as the structure lives.
+_KNOWN_OVERLAPS: WeakKeyDictionary[ShellStructure, tuple[int, ...]] = WeakKeyDictionary()
+
+
 def _known_shells(mesh: SurfaceMesh) -> ShellStructure | None:
     """The kept shells of a mesh, unless its arrays can be written to: they may have changed."""
     return _KNOWN.get(mesh) if _is_read_only(mesh) else None
@@ -404,11 +408,23 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
 
     Returns:
         The indices into ``structure.shells`` of every shell that overlaps another shell,
-        and of the bodies it overlaps; empty when none do.
+        and of the bodies it overlaps; empty when none do. They are kept with the shells that
+        :func:`find_shells` keeps with the mesh.
 
     Raises:
         ValueError: The coordinates are so large that the test points overflow.
     """
+    kept = _known_shells(mesh) is structure
+    if kept and structure in _KNOWN_OVERLAPS:
+        return _KNOWN_OVERLAPS[structure]
+    found = _overlapping_shells(mesh, structure)
+    if kept:
+        _KNOWN_OVERLAPS[structure] = found
+    return found
+
+
+def _overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[int, ...]:
+    """The indices of :func:`overlapping_shells`, calculated."""
     shells = structure.shells
     if len(shells) < 2:
         return ()
