@@ -38,8 +38,8 @@ SMALL_CHUNK = 1024
 ``SLACK_BYTES``."""
 
 SMALL_PAIR_CHUNK = 512
-"""(Triangle, column) pairs of the volume fractions at once (about 1.7 kB each), as
-``SMALL_CHUNK``."""
+"""(Triangle, column) pairs of the volume fractions at once (about 0.5 kB each), as
+``SMALL_CHUNK``. ``tracemalloc`` does not see the part that the native code holds."""
 
 SMALL_TILE_CELLS = 1 << 13
 """Cells of a tile of the volume fractions (at most about 115 bytes each), as ``SMALL_CHUNK``."""

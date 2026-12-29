@@ -285,13 +285,31 @@ def _block_with_crossing_voids() -> SurfaceMesh:
     return _joined(block, *(_inverted(void) for void in voids))
 
 
+def _block_with_a_void_that_reaches_out() -> SurfaceMesh:
+    boxes: list[t0.Box] = [
+        ((-0.05, -0.05, -0.03), (0.05, 0.05, 0.03)),
+        ((-0.03, -0.01, -0.01), (0.08, 0.01, 0.01)),
+    ]
+    solids = [t0.boxes_union_mesh([box]) for box in boxes]
+    block, void = (SurfaceMesh.from_arrays(solid.vertices, solid.faces) for solid in solids)
+    return _joined(block, _inverted(void))
+
+
 def _quantities(result: CastingModelAnalysis) -> set[str | None]:
     return {warning.quantity for warning in (*result.analysis.warnings, *result.modulus.warnings)}
 
 
-@pytest.mark.parametrize("make", [_twisted_bar, _block_with_crossing_voids])
+@pytest.mark.parametrize(
+    ("make", "warned"),
+    [
+        (_twisted_bar, True),
+        (_block_with_a_void_that_reaches_out, True),
+        # The surface of one void inside another is internal surface, which no warning is about.
+        (_block_with_crossing_voids, False),
+    ],
+)
 def test_surface_without_metal_on_either_side_asks_for_no_finer_spacing(
-    make: Callable[[], SurfaceMesh],
+    make: Callable[[], SurfaceMesh], warned: bool
 ) -> None:
     # The automatic spacing went to the limit of 100 million cells (issue #2751).
     mesh = make()
@@ -302,7 +320,7 @@ def test_surface_without_metal_on_either_side_asks_for_no_finer_spacing(
         quantities = _quantities(result)
         assert UNRESOLVED_SURFACE_QUANTITY not in quantities
         assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY not in quantities
-        assert MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY in quantities
+        assert (MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY in quantities) is warned
         warnings = (*result.analysis.warnings, *result.modulus.warnings)
         assert not any("finer voxel spacing" in warning.message for warning in warnings)
 
@@ -336,6 +354,18 @@ def test_a_large_inside_out_part_does_not_hide_a_wall_missing_from_a_small_zone(
     smallest = min(zones, key=lambda zone: zone.volume_m3)
     quantities = {warning.quantity for warning in smallest.warnings}
     assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY in quantities
+
+
+def test_a_large_inside_out_part_does_not_hide_a_lost_wall_from_the_fill_check() -> None:
+    # The lost fin is 1.2 % of the surface with metal, and half of that of the whole surface.
+    bar = _bar(((0.0, 0.0), (0.5, 0.0), (0.54, 0.0), (0.98, 0.0)))
+    corners = bar.vertices_m.copy()
+    corners[corners[:, 0] > 0.52, 1] *= -1.0
+    long_bar = SurfaceMesh.from_arrays(corners, bar.faces)
+    solid = t0.boxes_union_mesh([((0.1, -0.022, 0.0002), (0.13, 0.0, 0.0007))])
+    fin = SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+    result = analyze_casting_model(_joined(long_bar, fin), 0.004)
+    assert UNRESOLVED_SURFACE_QUANTITY in _quantities(result)
 
 
 def test_only_the_inside_out_part_has_no_metal_on_either_side() -> None:

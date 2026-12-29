@@ -4,10 +4,10 @@ Several packages show a stored analysis: the application and the assistant. The 
 results are out of date stand here, so that all of them warn about the same analyses; each has its
 own words.
 
-Since version 17 of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) the import turns
-single triangles that face the wrong way; before, the overlap of two bodies of such a model was
-empty in the grid (issue #2752). Only an analysis with the import warning about such triangles is
-concerned.
+Since version 17 of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`), and since version 20
+where bodies share an edge, the import turns single triangles that face the wrong way; before, the
+overlap of two bodies of such a model was empty in the grid (issue #2752). Only an analysis with the
+import warning about such triangles is concerned.
 """
 
 from __future__ import annotations
@@ -17,24 +17,34 @@ from typing import Final
 
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
+    MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     VolumeFallback,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
+from mrfoundry.mesh import GRID_CHECKS_VERSION
+from mrfoundry.mesh.fill_check import (
+    FINER_INPUT_ADVICE,
+    SURFACE_ORIENTATION_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+)
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
 __all__ = [
     "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
     "IMPORT_QUANTITY",
+    "predates_grid_checks",
     "predates_triangle_repair",
     "turned_since_stored",
     "without_unturned_triangles",
 ]
 
-FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 17
+FIRST_TRIANGLE_REPAIR_GRID_VERSION: Final = 20
 """The first version of the voxel grid (:data:`~mrfoundry.mesh.GENERATOR_VERSION`) that was made
-from a surface with the triangles turned at import."""
+from a surface with the triangles turned at import, also where bodies share an edge (issue #2560;
+version 17 did not turn those). A grid of version 17 to 19 whose triangles still cannot be turned is
+reported as well: a new analysis usually gives it the same result, and ends the notice."""
 
 IMPORT_QUANTITY: Final = "import"
 """Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
@@ -42,19 +52,38 @@ IMPORT_QUANTITY: Final = "import"
 _ORIENTATION_QUANTITIES: Final = frozenset(
     {
         SURFACE_BODIES_QUANTITY,
+        SURFACE_ORIENTATION_QUANTITY,
         MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.UNKNOWN_ORIENTATION],
+        MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     }
 )
 """Quantities of the warnings that come from triangles facing both ways, as programs from before
-:data:`FIRST_TRIANGLE_REPAIR_GRID_VERSION` stored them. An open surface and shared
-edges also give :data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import
-turns no triangle of such a surface."""
+:data:`FIRST_TRIANGLE_REPAIR_GRID_VERSION` stored them. An open surface, and bodies that share
+all edges around a face, also give
+:data:`~mrfoundry.mesh.surface_attribution.SURFACE_BODIES_QUANTITY`, but the import turns no
+triangle of such a surface."""
+
+_REPAIR_FIRST_ADVICE: Final = (
+    "; repair the orientation of the triangles in CAD first, because a finer voxel spacing does "
+    "not fill an overlap"
+)
+"""The end of the stored warning about surface without a voxel nearby (grid version 17 to 19)."""
+_TURNED_NOW_ADVICE: Final = (
+    "; the triangles that faced the wrong way can be the cause, and the import turns them now: if "
+    f"an analysis by this version gives this warning too, {FINER_INPUT_ADVICE}"
+)
+"""What stands instead of it when the import turns the triangles today."""
 
 
 def _grid_version(record: AnalysisRecord) -> int | None:
     """The version of the stored voxel grid, or ``None`` when it cannot be compared."""
-    generator = record.grid.get("generator")
-    version = generator.get("version") if isinstance(generator, dict) else None
+    return _whole_number(record, "generator", "version")
+
+
+def _whole_number(record: AnalysisRecord, entry: str, key: str) -> int | None:
+    """A version in the stored description of the grid, or ``None`` when it is no whole number."""
+    stored = record.grid.get(entry)
+    version = stored.get(key) if isinstance(stored, dict) else None
     if not (isinstance(version, str) and version.isascii() and version.isdigit()):
         return None
     try:
@@ -83,6 +112,19 @@ def predates_triangle_repair(record: AnalysisRecord | None) -> bool:
     )
 
 
+def predates_grid_checks(record: AnalysisRecord | None) -> bool:
+    """Whether a check of the voxel grid was added or finds more since ``record`` was stored.
+
+    The warnings of the grid are stored with the analysis and not found again, so one can be
+    missing. The grid and the numbers are the same (issue #2678). An analysis without a readable
+    version of the checks (:data:`~mrfoundry.mesh.GRID_CHECKS_VERSION`) counts as an older one.
+    """
+    if record is None:
+        return False
+    version = _whole_number(record, "generation", "checks_version")
+    return version is None or version < int(GRID_CHECKS_VERSION)
+
+
 def turned_since_stored(record: AnalysisRecord | None, current: Iterable[ImportWarning]) -> bool:
     """Whether the import now turns triangles that it did not turn when ``record`` was stored.
 
@@ -103,12 +145,27 @@ def without_unturned_triangles(
     the import turns the triangles only now (:func:`turned_since_stored`), the warnings caused by
     their orientation are left out: they advise to repair the model in CAD, but running the analysis
     again is enough. A warning that can have another cause stays, such as the one about bodies less
-    than a voxel diagonal apart or about surface without a voxel nearby.
+    than a voxel diagonal apart or about surface without a voxel nearby; the latter without its
+    advice to repair the triangles first.
     """
     warnings = tuple(stored)
     if not turned_since_stored(record, current):
         return warnings
-    return tuple(warning for warning in warnings if not _is_about_orientation(warning))
+    return tuple(
+        _without_repair_advice(warning)
+        for warning in warnings
+        if not _is_about_orientation(warning)
+    )
+
+
+def _without_repair_advice(warning: AnalysisWarning) -> AnalysisWarning:
+    message = warning.message
+    if warning.quantity != UNRESOLVED_SURFACE_QUANTITY or not message.endswith(
+        _REPAIR_FIRST_ADVICE
+    ):
+        return warning
+    message = message.removesuffix(_REPAIR_FIRST_ADVICE) + _TURNED_NOW_ADVICE
+    return warning.model_copy(update={"message": message})
 
 
 def _is_about_orientation(warning: AnalysisWarning) -> bool:

@@ -257,9 +257,12 @@ line prints the reason itself after `error:`. The reason is one of:
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
 riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
-one among them gives the "closed but its normals point inwards" warning below. Two cases are
-still reported only as not watertight: an inverted body that shares edges with another body, and
-two overlapping bodies that share an edge. See [Warnings](../desktop-app.md#warnings).
+one among them gives the "closed but its normals point inwards" warning below. Overlapping bodies
+that share an edge, such as two bars of a frame that meet at a corner, are checked one by one, too,
+and give the warning about bodies that overlap. Three cases are still reported only as not
+watertight, although each body is closed: the same body stored twice, an inverted body that shares a
+whole face with another one, and overlapping bodies that share all edges around a face, such as two
+cylinders of different height on the same base circle. Join such bodies into one in CAD. See [Warnings](../desktop-app.md#warnings).
 
 ### Other import warnings
 
@@ -281,8 +284,8 @@ column):
   [asks for it](#old-analyses).
 - "Neighboring triangles have opposite orientation; the volume is unreliable. Where bodies overlap,
   the voxel grid is empty; ..." The import could not repair the orientation: too much of the area
-  of a closed part of the surface faces each way, it has no inside and outside, or more than two
-  triangles meet at an edge, as where two bodies share an edge. Fix the
+  of a closed part of the surface faces each way, it has no inside and outside, or bodies share all
+  edges around a face, so that the surface does not tell which body a face belongs to. Fix the
   triangle orientation in CAD and import the model again. A finer voxel spacing does not fill the
   overlap. The last sentence means the same as for a surface that
   [is not watertight](#the-surface-is-not-watertight).
@@ -716,7 +719,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Only N voxels across the thinnest wall (at least M are needed); the distance field may be
   inaccurate." Use a finer spacing.
 - "The cell limit forces a coarser voxel spacing of X mm." The model is too large for the
-  requested resolution (limit: 100 million cells).
+  requested resolution (limit: 100 million cells). A noticeably finer spacing is then not possible,
+  also not by hand, so the other warnings say "The cell limit does not allow a finer voxel spacing." instead of
+  advising one. A gap between bodies that is not meant can be the reason why the program looked for
+  such a fine grid: close it in CAD.
 - "The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined.
   Give the thinnest wall thickness or the voxel spacing explicitly." Tick one of them in
   "Analysis resolution".
@@ -793,12 +799,12 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Up to N % of the cooling surface of the solidification modulus has no voxel of the casting nearby
   and is not counted. Nearly all of it has no metal on either side, ..." A finer spacing does not
   change this. If a part of the model is turned inside out, the modulus is wrong there: repair the
-  part in CAD, see [Other import warnings](#other-import-warnings). Where voids overlap, or a void
+  part in CAD, see [Other import warnings](#other-import-warnings). Where a void
   reaches out of its body, that surface does not cool the casting, and leaving it out is right.
 - "N % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid
   joins. ..." The program cannot tell a real narrow gap from two bodies that touch along a curved
   face, such as a round neck in its hole, so it gives two moduli. If the gap is real, the modulus
-  shown is right. If the bodies touch there, the one shown is too small: 18 % for a neck of 35 mm
+  shown is right, as far as the gap is concerned. If the bodies touch there, the one shown is too small: 18 % for a neck of 35 mm
   radius in a 50 mm plate. The other one leaves out that area. It is no limit: it is too large if
   some of the gaps are real, and too small if parts of them are wider than a voxel, as on a coarse
   STL file or a fine grid. Do not size a riser by either. Join the bodies into one in the CAD

@@ -120,12 +120,24 @@ of the metal is riser, and 9 at a step without a change. A region that becomes s
 and about 90 bytes per metal cell in all when the whole cube becomes solid between two labelings.
 
 The result keeps :attr:`LastToFreeze.cells`, eight bytes for each last cell of every region.
+
+Time
+----
+
+:meth:`LiquidRegions.step_duration_s` measures the time of a labeling of all the metal. Steps in
+which no cell became solid take less, and so do the later ones, with less metal to label. A step in
+which a region begins or ends takes several times longer, and far longer when there are thousands of
+regions, because each is worked out. Such steps are few in a run: the mean of a step stayed below
+the measured time in all of 20 runs until the metal was solid. A run of a few steps can take more.
 """
 
 from __future__ import annotations
 
 import math
+import statistics
+import time
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Final
@@ -162,6 +174,15 @@ OPEN_REGIONS_QUANTITY: Final = "liquid_regions_not_solid_volume_m3"
 _BYTES_PER_BOX_CELL: Final = 25
 """Most memory held at one time per cell of the box around the metal; the highest figure for a split
 in the module docstring. A numerical parameter."""
+
+_PIECES: Final = 32
+"""Pieces, at least, into which the box around the liquid is cut to look for the casting cells of
+its regions, unless a row of it is longer than a piece. A numerical parameter: more pieces need less
+memory."""
+
+_TIMED_LABELINGS: Final = 3
+"""Labelings that are timed for :meth:`LiquidRegions.step_duration_s`. A numerical parameter: the
+median leaves out the first one, which also warms up the caches."""
 
 # The connectivities of ADR 0014, as the number of coordinates in which a neighbor may differ.
 _STEPS_TO_NEIGHBOR: Final = {6: 1, 26: 3}
@@ -221,6 +242,9 @@ class Isolation:
         cell_count: number of cells of the region at ``time_s``.
         volume_m3: volume of these cells.
         centroid_m: mean of their centers, in the coordinates of the model.
+        casting_cell_count: how many of them are cells of the casting; the others are gating.
+        casting_center_m: center of the one of these casting cells that is nearest to the mean of
+            their centers, so that it lies in the metal of the region; ``None`` without any.
         fed_again_s: the time of the labeling at which the region held a riser cell again,
             because one melted; ``None`` if that did not happen before the region ended.
     """
@@ -231,6 +255,8 @@ class Isolation:
     cell_count: int
     volume_m3: float
     centroid_m: tuple[float, float, float]
+    casting_cell_count: int
+    casting_center_m: tuple[float, float, float] | None
     fed_again_s: float | None = None
 
 
@@ -464,7 +490,8 @@ class LiquidRegions:
 
         It can be more when a large part of the metal becomes solid between two labelings, above all
         with a large ``every_steps`` (module docstring, "Memory"), or when the metal is in very many
-        separate parts: 64 cells or less in each were seen to need more.
+        separate parts: 64 cells or less in each were seen to need more. A bar of one or two cells
+        across took up to five times as much, about 130 bytes per cell.
         """
         metal = np.isin(domain.material_ids, domain.table.metal_ids)
         if not np.any(metal):
@@ -472,6 +499,36 @@ class LiquidRegions:
         box = _box_around(metal)
         box_cells: int = math.prod(side.stop - side.start for side in box)
         return domain.cell_count + _BYTES_PER_BOX_CELL * box_cells
+
+    def step_duration_s(self, domain: MaterialDomain) -> float:
+        """Wall-clock time per step of a run on ``domain``, measured on this machine.
+
+        As if some metal became solid in every step while nearly all of it is liquid. The mean of a
+        whole run is normally below it, a single step is not (module docstring, "Time"). It holds no
+        more memory than a run on ``domain``.
+        """
+        metal = np.isin(domain.material_ids, domain.table.metal_ids)
+        if not np.any(metal):
+            return 0.0
+        box = _box_around(metal)
+        metal = metal[box].copy()
+        riser = np.isin(domain.material_ids[box], domain.table.ids_of(MaterialCategory.RISER))
+        enthalpy = np.ones(domain.shape)
+        now, before = np.zeros_like(metal), metal.copy()
+        labeling = _labeling(before, riser, self._connectivity)
+        looks_s, labelings_s = [], []
+        for _ in range(_TIMED_LABELINGS):
+            begin = time.perf_counter()
+            np.greater(enthalpy[box], 0.0, out=now)
+            now &= metal
+            np.array_equal(now, before)
+            looked = time.perf_counter()
+            new = _labeling(now, riser, self._connectivity)
+            _related(labeling, new)
+            looks_s.append(looked - begin)
+            labelings_s.append(time.perf_counter() - looked)
+            labeling = new
+        return statistics.median(looks_s) + statistics.median(labelings_s) / self._every_steps
 
     def start(self, run: ObservedRun) -> None:
         """See :meth:`StepObserver.start`."""
@@ -560,26 +617,29 @@ class LiquidRegions:
         if watch.seen_s == watch.now_s:  # done already; ``now`` holds an older state since then
             return
         if not np.array_equal(watch.now, watch.labeled):
-            old, new = watch.labeling, self._labeling(watch)
+            old = watch.labeling
+            new = _labeling(watch.now, watch.riser, self._connectivity)
             _follow(watch, old, new)
             watch.labeling = new
             watch.now, watch.labeled = watch.labeled, watch.now
         watch.seen_s = watch.now_s
 
-    def _labeling(self, watch: _Watch) -> _Labeling:
-        if not np.any(watch.now):
-            return _nothing()
-        box = _box_around(watch.now)
-        labels, count = label_regions(watch.now[box], self._connectivity)
-        riser_cells = np.zeros(count + 1, dtype=np.intp)
-        if watch.riser is not None:
-            riser_cells = np.bincount(labels[watch.riser[box]], minlength=count + 1)
-        return _Labeling(
-            low=tuple(part.start for part in box),
-            labels=labels,
-            riser_cells=riser_cells,
-            regions=np.full(count + 1, -1, dtype=np.intp),
-        )
+
+def _labeling(now: BoolArray, riser: BoolArray | None, connectivity: int) -> _Labeling:
+    """Label the cells of ``now``, on the box around the metal; they have no regions yet."""
+    if not np.any(now):
+        return _nothing()
+    box = _box_around(now)
+    labels, count = label_regions(now[box], connectivity)
+    riser_cells = np.zeros(count + 1, dtype=np.intp)
+    if riser is not None:
+        riser_cells = np.bincount(labels[riser[box]], minlength=count + 1)
+    return _Labeling(
+        low=tuple(part.start for part in box),
+        labels=labels,
+        riser_cells=riser_cells,
+        regions=np.full(count + 1, -1, dtype=np.intp),
+    )
 
 
 def _nothing() -> _Labeling:
@@ -628,9 +688,14 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
     begins[still] = begins[0] = False
     if np.any(lost | begins):
         cell_counts, centroids_m = _sizes(watch, new)
-    for label in np.flatnonzero(lost):
+        casting = _casting_parts(watch, new, lost | (begins & ~fed_now))
+    for label in np.flatnonzero(lost).tolist():
         event = _isolation(
-            watch, IsolationCause.RISER_FROZE, int(cell_counts[label]), centroids_m[label]
+            watch,
+            IsolationCause.RISER_FROZE,
+            int(cell_counts[label]),
+            centroids_m[label],
+            casting[label],
         )
         watch.tracks[new.regions[label]].isolations.append(event)
 
@@ -668,7 +733,9 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
                 cause = IsolationCause.CUT_OFF
             else:
                 cause = IsolationCause.RISER_FROZE
-            track.isolations.append(_isolation(watch, cause, track.cell_count, track.centroid_m))
+            track.isolations.append(
+                _isolation(watch, cause, track.cell_count, track.centroid_m, casting[label])
+            )
         new.regions[label] = len(watch.tracks)
         watch.tracks.append(track)
 
@@ -700,7 +767,11 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
 
 
 def _isolation(
-    watch: _Watch, cause: IsolationCause, cell_count: int, centroid_m: tuple[float, float, float]
+    watch: _Watch,
+    cause: IsolationCause,
+    cell_count: int,
+    centroid_m: tuple[float, float, float],
+    casting: tuple[int, tuple[float, float, float] | None],
 ) -> Isolation:
     """A region of that size holds no riser cell that is not solid now."""
     return Isolation(
@@ -710,7 +781,67 @@ def _isolation(
         cell_count=cell_count,
         volume_m3=cell_count * watch.run.problem.cell_volume_m3,
         centroid_m=centroid_m,
+        casting_cell_count=casting[0],
+        casting_center_m=casting[1],
     )
+
+
+def _casting_parts(
+    watch: _Watch, labeling: _Labeling, wanted: BoolArray
+) -> dict[int, tuple[int, tuple[float, float, float] | None]]:
+    """Of each label that ``wanted`` marks, the number of casting cells and the center of the one
+    nearest to their mean; of several, the one with the lowest index.
+
+    Worked out in pieces of the box, in the order of the cells, so no index of every cell is held
+    unless the metal is a thin bar.
+    """
+    found: dict[int, tuple[int, tuple[float, float, float] | None]] = {
+        int(label): (0, None) for label in np.flatnonzero(wanted)
+    }
+    if not found:
+        return found
+    domain = watch.run.domain
+    casting_ids = domain.table.ids_of(MaterialCategory.CASTING)
+    low = [first + metal.start for first, metal in zip(labeling.low, watch.box, strict=True)]
+    columns, layers = labeling.labels.shape[1:]
+    # A plane of a plate that is thin along x is a large part of it, so planes are cut as well.
+    rows = max(1, labeling.labels.size // (_PIECES * layers))
+    spacing = np.array(domain.spacing_m)
+
+    def pieces() -> Iterator[tuple[LabelArray, NDArray[np.float64]]]:
+        """The labels of the wanted casting cells of each piece, and their cell indices."""
+        for index, plane in enumerate(labeling.labels):
+            for row in range(0, columns, rows):
+                piece = plane[row : row + rows]
+                first = low[1] + row
+                ids = domain.material_ids[
+                    low[0] + index, first : first + piece.shape[0], low[2] : low[2] + layers
+                ]
+                y, z = np.nonzero(wanted[piece] & np.isin(ids, casting_ids))
+                indices = np.column_stack([np.full(y.size, index), y + row, z])
+                yield piece[y, z], indices.astype(np.float64)
+
+    counts = np.zeros(wanted.size, dtype=np.intp)
+    totals = np.zeros((wanted.size, 3))
+    for labels, cells in pieces():
+        counts += np.bincount(labels, minlength=wanted.size)
+        for axis in range(3):
+            totals[:, axis] += np.bincount(labels, cells[:, axis], minlength=wanted.size)
+    means = totals / np.maximum(counts, 1)[:, np.newaxis]
+    nearest = np.full(wanted.size, np.inf)
+    places = np.zeros((wanted.size, 3))
+    for labels, cells in pieces():
+        distances = np.sum(((cells - means[labels]) * spacing) ** 2, axis=1)
+        order = np.lexsort((distances, labels))  # stable: the lowest index of equal ones is first
+        first = order[np.flatnonzero(np.diff(labels[order], prepend=0))]
+        first = first[distances[first] < nearest[labels[first]]]
+        nearest[labels[first]] = distances[first]
+        places[labels[first]] = cells[first]
+    for label in found:
+        if counts[label]:
+            x, y, z = (np.array(domain.origin_m) + (places[label] + low + 0.5) * spacing).tolist()
+            found[label] = (int(counts[label]), (x, y, z))
+    return found
 
 
 def _sizes(

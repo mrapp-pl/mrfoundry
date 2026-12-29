@@ -35,6 +35,7 @@ _OVERLAP = (
     "grid counts more overlap than the parts have volume, so the voxel volume has no reference "
     "volume. Repair the model or give a finer voxel spacing."
 )
+_OVERLAP_ADVICE = "Repair the model or give a finer voxel spacing."
 _FILL_VOLUME = (
     "Parts or voids of the model overlap or are turned inside out, so the volumes of the fill "
     "profile, and an effective head computed from them, are not those of the casting. If a part "
@@ -136,6 +137,11 @@ def test_the_sentences_in_both_languages(
     assert translator.load(str(translation_binary("pl")))
     # Looked up in the catalog, so that this file holds no Polish text (AGENTS.md rule 0).
     polish = translator.translate("FieldPanel", source)
+    if not polish and source.endswith(_OVERLAP_ADVICE):  # two entries
+        parts = (source.removesuffix(f" {_OVERLAP_ADVICE}"), _OVERLAP_ADVICE)
+        found = [translator.translate("FieldPanel", part) or "" for part in parts]
+        assert all(found)
+        polish = " ".join(found)
     assert polish
     assert polish != source
     qapp.installTranslator(translator)

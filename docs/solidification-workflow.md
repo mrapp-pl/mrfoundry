@@ -123,7 +123,7 @@ check.warnings  # of the comparison, only here
 ```
 
 - Read the results of an observer only after the run has returned. A run that is stopped has them up to that time, with a warning. If the run raises an error, do not use the observers: they may be empty, hold an earlier run, or hold this one. The only exception is `ObserverFailedError`, see below.
-- The memory of the observers is part of the estimate and counts for `RunLimits`. So `prepare_solidification` takes the observers, and `PreparedSolidification.run` uses those. `Niyama` counts 37 bytes for each voxel of the domain, sand included, and 56 more for each metal voxel. `LiquidRegions` counts 25 bytes for each voxel of the box around the metal and one for each voxel of the domain; it can need more when a large part of the metal becomes solid between two of its labelings (`every_steps`), or when the metal is in very many small separate parts. In two runs of the first kind the estimate was only 0.87 and 0.78 of the real peak: a plate of one voxel that froze all at once, and a cube labeled only at the start and the end (`every_steps=10**6`). So do not set `max_memory_bytes` close to the memory of the computer. The estimated duration is that of a run without observers.
+- The memory of the observers is part of the estimate and counts for `RunLimits`. So `prepare_solidification` takes the observers, and `PreparedSolidification.run` uses those. `Niyama` counts 37 bytes for each voxel of the domain, sand included, and 56 more for each metal voxel. `LiquidRegions` counts 25 bytes for each voxel of the box around the metal and one for each voxel of the domain; it can need more when a large part of the metal becomes solid between two of its labelings (`every_steps`), or when the metal is in very many small separate parts. In two runs of the first kind the estimate was only 0.87 and 0.78 of the real peak: a plate of one voxel that froze all at once, and a cube labeled only at the start and the end (`every_steps=10**6`). So do not set `max_memory_bytes` close to the memory of the computer. The estimated duration counts an observer that has a method `step_duration_s(domain)`, the wall-clock time it takes per step in seconds, as `LiquidRegions` has (the mean over a run was below its value in 20 runs); it leaves out the time of the others, such as `Niyama`.
 - An observer of your own needs a method `memory_bytes(domain)` that returns the most memory it holds at one time, as a whole number. Without the method there is a `TypeError` before the grid is made.
 - Measured until all metal was solid, with fictitious materials, the native step with 2 threads for the memory and 1 for the time. The estimate is that for the steps of the run; the real one also counts the curves up to the end time. It is too high because the solver and the observers do not need their most at the same time.
 
@@ -141,6 +141,7 @@ check.warnings  # of the comparison, only here
   In a cube of 100 mm with much more sand around it (373,248 voxels, 64,000 of them metal) each observer took only a few percent more time.
 - An observer that cannot work with the run, for example an evaluation temperature that no cell cools through, ends it with an error when the preparation is done.
 - An observer that raises an error at the start or during the steps ends the run without a result; the error names the observer and the time in the run. One that raises after the last step, or returns a report that cannot be used, does not cost the result: `ObserverFailedError` has the finished run in `run`, with a warning, and it can be saved as always. The observers that it does not name in `observers` have their results.
+- `cut_off_pockets(regions.result, run.result.domain)` takes from the regions the pockets of the casting that were cut off from every riser, as `mrf solidify --pockets` prints them: time, a place in the pocket, volume, share of the casting and the reason. It leaves out the gating and the parts of a pocket that fell apart later, and only counts pockets of fewer than `MIN_POCKET_CELLS` voxels. `has_riser` is `False` when no voxel is a riser; then each separate part of the casting is a pocket from the start.
 - `save_solidification_run` saves the warnings and the settings of the observers, but not their results. `check_hot_spots` also takes the loaded run, with the regions still in memory.
 
 ## Warnings
@@ -167,6 +168,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Height of the mold above an open top not given | `mrfoundry.workflow.solidification` | `mold_height_above_open_top_m` | `test_the_mold_can_end_level_with_an_open_top` |
 | Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
+| The model of one riser holds several separate bodies, which get one time | `mrfoundry.workflow.solidification` | `separate_bodies_in_riser` | `test_separate_risers_in_one_model_give_one_warning_per_model` |
 | Symmetry plane in the mold, so it does not cut the casting | `mrfoundry.workflow.solidification` | `symmetry_plane_in_mold` | `test_a_symmetry_plane_in_the_mold_gives_a_warning` |
 | An observer failed after the last step, so its results are missing | `mrfoundry.workflow.solidification` | `solidification_observer_failed` | `test_an_observer_that_fails_after_the_last_step_does_not_lose_the_run` |
 | Only other metal reaches a side without sand, not the casting | `mrfoundry.workflow.solidification` | `casting_not_at_symmetry_plane` | `test_an_uncut_runner_through_the_plane_gives_a_warning` |
@@ -198,7 +200,7 @@ for body in run.bodies:
 - The casting comes first, then the other metal bodies in the order of the inputs. Chills, sleeves and cores are not in the list.
 - The volume is that of the voxels the body keeps. A voxel where two bodies overlap belongs to one of them only, so the volume can be smaller than that of the drawn body.
 - The time is `None` when part of the body was not solid at the end of the run, or when it has no voxel (`volume_m3` is 0; the run warns about it).
-- Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own.
+- Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own; the run warns when one riser model holds several bodies.
 
 `compare_risers_with_casting` tells which was solid first, each riser or the last voxel of the casting:
 

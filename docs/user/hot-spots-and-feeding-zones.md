@@ -128,12 +128,28 @@ radius drawn twice, one copy turned by 90°, had a modulus of about 24 mm instea
 version 12, copies a few micrometers apart or less could both count, or both be left out; the
 modulus of one box drawn twice came out 43 % too small. A sheet that is real, but so thin that it
 lies with its gap within 0.001 % of the size of the model (3 micrometers for a casting of 0.3 m),
-counts as such a copy.
+counts as such a copy. Far from the origin this limit is larger, about 0.05 mm at 10 m.
+
+An STL file stores coordinates less precisely the farther the model lies from the origin: to about
+0.001 mm at 10 m. Bodies that touch are therefore taken as touching up to about 0.005 mm apart at
+that distance, and a narrower gap is closed, also in a STEP model. Place a model with finer gaps
+near the origin. A text STL file with only seven significant digits rounds more, so touching bodies
+can still come apart. Before modulus method version 13 this limit followed only the size of the
+model. Two cubes of 60 mm side by side some meters from the origin could be refused as not
+watertight, or have a modulus of 10 mm instead of 12 mm and an automatic grid with voxels of about
+0.2 mm.
 
 The same holds for one body that runs through itself, such as a swept bar whose last arm passes
 through its first: the faces inside the metal do not cool. Before modulus method version 11 they
 counted, and the modulus was too small. The import warns about such a body, because its volume is
 wrong.
+
+Voids that overlap or touch, such as a cavity drawn from two shells, cool the metal around them only.
+Two voids that touch on a curved face whose facets do not match are an exception, as for bodies: the
+narrow slits between the facets count in part.
+Before modulus method version 14 the surface of one void inside the other counted too: a void of 30 mm
+radius drawn twice in a cube of 100 mm, one copy turned by 90°, gave a cooling area that was 16 % too
+large and a modulus that was too small.
 
 The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
 between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
@@ -276,8 +292,10 @@ higher than the zone, the zone warns: "The modulus of a feeding zone includes it
 (walls, bars or a taper): the thick part alone has a modulus of about N mm. A riser sized from the
 modulus of the zone can freeze before the thick part, so use the modulus of the thick part for the
 riser. That is usually on the safe side and can make the riser larger than needed, much larger where
-walls join the thick part on several sides. The volume to feed stays that of the whole zone." The
-thick part also loses heat into the thin wall, which this modulus does not count. In most of our
+walls join the thick part on several sides. The volume to feed stays that of the whole zone. Thinner
+parts between zones are divided among them by the voxel grid, so the volume of one zone can be too
+small or too large; how they are divided does not change the total volume of the zones they join."
+The thick part also loses heat into the thin wall, which this modulus does not count. In most of our
 examples it was between 7 % below and 35 % above the value of our own solidification solver, but for
 a block around the crossing of three plates it was about 20 to 120 % above it.
 
@@ -325,7 +343,8 @@ If one body lies largely inside another and the volume is counted in whole voxel
 give the first warning although the voxel volume is right; a finer spacing clears it.
 On such a grid the check can also be impossible: "The solidification modulus cannot be checked:
 parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so
-the voxel volume has no reference volume. Repair the model or give a finer voxel spacing."
+the voxel volume has no reference volume." It goes on with "Repair the model or give a finer voxel
+spacing."
 If only some triangles of a body face the wrong way, no spacing helps: "The solidification modulus
 cannot be checked: the triangles of the surface mesh are not consistently oriented, so the volume of
 the model is not known and the voxel volume has no reference volume. Repair the model."

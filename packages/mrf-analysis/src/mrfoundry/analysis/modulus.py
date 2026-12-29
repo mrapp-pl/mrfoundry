@@ -228,7 +228,7 @@ from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE, UNRESOLVED_SURFACE_TOLERANCE
 from mrfoundry.mesh.surface_attribution import (
     MAX_SURFACE_SAMPLES,
     SURFACE_SAMPLES_PER_VOXEL_EDGE,
@@ -282,7 +282,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "12"
+MODULUS_METHOD_VERSION: Final = "14"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -296,7 +296,9 @@ their own voxels (:mod:`mrfoundry.mesh.body_parts`); version 10 cuts the surface
 of bodies that overlap or touch exactly where they meet, instead of testing it at sample points;
 version 11 leaves out the inner faces of a body or a void that runs through itself; version 12
 counts nearly equal copies of a face once, also where they are about the contact tolerance apart or
-tilted by a hair."""
+tilted by a hair; version 13 finds the contact of bodies far from the origin, too, where the
+coordinates of an STL file are coarser; version 14 leaves out the surface of a void inside another
+void."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
@@ -342,8 +344,8 @@ tells which one holds without its text."""
 
 MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: Final = "modulus_unattributed_surface_without_metal"
 """Quantity of the same warning, with the same value, when the missing surface has no metal on
-either side (a part that is turned inside out, voids that overlap or a void that reaches out of its
-body), apart from a share within the tolerance. A finer grid does not change it."""
+either side (a part that is turned inside out, or a void that reaches out of its body),
+apart from a share within the tolerance. A finer grid does not change it."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
@@ -512,6 +514,7 @@ def region_modulus(
     reference_volume_m3: float | None = None,
     attribution: SurfaceAttribution | None = None,
     volumes: VolumeAttribution | None = None,
+    finer_possible: bool = True,
 ) -> RegionModulus:
     """Modulus ``V/A`` of one region of the voxel grid (ADR 0005, option 1).
 
@@ -531,6 +534,8 @@ def region_modulus(
         attribution: A precomputed :func:`attribute_surface` of the same grid, labels and
             surface, to share between the regions of one label array.
         volumes: A precomputed :func:`attribute_volume` of the same three, likewise.
+        finer_possible: Whether a warning may advise a finer voxel spacing: not when the cell
+            limit set the spacing of the grid.
 
     Returns:
         The modulus with its volume, cooling area, contact area and warnings.
@@ -548,7 +553,9 @@ def region_modulus(
         volumes = attribute_volume(grid, label_array, surface)
     count = int(np.count_nonzero(label_array == region))
     contact = _contact_area_m2(grid, label_array, region)
-    return _region_result(region, count, contact, attribution, volumes, reference_volume_m3)
+    return _region_result(
+        region, count, contact, attribution, volumes, reference_volume_m3, finer_possible
+    )
 
 
 def _region_number(region: int) -> int:
@@ -568,6 +575,8 @@ def _region_moduli(
     surface: SurfaceMesh | ArrayLike,
     attribution: SurfaceAttribution | None = None,
     volumes: VolumeAttribution | None = None,
+    *,
+    finer_possible: bool = True,
 ) -> tuple[RegionModulus, ...]:
     """:func:`region_modulus` of each of ``regions`` (no reference volume), in their order.
 
@@ -602,7 +611,15 @@ def _region_moduli(
         for axis, face in enumerate(face_areas):
             contact += int(faces[axis, region]) * face
         results.append(
-            _region_result(region, int(counts[region]), contact, attribution, volumes, None)
+            _region_result(
+                region,
+                int(counts[region]),
+                contact,
+                attribution,
+                volumes,
+                None,
+                finer_possible,
+            )
         )
     return tuple(results)
 
@@ -656,6 +673,7 @@ def _region_result(
     attribution: SurfaceAttribution,
     volumes: VolumeAttribution,
     reference_volume_m3: float | None,
+    finer_possible: bool = True,
 ) -> RegionModulus:
     """The :class:`RegionModulus` of a region of ``count`` voxels, with its warnings.
 
@@ -699,6 +717,7 @@ def _region_result(
             reference_volume_m3,
             subject=f"the modulus is unreliable: the voxel volume of region {region}",
             consequence="the modulus V/A carries this error",
+            finer_possible=finer_possible,
         )
         if deviation_warning is not None:
             warnings.append(deviation_warning)
@@ -707,7 +726,9 @@ def _region_result(
             warnings.append(warning)
     if volumes.fallback is not None:
         warnings.append(_counted_volume_warning(volumes.fallback))
-    surface_warning = _unattributed_surface_warning(region, modulus, cooling, attribution, volumes)
+    surface_warning = _unattributed_surface_warning(
+        region, modulus, cooling, attribution, volumes, finer_possible
+    )
     if surface_warning is not None:
         warnings.append(surface_warning)
     return RegionModulus(
@@ -725,6 +746,10 @@ def _region_result(
         volume_fallback=volumes.fallback,
         warnings=tuple(warnings),
     )
+
+
+def _finer_advice(finer_possible: bool) -> str:
+    return "give a finer voxel spacing" if finer_possible else FINER_NOT_POSSIBLE
 
 
 def _counted_volume_warning(reason: VolumeFallback) -> RuleWarning:
@@ -746,6 +771,7 @@ def _unattributed_surface_warning(
     cooling_area_m2: float,
     attribution: SurfaceAttribution,
     volumes: VolumeAttribution,
+    finer_possible: bool,
 ) -> RuleWarning | None:
     """The warning that cooling surface of the region may be missing (module docstring,
     "Warnings"), or ``None``."""
@@ -800,10 +826,13 @@ def _unattributed_surface_warning(
                 f"{surface} has no voxel of a region within one voxel {allowed} and is not "
                 f"counted; apart from at most {UNRESOLVED_SURFACE_TOLERANCE:.0%}, it has no metal "
                 "on either side, whatever the voxel spacing: a part of the model is turned inside "
-                "out, voids overlap, or a void reaches out of its body; the modulus is wrong where "
-                "a part is turned inside out: repair such a part in CAD"
+                "out, or a void reaches out of its body; the modulus is wrong where a part is "
+                "turned inside out: repair such a part in CAD"
             ),
         )
+    # Only this part can come back on a finer grid, and only this part cools the casting.
+    share = recoverable / cooling
+    share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
     if modulus_m is None:
         text = (
             f"the modulus may be too large: {share_text} of the casting surface has no voxel of "
@@ -825,7 +854,7 @@ def _unattributed_surface_warning(
         quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         value=share,
         valid_range=valid_range,
-        message=f"{text}; give a finer voxel spacing",
+        message=f"{text}; {_finer_advice(finer_possible)}",
     )
 
 
@@ -916,6 +945,7 @@ def volume_deviation_warning(
     *,
     subject: str,
     consequence: str,
+    finer_possible: bool = True,
 ) -> RuleWarning | None:
     """The warning that a volume deviates from its reference volume (rule 11).
 
@@ -927,6 +957,7 @@ def volume_deviation_warning(
             the voxel volume of region 2"``.
         consequence: What the deviation does to the result, e.g. ``"the modulus V/A carries
             this error"``.
+        finer_possible: As for :func:`region_modulus`.
 
     Returns:
         A warning with the quantity :data:`MODULUS_VOLUME_DEVIATION_QUANTITY` and the value
@@ -950,8 +981,8 @@ def volume_deviation_warning(
         ),
         message=(
             f"{subject} differs from the volume of the model by {deviation_text} (at most "
-            f"{MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and {consequence}; give a finer "
-            f"voxel spacing"
+            f"{MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and {consequence}; "
+            f"{_finer_advice(finer_possible)}"
         ),
     )
 
@@ -962,6 +993,7 @@ def casting_modulus(
     *,
     reference_volume_m3: float | None = None,
     volumes: VolumeAttribution | None = None,
+    finer_possible: bool = True,
 ) -> RegionModulus:
     """Modulus of the whole casting as one region (M0): its volume over the area of the
     casting surface.
@@ -972,6 +1004,7 @@ def casting_modulus(
         reference_volume_m3: The volume enclosed by the surface mesh, for the volume check;
             where bodies overlap, that of :func:`region_reference_volume_m3`.
         volumes: A precomputed :func:`attribute_volume` of the grid, its mask and the surface.
+        finer_possible: As for :func:`region_modulus`.
 
     Raises:
         ValueError: As :func:`region_modulus`.
@@ -985,4 +1018,5 @@ def casting_modulus(
         surface,
         reference_volume_m3=reference_volume_m3,
         volumes=volumes,
+        finer_possible=finer_possible,
     )

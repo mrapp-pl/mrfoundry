@@ -120,7 +120,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
-from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.material_domain import (
     BODY_CELLS_QUANTITY,
     BODY_GAP_CLOSED_QUANTITY,
@@ -182,6 +182,7 @@ from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     OBSERVER_FAILED_QUANTITY,
     PROFILE_MATERIALS_QUANTITY,
+    SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
 )
@@ -199,8 +200,28 @@ DEFAULT_SLICE_AXIS = 1
 
 _PANEL_MIN_WIDTH_PX = 260
 
+_SEPARATE_RISER_NAME_RE: Final = re.compile(
+    r"the model of riser (?P<name>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\") holds "
+)
+"""The quoted name of the riser in the message of a :data:`SEPARATE_RISERS_QUANTITY` warning."""
+
 _FIRST_LAYER_NUMBER = 1
 """Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
+
+_FINER_SPACING_QUANTITIES = frozenset(
+    {
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        VOLUME_DEVIATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+        HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+    }
+)
+"""Quantities of the warnings whose text ends, in every language, in one sentence with the advice to
+give a finer voxel spacing (:meth:`FieldPanel.warning_message` replaces it at the cell limit)."""
 
 GAP_DIGITS = 3
 """Significant digits of the gap between two bodies, as in the warning about near bodies."""
@@ -209,7 +230,6 @@ _OLD_BODY_GAP_START = "separate bodies of the model lie less than one voxel diag
 """Start of the message of :data:`BODY_GAP_QUANTITY` in analyses of earlier versions."""
 
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
-_SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
 _COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
@@ -409,6 +429,8 @@ class FieldPanel(QDockWidget):
 
         self.warnings_label = SelectableLabel(body)
         self.warnings_label.setWordWrap(True)
+        # A warning can hold a name the user gave, which is never markup.
+        self.warnings_label.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
@@ -838,6 +860,8 @@ class FieldPanel(QDockWidget):
 
     def _thin_section_advice(self) -> str:
         """Return the advice of the thin-section warning, with the voxel spacing it proposes."""
+        if self._at_cell_limit():
+            return self._no_finer_spacing_text()
         if self._result is None or self._result.denser_spacing_m is None:
             return self.tr("Give a finer voxel spacing or the thinnest wall thickness.")
         spacing_mm = m_to_mm(self._result.denser_spacing_m)
@@ -899,16 +923,19 @@ class FieldPanel(QDockWidget):
         """The text that the field is not measured to the surface, with the voxel diagonal."""
         if message.startswith(_OLD_BODY_GAP_START):
             # Before the warning about near bodies this one was given for a gap between them too.
+            finer = (
+                self._no_finer_spacing_text()
+                if self._at_cell_limit()
+                else self.tr("A finer voxel spacing may help with a gap, but not with a notch.")
+            )
             return self.tr(
                 "Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) "
                 "apart, or touch or overlap and meet in a sharp notch, so the distance field of "
                 "the whole casting is measured to voxel centers "
                 "outside it and not to its surface: distances can be too large by up to about "
                 "one voxel diagonal, and by more next to gaps, holes, voids and notches that the "
-                "grid does not resolve. A finer voxel spacing may help with a gap, but not with a "
-                "notch. Merge the bodies in CAD "
-                "if they form one casting."
-            ).format(diagonal=diagonal)
+                "grid does not resolve. {finer} Merge the bodies in CAD if they form one casting."
+            ).format(diagonal=diagonal, finer=finer)
         return self.tr(
             "Bodies of the model that touch or overlap meet in a sharp notch or leave slits "
             "between them, narrower than one voxel diagonal ({diagonal} mm), so the distance field "
@@ -937,7 +964,9 @@ class FieldPanel(QDockWidget):
         )
         if read is None or read.joined or read.diagonal_mm is not None:
             parts.append(
-                self.tr(
+                self._no_finer_spacing_text()
+                if self._at_cell_limit()
+                else self.tr(
                     "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
                     "the grid then keeps the bodies apart."
                 )
@@ -1026,7 +1055,35 @@ class FieldPanel(QDockWidget):
         return text.format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
 
     def warning_message(self, warning: AnalysisWarning) -> str:
-        """Return a translated message for a known warning, or its English message."""
+        """Return a translated message for a known warning, or its English message.
+
+        When the cell limit set the grid, no text advises a finer voxel spacing: it is not possible.
+        """
+        text = self._warning_text(warning)
+        if warning.quantity in _FINER_SPACING_QUANTITIES and self._at_cell_limit():
+            kept, _, _ = text.rpartition(". ")
+            if not kept:
+                return f"{text} {self._no_finer_spacing_text()}"
+            if warning.quantity == UNRESOLVED_SURFACE_QUANTITY:
+                kept += ". " + self.tr("Walls thinner than a voxel can be missing")
+            if warning.quantity == VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY and (
+                self._result is None or self._result.thinnest_wall_source == "given"
+            ):
+                kept += ". " + self.tr("A given thinnest wall must not be thicker than the model")
+            return f"{kept}. {self._no_finer_spacing_text()}"
+        return text
+
+    def _at_cell_limit(self) -> bool:
+        """Whether the cell limit set the voxel spacing of the shown analysis."""
+        return self._result is not None and any(
+            warning.quantity == CELL_LIMIT_QUANTITY for warning in self._result.warnings
+        )
+
+    def _no_finer_spacing_text(self) -> str:
+        return self.tr("The cell limit does not allow a finer voxel spacing.")
+
+    def _warning_text(self, warning: AnalysisWarning) -> str:
+        """The message of :meth:`warning_message`, whatever set the voxel spacing."""
         if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
             return self.import_warning_text(warning.code) or warning.message
         if warning.quantity == OTHER_SIZE_QUANTITY and self._other_size is not None:
@@ -1097,7 +1154,7 @@ class FieldPanel(QDockWidget):
                 "at its smallest dimension), so it cannot be its thinnest wall. Give the "
                 "thinnest wall of the model itself."
             ).format(wall=wall_text, extent=extent_text)
-        if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
+        if warning.quantity == CELL_LIMIT_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
                 spacing=self.mm(warning.value)
             )
@@ -1225,11 +1282,17 @@ class FieldPanel(QDockWidget):
                     "mesh are not consistently oriented, so the volume of the model is not known "
                     "and the voxel volume has no reference volume. Repair the model."
                 )
-            return self.tr(
+            text = self.tr(
                 "The solidification modulus cannot be checked: parts of the model overlap, "
                 "and the voxel grid counts more overlap than the parts have volume, so the voxel "
-                "volume has no reference volume. Repair the model or give a finer voxel spacing."
+                "volume has no reference volume."
             )
+            advice = (
+                self.tr("Repair the model.")
+                if self._at_cell_limit()
+                else self.tr("Repair the model or give a finer voxel spacing.")
+            )
+            return f"{text} {advice}"
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "The solidification modulus may be too large: up to {share} % of its cooling "
@@ -1244,8 +1307,8 @@ class FieldPanel(QDockWidget):
                 "Up to {share} % of the cooling surface of the solidification modulus has no "
                 "voxel of the casting nearby and is not counted. Nearly all of it has no metal on "
                 "either side, whatever the voxel spacing: a part of the model is turned inside "
-                "out, voids overlap, or a void reaches out of its body. The modulus is wrong where "
-                "a part is turned inside out. Repair such a part in CAD."
+                "out, or a void reaches out of its body. The modulus is wrong where a part is "
+                "turned inside out. Repair such a part in CAD."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if (
             warning.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY
@@ -1305,6 +1368,19 @@ class FieldPanel(QDockWidget):
                 "the mold, the metal freezes sooner in the calculation than in reality. Give the "
                 "real height of the mold above the open top."
             ).format(height=self.mm(warning.value))
+        if warning.quantity == SEPARATE_RISERS_QUANTITY and warning.value is not None:
+            named = _SEPARATE_RISER_NAME_RE.match(warning.message)
+            if named is not None:
+                return self.tr(
+                    "The model of riser {name} holds {count} separate bodies. They have one common "
+                    "solidification time, that of the last one, so a riser that is solid earlier "
+                    "does not show. Give each riser a file of its own."
+                ).format(name=named["name"], count=int(warning.value))
+            return self.tr(
+                "The model of one riser holds {count} separate bodies. They have one common "
+                "solidification time, that of the last one, so a riser that is solid earlier does "
+                "not show. Give each riser a file of its own."
+            ).format(count=int(warning.value))
         if warning.quantity == OBSERVER_FAILED_QUANTITY:
             return self.tr(
                 "An additional calculation of the solidification simulation failed after its last "
@@ -1357,7 +1433,10 @@ class FieldPanel(QDockWidget):
                 "from the modulus of the zone can freeze before the thick part, so use the modulus "
                 "of the thick part for the riser. That is usually on the safe side and can make "
                 "the riser larger than needed, much larger where walls join the thick part on "
-                "several sides. The volume to feed stays that of the whole zone."
+                "several sides. The volume to feed stays that of the whole zone. Thinner "
+                "parts between zones are divided among them by the voxel grid, so the volume of "
+                "one zone can be too small or too large; how they are divided does not change the "
+                "total volume of the zones they join."
             ).format(modulus=self.mm(warning.value))
         if warning.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY and warning.value is not None:
             return self.tr(
@@ -1373,7 +1452,10 @@ class FieldPanel(QDockWidget):
                 "sized from the modulus of the zone can freeze before the thick part, so use the "
                 "modulus of the thick part for the riser. That is usually on the safe side and can "
                 "make the riser larger than needed, much larger where walls join the thick part "
-                "on several sides. The volume to feed stays that of the whole zone. The last "
+                "on several sides. The volume to feed stays that of the whole zone. Thinner "
+                "parts between zones are divided among them by the voxel grid, so the volume of "
+                "one zone can be too small or too large; how they are divided does not change the "
+                "total volume of the zones they join. The last "
                 "column of the zone table shows the text for each zone when you point at it."
             ).format(percent=self.number(f"{warning.value * 100.0:.0f}"))
         if warning.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY and warning.value is not None:
