@@ -237,8 +237,9 @@ line prints the reason itself after `error:`. The reason is one of:
   were not checked." The volume then reads "Volume: not available (the surface is not
   watertight)". The command line also gives the number of open edges.
 - **Cause:** holes, or edges that are not shared by exactly two triangles. A STEP file that stores a
-  part in two forms gives this too, although the model is sound: the import then also warns about two
-  shape representations in the same place, see [Other import warnings](#other-import-warnings).
+  part in two forms can give this too, although the model is sound, when one of the forms is not
+  closed or neither is a solid: the import then also warns about two shape representations in the
+  same place, see [Other import warnings](#other-import-warnings).
 - **What to do:** with that other warning, export the part again with only one of the two forms.
   Otherwise repair the model in CAD. The analysis cannot run on an open surface; the
   dialog "Analysis failed" gives the reason "The model is not a closed solid, so it cannot be
@@ -264,8 +265,12 @@ bodies that overlap. Some models are still reported only as not watertight, alth
 void is closed: the same body or void stored twice, an inverted body that shares a whole face with a
 correct one, overlapping bodies that share all edges around a face, such as two cylinders of
 different height on the same base circle, and a few models in which several bodies and several voids
-touch each other. Join such bodies, or such voids, into one in CAD. See
-[Warnings](../desktop-app.md#warnings).
+touch each other. Join such bodies, or such voids, into one in CAD.
+
+In a STEP file this concerns only bodies that are stored as loose surfaces, and voids of one solid.
+Each solid is checked on its own, so a solid that is stored twice, and two solids that share all
+edges around a face and overlap, give the "Separate bodies of the model overlap; ..." warning below,
+and the analysis runs. See [Warnings](../desktop-app.md#warnings).
 
 ### Other import warnings
 

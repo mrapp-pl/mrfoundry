@@ -131,13 +131,20 @@ created block.mrcast
 project: block
 reader: stl
 source unit: mm
-size: 0.12 x 0.08 x 0.04 m
+size: 120 x 80 x 40 mm
 triangles: 12
 watertight: yes
-volume: 0.000384 m3
+surface area: 352 cm2
+volume: 384 cm3
 ```
 
-The size and volume are printed in meters and cubic meters, the units the project stores.
+The size is printed in mm, the surface area in cm2 and the volume in cm3, with the same digits as in
+the [Casting model panel](desktop-app.md) of the desktop app; the project stores them in SI units.
+The area counts every triangle of the surface. It is not printed when some of them lie inside the
+metal, or may do so, and the line then gives the reason, as the panel does:
+`surface area: not available (separate bodies touch or overlap)`, `... (the surface runs through
+itself)` or `... (could not check whether separate bodies touch)`. Bodies that overlap or touch are
+not looked for when the surface is not watertight, so its area may count such triangles.
 There is no volume line when the surface is not watertight, and the line reads
 `volume: not available (see the warnings)` when an import warning says that the volume
 enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
@@ -511,11 +518,12 @@ scale to m: 0.001
 mold top: not set
 parting plane: not set
 reader: stl
-source unit: mm
-size: 0.12 x 0.08 x 0.04 m
+source unit: mm, assumed
+size: 120 x 80 x 40 mm
 triangles: 12
 watertight: yes
-volume: 0.000384 m3
+surface area: 352 cm2
+volume: 384 cm3
 provenance: import at 2026-12-07T00:24:46.907844+00:00
 analyses: 0
 workflow step 1 import: done
