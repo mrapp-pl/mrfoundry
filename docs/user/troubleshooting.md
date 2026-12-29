@@ -257,9 +257,12 @@ line prints the reason itself after `error:`. The reason is one of:
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
 riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
-one among them gives the "closed but its normals point inwards" warning below. Two cases are
-still reported only as not watertight: an inverted body that shares edges with another body, and
-two overlapping bodies that share an edge. See [Warnings](../desktop-app.md#warnings).
+one among them gives the "closed but its normals point inwards" warning below. Overlapping bodies
+that share an edge, such as two bars of a frame that meet at a corner, are checked one by one, too,
+and give the warning about bodies that overlap. Three cases are still reported only as not
+watertight, although each body is closed: the same body stored twice, an inverted body that shares a
+whole face with another one, and overlapping bodies that share all edges around a face, such as two
+cylinders of different height on the same base circle. Join such bodies into one in CAD. See [Warnings](../desktop-app.md#warnings).
 
 ### Other import warnings
 

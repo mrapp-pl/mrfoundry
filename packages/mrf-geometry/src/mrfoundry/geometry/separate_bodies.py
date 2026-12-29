@@ -26,6 +26,7 @@ and a cavity that cuts its body in two, count as one body.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Final
 
 import numpy as np
@@ -52,7 +53,10 @@ _SIDES: Final = ((0, 1), (1, 2), (2, 0))
 
 
 def separate_bodies(
-    mesh: SurfaceMesh, structure: ShellStructure | None = None
+    mesh: SurfaceMesh,
+    structure: ShellStructure | None = None,
+    *,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> NDArray[np.int64]:
     """Label (0, 1, ...) of the connected body of every triangle (module docstring).
 
@@ -60,11 +64,14 @@ def separate_bodies(
         mesh: A watertight surface mesh. On an open one the result means nothing.
         structure: Its shells, from :func:`~mrfoundry.geometry.shells.find_shells`, when the
             caller has them already.
+        check_cancelled: Called before every shell, every pair of near shells and every block
+            of triangle pairs; raises to stop. It does not change the result.
 
     Returns:
         One label per row of :attr:`~.SurfaceMesh.faces`, numbered in the order of the first
         triangle of each body.
     """
+    check = _never_cancelled if check_cancelled is None else check_cancelled
     if structure is None:
         structure = find_shells(mesh)
     count = len(structure.shells)
@@ -100,6 +107,7 @@ def separate_bodies(
                 boxes[members[i]],
                 boxes[members[j]],
                 contact_m,
+                check,
             ):
                 group[group == group[i]] = group[j]
 
@@ -107,7 +115,11 @@ def separate_bodies(
     # connected and meets no shell of another group.
     names = np.unique(group)
     points = np.array([shells[np.flatnonzero(group == g)[0]].triangles[0, 0] for g in names])
-    enclosures = np.array([_enclosures(points, shell, diagonal_m) for shell in shells]).T
+    crossings = []
+    for shell in shells:
+        check()
+        crossings.append(_enclosures(points, shell, diagonal_m))
+    enclosures = np.array(crossings).T
     enclosures[names[:, None] == group] = 0
     if structure.oriented:
         signs = np.array([shell.role_sign for shell in structure.shells])
@@ -168,6 +180,10 @@ def gap_between_m(
     return gap_m
 
 
+def _never_cancelled() -> None:
+    """The check of a caller that cannot cancel."""
+
+
 def _tight_boxes(triangles: NDArray[np.float64]) -> NDArray[np.float64]:
     """A box around every triangle, shape ``(n, 2, 3)``, all along the same three axes.
 
@@ -195,12 +211,15 @@ def _meet(
     boxes_a: NDArray[np.float64],
     boxes_b: NDArray[np.float64],
     contact_m: float,
+    check_cancelled: Callable[[], None],
 ) -> bool:
     """Whether the triangles ``a`` and ``b`` of two shells cross or come within ``contact_m``.
     ``boxes_a`` and ``boxes_b`` are their :func:`_tight_boxes`."""
+    check_cancelled()
     # Twice the tolerance: the coordinates along other axes are rounded.
     for rows_a, rows_b in _box_pairs(boxes_a, boxes_b, 2.0 * contact_m):
         for start in range(0, len(rows_a), _PAIR_BLOCK):
+            check_cancelled()
             block = slice(start, start + _PAIR_BLOCK)
             if _any_pair_meets(a[rows_a[block]], b[rows_b[block]], contact_m):
                 return True
