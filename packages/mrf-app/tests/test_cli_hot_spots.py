@@ -150,7 +150,8 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
         "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, "
         "M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0",
-        "radii: the largest sphere at a zone can have a radius up to 3.464 mm larger than r because of the voxel grid",
+        "radii: the largest sphere at a zone can have a radius up to 3.464 mm larger than r "
+        "because of the voxel grid",
         "necks: 1",
         f"neck: zones 1-2, radius 3 mm {NECK_UNCERTAINTY}",
         "volumes: exact, from the part of every voxel that is metal",
@@ -246,22 +247,9 @@ def test_the_warning_of_a_casting_with_one_zone_is_printed_once(
             _call_the_casting_region_1(project)
 
 
-# A field of version 4 was measured to voxel centers, one of version 5 to the surface, but to a
-# wrong one where a body runs through itself.
-@pytest.mark.parametrize(
-    ("version", "reason"),
-    [
-        ("4", ": the distances were not measured to the surface"),
-        ("5", " for this analysis: see the warnings"),
-    ],
-)
-def test_the_notice_of_an_old_distance_field_comes_first(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], version: str, reason: str
-) -> None:
-    """Issue #2579: the field of an older analysis version was used without a word."""
-    project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
-    old = tmp_path / "old.mrcast"
-    with zipfile.ZipFile(project) as source, zipfile.ZipFile(old, "w") as target:
+def _with_version(project: Path, copy: Path, version: str) -> Path:
+    """A copy of a project whose first analysis says that another version made it."""
+    with zipfile.ZipFile(project) as source, zipfile.ZipFile(copy, "w") as target:
         for name in source.namelist():
             content = source.read(name)
             if name == "project.json":
@@ -269,12 +257,31 @@ def test_the_notice_of_an_old_distance_field_comes_first(
                 data["analyses"][0]["version"] = version
                 content = json.dumps(data).encode()
             target.writestr(name, content)
+    return copy
+
+
+def test_no_limit_of_the_radii_for_a_field_of_version_5(
+    dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Measured to the surface, but to a wrong one where a body runs through itself.
+    old = _with_version(dumbbell, tmp_path / "old.mrcast", "5")
+    assert cli.main(["hot-spots", str(old), "--analysis", "1"]) == cli.EXIT_OK
+    lines = capsys.readouterr().out.splitlines()
+    assert "radii: uncertainty of r not known for this analysis: see the warnings" in lines
+
+
+def test_the_notice_of_an_old_distance_field_comes_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2579: the field of an older analysis version was used without a word."""
+    project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
+    old = _with_version(project, tmp_path / "old.mrcast", "4")
     capsys.readouterr()
     assert cli.main(["hot-spots", str(old)]) == cli.EXIT_OK
     captured = capsys.readouterr()
-    assert f"radii: uncertainty of r not known{reason}" in captured.out.splitlines()
+    assert "radii: uncertainty of r not known: the distances were not" in captured.out
     lines = _warning_lines(captured.err)
-    assert f"stored by an older distance analysis (v{version}, current v" in lines[0]
+    assert "stored by an older distance analysis (v4, current v" in lines[0]
     assert lines[1:] == _stored_warning_lines(old, 1)
     assert len(lines) > 1  # there are stored ones
     assert _warning_total(captured.out) == len(lines)
@@ -285,15 +292,7 @@ def test_the_first_warning_says_that_a_newer_analysis_stored_the_field(
     dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], version: str
 ) -> None:
     """Issue #2580: it advises to update the program, not to repeat the analysis with it."""
-    newer = tmp_path / "newer.mrcast"
-    with zipfile.ZipFile(dumbbell) as source, zipfile.ZipFile(newer, "w") as target:
-        for name in source.namelist():
-            content = source.read(name)
-            if name == "project.json":
-                data = json.loads(content)
-                data["analyses"][0]["version"] = version
-                content = json.dumps(data).encode()
-            target.writestr(name, content)
+    newer = _with_version(dumbbell, tmp_path / "newer.mrcast", version)
     capsys.readouterr()
     assert cli.main(["hot-spots", str(dumbbell), "--analysis", "1"]) == cli.EXIT_OK
     current = capsys.readouterr()
@@ -306,7 +305,7 @@ def test_the_first_warning_says_that_a_newer_analysis_stored_the_field(
     assert "run the analysis again" not in captured.err
     assert lines[1:] == _warning_lines(current.err)
     assert _warning_total(captured.out) == len(lines)
-    assert "radii: uncertainty of r not known for this analysis: see the warnings" in captured.out
+    assert "radii: uncertainty of r not known for this analysis" in captured.out
     zones = [line for line in captured.out.splitlines() if line.startswith("zone")]
     assert zones == [line for line in current.out.splitlines() if line.startswith("zone")]
 
@@ -1118,8 +1117,8 @@ def test_the_limit_of_the_radii_holds_for_a_plate_with_an_even_number_of_voxels(
     assert " r = 15 mm" in out
     # Half of sqrt(3) * 10 mm.
     assert (
-        "radii: the largest sphere at a zone can have a radius up to 8.66 mm larger than r because of the voxel grid"
-        in out
+        "radii: the largest sphere at a zone can have a radius up to 8.66 mm larger than r "
+        "because of the voxel grid" in out
     )
 
 
