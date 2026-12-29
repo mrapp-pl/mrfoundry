@@ -367,7 +367,7 @@ resolve, and a thick part beside them freezes later than V/A says. Give a finer 
 counts the metal and the surface of these walls. N is the largest of three values: the modulus
 without that surface, the modulus of the thick part of the zone, and a third of the inscribed radius
 of the hot spot, which is the least that a compact thick part can have. N can still be too small, in
-our test cases by up to 5 % beside a few walls and by up to 30 % beside many closely spaced ribs. So
+our test cases by up to 5 % beside a few walls and by about a third beside many closely spaced ribs. So
 take it as the least value, and use a finer voxel spacing where there are many ribs. The modulus of
 the whole casting has the same warning without N, because it is an average of thick and thin parts.
 
