@@ -19,6 +19,7 @@ import pytest
 import trimesh
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.app import touching_faces as touching_faces_module
 from mrfoundry.app.model_panel import ModelPanel
@@ -222,6 +223,27 @@ def test_crossing_bodies_withhold_the_area(panel: ModelPanel, tmp_path: Path) ->
     assert check_touching_faces(result.mesh) is TouchingFaces.NOT_FOUND
     panel.set_result(result)
     assert _WITHHELD in panel.info_text()
+
+
+@pytest.mark.parametrize("gap_mm", [0.0, 0.1])
+def test_touching_faces_far_from_the_origin(gap_mm: float) -> None:
+    # Meters away, the rounding of the STL file parts the faces by more than 1e-6 of the model
+    # (issue #2825).
+    side_mm = 60.0
+    first, second = _box((side_mm,) * 3, (0, 0, 0)), _box((side_mm,) * 3, (side_mm + gap_mm, 0, 0))
+    faces = np.vstack([first.faces, second.faces + len(first.vertices)])
+    axis = np.array([1.0, 2.0, 3.0]) / np.sqrt(14.0)
+    found = []
+    for angle_deg in range(0, 90, 10):
+        turn = Rotation.from_rotvec(np.radians(angle_deg) * axis).as_matrix()
+        turned = np.vstack([first.vertices, second.vertices]) @ turn.T
+        stored = (turned + 1e4 * np.array([1.0, -0.7, 0.3])).astype(np.float32)
+        mesh = SurfaceMesh.from_arrays(
+            stored.astype(np.float64) / 1000.0, faces, merge_vertices=False
+        )
+        found.append(check_touching_faces(mesh) is TouchingFaces.FOUND)
+
+    assert found == [gap_mm == 0.0] * len(found)
 
 
 def _bar_through_itself() -> Any:
