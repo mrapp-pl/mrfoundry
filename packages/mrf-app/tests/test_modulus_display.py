@@ -387,8 +387,8 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
     )
     assert unoriented.format(share="10.0") in text
     join = _translated(
-        "The surfaces of two bodies of the model pass through the same voxel, and how "
-        "much metal it holds is not known. Join the bodies into one in the CAD program."
+        "Overlapping bodies or voids of the model have surfaces in the same voxel, and how "
+        "much metal it holds is not known. Join them into one in the CAD program."
     )
     assert join in text
     info = panel.info_text()

@@ -229,7 +229,8 @@ shape-factor values `r/k` are only a comparison, not the modulus. The `modulus v
 how the volume was taken
 ([How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)):
 
-- `exact, from the part of every voxel that is metal`. Walls thinner than a voxel can still be
+- `exact, from the part of every voxel that is metal`. Where bodies overlap, this is also said of a
+  volume with an estimated error of at most 0.1 %. Walls thinner than a voxel can still be
   missing from the cooling area. A `modulus interval:` line then gives the two ends between which
   the modulus lies, and how much of the surface is missing.
 - `from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)`.

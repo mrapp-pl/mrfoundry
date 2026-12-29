@@ -33,8 +33,12 @@ turned, on the automatic grid with up to 0.7 million voxels: the volume was with
 models within 0.01 %. On 3000 models that are harder, mostly along the grid axes, on 2 to 6 voxels
 across the thinnest side (a block and its copy shifted by 0.1 to 2 mm, bars joined with an offset
 below 1 mm, crossing bars), it was within 0.25 %. The estimate was nowhere below the error by more
-than 0.001 % of the volume. The lower bound was up to 2.3 % too low, the count of whole voxels up to
-13 % off in models like the first ones.
+than 0.001 % of the volume there. On 8898 other models (up to six bodies, thin ribs, stacks of
+plates, wedges, spheres, down to one voxel across) the error reached 0.8 % and was above the
+estimate in 35, mostly several nearly equal bodies on a coarse grid; no model was more than 0.1 %
+off with an estimate below that. A finer grid does not always make the estimate smaller: nearly
+coplanar faces share more voxels there, which then get fewer lines. The lower bound was up to 2.3 %
+too low, the count of whole voxels up to 13 % off in models like the first ones.
 
 **Same model, same result.** The lines of a voxel column are shifted by a fixed pattern in the
 column's indices, so that the errors along a flat face do not all have the same sign. There are no
@@ -76,7 +80,7 @@ axis. A numerical parameter."""
 LINES_PER_AXIS: Final = 1 << 19
 """Lines along every axis in the whole model that the number per voxel aims at, between the two of
 :data:`LINES_PER_EDGE`: a coarse grid has few such voxels, which weigh much, so they get more
-lines. A numerical parameter for the time, below about one second."""
+lines. A numerical parameter for the time, about one second for a surface with few triangles."""
 
 ERROR_FACTOR: Final = 2.0
 """Factor on the deviation between the axes in the estimate of the error. A numerical parameter:

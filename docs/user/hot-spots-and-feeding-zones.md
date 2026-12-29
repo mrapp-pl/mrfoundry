@@ -158,11 +158,13 @@ warning about surface without a zone (see [Warnings](#warnings)) says by how muc
 
 **Models drawn as several bodies that overlap have an estimated part.** Where the surfaces of two
 bodies pass through the same voxel, for example at a riser drawn into the casting, the metal in that
-voxel is measured on lines through it. In 3500 random models of plates, bars and
-risers the volume of the whole casting was right within 0.1 %, or a warning gave a larger error. The
-fewer voxels a wall has, the larger the error can be. When the estimated error of a casting or a zone is larger
-than 0.1 %, a warning gives it, and the panel, `mrf analyze`, `mrf hot-spots` and the report say that
-the volume is estimated in part; below that they call it exact. Join the bodies into one in the CAD program to get the exact volume.
+voxel is measured on lines through it. In more than 10 000 random models of plates, bars, ribs and
+risers the volume of the whole casting was right within 0.1 %, or a warning said that it is an
+estimate. The error was larger than estimated in 4 of 1000 models. The fewer voxels a wall has, the
+larger the error can be. When the estimated error of a casting or a zone is larger than 0.1 %, a
+warning gives it, and the panel, `mrf analyze`, `mrf hot-spots` and the report say that the volume is
+estimated in part; below that they call it exact. Join the bodies into one in the CAD program to get
+the exact volume.
 Before modulus method version 16 the volume of such a model was a count of whole voxels, in measured
 cases up to 13 % off.
 
@@ -362,7 +364,8 @@ taken](#how-the-volume-is-taken).
 **The volume is estimated in part.** "The solidification modulus is typically right within N %, not
 exact: bodies of the model overlap, and the volume where their surfaces meet is estimated. Join the
 bodies into one in the CAD program for the exact volume." N is an estimate and not a proven limit. A
-finer voxel spacing makes it smaller.
+finer voxel spacing often makes it smaller, but not where the faces of the bodies lie almost in one
+plane.
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.

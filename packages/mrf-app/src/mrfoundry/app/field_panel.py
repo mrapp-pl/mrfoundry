@@ -906,8 +906,8 @@ class FieldPanel(QDockWidget):
             return f"{first} {second} {self.current_analysis_text()}"
         advice = {
             VolumeFallback.UNDETERMINED_CELLS: self.tr(
-                "The surfaces of two bodies of the model pass through the same voxel, and how "
-                "much metal it holds is not known. Join the bodies into one in the CAD program."
+                "Overlapping bodies or voids of the model have surfaces in the same voxel, and how "
+                "much metal it holds is not known. Join them into one in the CAD program."
             ),
             VolumeFallback.COUNT_OUT_OF_RANGE: self.tr(
                 "A body of the model encloses part of the space twice or inside out. Join the "

@@ -359,7 +359,8 @@ def test_voids_that_overlap_warn_on_every_zone() -> None:
     assert casting.modulus.volume_fallback is VolumeFallback.UNDETERMINED_CELLS
     (stored,) = (w for w in casting.warnings if w.quantity == COUNTED_QUANTITY)
     assert stored.code == "low_confidence"
-    assert "join the bodies into one in the CAD program" in stored.message
+    assert "bodies or voids of the model" in stored.message
+    assert "join them into one in the CAD program" in stored.message
     assert result.warnings.count(stored) == 1
     assert len(result.zones) >= 2
     for zone in result.zones:

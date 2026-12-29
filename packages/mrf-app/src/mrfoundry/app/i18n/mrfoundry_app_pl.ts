@@ -1075,8 +1075,8 @@
         <translation>Objętość do modułu krzepnięcia jest liczona w całych wokselach, więc moduł strefy zasilania może być o kilka procent za duży albo za mały.</translation>
     </message>
     <message>
-        <source>The surfaces of two bodies of the model pass through the same voxel, and how much metal it holds is not known. Join the bodies into one in the CAD program.</source>
-        <translation>Powierzchnie dwóch brył modelu przechodzą przez ten sam woksel i nie wiadomo, ile jest w nim metalu. Połącz bryły w jedną w programie CAD.</translation>
+        <source>Overlapping bodies or voids of the model have surfaces in the same voxel, and how much metal it holds is not known. Join them into one in the CAD program.</source>
+        <translation>Powierzchnie nachodzących na siebie brył lub pustek modelu przechodzą przez ten sam woksel i nie wiadomo, ile jest w nim metalu. Połącz je w jedną w programie CAD.</translation>
     </message>
     <message>
         <source>A body of the model encloses part of the space twice or inside out. Join the bodies into one in the CAD program, or repair a body that crosses itself.</source>

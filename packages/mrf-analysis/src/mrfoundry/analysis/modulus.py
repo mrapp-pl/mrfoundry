@@ -362,8 +362,8 @@ reason, so that a stored warning tells the reason without its text."""
 
 _COUNTED_REASONS: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.UNDETERMINED_CELLS: (
-        "the surfaces of two bodies of the model pass through the same voxel, and how much metal "
-        "it holds is not known; join the bodies into one in the CAD program"
+        "overlapping bodies or voids of the model have surfaces in the same voxel, and how much "
+        "metal it holds is not known; join them into one in the CAD program"
     ),
     VolumeFallback.COUNT_OUT_OF_RANGE: (
         "a body of the model encloses part of the space twice or inside out; join the bodies into "

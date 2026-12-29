@@ -20,6 +20,9 @@ ERROR = 1e-3
 """Largest error of a volume in these tests, as a share of it. The voxel count that was used
 before is up to 13 % off, the lower bound of the volume fractions up to 2 %."""
 
+LARGEST_ESTIMATE = 1e-3
+"""Largest estimated error of the models below, so that none of them has a warning."""
+
 
 def _joined(*parts: tuple[NDArray[np.float64], NDArray[np.int64]]) -> SurfaceMesh:
     first = np.cumsum([0, *(len(vertices) for vertices, _ in parts[:-1])])
@@ -152,6 +155,7 @@ def test_the_volume_is_that_of_the_union(name: str, seed: int | None) -> None:
     assert volume_m3 == pytest.approx(volume_mm3 * 1e-9, rel=ERROR)
     # The estimated error covers the real one, up to rounding.
     assert abs(volume_m3 / (volume_mm3 * 1e-9) - 1.0) <= error + 1e-6
+    assert error <= LARGEST_ESTIMATE
 
 
 @pytest.mark.parametrize("spacing_mm", [10.0, 13.0, 20.0])
@@ -201,7 +205,12 @@ def test_the_volumes_of_single_regions(seed: int | None) -> None:
     x_m = points[..., 0] if seed is None else points @ _rotation(seed)[:, 0]
     volumes = attribute_volume(grid, np.where(grid.mask, 1 + (x_m > 0.12), 0), mesh)
     for region, volume_mm3 in ((1, 240_000 + 40 * 35 * 60), (2, 160_000 + 30 * 30 * 45)):
-        assert volumes.region_volume_m3(region) == pytest.approx(volume_mm3 * 1e-9, rel=ERROR)
+        volume_m3 = volumes.region_volume_m3(region)
+        assert volume_m3 == pytest.approx(volume_mm3 * 1e-9, rel=ERROR)
+        # The two castings are taken one by one, and the estimates of both have to be kept.
+        error = volumes.region_uncertain_share(region)
+        assert error > 0.0
+        assert abs(volume_m3 / (volume_mm3 * 1e-9) - 1.0) <= error + 1e-6
 
 
 def test_the_order_of_the_triangles_and_the_size_of_the_blocks_do_not_matter(
@@ -232,3 +241,20 @@ def test_a_void_next_to_overlapping_bodies_stays_empty() -> None:
     for seed in (None, 3):
         _, volume_m3, _ = _attributed(_turned(mesh, seed))
         assert volume_m3 == pytest.approx(volume_mm3 * 1e-9, rel=ERROR)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_void_in_the_voxels_of_two_bodies(seed: int) -> None:
+    # The riser starts 0.5 mm above the void of the plate and reaches 0.5 mm over its sides, so on
+    # this grid the void lies in voxels that both bodies cut. With the rule for voxels without a
+    # void the volume is 0.12 to 0.17 % too small.
+    void_vertices, void_faces = _box(((5, 5, 5), (75, 60, 25)))
+    mesh = _joined(
+        _box(((0, 0, 0), (80, 65, 30))),
+        (void_vertices, void_faces[:, ::-1]),
+        _box(((4.5, 4.5, 25.5), (75.5, 60.5, 60))),
+    )
+    volume_mm3 = 80 * 65 * 30 + 71 * 56 * 30 - 70 * 55 * 20
+    _, volume_m3, error = _attributed(_turned(mesh, seed), 6.0)
+    assert volume_m3 == pytest.approx(volume_mm3 * 1e-9, rel=ERROR)
+    assert abs(volume_m3 / (volume_mm3 * 1e-9) - 1.0) <= error

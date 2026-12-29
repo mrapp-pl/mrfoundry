@@ -45,7 +45,7 @@ __all__ = [
 
 # By the value of the VolumeFallback, whose module this one does not import at the top.
 _COUNT_REASONS: Final = {
-    "undetermined_cells": "surfaces of two bodies pass through the same voxel",
+    "undetermined_cells": "overlapping bodies or voids have surfaces in the same voxel",
     "count_out_of_range": "a body encloses part of the space twice or inside out",
     "open_surface": "the surface is not closed, or bodies cannot be told apart",
     "unknown_orientation": "the triangles are not consistently oriented",
