@@ -137,7 +137,7 @@ _RAY_SHIFT_FRACTION: Final = (1e-9 * (math.sqrt(2.0) - 1.0), 1e-9 * (math.sqrt(3
 _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
 # Upper bound on the (edge, triangle) candidate pairs held at once by the overlap test, and
 # on the cell entries of its broad phase. Software limits on memory use.
-_PAIR_CHUNK: Final = 2_000_000
+_PAIR_CHUNK: Final = 250_000
 _MAX_CELL_ENTRIES: Final = 4_000_000
 # The estimate of the time of the broad phase: the cell entries of the boxes it counts pairs of, and
 # the comparisons of two boxes in the time one entry takes. Software parameters, measured.
@@ -1360,17 +1360,21 @@ def _sorted_entries(cells: _Cells, dims: NDArray[np.int64], single_cells: bool) 
     return keys[order], owner[order], fine[order]
 
 
-def _continued(cells: _Cells) -> NDArray[np.int64]:
+def _continued(cells: _Cells) -> NDArray[np.int8]:
     """For every entry of :func:`_cell_entries`, along which axes its cell is not the first one of
     its box: the sum of 1 for x, 2 for y and 4 for z."""
     _, extent, counts = cells
-    owner = np.repeat(np.arange(len(counts), dtype=np.int64), counts)
-    local = np.arange(int(counts.sum()), dtype=np.int64) - np.repeat(
-        np.cumsum(counts) - counts, counts
-    )
-    ex, ey = extent[owner, 0], extent[owner, 1]
-    rest = local // ex
-    return (local % ex > 0) + 2 * (rest % ey > 0) + 4 * (rest // ey > 0)
+    # The cells of a box come row by row along x, and layer by layer of such rows.
+    local = np.arange(int(counts.sum()), dtype=np.int64)
+    local -= np.repeat(np.cumsum(counts) - counts, counts)
+    layer = extent[:, 0] * extent[:, 1]
+    continued = (local >= np.repeat(layer, counts)).astype(np.int8) << 2
+    local %= np.repeat(layer, counts)
+    row = np.repeat(extent[:, 0], counts)
+    continued |= (local >= row).astype(np.int8) << 1
+    local %= row
+    continued |= local > 0
+    return continued
 
 
 def _shared_cells(
@@ -1390,6 +1394,8 @@ def _shared_cells(
     entries, lefts, counts = [], [], []
     for mask in range(8):
         entry = np.flatnonzero(continued == mask)
+        if not len(entry):
+            continue
         fine = 8 * keys_a[entry]
         allowed = [m for m in range(8) if not m & mask]
         # Values that follow each other are one range.
