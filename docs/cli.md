@@ -1763,6 +1763,10 @@ nothing is written: an earlier version could read some STEP files 1000 times too
 that size, which `mrf analyze` does not replace. Create a new project from the STEP file. A solid with
 another name than the model is not compared.
 
+The `volume:` line is the volume of the exact solid, in cm3 with the same digits as in `mrf import`.
+For a part with round surfaces it is not quite the volume that `mrf import` prints, which is that of
+the surface mesh.
+
 ```text
 $ mrf export-step --help
 usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
@@ -1823,7 +1827,7 @@ solid: cad/casting.step
 schema: AP242
 validity check: passed
 read-back check: passed
-volume: 0.000384 m3
+volume: 384 cm3
 
 $ mrf export-step block.mrcast -o block.step     # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
