@@ -1280,9 +1280,12 @@ def prepare_solidification(
     )
     stages.stop()
 
+    # The domain checks the casting on the same grid again and puts its name in front.
+    again = {w.message for w in domain.warnings}
+    on_grid = [w for w in grid.warnings if f"body {CASTING_BODY_NAME!r}: {w.message}" not in again]
     warnings = [
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
-        *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
+        *(_rule_warning(w) for w in (*given.warnings, *on_grid)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
         *(_rule_warning(w) for w in separate),

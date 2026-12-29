@@ -1762,6 +1762,31 @@ def test_a_coarse_grid_reaches_the_result() -> None:
 def test_a_thin_heated_layer_reaches_the_result() -> None:
     settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
     assert "heated_mold_layer_voxels" in _warned(settings=settings, spacing_m=0.01)
+    # An unfinished run says so as well: the coarse grid can be what makes the metal freeze late.
+    unfinished = RunSettings(end_time_s=1.0, stop_when_solid=True)
+    found = _warned(settings=unfinished, spacing_m=0.01)
+    assert {"heated_mold_layer_voxels", "metal_not_solid_volume_m3"} <= found
+
+
+@pytest.mark.parametrize(
+    ("low_m", "high_m", "quantity"),
+    [
+        # Beside a cube of 40 mm: a fin of 0.5 mm, or a second cube 0.2 mm away.
+        ((0.04, 0.0, 0.0213), (0.08, 0.04, 0.0218), "unresolved_surface_fraction"),
+        ((0.0402, 0.0, 0.0), (0.0802, 0.04, 0.04), "unresolved_gap_fraction"),
+    ],
+    ids=["missing fin", "closed gap"],
+)
+def test_a_casting_that_the_grid_does_not_resolve_is_reported_once(
+    low_m: tuple[float, float, float], high_m: tuple[float, float, float], quantity: str
+) -> None:
+    union = t0.boxes_union_mesh([((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), (low_m, high_m)])
+    mesh = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+    prepared = prepare_solidification(mesh, inputs(spacing_m=0.005))
+    [warning] = [w for w in prepared.warnings if w.quantity == quantity]
+    assert warning.message.startswith("body 'casting': ")
+    [again] = [w for w in prepared.run().warnings if w.quantity == quantity]
+    assert again == warning
 
 
 def test_a_small_mold_box_reaches_the_result() -> None:

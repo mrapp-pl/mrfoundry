@@ -129,7 +129,9 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
 ## Read the result
 
 - `result:` says first whether the run is complete. After `INCOMPLETE` the times below it are not those
-  of the whole casting.
+  of the whole casting. Look for the warning `the grid may be too coarse ...` before you give a later
+  `end_time_s`: too large voxels make the metal freeze too late, and then a later end only costs time.
+  The warning says from which freezing time on your voxels are fine enough.
 - `all metal solid after:` is the time from the full mold until the last metal is solid.
 - `casting:` and a line `body ...:` for each riser and the gating system have the time of that body. A
   riser that is solid before the casting can no longer feed it, and a line `note on body ...:` says so. It
