@@ -14,10 +14,10 @@ lengths where the count is two or more, or negative, times the area of a ray, ar
 surface counts wrongly. This takes less time than finding the shells of a fine mesh; a test of every
 edge against the triangles near it takes many times as long.
 
-A small mesh whose shells are all seen whole from a point inside them, such as boxes, cylinders and
-balls, needs no rays. When every triangle faces away from the point, a straight line from it only
-ever leaves the shell, and when the triangles fill the view around the point once, it does so once:
-the shell encloses every point once or not at all.
+A small closed mesh whose shells are all seen whole from a point inside them, such as boxes,
+cylinders and balls, needs no rays. When every triangle faces away from the point, a straight line
+from it only ever leaves the shell, and when the triangles fill the view around the point once, it
+does so once: the shell encloses every point once or not at all.
 
 **What is reported.** A crossing has to matter for its shell: the volume counted wrongly is more
 than :data:`MIN_VOLUME_SHARE` of the volume of the shell, or the crossing is on average thicker than
@@ -54,7 +54,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.shells import ShellStructure
+from mrfoundry.geometry.shells import ShellStructure, _is_closed
 from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_tolerance_m, recorded_deflection_m
 
 __all__ = [
@@ -184,8 +184,13 @@ def find_self_crossings(
             for shell in structure.shells
         ]
     )
-    if len(mesh.faces) <= _CHUNK_FACES and _all_seen_from_inside(
-        corners, mesh.faces, structure, noise_m
+    # An open sheet that overlaps itself can fill the view nearly once: only a closed shell counts.
+    # The rays of a large mesh cost no more than this test, which would hold all of it at once.
+    if (
+        len(mesh.faces) <= _CHUNK_FACES
+        and structure.oriented
+        and _all_seen_from_inside(corners, mesh.faces, structure, noise_m)
+        and _is_closed(mesh.faces)
     ):
         return ()
     first = _count_along(corners, mesh.faces, structure, 2, noise_m)
@@ -258,34 +263,37 @@ def _all_seen_from_inside(
     ``False`` also where rounding could decide: a triangle whose plane passes within ``noise_m``,
     one value per shell, of the centroid, or one without area.
     """
-    count = len(structure.shells)
-    shell = structure.face_shell
-    triangles = vertices_m[faces]
-    normal = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-    twice_area = np.linalg.norm(normal, axis=1)
-    middle = triangles.mean(axis=1)
-    weight = np.bincount(shell, twice_area, minlength=count)
-    if not np.all(weight > 0.0):
-        return False
-    centroid = np.stack(
-        [np.bincount(shell, twice_area * middle[:, k], minlength=count) for k in range(3)], axis=1
-    )
-    a, b, c = np.moveaxis(triangles - (centroid / weight[:, None])[shell, None], 1, 0)
-    outwards = np.array([1.0 if one.volume_m3 > 0.0 else -1.0 for one in structure.shells])
-    # Six times the volume of the tetrahedron from the centroid to the triangle.
-    volume = np.einsum("ij,ij->i", a, normal) * outwards[shell]
-    if not np.all(volume > noise_m[shell] * twice_area):
-        return False
-    # The solid angle of each triangle, after Van Oosterom and Strackee.
-    la, lb, lc = (np.linalg.norm(corner, axis=1) for corner in (a, b, c))
-    across = (
-        la * lb * lc
-        + np.einsum("ij,ij->i", a, b) * lc
-        + np.einsum("ij,ij->i", a, c) * lb
-        + np.einsum("ij,ij->i", b, c) * la
-    )
-    seen = np.bincount(shell, 2.0 * np.arctan2(volume, across), minlength=count)
-    return bool(np.all(np.abs(seen - 4.0 * math.pi) < math.pi))
+    # Sizes whose products are too large for a float give False.
+    with np.errstate(over="ignore", invalid="ignore"):
+        count = len(structure.shells)
+        shell = structure.face_shell
+        triangles = vertices_m[faces]
+        normal = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        twice_area = np.linalg.norm(normal, axis=1)
+        middle = triangles.mean(axis=1)
+        weight = np.bincount(shell, twice_area, minlength=count)
+        if not np.all(weight > 0.0):
+            return False
+        centroid = np.stack(
+            [np.bincount(shell, twice_area * middle[:, k], minlength=count) for k in range(3)],
+            axis=1,
+        )
+        a, b, c = np.moveaxis(triangles - (centroid / weight[:, None])[shell, None], 1, 0)
+        outwards = np.array([1.0 if one.volume_m3 > 0.0 else -1.0 for one in structure.shells])
+        # Six times the volume of the tetrahedron from the centroid to the triangle.
+        volume = np.einsum("ij,ij->i", a, normal) * outwards[shell]
+        if not np.all(volume > noise_m[shell] * twice_area):
+            return False
+        # The solid angle of each triangle, after Van Oosterom and Strackee.
+        la, lb, lc = (np.linalg.norm(corner, axis=1) for corner in (a, b, c))
+        across = (
+            la * lb * lc
+            + np.einsum("ij,ij->i", a, b) * lc
+            + np.einsum("ij,ij->i", a, c) * lb
+            + np.einsum("ij,ij->i", b, c) * la
+        )
+        seen = np.bincount(shell, 2.0 * np.arctan2(volume, across), minlength=count)
+        return bool(np.all(np.abs(seen - 4.0 * math.pi) < math.pi))
 
 
 def _smallest(values: list[NDArray[np.float64]]) -> NDArray[np.float64]:

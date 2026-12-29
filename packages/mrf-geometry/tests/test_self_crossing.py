@@ -388,7 +388,9 @@ def test_an_end_of_a_void_that_is_turned_inside_out_is_added() -> None:
 
 
 @pytest.mark.parametrize("count", [2, 5])
-def test_bodies_with_edges_in_common_are_not_taken_for_a_crossing(count: int) -> None:
+def test_bodies_with_edges_in_common_are_not_taken_for_a_crossing(
+    count: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Boxes that stand on each other share the edges of the contact face.
     boxes = [
         trimesh.creation.box(bounds=[[0.0, 0.0, 0.05 * k], [0.05, 0.05, 0.05 * (k + 1)]])
@@ -399,6 +401,9 @@ def test_bodies_with_edges_in_common_are_not_taken_for_a_crossing(count: int) ->
     )
     assert separated > 0
     assert _codes(mesh) == []
+    # Boxes need no rays, which must not take them for a crossing either.
+    monkeypatch.setattr(self_crossing, "_all_seen_from_inside", lambda *_: False)
+    assert _crossings(mesh) == ()
 
 
 @pytest.mark.parametrize("sections", [500, 4000])
@@ -541,3 +546,30 @@ def test_a_shell_twice_around_its_metal_is_found_although_it_faces_outwards(
     (crossing,) = _crossings(mesh if beside is None else _joined(beside, mesh))
     assert crossing.shell == (0 if beside is None else 1)
     assert crossing.repeated_volume_m3 == pytest.approx(once_m3, rel=0.02)
+
+
+@pytest.mark.parametrize("turns", [1.1, 1.2])
+def test_an_open_sheet_that_overlaps_itself_is_no_shell_seen_whole(turns: float) -> None:
+    # A wall around the z axis, open at both ends, whose radius grows with the angle. All of it
+    # faces outwards and it fills the view about once, but the overlap counts twice.
+    around, up = np.meshgrid(
+        np.linspace(0.0, 2.0 * np.pi * turns, 60),
+        np.linspace(0.02, np.pi - 0.02, 24),
+        indexing="ij",
+    )
+    radius_m = 0.05 * (1.0 + 0.3 * around / (2.0 * np.pi))
+    corners = np.stack(
+        [
+            radius_m * np.sin(up) * np.cos(around),
+            radius_m * np.sin(up) * np.sin(around),
+            0.05 * np.cos(up),
+        ],
+        axis=2,
+    )
+    low = (np.arange(59)[:, None] * 24 + np.arange(23)).reshape(-1)
+    faces = np.concatenate(
+        [np.stack([low, low + 1, low + 25], axis=1), np.stack([low, low + 25, low + 24], axis=1)]
+    )
+    mesh = SurfaceMesh.from_arrays(corners.reshape(-1, 3), faces)
+    assert not mesh.is_watertight
+    assert len(_crossings(mesh)) == 1
