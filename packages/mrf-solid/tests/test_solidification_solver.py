@@ -2002,7 +2002,7 @@ def test_an_unfinished_run_names_the_time_from_which_its_grid_is_fine_enough() -
     assert warning.message.startswith("the grid may be too coarse for the heat that")
     assert "so that the metal freezes too late" in warning.message
     assert "about 2.5 voxels thick when the run ended, and at least 4 are needed" in warning.message
-    assert "only if that takes about 16 s or longer" in warning.message
+    assert "only if it takes about 16 s or longer" in warning.message
     assert "mostly too long" in warning.message
     assert "a later end time alone does not help: take smaller voxels" in warning.message
     # What was measured for the last solidification time does not hold here.
@@ -2011,6 +2011,11 @@ def test_an_unfinished_run_names_the_time_from_which_its_grid_is_fine_enough() -
     [warning] = layer_warnings([METAL, SAND], 0.04, dx=0.1, all_solid=False)
     assert "about 1600 s or longer" in warning.message
     assert layer_warnings([METAL, SAND], 16.01, all_solid=False) == []
+    # 4 voxels of 0.0131 m from 27.46 s on: the text never names an earlier time.
+    [warning] = layer_warnings([METAL, SAND], 27.3, dx=0.0131, all_solid=False)
+    assert "about 28 s or longer" in warning.message
+    [warning] = layer_warnings([METAL, SAND], 1e-6, all_solid=False)
+    assert "was less than 0.1 voxels thick" in warning.message
 
 
 def test_an_unfinished_run_next_to_a_chill_names_its_times_too() -> None:

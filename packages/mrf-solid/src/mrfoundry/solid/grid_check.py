@@ -191,8 +191,8 @@ def _mold_warnings(
     if not all_solid:
         text = (
             f"the grid may be too coarse for the heat that {thinnest.material} takes up, so "
-            "that the metal freezes too late: the heated layer was about "
-            f"{shown:g} voxels thick when the run ended"
+            f"that the metal freezes too late: the heated layer was {_layer_text(voxels)} thick "
+            "when the run ended"
         )
         chill = thinnest.category is MaterialCategory.CHILL
         error = "inexact, too short or too long" if chill else "inexact, mostly too long"
@@ -253,7 +253,7 @@ def _metal_warnings(
     if not all_solid:
         text = (
             f"the grid may be too coarse for {metal.material} next to a chill: the layer of metal "
-            f"that heat crosses was about {shown:g} voxels thick when the run ended"
+            f"that heat crosses was {_layer_text(voxels)} thick when the run ended"
         )
         enough_s = _time_of_layer_s(domain, MIN_HEATED_METAL_LAYER_VOXELS, diffusivity)
         return [
@@ -292,6 +292,18 @@ def _time_of_layer_s(domain: MaterialDomain, voxels: float, diffusivity_m2_per_s
     return (voxels * max(domain.spacing_m)) ** 2 / diffusivity_m2_per_s
 
 
+def _rounded_up(time_s: float) -> str:
+    """Two digits, never less than the time: a run that ends at it gets no warning."""
+    step = 10.0 ** (math.floor(math.log10(time_s)) - 1)
+    return f"{float(f'{math.ceil(time_s / step * (1.0 - 1e-9)) * step:.2g}'):.12g}"
+
+
+def _layer_text(voxels: float) -> str:
+    """The thickness of the layer, rounded down: never the number that it should have."""
+    shown = math.floor(10.0 * voxels) / 10.0
+    return f"about {shown:g} voxels" if shown > 0.0 else "less than 0.1 voxels"
+
+
 def _unfinished_warning(
     quantity: str, voxels: float, needed: float, enough_s: float, text: str, error: str
 ) -> RuleWarning:
@@ -303,9 +315,10 @@ def _unfinished_warning(
         valid_range=ValidityRange(min=needed, max=math.inf, unit="1"),
         message=(
             f"{text}, and at least {needed:g} are needed when the last metal becomes solid. These "
-            f"voxels are fine enough only if that takes about {float(f'{enough_s:.2g}'):g} s or "
-            f"longer. If it is sooner, the solidification times are {error}, and a later end time "
-            "alone does not help: take smaller voxels"
+            f"voxels give that only if it takes about {_rounded_up(enough_s)} s or longer. If it "
+            f"is sooner, the solidification times are {error}, and a later end time alone does "
+            "not help: take smaller voxels. A run without this warning can still be inexact: "
+            "compare the times of two voxel sizes"
         ),
     )
 
