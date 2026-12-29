@@ -1533,7 +1533,9 @@ options:
   --max-minutes N       do not start a run that is estimated to take longer,
                         in minutes
   --max-memory-mb N     do not start a run that is estimated to need more
-                        memory, in MB (10^6 bytes)
+                        memory, in MB (10^6 bytes); making the voxel grid of
+                        thin walls can take nearly twice as much before the
+                        run is refused
   --threads N           processor threads of the run (default: 1); more do not
                         change the result and are faster only on an idle
                         computer
@@ -1625,6 +1627,12 @@ wrote cube.h5
   with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
   `--estimate-only` the command ends with exit code 2 before it reads a file. `--max-minutes` and
   `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`.
+  The estimate itself, also with `--estimate-only`, tries a few steps and takes up to the memory of
+  the run. On a terminal the command says how much before these steps. `--max-memory-mb` holds for
+  the estimate too: the command stops before it fills a grid or tries steps that take more. The limit
+  is not exact: while the grid of a casting with thin walls is made, the memory can reach nearly twice
+  the limit. Checks of the surface can add up to 0.3 GB, and the program itself up to about 0.4 GB, most of
+  it when the model is a STEP file.
 - **`result:`** is the first line after the run. It says `INCOMPLETE` when not all metal was solid at
   `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed

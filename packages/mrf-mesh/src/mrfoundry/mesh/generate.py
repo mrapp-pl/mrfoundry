@@ -207,7 +207,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import cached_property
@@ -290,6 +290,7 @@ __all__ = [
     "CONFIRMED_REFINEMENT_RATIO",
     "DEFAULT_ALIGNMENT",
     "ESTIMATE_STABILITY_VOXELS",
+    "FILL_BYTES_PER_CELL",
     "HIDDEN_RIDGE_REFINEMENT_RATIO",
     "HIDDEN_RIDGE_RESOLVED_VOXELS",
     "MAX_CELLS",
@@ -316,6 +317,11 @@ PEAK_BYTES_PER_CELL = (
 """Upper bound on the working memory of one pass that grows with the grid, in bytes per
 cell (41): the ridge test with every cell a candidate, the largest step (module docstring,
 "Memory"). Derived from the array types, not a physical constant."""
+
+FILL_BYTES_PER_CELL = np.dtype(np.int64).itemsize + np.dtype(np.float64).itemsize
+"""Least working memory of a pass, in bytes per cell (16): the two arrays of the fill (module
+docstring, "Memory"), without their one layer more than the grid. The thinnest-wall estimate can
+take more, but how much is not known before the pass. Not a physical constant."""
 
 DEFAULT_ALIGNMENT = Alignment(bounding_box=True)
 """Default placement: bounding-box faces on voxel faces."""
@@ -760,6 +766,8 @@ class _FillSource:
     structure: ShellStructure
     between_voids: BoundaryTest | None = None
     has_material: BoundaryTest | None = None
+    check_cell_count: Callable[[int], None] | None = None
+    """Called with the number of cells before every fill."""
 
     @cached_property
     def contacts(self) -> SurfaceContacts | None:
@@ -807,6 +815,8 @@ class _FillSource:
         )
 
     def fill(self, layout: GridLayout, largest_coordinate_m: float = 0.0) -> MaterialFill:
+        if self.check_cell_count is not None:
+            self.check_cell_count(layout.cell_count)
         return fill_material(
             self.triangles_m, layout, self.face_weights, largest_coordinate_m=largest_coordinate_m
         )
@@ -1224,6 +1234,7 @@ def generate_voxel_grid(
     parallel: int = 1,
     locate_quality: bool = False,
     finer_possible: bool = True,
+    check_cell_count: Callable[[int], None] | None = None,
 ) -> GeneratedVoxelGrid:
     """Generate a voxel grid of a closed surface mesh (see the module docstring).
 
@@ -1250,6 +1261,9 @@ def generate_voxel_grid(
             other field of the result is the same as without it.
         finer_possible: ``False`` when a limit of the caller allows no finer spacing than the
             given one: no warning then advises it, as when ``max_cells`` sets the spacing.
+        check_cell_count: Called with the number of cells before each pass of the grid, for
+            example to refuse it for its memory (:data:`FILL_BYTES_PER_CELL`); raises to stop. A
+            pass of the automatic spacing can have many times the cells of the returned grid.
 
     Returns:
         The grid with its generation parameters, thinnest wall and warnings.
@@ -1294,7 +1308,9 @@ def generate_voxel_grid(
     parallel = _integer(parallel, "parallel")
     if parallel < 1:
         raise ValueError("parallel must be at least 1")
-    fill_source = _FillSource.of(surface_mesh)
+    fill_source = dataclasses.replace(
+        _FillSource.of(surface_mesh), check_cell_count=check_cell_count
+    )
     corners = fill_source.triangles_m.reshape(-1, 3)
     bounds = np.stack([corners.min(axis=0), corners.max(axis=0)])
 
