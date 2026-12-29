@@ -20,6 +20,7 @@ from numbers import Rational, Real
 from typing import Final
 
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE
+from mrfoundry.core.limit_text import value_text
 from mrfoundry.core.validity import RuleWarning, WarningCode
 
 __all__ = [
@@ -100,7 +101,7 @@ def missing_source_warning(*, quantity: str, value: float) -> RuleWarning:
         quantity=quantity,
         value=value,
         message=(
-            f"{quantity} = {value} was given without a source ({TODO_SOURCE}); "
+            f"{quantity} = {value_text(value)} was given without a source ({TODO_SOURCE}); "
             "the result has low confidence"
         ),
     )
