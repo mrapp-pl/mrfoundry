@@ -181,6 +181,7 @@ from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     OBSERVER_FAILED_QUANTITY,
     PROFILE_MATERIALS_QUANTITY,
+    SEPARATE_RISERS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
     UNCUT_CASTING_QUANTITY,
 )
@@ -197,6 +198,11 @@ DEFAULT_SLICE_AXIS = 1
 """Axis of the first slice shown after an analysis: Y, a vertical section through the middle."""
 
 _PANEL_MIN_WIDTH_PX = 260
+
+_SEPARATE_RISER_NAME_RE: Final = re.compile(
+    r"the model of riser (?P<name>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\") holds "
+)
+"""The quoted name of the riser in the message of a :data:`SEPARATE_RISERS_QUANTITY` warning."""
 
 _FIRST_LAYER_NUMBER = 1
 """Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
@@ -422,6 +428,8 @@ class FieldPanel(QDockWidget):
 
         self.warnings_label = SelectableLabel(body)
         self.warnings_label.setWordWrap(True)
+        # A warning can hold a name the user gave, which is never markup.
+        self.warnings_label.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
@@ -1348,6 +1356,19 @@ class FieldPanel(QDockWidget):
                 "the mold, the metal freezes sooner in the calculation than in reality. Give the "
                 "real height of the mold above the open top."
             ).format(height=self.mm(warning.value))
+        if warning.quantity == SEPARATE_RISERS_QUANTITY and warning.value is not None:
+            named = _SEPARATE_RISER_NAME_RE.match(warning.message)
+            if named is not None:
+                return self.tr(
+                    "The model of riser {name} holds {count} separate bodies. They have one common "
+                    "solidification time, that of the last one, so a riser that is solid earlier "
+                    "does not show. Give each riser a file of its own."
+                ).format(name=named["name"], count=int(warning.value))
+            return self.tr(
+                "The model of one riser holds {count} separate bodies. They have one common "
+                "solidification time, that of the last one, so a riser that is solid earlier does "
+                "not show. Give each riser a file of its own."
+            ).format(count=int(warning.value))
         if warning.quantity == OBSERVER_FAILED_QUANTITY:
             return self.tr(
                 "An additional calculation of the solidification simulation failed after its last "
@@ -1400,7 +1421,10 @@ class FieldPanel(QDockWidget):
                 "from the modulus of the zone can freeze before the thick part, so use the modulus "
                 "of the thick part for the riser. That is usually on the safe side and can make "
                 "the riser larger than needed, much larger where walls join the thick part on "
-                "several sides. The volume to feed stays that of the whole zone."
+                "several sides. The volume to feed stays that of the whole zone. Thinner "
+                "parts between zones are divided among them by the voxel grid, so the volume of "
+                "one zone can be too small or too large; how they are divided does not change the "
+                "total volume of the zones they join."
             ).format(modulus=self.mm(warning.value))
         if warning.quantity == HOT_SPOT_UNDECIDED_VOLUME_QUANTITY and warning.value is not None:
             return self.tr(
@@ -1416,7 +1440,10 @@ class FieldPanel(QDockWidget):
                 "sized from the modulus of the zone can freeze before the thick part, so use the "
                 "modulus of the thick part for the riser. That is usually on the safe side and can "
                 "make the riser larger than needed, much larger where walls join the thick part "
-                "on several sides. The volume to feed stays that of the whole zone. The last "
+                "on several sides. The volume to feed stays that of the whole zone. Thinner "
+                "parts between zones are divided among them by the voxel grid, so the volume of "
+                "one zone can be too small or too large; how they are divided does not change the "
+                "total volume of the zones they join. The last "
                 "column of the zone table shows the text for each zone when you point at it."
             ).format(percent=self.number(f"{warning.value * 100.0:.0f}"))
         if warning.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY and warning.value is not None:
