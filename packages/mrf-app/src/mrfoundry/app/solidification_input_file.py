@@ -28,7 +28,7 @@ that none is copied into a calculation. ::
     pour_temperature_k = { value = ..., source_keys = ["AuthorYear"] }  # optional: the profile
     mold_temperature_k = { value = ..., source_keys = ["AuthorYear"] }  # optional: the profile
     sand_thickness_m = ...              # or [[x_min, x_max], [y_min, y_max], [z_min, z_max]]
-    spacing_m = ...                     # optional: voxel edge; chosen from the thinnest wall
+    spacing_m = ...                     # optional: voxel edge; without it: chosen automatically
     thinnest_wall_m = ...               # optional: a known wall, instead of the estimate
 
     open_casting_top = false            # optional: whether the top of the casting is open
