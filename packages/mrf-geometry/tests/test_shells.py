@@ -512,10 +512,13 @@ def test_a_crossing_at_a_corner_of_many_triangles_is_tested_once(
     original = shells_module._sides
 
     def counting(
-        segments: NDArray[np.float64], triangles: NDArray[np.float64], tolerance_m: float
+        segments: NDArray[np.float64],
+        triangles: NDArray[np.float64],
+        distance_m: float,
+        tolerance_m: float,
     ) -> NDArray[np.int64]:
         tested.append(len(segments))
-        return original(segments, triangles, tolerance_m)
+        return original(segments, triangles, distance_m, tolerance_m)
 
     monkeypatch.setattr(shells_module, "_sides", counting)
     assert not shells_module._pierces(segments, cone, index, 1e-10, 1e-7)
