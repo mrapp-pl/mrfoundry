@@ -970,11 +970,11 @@ def test_an_error_goes_when_the_project_is_changed(
 # -- the keyboard ------------------------------------------------------------------------------
 
 
-def _activate(dialog: SolidificationDialog) -> None:
+def _activate(window: QWidget) -> None:
     from PySide6.QtTest import QTest
 
-    dialog.activateWindow()
-    assert QTest.qWaitForWindowActive(dialog), "the keys need an active window"
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "the keys need an active window"
 
 
 def _press(qapp: QApplication, key: str) -> None:
@@ -1130,6 +1130,8 @@ def test_a_focus_that_the_user_has_put_elsewhere_stays(
 def test_the_progress_leaves_a_message_that_is_being_read(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from PySide6.QtWidgets import QWidget
+
     from mrfoundry.app import solidification_dialog
 
     _start_held(qapp, dialog, bench, monkeypatch, job_helpers.PROGRESS)
@@ -1147,6 +1149,13 @@ def test_the_progress_leaves_a_message_that_is_being_read(
         return dialog.message_text()
 
     monkeypatch.setattr(solidification_dialog, "_READING_TIME_S", 1000.0)
+    dialog._progress = None
+    dialog._update()
+    assert label.hasFocus()
+    assert not dialog.end_button.isEnabled()
+    assert report(0) == label.text()  # the first progress is shown at once
+    assert dialog.end_button.isEnabled()
+
     shown = label.text()
     assert report(1) != shown
     assert label.text() == shown
@@ -1162,8 +1171,20 @@ def test_the_progress_leaves_a_message_that_is_being_read(
     assert label.text() == shown
     assert label.selectedText() == selected
 
+    other = QWidget()
+    other.show()
+    _activate(other)
+    assert not label.hasFocus()
+    assert report(4) != shown
+    label.grab()
+    assert label.text() == shown  # also while the user is in another window
+    assert label.selectedText() == selected
+    other.close()
+    _activate(dialog)
+
+    monkeypatch.setattr(solidification_dialog, "_READING_TIME_S", 1000.0)
     dialog.details_text.setFocus()
-    assert report(4) == label.text()
+    assert report(5) == label.text()
 
     label.setFocus()
     _select_all(label)

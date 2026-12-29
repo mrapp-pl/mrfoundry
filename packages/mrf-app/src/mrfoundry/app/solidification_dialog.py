@@ -78,6 +78,7 @@ from mrfoundry.app.solidification_dialog_texts import (
 )
 from mrfoundry.app.solidification_job import (
     InputsChangedError,
+    ProjectMissingError,
     ResultsNotSavedError,
     SolidificationOutcome,
     SolidificationRequest,
@@ -553,7 +554,8 @@ class SolidificationDialog(QWidget):
 
     def _message_is_being_read(self) -> bool:
         """Whether a new progress has to wait: a new text drops the selection and the cursor."""
-        return self.message_label.hasFocus() and (
+        # Not hasFocus(): a selection also has to last while the user is in another window.
+        return self.focusWidget() is self.message_label and (
             self.message_label.hasSelectedText()
             or time.monotonic() - self._message_time_s < _READING_TIME_S
         )
@@ -598,13 +600,7 @@ class SolidificationDialog(QWidget):
             self._unsure_file = self._results
             if self._results is not None and _is_file(self._results):
                 self._written = self._results  # so that the user can look at it
-        if self._preview is not None and (
-            isinstance(error, InputsChangedError)
-            or (
-                isinstance(error, FileNotFoundError)
-                and error.filename == str(self._preview.estimate.request.project)
-            )
-        ):
+        if isinstance(error, (InputsChangedError, ProjectMissingError)):
             self._preview = None
 
     def _request_results(self) -> None:
