@@ -718,7 +718,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Only N voxels across the thinnest wall (at least M are needed); the distance field may be
   inaccurate." Use a finer spacing.
 - "The cell limit forces a coarser voxel spacing of X mm." The model is too large for the
-  requested resolution (limit: 100 million cells).
+  requested resolution (limit: 100 million cells). A noticeably finer spacing is then not possible,
+  also not by hand, so the other warnings say "The cell limit does not allow a finer voxel spacing." instead of
+  advising one. A gap between bodies that is not meant can be the reason why the program looked for
+  such a fine grid: close it in CAD.
 - "The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined.
   Give the thinnest wall thickness or the voxel spacing explicitly." Tick one of them in
   "Analysis resolution".
