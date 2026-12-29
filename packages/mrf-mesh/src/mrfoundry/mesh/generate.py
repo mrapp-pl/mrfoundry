@@ -133,6 +133,7 @@ all, so no refinement shows it to the estimate (a 12 mm web 6 mm tall between tw
 flanges, or the 20 mm back wall of a C section where it joins the arms beside a slot).
 
 Measured accuracy with the default parameters, each number checked by the tests of
+<<<<<<< Updated upstream
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in four
 oblique orientations, get 5 to 6.6 voxels across the wall and an estimate within 0.75 voxels of
 it; axis-aligned, the estimate is exact for the plate and the L junction, whose wall faces lie
@@ -140,6 +141,16 @@ on voxel faces. That holds for the sizes in the tests (L junction: legs of 100 m
 An L junction of another size can have wall faces between voxel faces: 100 mm deep, the same 20
 mm wall is estimated at 21.4 mm. The T0 cube gets 6 voxels across, whatever its edge length,
 and an exact estimate; the cylinder and the sphere of 100 mm diameter get 7 voxels and an
+=======
+``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
+four oblique orientations, get 5 to 6.6 voxels across the wall and an estimate within 0.75
+voxels of it; axis-aligned, the estimate is exact for the plate and the L junction, whose
+wall faces lie on voxel faces. (An L junction of another size can have wall faces between
+voxel faces: with legs of 100 mm, a 20 mm wall is estimated at 20.0 mm when the junction is
+80 mm deep, and at 21.4 mm when it is 100 mm deep.)
+The T0 cube gets 6 voxels across, whatever its edge length, and
+an exact estimate; the cylinder and the sphere of 100 mm diameter get 7 voxels and an
+>>>>>>> Stashed changes
 estimate at most 0.6 voxels too small (a curved ridge is missed by voxel centers by up to
 ``sqrt(3) / 2 h``, so the bound tested for curved walls on any grid is 2 voxels, the stated
 uncertainty of an estimate of at least four voxels). A box of 100 x 80 x 50 mm with a cylinder
