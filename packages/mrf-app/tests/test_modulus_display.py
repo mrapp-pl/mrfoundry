@@ -11,12 +11,15 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
+from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -36,7 +39,9 @@ from mrfoundry.app.modulus_text import (
 )
 from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VolumeFallback, VoxelGrid
-from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY
+from mrfoundry.mesh.fill_check import SURFACE_ORIENTATION_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning, ModulusRecord
 
 if TYPE_CHECKING:
@@ -114,6 +119,23 @@ def test_an_exact_volume_has_an_interval_and_no_deviation() -> None:
     assert modulus_texts(tiny, counted=False).interval is None
     undefined = lost.model_copy(update={"modulus_m": None, "cooling_area_m2": 0.0})
     assert modulus_texts(undefined, counted=False).interval is None
+    # Surface with no metal on either side is not missing from A; surface lost to the grid is.
+    for quantity, expected in (
+        (MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY, None),
+        (MODULUS_UNATTRIBUTED_SURFACE_QUANTITY, texts.interval),
+    ):
+        warning = AnalysisWarning(code="low_confidence", message="area", quantity=quantity)
+        assert modulus_texts(lost, counted=False, warnings=[warning]).interval == expected
+    # With both, the interval has the share of the lost surface alone, as its warning says.
+    both = [
+        AnalysisWarning(code="low_confidence", message="area", quantity=quantity, value=share)
+        for quantity, share in (
+            (MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY, 0.1),
+            (MODULUS_UNATTRIBUTED_SURFACE_QUANTITY, 0.025),
+        )
+    ]
+    expected = ModulusInterval(low_mm="18.57", high_mm="19.05", missing_percent="2.5")
+    assert modulus_texts(lost, counted=False, warnings=both).interval == expected
 
 
 def test_the_volume_method_follows_from_the_record_and_its_warnings() -> None:
@@ -395,6 +417,102 @@ def test_the_orientation_warning_says_when_thin_sections_were_not_checked(
         panel.set_result(_shown(record))
         assert shown in panel.warnings_text()
         assert absent not in panel.warnings_text()
+
+
+@pytest.mark.gui
+def test_the_shown_analysis_tells_whether_the_cell_limit_set_the_grid(
+    qapp: "QApplication",
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    no_finer = "The cell limit does not allow a finer voxel spacing."
+    deviation = AnalysisWarning(
+        code="out_of_range", message="x", quantity=VOLUME_DEVIATION_QUANTITY, value=0.1
+    )
+    limit = AnalysisWarning(
+        code="low_confidence", message="x", quantity=CELL_LIMIT_QUANTITY, value=0.01
+    )
+    panel = FieldPanel()
+    for warnings in ([deviation, limit], [deviation]):
+        panel.set_result(_shown(_record(warnings=warnings)))
+        assert (no_finer in panel.warnings_text()) == (limit in warnings)
+        assert ("ive a finer voxel spacing" in panel.warnings_text()) == (limit not in warnings)
+    # The English message of a warning without its value can be one sentence.
+    panel.set_result(_shown(_record(warnings=[limit])))
+    assert panel.warning_message(deviation.model_copy(update={"value": None})) == f"x {no_finer}"
+
+
+@pytest.mark.gui
+def test_a_stored_warning_about_a_gap_or_a_notch_advises_no_finer_spacing_at_the_cell_limit(
+    qapp: "QApplication", polish: None
+) -> None:
+    from mrfoundry.app.field_panel import _OLD_BODY_GAP_START, FieldPanel
+
+    advice = _translated("A finer voxel spacing may help with a gap, but not with a notch.")
+    no_finer = _translated("The cell limit does not allow a finer voxel spacing.")
+    old = AnalysisWarning(
+        code="low_confidence",
+        message=f"{_OLD_BODY_GAP_START} apart",
+        quantity=BODY_GAP_QUANTITY,
+        value=0.001,
+        valid_min=0.002,
+    )
+    limit = AnalysisWarning(
+        code="low_confidence", message="x", quantity=CELL_LIMIT_QUANTITY, value=0.01
+    )
+    panel = FieldPanel()
+    for warnings in ([old, limit], [old]):
+        panel.set_result(_shown(_record(warnings=warnings)))
+        text = panel.warning_message(old)
+        assert (no_finer in text) == (limit in warnings)
+        assert (advice in text) == (limit not in warnings)
+        assert "{" not in text
+
+
+@pytest.mark.gui
+def test_only_a_given_wall_is_named_at_the_cell_limit(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    few = AnalysisWarning(
+        code="low_confidence", message="x", quantity=VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY, value=1
+    )
+    limit = AnalysisWarning(
+        code="low_confidence", message="x", quantity=CELL_LIMIT_QUANTITY, value=0.01
+    )
+    panel = FieldPanel()
+    for source in ("given", "estimated"):
+        panel.set_result(_shown(_record(warnings=[few, limit], thinnest_wall_source=source)))
+        text = panel.warning_message(few)
+        assert ("A given thinnest wall must not be thicker" in text) == (source == "given")
+        assert text.endswith("The cell limit does not allow a finer voxel spacing.")
+
+
+@pytest.mark.gui
+def test_the_panel_gives_both_moduli_of_a_casting_with_closed_gaps(
+    qapp: "QApplication", polish: None
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = FieldPanel()
+    warning = AnalysisWarning(
+        code="low_confidence",
+        message="x",
+        quantity=MODULUS_CLOSED_GAPS_QUANTITY,
+        value=0.0125,
+        valid_min=0.0,
+        valid_max=0.01,
+    )
+    panel.set_result(_shown(_record(warnings=[warning])))
+    text = _translated(
+        "{share} % of the cooling area lies in gaps narrower than a voxel between bodies that "
+        "the voxel grid joins. If the gaps are real, the solidification modulus of {modulus} mm "
+        "holds. If the bodies touch there, it is too small: without that area it is {joined} mm, "
+        "where wider parts of the gaps still count. Join the bodies into one in the CAD program, "
+        "or draw one of them so that it reaches into the other, without a hole for it. A finer "
+        "voxel spacing does not correct this."
+    )
+    expected = text.format(share="20.0", modulus=panel.mm(0.01), joined=panel.mm(0.0125))
+    assert expected in panel.warnings_text()
 
 
 _DEVIATION_WARNING = (

@@ -13,6 +13,8 @@ module exposes:
   the mesh and the nearest triangle (see below);
 - `ConductionStep(...)`, one explicit step of heat conduction on a grid of cells, for the
   solidification simulation of `mrf-solid` (see below);
+- `ColumnPieces(...)`, triangles clipped to the columns of a grid, for the volume fractions of
+  `mrf-mesh` (see below);
 - `add(a, b)` and `cpp_standard`, which prove that the build and the binding work.
 
 ## The exact distance query
@@ -36,6 +38,17 @@ distance_m, triangle = bvh.nearest(points_m, threads=4)  # float64 (n,) and int3
 
 `mrfoundry.mesh.surface_distance` uses the query for the distance field of a voxel grid.
 `tools/bench_bvh_distance.py` measures its time and memory.
+
+## The pieces of triangles in grid columns
+
+`ColumnPieces(triangles, column_x, column_y, band_x, band_y)` clips every triangle to one column of
+a voxel grid. It gives the lowest and highest point of each piece, the area of its projection and
+its moment in z, whole or below a grid plane. Use it through `mrfoundry.mesh.cut_cell_fractions`,
+which has the method and adds the values up.
+
+- **The same bits as the NumPy version** that it replaced, because every value is computed by the
+  same operations in the same order. `tests/test_column_pieces.py` keeps that version and compares.
+- It runs on one thread. The memory is 130 to 280 bytes per piece.
 
 ## The conduction step
 
@@ -146,7 +159,7 @@ project's own repository at that version; the links point to the files that were
 
 | Tool | Version | License | License file | Code in the compiled module? |
 |---|---|---|---|---|
-| scikit-build-core | 1.1.2 | Apache-2.0 | [`LICENSE`](https://github.com/scikit-build/scikit-build-core/blob/v1.1.2/LICENSE) | No, build time only. See the note on the editable install below. |
+| scikit-build-core | 1.2.0 | Apache-2.0 | [`LICENSE`](https://github.com/scikit-build/scikit-build-core/blob/v1.2.0/LICENSE) | No, build time only. See the note on the editable install below. |
 | nanobind | 3.1.0 | BSD-3-Clause | [`LICENSE`](https://github.com/wjakob/nanobind/blob/v3.1.0/LICENSE) | **Yes.** Its headers and C++ sources are compiled and linked statically (`NB_STATIC`). |
 | CMake | 4.4.5 | BSD-3-Clause | [`LICENSE.rst`](https://github.com/Kitware/CMake/blob/v4.4.5/LICENSE.rst) | No, build time only. |
 | Ninja (not used by the Visual Studio generator on Windows) | 1.13.2 | Apache-2.0 | [`COPYING`](https://github.com/ninja-build/ninja/blob/v1.13.2/COPYING) | No, build time only. |

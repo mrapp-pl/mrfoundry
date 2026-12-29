@@ -11,6 +11,10 @@ The model writes no number. It writes references, and the program writes the phr
 ``[[quote:12 mm]]``                    ``you wrote: "Is it 12 mm?"``
 ``[[call-4:/smallest]]``               ``smallest of 2 compared values: modulus of zone 1 =
                                        16.2 mm``, for a call of the comparison tool
+``[[program:freezing]]``               that there are no freezing times, as a sentence of the
+                                       program
+``[[program:trust]]``                  that the program cannot say whether the results for this
+                                       question are right, and whether it warns about them
 =====================================  ==================================================
 
 The part before the colon is the id of a successful call, then comes the JSON Pointer of an
@@ -27,11 +31,16 @@ line, a sentence or a table cell, or after a colon, comma, dash or bracket. "Rai
 [[...]]" is rejected. Only parts may stand inside a sentence. Values that follow the name of
 their part on the same line are written without it: ``zone 1: modulus 16.2 mm``.
 
+The program adds a ``[[program:...]]`` statement itself when the answer has none and the question
+has a word for freezing or trust (``needs_freezing_statement`` and ``needs_trust_statement`` in
+:class:`~mrfoundry.assistant.wording.ClaimWords`): no list finds every claim in an answer ("the
+riser in zone 1").
+
 Warnings (AGENTS.md rule 11): a value outside its validity range, and every value of a call with
 warnings, carries a mark. The warning stands under the line of the first such value, or under the
 table, whether the model mentions it or not.
 
-What this does not find: a wrong claim in words around a phrase ("this zone freezes last"). The
+What this does not find: a wrong claim in words around a phrase ("the riser stands well"). The
 phrase names its own quantity and part, so the reader can see what the number is about. When a
 tool gave different results or got different inputs, the phrase names the calculation with its
 inputs, also those that the model chose; when another tool has a value of the same name, it names
@@ -39,13 +48,19 @@ the tool. The last line of every answer says that its sentences are not checked.
 """
 
 import re
-from collections.abc import Callable, Container, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
 from itertools import islice
 from typing import Final
 
+from mrfoundry.assistant.answer_claims import (
+    is_question_about_freezing,
+    is_question_about_trust,
+    speaks_about_the_text,
+    verdict,
+)
 from mrfoundry.assistant.answer_text import TextFinding, TextProblem, text_findings
 from mrfoundry.assistant.call_log import CallLog, LoggedNumber, LoggedWarning
 from mrfoundry.assistant.comparison import (
@@ -88,6 +103,11 @@ _LOG_RE: Final = re.compile(r"(?P<call>call-\d{1,9}):(?P<path>/[^:]*)(?::(?P<wha
 _BRACKET_RE: Final = re.compile(r"[^\n]{0,30}[\[\]][^\n]{0,30}")
 """A bracket that is left over, with the text around it."""
 _TYPED_NUMBER_RE: Final = re.compile(r"(?a:\d{1,20}(?:[.,]\d{1,20})?)")
+_GROUPED_NUMBER_RE: Final = re.compile(
+    r"(?a:(?<!\d)(\d{1,3}([ \u00a0\u2009\u202f.,'\u2019])\d{3}(?:\2\d{3}){0,5})(?!\d)"
+    r"([.,]\d{1,20})?)"
+)
+"""A number with its digits in groups of three: "1 250,5", "1,250.5" or "1'250"."""
 _MAX_TYPED_NUMBERS: Final = 100
 """So many numbers of the user are compared with a value."""
 _QUOTE_RE: Final = re.compile(r"quote:(?P<text>.*\S.*)")
@@ -110,6 +130,13 @@ _GLUED_AFTER_RE: Final = re.compile(r"[^\W_]|[\x00\[]|[.,](?![\s*_)]|\Z)")
 """What would change the number of a part: ``zone 1O``."""
 
 
+FREEZING_STATEMENT: Final = "program:freezing"
+TRUST_STATEMENT: Final = "program:trust"
+PROGRAM_STATEMENTS: Final = frozenset({FREEZING_STATEMENT, TRUST_STATEMENT})
+"""References to a sentence of the program, for the two questions that no tool answers: when
+something freezes, and whether a result is right for the real casting."""
+
+
 class SegmentKind(StrEnum):
     """Who wrote a part of the answer."""
 
@@ -118,6 +145,9 @@ class SegmentKind(StrEnum):
     LOGGED_VALUE = "logged_value"
     USER_QUOTE = "user_quote"
     WARNING = "warning"
+    STATEMENT = "statement"
+    """A sentence of the program (:data:`PROGRAM_STATEMENTS`): the model asked for it, or the
+    program added it because of the question."""
     NOTE = "note"
     """The last line, :attr:`~mrfoundry.assistant.wording.Wording.note`."""
 
@@ -155,6 +185,8 @@ class ReferenceProblem(StrEnum):
     LONG_QUOTE = "long_quote"
     PLACE = "place"
     PLACE_OF_COMPARISON = "place_of_comparison"
+    PLACE_OF_STATEMENT = "place_of_statement"
+    OTHER_TEXT = "other_text"
     GLUED = "glued"
     TOO_LONG = "too_long"
 
@@ -168,7 +200,7 @@ class ReferenceFinding:
 
 
 _REWORD: Final = "or write the sentence without it"
-_EXPLANATIONS: Final = {
+_EXPLANATIONS: Final[Mapping[ReferenceProblem | TextProblem, str]] = {
     ReferenceProblem.BROKEN: (
         "has a bracket that is no reference; copy the references of the tool results, and write "
         "no other square brackets"
@@ -195,6 +227,15 @@ _EXPLANATIONS: Final = {
         "is a comparison, which becomes a list of values; put it at the end of a paragraph of "
         "its own, with an empty line after it, without another reference and not in a table"
     ),
+    ReferenceProblem.PLACE_OF_STATEMENT: (
+        "is a statement of the program; put it once, in a paragraph of its own, with nothing "
+        "before or after it, do not announce it with a colon, and do not write about "
+        "other parts of the answer"
+    ),
+    ReferenceProblem.OTHER_TEXT: (
+        "speaks about another part of the answer, which has a statement of the program; leave it "
+        "out"
+    ),
     ReferenceProblem.GLUED: "is written together with other text; put a space between them",
     ReferenceProblem.TOO_LONG: (
         f"is the start of an answer with more than {MAX_ANSWER_LENGTH} characters or "
@@ -208,12 +249,36 @@ _EXPLANATIONS: Final = {
         "looks like a phrase of the program; use a reference to a result, or [[quote:...]] for "
         "words of the user"
     ),
-    TextProblem.WARNING: "is about warnings; the program adds them itself, so leave them out",
+    TextProblem.WARNING: (
+        "is about warnings; the program shows them itself. When a result has one, you may write "
+        "'Please read the warnings below.' as a sentence of its own, and nothing else about them"
+    ),
+    TextProblem.FREEZING: (
+        "says when something freezes, or answers yes or no to that; no tool gives it. Put "
+        "[[program:freezing]] in a paragraph of its own, or say that no tool can tell"
+    ),
+    TextProblem.TRUST: (
+        "judges a result, or answers yes or no to that; no tool says whether it is right. "
+        "Put [[program:trust]] in a paragraph of its own, or say that you cannot tell"
+    ),
     TextProblem.JUDGMENT: (
         "compares or calculates; use a reference to a yes/no result or to a comparison of a tool "
         f"without this word, {_REWORD}"
     ),
 }
+
+
+def problems_of(explanation: str) -> frozenset[ReferenceProblem | TextProblem]:
+    """Return the problems that :meth:`ResolvedAnswer.explanation` names, for statistics.
+
+    It is empty when the answer was rejected for another reason, such as a copied note.
+    """
+    return frozenset(
+        problem
+        for line in explanation.splitlines()
+        for problem, text in _EXPLANATIONS.items()
+        if line.endswith(f" {text}")
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +349,7 @@ def resolve_answer(
     wording: Wording,
     user_texts: Sequence[str] = (),
     stand_ins: Container[str] = (),
+    first_call: int = 0,
 ) -> ResolvedAnswer:
     """Replace the references of ``answer`` and check the text around them.
 
@@ -293,15 +359,23 @@ def resolve_answer(
         wording: The words of the language of the answer.
         user_texts: The messages of the user, for quotes.
         stand_ins: The stand-ins that the model got, e.g. ``[text A]``. Any other is rejected.
+        first_call: The index in ``log`` of the first call for the question. The statement on
+            trust is about the results from there on.
 
     """
     answer = answer.replace("\r\n", "\n")
-    pieces = _REFERENCE_RE.split(answer) if len(answer) <= MAX_ANSWER_LENGTH else []
-    if not pieces or len(pieces) // 2 > MAX_REFERENCES:
+    if len(answer) > MAX_ANSWER_LENGTH or len(_REFERENCE_RE.findall(answer)) > MAX_REFERENCES:
         finding = ReferenceFinding(ReferenceProblem.TOO_LONG, answer[:MAX_FINDING_LENGTH])
         return ResolvedAnswer((), (finding,))
+    question = user_texts[-1] if user_texts else ""
+    # Whatever the model writes: "the riser in zone A" answers "which riser freezes last?" too.
+    if is_question_about_freezing(question, wording) and f"[[{FREEZING_STATEMENT}]]" not in answer:
+        answer += f"\n\n[[{FREEZING_STATEMENT}]]"
+    if is_question_about_trust(question, wording) and f"[[{TRUST_STATEMENT}]]" not in answer:
+        answer += f"\n\n[[{TRUST_STATEMENT}]]"
+    pieces = _REFERENCE_RE.split(answer)
     texts, references = pieces[::2], pieces[1::2]
-    resolver = _Resolver(log, wording, user_texts)
+    resolver = _Resolver(log, wording, user_texts, first_call)
     lines: list[list[Segment]] = [[]]
     findings: list[ReferenceFinding | TextFinding] = []
     for index, text in enumerate(texts):
@@ -324,7 +398,17 @@ def resolve_answer(
         place = match[0].replace("\x00", "\u2026").strip()
         findings.append(ReferenceFinding(ReferenceProblem.BROKEN, place))
     typed = re.sub(r"[\[\]]", " ", typed)
-    findings += text_findings(typed, wording)
+    findings += text_findings(typed, wording, has_warnings=resolver.has_warnings())
+    findings += [
+        ReferenceFinding(ReferenceProblem.BROKEN, name)
+        for name in sorted(PROGRAM_STATEMENTS)
+        if name in typed
+    ]
+    if said := verdict(typed, question, wording):
+        problem = TextProblem.FREEZING if said.is_about_freezing else TextProblem.TRUST
+        findings.append(TextFinding(problem, said.text))
+    if PROGRAM_STATEMENTS & set(references) and (word := speaks_about_the_text(typed, wording)):
+        findings.append(ReferenceFinding(ReferenceProblem.OTHER_TEXT, word))
     if findings:
         return ResolvedAnswer((), tuple(dict.fromkeys(findings)))
     note = Segment(SegmentKind.NOTE, wording.note)
@@ -399,20 +483,29 @@ def _typed_numbers(texts: Sequence[str]) -> frozenset[Decimal]:
     """Return the numbers in the texts of the user, whatever their unit.
 
     Asked "is it at least 12 mm?", the answer must not round 11.97 mm to 12.0 mm. A number of
-    another unit than the shown one only adds digits: "1.2 cm" is not taken as 12 mm. The newest
-    text comes first.
+    another unit than the shown one only adds digits: "1.2 cm" is not taken as 12 mm. For the same
+    reason "1,250" counts as both numbers that it can mean. The newest text comes first.
     """
-    found = (match[0] for text in reversed(texts) for match in _TYPED_NUMBER_RE.finditer(text))
-    return frozenset(
-        Decimal(number.replace(",", ".")) for number in islice(found, _MAX_TYPED_NUMBERS)
+    plain = (match[0] for text in reversed(texts) for match in _TYPED_NUMBER_RE.finditer(text))
+    grouped = (
+        re.sub(r"\D", "", match[1]) + (match[3] or "")
+        for text in reversed(texts)
+        for match in _GROUPED_NUMBER_RE.finditer(text)
     )
+    # Each with a limit of its own, so that neither pushes out the other.
+    found = (*islice(plain, _MAX_TYPED_NUMBERS), *islice(grouped, _MAX_TYPED_NUMBERS))
+    return frozenset(Decimal(number.replace(",", ".")) for number in found)
 
 
 class _Resolver:
     """Writes the phrases of one answer and remembers which warnings each of them needs."""
 
-    def __init__(self, log: CallLog, wording: Wording, user_texts: Sequence[str]) -> None:
+    def __init__(
+        self, log: CallLog, wording: Wording, user_texts: Sequence[str], first_call: int
+    ) -> None:
         self._records = {record.call_id: record for record in log}
+        self._current = log.records[first_call:]
+        self._stated: set[str] = set()
         self._views: dict[str, CallView] = {}
         self._runs: dict[str, str] = {}
         self._wording = wording
@@ -437,6 +530,15 @@ class _Resolver:
 
     def segments(self, reference: str, before: str, after: str) -> list[Segment]:
         """Return the phrase for a reference; a zero byte around it stands for another one."""
+        if reference in PROGRAM_STATEMENTS:
+            self._named_part = None
+            start, end = _PARAGRAPH_END_RE.split(before)[-1], _PARAGRAPH_END_RE.split(after)[0]
+            announced = before.rstrip(" *_\n").endswith(":")
+            is_repeated = reference in self._stated
+            self._stated.add(reference)
+            if is_repeated or announced or start.strip(" *_\n") or end.strip(" *_.\n"):
+                raise _RejectedError(ReferenceProblem.PLACE_OF_STATEMENT)
+            return [self._statement(reference)]
         match = _LOG_RE.fullmatch(reference)
         if match is not None:
             view = self._view(match["call"])
@@ -454,6 +556,50 @@ class _Resolver:
                 except UnclearPartError:
                     raise _RejectedError(ReferenceProblem.UNCLEAR_PART) from None
         return [self._segment(reference, before, after)]
+
+    def has_warnings(self) -> bool:
+        """Whether the program shows a warning with the answer.
+
+        That is a warning of a value in it, one of any call for the question, or a tool that gave
+        no result. A failure that a later call made good is not shown, and neither is a comparison
+        that was refused.
+        """
+        worked = {record.tool_name for record in self._current if record.output is not None}
+        return any(self.warnings.values()) or any(
+            record.warnings
+            or (record.tool_name not in worked and record.tool_name != COMPARE_VALUES)
+            for record in self._current
+        )
+
+    def _statement(self, reference: str) -> Segment:
+        """Return a sentence of the program; the one on trust brings all warnings with it."""
+        words = self._wording
+        if reference == FREEZING_STATEMENT:
+            return Segment(SegmentKind.STATEMENT, words.no_freezing_times)
+        # A comparison has no result of its own, and one that was refused leaves none out.
+        records = [record for record in self._current if record.tool_name != COMPARE_VALUES]
+        used = {record.tool_name for record in records if record.output is not None}
+        if not used:
+            return Segment(SegmentKind.STATEMENT, words.trust_without_result)
+        has_failure = any(record.tool_name not in used for record in records)
+        warnings = [
+            warning
+            for record in self._current
+            if record.output is not None
+            for view in (self._view(record.call_id),)
+            for warning in (*self._call_warnings(view), *self._all_range_warnings(view))
+        ]
+        text = [words.trust.format(tools=", ".join(sorted(used)))]
+        if has_failure:
+            text.append(words.trust_with_failures)
+        if warnings:
+            text.append(words.trust_with_warnings)
+        elif not has_failure:
+            text.append(words.trust_without_warnings)
+        segment = Segment(SegmentKind.STATEMENT, " ".join(text), has_warning=bool(warnings))
+        if warnings:
+            self.warnings[segment] = warnings
+        return segment
 
     def _comparison(self, view: CallView, path: str) -> list[Segment]:
         """Return a comparison, with each value as if the answer referred to it itself."""

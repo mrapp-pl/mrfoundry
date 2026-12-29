@@ -43,9 +43,8 @@ What is here today:
   `mrfoundry.workflow.save_solidification_run`, which adds the warnings of the workflow. The reader
   checks everything a file declares before it reads the data, and refuses a file above a byte
   limit. Both need `h5py`, the extra `results` of this package; without it everything else works
-  and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it
-  with the `dev` group. The app's bundle does not contain it until a Windows bundle with `h5py`
-  has been checked (#2435).
+  and these two raise an `ImportError` that names the extra. `mrf-app` depends on the extra, so
+  `uv sync --all-packages` installs it and the app's bundle contains it.
 - `mrfoundry.solid.save_xdmf_description`: a small XDMF file next to a results file, so that
   ParaView can open it. It also needs `h5py`. Only results files with plain names can have one
   (the same page says which).
@@ -62,7 +61,8 @@ result.warnings  # must be shown with the result (rule 11)
 save_solidification_result(result, "results.h5")
 ```
 
-The regions come from an observer passed to the same call:
+The regions come from an observer passed to the same call, or to
+`mrfoundry.workflow.run_solidification`, which also gives the warnings of the workflow:
 
 ```python
 regions = LiquidRegions()  # connectivity=6, every_steps=1

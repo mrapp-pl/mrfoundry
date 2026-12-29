@@ -56,7 +56,8 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 
 A value that is missing or wrong is named below its field, and a line of the panel counts them. A
 value without a source key is accepted, but the calculation warns about it. The exception is a
-velocity limit marked "verified": it needs the key of its source.
+velocity limit marked "verified": it needs the key of its source. A key that only stands for "no
+source", such as `TODO`, `TBD`, `unknown` or `?`, counts as no key.
 
 The loss coefficient belongs to the way the effective head was determined. This calculation takes
 the effective head from the real shape of the casting, so it warns unless "Effective head that μ was
@@ -334,8 +335,9 @@ the same unit in the row *Original length unit*. The page shows no date.
 
 An STL file has no length unit. When the project was made with `mrf import` without `--unit`, the
 row reads `mm, assumed`: nobody confirmed the millimeters, so check the size of the casting before
-you use the result. If it is wrong, import the file again with `--unit`. A project from an older
-program does not record this, and its row reads `mm` also when the unit was assumed.
+you use the result. If it is wrong, import the file again with `--unit`. The same holds for a STEP
+file that declares no length unit, also when the project was made in the app. A project of
+an STL file from an older program does not record this, and its row reads `mm` also when the unit was assumed.
 
 The file has the result as it is shown; nothing is calculated again. The entry is disabled without a
 result, so calculate again after a change that [removed it](#what-removes-a-result). The file cannot

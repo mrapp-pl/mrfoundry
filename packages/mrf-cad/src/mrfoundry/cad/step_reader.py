@@ -99,11 +99,12 @@ class StepReader:
     that, triangles of a closed surface that face the other way than their neighbors are turned,
     with a warning (see :mod:`mrfoundry.geometry.triangle_orientation`).
 
-    Solids that touch along a curved face can be meshed differently there: some of their edges
-    coincide while the triangles do not, and the solids cannot be told apart again (a ball in a
-    matching socket, issue #2258). When the surface is not watertight after these steps, they are
-    therefore repeated with equal vertices merged within each solid only, so that no solid can
-    make another one look open. A solid that is open itself stays open.
+    Those steps see only triangles, so they cannot tell solids apart that lie in the same place
+    along all edges around a face: a solid that is stored twice, or two cylinders of different
+    height on the same base circle (issue #2258). The file does say which face belongs to which
+    solid. When the surface is not watertight after these steps, they are therefore repeated with
+    equal vertices merged within each solid only, so that no solid can make another one look open.
+    A solid that is open itself stays open.
     """
 
     name = "step"

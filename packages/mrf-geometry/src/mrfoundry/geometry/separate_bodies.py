@@ -7,7 +7,7 @@ label exactly when they bound the same piece:
 
 1. **Shells that meet.** Two shells whose surfaces cross or touch, at a face, an edge or a
    point, are one body. Surfaces closer than the contact tolerance
-   (:data:`~mrfoundry.geometry.material_surface.CONTACT_FRACTION` of the bounding-box diagonal)
+   (:func:`~mrfoundry.geometry.surface_mesh.contact_tolerance_m`)
    count as touching, as in :mod:`.material_surface`.
 2. **Shells inside each other.** The groups of step 1 do not touch, so each lies wholly inside
    or wholly outside every shell of another group. A group with material around it belongs to
@@ -26,13 +26,15 @@ and a cavity that cuts its body in two, count as one body.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
 from typing import Final
 
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.material_surface import CONTACT_FRACTION
 from mrfoundry.geometry.shells import (
+    ShellRole,
     ShellStructure,
     _box_pairs,
     _enclosures,
@@ -41,7 +43,7 @@ from mrfoundry.geometry.shells import (
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
-__all__ = ["gap_between_m", "separate_bodies"]
+__all__ = ["MetalBody", "gap_between_m", "metal_bodies", "separate_bodies"]
 
 _PAIR_BLOCK: Final = 50_000
 """Pairs of triangles tested at once: a software limit on memory use. It does not change the
@@ -52,7 +54,10 @@ _SIDES: Final = ((0, 1), (1, 2), (2, 0))
 
 
 def separate_bodies(
-    mesh: SurfaceMesh, structure: ShellStructure | None = None
+    mesh: SurfaceMesh,
+    structure: ShellStructure | None = None,
+    *,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> NDArray[np.int64]:
     """Label (0, 1, ...) of the connected body of every triangle (module docstring).
 
@@ -60,11 +65,14 @@ def separate_bodies(
         mesh: A watertight surface mesh. On an open one the result means nothing.
         structure: Its shells, from :func:`~mrfoundry.geometry.shells.find_shells`, when the
             caller has them already.
+        check_cancelled: Called before every shell, every pair of near shells and every block
+            of triangle pairs; raises to stop. It does not change the result.
 
     Returns:
         One label per row of :attr:`~.SurfaceMesh.faces`, numbered in the order of the first
         triangle of each body.
     """
+    check = _never_cancelled if check_cancelled is None else check_cancelled
     if structure is None:
         structure = find_shells(mesh)
     count = len(structure.shells)
@@ -72,7 +80,7 @@ def separate_bodies(
         return np.zeros(len(mesh.faces), dtype=np.int64)
     triangles = mesh.triangles_m
     diagonal_m = mesh.diagonal_m
-    contact_m = CONTACT_FRACTION * diagonal_m
+    contact_m = mesh.contact_tolerance_m
     shells = [
         _ShellGeometry(
             mesh.vertices_m,
@@ -100,6 +108,7 @@ def separate_bodies(
                 boxes[members[i]],
                 boxes[members[j]],
                 contact_m,
+                check,
             ):
                 group[group == group[i]] = group[j]
 
@@ -107,7 +116,11 @@ def separate_bodies(
     # connected and meets no shell of another group.
     names = np.unique(group)
     points = np.array([shells[np.flatnonzero(group == g)[0]].triangles[0, 0] for g in names])
-    enclosures = np.array([_enclosures(points, shell, diagonal_m) for shell in shells]).T
+    crossings = []
+    for shell in shells:
+        check()
+        crossings.append(_enclosures(points, shell, diagonal_m))
+    enclosures = np.array(crossings).T
     enclosures[names[:, None] == group] = 0
     if structure.oriented:
         signs = np.array([shell.role_sign for shell in structure.shells])
@@ -132,6 +145,81 @@ def separate_bodies(
     label = np.argsort(np.argsort(first))[inverse]
     result: NDArray[np.int64] = label[structure.face_shell]
     return result
+
+
+@dataclass(frozen=True)
+class MetalBody:
+    """One connected body of a surface mesh.
+
+    Attributes:
+        volume_m3: Volume of its shells, less that of its voids. Where its shells overlap, the
+            overlap counts more than once: then only ``max_volume_m3`` says something.
+        max_volume_m3: Volume of its shells without taking its voids away. It is never less than
+            the volume of the metal, however the shells overlap.
+        overlaps: Whether one of its shells is among those named as overlapping.
+    """
+
+    volume_m3: float
+    max_volume_m3: float
+    overlaps: bool
+
+
+def metal_bodies(
+    mesh: SurfaceMesh,
+    *,
+    overlapping: Collection[int] = (),
+    check_cancelled: Callable[[], None] | None = None,
+) -> tuple[MetalBody, ...]:
+    """The connected bodies of a surface mesh that holds more than one, else an empty tuple.
+
+    A shell that is on average thinner than twice the contact tolerance (a stray sheet) holds no
+    metal. It does not count, and it does not join two bodies that it touches.
+
+    Args:
+        mesh: A watertight surface mesh. For one that is not consistently oriented the result is
+            empty, because its bodies cannot be told apart reliably.
+        overlapping: Indices of the shells that overlap, from
+            :func:`~mrfoundry.geometry.shells.overlapping_shells`, for :attr:`MetalBody.overlaps`.
+        check_cancelled: As for :func:`separate_bodies`.
+
+    Returns:
+        The bodies, in the order of their first triangle.
+    """
+    structure = find_shells(mesh)
+    if not structure.oriented or len(structure.shells) < 2:
+        return ()
+    a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
+    triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
+    area_m2 = np.bincount(structure.face_shell, triangle_m2)
+    volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
+    # The contact tolerance on each side: a plate as thin as twice that is a sheet.
+    is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
+    if np.count_nonzero(is_metal) < 2:
+        return ()
+    overlaps = np.isin(np.arange(len(structure.shells)), list(overlapping))
+    if not np.all(is_metal):
+        overlaps = overlaps[is_metal]
+        mesh = SurfaceMesh(mesh.vertices_m, mesh.faces[is_metal[structure.face_shell]])
+        structure = find_shells(mesh)
+    label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
+    count = int(label.max()) + 1
+    if count < 2:
+        return ()
+    shells = structure.shells
+    of_shell = np.array([label[shell.face_indices[0]] for shell in shells])
+    signed_m3 = [shell.material_volume_m3 for shell in shells]
+    bodies_m3 = [
+        shell.material_volume_m3 if shell.role is ShellRole.BODY else 0.0 for shell in shells
+    ]
+    return tuple(
+        MetalBody(float(volume), float(largest), bool(number))
+        for volume, largest, number in zip(
+            np.bincount(of_shell, signed_m3),
+            np.bincount(of_shell, bodies_m3),
+            np.bincount(of_shell, overlaps),
+            strict=True,
+        )
+    )
 
 
 def gap_between_m(
@@ -168,6 +256,10 @@ def gap_between_m(
     return gap_m
 
 
+def _never_cancelled() -> None:
+    """The check of a caller that cannot cancel."""
+
+
 def _tight_boxes(triangles: NDArray[np.float64]) -> NDArray[np.float64]:
     """A box around every triangle, shape ``(n, 2, 3)``, all along the same three axes.
 
@@ -195,12 +287,15 @@ def _meet(
     boxes_a: NDArray[np.float64],
     boxes_b: NDArray[np.float64],
     contact_m: float,
+    check_cancelled: Callable[[], None],
 ) -> bool:
     """Whether the triangles ``a`` and ``b`` of two shells cross or come within ``contact_m``.
     ``boxes_a`` and ``boxes_b`` are their :func:`_tight_boxes`."""
+    check_cancelled()
     # Twice the tolerance: the coordinates along other axes are rounded.
     for rows_a, rows_b in _box_pairs(boxes_a, boxes_b, 2.0 * contact_m):
         for start in range(0, len(rows_a), _PAIR_BLOCK):
+            check_cancelled()
             block = slice(start, start + _PAIR_BLOCK)
             if _any_pair_meets(a[rows_a[block]], b[rows_b[block]], contact_m):
                 return True

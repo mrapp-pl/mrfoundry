@@ -20,6 +20,12 @@ is :attr:`~mrfoundry.analysis.hot_spot_convergence.HotSpotComparison.agrees`, an
 deficits of the routes are shown as values, as :mod:`mrfoundry.analysis.feeding` defines them
 (not a pass/fail check); the panel adds no threshold of its own.
 
+With both results the panel also shows how the feeding routes at h and h/2 compare
+(:class:`~mrfoundry.analysis.feeding_convergence.FeedingRouteComparison`), which the job of the
+second one makes. The verdict, the limits and the numbers are those that ``mrf hot-spots`` prints.
+Choosing other riser zones removes the routes and this comparison; the convergence check does not
+depend on the risers and stays.
+
 The translated sentence of a warning does not say which zone it is about, so the panel puts
 the zone or the hot spot in front of it. The link comes from the results, never from the
 English message: :attr:`FeedingZone.warnings <mrfoundry.workflow.FeedingZone.warnings>`,
@@ -57,7 +63,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, deficit_error_mm
+from mrfoundry.analysis.body_gaps import KeptApartBody, RiserGap
+from mrfoundry.analysis.feeding import (
+    FEEDING_RISER_GAP_QUANTITY,
+    FeedingAnalysis,
+    FeedingRoute,
+    deficit_error_mm,
+)
+from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, RouteComparison
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
@@ -71,7 +84,9 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.analysis.stored_analysis import with_casting_named
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
+from mrfoundry.app.analysis_version_text import advises_padding, measured_to_voxel_centers
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     POSITION_SEPARATOR,
@@ -79,10 +94,11 @@ from mrfoundry.app.feeding_zone_rows import (
     length_mm_text,
     neck_rows,
     position_mm_texts,
+    without_old_volume_check,
     without_repeated_wall,
     zone_rows,
 )
-from mrfoundry.app.field_panel import format_spacing_mm
+from mrfoundry.app.field_panel import GAP_DIGITS, format_spacing_mm
 from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB, REFINEMENT_VOXEL_FACTOR, HotSpotCost
 from mrfoundry.app.hot_spot_markers import zone_color_rgb
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
@@ -94,13 +110,14 @@ from mrfoundry.app.side_panel import (
     name_after_panel,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
-from mrfoundry.core.units import m_to_mm
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning
+from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS
 from mrfoundry.mesh.surface_attribution import (
     SURFACE_BODIES_QUANTITY,
     SURFACE_BORDER_WIDTH_QUANTITY,
 )
-from mrfoundry.project import AnalysisWarning
+from mrfoundry.project import AnalysisRecord, AnalysisWarning
 from mrfoundry.workflow import FeedingZoneAnalysis
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -119,6 +136,8 @@ _ZONE_COLUMNS = 10
 _NECK_COLUMNS = 6
 _ROUTE_COLUMNS = 6
 _ROUTE_TABLE_ROWS_SHOWN = 4
+_ROUTE_COMPARISON_COLUMNS = 8
+_ROUTE_COMPARISON_NUMBER_COLUMNS = range(4, 7)
 _ROUTE_ARROW = " → "
 _ZONE_LIST_SEPARATOR = ", "
 _GRID_H = "h"
@@ -143,8 +162,8 @@ _CASTING_QUANTITIES = frozenset(
 (:mod:`mrfoundry.workflow.hot_spots`), so the panel does not name a zone for them."""
 
 
-def convergence_voxel_estimate(inside_voxels: int) -> int:
-    """Indicative inside voxel count at h/2 from the count at h.
+def convergence_voxel_estimate(count_at_h: int) -> int:
+    """Indicative count at h/2 (voxels in the metal or cells of the box) from the one at h.
 
     The count at h times the cube of the refinement factor of the check
     (:data:`~mrfoundry.app.hot_spot_cost.REFINEMENT_VOXEL_FACTOR`, from
@@ -152,7 +171,7 @@ def convergence_voxel_estimate(inside_voxels: int) -> int:
     many cells per cell at h. It is an estimate for the question asked before the step;
     the true count is known only once the grid at h/2 is built.
     """
-    return round(inside_voxels * REFINEMENT_VOXEL_FACTOR)
+    return round(count_at_h * REFINEMENT_VOXEL_FACTOR)
 
 
 def _finite_or_none(value: float | None) -> float | None:
@@ -246,8 +265,10 @@ class FeedingZonePanel(QDockWidget):
         )
         self._analysis: FeedingZoneAnalysis | None = None
         self._stored_warnings: tuple[AnalysisWarning, ...] = ()
+        self._old_field = False
         self._convergence: HotSpotConvergence | None = None
         self._routes: FeedingAnalysis | None = None
+        self._route_comparison: FeedingRouteComparison | None = None
         self._busy = False
         self._unseen_result: tuple[QWidget, ...] = ()
         self.warning_text: Callable[[AnalysisWarning], str] | None = None
@@ -299,6 +320,15 @@ class FeedingZonePanel(QDockWidget):
         layout.addWidget(self.route_table)
         self.routes_warnings_label = self._label(body)
         layout.addWidget(self.routes_warnings_label)
+        self.route_comparison_label = self._label(body)
+        layout.addWidget(self.route_comparison_label)
+        self.route_comparison_table = QTableWidget(0, _ROUTE_COMPARISON_COLUMNS, body)
+        self._set_up_table(self.route_comparison_table, _ROUTE_TABLE_ROWS_SHOWN)
+        # As in the neck table, the last column is a text that must not be cut off.
+        self.route_comparison_table.horizontalHeader().setStretchLastSection(False)
+        layout.addWidget(self.route_comparison_table)
+        self.route_comparison_warnings_label = self._label(body)
+        layout.addWidget(self.route_comparison_warnings_label)
         layout.addStretch(1)
         # As side_panel.set_scrollable_body does, with the scroll area that limits its height.
         self.scroll_area = _ZoneScrollArea(self)
@@ -377,37 +407,85 @@ class FeedingZonePanel(QDockWidget):
         """The feeding routes shown, or ``None``."""
         return self._routes
 
+    @property
+    def route_comparison(self) -> FeedingRouteComparison | None:
+        """The comparison of the feeding routes at h and h/2 shown, or ``None``."""
+        return self._route_comparison
+
     def set_analysis(
         self,
         analysis: FeedingZoneAnalysis | None,
         stored_warnings: Iterable[AnalysisWarning] = (),
+        record: AnalysisRecord | None = None,
     ) -> None:
         """Show ``analysis`` (or clear the panel) from the top, with no row chosen.
 
         ``stored_warnings`` are those of the distance-field analysis ``analysis`` was
-        computed from; they are listed before its own.
+        computed from; they are listed before its own. ``record`` is the stored entry of that
+        analysis, or ``None`` when it is not in a project. When its field was
+        measured to the voxel centers
+        (:func:`~mrfoundry.app.analysis_version_text.measured_to_voxel_centers`), the convergence
+        check and the padding advice say what that means for them. A volume check of an older
+        modulus method is not listed.
         The convergence check and the routes of the previous zones are dropped.
         """
         self._analysis = analysis
-        self._stored_warnings = tuple(stored_warnings)
+        modulus = None if record is None else record.modulus
+        self._stored_warnings = with_casting_named(
+            without_old_volume_check(stored_warnings, modulus)
+        )
+        self._old_field = measured_to_voxel_centers(record)
         self._convergence = None
         self._routes = None
+        self._route_comparison = None
         self.zone_table.clearSelection()
         self.retranslate_ui()
         # A result of the previous zones may have scrolled the panel down.
         self.scroll_area.verticalScrollBar().setValue(0)
 
-    def set_convergence(self, convergence: HotSpotConvergence | None) -> None:
-        """Show the convergence check of the zones shown (or clear it), scrolled into view."""
-        self._convergence = convergence
-        self.retranslate_ui()
-        self._scroll_to_result((self.convergence_label,))
+    def set_convergence(
+        self,
+        convergence: HotSpotConvergence | None,
+        route_comparison: FeedingRouteComparison | None = None,
+    ) -> None:
+        """Show the convergence check of the zones shown (or clear it), scrolled into view.
 
-    def set_routes(self, routes: FeedingAnalysis | None) -> None:
-        """Show the feeding routes of the zones shown (or clear them), scrolled into view."""
-        self._routes = routes
+        ``route_comparison`` compares the routes shown with those at h/2 of this check; without
+        it a comparison made from an earlier check is removed.
+        """
+        self._convergence = convergence
+        self._route_comparison = route_comparison
         self.retranslate_ui()
-        self._scroll_to_result((self.routes_label, self.route_table, self.routes_warnings_label))
+        self._scroll_to_result((self.convergence_label, *self._route_comparison_widgets()))
+
+    def set_routes(
+        self,
+        routes: FeedingAnalysis | None,
+        route_comparison: FeedingRouteComparison | None = None,
+    ) -> None:
+        """Show the feeding routes of the zones shown (or clear them), scrolled into view.
+
+        ``route_comparison`` compares them with those at h/2 of the convergence check shown;
+        without it a comparison of earlier routes is removed.
+        """
+        self._routes = routes
+        self._route_comparison = route_comparison
+        self.retranslate_ui()
+        self._scroll_to_result(
+            (
+                self.routes_label,
+                self.route_table,
+                self.routes_warnings_label,
+                *self._route_comparison_widgets(),
+            )
+        )
+
+    def _route_comparison_widgets(self) -> tuple[QWidget, ...]:
+        return (
+            self.route_comparison_label,
+            self.route_comparison_table,
+            self.route_comparison_warnings_label,
+        )
 
     def _scroll_to_result(self, result: tuple[QWidget, ...]) -> None:
         """Scroll to the widgets of a new result; those of a cleared one are hidden.
@@ -449,6 +527,11 @@ class FeedingZonePanel(QDockWidget):
             self.zone_table.clearSelection()
 
     def _on_selection_changed(self) -> None:
+        if self._routes is not None and self._routes.riser_zones != self.selected_zones:
+            self._routes = None
+            self._route_comparison = None
+            self._show_routes()
+            fit_width_to_body(self.scroll_area)
         self._update_buttons()
         self.zone_selected.emit(self._highlighted_zone())
 
@@ -515,6 +598,7 @@ class FeedingZonePanel(QDockWidget):
         )
         self.routes_button.setText(self.tr("Feeding &routes"))
         self.route_table.setAccessibleName(without_mnemonic(self.routes_button.text()))
+        self.route_comparison_table.setAccessibleName(self.tr("Feeding routes at h and h/2"))
         self.routes_button.setToolTip(
             self.tr("Feeding routes and the Heuvers check for the selected riser zones")
         )
@@ -530,13 +614,23 @@ class FeedingZonePanel(QDockWidget):
         self.routes_button.setVisible(shown)
         self.convergence_label.setText(self.convergence_text())
         self.convergence_label.setVisible(self._convergence is not None)
+        self._show_routes()
+        self._update_buttons()
+        fit_width_to_body(self.scroll_area)
+
+    def _show_routes(self) -> None:
+        """Fill or hide the feeding routes and their comparison with those at h/2."""
         self._fill_route_table()
         self.routes_label.setText(self.routes_text())
         self.routes_label.setVisible(self._routes is not None)
         self.routes_warnings_label.setText(self.routes_warnings_text())
         self.routes_warnings_label.setVisible(self._routes is not None)
-        self._update_buttons()
-        fit_width_to_body(self.scroll_area)
+        compared = self._route_comparison is not None
+        self._fill_route_comparison_table()
+        self.route_comparison_label.setText(self.route_comparison_text())
+        self.route_comparison_label.setVisible(compared)
+        self.route_comparison_warnings_label.setText(self.route_comparison_warnings_text())
+        self.route_comparison_warnings_label.setVisible(compared)
 
     def method_text(self) -> str:
         """Return the note on the method: geometric, with what it does not model."""
@@ -746,8 +840,12 @@ class FeedingZonePanel(QDockWidget):
         return text.format(a=a, b=b, grid=grid, c=c, d=d, other=other)
 
     def _route_subject(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
-        """The zone of ``route`` and, for a fed zone, the neck with the largest deficit."""
+        """The zone of ``route`` and, for a fed zone, the neck with the largest deficit, unless
+        its route leads across a gap (:meth:`_gaps_text` gives the place then)."""
         if not route.necks:
+            return self.tr("Zone {zone}").format(zone=route.zone)
+        spacing_m = result.analysis.field.grid.spacing_m
+        if route.gaps:
             return self.tr("Zone {zone}").format(zone=route.zone)
         # The first of equal deficits, as in the message of mrfoundry.analysis.feeding.
         worst = max(route.necks, key=lambda neck: neck.deficit_m)
@@ -757,7 +855,17 @@ class FeedingZonePanel(QDockWidget):
             zone=route.zone,
             far=worst.far_zone,
             near=worst.near_zone,
-            position=self._position(worst.position_m, result.analysis.field.grid.spacing_m),
+            position=self._position(worst.position_m, spacing_m),
+        )
+
+    def _riser_gap_subject(self, gap: RiserGap, spacing_m: tuple[float, float, float]) -> str:
+        position = self._position(gap.place_m, spacing_m)
+        if len(gap.zones) == 1:
+            return self.tr("Riser zone {zone}, position {position} mm").format(
+                zone=gap.zones[0], position=position
+            )
+        return self.tr("Zones {first} and {second}, position {position} mm").format(
+            first=gap.zones[0], second=gap.zones[1], position=position
         )
 
     def risers_text(self) -> str:
@@ -804,7 +912,7 @@ class FeedingZonePanel(QDockWidget):
                 ),
             ),
         ]
-        if comparison.agrees:
+        if comparison.agrees and result.is_confirmed:
             lines.append(
                 self.tr(
                     "Result: every hot spot has a counterpart on the other grid and its "
@@ -813,16 +921,39 @@ class FeedingZonePanel(QDockWidget):
                     "for example on the mid-plane of a plate."
                 )
             )
+            if result.grid_warnings[0]:
+                lines.append(
+                    self.tr("The grid at h has warnings: {count}.").format(
+                        count=len(result.grid_warnings[0])
+                    )
+                )
+        elif comparison.agrees:
+            lines.append(
+                self.tr(
+                    "Result: no difference found, but not confirmed, because the check has "
+                    "warnings: a hot spot that neither grid resolves is missing on both. Every hot "
+                    "spot has a counterpart on the other grid, with an offset within its limit."
+                )
+            )
         elif comparison.hot_spots_agree:
             lines.append(self.tr("Result: the necks depend on the grid."))
         else:
             lines.append(self.tr("Result: the hot spots depend on the grid."))
+        if self._old_field:
+            lines.append(self._new_fields_text())
         lines.append(self.stored_text())
         subjects = self._convergence_subjects(result)
         lines.append(
             self._warning_lines((analysis_warning(w), subjects.get(id(w))) for w in result.warnings)
         )
         return "\n".join(lines)
+
+    def _new_fields_text(self) -> str:
+        """The note on the numbers of the check when the zones come from an old field."""
+        return self.tr(
+            "The check calculates new distance fields with the current version, so its "
+            "numbers cannot be compared with those of the stored field."
+        )
 
     def routes_text(self) -> str:
         """Return the note on the feeding routes: risers, method, counts."""
@@ -854,25 +985,239 @@ class FeedingZonePanel(QDockWidget):
         result = self._routes
         if result is None:
             return ""
-        return self._warning_list(
+        spacing_m = result.analysis.field.grid.spacing_m
+        at_risers = [w for w in result.warnings if w.quantity == FEEDING_RISER_GAP_QUANTITY]
+        text = self._warning_list(
             [
                 self._warning_line(
                     analysis_warning(warning),
                     self._route_subject(result, route),
-                    " ".join(
+                    self._gaps_text(route, spacing_m)
+                    or " ".join(
                         filter(
                             None,
                             (
+                                self._riser_apart_text(route, spacing_m),
                                 self._inversion_text(result, route),
                                 self._deficit_error_text(route),
                             ),
                         )
                     ),
                 )
+                if route.fed or route.kept_apart is None
+                else self._kept_apart_line(route.zone, route.kept_apart, spacing_m)
                 for route in result.routes
                 for warning in route.warnings
             ]
+            + [
+                self._warning_line(
+                    analysis_warning(warning), self._riser_gap_subject(gap, spacing_m), ""
+                )
+                for gap, warning in zip(result.riser_gaps, at_risers, strict=True)
+            ]
         )
+        if self._old_field and advises_padding(result):
+            note = self.tr(
+                "The deficits come from the old distance field, so the padding of the necks can "
+                "be too small."
+            )
+            return f"{text}\n{note}"
+        return text
+
+    def route_comparison_text(self) -> str:
+        """Return what the routes at h and h/2 are, the zones on one grid only and the verdict."""
+        result = self._route_comparison
+        if result is None:
+            return ""
+        lines = [
+            self.tr(
+                "Feeding routes at h and h/2 for the riser zones {zones}: the routes are found "
+                "again on the grid with half the voxel spacing and compared zone by zone."
+            ).format(zones=self._zone_list(result.riser_zones))
+        ]
+        if result.unmatched_zones:
+            lines.append(
+                self.tr("Zones at h without a counterpart at h/2: {zones}.").format(
+                    zones=self._zone_list(result.unmatched_zones)
+                )
+            )
+        if result.unmatched_fine_zones:
+            lines.append(
+                self.tr("Zones at h/2 without a counterpart at h: {zones}.").format(
+                    zones=self._zone_list(result.unmatched_fine_zones)
+                )
+            )
+        lines.append(self._route_verdict(result))
+        if self._old_field:
+            lines.append(self._new_fields_text())
+        lines.append(self.stored_text())
+        return "\n".join(lines)
+
+    @staticmethod
+    def _zone_list(zones: Iterable[int]) -> str:
+        return _ZONE_LIST_SEPARATOR.join(str(zone) for zone in zones)
+
+    def _route_verdict(self, result: FeedingRouteComparison) -> str:
+        """The verdict in the cases and the order of the ``route result:`` line of the command."""
+        changed = [route.coarse.zone for route in result.routes if route.agrees is False]
+        if changed:
+            return self.tr("Result: the feeding depends on the grid (zones: {zones}).").format(
+                zones=self._zone_list(changed)
+            )
+        if result.not_compared is not None:
+            lost = self._lost_riser_zones(result)
+            if lost:
+                return self.tr(
+                    "Result: the routes were not compared, because the hot spots of these riser "
+                    "zones have no counterpart at h/2: {zones}."
+                ).format(zones=self._zone_list(lost))
+            return self.tr(
+                "Result: the routes were not compared, because the check finds other hot spots "
+                "at h than those shown."
+            )
+        if result.agrees is None:
+            return self.tr(
+                "Result: not fully checked. A zone has no counterpart on the other grid, or the "
+                "limit for the change of its deficit is not known."
+            )
+        if not result.routes:
+            return self.tr("Result: every zone carries a riser, so there is no route to compare.")
+        if self._convergence is not None and not self._convergence.is_confirmed:
+            return self.tr(
+                "Result: no difference found, but not confirmed, like the hot spots on the two "
+                "grids: every zone is fed on both grids or on none, and no largest deficit changes "
+                "by more than its limit."
+            )
+        return self.tr(
+            "Result: every zone is fed on both grids or on none, and no largest deficit changes "
+            "by more than its limit."
+        )
+
+    def _lost_riser_zones(self, result: FeedingRouteComparison) -> list[int]:
+        """The riser zones without a counterpart at h/2, when that is why nothing was compared.
+
+        :attr:`FeedingRouteComparison.unmatched_zones` leaves the riser zones out, except when the
+        check found other hot spots than those shown, which is the other reason.
+        """
+        if self._convergence is None:
+            return []
+        unmatched = {spot.zone for spot in self._convergence.comparison.unmatched_coarse}
+        return [
+            zone
+            for zone in result.riser_zones
+            if zone in unmatched and zone not in result.unmatched_zones
+        ]
+
+    def route_comparison_warnings_text(self) -> str:
+        """Return the warnings of the comparison, or a note that there are none."""
+        result = self._route_comparison
+        if result is None:
+            return ""
+        routes = {id(route.warning): route for route in result.routes if route.warning is not None}
+        lines = []
+        for warning in result.warnings:
+            route = routes.get(id(warning))
+            if route is None:  # the number of zones that were not checked
+                lines.append(self._warning_line(analysis_warning(warning), None))
+                continue
+            subject = self.tr("Zone {zone}").format(zone=route.coarse.zone)
+            note = self._passed_hot_spot_text(route)
+            lines.append(self._warning_line(analysis_warning(warning), subject, note))
+        return self._warning_list(lines)
+
+    def _passed_hot_spot_text(self, route: RouteComparison) -> str:
+        """The hot spot on the way that the larger deficit comes from; empty when it is that of the
+        zone itself. The same cases as ``past hot spot`` in the message of the comparison."""
+        if route.deficit_change_m is None or route.same_route:
+            return ""
+        larger, zones = route.coarse, self._coarse_zone_texts(route)
+        if route.deficit_change_m > 0.0:
+            larger, zones = route.fine, self._fine_zone_texts(route)
+        worst = max(larger.necks, key=lambda neck: neck.deficit_m)
+        if worst.far_peak_zone == larger.zone:
+            return ""
+        return self.tr(
+            "The larger deficit comes from hot spot {zone} on the way, so a riser there can be an "
+            "alternative."
+        ).format(zone=zones[larger.zones.index(worst.far_peak_zone)])
+
+    @staticmethod
+    def _coarse_zone_texts(route: RouteComparison) -> list[str]:
+        return [str(zone) for zone in route.coarse.zones]
+
+    def _fine_zone_texts(self, route: RouteComparison) -> list[str]:
+        """The zones of the route at h/2 by their number at h, or else by that at h/2."""
+        return [
+            self.tr("[{zone} at h/2]").format(zone=fine) if zone is None else str(zone)
+            for zone, fine in zip(route.fine_zones, route.fine.zones, strict=True)
+        ]
+
+    def _gaps_text(self, route: FeedingRoute, spacing_m: tuple[float, float, float]) -> str:
+        """The gaps between bodies on ``route``, one sentence each; empty without one."""
+        sentences = []
+        for gap in route.gaps[:MAX_LISTED_PAIRS]:
+            text = (
+                self.tr("Zone {far} runs across a gap of {gap} mm at {position} mm.")
+                if len(gap.zones) == 1
+                else self.tr(
+                    "The neck between zones {far} and {near} lies in the gap between two bodies. "
+                    "The gap is {gap} mm wide, at {position} mm."
+                )
+            )
+            sentences.append(
+                text.format(
+                    far=gap.zones[0],
+                    near=gap.zones[-1],
+                    gap=self.number(format_significant(m_to_mm(gap.gap_m), GAP_DIGITS)),
+                    position=self._position(gap.place_m, spacing_m),
+                )
+            )
+        if len(route.gaps) > MAX_LISTED_PAIRS:
+            more = str(len(route.gaps) - MAX_LISTED_PAIRS)
+            sentences.append(self.tr("More gaps on this route: {count}.").format(count=more))
+        return " ".join(sentences)
+
+    def _riser_apart_text(self, route: FeedingRoute, spacing_m: tuple[float, float, float]) -> str:
+        """The riser that does not touch the casting of a fed zone; empty without one."""
+        near = route.kept_apart
+        if near is None:
+            return ""
+        return self.tr(
+            "But zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} "
+            "mm between two separate bodies. If it is meant to feed this casting, do not pad a "
+            "neck: merge them in CAD and repeat the analysis."
+        ).format(
+            zone=near.zone,
+            gap=self.number(format_significant(m_to_mm(near.gap_m), GAP_DIGITS)),
+            position=self._position(near.place_m, spacing_m),
+        )
+
+    def _kept_apart_line(
+        self, zone: int, near: KeptApartBody, spacing_m: tuple[float, float, float]
+    ) -> str:
+        """The warning of an unfed zone next to a body that the grid kept apart from its own. It
+        takes the place of the advice to add a riser: one may be drawn already."""
+        text = (
+            self.tr(
+                "This feeding zone is in a part of the casting without a riser, so it is not fed. "
+                "Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} "
+                "mm between two separate bodies, which the voxel grid keeps apart. If they form "
+                "one casting, merge them in CAD and repeat the analysis. If the gap is meant, add "
+                "a riser to this zone."
+            )
+            if near.has_riser
+            else self.tr(
+                "This feeding zone is in a part of the casting without a riser, so it is not fed. "
+                "Zone {zone} lies behind a gap of {gap} mm at {position} mm between two separate "
+                "bodies, which the voxel grid keeps apart. If they form one casting, merge them "
+                "in CAD and repeat the analysis. If the gap is meant, add a riser to this zone."
+            )
+        )
+        gap = format_significant(m_to_mm(near.gap_m), GAP_DIGITS)
+        subject = self.tr("Zone {zone}").format(zone=zone)
+        position = self._position(near.place_m, spacing_m)
+        text = text.format(zone=near.zone, gap=self.number(gap), position=position)
+        return f"• {subject}: {text}"
 
     def _inversion_text(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
         """That padding the necks alone is not enough when ``route`` has an inversion, or may not
@@ -922,23 +1267,46 @@ class FeedingZonePanel(QDockWidget):
     def cost_warning_text(self, cost: HotSpotCost) -> str:
         """Return the question asked before a large step, from its indicative cost.
 
+        It starts with the size that caused it: voxels in the metal, cells of the box, or both.
         The numbers are measured on one machine and are only a guide
         (:mod:`mrfoundry.app.hot_spot_cost`); the text says so.
         """
-        parts = [
-            self.tr("The solid has {count} voxels.").format(
-                count=self._grouped_integer(cost.inside_voxels)
+        inside = self._grouped_integer(cost.inside_voxels)
+        cells = self._grouped_integer(cost.cells)
+        if cost.many_inside_voxels and cost.many_cells:
+            size = self.tr(
+                "The grid is large: it has {inside} voxels in the metal and {cells} cells in "
+                "the box around the solid."
+            ).format(inside=inside, cells=cells)
+        elif cost.many_cells:
+            size = self.tr(
+                "The grid is large: the box around the solid has {cells} cells, {inside} of "
+                "them in the metal."
+            ).format(inside=inside, cells=cells)
+        else:
+            size = self.tr("The grid is large: it has {inside} voxels in the metal.").format(
+                inside=inside
             )
-        ]
+        parts = [size]
         if cost.time_range_s is not None:
             low_s, high_s = cost.time_range_s
             parts.append(
                 self.tr(
                     "Finding hot spots took about {low} to {high} s on the measurement "
-                    "computer for grids of this size."
+                    "computer for grids large enough for this question."
                 ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
             )
-        return " ".join(parts + self._cost_tail(cost))
+            parts.append(
+                self.tr(
+                    "The longest time comes from a shape with very many triangles: a model "
+                    "with many triangles takes longer."
+                )
+            )
+        memory = self.tr(
+            "The memory estimate is about {memory} GiB, from the cells of the box and the "
+            "voxels in the metal."
+        )
+        return " ".join(parts + self._cost_tail(cost, memory))
 
     def convergence_cost_title(self) -> str:
         """Return the title of the question asked before a large convergence check."""
@@ -949,51 +1317,55 @@ class FeedingZonePanel(QDockWidget):
 
         ``cost`` is the indicative cost of the whole check
         (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`); its ``inside_voxels``
-        is the count at h. The time and memory figures were measured for the check itself
-        (grids, distance fields and hot spots at h and h/2), not for one step of it.
+        and ``cells`` are the counts at h. The time and memory figures were measured for the
+        check itself (grids, distance fields and hot spots at h and h/2), not for one step of it.
+        The text starts with the size that caused the question, as in :meth:`cost_warning_text`.
         """
-        parts = [
-            self.tr(
+        inside = self._grouped_integer(convergence_voxel_estimate(cost.inside_voxels))
+        cells = self._grouped_integer(convergence_voxel_estimate(cost.cells))
+        factor = self.number(f"{REFINEMENT_VOXEL_FACTOR:g}")
+        if cost.many_inside_voxels and cost.many_cells:
+            size = self.tr(
+                "At h/2 the solid has about {inside} voxels and the box around it about "
+                "{cells} cells: {factor} times as many as at h, the cube of the refinement "
+                "factor of the check."
+            ).format(inside=inside, cells=cells, factor=factor)
+        elif cost.many_cells:
+            size = self.tr(
+                "At h/2 the box around the solid has about {count} cells: {coarse} at h times "
+                "{factor}, the cube of the refinement factor of the check."
+            ).format(count=cells, coarse=self._grouped_integer(cost.cells), factor=factor)
+        else:
+            size = self.tr(
                 "At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, "
                 "the cube of the refinement factor of the check."
-            ).format(
-                count=self._grouped_integer(convergence_voxel_estimate(cost.inside_voxels)),
-                coarse=self._grouped_integer(cost.inside_voxels),
-                factor=self.number(f"{REFINEMENT_VOXEL_FACTOR:g}"),
-            )
-        ]
+            ).format(count=inside, coarse=self._grouped_integer(cost.inside_voxels), factor=factor)
+        parts = [size]
         if cost.time_range_s is not None:
             low_s, high_s = cost.time_range_s
             parts.append(
                 self.tr(
-                    "The whole check took about {low} to {high} s on the measurement "
-                    "computer for 1 million voxels at h and more; fewer voxels took less."
+                    "The whole check took about {low} to {high} s on the measurement computer "
+                    "for shapes with few triangles and 1 million voxels or more in the metal "
+                    "at h."
                 ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
             )
             parts.append(
-                self.tr(
-                    "The measured shapes have few triangles; a model with many triangles "
-                    "takes longer."
-                )
+                self.tr("A model with many triangles can take longer, even with fewer voxels.")
             )
         memory = self.tr(
-            "The memory estimate for the whole check is about {memory} GiB (the highest "
-            "measured use per voxel at h, for 1 million voxels and more)."
+            "The memory estimate for the whole check is about {memory} GiB, from the cells of "
+            "the box and the voxels in the metal at h."
         )
         return " ".join(parts + self._cost_tail(cost, memory))
 
-    def _cost_tail(self, cost: HotSpotCost, memory_text: str | None = None) -> list[str]:
+    def _cost_tail(self, cost: HotSpotCost, memory_text: str) -> list[str]:
         """The memory estimate (``memory_text``), the notes and the question at the end."""
         gib = cost.memory_estimate_bytes / BYTES_PER_GIB
-        if memory_text is None:
-            memory_text = self.tr(
-                "The memory estimate is about {memory} GiB (the highest measured use per "
-                "voxel, so it overestimates large models)."
-            )
         parts: list[str] = [memory_text.format(memory=self.number(f"{gib:.1f}"))]
         if cost.only_block_measured:
-            # docs/measurements/hot-spots.md: above 5.0e6 inside voxels only the plain block
-            # was measured (up to 1.0e7); the tilted shapes did not fit the 2.0 GB cap.
+            # docs/measurements/hot-spots.md, "Box and metal (2026-12-25)": above 1.0e7 voxels in
+            # the metal (check: 1.0e6 at h) only the plain block was measured.
             parts.append(
                 self.tr(
                     "Sizes like this were measured only on a plain block; shapes with many "
@@ -1003,13 +1375,14 @@ class FeedingZonePanel(QDockWidget):
         elif cost.outside_measured_range:
             parts.append(
                 self.tr(
-                    "The solid is outside the measured sizes, so these figures are an "
-                    "extrapolation."
+                    "The grid is outside the measured sizes, so these figures are an extrapolation."
                 )
             )
-        parts.append(self.tr("The computation cannot be canceled once it has started."))
         parts.append(
-            self.tr("The figures come from one computer only and are a rough guide. Continue?")
+            self.tr(
+                "Each figure comes from one computer only and is a rough guide: a slower computer "
+                "takes longer. Continue?"
+            )
         )
         return parts
 
@@ -1144,6 +1517,79 @@ class FeedingZonePanel(QDockWidget):
             length_mm_text(route.inversion_m, decimal_point)
             if route.inversion is not None
             else MISSING,
+        )
+
+    def _fill_route_comparison_table(self) -> None:
+        headers = [
+            (self.tr("Zone"), self.tr("Zone without a riser")),
+            (
+                self.tr("Zone at h/2"),
+                self.tr("The number of the same zone on the grid with half the voxel spacing"),
+            ),
+            (self.tr("Route at h"), self.tr("The zones from this zone to the riser zone")),
+            (
+                self.tr("Route at h/2"),
+                self.tr("The route on the finer grid, with the zone numbers at h"),
+            ),
+            (
+                self.tr("Deficit at h (mm)"),
+                self.tr("The largest deficit of the route at h; empty for an unfed zone"),
+            ),
+            (
+                self.tr("Deficit at h/2 (mm)"),
+                self.tr("The largest deficit of the route at h/2; empty for an unfed zone"),
+            ),
+            (
+                self.tr("Limit (mm)"),
+                self.tr(
+                    "The largest change of the deficit that the grids explain; empty when it is "
+                    "not known or the zone is unfed on a grid"
+                ),
+            ),
+            (
+                self.tr("Result"),
+                self.tr("Whether the two grids agree on the feeding of the zone"),
+            ),
+        ]
+        table = self.route_comparison_table
+        self._set_headers(table, headers)
+        routes = () if self._route_comparison is None else self._route_comparison.routes
+        table.setRowCount(len(routes))
+        for row, route in enumerate(routes):
+            for column, text in enumerate(self._route_comparison_cells(route)):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignVCenter
+                    | (
+                        Qt.AlignmentFlag.AlignRight
+                        if column in _ROUTE_COMPARISON_NUMBER_COLUMNS
+                        else Qt.AlignmentFlag.AlignLeft
+                    )
+                )
+                table.setItem(row, column, item)
+        table.setVisible(bool(routes))
+
+    def _route_comparison_cells(self, route: RouteComparison) -> tuple[str, ...]:
+        decimal_point = self.decimal_point()
+        grids = (
+            (route.coarse, self._coarse_zone_texts(route)),
+            (route.fine, self._fine_zone_texts(route)),
+        )
+        verdicts = {
+            True: self.tr("agrees"),
+            False: self.tr("differs"),
+            None: self.tr("not checked"),
+        }
+        return (
+            str(route.coarse.zone),
+            str(route.fine.zone),
+            *(_ROUTE_ARROW.join(zones) if one.fed else self.tr("unfed") for one, zones in grids),
+            *(
+                length_mm_text(one.max_deficit_m, decimal_point) if one.fed else MISSING
+                for one, _zones in grids
+            ),
+            length_mm_text(route.limit_m, decimal_point),
+            verdicts[route.agrees],
         )
 
     def _neck_cells(self, necks: Sequence[ZoneConnection]) -> list[tuple[str, ...]]:

@@ -116,7 +116,7 @@ surface mesh does (:attr:`~mrfoundry.analysis.edt_field.DistanceField.surface_me
 
 * Voxels connected through voxel faces are one body. Bodies closer together than the grid can
   separate are therefore joined, as before, and can have a neck between them. The voxel grid warns
-  about every such pair (:data:`~mrfoundry.mesh.joined_bodies.JOINED_BODIES_QUANTITY`), also where
+  about every such pair (:data:`~mrfoundry.mesh.near_bodies.NEAR_BODIES_QUANTITY`), also where
   only their edges come close (issue #2190). A finer grid tells them apart.
 * Two voxels that touch only at an edge or a corner are in the same body when they lie in the
   same body of the surface mesh (:func:`mrfoundry.geometry.separate_bodies.separate_bodies`:
@@ -447,6 +447,7 @@ from mrfoundry.analysis._checks import real_number_as_float
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.modulus import (
+    CASTING_NAME,
     RegionModulus,
     VolumeAttribution,
     _region_moduli,
@@ -458,6 +459,7 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import checked_total_volume_m3
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE
 from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
     VOXELS_ACROSS_WALL_QUANTITY,
@@ -487,6 +489,7 @@ __all__ = [
     "ZoneConnection",
     "difference_rounding_m",
     "find_hot_spots",
+    "max_radius_shortfall_m",
     "zone_moduli",
 ]
 
@@ -765,6 +768,17 @@ class HotSpotAnalysis:
             "connections": [connection.to_provenance() for connection in self.connections],
             "warnings": [warning_provenance(w) for w in self.warnings],
         }
+
+
+def max_radius_shortfall_m(field: DistanceField) -> float | None:
+    """The most by which :attr:`HotSpot.inscribed_radius_m` can be below the true radius.
+
+    Half a voxel diagonal on a field measured to the surface, where the radius is never too large.
+    ``None`` on another field: the radius can then be too large as well, and no bound is known.
+    """
+    if field.reference is not DistanceReference.SURFACE:
+        return None
+    return math.hypot(*field.grid.spacing_m) / 2.0
 
 
 class _UnionFind:
@@ -1425,7 +1439,8 @@ def _thin_wall_warnings(
                 f"(estimated {estimate.thickness_m:.6g} m, voxel {grid.max_spacing_m:.6g} m; "
                 f"at least {min_text} are needed): the distance field in "
                 "that wall is unreliable, so the hot spots, feeding zones and necks in it "
-                "and next to it depend on the grid; give a finer voxel spacing"
+                "and next to it depend on the grid; "
+                f"{'give a finer voxel spacing' if field.finer_possible else FINER_NOT_POSSIBLE}"
             ),
         )
     ]
@@ -1538,7 +1553,7 @@ def find_hot_spots(
     # nearest exit, an equal-valued voxel outside the plateau (it has a higher neighbor).
     # Neighboring flat voxels have equal values, so the search stays on one plateau.
     open_ = flat.copy()
-    flat_ids = np.flatnonzero(flat).astype(index_dtype)
+    flat_ids: NDArray[np.integer[Any]] = np.flatnonzero(flat).astype(index_dtype)
     seeds: list[NDArray[np.integer[Any]]] = []
     for offset in _OFFSETS:
         ids = flat_ids[open_[flat_ids]]
@@ -1726,6 +1741,7 @@ def find_hot_spots(
     summit_zone = summit_zone[kept]
     del around, most_around, kept
 
+    repeat = "repeat with a finer grid" if field.finer_possible else FINER_NOT_POSSIBLE
     origin = np.asarray(grid.origin_m, dtype=np.float64)
 
     def index_of(ids: NDArray[np.integer[Any]]) -> NDArray[np.int64]:
@@ -1809,8 +1825,7 @@ def find_hot_spots(
                         f"prominence between {above_text} mm and the "
                         f"threshold {threshold_text} mm (the largest, "
                         f"{worst_text} mm, at voxel {where}); they may be "
-                        "separate hot spots that the grid does not resolve: repeat with a "
-                        "finer grid"
+                        f"separate hot spots that the grid does not resolve: {repeat}"
                     ),
                 )
             )
@@ -1881,6 +1896,18 @@ def find_hot_spots(
     )
 
 
+def _zone_names(analysis: HotSpotAnalysis) -> list[str]:
+    """What the warnings of the moduli call the zones, in the order of the hot spots.
+
+    A zone with every voxel of the casting has the modulus and the warnings of the casting, so it
+    has its name too: the lists show equal warnings once.
+    """
+    spots = analysis.hot_spots
+    if len(spots) == 1 and np.count_nonzero(analysis.zones) == analysis.field.grid.inside_count:
+        return [CASTING_NAME]
+    return [f"zone {spot.zone}" for spot in spots]
+
+
 def zone_moduli(
     analysis: HotSpotAnalysis,
     surface: SurfaceMesh | ArrayLike,
@@ -1945,6 +1972,7 @@ def zone_moduli(
                 "voxel-volume error of its zone (or the mesh is not the one the distance "
                 "field was computed from)"
             ),
+            finer_possible=analysis.field.finer_possible,
         )
     moduli = _region_moduli(
         grid,
@@ -1953,6 +1981,8 @@ def zone_moduli(
         surface,
         attribution,
         volumes,
+        finer_possible=analysis.field.finer_possible,
+        names=_zone_names(analysis),
     )
     if deviation_warning is None:
         return moduli

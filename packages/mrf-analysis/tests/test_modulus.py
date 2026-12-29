@@ -30,6 +30,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -611,6 +612,54 @@ def test_the_unattributed_surface_is_judged_for_every_region_by_itself() -> None
     assert warning.value == pytest.approx(0.006 / 0.056)
     assert "up to 10.7% of the cooling surface of region 1" in warning.message
     assert large.warnings == ()
+
+
+def test_surface_without_metal_is_no_reason_to_ask_for_a_finer_grid() -> None:
+    # Without a modulus the shares are those of the casting surface: 0.06 of 1.0 m2 has no metal on
+    # either side, and what is left of the 0.08 m2 is measured against the 0.94 m2 with metal.
+    grid = generate_voxel_grid(t0.cube(0.04).mesh, 0.01).grid
+    volumes = attribute_volume(grid, grid.mask, t0.cube(0.04).mesh)
+    attribution = SurfaceAttribution(
+        area_by_label_m2={2: 0.92},
+        unattributed_area_m2=0.08,
+        total_area_m2=1.0,
+        unattributed_without_metal_m2=0.06,
+    )
+
+    def values(attribution: SurfaceAttribution) -> dict[str | None, float | None]:
+        warnings = modulus._unattributed_surface_warnings(
+            "the casting", None, 0.0, attribution, volumes, True
+        )
+        return {warning.quantity: warning.value for warning in warnings}
+
+    assert values(attribution) == {
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: pytest.approx(0.02 / 0.94),
+        MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: pytest.approx(0.06),
+    }
+    # Each share is held against the tolerance on its own.
+    small = replace(attribution, unattributed_area_m2=0.018, unattributed_without_metal_m2=0.009)
+    assert values(small) == {}
+    small = replace(attribution, unattributed_area_m2=0.029, unattributed_without_metal_m2=0.009)
+    assert values(small) == {MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: pytest.approx(0.02 / 0.991)}
+    only = replace(attribution, unattributed_without_metal_m2=0.08)
+    assert values(only) == {MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: pytest.approx(0.08)}
+    none = replace(attribution, unattributed_without_metal_m2=0.0)
+    assert values(none) == {MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: pytest.approx(0.08)}
+
+
+def test_the_warnings_name_the_casting_and_not_a_region() -> None:
+    # Issue #2641: zone 1 of the casting has the same label as the casting.
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    wrong_m3 = 2.0 * solid.volume_m3
+    whole = casting_modulus(grid, solid.mesh, reference_volume_m3=wrong_m3)
+    (warning,) = whole.warnings
+    assert "the voxel volume of the casting differs" in warning.message
+    region = region_modulus(grid, grid.mask, 1, solid.mesh, reference_volume_m3=wrong_m3)
+    assert "the voxel volume of region 1 differs" in region.warnings[0].message
+    empty = replace(grid, mask=np.zeros_like(grid.mask))
+    messages = [w.message for w in casting_modulus(empty, solid.mesh).warnings]
+    assert "the casting has no voxel; its modulus is undefined" in messages
 
 
 def test_provenance_is_json() -> None:

@@ -20,7 +20,7 @@ modulus of the zone is a number the user enters.
 
 No option has a default, because each value depends on the alloy, the riser type and the foundry
 practice (rules 2 and 4 in AGENTS.md). Every value the rules take with source keys has a
-``--...-source`` option, which can be repeated; without a key the rule's warning is printed.
+``--...-source`` option, which can be repeated; one warning lists the values without a key.
 Some of the three inputs of the feed volume check without the others, the exponent of
 Chvorinov's rule missing on the ``time`` basis or given on the ``modulus`` basis, and a source
 key for a value that is not given are invalid command lines (exit code 2).
@@ -42,9 +42,16 @@ from collections.abc import Iterable
 from typing import Final, TextIO, get_args
 
 from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE, positive_length
+from mrfoundry.app.cli_sources import warning_texts_with_one_source_line
 from mrfoundry.core.units import cm3_to_m3, format_significant, m3_to_cm3, m_to_mm, mm_to_m
 from mrfoundry.core.validity import Result
 from mrfoundry.rules.riser import (
+    CHVORINOV_EXPONENT_QUANTITY,
+    FEED_EFFICIENCY_QUANTITY,
+    HEIGHT_TO_DIAMETER_QUANTITY,
+    MODULUS_MARGIN_QUANTITY,
+    SHRINKAGE_QUANTITY,
+    TIME_MARGIN_QUANTITY,
     CylindricalRiser,
     FeedVolumeCheck,
     MarginBasis,
@@ -52,6 +59,7 @@ from mrfoundry.rules.riser import (
     riser_feed_volume_check,
     size_cylindrical_riser,
 )
+from mrfoundry.rules.sources import without_placeholder_keys
 
 __all__ = ["add_size_riser_parser", "run_size_riser"]
 
@@ -65,6 +73,19 @@ _COOLING_FACES: Final[dict[str, tuple[bool, bool]]] = {
 
 _CHECK_OPTIONS: Final = ("--fed-volume-cm3", "--feed-efficiency", "--shrinkage")
 """The inputs of the feed volume check: all of them or none."""
+
+_SOURCE_OPTIONS: Final[dict[str, tuple[str, str]]] = {
+    MODULUS_MARGIN_QUANTITY: ("margin", "--margin-source"),
+    TIME_MARGIN_QUANTITY: ("margin", "--margin-source"),
+    CHVORINOV_EXPONENT_QUANTITY: ("Chvorinov exponent", "--chvorinov-exponent-source"),
+    HEIGHT_TO_DIAMETER_QUANTITY: ("height-to-diameter ratio", "--height-to-diameter-source"),
+    FEED_EFFICIENCY_QUANTITY: ("feed efficiency", "--feed-efficiency-source"),
+    SHRINKAGE_QUANTITY: ("shrinkage", "--shrinkage-source"),
+}
+"""For the quantity of a warning about a missing source: the name of the value on its ``input`` line
+and the option for the source."""
+
+_SOURCE_REMEDY: Final = "give the BibTeX key of the source with the option in parentheses"
 
 _RESULT_DIGITS: Final = 6
 """Significant digits of a result."""
@@ -257,8 +278,10 @@ def run_size_riser(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     lines.append(_source_keys(keys))
     for line in lines:
         print(line, file=out)
-    for warning in warnings:
-        print(f"warning: {warning.message}", file=err)
+    for _, text in warning_texts_with_one_source_line(
+        warnings, _SOURCE_OPTIONS, remedy=_SOURCE_REMEDY
+    ):
+        print(f"warning: {text}", file=err)
     return EXIT_OK
 
 
@@ -313,8 +336,10 @@ def _sourced(label: str, value: float, keys: Iterable[str]) -> str:
 
 
 def _source_keys(keys: Iterable[str]) -> str:
-    # The text for no key is not a valid BibTeX key; "none" is one.
-    return f"source keys: {', '.join(dict.fromkeys(keys)) or '(no key given)'}"
+    # The text for no key is not a valid BibTeX key; "none" is one. A key such as "TODO" is left
+    # out, as the rules do.
+    named = dict.fromkeys(without_placeholder_keys(keys))
+    return f"source keys: {', '.join(named) or '(no key given)'}"
 
 
 def _mm(length_m: float, digits: int = _RESULT_DIGITS) -> str:

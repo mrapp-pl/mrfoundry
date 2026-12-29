@@ -30,7 +30,7 @@ above it, except for the lines that change from run to run (dates, timings).
   validation cases and not physical constants.
 - This document states **no expected modulus**. Every number shown comes from running the
   code. The output samples were produced on `main` at commit `2511a7f`, those of the analysis
-  and the hot spots with `mrfoundry.analysis.distance_field v5` (issue #1067). The warning of zone 1
+  and the hot spots with `mrfoundry.analysis.distance_field v6` (issue #1067). The warning of zone 1
   of T1 came later, with #2572.
 - The voxel spacing is 5 mm, chosen so that the thinnest wall of the placeholder T4 (its 20 mm
   ribs) is resolved with 4 voxels across, which the analysis asks for; at 10 mm it warns.
@@ -81,7 +81,7 @@ $ uv run mrf analyze demo-placeholders/t1.mrcast --spacing-mm 5
 ```
 
 ```text
-analysis: mrfoundry.analysis.distance_field v5
+analysis: mrfoundry.analysis.distance_field v6
 grid: 62 x 62 x 22 voxels
 spacing: 4.996 x 4.998 x 5 mm
 max distance: 46.33 mm
@@ -100,7 +100,8 @@ $ uv run mrf hot-spots demo-placeholders/t1.mrcast
 
 ```text
 zones: 1
-zone 1: position (-2.392, -2.499, 47.5) mm, r = 46.33 mm, prominence -, V = 3291 cm3, M = 16.65 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.782, warnings: 1
+zone 1: position (-2.392, -2.499, 47.5) mm, r = 46.33 mm, prominence -, V = 3291 cm3, M = 16.65 mm, M thick part = 22.34 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.782, warnings: 1
+radii: the largest sphere at a zone can have a radius up to 4.329 mm larger than r because of the voxel grid
 necks: 0
 volumes: exact, from the part of every voxel that is metal
 k = r / M is a number for comparison only, not a classification
@@ -161,6 +162,7 @@ $ uv run mrf export-step demo-placeholders/t4.mrcast -o demo-placeholders/t4-out
 ```text
 zones: 1
 zone 1: position (-2.5, -67.5, 17.5) mm, r = 17.22 mm, prominence -, V = 9024 cm3, M = 12.52 mm, A cooling = 7208 cm2, A contact = 0 cm2, k = 1.375, warnings: 0
+radii: the largest sphere at a zone can have a radius up to 4.33 mm larger than r because of the voxel grid
 wrote demo-placeholders/t4.html
 wrote demo-placeholders/t4-out.step
 solid: cad/t4_placeholder.step

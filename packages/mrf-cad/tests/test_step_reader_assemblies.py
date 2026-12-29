@@ -288,7 +288,11 @@ def test_open_shell_warns_that_it_is_not_watertight(tmp_path: Path) -> None:
     np.testing.assert_allclose(result.mesh.extent_m, BOX_M, atol=ATOL_M)
 
 
-# --- Solids that touch along a curved face which they mesh differently (#2258) ------------
+# --- Solids that touch along a curved face which they mesh differently ---------------------
+#
+# Issue #2258 was found with these models. Today the reader separates them by the rest of their
+# surface (mrfoundry.geometry.mesh_cleanup), so they do not reach the merge within each solid;
+# they guard the import and the analysis of the whole model.
 
 BALL_RADIUS_MM = 30.0
 BLOCK_MM = (100.0, 100.0, 50.0)
@@ -369,21 +373,26 @@ def test_cooling_area_of_a_ball_in_a_socket_leaves_out_the_surface_between_them(
     )
 
 
+# --- Solids that share all edges around a face, and a solid that is stored twice (#2258) ---
+
+
 @pytest.mark.parametrize(
     ("second_mm", "volume_mm3", "area_mm2"),
     [
         # The same box again: the metal is one box of 60 x 30 x 40 mm.
         ((60, 30, 40), 60 * 30 * 40, 2 * (60 * 30 + 60 * 40 + 30 * 40)),
-        # An L of equal height; the boxes share the edge at the origin.
+        # A lower box on the same base, inside the first one.
+        ((60, 30, 25), 60 * 30 * 40, 2 * (60 * 30 + 60 * 40 + 30 * 40)),
+        # An L of equal height; the boxes share the edge at the origin and no whole face, so the
+        # reader separates them without the merge within each solid.
         ((30, 60, 40), 2700 * 40, 2 * 2700 + 240 * 40),
     ],
-    ids=["coincident", "shared edge"],
+    ids=["coincident", "same base", "shared edge"],
 )
 def test_modulus_of_overlapping_solids_that_share_an_edge_is_that_of_their_union(
     tmp_path: Path, second_mm: Corner, volume_mm3: float, area_mm2: float
 ) -> None:
-    # The analysis refused these models before #2258. The modulus must count neither the
-    # overlap twice nor the surface inside the metal (#2192).
+    # The modulus must count neither the overlap twice nor the surface inside the metal (#2192).
     boxes = [_box_between((0, 0, 0), (60, 30, 40)), _box_between((0, 0, 0), second_mm)]
     result = _read_shapes(tmp_path / "overlap.step", boxes)
     modulus = analyze_casting_model(result.mesh, 2.5e-3).modulus
@@ -392,13 +401,37 @@ def test_modulus_of_overlapping_solids_that_share_an_edge_is_that_of_their_union
     assert modulus.modulus_m == pytest.approx(volume_mm3 / area_mm2 * 1e-3, rel=1e-6)
 
 
-def test_modulus_of_a_ball_stored_twice_is_that_of_one_ball(tmp_path: Path) -> None:
-    # The second ball is turned, so the two mesh the same surface differently. The analysis
-    # refused this model before #2258; its cooling area was then grossly wrong (#2601), which
-    # gave a modulus of 364.5 mm instead of 10 mm.
+@pytest.mark.parametrize("pose", [((0, 0, 1), 0.0), ((1, 2, 3), 50.0)], ids=["plain", "turned"])
+@pytest.mark.parametrize("second_height_mm", [100.0, 60.0], ids=["stored twice", "same base"])
+def test_modulus_of_cylinders_on_the_same_base_circle_is_that_of_the_higher_one(
+    tmp_path: Path, second_height_mm: float, pose: tuple[Corner, float]
+) -> None:
+    radius_mm, height_mm = 30.0, 100.0
+    cylinders = [
+        _moved(BRepPrimAPI_MakeCylinder(radius_mm, height).Shape(), _rotation(*pose))
+        for height in (height_mm, second_height_mm)
+    ]
+    result = _read_shapes(tmp_path / "cylinders.step", cylinders)
+    modulus = analyze_casting_model(result.mesh, 2.5e-3).modulus
+
+    assert result.mesh.is_watertight
+    assert _codes(result) == [ImportWarningCode.OVERLAPPING_SHELLS]
+    # The voxels count the volume where bodies overlap, so it is not exact, and a warning says so.
+    assert modulus.warnings
+    exact_m = radius_mm * height_mm / (2.0 * (radius_mm + height_mm)) * 1e-3
+    assert modulus.modulus_m == pytest.approx(exact_m, rel=2e-2)
+
+
+@pytest.mark.parametrize("angle_deg", [0.0, 180.0], ids=["same mesh", "turned"])
+def test_modulus_of_a_ball_stored_twice_is_that_of_one_ball(
+    tmp_path: Path, angle_deg: float
+) -> None:
+    # Turned by 180 degrees, the second ball meshes the same surface differently: the cooling area
+    # was then grossly wrong (#2601), which gave a modulus of 364.5 mm instead of 10 mm. The reader
+    # separates that model without the merge within each solid; the one that is not turned needs it.
     ball = BRepPrimAPI_MakeSphere(BALL_RADIUS_MM).Shape()
     path = _write_shape(
-        tmp_path / "balls.step", _compound([ball, _moved(ball, _rotation((1, 0, 0), 180.0))])
+        tmp_path / "balls.step", _compound([ball, _moved(ball, _rotation((1, 0, 0), angle_deg))])
     )
     # Coarse triangles keep the test fast.
     reader = StepReader(relative_linear_deflection=5e-3, angular_deflection_rad=0.7)

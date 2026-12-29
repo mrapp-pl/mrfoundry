@@ -1,0 +1,611 @@
+"""A window that plays the results file of ``mrf solidify``.
+
+:class:`SolidificationResultsWindow` opens a results file, lets the user choose the temperature or
+the solid fraction, and plays the metal in a 3D view with
+:class:`~mrfoundry.app.time_series_view.TimeSeriesView`. It also shows the name of the file, all
+warnings in it, that the simulation has not been compared with measured castings, and whether the
+run ended before all metal was solid or the user stopped it. It calculates nothing and changes no
+file.
+
+**Units.** The series are in SI (:mod:`mrfoundry.app.solidification_series`). The window shows
+degrees Celsius and percent; :class:`_DisplayedSeries` converts each frame when the player asks for
+it, for display only.
+
+**Reading.** The file is read in the thread of a :class:`~mrfoundry.app.background_jobs.JobWorker`.
+A child process would have to send the arrays back, which needs memory for a second copy, and all
+it could add is a cancel. While a file is read, the window refuses to close, as the main window does
+during a job. An open result stays until the new one has been read, so both are in memory then.
+
+**Size.** A file name without spaces breaks between any two characters, so it does not make the
+window wider; a name that does not fit beside the button gets a row of its own. The 3D view and all
+texts keep the height they need at the width the window has. In a low window the list of warnings,
+which scrolls, gives way first.
+
+**Warnings** are shown in English, as they are in the file. Everything else is translated.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+import numpy as np
+from numpy.typing import NDArray
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QCloseEvent, QResizeEvent
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.app.background_jobs import JobWorker
+from mrfoundry.app.error_texts import describe_error, log_error
+from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
+from mrfoundry.app.side_panel import WrapAnywhereLabel
+from mrfoundry.app.solidification_rows import time_cell
+from mrfoundry.app.solidification_series import (
+    SOLID_FRACTION,
+    TEMPERATURE,
+    FieldSeries,
+    SolidificationPlayback,
+    load_playback,
+)
+from mrfoundry.app.solidification_texts import time_text
+from mrfoundry.app.time_series_view import TimeSeriesView
+from mrfoundry.core.units import CELSIUS_ZERO_K
+from mrfoundry.mesh import VoxelGrid
+from mrfoundry.solid import (
+    NewerResultsVersionError,
+    ResultsFileError,
+    ResultsFileTooLargeError,
+    UnsupportedResultsVersionError,
+)
+from mrfoundry.workflow import StageReporter, format_megabytes
+
+if TYPE_CHECKING:
+    from pyvistaqt import QtInteractor
+
+__all__ = ["SolidificationResultsWindow"]
+
+_log = logging.getLogger(__name__)
+
+_DEFAULT_SIZE_PX: Final = (900, 760)
+_WARNINGS_HEIGHT_PX: Final = 110
+"""Greatest height of the list of warnings; a longer list scrolls."""
+_WARNINGS_MIN_HEIGHT_PX: Final = 40
+"""Least height of the list of warnings: about two lines."""
+_MIN_WIDTH_PX: Final = 440
+"""Least width inside the margins. In a narrower window long names and notes take so many lines that
+it would be too high for a screen of 1280 x 720."""
+_VIEW_MIN_HEIGHT_PX: Final = 140
+"""Least height of the 3D view."""
+_WRAP_WIDTH_PX: Final = 160
+"""A word of the texts with a file name breaks anywhere when it is wider than this."""
+_PERCENT: Final = 100.0
+
+_UNITS: Final = {TEMPERATURE: "°C", SOLID_FRACTION: "%"}
+"""The unit that each quantity is shown in."""
+
+
+def _shown_values(quantity: str, values: NDArray[np.float64]) -> NDArray[np.float64]:
+    """``values`` of a series in the unit of :data:`_UNITS`; NaN stays NaN."""
+    if quantity == TEMPERATURE:
+        return values - CELSIUS_ZERO_K
+    return values * _PERCENT
+
+
+class _DisplayedSeries:
+    """A series as the player shows it: a translated name, and °C or % instead of the SI unit.
+
+    ``name`` is asked again for every text, so it follows the language.
+    """
+
+    def __init__(self, series: FieldSeries, name: Callable[[str], str]) -> None:
+        self._series = series
+        self._name = name
+
+    @property
+    def quantity(self) -> str:
+        return self._name(self._series.quantity)
+
+    @property
+    def unit(self) -> str:
+        return _UNITS[self._series.quantity]
+
+    @property
+    def grid(self) -> VoxelGrid:
+        return self._series.grid
+
+    @property
+    def frame_count(self) -> int:
+        return self._series.frame_count
+
+    def frame_time_s(self, index: int) -> float:
+        return self._series.frame_time_s(index)
+
+    def frame_values(self, index: int) -> NDArray[np.float64]:
+        return _shown_values(self._series.quantity, self._series.frame_values(index))
+
+
+def _read(
+    path: Path, _report_stage: StageReporter
+) -> SolidificationPlayback | ResultsFileError | ImportError:
+    """The job of the worker thread.
+
+    The errors that only a results file has are returned: ``JobWorker`` would log them as
+    unexpected.
+    """
+    try:
+        return load_playback(path)
+    except (ResultsFileError, ImportError) as error:
+        return error
+
+
+class SolidificationResultsWindow(QWidget):
+    """Plays one results file at a time.
+
+    With ``view_3d=False`` (no usable OpenGL, see :mod:`mrfoundry.app.opengl`) a message takes the
+    place of the 3D view, :attr:`plotter` is ``None`` and only the controls work.
+    ``decimal_point`` gives the decimal separator of the UI language. A closed window is finished:
+    it has freed its 3D view and its result, so open another one.
+
+    The window must not be deleted while :attr:`is_busy`: Qt ends the process when the thread of a
+    job is destroyed. It refuses to close then, but Qt does not ask it when its parent closes or
+    is deleted, so whoever owns the window has to check.
+    """
+
+    reading_finished = Signal(bool)
+    """A file has been read; the argument tells whether it is shown now."""
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        view_3d: bool = True,
+        decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT,
+    ) -> None:
+        super().__init__(parent, Qt.WindowType.Window)
+        self.setObjectName("solidificationResultsWindow")
+        self._decimal_point = decimal_point
+        self._path: Path | None = None
+        self._playback: SolidificationPlayback | None = None
+        self._worker: JobWorker | None = None
+        self._reading: Path | None = None
+        self._outcome: object = None
+        self._problem: tuple[Path, BaseException] | None = None
+        self._close_refused = False
+        self._closed = False
+        self.player: TimeSeriesView | None = None
+        self.plotter: QtInteractor | None = None
+
+        layout = QVBoxLayout(self)
+        layout.addStrut(_MIN_WIDTH_PX)
+        top = QHBoxLayout()
+        self.open_button = QPushButton(self)
+        self.open_button.setAutoDefault(False)
+        top.addWidget(self.open_button)
+        self.file_label = self._file_text_label()
+        # It never sets the width of the window: a name that does not fit goes below the button.
+        self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        top.addWidget(self.file_label, 1)
+        # Takes the free width only while the file has a row of its own.
+        top.addStretch(0)
+        self._top_row = top
+        self.quantity_label = QLabel(self)
+        top.addWidget(self.quantity_label)
+        self.quantity_combo = QComboBox(self)
+        self.quantity_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.quantity_label.setBuddy(self.quantity_combo)
+        top.addWidget(self.quantity_combo)
+        layout.addLayout(top)
+        self.message_label = self._file_text_label()
+        layout.addWidget(self.message_label)
+
+        self.view_unavailable_label: QLabel | None = None
+        if view_3d:
+            # Here, because main_window loads every panel of the main window.
+            from mrfoundry.app.main_window import View3D
+
+            self.plotter = View3D(self)
+            # pyvistaqt would add a dropped mesh file to the scene.
+            self.plotter.setAcceptDrops(False)
+            self.plotter.setMinimumHeight(_VIEW_MIN_HEIGHT_PX)
+            self.plotter.renderer.add_axes()
+            self.plotter.render()
+            layout.addWidget(self.plotter, 1)
+        else:
+            self.view_unavailable_label = self._text_label()
+            self.view_unavailable_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(self.view_unavailable_label, 1)
+
+        self._player_place = QVBoxLayout()
+        layout.addLayout(self._player_place)
+        self.notes_label = self._text_label()
+        layout.addWidget(self.notes_label)
+        self.warnings_label = QLabel(self)
+        layout.addWidget(self.warnings_label)
+        self.warnings_text = QPlainTextEdit(self)
+        self.warnings_text.setReadOnly(True)
+        self.warnings_text.setTabChangesFocus(True)
+        self.warnings_text.setMinimumHeight(_WARNINGS_MIN_HEIGHT_PX)
+        self.warnings_text.setMaximumHeight(_WARNINGS_HEIGHT_PX)
+        self.warnings_label.setBuddy(self.warnings_text)
+        layout.addWidget(self.warnings_text)
+
+        self.open_button.clicked.connect(self.choose_file)
+        self.quantity_combo.currentIndexChanged.connect(self._on_quantity_changed)
+        self.resize(*_DEFAULT_SIZE_PX)
+        self.retranslate_ui()
+
+    def _text_label(self) -> QLabel:
+        """A label for a text that can be long."""
+        label = QLabel(self)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        return label
+
+    def _file_text_label(self) -> WrapAnywhereLabel:
+        """A label for a text with a file name, which is never markup and can be one long word."""
+        label = WrapAnywhereLabel(self)
+        label.wrap_width_px = _WRAP_WIDTH_PX
+        label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        return label
+
+    # -- size --------------------------------------------------------------------------
+
+    def _place_file_label(self) -> None:
+        """Put the name of the file beside the button if it fits there on one line, else below."""
+        layout, top, label = self.layout(), self._top_row, self.file_label
+        assert isinstance(layout, QVBoxLayout)
+        margins = layout.contentsMargins()
+        others = (self.open_button, self.quantity_label, self.quantity_combo)
+        free_px = self.width() - margins.left() - margins.right()
+        free_px -= sum(widget.sizeHint().width() + top.spacing() for widget in others)
+        beside = label.fontMetrics().horizontalAdvance(label.full_text()) <= free_px
+        if beside == (top.indexOf(label) >= 0):
+            return
+        if beside:
+            layout.removeWidget(label)
+            top.insertWidget(1, label, 1)
+        else:
+            top.removeWidget(label)
+            layout.insertWidget(layout.indexOf(self.message_label), label)
+
+    def _keep_texts_whole(self) -> None:
+        """Place the texts for the present width and let the window be no lower than they need.
+
+        Qt takes the least height of a window from texts of one line, which cuts off wrapped ones.
+        """
+        layout = self.layout()
+        if layout is not None:
+            self._place_file_label()
+            height = layout.totalMinimumHeightForWidth(self.width())
+            if height != self.minimumHeight():
+                self.setMinimumHeight(height)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._keep_texts_whole()
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest:  # a text or a part has changed
+            self._keep_texts_whole()
+        return handled
+
+    # -- reading -----------------------------------------------------------------------
+
+    @property
+    def is_busy(self) -> bool:
+        """Whether a file is being read."""
+        return self._worker is not None
+
+    @property
+    def path(self) -> Path | None:
+        """The file that is shown."""
+        return self._path
+
+    def choose_file(self) -> None:
+        """Ask for a results file and open it."""
+        folder = "" if self._path is None else str(self._path.parent)
+        name, _filter = QFileDialog.getOpenFileName(
+            self,
+            self.tr("Open results file"),
+            folder,
+            self.tr("Results files (*.h5);;All files (*)"),
+        )
+        if name:
+            self.open_file(Path(name))
+
+    def open_file(self, path: Path) -> bool:
+        """Start reading ``path``; :attr:`reading_finished` tells when it is shown.
+
+        A file that cannot be shown gives a message, and the open result stays as it is. Returns
+        ``False``, and does nothing, while another file is read and once the window is closed.
+        """
+        if self.is_busy or self._closed:
+            return False
+        self._problem = None
+        self._outcome = None
+        self._reading = path
+        worker = JobWorker(partial(_read, path))
+        # Bound methods of the window: the signals come from the worker thread and are queued.
+        worker.succeeded.connect(self._keep_outcome)
+        worker.failed.connect(self._keep_outcome)
+        worker.finished.connect(self._reading_ended)
+        self._worker = worker
+        self.open_button.setEnabled(False)
+        self._update_message()
+        worker.start()
+        return True
+
+    def _keep_outcome(self, outcome: object) -> None:
+        """Keep what the job returned or raised until its thread has ended."""
+        self._outcome = outcome
+
+    def _reading_ended(self) -> None:
+        worker, path = self._worker, self._reading
+        outcome, self._outcome = self._outcome, None
+        if worker is None or path is None:
+            return
+        self._worker = self._reading = None
+        self._close_refused = False
+        worker.deleteLater()
+        self.open_button.setEnabled(True)
+        shown = False
+        if isinstance(outcome, SolidificationPlayback):
+            try:
+                self._replace_result(path, outcome)
+                shown = True
+            except Exception as error:  # whatever fails, the window must say so and go on
+                outcome = error
+        if isinstance(outcome, BaseException):
+            # It also frees the traceback, which holds the arrays that were read.
+            log_error(_log, f"Results file {path.name} not opened", outcome)
+            self._problem = (path, outcome)
+        self._update_message()
+        self.reading_finished.emit(shown)
+
+    # -- the result --------------------------------------------------------------------
+
+    def _replace_result(self, path: Path, playback: SolidificationPlayback) -> None:
+        """Show another result; when that fails, show the one before again and raise the error."""
+        before = (self._path, self._playback)
+        quantity = self.quantity_combo.currentIndex()
+        frame = 0 if self.player is None else self.player.frame_index
+        try:
+            self._show(path, playback)
+        except Exception:
+            old_path, old_playback = before
+            self._path, self._playback = None, None
+            self.quantity_combo.clear()
+            self._update_result_texts()
+            if old_path is not None and old_playback is not None:
+                self._show(old_path, old_playback)
+                self.quantity_combo.setCurrentIndex(quantity)
+                if self.player is not None:
+                    self.player.set_frame(frame)
+            raise
+
+    def _show(self, path: Path, playback: SolidificationPlayback) -> None:
+        """Show another result from its first frame, with the quantity chosen before."""
+        chosen = self.quantity_combo.currentData()
+        self._remove_player()
+        self._path, self._playback = path, playback
+        quantities = [TEMPERATURE]
+        if playback.solid_fraction is not None:
+            quantities.append(SOLID_FRACTION)
+        self.quantity_combo.blockSignals(True)
+        self.quantity_combo.clear()
+        for quantity in quantities:
+            self.quantity_combo.addItem(self.quantity_name(quantity), quantity)
+        self.quantity_combo.setCurrentIndex(quantities.index(chosen) if chosen in quantities else 0)
+        self.quantity_combo.blockSignals(False)
+        self._add_player()
+        if self.plotter is not None:
+            self.plotter.renderer.view_isometric()
+            self.plotter.render()
+        self._update_result_texts()
+
+    def _add_player(self) -> None:
+        assert self._playback is not None
+        series = self._playback.temperature
+        if self.quantity_combo.currentData() == SOLID_FRACTION:
+            assert self._playback.solid_fraction is not None  # else it is not offered
+            series = self._playback.solid_fraction
+        player = TimeSeriesView(_DisplayedSeries(series, self.quantity_name), self.plotter, self)
+        player.decimal_point = self._decimal_point
+        player.retranslate_ui()
+        self._player_place.addWidget(player)
+        self.player = player
+
+    def _remove_player(self) -> None:
+        if self.player is None:
+            return
+        self.player.clear()
+        self._player_place.removeWidget(self.player)
+        self.player.hide()
+        self.player.deleteLater()
+        self.player = None
+
+    def _on_quantity_changed(self, _index: int) -> None:
+        """Show the chosen quantity at the same time, speed and camera; go on if playing."""
+        before = self.player
+        if before is None:
+            return
+        frame, speed, playing = (
+            before.frame_index,
+            before.speed_combo.currentIndex(),
+            before.is_playing,
+        )
+        self._remove_player()
+        self._add_player()
+        assert self.player is not None
+        self.player.speed_combo.setCurrentIndex(speed)
+        self.player.set_frame(frame)
+        if playing:
+            self.player.play()
+
+    # -- closing -----------------------------------------------------------------------
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Stop the player and free the 3D view and the result; refuse while a file is read."""
+        if self.is_busy:
+            event.ignore()
+            self._close_refused = True
+            self._update_message()
+            return
+        self._closed = True
+        self._remove_player()
+        self._playback = None
+        if self.plotter is not None:
+            self.plotter.close()
+            self.plotter = None
+        super().closeEvent(event)
+
+    # -- texts -------------------------------------------------------------------------
+
+    def quantity_name(self, quantity: str) -> str:
+        """The name of a quantity of :mod:`mrfoundry.app.solidification_series`."""
+        return self.tr("Temperature") if quantity == TEMPERATURE else self.tr("Solid fraction")
+
+    def message_text(self) -> str:
+        """What happens to the file that was asked for last; empty once it is shown."""
+        if self._reading is not None:
+            if self._close_refused:
+                return self.tr(
+                    "{file} is still being read. Close the window when it has been read."
+                ).format(file=self._reading.name)
+            return self.tr("Reading {file}...").format(file=self._reading.name)
+        if self._problem is not None:
+            path, error = self._problem
+            return self.tr("{file} was not opened. {reason}").format(
+                file=path.name or str(path), reason=self._reason(error)
+            )
+        return ""
+
+    def _reason(self, error: BaseException) -> str:
+        """Why a file was not opened, without the English text of ``error``."""
+        if isinstance(error, ImportError):
+            return self.tr(
+                "This installation cannot read results files, because it has no h5py component."
+            )
+        if isinstance(error, NewerResultsVersionError):
+            return self.tr(
+                "It was made by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it."
+            )
+        if isinstance(error, UnsupportedResultsVersionError):
+            return self.tr(
+                "This version of mrFOUNDRY does not read its format. Run the simulation again."
+            )
+        if isinstance(error, ResultsFileTooLargeError):
+            size, limit = (
+                localize_number(text, self._decimal_point())
+                for text in format_megabytes(error.size_bytes, error.limit_bytes)
+            )
+            return self.tr(
+                "It holds {size} MB of data, more than the {limit} MB that can be read."
+            ).format(size=size, limit=limit)
+        if isinstance(error, ResultsFileError):
+            return self.tr("It is damaged or is not a results file of a solidification run.")
+        if isinstance(error, MemoryError):
+            return self.tr("There is not enough memory to read it. Close other programs.")
+        return describe_error(error)
+
+    def notes_text(self) -> str:
+        """What has to be known about the shown result, one note per line."""
+        playback = self._playback
+        if playback is None:
+            return ""
+        notes = [
+            # The same words as NOT_VALIDATED of ``mrf solidify``.
+            self.tr("Simulation of the heat flow, not compared with measured castings."),
+            self.tr("Only the metal is shown, without the mold."),
+        ]
+        if playback.stopped:
+            end = time_text(time_cell(playback.end_time_s, self._decimal_point()))
+            notes.append(
+                self.tr(
+                    "The run was stopped early, at {time}. The last frame shows that time, not "
+                    "the end time that was asked for."
+                ).format(time=end)
+            )
+        elif playback.unfinished:
+            end = time_text(time_cell(playback.end_time_s, self._decimal_point()))
+            notes.append(
+                self.tr("The run ended at {time}, before all metal was solid.").format(time=end)
+            )
+        if not playback.has_workflow_record:
+            notes.append(
+                self.tr(
+                    "The file does not say how the run was prepared, so warnings of the run can "
+                    "be missing."
+                )
+            )
+        return "\n".join(notes)
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every visible text in the current language; the player sets its own."""
+        # The mnemonics must not repeat a letter within this window, the player included.
+        self.open_button.setText(self.tr("&Open results file..."))
+        self.quantity_label.setText(self.tr("&Quantity:"))
+        for item in range(self.quantity_combo.count()):
+            name = self.quantity_name(self.quantity_combo.itemData(item))
+            self.quantity_combo.setItemText(item, name)
+        if self.view_unavailable_label is not None:
+            self.view_unavailable_label.setText(
+                self.tr(
+                    "The 3D view is not available: this computer does not support OpenGL "
+                    "{version}. Install or update the graphics card driver."
+                ).format(version=REQUIRED_OPENGL_VERSION)
+            )
+        self._update_message()
+        self._update_result_texts()
+
+    def _update_message(self) -> None:
+        text = self.message_text()
+        self.message_label.set_full_text(text)
+        self.message_label.setVisible(bool(text))
+
+    def _update_result_texts(self) -> None:
+        """The texts about the shown result, or that there is none."""
+        playback, path = self._playback, self._path
+        self.quantity_combo.setEnabled(playback is not None)
+        self.notes_label.setText(self.notes_text())
+        self.notes_label.setVisible(playback is not None)
+        warnings = () if playback is None else playback.warnings
+        self.warnings_label.setVisible(playback is not None)
+        self.warnings_text.setVisible(bool(warnings))
+        # Not set again for another language: that would lose the place in a long list.
+        text = "\n".join(f"• {warning}" for warning in warnings)
+        if self.warnings_text.toPlainText() != text:
+            self.warnings_text.setPlainText(text)
+        if playback is None or path is None:
+            self.setWindowTitle(self.tr("Solidification results"))
+            self.file_label.set_full_text(self.tr("No results file is open."))
+            return
+        self.setWindowTitle(self.tr("{file} - Solidification results").format(file=path.name))
+        self.file_label.set_full_text(self.tr("File: {file}").format(file=path.name))
+        if warnings:
+            self.warnings_label.setText(
+                self.tr("Warnings in the file, in English ({count}):").format(count=len(warnings))
+            )
+        else:
+            self.warnings_label.setText(self.tr("The file holds no warnings."))

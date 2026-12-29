@@ -19,7 +19,12 @@ from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, VoxelGrid, generate_voxel_grid
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
+from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 
 PLATE_THICKNESS_M = 0.02
 PLATE = t0.plate(PLATE_THICKNESS_M, 0.12, 0.1)
@@ -61,6 +66,16 @@ def test_coarse_grid_warns_about_the_thinnest_wall() -> None:
     assert warning.value == pytest.approx(analysis.voxels_across_thinnest_wall)
     # The generator's own wall warning is replaced, not duplicated.
     assert any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in generated.warnings)
+
+
+@pytest.mark.parametrize("max_cells", [5_000, 100_000_000])
+def test_a_rechecked_wall_asks_for_a_spacing_only_when_it_can_be_finer(max_cells: int) -> None:
+    generated = generate_voxel_grid(PLATE.mesh, max_cells=max_cells)
+    analysis = analyze_distance_field(generated, min_voxels_across_wall=1000)
+    (warning,) = _wall_warnings(analysis.warnings)
+    limited = any(w.quantity == CELL_LIMIT_QUANTITY for w in generated.warnings)
+    assert limited == (max_cells == 5_000)
+    assert warning.message.endswith(EXPLICIT_WALL_ADVICE if limited else EXPLICIT_INPUT_ADVICE)
 
 
 def test_rechecked_given_wall_allows_the_rounding_of_the_grid() -> None:
@@ -136,7 +151,7 @@ def test_provenance_carries_the_grid_and_the_analysis() -> None:
     json.dumps(record)
     assert record["grid"] == generated.to_provenance()
     assert record["analysis"]["name"] == ANALYSIS_NAME
-    assert record["analysis"]["version"] == ANALYSIS_VERSION == "5"
+    assert record["analysis"]["version"] == ANALYSIS_VERSION == "6"
     assert record["analysis"]["distance_reference"] == "surface"
     assert record["analysis"]["max_distance_m"] == analysis.max_distance_m
     assert record["analysis"]["voxels_across_thinnest_wall"] == (

@@ -198,6 +198,7 @@ import math
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from decimal import ROUND_UP, Context
 from enum import StrEnum
 from functools import cached_property
 from typing import Any, Final
@@ -206,10 +207,11 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
 from mrfoundry.mesh.alignment import (
     AXES,
     COORDINATE_BAND_ULPS,
+    COUNT_RTOL,
     FLOAT32_EPS,
     Alignment,
     GridLayout,
@@ -227,7 +229,7 @@ from mrfoundry.mesh.body_contacts import (
     metal_above,
     second_tops,
 )
-from mrfoundry.mesh.errors import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import FillCheck, fill_check_warnings, thin_section_warnings
 from mrfoundry.mesh.generate import (
     MAX_CELLS,
@@ -288,8 +290,12 @@ __all__ = [
     "MaterialTable",
     "MetalInterface",
     "OpenTop",
+    "fitting_spacing_m",
     "generate_material_domain",
 ]
+
+_FITTING_SPACING_RTOL: Final = 1e-3
+"""How exactly :func:`fitting_spacing_m` searches. A numerical tolerance, no physical constant."""
 
 DOMAIN_GENERATOR_NAME: Final = "mrfoundry.mesh.material_domain"
 """Name of the method that builds the domain, recorded in the provenance."""
@@ -1151,9 +1157,12 @@ def _fill_body(
         else "cut the body to the region around the casting"
     )
     _check_cell_limit(shape, max_cells, f"the box of body {body.name!r}", remedy)
-    filled = source.fill(lattice.layout(low, shape), largest_coordinate_m)
-    thin_section_m = MIN_VOXELS_ACROSS_WALL * filled.grid.max_spacing_m
-    check = source.check(filled, thin_section_m)
+    try:
+        filled = source.fill(lattice.layout(low, shape), largest_coordinate_m)
+        thin_section_m = MIN_VOXELS_ACROSS_WALL * filled.grid.max_spacing_m
+        check = source.check(filled, thin_section_m)
+    except NegativeMaterialError as error:
+        raise NegativeMaterialError(f"body {body.name!r}: {error}") from None
     mask = filled.grid.mask
     first = np.array(low, dtype=np.int64)
     if mask.any():
@@ -1217,11 +1226,12 @@ def _cut_by_the_box(
 
 
 def _body_warnings(
-    body: DomainBody, fill: _Fill, cells: BodyCells, cut_off: int
+    body: DomainBody, fill: _Fill, cells: BodyCells, cut_off: int, finer_possible: bool
 ) -> list[RuleWarning]:
     """The warnings of one body (module docstring, "Warnings").
 
     ``cut_off`` is the number of its cells that the mold box cuts off (:func:`_cut_by_the_box`).
+    Without ``finer_possible`` no warning advises a finer spacing.
     """
     name = f"body {body.name!r}"
     warnings: list[RuleWarning] = []
@@ -1293,9 +1303,9 @@ def _body_warnings(
             )
         )
     if cells.voxel_count:
-        resolution = fill_check_warnings(fill.check)
+        resolution = fill_check_warnings(fill.check, finer_possible=finer_possible)
         if fill.check.resolved:
-            resolution += thin_section_warnings(fill.check)
+            resolution += thin_section_warnings(fill.check, finer_possible=finer_possible)
         warnings += [w.model_copy(update={"message": f"{name}: {w.message}"}) for w in resolution]
     return warnings
 
@@ -1323,6 +1333,7 @@ def generate_material_domain(
     up: ArrayLike | None = None,
     mold_above_open_top_m: float | None = None,
     max_cells: int = MAX_CELLS,
+    finer_possible: bool = True,
 ) -> GeneratedMaterialDomain:
     """Build the casting and mold domain of a solidification run (see the module docstring).
 
@@ -1343,6 +1354,8 @@ def generate_material_domain(
         mold_above_open_top_m: How far the mold stands above the highest open top, zero included.
             Left out, the sand thickness on that side sets the height of the mold.
         max_cells: Software limit on the number of cells of the domain; an integer.
+        finer_possible: ``False`` when a cell limit set the spacing of ``lattice``: the warnings
+            about how well it resolves the bodies then do not advise a finer one.
 
     Returns:
         The domain with its bodies, interface areas and warnings.
@@ -1435,6 +1448,11 @@ def generate_material_domain(
     # Only consistently oriented triangles tell the surface towards the mold from the faces
     # where bodies, or the shells of one body, touch.
     surface = _joined_surface([(given[index].surface_mesh, metal[index].faces) for index in metal])
+    # The joined surface has no import of its own. The largest deflection holds for all bodies, so a
+    # coarse one can hide a thin crossing in another one.
+    deflection_m = max(
+        (recorded_deflection_m(given[index].surface_mesh) for index in metal), default=0.0
+    )
     surface_known = all(fill.oriented for fill in metal.values())
     # The metal regions that can have a staircase.
     stepped = {
@@ -1478,7 +1496,7 @@ def generate_material_domain(
                 cells=free,
             )
         cut_off = _cut_by_the_box(fill, cells[index], np.array(low), shape, cut_sides)
-        warnings[index] = _body_warnings(body, fill, cells[index], cut_off)
+        warnings[index] = _body_warnings(body, fill, cells[index], cut_off, finer_possible)
         if mold_height is not None and not body.category.is_metal:
             for top in tops.values():
                 top.check_not_under(fill)
@@ -1503,7 +1521,8 @@ def generate_material_domain(
         top.check_uncovered(ids, corner)
     together = _lost_cells_warnings({given[i].name: (n, cells[i]) for i, n in lost.items()})
     together += _contact_warnings(
-        *check_contacts([parts[index] for index in sorted(parts)], grid.origin_m, grid.spacing_m)
+        *check_contacts([parts[index] for index in sorted(parts)], grid.origin_m, grid.spacing_m),
+        grid.spacing_m,
     )
     together += _level_warnings(
         [(top, parts[index]) for index, top in sorted(tops.items())],
@@ -1533,6 +1552,7 @@ def generate_material_domain(
         lambda end: end.beside_sand(ids, corner, sand_ids),
         cut_sides,
         grid,
+        finer_possible,
     ):
         warnings[index].append(warning)
     for top in tops.values():
@@ -1563,12 +1583,13 @@ def generate_material_domain(
             table,
             grid.layout([int(a) - 1 for a in metal_low], around_metal.shape),
             surface,
+            deflection_m,
         )
         attribution = _without_faces(attribution, (*open_faces, *cut_faces))
     interfaces = _metal_interfaces(domain, attribution, border)
-    domain_warnings = _interface_warnings(interfaces, attribution, border, stepped)
+    domain_warnings = _interface_warnings(interfaces, attribution, border, stepped, finer_possible)
     domain_warnings += [
-        _open_top_warning(top)
+        _open_top_warning(top, finer_possible)
         for top in open_faces
         if abs(top.area_ratio - 1.0) > INTERFACE_AREA_RTOL
     ]
@@ -1643,7 +1664,9 @@ def _lost_cells_warnings(lost: Mapping[str, tuple[int, BodyCells]]) -> list[Rule
     ]
 
 
-def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[RuleWarning]:
+def _contact_warnings(
+    gaps: Sequence[PairGap], alone: Sequence[str], spacing_m: tuple[float, float, float]
+) -> list[RuleWarning]:
     """One warning per kind: gaps opened, gaps closed, bodies without contact with metal."""
 
     def listed(opened: bool) -> tuple[int, str]:
@@ -1672,6 +1695,8 @@ def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[Rul
         )
     count, pairs = listed(False)
     if count:
+        edges = [f"{1000.0 * h:.3g}" for h in spacing_m]
+        voxel = edges[0] if len(set(edges)) == 1 else " x ".join(edges)
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -1679,9 +1704,12 @@ def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[Rul
                 value=float(count),
                 valid_range=_numbers(0.0, 0.0),
                 message="bodies touch on the grid although the model has a gap narrower than a "
-                f"voxel between them: {pairs}. Heat flows between them as if there were no gap. If "
-                "the gap is meant, use a finer grid. If a round body is meant to be sunk into the "
-                "other one by less than about three voxels, ignore this",
+                f"voxel ({voxel} mm) between them: {pairs}. The simulation treats them as joined, "
+                "two bodies of metal as one piece of metal, and heat flows between them as if "
+                "there were no gap. If they are meant to touch, close the gap in the model. If the "
+                "gap is meant, only voxels smaller than the gap are sure to show it. If a round "
+                "body is meant to be sunk into the other one by less than about three voxels, "
+                "ignore this",
             )
         )
     if alone:
@@ -1875,6 +1903,7 @@ def _short_of_the_cut(
     beside_sand: Callable[[_ShortEnd], bool],
     sides: Sequence[tuple[int, bool]],
     lattice: _Lattice,
+    finer_possible: bool,
 ) -> Iterator[tuple[int, RuleWarning]]:
     """The warnings about bodies that seem to be cut, or not cut, at another plane than the rest.
 
@@ -1903,7 +1932,7 @@ def _short_of_the_cut(
             tolerance_m = CUT_PLANE_TOLERANCE_VOXELS * lattice.spacing_m[axis]
             begins_before = float(heights[index].min()) < plane_m - tolerance_m
             if not short and begins_before and plane_m - end_m < lattice.spacing_m[axis]:
-                yield index, _thin_end_warning(body.name, where)
+                yield index, _thin_end_warning(body.name, where, finer_possible)
             # A whole body is cut nowhere, so it is the only one that ends at the side.
             if (
                 body.category.is_metal
@@ -1929,13 +1958,13 @@ def _cut_gap_warning(name: str, layers: int, where: str) -> RuleWarning:
     )
 
 
-def _thin_end_warning(name: str, where: str) -> RuleWarning:
+def _thin_end_warning(name: str, where: str, finer_possible: bool) -> RuleWarning:
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=THIN_CUT_END_QUANTITY,
         message=(
-            f"body {name!r} is too thin for the grid at the cut on {where}: it has no cell there. "
-            "Use a finer grid"
+            f"body {name!r} is too thin for the grid at the cut on {where}: it has no cell there"
+            + (". Use a finer grid" if finer_possible else "")
         ),
     )
 
@@ -2013,6 +2042,83 @@ def _up_axis(up: ArrayLike | None) -> tuple[int, bool]:
             "oblique liquid level the cells form a staircase. Turn the model first"
         )
     return axis, bool(vector[axis] > 0.0)
+
+
+def fitting_spacing_m(
+    bodies: Sequence[DomainBody],
+    casting_bounds_m: NDArray[np.float64],
+    *,
+    sand_thickness_m: ArrayLike,
+    open_tops: Collection[str] = (),
+    up: ArrayLike | None = None,
+    mold_above_open_top_m: float | None = None,
+    max_cells: int = MAX_CELLS,
+) -> float | None:
+    """The finest voxel size with which :func:`generate_material_domain` stays in ``max_cells``.
+
+    It is calculated from the boxes of the bodies, without a grid: the largest of the domain, the
+    grid of the casting with its empty layers and the box of each body has at most ``max_cells``
+    cells. Where a body does not end on a voxel face, its cells are rounded up, so a size a little
+    finer than this one can fit too. It is rounded up to three digits.
+
+    Args:
+        bodies: As for :func:`generate_material_domain`.
+        casting_bounds_m: The box whose sides the voxel faces lie on.
+        sand_thickness_m: As for :func:`generate_material_domain`.
+        open_tops: As for :func:`generate_material_domain`.
+        up: As for :func:`generate_material_domain`.
+        mold_above_open_top_m: As for :func:`generate_material_domain`.
+        max_cells: As for :func:`generate_material_domain`.
+
+    Returns:
+        The voxel size in m, or ``None`` if none fits.
+
+    Raises:
+        TypeError: As :func:`generate_material_domain`, for these arguments.
+        ValueError: As :func:`generate_material_domain`, for these arguments.
+    """
+    max_cells = _integer(max_cells, "max_cells")
+    sides = np.array(_sand_thickness(sand_thickness_m))
+    opened = _checked_open_tops(bodies, open_tops)
+    direction = _up_axis(up) if opened else None
+    above = _checked_mold_height(mold_above_open_top_m, direction)
+    boxes = np.stack([body.surface_mesh.bounds_m for body in bodies])
+    metal = boxes[[body.category.is_metal for body in bodies]]
+    low, high = metal[:, 0].min(axis=0), metal[:, 1].max(axis=0)
+    size = casting_bounds_m[1] - casting_bounds_m[0]
+    # The voxel faces lie on the box of the casting; other bodies can begin and end inside a voxel.
+    beyond = (low < casting_bounds_m[0]) | (high > casting_bounds_m[1])
+
+    def covering(extent_m: NDArray[np.float64], edges_m: NDArray[np.float64]) -> Any:
+        return np.ceil(extent_m / edges_m * (1.0 - COUNT_RTOL))
+
+    def largest_cells(spacing_m: float) -> int:
+        # The layout shortens the voxels until a whole number of them spans the casting.
+        edges = size / covering(size, np.full(3, spacing_m))
+        sand = covering(sides, edges[:, None])
+        if above is not None and direction is not None:
+            axis, upwards = direction
+            tops = [boxes[index][int(upwards), axis] for index in opened]
+            highest = high[axis] if upwards else -low[axis]
+            depth = highest - max(top if upwards else -top for top in tops)
+            covered = math.floor(depth / edges[axis]) - 1 if depth > 0.0 else 0
+            sand[axis, int(upwards)] = max(
+                0.0, float(covering(np.array(above), edges[axis])) - covered
+            )
+        shapes = [covering(high - low, edges) + beyond + sand.sum(axis=1)]
+        # An empty layer on each side, and one cell more where an end lies in or on the border of
+        # the next voxel. The grid of the casting has only the two layers.
+        shapes += [covering(box[1] - box[0], edges) + 4 for box in boxes]
+        return max(math.prod(int(count) for count in shape) for shape in shapes)
+
+    coarse = float(np.max(high - low + sides.sum(axis=1)))
+    if largest_cells(coarse) > max_cells:
+        return None
+    fine = coarse / max_cells
+    while coarse / fine > 1.0 + _FITTING_SPACING_RTOL:
+        middle = math.sqrt(fine * coarse)
+        fine, coarse = (fine, middle) if largest_cells(middle) <= max_cells else (middle, coarse)
+    return float(Context(prec=3, rounding=ROUND_UP).create_decimal(repr(coarse)))
 
 
 def _checked_mold_height(value: float | None, up: tuple[int, bool] | None) -> float | None:
@@ -2506,13 +2612,18 @@ def _around_edges[T: np.generic](cells: NDArray[T], axis: int) -> list[NDArray[T
 
 
 def _attribute_metal(
-    ids: NDArray[np.uint8], table: MaterialTable, layout: GridLayout, surface: SurfaceMesh
+    ids: NDArray[np.uint8],
+    table: MaterialTable,
+    layout: GridLayout,
+    surface: SurfaceMesh,
+    deflection_m: float,
 ) -> SurfaceAttribution:
     """The surface of the metal split among the metal IDs."""
     metal = np.zeros(MAX_MATERIAL_ID + 1, dtype=np.uint8)
     metal[list(table.metal_ids)] = table.metal_ids
     labels = metal[ids]
-    return attribute_surface(VoxelGrid.from_layout(layout, labels != 0), labels, surface)
+    grid = VoxelGrid.from_layout(layout, labels != 0)
+    return attribute_surface(grid, labels, surface, deflection_m=deflection_m)
 
 
 def _metal_interfaces(
@@ -2541,6 +2652,7 @@ def _interface_warnings(
     attribution: SurfaceAttribution | None,
     border: _MetalBorder,
     stepped: Collection[int],
+    finer_possible: bool,
 ) -> list[RuleWarning]:
     """The warnings on the voxel interface and the surface of the metal.
 
@@ -2559,7 +2671,7 @@ def _interface_warnings(
         if abs(ratio - 1.0) > tolerance:
             differ.append(_ratio_warning(name, ratio, tolerance))
         elif region.material_id in stepped and region.surface_tolerance_m2 > 0.0:
-            uncertain.append(_uncertain_ratio_warning(name, ratio, tolerance))
+            uncertain.append(_uncertain_ratio_warning(name, ratio, tolerance, finer_possible))
     surface = attribution.casting_area_m2
     if not differ and surface > 0.0:
         ratio = math.fsum(region.voxel_area_m2 for region in interfaces) / surface
@@ -2586,14 +2698,15 @@ def _ratio_warning(name: str, ratio: float, tolerance: float) -> RuleWarning:
     )
 
 
-def _open_top_warning(top: OpenTop) -> RuleWarning:
+def _open_top_warning(top: OpenTop, finer_possible: bool) -> RuleWarning:
     ratio = top.area_ratio
     side = "much" if ratio > 1.0 else "little"
     message = (
         f"the voxel faces of the open top of body {top.name!r} have {ratio:.6g} times its area, so "
-        f"a run on this domain loses too {side} heat through it by about this factor; a finer "
-        "grid makes the difference smaller"
+        f"a run on this domain loses too {side} heat through it by about this factor"
     )
+    if finer_possible:
+        message += "; a finer grid makes the difference smaller"
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=OPEN_TOP_AREA_RATIO_QUANTITY,
@@ -2603,14 +2716,18 @@ def _open_top_warning(top: OpenTop) -> RuleWarning:
     )
 
 
-def _uncertain_ratio_warning(name: str, ratio: float, tolerance: float) -> RuleWarning:
+def _uncertain_ratio_warning(
+    name: str, ratio: float, tolerance: float, finer_possible: bool
+) -> RuleWarning:
     message = (
         f"the voxel faces between {name} and the mold have {ratio:.6g} times the area of its "
         f"surface, but next to the other metal bodies that surface is known only to "
         f"{100.0 * tolerance:.3g} %, so the ratio cannot be told from 1: a run on this domain "
         "may take the contact conductance of that interface wrong by up to the ratio and this "
-        "uncertainty together. A finer grid makes the uncertainty smaller"
+        "uncertainty together"
     )
+    if finer_possible:
+        message += ". A finer grid makes the uncertainty smaller"
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=INTERFACE_RATIO_UNCERTAINTY_QUANTITY,

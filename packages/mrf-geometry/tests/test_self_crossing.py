@@ -5,6 +5,7 @@ angle share a cube with the edge length of the section.
 """
 
 import itertools
+import tracemalloc
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path as FilePath
@@ -21,11 +22,12 @@ from mrfoundry.geometry import (
     SurfaceMesh,
     check_surface_mesh,
     self_crossing,
+    t0,
 )
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.model_readers import StlReader
-from mrfoundry.geometry.self_crossing import SelfCrossing, find_self_crossings
-from mrfoundry.geometry.shells import find_shells
+from mrfoundry.geometry.self_crossing import SelfCrossing, crossed_shells, find_self_crossings
+from mrfoundry.geometry.shells import find_shells, on_material_boundary
 from mrfoundry.project import ProvenanceStep
 
 BAR_M = 0.02
@@ -109,8 +111,10 @@ def test_the_import_names_the_crossing_and_the_volume_is_withheld() -> None:
     assert warning.code is ImportWarningCode.SELF_CROSSING
     assert warning.code in VOLUME_UNRELIABLE_CODES
     assert warning.message.startswith("the surface runs through itself; ")
-    assert "(0.000232 m3) counts about 8e-06 m3 more than once," in warning.message
+    assert "(0.000232 m3) counts about 8e-06 m3 more than once;" in warning.message
     assert "into one solid in CAD" in warning.message
+    # The analysis takes the metal there once.
+    assert "modulus" not in warning.message
     assert "merge the bodies" not in warning.message
 
 
@@ -174,7 +178,7 @@ def test_an_end_that_is_turned_inside_out_is_reported() -> None:
     (warning,) = check_surface_mesh(mesh, source_unit="mm")
     assert warning.code is ImportWarningCode.SELF_CROSSING
     assert "subtracts about" in warning.message
-    assert "which the analysis leaves out" in warning.message
+    assert "which the analysis leaves out, so the modulus is wrong there;" in warning.message
     assert "more than once" not in warning.message
 
 
@@ -278,7 +282,7 @@ def test_facets_that_barely_cut_through_a_thin_wall_give_no_warning() -> None:
         assert _codes(mesh) == []
     # The second one does cut through itself, by less than is worth a warning.
     found = [
-        self_crossing._count_along(mesh.triangles_m, find_shells(mesh), 0, np.zeros(1))
+        self_crossing._count_along(mesh.vertices_m, mesh.faces, find_shells(mesh), 0, np.zeros(1))
         for mesh in (sound, cut)
     ]
     assert found[0].wrong[0] == 0.0
@@ -384,7 +388,9 @@ def test_an_end_of_a_void_that_is_turned_inside_out_is_added() -> None:
 
 
 @pytest.mark.parametrize("count", [2, 5])
-def test_bodies_with_edges_in_common_are_not_taken_for_a_crossing(count: int) -> None:
+def test_bodies_with_edges_in_common_are_not_taken_for_a_crossing(
+    count: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Boxes that stand on each other share the edges of the contact face.
     boxes = [
         trimesh.creation.box(bounds=[[0.0, 0.0, 0.05 * k], [0.05, 0.05, 0.05 * (k + 1)]])
@@ -395,6 +401,9 @@ def test_bodies_with_edges_in_common_are_not_taken_for_a_crossing(count: int) ->
     )
     assert separated > 0
     assert _codes(mesh) == []
+    # Boxes need no rays, which must not take them for a crossing either.
+    monkeypatch.setattr(self_crossing, "_all_seen_from_inside", lambda *_: False)
+    assert _crossings(mesh) == ()
 
 
 @pytest.mark.parametrize("sections", [500, 4000])
@@ -416,6 +425,8 @@ def test_long_narrow_triangles_cost_as_much_as_their_area(sections: int) -> None
         return first, last
 
     with pytest.MonkeyPatch.context() as patch:
+        # A cylinder needs no rays; here they are what is tested.
+        patch.setattr(self_crossing, "_all_seen_from_inside", lambda *_: False)
         patch.setattr(self_crossing, "_span", counting)
         assert _crossings(mesh) == ()
     assert 0.5 * self_crossing.RAYS < tested < 2.1 * self_crossing.RAYS
@@ -441,3 +452,124 @@ def test_small_bodies_do_not_take_the_rays_of_the_casting(count: int) -> None:
         (crossing,) = _crossings(mesh)
         assert crossing.shell == count
         assert crossing.repeated_volume_m3 == pytest.approx(CUBE_M3 / 8, rel=0.1)
+
+
+def test_the_faces_inside_the_metal_are_not_on_its_boundary() -> None:
+    structure = find_shells(CROSSED)
+    flags = crossed_shells(CROSSED, structure)
+    assert flags.tolist() == [True]
+    # On a side of the last arm, inside the first one, and on the same side outside of it.
+    points = np.array([[0.11, 0.0, 0.001], [0.11, -0.05, 0.001]])
+    corners = CROSSED.triangles_m
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    side = np.flatnonzero(
+        (np.abs(corners[:, :, 0] - 0.11) < 1e-9).all(axis=1)
+        & (corners[:, :, 1].min(axis=1) < -0.07)
+        & (normals[:, 0] > 0.0)
+    )
+    faces = np.full(2, side[0])
+    on_boundary = on_material_boundary(CROSSED, structure, points, faces, self_crossing=flags)
+    assert on_boundary.tolist() == [False, True]
+    # Without the flags a single shell is not tested.
+    assert on_material_boundary(CROSSED, structure, points, faces).all()
+
+
+def test_a_surface_that_is_not_oriented_has_no_crossed_shells() -> None:
+    faces = CROSSED.faces.copy()
+    faces[0] = faces[0, ::-1]
+    mesh = SurfaceMesh.from_arrays(CROSSED.vertices_m, faces)
+    assert not crossed_shells(mesh, find_shells(mesh)).any()
+
+
+def test_a_small_mesh_takes_little_memory() -> None:
+    structure = find_shells(CROSSED)
+    tracemalloc.start()
+    try:
+        find_self_crossings(CROSSED, structure)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 2_000_000  # it was 18 MB, more than the modulus takes for a small grid
+
+
+def _ball_drawn_twice_round() -> SurfaceMesh:
+    """One closed shell around the same ball twice, as if it were wound up around the z axis.
+    Every triangle faces outwards."""
+    ball = trimesh.creation.uv_sphere(radius=0.05, count=[8, 24])
+    x, y, z = np.asarray(ball.vertices).T
+    angle, across = 2.0 * np.arctan2(y, x), np.hypot(x, y)
+    vertices = np.column_stack([across * np.cos(angle), across * np.sin(angle), z])
+    return SurfaceMesh.from_arrays(vertices, ball.faces, merge_vertices=False)
+
+
+def _turned_box(center_m: tuple[float, float, float]) -> SurfaceMesh:
+    box = trimesh.creation.box((0.03, 0.02, 0.01))
+    box.apply_transform(trimesh.transformations.random_rotation_matrix(np.array([0.1, 0.6, 0.3])))
+    return SurfaceMesh.from_arrays(box.vertices + np.array(center_m), box.faces)
+
+
+def _inside_out(mesh: SurfaceMesh) -> SurfaceMesh:
+    return SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[:, ::-1])
+
+
+BOX = _turned_box((0.3, 0.1, 0.2))
+CYLINDER = t0.cylinder(0.05, 0.2).mesh
+NO_RAYS = {
+    "box": BOX,
+    "cylinder": CYLINDER,
+    "inverted": _inside_out(CYLINDER),
+    "two bodies": _joined(BOX, CYLINDER),
+    "cavity": _joined(CYLINDER, _inside_out(_turned_box((0.0, 0.0, 0.0)))),
+}
+
+
+@pytest.mark.parametrize("mesh", NO_RAYS.values(), ids=NO_RAYS.keys())
+def test_shells_seen_whole_from_inside_need_no_rays(
+    mesh: SurfaceMesh, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(self_crossing, "_all_seen_from_inside", lambda *_: False)
+        assert _crossings(mesh) == ()
+    monkeypatch.setattr(self_crossing, "_count_along", None)
+    assert _crossings(mesh) == ()
+
+
+@pytest.mark.parametrize("beside", [None, BOX], ids=["alone", "beside a box"])
+@pytest.mark.parametrize("inverted", [False, True])
+def test_a_shell_twice_around_its_metal_is_found_although_it_faces_outwards(
+    beside: SurfaceMesh | None, inverted: bool
+) -> None:
+    mesh = _ball_drawn_twice_round()
+    once_m3 = 0.5 * abs(mesh.volume_m3)
+    if inverted:
+        mesh = _inside_out(mesh)
+    (crossing,) = _crossings(mesh if beside is None else _joined(beside, mesh))
+    assert crossing.shell == (0 if beside is None else 1)
+    assert crossing.repeated_volume_m3 == pytest.approx(once_m3, rel=0.02)
+
+
+@pytest.mark.parametrize("turns", [1.1, 1.2])
+def test_an_open_sheet_that_overlaps_itself_is_no_shell_seen_whole(turns: float) -> None:
+    # A wall around the z axis, open at both ends, whose radius grows with the angle. All of it
+    # faces outwards and it fills the view about once, but the overlap counts twice.
+    around, up = np.meshgrid(
+        np.linspace(0.0, 2.0 * np.pi * turns, 60),
+        np.linspace(0.02, np.pi - 0.02, 24),
+        indexing="ij",
+    )
+    radius_m = 0.05 * (1.0 + 0.3 * around / (2.0 * np.pi))
+    corners = np.stack(
+        [
+            radius_m * np.sin(up) * np.cos(around),
+            radius_m * np.sin(up) * np.sin(around),
+            0.05 * np.cos(up),
+        ],
+        axis=2,
+    )
+    low = (np.arange(59)[:, None] * 24 + np.arange(23)).reshape(-1)
+    faces = np.concatenate(
+        [np.stack([low, low + 1, low + 25], axis=1), np.stack([low, low + 25, low + 24], axis=1)]
+    )
+    mesh = SurfaceMesh.from_arrays(corners.reshape(-1, 3), faces)
+    assert not mesh.is_watertight
+    assert len(_crossings(mesh)) == 1

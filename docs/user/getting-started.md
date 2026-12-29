@@ -41,7 +41,8 @@ still depends on what is open, so each panel stays hidden until it has something
    the file manager does the same as this entry with that file
    ([Drag and drop](../desktop-app.md#drag-and-drop)). If you opened a model with **Open
    model...** after all, **File > Save as...** creates a project from it; an analysis you ran
-   before that is not stored in the new project, so run **Analyze** again.
+   before that is not stored in the new project, so run **Analyze** again. The app asks before it
+   clears the results ("Analysis results will be lost").
 2. For an STL file the app asks "Length unit of the coordinates in \<file name>:" in a dialog
    titled "STL unit". An STL file has no unit, so a wrong answer scales the whole model (by 1000
    for millimeters read as meters) ([STL unit question](../desktop-app.md#stl-unit-question)). A
@@ -115,11 +116,12 @@ the surface of the casting; these distances together are the *distance field*.
    thinnest wall thickness (mm):" or "Explicit voxel spacing (mm):" (or both) to override. The
    dialog starts with the choice of the project's last analysis, and `.` and `,` both work as
    the decimal separator. The same choices exist as `--thinnest-wall-mm` and `--spacing-mm` in
-   [`mrf analyze`](../cli.md#mrf-analyze). The dialog also says "The analysis cannot be canceled
-   once it has started.": after OK you can only wait for it to end.
+   [`mrf analyze`](../cli.md#mrf-analyze).
 2. The status bar follows the stages. While the job runs, the actions that would conflict are
    disabled ([Analysis](../desktop-app.md#analysis),
-   [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). With a project
+   [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). To stop the
+   analysis, press **Cancel** in the status bar or choose **Analysis > Cancel the running
+   operation** ([Canceling a job](../desktop-app.md#canceling-a-job)). With a project
    open the result is stored in the project file at once.
 3. When it ends the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
    \<count>."

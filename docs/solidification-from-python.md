@@ -4,7 +4,7 @@ This page simulates how a small casting freezes in its sand mold, with an open r
 
 > **mrFOUNDRY ships no data of real alloys, sands or chills.** Every material and every value on this page is made up, so the results mean nothing for a real casting. For your own casting you supply the values yourself, each with its source: see [What you have to supply](#what-you-have-to-supply). The results of the simulation have not been compared with measured castings yet.
 
-There is no command and no window for this simulation yet. [solidification-workflow.md](solidification-workflow.md) describes the inputs, limits and warnings in full.
+The command [`mrf solidify`](cli.md#mrf-solidify) runs the same simulation with an input file, and so does [the app](desktop-app.md#solidification-simulation). [solidification-workflow.md](solidification-workflow.md) describes the inputs, limits and warnings in full.
 
 **To run the example** you need the source code and its Python environment: run `uv sync --all-packages` in the repository. Put the Python blocks of this page into one file, in order, for example `plate.py`, next to the folder `materials` of section 1. Then run `uv run --project <path of the repository> python plate.py`.
 
@@ -366,7 +366,7 @@ for warning in run.warnings:
 fictitious_alloy_on_sand.heat_transfer_coefficient_w_per_m2_k: fictitious_alloy_on_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
 fictitious_alloy_on_chill.heat_transfer_coefficient_w_per_m2_k: fictitious_alloy_on_chill.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
 open_metal_surface_area_m2: 0.0014 m2 of metal surface is open; insulating and exothermic covers are not modeled, only the condition given for the surface. Radiation is not modeled either, and it takes much of the heat that hot open metal loses: unless the given condition includes it, the metal freezes sooner than calculated
-heated_mold_layer_voxels: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 2.1 voxels thick when the last metal became solid, and at least 4 are needed. In 112 test cases with fictitious materials and a layer of 2 to 3 voxels the last solidification time was up to 31 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. Try voxels of about 0.0027 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
+heated_mold_layer_voxels: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 2.1 voxels thick when the last metal became solid, and at least 4 are needed. In 112 test cases with fictitious materials and a layer of 2 to 3 voxels the last solidification time was up to 31 % too long, and it can be more. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. Regions that are solid earlier are less exact. It takes voxels of about 0.0027 m or smaller to avoid this. A run without this warning can still be inexact: compare the times of two voxel sizes
 freezing_zone_voxels: the alloy freezes at one temperature, so the time between liquidus and solidus of a cell is only the time that the front takes to cross a voxel, with any voxel size
 ```
 

@@ -66,6 +66,16 @@ def _finish_job(window: "MainWindow") -> None:
 
 
 @pytest.fixture
+def told(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The titles of the message boxes, which close at once."""
+    from PySide6.QtWidgets import QMessageBox
+
+    titles: list[str] = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: titles.append(box.windowTitle()))
+    return titles
+
+
+@pytest.fixture
 def model(tmp_path: Path) -> Path:
     import trimesh
 
@@ -357,7 +367,7 @@ def _drawn_points_m(actor: "pv.Actor | None") -> NDArray[np.float64]:
 # The model reaches from -50 mm to 50 mm along X and from -40 mm to 40 mm along Y.
 @pytest.mark.parametrize(("top", "height_mm"), [("+x", "50"), ("-x", "-50"), ("+y", "-40")])
 def test_a_save_that_adopts_another_mold_top_and_plane_shows_both_whole(
-    project_window: tuple["MainWindow", Path], top: MoldUpAxis, height_mm: str
+    project_window: tuple["MainWindow", Path], top: MoldUpAxis, height_mm: str, told: list[str]
 ) -> None:
     window, project = project_window
     _run_cli("set-mold", str(project), f"--top={top}", f"--parting-height={height_mm}")
@@ -371,11 +381,12 @@ def test_a_save_that_adopts_another_mold_top_and_plane_shows_both_whole(
     assert _picture_extent(window, _drawn_points_m(window.parting_plane_actor)) < 1.0
     assert _picture_extent(window, _drawn_points_m(window.mold_top_actor)) < 1.0
     _assert_fitted(window)
+    assert told == ["Project settings changed"]
 
 
 @pytest.mark.parametrize("height_mm", ["20", None])
 def test_a_save_that_adopts_no_other_mold_top_does_not_move_the_camera(
-    project_window: tuple["MainWindow", Path], height_mm: str | None
+    project_window: tuple["MainWindow", Path], height_mm: str | None, told: list[str]
 ) -> None:
     window, project = project_window
     window.camera_actions["zoom_in_action"].trigger()
@@ -389,10 +400,14 @@ def test_a_save_that_adopts_no_other_mold_top_does_not_move_the_camera(
     assert window.parting_plane is not None
     assert window.parting_plane.offset_m == pytest.approx(float(height_mm or "0") / 1000)
     np.testing.assert_array_equal(_camera(window), chosen)
+    assert told == ([] if height_mm is None else ["Project settings changed"])
 
 
 def test_a_save_that_adopts_a_removed_mold_top_draws_the_view_without_its_arrow(
-    project_window: tuple["MainWindow", Path], model: Path, monkeypatch: pytest.MonkeyPatch
+    project_window: tuple["MainWindow", Path],
+    model: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    told: list[str],
 ) -> None:
     window, project = project_window
     assert window.plotter is not None
@@ -412,6 +427,7 @@ def test_a_save_that_adopts_a_removed_mold_top_draws_the_view_without_its_arrow(
     assert window.parting_plane_actor is None
     assert arrow_drawn
     assert not arrow_drawn[-1]
+    assert told == ["Project settings changed"]
 
 
 # -- the fit of the camera when an analysis opens the Distance field panel (issue #2055) ----
@@ -577,7 +593,7 @@ def test_an_analysis_does_not_move_the_camera_the_user_has_set(
 
 
 def test_an_analysis_fits_the_view_to_the_parting_plane_set_in_the_file(
-    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path, told: list[str]
 ) -> None:
     window = make_sized_window((1600, 1000))
     project = _create_project(window, model, "plane.mrcast", "+z")
@@ -588,6 +604,7 @@ def test_an_analysis_fits_the_view_to_the_parting_plane_set_in_the_file(
 
     _assert_fitted(window)
     assert _picture_extent(window, _drawn_points_m(window.parting_plane_actor)) < 1.0
+    assert told == ["Project settings changed"]
 
 
 # -- a language switch, which changes the width of the panels (issue #2168) ---------------

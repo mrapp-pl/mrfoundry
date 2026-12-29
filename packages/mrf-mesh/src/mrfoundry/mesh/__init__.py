@@ -18,7 +18,7 @@ from mrfoundry.mesh.boundary_surface import (
     VoxelBoundarySurface,
     voxel_boundary_surface,
 )
-from mrfoundry.mesh.errors import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import LocatedFillCheck
 from mrfoundry.mesh.generate import (
     DEFAULT_ALIGNMENT,
@@ -38,6 +38,7 @@ from mrfoundry.mesh.material_domain import (
     MaterialTable,
     MetalInterface,
     OpenTop,
+    fitting_spacing_m,
     generate_material_domain,
 )
 from mrfoundry.mesh.resolution import (
@@ -57,24 +58,36 @@ from mrfoundry.mesh.volume_fractions import CutCellFractions, cut_cell_fractions
 from mrfoundry.mesh.voxel_grid import (
     GENERATOR_NAME,
     GENERATOR_VERSION,
+    GRID_CHECKS_VERSION,
     VoxelGrid,
     checked_total_volume_m3,
 )
 from mrfoundry.mesh.voxelization import voxelize
+from mrfoundry.mesh.wall_thickness import (
+    BetterSpacing,
+    FlatWall,
+    FlatWalls,
+    better_spacing,
+    flat_walls,
+)
 
 __all__ = [
     "DEFAULT_ALIGNMENT",
     "GENERATOR_NAME",
     "GENERATOR_VERSION",
+    "GRID_CHECKS_VERSION",
     "MAX_CELLS",
     "MIN_VOXELS_ACROSS_WALL",
     "Alignment",
+    "BetterSpacing",
     "CellLimitError",
     "CutCellFractions",
     "CutFace",
     "DomainBody",
     "EstimatePass",
     "FaceDirection",
+    "FlatWall",
+    "FlatWalls",
     "GeneratedMaterialDomain",
     "GeneratedVoxelGrid",
     "GridLayout",
@@ -84,6 +97,7 @@ __all__ = [
     "MaterialEntry",
     "MaterialTable",
     "MetalInterface",
+    "NegativeMaterialError",
     "OpenSurfaceError",
     "OpenTop",
     "PlanePlacement",
@@ -97,9 +111,12 @@ __all__ = [
     "WallEstimate",
     "attribute_surface",
     "attribute_volume",
+    "better_spacing",
     "checked_total_volume_m3",
     "cut_cell_fractions",
     "estimate_thinnest_wall",
+    "fitting_spacing_m",
+    "flat_walls",
     "generate_material_domain",
     "generate_voxel_grid",
     "layout_voxel_grid",

@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cached_property
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -41,6 +41,7 @@ __all__ = [
     "ImportWarningCode",
     "SurfaceMesh",
     "check_surface_mesh",
+    "contact_tolerance_m",
 ]
 
 PLAUSIBLE_DIAGONAL_RANGE_M: Final = ValidityRange(min=1e-3, max=10.0, unit="m")
@@ -49,6 +50,47 @@ PLAUSIBLE_DIAGONAL_RANGE_M: Final = ValidityRange(min=1e-3, max=10.0, unit="m")
 A software sanity limit, not a physical constant: a model outside this range was most
 likely imported with the wrong length unit (for example millimeters read as meters).
 """
+
+
+CONTACT_FRACTION: Final = 1e-6
+"""Contact tolerance (:func:`contact_tolerance_m`) of a model near the origin, as a fraction of its
+bounding-box diagonal: far below any wall a casting model has. A numerical tolerance, not a physical
+constant."""
+
+# Contact tolerance in float32 steps (2^-23) of the largest coordinate. An STL file rounds every
+# coordinate by up to half a step, so a corner moves by up to 0.87 steps and two faces that touched
+# come up to 1.7 steps apart. The value is about twice that: the bodies measured for issue #2825
+# needed 2 steps, up to 100 m from the origin. A numerical tolerance, not a physical constant.
+_CONTACT_FLOAT32_STEPS: Final = 4.0
+
+# Largest contact tolerance, as a fraction of the bounding-box diagonal: a model with exact
+# coordinates kilometers away keeps its walls and gaps. A model of 0.2 m reaches it about 400 m from
+# the origin, where the coordinates of an STL file are only good to about 0.05 mm. A numerical
+# tolerance, not a physical constant.
+_MAX_CONTACT_FRACTION: Final = 1e-3
+
+
+def contact_tolerance_m(points_m: NDArray[np.float64]) -> float:
+    """Distance below which two surfaces of a model count as touching.
+
+    :data:`CONTACT_FRACTION` of the bounding-box diagonal, or :data:`_CONTACT_FLOAT32_STEPS` steps
+    of the single-precision numbers of an STL file at the largest coordinate, where that is more:
+    for a model more than about two diagonals from the origin (issue #2825). It is about 5
+    micrometers at 10 m, and never more than :data:`_MAX_CONTACT_FRACTION` of the diagonal.
+
+    The precision of the source is not known here, so this holds for every model: also in one with
+    exact coordinates, a gap below the tolerance is closed. A text file with fewer digits than a
+    single-precision number has, such as seven significant digits, can round by more than this.
+
+    Args:
+        points_m: The vertices of the model, shape ``(..., 3)``.
+    """
+    points = points_m.reshape(-1, 3)
+    low, high = points.min(axis=0), points.max(axis=0)
+    step_m = float(np.finfo(np.float32).eps) * float(max(np.abs(low).max(), np.abs(high).max()))
+    diagonal_m = float(np.linalg.norm(high - low))
+    rounding_m = min(_CONTACT_FLOAT32_STEPS * step_m, _MAX_CONTACT_FRACTION * diagonal_m)
+    return max(CONTACT_FRACTION * diagonal_m, rounding_m)
 
 
 class ImportWarningCode(StrEnum):
@@ -135,6 +177,13 @@ class SurfaceMesh:
         self.vertices_m.setflags(write=False)
         self.faces.setflags(write=False)
 
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # Deep copies and ordinary pickles lose the flag. Without it, results that are kept with the
+        # mesh are not used again (find_shells), as in the child processes of the app (#2894).
+        self.__dict__.update(state)
+        self.vertices_m.setflags(write=False)
+        self.faces.setflags(write=False)
+
     @classmethod
     def from_arrays(
         cls,
@@ -182,9 +231,15 @@ class SurfaceMesh:
     def with_import(self, source_unit: str, provenance: ProvenanceStep) -> SurfaceMesh:
         """Return this surface with the source unit and provenance of its import.
 
-        The coordinate arrays are shared, not copied (they are read-only).
+        The coordinate arrays are shared, not copied (they are read-only), and so are the shells
+        if the check of the import has found them.
         """
-        return replace(self, source_unit=source_unit, provenance=provenance)
+        # Imported here: the shells module builds on SurfaceMesh.
+        from mrfoundry.geometry.shells import with_known_shells
+
+        return with_known_shells(
+            self, lambda: replace(self, source_unit=source_unit, provenance=provenance)
+        )
 
     def to_trimesh(self) -> trimesh.Trimesh:
         """Return a trimesh copy of this surface (in meters)."""
@@ -219,6 +274,11 @@ class SurfaceMesh:
     def diagonal_m(self) -> float:
         """Length of the bounding-box diagonal."""
         return float(np.linalg.norm(self.extent_m))
+
+    @property
+    def contact_tolerance_m(self) -> float:
+        """Distance below which two surfaces count as touching (:func:`contact_tolerance_m`)."""
+        return contact_tolerance_m(self.vertices_m)
 
     @cached_property
     def is_watertight(self) -> bool:
@@ -340,7 +400,7 @@ def check_surface_mesh(
             found.append(inverted)
         overlapping = overlapping_shells(mesh, structure)
         if deflection_m is None:
-            deflection_m = _recorded_deflection_m(mesh)
+            deflection_m = recorded_deflection_m(mesh)
         crossing = _self_crossing_warning(mesh, structure, overlapping, deflection_m)
         if crossing is not None:
             found.append(crossing)
@@ -354,8 +414,9 @@ def _inverted_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWar
 
     The advice for the whole surface would turn the correct bodies inside out when only some
     are inverted, even if those are larger and the signed volume of the surface is negative
-    (issue #2252). The whole surface is also named when no body is inverted but the surface
-    encloses no volume, for example because its voids are larger than the bodies.
+    (issue #2252). When no body is inverted but the surface encloses no volume, its voids are
+    larger than its bodies. One of them can be a body that faces inwards and lies partly in
+    another one: turning the whole surface would make a void of the correct body (issue #3030).
 
     A shell that faces inwards and lies inside no body is an inverted body, not a void
     (:mod:`mrfoundry.geometry.shells`), so the signed volume of the surface subtracts it.
@@ -368,7 +429,15 @@ def _inverted_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWar
         if shell.role is ShellRole.BODY and shell.volume_m3 <= 0.0
     ]
     bodies = sum(shell.role is ShellRole.BODY for shell in structure.shells)
-    if len(inverted) == bodies or (not inverted and mesh.volume_m3 <= 0.0):
+    if not inverted and mesh.volume_m3 <= 0.0:
+        return ImportWarning(
+            ImportWarningCode.INVERTED,
+            "the voids of the surface enclose at least as much volume as its bodies (the volume is "
+            "not positive), for example because voids overlap, or because a body whose normals "
+            "point inwards counts as a void: if one is meant as a body, reverse the normals of "
+            "that body in CAD, not those of the whole surface",
+        )
+    if len(inverted) == bodies:
         return ImportWarning(
             ImportWarningCode.INVERTED,
             "the surface is closed but its normals point inwards (volume is not positive)",
@@ -403,7 +472,7 @@ def _overlap_not_checked_note(mesh: SurfaceMesh) -> str:
     )
 
 
-def _recorded_deflection_m(mesh: SurfaceMesh) -> float:
+def recorded_deflection_m(mesh: SurfaceMesh) -> float:
     """The deflection a STEP file was tessellated with, from the import step; 0 without one."""
     if mesh.provenance is None:
         return 0.0
@@ -464,12 +533,14 @@ def _self_crossing_warning(
         ),
     )
     counted = [text.format(f"{volume_m3:.3g}") for text, volume_m3 in parts if volume_m3 > 0.0]
+    # What is enclosed twice is metal once in the analysis, and the faces in it do not cool.
+    inside_out = any(crossing.inside_out_volume_m3 > 0.0 for crossing in crossings)
+    wrong_modulus = ", so the modulus is wrong there" if inside_out else ""
     return ImportWarning(
         ImportWarningCode.SELF_CROSSING,
         f"{subject}; the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) "
-        f"{' and '.join(counted)}, and faces inside the metal can count as cooling surface, so "
-        "the modulus can be wrong there; join the parts that run through each other into one "
-        "solid in CAD, or repair the part that is turned inside out",
+        f"{' and '.join(counted)}{wrong_modulus}; join the parts that run through each other into "
+        "one solid in CAD, or repair the part that is turned inside out",
     )
 
 
@@ -480,6 +551,9 @@ def _overlap_warning(
 
     A void whose normals point the wrong way has the same triangles as a body inside another one
     (issue #2522), so the text names both. The void comes first: merging the bodies deletes it.
+    The other way round, a body whose normals point the wrong way counts as a void when at least
+    half of its test points lie in another body, and is cut out of the metal (issue #3030). A sound
+    void that a body crosses is named in the same way: the shells do not tell them apart.
     """
     # Imported here: the shells module builds on SurfaceMesh.
     from mrfoundry.geometry.shells import ShellRole
@@ -488,12 +562,25 @@ def _overlap_warning(
     shells = [structure.shells[k] for k in overlapping]
     inverted = any(s.role is ShellRole.BODY and s.volume_m3 < 0.0 for s in shells)
     first = "first correct the bodies whose normals point inwards; then, " if inverted else ""
+    voids = sum(s.role is ShellRole.VOID for s in shells)
+    cut_out = ""
+    if voids:
+        what = (
+            "1 of them counts as a void because of the direction of its normals"
+            if voids == 1
+            else f"{voids} of them count as voids because of the direction of their normals"
+        )
+        cut_out = (
+            f"; {what}, and the analysis cuts {'it' if voids == 1 else 'them'} out of the metal "
+            "where no other body fills it: if one is meant as a body, reverse its normals"
+        )
     return ImportWarning(
         ImportWarningCode.OVERLAPPING_SHELLS,
         f"{len(overlapping)} of the {len(structure.shells)} closed shells of the surface "
-        "(separate bodies) intersect or lie inside one another; the analysis uses their "
-        "union, so a void whose normals point the wrong way is filled with metal, and the volume "
-        f"enclosed by the surface ({mesh.volume_m3:.6g} m3) is not that of the union; {first}if "
+        f"(separate bodies) intersect or lie inside one another{cut_out}; the analysis uses "
+        "the union of the bodies, so a void whose normals point the wrong way is filled with "
+        f"metal, and the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) is not that of "
+        f"the {'metal' if voids else 'union'}; {first}if "
         "one of them is meant as a void or the space of a core, its normals must point into the "
         "void: reverse them if they do not, and do not merge it, which would delete it; merge the "
         "other bodies in CAD if they form one casting, and import the model again",

@@ -19,7 +19,7 @@ from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.feeding import feeding_routes
 from mrfoundry.analysis.feeding_convergence import compare_feeding_routes
 from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
-from mrfoundry.analysis.hot_spots import zone_moduli
+from mrfoundry.analysis.hot_spots import max_radius_shortfall_m, zone_moduli
 from mrfoundry.analysis.modulus import casting_modulus
 from mrfoundry.assistant import answering, read_tools
 from mrfoundry.assistant.answer_references import resolve_answer
@@ -179,7 +179,8 @@ def test_warnings_of_every_step_reach_the_record(warned: ToolContext, name: str)
     calculated = [logged_warning(warning) for warning in _expected(warned).warnings]
     assert imported
     assert calculated
-    assert list(record.warnings) == [*imported, *calculated, logged_warning(own)]
+    stored = logged_warning(own).model_copy(update={"from_project": True})
+    assert list(record.warnings) == [*imported, *calculated, stored]
 
 
 def test_zone_names_its_warnings(warned: ToolContext) -> None:
@@ -473,6 +474,46 @@ def test_field_of_an_older_analysis_has_a_warning(dumbbell: ToolContext, tool: s
     assert OLD_DISTANCE_ANALYSIS_CODE not in codes[0]
     assert codes[1].count(OLD_DISTANCE_ANALYSIS_CODE) == 1
     assert OLD_DISTANCE_ANALYSIS_CODE in PROGRAM_WARNING_CODES
+
+
+@pytest.mark.parametrize(
+    ("current", "advice"),
+    [
+        (None, "run the analysis again"),
+        (1, "run the analysis again"),
+        (2, "use the current analysis 2"),
+    ],
+)
+def test_advice_names_the_current_analysis(
+    dumbbell: ToolContext, current: int | None, advice: str
+) -> None:
+    """The application gives its number; an analysis is never named as the way out of itself."""
+    (analysis,) = dumbbell.loaded.project.analyses
+    assert analysis.modulus is not None
+    assert analysis.modulus.modulus_m is not None
+    changed = {"version": "0", "modulus_m": 2.0 * analysis.modulus.modulus_m}
+    modulus = analysis.modulus.model_copy(update=changed)
+    old = analysis.model_copy(update={"version": "4", "modulus": modulus})
+    other = analysis.input_model.model_copy(update={"sha256": "0" * 64})
+    stale = old.model_copy(update={"input_model": other})
+
+    def run(first: AnalysisRecord, name: str) -> ToolCallRecord:
+        context = dataclasses.replace(
+            _with_analyses(dumbbell, first, analysis),
+            current_analysis_number=current,
+            max_grid_check_voxels=10**9,
+        )
+        return _run(context, name, analysis_number=1)
+
+    messages = {w.code: w.message for w in run(old, "modulus_and_hot_spots").warnings}
+    assert messages[OLD_MODULUS_METHOD_CODE].endswith(f"; {advice} to get the present one")
+    for code in (OLD_DISTANCE_ANALYSIS_CODE, INCONSISTENT_MODULUS_CODE):
+        assert messages[code].endswith(f"; {advice}")
+    messages = {w.code: w.message for w in run(old, "grid_check").warnings}
+    assert messages[OTHER_VALUES_CODE].endswith(f"; {advice}")
+    error = run(stale, "feeding_zones").error
+    assert error is not None
+    assert error.message.endswith(f"than the one in the project; {advice}")
 
 
 @pytest.mark.parametrize(
@@ -1108,7 +1149,7 @@ def _log_with_radii(
     context = _with_analyses(dumbbell, *(analysis for _ in shortfalls_m))
     log = CallLog()
     for number, shortfall_m in enumerate(shortfalls_m, 1):
-        monkeypatch.setattr(read_tools, "_max_radius_shortfall_m", lambda _, m=shortfall_m: m)
+        monkeypatch.setattr(read_tools, "max_radius_shortfall_m", lambda _, m=shortfall_m: m)
         execute(read_only_registry(), log, context, "feeding_zones", {"analysis_number": number})
     return log
 
@@ -1156,7 +1197,7 @@ def test_the_bound_of_a_radius_uses_all_three_voxel_edges() -> None:
     grid = VoxelGrid(np.ones((2, 2, 2), dtype=bool), (0.0, 0.0, 0.0), (0.002, 0.003, 0.006))
     values = np.ones((2, 2, 2))
     field = DistanceField(grid, values, np.dtype(np.float32), DistanceReference.SURFACE)
-    assert read_tools._max_radius_shortfall_m(field) == pytest.approx(0.0035)  # sqrt(49) / 2
+    assert max_radius_shortfall_m(field) == pytest.approx(0.0035)  # sqrt(49) / 2
 
 
 def test_the_bound_of_a_radius_is_not_rounded_onto_a_number_of_the_engineer(
@@ -2336,7 +2377,7 @@ def test_a_stored_analysis_with_other_hot_spots_is_noticed(dumbbell: ToolContext
         ((first, *others, larger), [OTHER_VALUES_CODE]),
     ):
         stored = dataclasses.replace(result, hot_spots=spots)
-        warnings = read_tools._other_values_warnings(record, stored, result, modulus)
+        warnings = read_tools._other_values_warnings(record, stored, result, modulus, "advice")
         assert [warning.code for warning in warnings] == codes
 
 
