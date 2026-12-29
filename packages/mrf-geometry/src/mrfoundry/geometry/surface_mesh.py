@@ -480,6 +480,26 @@ def recorded_deflection_m(mesh: SurfaceMesh) -> float:
     return value if isinstance(value, float) else 0.0
 
 
+CONTACT_GAP_DEFLECTIONS: Final = 1.0
+"""Width of the gaps between two bodies that count as contact, in recorded deflections
+(:func:`contact_gap_m`). The facets of both bodies have their corners on the same face, so as a rule
+both lie on its inner side and are at most one deflection apart. Measured on 162 STEP models of
+necks, balls and bosses that touch (issue #2673): surface in wider slits was at most 0.22 % of the
+cooling area. Twice the deflection took more real gaps for contacts. A numerical parameter, not a
+physical constant."""
+
+
+def contact_gap_m(mesh: SurfaceMesh) -> float:
+    """Width below which a gap between two bodies of an imported model counts as contact.
+
+    Two bodies that touch along a curved face get facets that do not match, and each of them is up
+    to the deflection of the tessellation away from the face. A gap no wider than that error says
+    nothing about the model. The width is known only where the import recorded the deflection
+    (STEP); otherwise, for an STL file, it is 0 and no gap counts as contact.
+    """
+    return CONTACT_GAP_DEFLECTIONS * recorded_deflection_m(mesh)
+
+
 def _self_crossing_warning(
     mesh: SurfaceMesh, structure: ShellStructure, overlapping: tuple[int, ...], deflection_m: float
 ) -> ImportWarning | None:

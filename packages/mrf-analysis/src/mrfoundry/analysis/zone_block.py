@@ -86,7 +86,7 @@ from mrfoundry.analysis.hot_spots import (
     _steepest_ascent_codes,
     zone_list_text,
 )
-from mrfoundry.analysis.modulus import RegionModulus, _region_moduli
+from mrfoundry.analysis.modulus import RegionModulus, _region_moduli, surface_contact_gap_m
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -324,7 +324,9 @@ def attribute_zones_and_blocks(
     rest = max((spot.zone for spot in analysis.hot_spots), default=0) + 1
     blocks[(blocks == 0) & (analysis.zones != 0)] = rest
     labels = (analysis.zones, blocks)
-    zone_surface, block_surface = attribute_label_arrays(grid, labels, surface)
+    zone_surface, block_surface = attribute_label_arrays(
+        grid, labels, surface, contact_gap_m=surface_contact_gap_m(surface)
+    )
     zone_volumes, block_volumes = attribute_volumes(grid, labels, surface)
     return ZonesAndBlocks(blocks, zone_surface, block_surface, zone_volumes, block_volumes)
 

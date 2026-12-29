@@ -56,7 +56,13 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
 )
 from mrfoundry.mesh.errors import CellLimitError
-from mrfoundry.project import AnalysisWarning, MoldOrientation, load_project, save_project
+from mrfoundry.project import (
+    AnalysisWarning,
+    MoldOrientation,
+    ProvenanceStep,
+    load_project,
+    save_project,
+)
 from mrfoundry.solid import (
     Adiabatic,
     ConductionProblem,
@@ -811,6 +817,16 @@ def test_two_castings_in_one_model_give_a_warning() -> None:
     assert len(warnings(low, apart, bodies=(runner,))) == 1
     # A gap of 0.01 mm that a CAD export can leave.
     assert len(warnings(low, box((0.02001, 0.0, 0.0), (0.04, 0.04, 0.04)))) == 1
+    # In a model from a STEP file, a gap that its tessellation can leave does not count (#2673).
+    for deflection_m, count in ((0.00002, 0), (0.000005, 1)):
+        step = ProvenanceStep(
+            name="import",
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+            parameters={"reader_linear_deflection_m": deflection_m},
+        )
+        two = joined("two", BodyRole.CASTING, low, box((0.02001, 0.0, 0.0), (0.04, 0.04, 0.04)))
+        prepared = prepare_solidification(two.surface_mesh.with_import("mm", step), inputs())
+        assert [w.quantity for w in prepared._warnings].count(SEPARATE_CASTINGS_QUANTITY) == count
     # A casting with a cavity is one body.
     hole = box((0.005, 0.01, 0.01), (0.015, 0.03, 0.03))
     cavity = SurfaceMesh.from_arrays(hole.vertices_m, hole.faces[:, ::-1], merge_vertices=False)
