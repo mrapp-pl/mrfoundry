@@ -2978,8 +2978,8 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>&amp;Ustawienia obliczeń...</translation>
     </message>
     <message>
-        <source>Choose how many processor threads the distance field of the analysis uses</source>
-        <translation>Wybierz, ilu wątków procesora używa pole odległości w analizie</translation>
+        <source>Choose how many processor threads the distance field and the solidification simulation use</source>
+        <translation>Wybierz, ilu wątków procesora używają pole odległości i symulacja krzepnięcia</translation>
     </message>
     <message>
         <source>&amp;Orientation</source>

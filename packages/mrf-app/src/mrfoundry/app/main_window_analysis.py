@@ -143,7 +143,13 @@ def analyze_with_chosen_resolution(window: "MainWindow") -> None:
 
 
 def chosen_threads(window: "MainWindow") -> int:
-    """Return the threads the next analysis uses: the stored choice, at most those available.
+    """Return the threads of an analysis or a convergence check that starts now.
+
+    This is the stored choice, at most the available threads. The exact distance to the surface
+    and the checks of narrow gaps in a model of several bodies run on them; the distance
+    transforms do not (:data:`mrfoundry.mesh.resolution.EDT_THREADS`). The solidification
+    simulation reads the choice with
+    :func:`mrfoundry.app.main_window_solidification.threads_of_run`.
 
     A stored number above the available count (a settings file from another computer) is
     reduced with a warning in the log; the settings dialog shows the same warning.
