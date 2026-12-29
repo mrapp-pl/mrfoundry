@@ -23,7 +23,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
-    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -276,25 +276,27 @@ def test_modulus_warnings_are_propagated() -> None:
     result = analyze_hot_spots(analyze_casting_model(DUMBBELL_WITH_FIN, H), DUMBBELL_WITH_FIN)
 
     assert len(result.zones) == 2
-    # The surface of the fin is attributed to no zone and could belong to either: both zone
-    # moduli warn, each with the share of its own cooling area.
-    assert len(result.warnings) == 2
-    unattributed_m2 = result.moduli[0].unattributed_area_m2
-    assert unattributed_m2 > 0.0
-    for zone, warning in zip(result.zones, result.warnings, strict=True):
-        assert zone.warnings == (warning,)
-        assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
-        possible_m2 = zone.cooling_area_m2 + unattributed_m2
-        assert warning.value == pytest.approx(unattributed_m2 / possible_m2)
-        assert f"cooling surface of zone {zone.zone} has" in warning.message
+    # The fin has no voxel, and its surface is in the modulus of the zones that have its metal: each
+    # of them warns, with the modulus without that surface for a riser.
+    walls = [w for w in result.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY]
+    assert walls
+    assert sum(m.unattributed_area_m2 for m in result.moduli) == pytest.approx(0.0, abs=1e-12)
+    for warning in walls:
+        (zone,) = (zone for zone in result.zones if warning in zone.warnings)
+        assert warning.valid_max == zone.modulus_m
+        assert warning.value is not None
+        assert zone.modulus_m is not None
+        assert warning.value > zone.modulus_m
+        assert warning.message.startswith(f"size a riser for zone {zone.zone} from ")
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
-    assert record["zones"][0]["warnings"] == [result.warnings[0].model_dump(mode="json")]
+    for zone, stored in zip(result.zones, record["zones"], strict=True):
+        assert stored["warnings"] == [w.model_dump(mode="json") for w in zone.warnings]
 
 
-def test_a_lost_fin_on_a_small_zone_warns_with_the_interval_of_its_modulus() -> None:
+def test_a_lost_fin_on_a_small_zone_is_in_its_modulus_and_warns() -> None:
     # A 60 mm boss with a 4 mm fin, joined to a large plate. On the 10 mm grid no voxel center
-    # lies in the fin. Its surface is less than 1 % of that of the casting, and the modulus of
-    # the boss is more than 10 % too large.
+    # lies in the fin. Its surface is less than 1 % of that of the casting, but without it the
+    # modulus of the boss was more than 10 % too large.
     neck_m = 0.02
     fin = (0.004, 0.04, 0.055)
     mesh = _boxes(
@@ -306,22 +308,23 @@ def test_a_lost_fin_on_a_small_zone_warns_with_the_interval_of_its_modulus() -> 
     casting = analyze_casting_model(mesh, 0.01)
     result = analyze_hot_spots(casting, mesh)
     assert result.volumes.fallback is None
-    assert casting.modulus.unattributed_area_m2 < 0.01 * casting.modulus.surface_area_m2
-    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY not in {w.quantity for w in casting.warnings}
+    assert MODULUS_UNRESOLVED_WALLS_QUANTITY not in {w.quantity for w in casting.warnings}
 
     boss = max(result.zones, key=lambda zone: zone.position_m[0])
     assert boss.modulus_m is not None
-    (warning,) = (w for w in boss.warnings if w.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY)
-    assert "the modulus lies between V/(A+U)" in warning.message
+    (warning,) = (w for w in boss.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY)
     # The boss with half of the neck.
     volume_m3 = 0.06**3 + neck_m**2 * 0.02 + fin[0] * fin[1] * fin[2]
     area_m2 = 6 * 0.06**2 - neck_m**2 + 4 * neck_m * 0.02 + 2 * (fin[0] + fin[1]) * fin[2]
     exact_m = volume_m3 / area_m2
-    assert boss.modulus_m > 1.1 * exact_m
+    # The border between the zones lies on a voxel face, not in the middle of the neck.
+    assert boss.modulus_m == pytest.approx(exact_m, rel=2 * CUBE_PAIR_RTOL)
+    # The modulus for a riser is on the safe side: at least that of the boss without the fin.
+    fin_m2 = 2 * (fin[0] + fin[1]) * fin[2]
+    without_fin_m = (volume_m3 - fin[0] * fin[1] * fin[2]) / (area_m2 - fin_m2)
     assert warning.value is not None
-    low_m = boss.modulus_m * (1.0 - warning.value)
-    assert low_m <= exact_m * (1.0 + CUBE_PAIR_RTOL)
-    assert exact_m < boss.modulus_m
+    assert warning.value > 1.1 * boss.modulus_m
+    assert warning.value > without_fin_m * (1.0 - CUBE_PAIR_RTOL)
 
 
 @pytest.mark.parametrize("spacing_m", [None, 0.004, 0.0025])

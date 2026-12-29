@@ -62,6 +62,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
@@ -217,6 +218,7 @@ _FINER_SPACING_QUANTITIES = frozenset(
         UNRESOLVED_GAP_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        MODULUS_UNRESOLVED_WALLS_QUANTITY,
         HOT_SPOT_VOXELS_ACROSS_QUANTITY,
         HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     }
@@ -1305,6 +1307,21 @@ class FieldPanel(QDockWidget):
                 "surface has no voxel of the casting nearby and is not counted, so the modulus "
                 "can be up to {share} % lower. Give a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if (
+            warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY
+            and warning.value
+            and warning.valid_max is not None
+        ):
+            return self.tr(
+                "Size a riser from {without} mm or more, not from the solidification modulus "
+                "V/A = {modulus} mm: {share} % of the cooling surface is on walls that the voxel "
+                "grid does not resolve, and a thick part beside them freezes later than V/A says. "
+                "Give a finer voxel spacing."
+            ).format(
+                without=self.mm(warning.value),
+                modulus=self.mm(warning.valid_max),
+                share=self.number(f"{100.0 * (1.0 - warning.valid_max / warning.value):.1f}"),
+            )
         if (
             warning.quantity == MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY
             and warning.value is not None
