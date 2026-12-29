@@ -19,7 +19,7 @@ from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.feeding import feeding_routes
 from mrfoundry.analysis.feeding_convergence import compare_feeding_routes
 from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
-from mrfoundry.analysis.hot_spots import zone_moduli
+from mrfoundry.analysis.hot_spots import max_radius_shortfall_m, zone_moduli
 from mrfoundry.analysis.modulus import casting_modulus
 from mrfoundry.assistant import answering, read_tools
 from mrfoundry.assistant.answer_references import resolve_answer
@@ -1149,7 +1149,7 @@ def _log_with_radii(
     context = _with_analyses(dumbbell, *(analysis for _ in shortfalls_m))
     log = CallLog()
     for number, shortfall_m in enumerate(shortfalls_m, 1):
-        monkeypatch.setattr(read_tools, "_max_radius_shortfall_m", lambda _, m=shortfall_m: m)
+        monkeypatch.setattr(read_tools, "max_radius_shortfall_m", lambda _, m=shortfall_m: m)
         execute(read_only_registry(), log, context, "feeding_zones", {"analysis_number": number})
     return log
 
@@ -1197,7 +1197,7 @@ def test_the_bound_of_a_radius_uses_all_three_voxel_edges() -> None:
     grid = VoxelGrid(np.ones((2, 2, 2), dtype=bool), (0.0, 0.0, 0.0), (0.002, 0.003, 0.006))
     values = np.ones((2, 2, 2))
     field = DistanceField(grid, values, np.dtype(np.float32), DistanceReference.SURFACE)
-    assert read_tools._max_radius_shortfall_m(field) == pytest.approx(0.0035)  # sqrt(49) / 2
+    assert max_radius_shortfall_m(field) == pytest.approx(0.0035)  # sqrt(49) / 2
 
 
 def test_the_bound_of_a_radius_is_not_rounded_onto_a_number_of_the_engineer(

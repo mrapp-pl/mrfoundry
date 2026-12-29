@@ -489,6 +489,7 @@ __all__ = [
     "ZoneConnection",
     "difference_rounding_m",
     "find_hot_spots",
+    "max_radius_shortfall_m",
     "zone_moduli",
 ]
 
@@ -767,6 +768,17 @@ class HotSpotAnalysis:
             "connections": [connection.to_provenance() for connection in self.connections],
             "warnings": [warning_provenance(w) for w in self.warnings],
         }
+
+
+def max_radius_shortfall_m(field: DistanceField) -> float | None:
+    """The most by which :attr:`HotSpot.inscribed_radius_m` can be below the true radius.
+
+    Half a voxel diagonal on a field measured to the surface, where the radius is never too large.
+    ``None`` on another field: the radius can then be too large as well, and no bound is known.
+    """
+    if field.reference is not DistanceReference.SURFACE:
+        return None
+    return math.hypot(*field.grid.spacing_m) / 2.0
 
 
 class _UnionFind:
