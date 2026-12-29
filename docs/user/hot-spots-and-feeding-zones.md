@@ -144,6 +144,13 @@ through its first: the faces inside the metal do not cool. Before modulus method
 counted, and the modulus was too small. The import warns about such a body, because its volume is
 wrong.
 
+Voids that overlap or touch, such as a cavity drawn from two shells, cool the metal around them only.
+Two voids that touch on a curved face whose facets do not match are an exception, as for bodies: the
+narrow slits between the facets count in part.
+Before modulus method version 14 the surface of one void inside the other counted too: a void of 30 mm
+radius drawn twice in a cube of 100 mm, one copy turned by 90°, gave a cooling area that was 16 % too
+large and a modulus that was too small.
+
 The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
 between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
 surface has no voxel near it and is missing from the cooling area, so the modulus is too large. The

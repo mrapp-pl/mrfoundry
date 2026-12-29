@@ -453,7 +453,9 @@ class MaterialBoundary:
     The same holds for the faces of a shell that runs through itself, inside its own metal; a
     single shell is only tested when ``self_crossing`` flags it. In a void that runs through
     itself, the faces of one part inside the other have no material on either side: they are not on
-    the boundary either (issue #2519). Otherwise every point of a single shell is on the boundary.
+    the boundary either (issue #2519). The same holds for the faces of a void inside another void,
+    or where two voids touch (issue #2685). Every point of a single shell that does not run through
+    itself is on the boundary.
     So it is for a mesh that is not consistently oriented, whose shells do not tell the material
     side: the parity rule then decides, and :class:`ParitySurface` tells where the surface
     separates.
@@ -484,16 +486,28 @@ class MaterialBoundary:
         self._mesh = mesh
         self._structure = structure
         self._single_use = single_use
-        # The voids that run through themselves.
-        self._crossed_voids = np.array(
-            [
-                self_crossing is not None
-                and bool(self_crossing[k])
-                and shell.role is ShellRole.VOID
-                for k, shell in enumerate(structure.shells)
-            ],
-            dtype=bool,
-        )
+        self._self_crossing = self_crossing
+
+    @cached_property
+    def _doubtful_voids(self) -> NDArray[np.bool_]:
+        """The voids that run through themselves, or that another void overlaps or touches,
+        judged by the bounding boxes: behind their faces can be a void too."""
+        shells = self._structure.shells
+        voids = np.array([shell.role is ShellRole.VOID for shell in shells], dtype=bool)
+        doubtful = np.zeros(len(shells), dtype=bool)
+        if self._self_crossing is not None:
+            doubtful |= voids & self._self_crossing
+        index = np.flatnonzero(voids)
+        if len(index) < 2:
+            return doubtful
+        corners = [self._mesh.vertices_m[self._mesh.faces[shells[k].face_indices]] for k in index]
+        low = np.array([part.min(axis=(0, 1)) for part in corners])
+        high = np.array([part.max(axis=(0, 1)) for part in corners])
+        reach_m = self._mesh.contact_tolerance_m
+        for row, k in enumerate(index):
+            near = np.all((low <= high[row] + reach_m) & (low[row] <= high + reach_m), axis=1)
+            doubtful[k] |= np.count_nonzero(near) > 1  # it is near itself
+        return doubtful
 
     @cached_property
     def _weights(self) -> NDArray[np.int8] | None:
@@ -537,6 +551,48 @@ class MaterialBoundary:
         weights = self._weights
         if weights is None or len(points) == 0:
             return np.ones(len(points), dtype=bool)
+        off = self._off_the_material(points, face_index, weights)
+        count = self._material_count(off)
+        boundary: NDArray[np.bool_] = count <= 0
+        # The other side of the triangle can lie in a void too: in a part that crosses this one, or
+        # in one that ends on it, of the same void or of another one.
+        near_void = self._doubtful_voids[self._structure.face_shell[face_index]]
+        doubtful = np.flatnonzero(near_void & (count <= 0))
+        if len(doubtful):
+            behind = 2.0 * points[doubtful] - off[doubtful]
+            boundary[doubtful] = self._material_count(behind) > 0
+        return boundary
+
+    def between_voids(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """Whether each point lies on a face of a void with no material on either side, because
+        the same void or another one lies behind it too. The arguments are those of a call.
+
+        Only voids that overlap or touch, or run through themselves, can have such faces. A face of
+        a void inside a second body has material on both sides and is none.
+        """
+        points = np.asarray(points_m, dtype=np.float64)
+        between = np.zeros(len(points), dtype=bool)
+        weights = self._weights
+        if weights is None:
+            return between
+        asked = np.flatnonzero(self._doubtful_voids[self._structure.face_shell[face_index]])
+        if len(asked) == 0:
+            return between
+        off = self._off_the_material(points[asked], face_index[asked], weights)
+        empty = self._material_count(off) <= 0
+        asked, off = asked[empty], off[empty]
+        between[asked] = self._material_count(2.0 * points[asked] - off) <= 0
+        return between
+
+    def _off_the_material(
+        self,
+        points: NDArray[np.float64],
+        face_index: NDArray[np.int64],
+        weights: NDArray[np.int8],
+    ) -> NDArray[np.float64]:
+        """The points moved off their triangles by the contact tolerance, away from the material."""
         triangles = self._mesh.vertices_m[self._mesh.faces[face_index]]
         normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
         lengths = np.linalg.norm(normals, axis=1)
@@ -544,17 +600,8 @@ class MaterialBoundary:
         # A ray that crosses a triangle against its normal adds its weight to the material
         # count, so the material lies behind the normal times the weight.
         away = weights[face_index][:, None] * normals / lengths[:, None]
-        off = points + self._mesh.contact_tolerance_m * away
-        count = self._material_count(off)
-        boundary: NDArray[np.bool_] = count <= 0
-        # The other side of the triangle can lie in the void too: in a part that crosses this one,
-        # or in one that ends on it.
-        crossed = self._crossed_voids[self._structure.face_shell[face_index]]
-        doubtful = np.flatnonzero(crossed & (count <= 0))
-        if len(doubtful):
-            behind = 2.0 * points[doubtful] - off[doubtful]
-            boundary[doubtful] = self._material_count(behind) > 0
-        return boundary
+        off: NDArray[np.float64] = points + self._mesh.contact_tolerance_m * away
+        return off
 
     def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
         count = np.zeros(len(points), dtype=np.int64)

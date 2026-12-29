@@ -4,7 +4,8 @@ A surface mesh with several closed shells (:mod:`mrfoundry.geometry.shells`) can
 triangles, or parts of triangles, that do not bound the material: where two bodies touch, the
 contact patch is there twice, once per body, and where bodies overlap, the part of each
 surface inside the other body is there too. The metal goes through those faces, so a distance
-to the surface of the casting must not see them.
+to the surface of the casting must not see them. The faces of a void inside another void, or
+where two voids touch, have no metal on either side (issue #2685): they are internal faces too.
 
 :func:`material_surface` returns the triangles without these *internal faces*. A triangle that
 lies partly inside, or partly against, another body is cut along the other surface and only
@@ -42,10 +43,10 @@ Where two overlapping bodies have coinciding faces with the material on the same
 flush with a side of the casting), both copies bound the material and both are returned: a
 distance does not change when a face is there twice.
 
-Not covered. Bodies that touch on a curved face have facets that do not match, with slits between
-them as deep as the chords of the facets, far above the contact tolerance. Both sides of such a
-slit are returned, in the middle of the metal: the triangles alone do not tell it from a real gap.
-:mod:`mrfoundry.mesh.shell_gaps` finds these cases for a voxel grid.
+Not covered. Bodies, or voids, that touch on a curved face have facets that do not match, with slits
+between them as deep as the chords of the facets, far above the contact tolerance. Both sides of
+such a slit are returned, in the middle of the metal or of the void: the triangles alone do not tell
+it from a real gap. :mod:`mrfoundry.mesh.shell_gaps` finds these cases for a voxel grid.
 
 Where faces are cut or left out, the result is kept with the mesh (80 bytes per triangle of the
 result) and given again when the same mesh object is asked for once more.

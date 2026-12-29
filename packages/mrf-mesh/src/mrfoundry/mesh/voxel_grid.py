@@ -28,7 +28,7 @@ __all__ = [
 GENERATOR_NAME = "mrfoundry.mesh.voxel_center_material_count"
 """Name of the voxel fill method recorded in the provenance."""
 
-GENERATOR_VERSION = "21"
+GENERATOR_VERSION = "22"
 """Version of the voxel fill and layout method. Bump it whenever the same input and
 parameters would give a different grid, so that stored provenance stays meaningful."""
 
