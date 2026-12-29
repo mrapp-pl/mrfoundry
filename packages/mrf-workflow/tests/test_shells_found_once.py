@@ -2,14 +2,17 @@
 
 import importlib
 import pickle
+from pathlib import Path
 
 import numpy as np
 import pytest
 import trimesh
 
 from mrfoundry.geometry import SurfaceMesh, check_surface_mesh
+from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.workflow import analyze_casting_model
 from mrfoundry.workflow.hot_spots import analyze_hot_spots
+from mrfoundry.workflow.model_import import import_casting_model
 
 shells_module = importlib.import_module("mrfoundry.geometry.shells")
 
@@ -49,6 +52,18 @@ def test_the_check_the_analysis_and_the_zones_find_the_shells_once(
     zones = analyze_hot_spots(analyze_casting_model(mesh, 0.005), mesh)
     assert zones.moduli
     assert searched == [12 * bodies]
+
+
+def test_a_command_finds_the_shells_of_the_model_file_once(
+    tmp_path: Path, searched: list[int]
+) -> None:
+    # The import checks the surface and then makes a mesh with the unit and the file in it.
+    trimesh.creation.box((200.0, 50.0, 50.0)).export(tmp_path / "bar.stl")
+    registry = ReaderRegistry([StlReader()])
+    mesh = import_casting_model(tmp_path / "bar.stl", source_unit="mm", registry=registry).mesh
+    assert mesh.provenance is not None
+    analyze_hot_spots(analyze_casting_model(mesh, 0.005), mesh)
+    assert searched == [12]
 
 
 def test_a_mesh_sent_to_another_process_is_searched_once(searched: list[int]) -> None:

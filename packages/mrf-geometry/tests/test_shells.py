@@ -25,6 +25,7 @@ from mrfoundry.geometry.shells import (
     find_shells,
     on_material_boundary,
     overlapping_shells,
+    share_known_shells,
 )
 
 Part = tuple[np.ndarray, np.ndarray]
@@ -1590,3 +1591,13 @@ def test_kept_shells_are_not_used_once_the_mesh_can_change() -> None:
     mesh.vertices_m.setflags(write=True)
     mesh.vertices_m[:] *= 2.0
     assert find_shells(mesh).shells[0].volume_m3 == pytest.approx(8.0 * before)
+
+
+def test_shells_are_shared_only_between_meshes_with_the_same_arrays() -> None:
+    box = trimesh.creation.box((1.0, 1.0, 1.0))
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+    other = SurfaceMesh.from_arrays(2.0 * box.vertices, box.faces)
+    find_shells(mesh)
+    with pytest.raises(ValueError, match="share"):
+        share_known_shells(mesh, other)
+    assert find_shells(other).shells[0].volume_m3 == pytest.approx(8.0)

@@ -244,6 +244,15 @@ def _known_shells(mesh: SurfaceMesh) -> ShellStructure | None:
     return _KNOWN.get(mesh) if _is_read_only(mesh) else None
 
 
+def share_known_shells(mesh: SurfaceMesh, other: SurfaceMesh) -> None:
+    """Keep the shells that are known of a mesh for another mesh with the same arrays, too."""
+    if other.vertices_m is not mesh.vertices_m or other.faces is not mesh.faces:
+        raise ValueError("the two meshes do not share their arrays")
+    known = _known_shells(mesh)
+    if known is not None:
+        _KNOWN[other] = known
+
+
 def _is_read_only(mesh: SurfaceMesh) -> bool:
     return not (mesh.vertices_m.flags.writeable or mesh.faces.flags.writeable)
 
