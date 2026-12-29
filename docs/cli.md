@@ -323,9 +323,9 @@ When the cell limit set the spacing, the hints say that a finer one is not possi
 With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
 for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
 all when both options were given. The exception is an estimate that is unreliable only because a
-section next to a thicker one is not counted as a wall, or because of a narrow place that is named
-with its thickness and coordinates, with no warning about too few voxels. A finer spacing often does
-not remove that warning, so the hint says to keep `--spacing-mm` and to add the thickness of the
+section next to a thicker one is not counted as a wall, or because of a narrow place that has
+enough voxels across it, with no warning about too few voxels. A finer spacing often does not remove
+that warning, so the hint says to keep `--spacing-mm` and to add the thickness of the
 section or place with `--thinnest-wall-mm`, if it matters. Without `--spacing-mm` a section or
 place with enough voxels across it brings no hint: the warning then says that the grid resolves the
 section, or is fine enough at the place.

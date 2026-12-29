@@ -572,6 +572,21 @@ def test_a_narrow_place_alone_is_answered_by_its_thickness(project_of: ProjectOf
     assert "warning:" not in done.stderr
 
 
+@pytest.mark.parametrize(
+    ("spacing_mm", "hint"), [("2", FINER_SPACING_OR_WALL_INSTEAD), ("1.6", ADD_SECTION_THICKNESS)]
+)
+def test_the_hint_about_a_narrow_place_asks_for_the_spacing_it_needs(
+    project_of: ProjectOf, spacing_mm: str, hint: str
+) -> None:
+    """7 mm over a groove have 3.5 voxels of 2 mm, and 4.4 of 1.6 mm. Its thickness alone would
+    leave the grid of 2 mm as it is."""
+    project = project_of("groove.stl", _write_grooved_block_mm, "--unit", "mm")
+    done = _mrf("analyze", project, "--spacing-mm", spacing_mm, "--no-field")
+    assert done.returncode == 0, done.stderr
+    assert "the metal is only about 7 mm thick at (" in done.stderr
+    assert _hint(done.stderr) == f"hint: {hint}"
+
+
 def test_a_resolved_section_does_not_hide_the_hint_about_a_narrow_place(
     project_of: ProjectOf,
 ) -> None:

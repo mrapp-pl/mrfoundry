@@ -363,9 +363,9 @@ def _print_analysis_notes(
 
     ``args`` is the command line, ``None`` for one without grid options. With ``--spacing-mm``
     the grid comes from that value alone, so a thinnest wall helps only instead of it. The
-    exception is a section next to a thicker one that has enough voxels: a finer spacing often
-    does not remove that warning, and the thickness of the section does next to ``--spacing-mm``.
-    Without ``--spacing-mm`` such a section needs no hint: its thickness would change the grid,
+    exception is a section next to a thicker one, or a narrow place, that has enough voxels: a finer
+    spacing often does not remove that warning, and its thickness does next to ``--spacing-mm``.
+    Without ``--spacing-mm`` neither needs a hint: the thickness would change the grid,
     which the warning calls fine enough.
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
@@ -486,8 +486,11 @@ def _print_analysis_notes(
                 "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
                 "--spacing-mm"
             )
-        elif not doubts & coarse_grid_quantities:
-            # Only HIDDEN_SECTION_QUANTITY and NARROW_PLACE_QUANTITY are left.
+        elif not doubts & coarse_grid_quantities and not any(
+            w.quantity == NARROW_PLACE_QUANTITY and not w.message.endswith(PLACE_RESOLVED)
+            for w in record.warnings
+        ):
+            # Only a section, or a place that has enough voxels of the given spacing across it.
             remedy = (
                 "if the thinner section or place matters, keep --spacing-mm and add its "
                 "thickness with --thinnest-wall-mm"
