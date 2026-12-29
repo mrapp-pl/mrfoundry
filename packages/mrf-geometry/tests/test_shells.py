@@ -1498,10 +1498,10 @@ def test_box_pairs_come_once_each(
     rng = np.random.default_rng(7)
 
     def boxes() -> np.ndarray:
-        corner = rng.random((40, 3))
+        corner = rng.random((150, 3))
         # Small and large ones, some flat or thin along an axis.
-        sides = rng.random((40, 3)) ** rng.choice([1.0, 8.0], (40, 3))
-        sides *= rng.choice([1.0, 0.1, 0.0], (40, 3))
+        sides = rng.random((150, 3)) ** rng.choice([1.0, 8.0], (150, 3))
+        sides *= rng.choice([1.0, 0.1, 0.0], (150, 3))
         return np.stack([corner, corner + sides], axis=1)
 
     total = 0
@@ -1518,7 +1518,7 @@ def test_box_pairs_come_once_each(
         expected = np.argwhere(meet.all(axis=2)).tolist()
         assert sorted(found) == [tuple(pair) for pair in expected]
         total += len(expected)
-    assert total > 300
+    assert total > 500
 
 
 def test_box_pairs_with_boxes_that_share_no_grid_cell() -> None:
