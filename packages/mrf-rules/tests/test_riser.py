@@ -17,7 +17,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from mrfoundry.core.validity import ValidityRange, WarningCode
+from mrfoundry.core.validity import Result, ValidityRange, WarningCode
 from mrfoundry.rules.riser import (
     CHVORINOV_EXPONENT_QUANTITY,
     FEED_EFFICIENCY_QUANTITY,
@@ -715,6 +715,24 @@ def test_the_volumes_of_the_warning_have_no_needless_digits() -> None:
     # A riser just too small: the volume it needs does not read as the one it has.
     assert "needs at least 0.0025 m3" in message(0.0025 * (1 - 1e-8))
     assert "0.000749999" in message(0.0025 * (1 - 1e-8))
+
+
+def test_the_volume_that_the_warning_names_is_enough() -> None:
+    def check(riser_volume_m3: float) -> Result[FeedVolumeCheck]:
+        return riser_feed_volume_check(
+            riser_volume_m3,
+            0.2636121050707155,
+            feed_efficiency=0.8819824761466344,
+            feed_efficiency_source_keys=KEY,
+            shrinkage=0.1,
+            shrinkage_source_keys=OTHER_KEY,
+        )
+
+    # 0.1 * 0.2636121... / (0.8819825... - 0.1) = 0.03371074; 0.0337107 would not be enough.
+    (warning,) = check(0.029).warnings
+    assert "needs at least 0.0337108 m3" in warning.message
+    assert check(0.0337108).value.sufficient
+    assert not check(0.0337107).value.sufficient
 
 
 def test_minimum_riser_volume_is_the_balance_point() -> None:

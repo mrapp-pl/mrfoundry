@@ -8,6 +8,7 @@ from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from mrfoundry.core.limit_text import (
+    at_least_text,
     distinct_texts,
     outside_limit_texts,
     percent_above_limit_text,
@@ -169,6 +170,14 @@ def test_compared_numbers_have_as_many_digits_as_they_need(
     values: tuple[float, ...], texts: tuple[str, ...]
 ) -> None:
     assert distinct_texts(*values) == texts
+
+
+@pytest.mark.parametrize(
+    ("minimum", "text"),
+    [(0.0025, "0.0025"), (0.0337107401, "0.0337108"), (1234561.0, "1234570"), (1e-7, "0.0000001")],
+)
+def test_a_minimum_is_rounded_up(minimum: float, text: str) -> None:
+    assert at_least_text(minimum) == text
 
 
 @pytest.mark.parametrize(

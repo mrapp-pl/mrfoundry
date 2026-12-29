@@ -42,7 +42,7 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from mrfoundry.core.limit_text import distinct_texts, value_text
+from mrfoundry.core.limit_text import at_least_text, distinct_texts, value_text
 from mrfoundry.core.validity import (
     Result,
     RuleWarning,
@@ -666,9 +666,7 @@ def riser_feed_volume_check(
                 f"{value_text(beta, efficiency)}"
             )
         else:
-            # Never as the volume it has, which is not enough.
-            minimum_text, _ = distinct_texts(minimum, riser_volume)
-            remedy = f"the riser needs at least {minimum_text} m3"
+            remedy = f"the riser needs at least {at_least_text(minimum)} m3"
         available_text, required_text = distinct_texts(available, required)
         warnings.append(
             RuleWarning(

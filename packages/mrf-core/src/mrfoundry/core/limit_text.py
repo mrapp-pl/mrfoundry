@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import math
 import re
-from decimal import Decimal
+from decimal import ROUND_CEILING, Context, Decimal
 from typing import Final, Literal
 
 from mrfoundry.core.units import format_significant
 
 __all__ = [
+    "at_least_text",
     "distinct_texts",
     "outside_limit_texts",
     "percent_above_limit_text",
@@ -65,6 +66,12 @@ def distinct_texts(*values: float) -> tuple[str, ...]:
         if len({Decimal(text) for text in texts}) >= len(set(values)):
             return texts
     return tuple(format_significant(value, _ALL_DIGITS) for value in values)
+
+
+def at_least_text(minimum: float) -> str:
+    """A calculated minimum with six significant digits, rounded up, so that the text is enough."""
+    rounded = Context(prec=_USUAL_DIGITS, rounding=ROUND_CEILING).create_decimal(repr(minimum))
+    return format_significant(float(rounded))
 
 
 def value_text(value: float, *limits: float) -> str:
