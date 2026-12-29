@@ -1549,7 +1549,8 @@ wrote cube.h5
   `mrf solidify ... | tee log`, because a Ctrl-C in the terminal ends `tee` as well; `tee -i` goes on.
 - **`casting:` and `body ...:`** give the time and the volume of each metal body. Two risers in one
   model file, or a whole gating system, are one body with one time, that of the last of them: give each
-  riser a table `[[bodies]]` of its own. Chills, sleeves and cores have no line. The volume counts the
+  riser a table `[[bodies]]` of its own. For a riser file with several bodies, a `warning:` before the
+  run says so. Chills, sleeves and cores have no line. The volume counts the
   voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
 - **`note on body ...:`** comes for each riser that was solid before the last voxel of the casting. It
   compares the calculated times, without a threshold, and is no verdict: another riser may feed the
