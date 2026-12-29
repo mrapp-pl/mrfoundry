@@ -113,6 +113,10 @@ as a latent heat in kJ/kg instead of J/kg, changes the time as much as a wrong t
 warning names it. Correct it in the profile. Of a table only the lowest and highest value and the range of
 temperatures are shown, so check its points in the profile.
 
+The estimate computes the first steps of the run, so it can itself take up to about as much memory as the
+run. For a large casting or a small `spacing_m`, add `--max-memory-mb` with the memory that you can spare,
+in MB: the command then stops with a message before it takes more.
+
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
 

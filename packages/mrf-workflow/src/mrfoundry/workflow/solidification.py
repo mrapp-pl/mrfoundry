@@ -37,14 +37,20 @@ Estimate
 
 The *time steps* follow from the step limit and the end time: an upper bound when the run may stop
 earlier because all metal is solid. The *memory* is that of the solver with the native step
-(:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), checked before
-any of it is taken, of the body numbers of the metal cells, which the domain holds already, and of
-the observers. Each observer says how much it holds at most (:class:`EstimatedObserver`). The sum
-is as a rule somewhat too high, because the solver and the observers do not need their most at the
-same time. The *duration* is measured: the first :data:`TRIAL_STEPS` steps are computed without
-observers, timed and thrown away. An observer with a method ``step_duration_s(domain)``, such as
+(:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), of the body
+numbers of the metal cells, which the domain holds already, and of the observers. Each observer says
+how much it holds at most (:class:`EstimatedObserver`). The sum is as a rule somewhat too high,
+because the solver and the observers do not need their most at the same time. The *duration* is
+measured: the first :data:`TRIAL_STEPS` steps are computed without observers, timed and thrown away.
+An observer with a method ``step_duration_s(domain)``, such as
 :class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
 others is not counted. The duration depends on the machine and on what else runs on it.
+
+The preparation takes memory too, up to about as much as the run: the first steps hold the fields of
+the whole domain. So a run above ``max_memory_bytes`` is refused as early as that is known: before a
+pass of the grid of the casting that could take more
+(:data:`~mrfoundry.mesh.generate.PEAK_BYTES_PER_CELL`), before the cells of the domain are filled,
+and before the first steps are timed.
 
 Time step
 ---------
@@ -169,6 +175,7 @@ from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.generate import (
     CELL_LIMIT_QUANTITY,
     MAX_CELLS,
+    PEAK_BYTES_PER_CELL,
     WALL_ESTIMATE_QUANTITY,
     finer_spacing_possible,
 )
@@ -543,8 +550,10 @@ class RunEstimate:
     limit.
 
     Attributes:
-        cells: cells of the domain.
-        metal_cells: those of them that hold metal.
+        cells: cells of the domain. When a run is refused for the grid of the casting alone, the
+            cells of this grid and the memory that it takes to make it.
+        metal_cells: those of them that hold metal; ``None`` in an estimate that refuses the run
+            before they are known.
         memory_bytes: peak memory of the run with its observers.
         time_step_s: length of a time step.
         time_steps: number of time steps up to the end time.
@@ -555,7 +564,7 @@ class RunEstimate:
     """
 
     cells: int
-    metal_cells: int
+    metal_cells: int | None
     memory_bytes: int
     time_step_s: float | None = None
     time_steps: int | None = None
@@ -637,13 +646,17 @@ class RunRefusedError(ValueError):
     """
 
     def __init__(
-        self, estimate: RunEstimate, exceeded: Sequence[str], settings: RunSettings
+        self,
+        estimate: RunEstimate,
+        exceeded: Sequence[str],
+        settings: RunSettings,
+        remedy: str | None = None,
     ) -> None:
         self.estimate = estimate
         self.exceeded = tuple(exceeded)
         super().__init__(
             f"the solidification run was not started: {'; '.join(exceeded)}. "
-            f"{_remedy(estimate, settings)}{_early_stop(estimate, settings)}"
+            f"{remedy or _remedy(estimate, settings)}{_early_stop(estimate, settings)}"
         )
 
 
@@ -1214,6 +1227,7 @@ def prepare_solidification(
             inputs.spacing_m,
             thinnest_wall_m=inputs.thinnest_wall_m,
             max_cells=limits.max_cells,
+            check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs.settings),
         )
     except CellLimitError as error:
         if inputs.spacing_m is None:
@@ -1236,6 +1250,11 @@ def prepare_solidification(
         )
     stages.start(STAGE_MATERIAL_DOMAIN)
 
+    def check_memory(cells: int) -> None:
+        # Without the metal, the outputs and the observers.
+        memory = cells * _bytes_per_cell(update_step)
+        _refuse_above(RunEstimate(cells, None, memory), limits, inputs.settings)
+
     def domain_on(grid: GeneratedVoxelGrid) -> GeneratedMaterialDomain:
         return generate_material_domain(
             domain_bodies,
@@ -1247,6 +1266,7 @@ def prepare_solidification(
             mold_above_open_top_m=inputs.mold_above_open_top_m,
             max_cells=limits.max_cells,
             finer_possible=source != "cell_limit",
+            check_cell_count=check_memory,
         )
 
     too_large: CellLimitError | None = None
@@ -1379,6 +1399,7 @@ def _finer_grid(
         thinnest_wall_m=inputs.thinnest_wall_m,
         max_cells=limits.max_cells,
         finer_possible=source != "cell_limit",
+        check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs.settings),
     )
     # A section that is not counted as a wall matters for the spacing only. On a fine grid that is
     # every small difference in thickness, as of a draft.
@@ -2198,6 +2219,22 @@ def _estimate(
     )
     _refuse_above(estimate, limits, inputs.settings)
     return estimate, trial.input_warnings
+
+
+def _refuse_large_grid(cells: int, limits: RunLimits, settings: RunSettings) -> None:
+    """Refuse the run if a pass of the grid of the casting could go above the memory limit."""
+    memory = cells * PEAK_BYTES_PER_CELL
+    if limits.max_memory_bytes is not None and memory > limits.max_memory_bytes:
+        exceeded = (
+            f"the voxel grid of the casting alone has {cells} cells, and to make it takes up to "
+            f"{memory} bytes of memory, above the limit of {limits.max_memory_bytes} bytes"
+        )
+        raise RunRefusedError(
+            RunEstimate(cells, None, memory),
+            [exceeded],
+            settings,
+            remedy="A coarser spacing_m takes less memory",
+        )
 
 
 def _bytes_per_cell(update_step: UpdateStepFactory) -> int:

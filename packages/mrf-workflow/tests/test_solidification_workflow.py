@@ -53,8 +53,11 @@ from mrfoundry.mesh import (
     DomainBody,
     MaterialCategory,
     MaterialDomain,
+    generate,
     generate_material_domain,
     generate_voxel_grid,
+    material_domain,
+    voxelization,
 )
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.project import AnalysisWarning, MoldOrientation, load_project, save_project
@@ -2202,6 +2205,79 @@ def test_a_run_above_the_memory_limit_is_refused_before_a_step() -> None:
             CUBE.mesh, inputs(), limits=RunLimits(max_memory_bytes=1000), update_step=no_step
         )
     assert caught.value.estimate.time_steps is None
+
+
+def test_a_memory_limit_refuses_a_large_grid_before_it_is_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[int] = []
+    fill = voxelization.fill_material
+
+    def counted(triangles_m: Any, layout: Any, *args: Any, **kwargs: Any) -> Any:
+        made.append(layout.cell_count)
+        return fill(triangles_m, layout, *args, **kwargs)
+
+    monkeypatch.setattr(generate, "fill_material", counted)
+    limit = 41 * 10**5
+    # 0.6 m / 0.01 m and an empty layer on each side.
+    cube = t0.cube(0.6).mesh
+    with pytest.raises(
+        RunRefusedError, match="grid of the casting alone has 238328 cells"
+    ) as caught:
+        prepare_solidification(cube, inputs(), limits=RunLimits(max_memory_bytes=limit))
+    assert made == []
+    assert "A coarser spacing_m takes less memory" in str(caught.value)
+    assert caught.value.estimate.cells == 62**3
+    assert caught.value.estimate.memory_bytes == 41 * 62**3
+    assert caught.value.estimate.metal_cells is None
+    # The automatic spacing starts coarse and is refused at the first pass that is too large.
+    wall = box((0.0, 0.0, 0.0), (0.4, 0.4, 0.004))
+    with pytest.raises(RunRefusedError, match="grid of the casting alone"):
+        prepare_solidification(
+            wall, inputs(spacing_m=None), limits=RunLimits(max_memory_bytes=limit)
+        )
+    assert all(41 * cells <= limit for cells in made)
+
+
+def test_a_memory_limit_refuses_a_domain_before_it_is_filled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def never(*_: Any) -> None:
+        raise AssertionError("the domain was filled")
+
+    monkeypatch.setattr(material_domain, "_paint", never)
+    # The grid of the casting has 6 cells on a side, the domain 64.
+    with pytest.raises(RunRefusedError, match="memory for 262144 cells") as caught:
+        prepare_solidification(
+            CUBE.mesh, inputs(sand_thickness_m=0.3), limits=RunLimits(max_memory_bytes=10**7)
+        )
+    assert caught.value.estimate.memory_bytes == 262_144 * module.NATIVE_RUN_BYTES_PER_CELL
+    assert "less sand" in str(caught.value)
+
+
+def test_a_memory_limit_that_the_run_keeps_does_not_change_the_grid() -> None:
+    wall = box((0.0, 0.0, 0.0), (0.1, 0.1, 0.02))
+    given = inputs(spacing_m=None)
+    free = prepare_solidification(wall, given)
+    held = prepare_solidification(
+        wall, given, limits=RunLimits(max_memory_bytes=free.estimate.memory_bytes)
+    )
+    assert held.estimate.cells == free.estimate.cells
+    assert held.domain.domain.spacing_m == free.domain.domain.spacing_m
+
+
+def test_the_preparation_takes_less_memory_than_the_run() -> None:
+    """The trial holds the states of the run, and the step limit works on a part of the grid."""
+    tracemalloc.start()
+    try:
+        prepared = prepare_solidification(
+            t0.cube(0.6).mesh,
+            inputs(sand_thickness_m=0.3, settings=RunSettings(end_time_s=10.0)),
+        )
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 0.7 * prepared.estimate.memory_bytes
 
 
 def test_a_time_step_of_the_caller_is_named_as_the_reason() -> None:

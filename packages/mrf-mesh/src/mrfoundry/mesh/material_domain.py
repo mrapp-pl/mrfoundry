@@ -1334,6 +1334,7 @@ def generate_material_domain(
     mold_above_open_top_m: float | None = None,
     max_cells: int = MAX_CELLS,
     finer_possible: bool = True,
+    check_cell_count: Callable[[int], None] | None = None,
 ) -> GeneratedMaterialDomain:
     """Build the casting and mold domain of a solidification run (see the module docstring).
 
@@ -1356,6 +1357,8 @@ def generate_material_domain(
         max_cells: Software limit on the number of cells of the domain; an integer.
         finer_possible: ``False`` when a cell limit set the spacing of ``lattice``: the warnings
             about how well it resolves the bodies then do not advise a finer one.
+        check_cell_count: called with the number of cells of a domain within ``max_cells`` before
+            its cells are filled, for example to refuse it for its memory; raises to stop.
 
     Returns:
         The domain with its bodies, interface areas and warnings.
@@ -1440,6 +1443,8 @@ def generate_material_domain(
     if mold_height is not None:
         remedy = "less sand, a smaller mold_above_open_top_m (it is in meters)"
     _check_cell_limit(shape, max_cells, "the domain", remedy)
+    if check_cell_count is not None:
+        check_cell_count(math.prod(shape))
 
     layout = grid.layout(low, shape)
     ids = np.zeros(layout.shape, dtype=np.uint8)
