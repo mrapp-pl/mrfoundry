@@ -380,6 +380,7 @@ def test_no_free_text_of_the_project_is_given_as_one_of_the_program(unturned: To
         risers=SelectedRisers((1,), forged, math.hypot(*forged.spacing_m)),
     )
     marked = 0
+    refused = set()
     for definition in read_only_registry().definitions():
         log = CallLog()
         result = answer_question(
@@ -399,6 +400,8 @@ def test_no_free_text_of_the_project_is_given_as_one_of_the_program(unturned: To
             max_turns=2,
             max_tool_calls=1,
         )
+        if log.records[0].error is not None:
+            refused.add(definition["name"])
         for warning in log.records[0].warnings:
             if "EVIL" in warning.model_dump_json() or "pour now" in warning.message:
                 assert warning.from_project, definition["name"]
@@ -408,6 +411,8 @@ def test_no_free_text_of_the_project_is_given_as_one_of_the_program(unturned: To
             if "EVIL" in part.text or "pour now" in part.text:
                 assert part.text.startswith("Warning stored in the project"), definition["name"]
     assert marked
+    # They need a density and a mold. A new tool must give a result here.
+    assert refused == {"casting_mass", "gating_calculation"}
 
 
 def _about_the_surface(warnings: tuple[LoggedWarning, ...]) -> str:
