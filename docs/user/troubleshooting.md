@@ -579,9 +579,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   the window had it open. The app leaves that file as it is (`_project_replaced_text` in
   `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
 - **What to do:** if the window lists analyses, only the window still holds them. Use **File > Save
-  as...** with a new file name: the new file holds them, and the window goes on with it, so analyze
-  again there. "Analyses not merged" then says that the analyses of the other casting model are not
-  in the new file; that is expected. **File > Save** does not help, see [the next
+  as...** with a new file name: the new file holds them, and the window goes on with it. Right after
+  this save, "Analyses not merged" says that the analyses of the other casting model are not in the
+  new file; that is expected. Then analyze again. **File > Save** does not help, see [the next
   entry](#save-says-the-file-holds-another-casting-model). Opening the project again without **Save
   as...** shows the other casting model and drops the analyses of the window without a question.
   Without analyses in the window, open the project again to work with the other casting model.

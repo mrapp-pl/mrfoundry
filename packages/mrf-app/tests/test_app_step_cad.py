@@ -630,3 +630,10 @@ def test_export_step_refuses_a_project_file_replaced_after_loading(
     assert ("Reopen it, then export again." in text) == (not analyzed)
     assert not (tmp_path / "out.step").exists()
     assert window.export_step_action.isEnabled()
+    if analyzed:  # the advice of the dialog works
+        assert window.save_project_as(tmp_path / "kept.mrcast")
+        _finish_job(window)
+        assert window.export_step(tmp_path / "out.step")
+        _finish_job(window)
+        assert [title for title, _text in warnings_shown[1:]] == ["Analyses not merged"]
+        assert (tmp_path / "out.step").read_bytes().startswith(b"ISO-10303-21;")
