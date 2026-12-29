@@ -1,0 +1,144 @@
+"""Shapes in mm: each entry (class, name, builder) ; builder -> (list of solids, t_lo, t_hi, witness)"""
+import math
+from OCP.gp import gp_Pnt,gp_Dir,gp_Ax2,gp_Vec,gp_Trsf
+from OCP.BRepPrimAPI import *
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut,BRepAlgoAPI_Fuse
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon,BRepBuilderAPI_MakeFace
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopAbs import TopAbs_EDGE
+from OCP.TopoDS import TopoDS
+from OCP.BRepBndLib import BRepBndLib
+from OCP.Bnd import Bnd_Box
+def box(x0,y0,z0,x1,y1,z1): return BRepPrimAPI_MakeBox(gp_Pnt(x0,y0,z0),gp_Pnt(x1,y1,z1)).Solid()
+def cyl(p,d,r,h): return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*p),gp_Dir(*d)),r,h).Solid()
+def cone(p,d,r1,r2,h): return BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(*p),gp_Dir(*d)),r1,r2,h).Solid()
+def sph(p,r): return BRepPrimAPI_MakeSphere(gp_Pnt(*p),r).Solid()
+def tor(p,d,R,r): return BRepPrimAPI_MakeTorus(gp_Ax2(gp_Pnt(*p),gp_Dir(*d)),R,r).Solid()
+def cut(a,*bs):
+    for b in bs: a=BRepAlgoAPI_Cut(a,b).Shape()
+    return a
+def fuse(a,*bs):
+    for b in bs: a=BRepAlgoAPI_Fuse(a,b).Shape()
+    return a
+def prism(pts,v):
+    m=BRepBuilderAPI_MakePolygon()
+    for p in pts: m.Add(gp_Pnt(*p))
+    m.Close()
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(m.Wire()).Face(),gp_Vec(*v)).Shape()
+def fillet(s,r,pred):
+    f=BRepFilletAPI_MakeFillet(s); e=TopExp_Explorer(s,TopAbs_EDGE); seen=[]
+    while e.More():
+        ed=TopoDS.Edge_s(e.Current()) if hasattr(TopoDS,'Edge_s') else TopoDS.Edge(e.Current())
+        if not any(ed.IsSame(q) for q in seen):
+            seen.append(ed); b=Bnd_Box(); BRepBndLib.Add_s(ed,b); 
+            if pred([b.CornerMin().X(),b.CornerMin().Y(),b.CornerMin().Z(),b.CornerMax().X(),b.CornerMax().Y(),b.CornerMax().Z()]): f.Add(r,ed)
+        e.Next()
+    return f.Shape()
+S=[]
+def add(c,n,shape,lo,hi=None,w=None):
+    S.append((c,n,shape if isinstance(shape,list) else [shape],lo,hi if hi else lo,w))
+Z=(0,0,1)
+def blk(a,b,c): return box(0,0,0,a,b,c)
+# A blind flat holes (drilled from the top, floor f), x,y position off centre
+for a,b,c,d,f in [(60,60,30,10,5),(100,100,40,6,4),(200,200,40,4,3),(200,200,30,3,3),(300,200,40,8,5),(150,150,50,20,8),(120,80,25,5,2),(200,150,60,12,15),(100,100,30,8,20),(250,250,50,5,8)]:
+    x,y=.37*a,.44*b
+    add('A flat hole',f'{a}x{b}x{c} d{d} floor{f}',lambda a=a,b=b,c=c,d=d,f=f,x=x,y=y:cut(blk(a,b,c),cyl((x,y,f),Z,d/2,c)),f,None,(x,y,f/2))
+# B drill point
+def drill(x,y,f,d,ang,top):
+    r=d/2;h=r/math.tan(math.radians(ang/2))
+    return fuse(cone((x,y,f),Z,0,r,h),cyl((x,y,f+h),Z,r,top))
+for a,b,c,d,f,ang in [(60,60,30,10,5,118),(100,100,40,6,4,118),(100,100,40,20,6,118),(200,200,40,12,5,118),(150,150,50,20,8,118),(120,80,25,8,3,140),(200,150,60,16,15,118),(100,100,30,8,15,118),(80,80,40,16,10,90),(100,60,50,25,12,140)]:
+    x,y=.37*a,.44*b
+    add('B drill point',f'{a}x{b}x{c} d{d} {ang}deg tip{f}',lambda a=a,b=b,c=c,d=d,f=f,x=x,y=y,ang=ang:cut(blk(a,b,c),drill(x,y,f,d,ang,c)),f,None,(x,y,f/2))
+# C pads/recess/letters
+def strokes(kind,x,y,w,s,z0,z1):  # letter inside s-high box
+    r=[]
+    if kind=='T': r=[(x,y+s-w,x+s*.8,y+s),(x+s*.4-w/2,y,x+s*.4+w/2,y+s-w/2)]
+    if kind=='H': r=[(x,y,x+w,y+s),(x+s*.7,y,x+s*.7+w,y+s),(x+w/2,y+s/2-w/2,x+s*.7+w/2,y+s/2+w/2)]
+    if kind=='E': r=[(x,y,x+w,y+s)]+[(x+w/2,y+q,x+s*.7,y+q+w) for q in (0,s/2-w/2,s-w)]
+    bs=[box(p[0],p[1],z0,p[2],p[3],z1) for p in r]
+    return fuse(*bs)
+for a,b,c,w,s,H in [(100,60,30,3,20,6),(200,150,40,2,15,3),(150,150,50,4,30,8)]:
+    add('C raised letters',f'{a}x{b}x{c} stroke{w} s{s} H{H}',lambda a=a,b=b,c=c,w=w,s=s,H=H:fuse(blk(a,b,c),strokes('T',10,10,w,s,c-1,c+H),strokes('H',10+s*1.3,10,w,s,c-1,c+H),strokes('E',10+2.6*s,10,w,s,c-1,c+H)),w,None,(10+s*.4,10+s*.3,c+H/2))
+for a,b,c,w,s,f in [(100,60,12,3,20,7),(150,100,20,3,20,12),(200,120,10,2,12,6),(200,200,20,2,10,8)]:
+    add('C engraved letters',f'{a}x{b}x{c} stroke{w} s{s} floor{f}',lambda a=a,b=b,c=c,w=w,s=s,f=f:cut(blk(a,b,c),strokes('T',10,10,w,s,f,c+1),strokes('H',10+s*1.3,10,w,s,f,c+1)),f,None,(10+s*.4,10+s*.3,f/2))
+for a,b,c,px,py,f in [(100,100,30,40,30,6),(200,200,40,10,10,5),(200,150,30,6,6,4),(150,150,60,20,3,6),(300,200,50,5,30,4),(200,200,30,20,20,22)]:
+    add('C recess',f'{a}x{b}x{c} pocket{px}x{py} floor{f}',lambda a=a,b=b,c=c,px=px,py=py,f=f:cut(blk(a,b,c),box(.3*a,.4*b,f,.3*a+px,.4*b+py,c+1)),f,None,(.3*a+px/2,.4*b+py/2,f/2))
+for a,b,c,w,l,H in [(100,100,30,5,5,8),(200,200,40,4,4,6),(200,200,40,3,3,3),(150,150,40,10,30,12),(250,200,60,6,6,10)]:
+    add('C pad',f'{a}x{b}x{c} pad{w}x{l} H{H}',lambda a=a,b=b,c=c,w=w,l=l,H=H:fuse(blk(a,b,c),box(.3*a,.4*b,c-1,.3*a+w,.4*b+l,c+H)),w,None,(.3*a+w/2,.4*b+l/2,c+H-max(w/2,(H)/2)))
+# D tapers
+for t1,t2,L,W in [(4,12,80,60),(6,20,60,60),(3,30,100,80),(8,14,120,50),(5,40,60,60)]:
+    sl=(t2-t1)/L; half=math.atan(sl/2)
+    # ball touching both faces and the end face: r=(t1/2 + r*sl/2)*cos(half)
+    r=(t1/2)*math.cos(half)/(1-math.sin(half))
+    add('D taper',f'{t1}->{t2} L{L} W{W}',lambda t1=t1,t2=t2,L=L,W=W:prism([(0,0,-t1/2),(L,0,-t2/2),(L,0,t2/2),(0,0,t1/2)],(0,W,0)),t1,2*r,(r,W/2,0))
+for t,T,L,W in [(6,20,80,60),(4,30,80,80),(10,16,100,60),(8,40,60,60),(3,25,150,100)]:
+    a=math.atan((T-t)/L)  # each side slope (T-t)/2 over L/2
+    add('D waist V',f'waist{t} ends{T} L{L} W{W}',lambda t=t,T=T,L=L,W=W:prism([(0,0,-T/2),(L/2,0,-t/2),(L,0,-T/2),(L,0,T/2),(L/2,0,t/2),(0,0,T/2)],(0,W,0)),t,None,(L/2,W/2,0))
+for a,b,c,g,ang in [(100,60,30,6,90),(100,100,40,8,60),(150,100,40,20,90),(80,60,20,3,60)]:
+    h=c-g; q=h*math.tan(math.radians(ang/2))
+    add('D V notch over face',f'{a}x{b}x{c} {ang}deg gap{g}',lambda a=a,b=b,c=c,g=g,q=q:cut(blk(a,b,c),prism([(a*.4,-1,g),(a*.4-q*1.1,-1,g+1.1*(c-g)),(a*.4+q*1.1,-1,g+1.1*(c-g))],(0,b+2,0))),g,None,(a*.4,b/2,g/2))
+# E bores
+for a,b,c,d1,d2,g in [(120,60,60,20,20,5),(120,60,60,30,10,3),(200,100,100,40,40,8),(150,80,30,10,10,2),(200,150,40,16,16,10)]:
+    xm=a*.45
+    add('E parallel bores',f'{a}x{b}x{c} d{d1},{d2} gap{g}',lambda a=a,b=b,c=c,d1=d1,d2=d2,g=g,xm=xm:cut(blk(a,b,c),cyl((xm-g/2-d1/2,b/2,-1),Z,d1/2,c+2),cyl((xm+g/2+d2/2,b/2,-1),Z,d2/2,c+2)),g,None,(xm,b/2,c/2))
+for a,b,c,d,g in [(100,60,40,20,4),(150,100,60,10,5),(200,120,50,30,8),(100,100,100,40,3),(200,200,40,12,6)]:
+    add('E bore near face',f'{a}x{b}x{c} d{d} gap{g}',lambda a=a,b=b,c=c,d=d,g=g:cut(blk(a,b,c),cyl((g+d/2,b*.45,-1),Z,d/2,c+2)),g,None,(g/2,b*.45,c/2))
+for a,b,c,d1,d2,g in [(100,100,60,20,20,4),(120,120,100,30,20,6),(150,150,80,20,20,10),(200,200,80,16,16,5),(100,80,50,10,16,3),(200,150,100,40,30,8)]:
+    zm=c*.5
+    add('E crossing bores with gap',f'{a}x{b}x{c} d{d1},{d2} gap{g}',lambda a=a,b=b,c=c,d1=d1,d2=d2,g=g,zm=zm:cut(blk(a,b,c),cyl((-1,b*.45,zm+g/2+d1/2),(1,0,0),d1/2,a+2),cyl((a*.55,-1,zm-g/2-d2/2),(0,1,0),d2/2,b+2)),g,None,(a*.55,b*.45,zm))
+for a,b,c,d in [(100,100,60,20),(120,80,60,30)]:
+    add('E bores meeting',f'{a}x{b}x{c} d{d} walls{(c-d)/2}',lambda a=a,b=b,c=c,d=d:cut(blk(a,b,c),cyl((-1,b/2,c/2),(1,0,0),d/2,a+2),cyl((a/2,-1,c/2),(0,1,0),d/2,b+2)),(c-d)/2,None,(a*.2,b/2,(c-d)/4))
+for a,b,c,d,g in [(150,150,60,12,4),(200,200,60,20,6)]:
+    # blind cross bore whose flat end stops g short of a vertical bore d2=30
+    add('E bore end over bore',f'{a}x{b}x{c} d{d} gap{g}',lambda a=a,b=b,c=c,d=d,g=g:cut(blk(a,b,c),cyl((a/2,b/2,-1),Z,15,c+2),cyl((a/2+15+g,b/2,c/2),(1,0,0),d/2,a)),g,None,(a/2+15+g/2,b/2,c/2))
+# F bodies
+add('F two bodies gap','100x100x40 + 100x40x8 gap20',lambda:[blk(100,100,40),box(120,0,0,220,40,8)],8,None,(170,20,4))
+add('F two bodies gap','200cube + 20x20x2 gap15',lambda:[blk(200,200,200),box(215,50,50,235,70,52)],2,None,(225,60,51))
+add('F two bodies gap','200x200x60 + pin d4 L20 gap10',lambda:[blk(200,200,60),cyl((215,50,10),Z,2,20)],4,None,(215,50,20))
+add('F two bodies gap','plates 10 and 6, gap 3',lambda:[blk(100,100,10),box(0,0,13,100,100,19)],6,None,(50,50,16))
+add('F touching','plates 10 edge to edge',lambda:[blk(80,60,10),box(80,0,0,160,60,10)],10,None,(40,30,5))
+add('F touching','block 60 + fin 5 standing on it',lambda:[blk(100,80,60),box(40,0,60,45,80,100)],5,None,(42.5,40,85))
+add('F touching','block 100 + small lug 4x10x8',lambda:[blk(200,200,100),box(80,80,100,84,90,108)],4,None,(82,85,105))
+add('F overlapping','crossing plates 10/16',lambda:[box(0,0,0,120,80,10),box(50,0,-40,66,80,50)],10,None,(20,40,5))
+add('F overlapping','block + rib 6 sunk 10',lambda:[blk(120,100,50),box(50,0,40,56,100,90)],6,None,(53,50,75))
+add('F overlapping','two blocks, holed one floor 4',lambda:[cut(blk(100,100,40),cyl((30,30,4),Z,4,50)),box(80,20,10,180,90,35)],4,None,(30,30,2))
+add('F overlapping','overlap necking: spheres R20 d30',lambda:[sph((0,0,0),20),sph((30,0,0),20)],2*math.sqrt(400-225),None,(15,0,0))
+add('F overlapping','200 block + pin d3 sunk 5, 8 out',lambda:[blk(200,200,50),cyl((70,90,45),Z,1.5,13)],3,None,(70,90,54.5))
+# G shells
+add('G hollow box','120x100x80 wall 6',lambda:cut(blk(120,100,80),box(6,6,6,114,94,74)),6,None,(60,50,3))
+add('G hollow box','120x100x80 wall 8, one 3',lambda:cut(blk(120,100,80),box(3,8,8,112,92,72)),3,None,(1.5,50,40))
+add('G open box','200x150x100 wall 5',lambda:cut(blk(200,150,100),box(5,5,5,195,145,101)),5,None,(100,75,2.5))
+add('G thin window','200x200x60 cavity, thin 20x20 floor2 patch in 10',lambda:cut(blk(200,200,60),box(10,10,10,190,190,50),box(90,90,2,110,110,11)),2,None,(100,100,1))
+add('G thin window','200x200x60 cavity, d5 patch floor3 in 10',lambda:cut(blk(200,200,60),box(10,10,10,190,190,50),cyl((100,100,3),Z,2.5,10)),3,None,(100,100,1.5))
+for R,r,e in [(50,35,10),(40,20,15),(60,50,7),(50,20,25)]:
+    add('G eccentric cavity sphere',f'R{R} r{r} e{e} min{R-r-e}',lambda R=R,r=r,e=e:cut(sph((0,0,0),R),sph((e,0,0),r)),R-r-e,None,(R-(R-r-e)/2,0,0))
+for R,r,e,L in [(50,35,10,80),(40,20,15,60),(30,10,15,40)]:
+    add('G eccentric tube',f'R{R} r{r} e{e} L{L} min{R-r-e}',lambda R=R,r=r,e=e,L=L:cut(cyl((0,0,0),Z,R,L),cyl((e,0,-1),Z,r,L+2)),R-r-e,None,(R-(R-r-e)/2,0,L/2))
+add('G cube void sphere','100 cube, void r30 gap 4 to face',lambda:cut(blk(100,100,100),sph((34,50,50),30)),4,None,(2,50,50))
+add('G cube void sphere','200x100x100 voids r15 gap 6',lambda:cut(blk(200,100,100),sph((82,50,50),15),sph((118,50,50),15)),6,None,(100,50,50))
+add('G cube void sphere','200x200x80 pore r5 gap 4 to face',lambda:cut(blk(200,200,80),sph((90,80,9),5)),4,None,(90,80,2))
+add('G cube void sphere','200x200x80 pore r3 gap 3 to face',lambda:cut(blk(200,200,80),sph((90,80,6),3)),3,None,(90,80,1.5))
+# H fins with fillets
+for a,b,c,w,H,r in [(100,80,40,5,40,4),(150,100,60,4,25,6),(200,200,80,3,10,2),(120,60,30,8,30,10)]:
+    add('H filleted fin',f'{a}x{b}x{c} fin{w} H{H} r{r}',lambda a=a,b=b,c=c,w=w,H=H,r=r:fillet(fuse(blk(a,b,c),box(a*.4,0,c-1,a*.4+w,b,c+H)),r,lambda q,c=c,a=a,w=w:abs(q[2]-c)<.01 and abs(q[5]-c)<.01 and (abs(q[0]-a*.4)<.01 and abs(q[3]-a*.4)<.01 or abs(q[0]-a*.4-w)<.01 and abs(q[3]-a*.4-w)<.01)),w,None,(a*.4+w/2,b/2,c+H-w*.6))
+# I small far
+add('I small wall far','200x200x100 lug 30x10x10 with web 2 (slot)',lambda:cut(fuse(blk(200,200,100),box(199,90,40,230,100,50)),box(215,89,42,220,101,51)),2,None,(217.5,95,41))
+add('I small wall far','200x200x100 lug 30x10x10, d6 cross hole edges 2',lambda:cut(fuse(blk(200,200,100),box(199,90,40,230,100,50)),cyl((218,89,45),(0,1,0),3,12)),2,None,(218,95,41))
+add('I small wall far','300x200x100 rib 3 x 15 x 12',lambda:fuse(blk(300,200,100),box(100,90,99,103,105,112)),3,None,(101.5,97.5,107))
+add('I small wall far','200 cube pin d5 L15 waist d3 groove',lambda:cut(fuse(blk(200,200,200),cyl((60,60,199),Z,2.5,16)),cut(cyl((60,60,206),Z,4,3),cyl((60,60,205),Z,1.5,5))),3,None,(60,60,207.5))
+add('I small wall far','300x300x100, hole d4 1.5 from edge face',lambda:cut(blk(300,300,100),cyl((3.5,150,80),Z,2,30)),1.5,None,(.75,150,92))
+add('I small wall far','300x200x50 O-groove floor 8 (w4 R20)',lambda:cut(blk(300,200,50),cut(cyl((100,100,8),Z,22,50),cyl((100,100,7),Z,18,60))),8,None,(120,100,4))
+# J more points
+add('J conical pit','100x100x40 cone 90deg tip gap 7',lambda:cut(blk(100,100,40),cone((45,45,7),Z,0,33,33)),7,None,(45,45,3.5))
+add('J ball nose pocket','150x100x40 ball r8 gap 5',lambda:cut(blk(150,100,40),sph((60,40,13),8),cyl((60,40,13),Z,8,40)),5,None,(60,40,2.5))
+add('J ball nose pocket','200x200x60 ball r5 gap 6',lambda:cut(blk(200,200,60),sph((80,90,11),5),cyl((80,90,11),Z,5,60)),6,None,(80,90,3))
+add('J two tips','100x100x60 drill tips facing, d12 118, gap 5',lambda:cut(blk(100,100,60),drill(45,45,32.5,12,118,60),cyl((45,45,-1),Z,6,28.5-6/math.tan(math.radians(59))),cone((45,45,27.5-6/math.tan(math.radians(59))),Z,6,0,6/math.tan(math.radians(59)))),5,None,(45,45,30))
+add('J drill tip to bore','150x100x60 d30 bore, radial drill d10 118 tip gap 4',lambda:cut(blk(150,100,60),cyl((50,50,-1),Z,15,62),cone((69,50,30),(1,0,0),0,5,5/math.tan(math.radians(59))),cyl((69+5/math.tan(math.radians(59)),50,30),(1,0,0),5,100)),4,None,(67,50,30))
+add('K plain','block 100x60x20',lambda:blk(100,60,20),20,None,(50,30,10))
+add('K plain','cylinder d30 L80',lambda:cyl((0,0,0),Z,15,80),30,None,(0,0,40))
+add('K plain','torus R40 r8',lambda:tor((0,0,0),Z,40,8),16,None,(40,0,0))
+add('K plain','plate 200x200x6 d20 holes 15 apart',lambda:cut(blk(200,200,6),cyl((60,60,-1),Z,10,9),cyl((95,60,-1),Z,10,9)),6,None,(150,150,3))
+add('K stepped shaft','d40 L50, neck d12 L8, d30 L40',lambda:fuse(cyl((0,0,0),Z,20,50),cyl((0,0,49),Z,6,10),cyl((0,0,58),Z,15,40)),12,None,(0,0,54))
+add('K stepped shaft','d60 L50, neck d20 L4, d60 L50',lambda:fuse(cyl((0,0,0),Z,30,50),cyl((0,0,49),Z,10,6),cyl((0,0,54),Z,30,50)),20,None,(0,0,52))

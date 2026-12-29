@@ -1,6 +1,7 @@
 # One rule for the thinnest wall: today against new (issues #1060, #2702)
 
-Measured on 2026-12-29, main c67ec5d0 against the branch `feat/one-rule-for-the-thinnest-wall`. All castings are invented. **Not for
+Measured on 2026-12-29, main c67ec5d0 against the branch `feat/one-rule-for-the-thinnest-wall`, and repeated with main 88cbc99c merged in
+(8e6e4703): every wall, range and warning of the automatic spacing is the same. The times are those of the repetition. All castings are invented. **Not for
 merging before partner A has decided.**
 
 A wall is right when the value by hand lies inside the printed range. A wall printed without a range is right only when it equals the
@@ -17,7 +18,7 @@ value by hand. Every casting was run as built, with shuffled triangles, and in r
 | Printed without a range, with a warning | 0 | 4 | 0 | 2 |
 | Runs with a warning | 219 | 90 | 62 | 26 |
 | Mean cells | 4.87 M | 2.4 M | 4.69 M | 2.78 M |
-| Time | 1144 s | 491 s | 377 s | 220 s |
+| Time | 1001 s | 692 s | 372 s | 304 s |
 
 The exceptions on the branch:
 
@@ -60,8 +61,11 @@ range on both.
 
 ## What gets worse
 
-- **Hot spots.** The grids are coarser. Of 160 runs, 11 have another number of hot spots than a fine grid, 6 on main. The 5 more all carry
-  the warning `hot_spot_unresolved_prominence`. The modulus of the casting does not change.
+- **Hot spots.** The grids are coarser, and weak neighboring hot spots are missed more often: in 35 of 480 runs, 15 on main (see below).
+  Each of these runs has a warning about hot spots, zones or the modulus. The modulus of the casting does not change.
+- **Lost warnings.** In 9 of 699 runs of the fresh review main printed a wrong wall with a warning, and the branch prints one without.
+- **Drafted ribs near the limit of the rate.** Where the end face of the rib cuts the ball between its sides, the tip is no longer named: 3 of
+  42 runs, for example 10.91 +- 1.82 mm for a tip of 8 mm.
 - **Share of thin sections near sharp edges.** With 15 shuffled orders, the share is off by more than 5 % in 6.3 % of the wedges on main and
   in 9.2 % on the branch, which has one order only.
 - **Range left out.** Raised letters 1 mm wide, a recess or a spot face can bring a warning about a thinner section, and the range is then left
@@ -69,13 +73,57 @@ range on both.
 
 ## What stays open
 
-- The metal between a flat floor and a pointed tip (a drilled hole, a notch) can be missed without a warning, as on main.
+- **A wrong wall can still be printed with a range and without a warning.** See the fresh review below. Two kinds of places are not seen: the
+  metal at a point or a line (drill point, V notch, V groove, small pore), and parallel faces so small that hardly any surface sample lies on
+  them (a pin or a hole of 3 mm on a block of 200 mm).
 - Drafted ribs can be refined more than needed, and edges under 45 degrees still go to the cell limit.
+
+## Fresh review
+
+A second reviewer knew only the claim "no wrong wall with a range and without a warning" and built about 170 castings to break it, in 699 runs
+with at most 2e6 cells. The claim is false:
+
+| 699 runs | main 88cbc99c | branch 8e6e4703 |
+|---|---|---|
+| Wrong, printed with a range, no warning | 151 | 50 |
+
+Of the 50, main is silent too in 41 and warns in 9. In those 9, main names no section or a wrong one. Most of the 50 are drill points over
+a floor (the smallest hole is 5 mm), V notches, V grooves round a shaft and round pores; 3 are small holes with a flat floor. Examples: 5 mm under
+a drill point in a 200x200x40 mm block gives 40.0 +- 12.9 mm, and 16 mm in the groove of a 30 mm shaft gives 27.56 +- 8.8 mm. The castings
+were chosen to break the rule, so 50 of 699 is no rate for real castings. No right wall got a new warning, and 13 castings gave the same result
+in 5 orders of their triangles.
+
+## More voxels for the hot spots?
+
+80 castings in 6 orientations, limit 5e6 cells. "Missed" is a run with another number of hot spots than a grid of about 4e6 cells.
+
+| Voxels across the thinnest wall | Missed, first 160 runs | Missed, next 320 runs | Mean cells, next 320 runs | Time |
+|---|---|---|---|---|
+| main, 4 | 6 | 9 | 1.50 M | 812 s |
+| branch, 4 | 11 | 24 | 0.70 M | 510 s |
+| branch, 5 | 6 | 22 | 0.91 M | 543 s |
+| branch, 6 | 10 | 16 | 1.16 M | 644 s |
+
+Five voxels looked good in the first runs only. Eight voxels miss 2 of the first 160, with 1.45 M cells instead of the 1.14 M of main. At least 12,
+16, 24 or 32 voxels across the smallest extent of the casting miss 11, 11, 11 and 9 of them. So no cheap minimum brings the number of main
+back. Main finds more because it goes to the cell limit at walls between holes.
+
+## Older issues
+
+Main 88cbc99c against 8e6e4703, random orientations, limit 1e6 cells (5e6 for #2247).
+
+- #2247, two cubes 3 mm apart: **same.** A false section in 12 of 12 runs, 1.45 M cells on both; the range is now left out as well.
+- #2255, cube with an edge ratio of 0.12: **about the same.** False sections 1 and 0 of 200, silent misses 0 and 1 (14.53 +- 4.99 for 20 mm).
+- #2256, ellipsoids: 40x40x160 mm **better**, outside the range 14 and 5 of 30, of these silent 6 and 5. 40x80x140 mm **same**, silent 9 and 10 of 60.
+- #2321, corners: **same.** Runs at the cell limit on both: corner tetrahedron 24 of 24, 45 degree wedge 14, 60 degree wedge 24; regular
+  tetrahedron 8 and 10.
 
 ## Files
 
 `walls_94_castings.csv`, `walls_49_new_castings.csv` and `walls_review.csv` have one row per run. The scripts end in `.py.txt` because they do
 not follow the code style of the repository. `corpus2` builds the second set, `run` measures it, `cmp` compares two results, `given` uses a given
-spacing, `hs` and `hscmp` look at the hot spots, `ordq` at the wedges, `review_shapes*` build the castings of the review. The first set is built
+spacing, `hs` and `hscmp` look at the hot spots, `ordq` at the wedges, `hs4` and `hs4cmp` at more
+voxels for the hot spots, `iss` runs the older issues, `review_shapes*` build the castings of the reviews (`fresh1` to `fresh3` the fresh one,
+results in `walls_fresh_review.csv`). The first set is built
 from the shapes in [`../automatic-grid-order-2026-12-25`](../automatic-grid-order-2026-12-25/README.md), the tests of `mrf-mesh` and the castings
 of the audit.

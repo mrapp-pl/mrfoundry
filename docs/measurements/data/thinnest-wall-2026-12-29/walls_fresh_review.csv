@@ -1,0 +1,700 @@
+kind,casting,pose,by_hand_min_mm,by_hand_max_mm,main_wall_mm,main_range_mm,main_warnings,new_wall_mm,new_range_mm,new_warnings
+A flat hole,60x60x30 d10 floor5,"[0, 0.05, 0, 0]",5,5,5.000,1.000,,5.417,2.069,
+A flat hole,60x60x30 d10 floor5,"[1, 0.05, 0, 0]",5,5,23.957,1.220,spacing_m|thinnest_wall_estimate_change_voxels,4.621,1.768,
+A flat hole,60x60x30 d10 floor5,"[2, 0.3, 1, 0]",5,5,28.303,1.289,spacing_m|thinnest_wall_estimate_change_voxels,4.694,1.289,spacing_m|thinnest_wall_estimate_change_voxels
+A flat hole,100x100x40 d6 floor4,"[0, 0.05, 0, 0]",4,4,33.333,13.333,hidden_section_thickness_m,4.363,1.667,
+A flat hole,100x100x40 d6 floor4,"[1, 0.05, 0, 0]",4,4,38.112,1.700,spacing_m|thinnest_wall_estimate_change_voxels,3.772,1.700,spacing_m|thinnest_wall_estimate_change_voxels
+A flat hole,100x100x40 d6 floor4,"[2, 0.3, 1, 0]",4,4,39.322,1.922,spacing_m|thinnest_wall_estimate_change_voxels,36.944,,hidden_section_thickness_m
+A flat hole,200x200x40 d4 floor3,"[0, 0.05, 0, 0]",3,3,40.000,12.903,,40.000,,hidden_section_thickness_m
+A flat hole,200x200x40 d4 floor3,"[1, 0.05, 0, 0]",3,3,35.752,13.937,,35.752,,hidden_section_thickness_m
+A flat hole,200x200x40 d4 floor3,"[2, 0.3, 1, 0]",3,3,35.989,14.621,,35.989,,hidden_section_thickness_m
+A flat hole,200x200x30 d3 floor3,"[0, 0.05, 0, 0]",3,3,30.000,9.756,,30.000,,hidden_section_thickness_m
+A flat hole,200x200x30 d3 floor3,"[1, 0.05, 0, 0]",3,3,27.698,11.114,,27.698,11.114,
+A flat hole,200x200x30 d3 floor3,"[2, 0.3, 1, 0]",3,3,25.690,10.548,,25.690,10.548,
+A flat hole,300x200x40 d8 floor5,"[0, 0.05, 0, 0]",5,5,40.000,13.043,,40.000,,hidden_section_thickness_m
+A flat hole,300x200x40 d8 floor5,"[1, 0.05, 0, 0]",5,5,35.608,14.158,,35.608,,hidden_section_thickness_m
+A flat hole,300x200x40 d8 floor5,"[2, 0.3, 1, 0]",5,5,36.452,14.436,,36.452,,hidden_section_thickness_m
+A flat hole,150x150x50 d20 floor8,"[0, 0.05, 0, 0]",8,8,8.065,3.297,,8.065,3.297,
+A flat hole,150x150x50 d20 floor8,"[1, 0.05, 0, 0]",8,8,48.893,2.695,spacing_m|thinnest_wall_estimate_change_voxels,7.243,2.695,spacing_m|thinnest_wall_estimate_change_voxels
+A flat hole,150x150x50 d20 floor8,"[2, 0.3, 1, 0]",8,8,49.078,2.781,spacing_m|thinnest_wall_estimate_change_voxels,7.853,2.781,spacing_m|thinnest_wall_estimate_change_voxels
+A flat hole,120x80x25 d5 floor2,"[0, 0.05, 0, 0]",2,2,25.000,8.000,,25.000,,hidden_section_thickness_m
+A flat hole,120x80x25 d5 floor2,"[1, 0.05, 0, 0]",2,2,22.870,8.943,,22.870,,hidden_section_thickness_m
+A flat hole,120x80x25 d5 floor2,"[2, 0.3, 1, 0]",2,2,25.455,7.939,,25.455,,hidden_section_thickness_m
+A flat hole,200x150x60 d12 floor15,"[0, 0.05, 0, 0]",15,15,60.000,1.974,spacing_m|thinnest_wall_estimate_change_voxels,14.400,4.800,
+A flat hole,200x150x60 d12 floor15,"[1, 0.05, 0, 0]",15,15,58.920,3.127,spacing_m|thinnest_wall_estimate_change_voxels,14.921,4.756,
+A flat hole,200x150x60 d12 floor15,"[2, 0.3, 1, 0]",15,15,58.476,3.189,spacing_m|thinnest_wall_estimate_change_voxels,13.389,4.773,
+A flat hole,100x100x30 d8 floor20,"[0, 0.05, 0, 0]",20,20,18.750,8.333,,18.750,8.333,
+A flat hole,100x100x30 d8 floor20,"[1, 0.05, 0, 0]",20,20,28.135,10.481,,28.135,10.481,
+A flat hole,100x100x30 d8 floor20,"[2, 0.3, 1, 0]",20,20,26.403,10.185,,26.403,10.185,
+A flat hole,250x250x50 d5 floor8,"[0, 0.05, 0, 0]",8,8,50.000,16.129,,50.000,,hidden_section_thickness_m
+A flat hole,250x250x50 d5 floor8,"[1, 0.05, 0, 0]",8,8,45.174,17.369,,45.174,,hidden_section_thickness_m
+A flat hole,250x250x50 d5 floor8,"[2, 0.3, 1, 0]",8,8,45.749,18.381,,45.749,,hidden_section_thickness_m
+B drill point,60x60x30 d10 118deg tip5,"[0, 0.05, 0, 0]",5,5,24.379,0.769,spacing_m|thinnest_wall_estimate_change_voxels,5.610,2.143,
+B drill point,60x60x30 d10 118deg tip5,"[1, 0.05, 0, 0]",5,5,23.990,1.751,hidden_section_thickness_m,5.913,2.354,
+B drill point,60x60x30 d10 118deg tip5,"[2, 0.3, 1, 0]",5,5,24.103,1.624,hidden_section_thickness_m,6.558,1.995,
+B drill point,100x100x40 d6 118deg tip4,"[0, 0.05, 0, 0]",4,4,40.000,1.198,spacing_m|thinnest_wall_estimate_change_voxels,4.275,1.194,spacing_m|thinnest_wall_estimate_change_voxels
+B drill point,100x100x40 d6 118deg tip4,"[1, 0.05, 0, 0]",4,4,39.413,2.155,hidden_section_thickness_m,33.514,,hidden_section_thickness_m
+B drill point,100x100x40 d6 118deg tip4,"[2, 0.3, 1, 0]",4,4,34.147,5.633,hidden_section_thickness_m,4.284,2.023,spacing_m|thinnest_wall_estimate_change_voxels
+B drill point,100x100x40 d20 118deg tip6,"[0, 0.05, 0, 0]",6,6,39.043,1.198,spacing_m|thinnest_wall_estimate_change_voxels,7.499,2.941,
+B drill point,100x100x40 d20 118deg tip6,"[1, 0.05, 0, 0]",6,6,39.117,2.095,spacing_m|thinnest_wall_estimate_change_voxels,8.711,,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m
+B drill point,100x100x40 d20 118deg tip6,"[2, 0.3, 1, 0]",6,6,39.020,1.962,spacing_m|hidden_section_thickness_m,26.537,,spacing_m|hidden_section_thickness_m
+B drill point,200x200x40 d12 118deg tip5,"[0, 0.05, 0, 0]",5,5,40.000,12.903,,40.000,12.903,
+B drill point,200x200x40 d12 118deg tip5,"[1, 0.05, 0, 0]",5,5,38.754,3.314,spacing_m|thinnest_wall_estimate_change_voxels,38.115,10.950,
+B drill point,200x200x40 d12 118deg tip5,"[2, 0.3, 1, 0]",5,5,37.118,14.763,,37.118,14.763,
+B drill point,150x150x50 d20 118deg tip8,"[0, 0.05, 0, 0]",8,8,48.456,1.695,spacing_m|thinnest_wall_estimate_change_voxels,9.707,3.750,
+B drill point,150x150x50 d20 118deg tip8,"[1, 0.05, 0, 0]",8,8,48.832,2.238,spacing_m|thinnest_wall_estimate_change_voxels,7.934,3.189,
+B drill point,150x150x50 d20 118deg tip8,"[2, 0.3, 1, 0]",8,8,47.924,2.343,spacing_m|thinnest_wall_estimate_change_voxels,8.534,2.347,spacing_m|thinnest_wall_estimate_change_voxels
+B drill point,120x80x25 d8 140deg tip3,"[0, 0.05, 0, 0]",3,3,25.000,1.013,spacing_m|thinnest_wall_estimate_change_voxels,3.786,1.395,
+B drill point,120x80x25 d8 140deg tip3,"[1, 0.05, 0, 0]",3,3,24.423,1.543,spacing_m|thinnest_wall_estimate_change_voxels,24.390,,spacing_m|thinnest_wall_estimate_change_voxels
+B drill point,120x80x25 d8 140deg tip3,"[2, 0.3, 1, 0]",3,3,24.295,1.940,spacing_m|thinnest_wall_estimate_change_voxels,23.419,,hidden_section_thickness_m
+B drill point,200x150x60 d16 118deg tip15,"[0, 0.05, 0, 0]",15,15,58.224,1.974,spacing_m|thinnest_wall_estimate_change_voxels,15.789,6.452,
+B drill point,200x150x60 d16 118deg tip15,"[1, 0.05, 0, 0]",15,15,57.395,6.884,hidden_section_thickness_m,57.872,,hidden_section_thickness_m
+B drill point,200x150x60 d16 118deg tip15,"[2, 0.3, 1, 0]",15,15,56.266,6.701,hidden_section_thickness_m,57.151,,hidden_section_thickness_m
+B drill point,100x100x30 d8 118deg tip15,"[0, 0.05, 0, 0]",15,15,29.871,1.500,hidden_section_thickness_m,15.000,6.250,
+B drill point,100x100x30 d8 118deg tip15,"[1, 0.05, 0, 0]",15,15,28.255,6.038,hidden_section_thickness_m,28.255,,hidden_section_thickness_m
+B drill point,100x100x30 d8 118deg tip15,"[2, 0.3, 1, 0]",15,15,25.511,10.291,,27.099,,hidden_section_thickness_m
+B drill point,80x80x40 d16 90deg tip10,"[0, 0.05, 0, 0]",10,10,22.400,6.400,,23.271,8.889,
+B drill point,80x80x40 d16 90deg tip10,"[1, 0.05, 0, 0]",10,10,30.839,1.522,spacing_m|hidden_section_thickness_m,20.878,6.391,
+B drill point,80x80x40 d16 90deg tip10,"[2, 0.3, 1, 0]",10,10,30.887,1.646,spacing_m|thinnest_wall_estimate_change_voxels,21.976,8.194,
+B drill point,100x60x50 d25 140deg tip12,"[0, 0.05, 0, 0]",12,12,26.674,1.364,hidden_section_thickness_m,13.043,4.348,
+B drill point,100x60x50 d25 140deg tip12,"[1, 0.05, 0, 0]",12,12,26.833,1.674,spacing_m|thinnest_wall_estimate_change_voxels,13.576,4.449,
+B drill point,100x60x50 d25 140deg tip12,"[2, 0.3, 1, 0]",12,12,26.063,1.373,spacing_m|hidden_section_thickness_m,13.841,2.772,
+C raised letters,100x60x30 stroke3 s20 H6,"[0, 0.05, 0, 0]",3,3,2.927,0.976,spacing_m|thinnest_wall_estimate_change_voxels,2.927,0.976,spacing_m|thinnest_wall_estimate_change_voxels
+C raised letters,100x60x30 stroke3 s20 H6,"[1, 0.05, 0, 0]",3,3,2.678,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,2.678,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+C raised letters,100x60x30 stroke3 s20 H6,"[2, 0.3, 1, 0]",3,3,29.389,1.676,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction,29.389,,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction
+C raised letters,200x150x40 stroke2 s15 H3,"[0, 0.05, 0, 0]",2,2,40.133,6.000,hidden_section_thickness_m,39.692,,hidden_section_thickness_m
+C raised letters,200x150x40 stroke2 s15 H3,"[1, 0.05, 0, 0]",2,2,39.109,7.348,hidden_section_thickness_m,38.353,,hidden_section_thickness_m
+C raised letters,200x150x40 stroke2 s15 H3,"[2, 0.3, 1, 0]",2,2,37.272,6.738,hidden_section_thickness_m,38.183,,hidden_section_thickness_m
+C raised letters,150x150x50 stroke4 s30 H8,"[0, 0.05, 0, 0]",4,4,3.550,1.775,spacing_m|thinnest_wall_estimate_change_voxels,3.550,1.775,spacing_m|thinnest_wall_estimate_change_voxels
+C raised letters,150x150x50 stroke4 s30 H8,"[1, 0.05, 0, 0]",4,4,49.031,2.590,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction,49.031,,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction
+C raised letters,150x150x50 stroke4 s30 H8,"[2, 0.3, 1, 0]",4,4,3.517,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,3.517,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+C engraved letters,100x60x12 stroke3 s20 floor7,"[0, 0.05, 0, 0]",7,7,11.282,0.683,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m,7.200,2.400,
+C engraved letters,100x60x12 stroke3 s20 floor7,"[1, 0.05, 0, 0]",7,7,10.945,1.447,spacing_m|thinnest_wall_estimate_change_voxels,6.457,2.571,
+C engraved letters,100x60x12 stroke3 s20 floor7,"[2, 0.3, 1, 0]",7,7,10.679,1.295,spacing_m|thinnest_wall_estimate_change_voxels,6.455,2.493,
+C engraved letters,150x100x20 stroke3 s20 floor12,"[0, 0.05, 0, 0]",10,10,13.965,2.400,hidden_section_thickness_m,13.965,,hidden_section_thickness_m
+C engraved letters,150x100x20 stroke3 s20 floor12,"[1, 0.05, 0, 0]",10,10,12.678,2.380,spacing_m|thinnest_wall_estimate_change_voxels,10.330,3.215,
+C engraved letters,150x100x20 stroke3 s20 floor12,"[2, 0.3, 1, 0]",10,10,14.166,1.603,spacing_m|thinnest_wall_estimate_change_voxels,11.710,2.363,
+C engraved letters,200x120x10 stroke2 s12 floor6,"[0, 0.05, 0, 0]",6,6,9.876,1.036,spacing_m|thinnest_wall_estimate_change_voxels,6.250,1.278,
+C engraved letters,200x120x10 stroke2 s12 floor6,"[1, 0.05, 0, 0]",6,6,9.364,2.185,spacing_m|thinnest_wall_estimate_change_voxels,5.712,2.185,spacing_m|thinnest_wall_estimate_change_voxels
+C engraved letters,200x120x10 stroke2 s12 floor6,"[2, 0.3, 1, 0]",6,6,9.378,2.185,spacing_m|thinnest_wall_estimate_change_voxels,7.423,2.206,
+C engraved letters,200x200x20 stroke2 s10 floor8,"[0, 0.05, 0, 0]",5,5,7.619,1.905,,7.619,,hidden_section_thickness_m
+C engraved letters,200x200x20 stroke2 s10 floor8,"[1, 0.05, 0, 0]",5,5,10.931,3.655,spacing_m,10.931,,spacing_m|hidden_section_thickness_m
+C engraved letters,200x200x20 stroke2 s10 floor8,"[2, 0.3, 1, 0]",5,5,11.633,3.707,spacing_m|thinnest_wall_estimate_change_voxels,18.646,,spacing_m|thinnest_wall_estimate_change_voxels
+C recess,100x100x30 pocket40x30 floor6,"[0, 0.05, 0, 0]",6,6,6.429,2.151,,6.429,2.151,
+C recess,100x100x30 pocket40x30 floor6,"[1, 0.05, 0, 0]",6,6,5.811,2.340,,5.811,2.340,
+C recess,100x100x30 pocket40x30 floor6,"[2, 0.3, 1, 0]",6,6,5.635,1.714,spacing_m,5.635,1.714,spacing_m
+C recess,200x200x40 pocket10x10 floor5,"[0, 0.05, 0, 0]",5,5,40.000,12.903,,40.000,,hidden_section_thickness_m
+C recess,200x200x40 pocket10x10 floor5,"[1, 0.05, 0, 0]",5,5,36.249,12.617,,38.209,,spacing_m|thinnest_wall_estimate_change_voxels
+C recess,200x200x40 pocket10x10 floor5,"[2, 0.3, 1, 0]",5,5,35.645,14.162,,35.645,,hidden_section_thickness_m
+C recess,200x150x30 pocket6x6 floor4,"[0, 0.05, 0, 0]",4,4,30.000,9.756,,30.000,,hidden_section_thickness_m
+C recess,200x150x30 pocket6x6 floor4,"[1, 0.05, 0, 0]",4,4,26.231,10.401,,26.231,,hidden_section_thickness_m
+C recess,200x150x30 pocket6x6 floor4,"[2, 0.3, 1, 0]",4,4,28.195,10.983,,28.195,,hidden_section_thickness_m
+C recess,150x150x60 pocket20x3 floor6,"[0, 0.05, 0, 0]",6,6,58.302,6.000,hidden_section_thickness_m,6.545,2.500,
+C recess,150x150x60 pocket20x3 floor6,"[1, 0.05, 0, 0]",6,6,58.858,2.998,hidden_section_thickness_m,5.840,2.783,spacing_m|thinnest_wall_estimate_change_voxels
+C recess,150x150x60 pocket20x3 floor6,"[2, 0.3, 1, 0]",6,6,58.717,3.039,spacing_m|thinnest_wall_estimate_change_voxels,6.353,3.039,spacing_m|thinnest_wall_estimate_change_voxels
+C recess,300x200x50 pocket5x30 floor4,"[0, 0.05, 0, 0]",4,4,50.000,16.216,,50.000,,hidden_section_thickness_m
+C recess,300x200x50 pocket5x30 floor4,"[1, 0.05, 0, 0]",4,4,47.289,18.205,,47.289,,hidden_section_thickness_m
+C recess,300x200x50 pocket5x30 floor4,"[2, 0.3, 1, 0]",4,4,46.549,18.482,,46.549,,hidden_section_thickness_m
+C recess,200x200x30 pocket20x20 floor22,"[0, 0.05, 0, 0]",22,22,22.500,8.333,,22.500,8.333,
+C recess,200x200x30 pocket20x20 floor22,"[1, 0.05, 0, 0]",22,22,28.988,3.719,spacing_m|thinnest_wall_estimate_change_voxels,21.403,4.432,
+C recess,200x200x30 pocket20x20 floor22,"[2, 0.3, 1, 0]",22,22,28.937,3.707,spacing_m|thinnest_wall_estimate_change_voxels,22.174,6.908,
+C pad,100x100x30 pad5x5 H8,"[0, 0.05, 0, 0]",5,5,28.500,10.526,,28.500,,hidden_section_thickness_m
+C pad,100x100x30 pad5x5 H8,"[1, 0.05, 0, 0]",5,5,28.733,8.567,,28.733,,hidden_section_thickness_m
+C pad,100x100x30 pad5x5 H8,"[2, 0.3, 1, 0]",5,5,28.106,10.373,,28.106,,hidden_section_thickness_m
+C pad,200x200x40 pad4x4 H6,"[0, 0.05, 0, 0]",4,4,38.333,15.385,,38.333,,hidden_section_thickness_m
+C pad,200x200x40 pad4x4 H6,"[1, 0.05, 0, 0]",4,4,38.007,14.658,,38.007,,hidden_section_thickness_m
+C pad,200x200x40 pad4x4 H6,"[2, 0.3, 1, 0]",4,4,36.732,14.780,,36.732,,hidden_section_thickness_m
+C pad,200x200x40 pad3x3 H3,"[0, 0.05, 0, 0]",3,3,43.000,13.793,,43.000,,hidden_section_thickness_m
+C pad,200x200x40 pad3x3 H3,"[1, 0.05, 0, 0]",3,3,37.096,14.306,,37.096,,hidden_section_thickness_m
+C pad,200x200x40 pad3x3 H3,"[2, 0.3, 1, 0]",3,3,39.454,14.543,,39.454,,hidden_section_thickness_m
+C pad,150x150x40 pad10x30 H12,"[0, 0.05, 0, 0]",10,10,10.714,3.586,,10.500,3.000,
+C pad,150x150x40 pad10x30 H12,"[1, 0.05, 0, 0]",10,10,39.403,2.578,spacing_m|thinnest_wall_estimate_change_voxels,10.110,2.578,spacing_m|thinnest_wall_estimate_change_voxels
+C pad,150x150x40 pad10x30 H12,"[2, 0.3, 1, 0]",10,10,38.997,2.789,spacing_m|thinnest_wall_estimate_change_voxels,9.815,2.789,spacing_m|thinnest_wall_estimate_change_voxels
+C pad,250x200x60 pad6x6 H10,"[0, 0.05, 0, 0]",6,6,58.333,23.810,,58.333,,hidden_section_thickness_m
+C pad,250x200x60 pad6x6 H10,"[1, 0.05, 0, 0]",6,6,54.705,22.406,,54.705,,hidden_section_thickness_m
+C pad,250x200x60 pad6x6 H10,"[2, 0.3, 1, 0]",6,6,57.101,15.998,,57.101,,hidden_section_thickness_m
+D taper,4->12 L80 W60,"[0, 0.05, 0, 0]",4,4.204996878900157,4.421,0.632,spacing_m|thinnest_wall_estimate_change_voxels,4.421,0.632,spacing_m|thinnest_wall_estimate_change_voxels
+D taper,4->12 L80 W60,"[1, 0.05, 0, 0]",4,4.204996878900157,4.077,1.157,,3.661,1.142,
+D taper,4->12 L80 W60,"[2, 0.3, 1, 0]",4,4.204996878900157,3.932,1.192,spacing_m,3.932,1.192,spacing_m
+D taper,6->20 L60 W60,"[0, 0.05, 0, 0]",6,6.740695324215583,7.200,0.800,hidden_section_thickness_m,7.200,,hidden_section_thickness_m
+D taper,6->20 L60 W60,"[1, 0.05, 0, 0]",6,6.740695324215583,6.633,2.115,,6.633,2.115,
+D taper,6->20 L60 W60,"[2, 0.3, 1, 0]",6,6.740695324215583,6.832,2.532,,6.832,2.532,
+D taper,3->30 L100 W80,"[0, 0.05, 0, 0]",3,3.4322140657707045,3.000,1.010,spacing_m|thinnest_wall_estimate_change_voxels,3.000,1.010,spacing_m|thinnest_wall_estimate_change_voxels
+D taper,3->30 L100 W80,"[1, 0.05, 0, 0]",3,3.4322140657707045,3.428,1.371,spacing_m|thinnest_wall_estimate_change_voxels,3.428,1.372,spacing_m|thinnest_wall_estimate_change_voxels
+D taper,3->30 L100 W80,"[2, 0.3, 1, 0]",3,3.4322140657707045,4.214,1.670,spacing_m|thinnest_wall_estimate_change_voxels,4.214,1.670,spacing_m|thinnest_wall_estimate_change_voxels
+D taper,8->14 L120 W50,"[0, 0.05, 0, 0]",8,8.202499609497023,8.909,2.778,,8.909,2.778,
+D taper,8->14 L120 W50,"[1, 0.05, 0, 0]",8,8.202499609497023,7.671,2.963,,7.671,2.963,
+D taper,8->14 L120 W50,"[2, 0.3, 1, 0]",8,8.202499609497023,7.547,2.994,,7.547,2.994,
+D taper,5->40 L60 W60,"[0, 0.05, 0, 0]",5,6.666666666666667,29.732,1.000,hidden_section_thickness_m,29.732,,hidden_section_thickness_m
+D taper,5->40 L60 W60,"[1, 0.05, 0, 0]",5,6.666666666666667,28.724,1.086,spacing_m|thinnest_wall_estimate_change_voxels,28.679,,spacing_m|thinnest_wall_estimate_change_voxels
+D taper,5->40 L60 W60,"[2, 0.3, 1, 0]",5,6.666666666666667,29.627,1.285,spacing_m|hidden_section_thickness_m,29.627,,spacing_m|hidden_section_thickness_m
+D waist V,waist6 ends20 L80 W60,"[0, 0.05, 0, 0]",6,6,16.566,0.745,spacing_m|thinnest_wall_estimate_change_voxels,6.400,0.800,
+D waist V,waist6 ends20 L80 W60,"[1, 0.05, 0, 0]",6,6,6.484,2.688,,6.484,2.688,
+D waist V,waist6 ends20 L80 W60,"[2, 0.3, 1, 0]",6,6,16.184,1.349,spacing_m|thinnest_wall_estimate_change_voxels,5.791,2.212,
+D waist V,waist4 ends30 L80 W80,"[0, 0.05, 0, 0]",4,4,21.448,0.938,spacing_m|hidden_section_thickness_m,21.448,,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m
+D waist V,waist4 ends30 L80 W80,"[1, 0.05, 0, 0]",4,4,21.091,1.592,spacing_m|thinnest_wall_estimate_change_voxels,4.155,1.593,spacing_m|thinnest_wall_estimate_change_voxels
+D waist V,waist4 ends30 L80 W80,"[2, 0.3, 1, 0]",4,4,21.083,1.373,spacing_m|thinnest_wall_estimate_change_voxels,3.932,1.373,spacing_m|thinnest_wall_estimate_change_voxels
+D waist V,waist10 ends16 L100 W60,"[0, 0.05, 0, 0]",10,10,12.000,4.348,,12.000,4.348,
+D waist V,waist10 ends16 L100 W60,"[1, 0.05, 0, 0]",10,10,9.243,3.692,,9.243,3.692,
+D waist V,waist10 ends16 L100 W60,"[2, 0.3, 1, 0]",10,10,9.871,3.670,,9.871,3.670,
+D waist V,waist8 ends40 L60 W60,"[0, 0.05, 0, 0]",8,8,23.518,2.791,hidden_section_thickness_m,23.518,,hidden_section_thickness_m
+D waist V,waist8 ends40 L60 W60,"[1, 0.05, 0, 0]",8,8,23.103,2.794,hidden_section_thickness_m,23.103,,hidden_section_thickness_m
+D waist V,waist8 ends40 L60 W60,"[2, 0.3, 1, 0]",8,8,22.823,2.790,hidden_section_thickness_m,8.135,1.323,spacing_m
+D waist V,waist3 ends25 L150 W100,"[0, 0.05, 0, 0]",3,3,2.907,1.176,spacing_m|thinnest_wall_estimate_change_voxels,2.907,1.176,spacing_m|thinnest_wall_estimate_change_voxels
+D waist V,waist3 ends25 L150 W100,"[1, 0.05, 0, 0]",3,3,2.843,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,2.843,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+D waist V,waist3 ends25 L150 W100,"[2, 0.3, 1, 0]",3,3,2.884,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,2.884,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+D V notch over face,100x60x30 90deg gap6,"[0, 0.05, 0, 0]",6,6,29.142,10.000,,29.142,10.000,
+D V notch over face,100x60x30 90deg gap6,"[1, 0.05, 0, 0]",6,6,24.137,8.882,,24.137,8.882,
+D V notch over face,100x60x30 90deg gap6,"[2, 0.3, 1, 0]",6,6,26.134,1.464,spacing_m|thinnest_wall_estimate_change_voxels,5.837,2.183,
+D V notch over face,100x100x40 60deg gap8,"[0, 0.05, 0, 0]",8,8,28.851,11.111,,28.851,11.111,
+D V notch over face,100x100x40 60deg gap8,"[1, 0.05, 0, 0]",8,8,31.481,2.107,spacing_m|thinnest_wall_estimate_change_voxels,8.381,2.107,spacing_m|thinnest_wall_estimate_change_voxels
+D V notch over face,100x100x40 60deg gap8,"[2, 0.3, 1, 0]",8,8,31.778,2.073,spacing_m|hidden_section_thickness_m,31.778,,spacing_m|hidden_section_thickness_m
+D V notch over face,150x100x40 90deg gap20,"[0, 0.05, 0, 0]",20,20,40.000,7.895,,40.000,7.895,
+D V notch over face,150x100x40 90deg gap20,"[1, 0.05, 0, 0]",20,20,39.172,2.405,spacing_m|hidden_section_thickness_m,19.883,5.526,
+D V notch over face,150x100x40 90deg gap20,"[2, 0.3, 1, 0]",20,20,39.088,2.477,hidden_section_thickness_m,20.290,6.865,
+D V notch over face,80x60x20 60deg gap3,"[0, 0.05, 0, 0]",3,3,20.000,6.400,,20.000,6.400,
+D V notch over face,80x60x20 60deg gap3,"[1, 0.05, 0, 0]",3,3,18.069,7.289,,18.069,7.289,
+D V notch over face,80x60x20 60deg gap3,"[2, 0.3, 1, 0]",3,3,18.049,7.239,,18.049,7.239,
+E parallel bores,"120x60x60 d20,20 gap5","[0, 0.05, 0, 0]",5,5,22.872,1.224,spacing_m|thinnest_wall_estimate_change_voxels,5.023,1.920,
+E parallel bores,"120x60x60 d20,20 gap5","[1, 0.05, 0, 0]",5,5,23.214,1.973,spacing_m|thinnest_wall_estimate_change_voxels,5.578,1.973,spacing_m|thinnest_wall_estimate_change_voxels
+E parallel bores,"120x60x60 d20,20 gap5","[2, 0.3, 1, 0]",5,5,22.347,1.429,spacing_m|thinnest_wall_estimate_change_voxels,5.220,1.994,
+E parallel bores,"120x60x60 d30,10 gap3","[0, 0.05, 0, 0]",3,3,15.306,1.231,spacing_m|thinnest_wall_estimate_change_voxels,3.061,1.224,spacing_m|thinnest_wall_estimate_change_voxels
+E parallel bores,"120x60x60 d30,10 gap3","[1, 0.05, 0, 0]",3,3,26.299,2.064,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction,26.299,,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction
+E parallel bores,"120x60x60 d30,10 gap3","[2, 0.3, 1, 0]",3,3,25.178,2.037,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction,26.703,,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction
+E parallel bores,"200x100x100 d40,40 gap8","[0, 0.05, 0, 0]",8,8,35.954,2.051,spacing_m|thinnest_wall_estimate_change_voxels,8.247,2.062,
+E parallel bores,"200x100x100 d40,40 gap8","[1, 0.05, 0, 0]",8,8,36.624,3.288,spacing_m|thinnest_wall_estimate_change_voxels,8.321,3.288,spacing_m|thinnest_wall_estimate_change_voxels
+E parallel bores,"200x100x100 d40,40 gap8","[2, 0.3, 1, 0]",8,8,37.045,3.472,spacing_m|thinnest_wall_estimate_change_voxels,7.258,3.472,spacing_m|thinnest_wall_estimate_change_voxels
+E parallel bores,"150x80x30 d10,10 gap2","[0, 0.05, 0, 0]",2,2,30.000,9.677,,30.000,,hidden_section_thickness_m
+E parallel bores,"150x80x30 d10,10 gap2","[1, 0.05, 0, 0]",2,2,27.587,10.996,,27.587,,hidden_section_thickness_m
+E parallel bores,"150x80x30 d10,10 gap2","[2, 0.3, 1, 0]",2,2,25.796,10.866,hidden_section_thickness_m,29.286,,spacing_m|thinnest_wall_estimate_change_voxels
+E parallel bores,"200x150x40 d16,16 gap10","[0, 0.05, 0, 0]",10,10,40.000,13.043,,40.000,,hidden_section_thickness_m
+E parallel bores,"200x150x40 d16,16 gap10","[1, 0.05, 0, 0]",10,10,38.997,3.019,spacing_m|thinnest_wall_estimate_change_voxels,36.900,,hidden_section_thickness_m
+E parallel bores,"200x150x40 d16,16 gap10","[2, 0.3, 1, 0]",10,10,38.514,3.444,spacing_m|hidden_section_thickness_m,36.831,,hidden_section_thickness_m
+E bore near face,100x60x40 d20 gap4,"[0, 0.05, 0, 0]",4,4,3.750,1.250,,4.225,1.412,
+E bore near face,100x60x40 d20 gap4,"[1, 0.05, 0, 0]",4,4,3.858,1.600,spacing_m|thinnest_wall_estimate_change_voxels,3.858,1.603,spacing_m|thinnest_wall_estimate_change_voxels
+E bore near face,100x60x40 d20 gap4,"[2, 0.3, 1, 0]",4,4,3.919,1.570,spacing_m|thinnest_wall_estimate_change_voxels,3.911,1.568,spacing_m|thinnest_wall_estimate_change_voxels
+E bore near face,150x100x60 d10 gap5,"[0, 0.05, 0, 0]",5,5,60.000,1.562,spacing_m|thinnest_wall_estimate_change_voxels,4.688,1.562,spacing_m
+E bore near face,150x100x60 d10 gap5,"[1, 0.05, 0, 0]",5,5,59.259,2.382,spacing_m|thinnest_wall_estimate_change_voxels,5.318,2.382,spacing_m|thinnest_wall_estimate_change_voxels
+E bore near face,150x100x60 d10 gap5,"[2, 0.3, 1, 0]",5,5,59.016,2.568,spacing_m|thinnest_wall_estimate_change_voxels,59.016,,spacing_m|thinnest_wall_estimate_change_voxels
+E bore near face,200x120x50 d30 gap8,"[0, 0.05, 0, 0]",8,8,8.421,2.105,,8.696,2.899,
+E bore near face,200x120x50 d30 gap8,"[1, 0.05, 0, 0]",8,8,8.587,2.862,,8.342,2.086,
+E bore near face,200x120x50 d30 gap8,"[2, 0.3, 1, 0]",8,8,48.837,3.083,spacing_m|thinnest_wall_estimate_change_voxels,8.697,3.083,spacing_m|thinnest_wall_estimate_change_voxels
+E bore near face,100x100x100 d40 gap3,"[0, 0.05, 0, 0]",3,3,3.252,1.626,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction,3.252,1.626,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction
+E bore near face,100x100x100 d40 gap3,"[1, 0.05, 0, 0]",3,3,3.040,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,3.040,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+E bore near face,100x100x100 d40 gap3,"[2, 0.3, 1, 0]",3,3,2.486,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,2.486,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+E bore near face,200x200x40 d12 gap6,"[0, 0.05, 0, 0]",6,6,40.000,1.905,spacing_m|thinnest_wall_estimate_change_voxels,5.742,1.914,spacing_m
+E bore near face,200x200x40 d12 gap6,"[1, 0.05, 0, 0]",6,6,38.968,3.195,spacing_m|thinnest_wall_estimate_change_voxels,38.968,,spacing_m|thinnest_wall_estimate_change_voxels
+E bore near face,200x200x40 d12 gap6,"[2, 0.3, 1, 0]",6,6,38.784,3.810,spacing_m|thinnest_wall_estimate_change_voxels,38.784,,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"100x100x60 d20,20 gap4","[0, 0.05, 0, 0]",4,4,36.227,1.364,spacing_m|thinnest_wall_estimate_change_voxels,4.091,1.364,spacing_m
+E crossing bores with gap,"100x100x60 d20,20 gap4","[1, 0.05, 0, 0]",4,4,34.373,2.226,spacing_m|thinnest_wall_estimate_change_voxels,4.962,2.226,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"100x100x60 d20,20 gap4","[2, 0.3, 1, 0]",4,4,34.464,2.247,spacing_m|thinnest_wall_estimate_change_voxels,34.349,,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"120x120x100 d30,20 gap6","[0, 0.05, 0, 0]",6,6,39.389,1.832,spacing_m|thinnest_wall_estimate_change_voxels,5.455,1.832,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"120x120x100 d30,20 gap6","[1, 0.05, 0, 0]",6,6,38.184,2.629,spacing_m|thinnest_wall_estimate_change_voxels,6.327,2.629,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"120x120x100 d30,20 gap6","[2, 0.3, 1, 0]",6,6,38.780,2.791,spacing_m|thinnest_wall_estimate_change_voxels,6.206,2.791,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"150x150x80 d20,20 gap10","[0, 0.05, 0, 0]",10,10,58.344,1.975,spacing_m|thinnest_wall_estimate_change_voxels,11.313,4.324,
+E crossing bores with gap,"150x150x80 d20,20 gap10","[1, 0.05, 0, 0]",10,10,56.847,3.356,spacing_m|thinnest_wall_estimate_change_voxels,9.669,3.356,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"150x150x80 d20,20 gap10","[2, 0.3, 1, 0]",10,10,56.792,2.978,spacing_m|thinnest_wall_estimate_change_voxels,10.060,3.847,
+E crossing bores with gap,"200x200x80 d16,16 gap5","[0, 0.05, 0, 0]",5,5,80.000,2.395,spacing_m|thinnest_wall_estimate_change_voxels,6.254,2.395,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"200x200x80 d16,16 gap5","[1, 0.05, 0, 0]",5,5,78.609,4.233,spacing_m|thinnest_wall_estimate_change_voxels,20.486,,hidden_section_thickness_m
+E crossing bores with gap,"200x200x80 d16,16 gap5","[2, 0.3, 1, 0]",5,5,78.561,4.147,spacing_m|thinnest_wall_estimate_change_voxels,20.519,,hidden_section_thickness_m
+E crossing bores with gap,"100x80x50 d10,16 gap3","[0, 0.05, 0, 0]",3,3,7.738,1.194,spacing_m|thinnest_wall_estimate_change_voxels,3.571,1.194,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"100x80x50 d10,16 gap3","[1, 0.05, 0, 0]",3,3,34.819,1.828,spacing_m|thinnest_wall_estimate_change_voxels,34.819,,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"100x80x50 d10,16 gap3","[2, 0.3, 1, 0]",3,3,35.060,2.019,spacing_m|thinnest_wall_estimate_change_voxels,35.060,,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"200x150x100 d40,30 gap8","[0, 0.05, 0, 0]",6,6,5.814,2.344,spacing_m|thinnest_wall_estimate_change_voxels,5.814,2.339,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"200x150x100 d40,30 gap8","[1, 0.05, 0, 0]",6,6,6.067,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,6.067,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+E crossing bores with gap,"200x150x100 d40,30 gap8","[2, 0.3, 1, 0]",6,6,5.962,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,5.962,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+E bores meeting,100x100x60 d20 walls20.0,"[0, 0.05, 0, 0]",20.0,20.0,40.217,2.174,hidden_section_thickness_m,22.468,8.696,
+E bores meeting,100x100x60 d20 walls20.0,"[1, 0.05, 0, 0]",20.0,20.0,39.278,2.055,spacing_m|hidden_section_thickness_m,19.054,6.998,
+E bores meeting,100x100x60 d20 walls20.0,"[2, 0.3, 1, 0]",20.0,20.0,38.990,2.461,hidden_section_thickness_m,19.660,7.594,
+E bores meeting,120x80x60 d30 walls15.0,"[0, 0.05, 0, 0]",15.0,15.0,27.654,1.348,spacing_m|hidden_section_thickness_m,15.000,6.154,
+E bores meeting,120x80x60 d30 walls15.0,"[1, 0.05, 0, 0]",15.0,15.0,27.484,1.773,spacing_m|hidden_section_thickness_m,14.930,5.284,
+E bores meeting,120x80x60 d30 walls15.0,"[2, 0.3, 1, 0]",15.0,15.0,28.267,2.095,spacing_m|thinnest_wall_estimate_change_voxels,14.147,5.203,
+E bore end over bore,150x150x60 d12 gap4,"[0, 0.05, 0, 0]",4,4,4.491,1.796,spacing_m|thinnest_wall_estimate_change_voxels,24.268,,hidden_section_thickness_m
+E bore end over bore,150x150x60 d12 gap4,"[1, 0.05, 0, 0]",4,4,58.949,3.075,spacing_m|thinnest_wall_estimate_change_voxels,23.885,,hidden_section_thickness_m
+E bore end over bore,150x150x60 d12 gap4,"[2, 0.3, 1, 0]",4,4,59.131,3.251,spacing_m|thinnest_wall_estimate_change_voxels,24.673,,hidden_section_thickness_m
+E bore end over bore,200x200x60 d20 gap6,"[0, 0.05, 0, 0]",6,6,5.435,2.182,spacing_m|thinnest_wall_estimate_change_voxels,5.435,2.182,spacing_m|thinnest_wall_estimate_change_voxels
+E bore end over bore,200x200x60 d20 gap6,"[1, 0.05, 0, 0]",6,6,58.631,3.092,spacing_m|thinnest_wall_estimate_change_voxels,58.631,,spacing_m|thinnest_wall_estimate_change_voxels
+E bore end over bore,200x200x60 d20 gap6,"[2, 0.3, 1, 0]",6,6,58.559,3.484,spacing_m|thinnest_wall_estimate_change_voxels,58.559,,spacing_m|thinnest_wall_estimate_change_voxels
+F two bodies gap,100x100x40 + 100x40x8 gap20,"[0, 0.05, 0, 0]",8,8,8.571,2.876,,8.571,2.876,
+F two bodies gap,100x100x40 + 100x40x8 gap20,"[1, 0.05, 0, 0]",8,8,7.274,2.425,,7.274,2.425,
+F two bodies gap,100x100x40 + 100x40x8 gap20,"[2, 0.3, 1, 0]",8,8,7.203,2.892,,7.203,2.892,
+F two bodies gap,200cube + 20x20x2 gap15,"[0, 0.05, 0, 0]",2,2,200.000,67.143,hidden_section_thickness_m|near_body_pairs,1.709,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+F two bodies gap,200cube + 20x20x2 gap15,"[1, 0.05, 0, 0]",2,2,194.692,25.510,hidden_section_thickness_m|near_body_pairs,164.827,,hidden_section_thickness_m|near_body_pairs
+F two bodies gap,200cube + 20x20x2 gap15,"[2, 0.3, 1, 0]",2,2,188.532,20.445,hidden_section_thickness_m|near_body_pairs,188.532,,hidden_section_thickness_m|near_body_pairs
+F two bodies gap,200x200x60 + pin d4 L20 gap10,"[0, 0.05, 0, 0]",4,4,60.000,19.048,near_body_pairs,60.000,,hidden_section_thickness_m|near_body_pairs
+F two bodies gap,200x200x60 + pin d4 L20 gap10,"[1, 0.05, 0, 0]",4,4,54.191,22.188,near_body_pairs,54.191,,hidden_section_thickness_m|near_body_pairs
+F two bodies gap,200x200x60 + pin d4 L20 gap10,"[2, 0.3, 1, 0]",4,4,56.532,17.133,near_body_pairs,56.532,,hidden_section_thickness_m|near_body_pairs
+F two bodies gap,"plates 10 and 6, gap 3","[0, 0.05, 0, 0]",6,6,5.588,2.273,,5.588,2.273,
+F two bodies gap,"plates 10 and 6, gap 3","[1, 0.05, 0, 0]",6,6,5.633,1.753,spacing_m,5.633,1.753,spacing_m
+F two bodies gap,"plates 10 and 6, gap 3","[2, 0.3, 1, 0]",6,6,5.582,1.732,spacing_m,5.582,1.732,spacing_m
+F touching,plates 10 edge to edge,"[0, 0.05, 0, 0]",10,10,,,,,,
+F touching,plates 10 edge to edge,"[1, 0.05, 0, 0]",10,10,,,,,,
+F touching,plates 10 edge to edge,"[2, 0.3, 1, 0]",10,10,,,,,,
+F touching,block 60 + fin 5 standing on it,"[0, 0.05, 0, 0]",5,5,4.800,1.600,,4.800,1.600,
+F touching,block 60 + fin 5 standing on it,"[1, 0.05, 0, 0]",5,5,4.577,2.199,spacing_m|thinnest_wall_estimate_change_voxels,4.577,2.199,spacing_m|thinnest_wall_estimate_change_voxels
+F touching,block 60 + fin 5 standing on it,"[2, 0.3, 1, 0]",5,5,4.634,1.986,spacing_m|thinnest_wall_estimate_change_voxels,4.634,1.986,spacing_m|thinnest_wall_estimate_change_voxels
+F touching,block 100 + small lug 4x10x8,"[0, 0.05, 0, 0]",4,4,108.000,36.364,,108.000,,hidden_section_thickness_m
+F touching,block 100 + small lug 4x10x8,"[1, 0.05, 0, 0]",4,4,90.355,35.285,,90.355,,hidden_section_thickness_m
+F touching,block 100 + small lug 4x10x8,"[2, 0.3, 1, 0]",4,4,91.628,40.742,,91.628,,hidden_section_thickness_m
+F overlapping,crossing plates 10/16,"[0, 0.05, 0, 0]",10,10,10.976,4.390,,10.976,4.390,
+F overlapping,crossing plates 10/16,"[1, 0.05, 0, 0]",10,10,9.042,3.366,,9.042,3.366,
+F overlapping,crossing plates 10/16,"[2, 0.3, 1, 0]",10,10,8.867,3.509,,8.867,3.509,
+F overlapping,block + rib 6 sunk 10,"[0, 0.05, 0, 0]",6,6,5.825,2.338,,5.825,2.338,
+F overlapping,block + rib 6 sunk 10,"[1, 0.05, 0, 0]",6,6,5.308,2.388,spacing_m|thinnest_wall_estimate_change_voxels,5.308,2.388,spacing_m|thinnest_wall_estimate_change_voxels
+F overlapping,block + rib 6 sunk 10,"[2, 0.3, 1, 0]",6,6,5.672,2.351,spacing_m|thinnest_wall_estimate_change_voxels,5.672,2.351,spacing_m|thinnest_wall_estimate_change_voxels
+F overlapping,"two blocks, holed one floor 4","[0, 0.05, 0, 0]",4,4,25.000,11.111,,25.000,,hidden_section_thickness_m
+F overlapping,"two blocks, holed one floor 4","[1, 0.05, 0, 0]",4,4,23.043,8.832,,23.043,,hidden_section_thickness_m
+F overlapping,"two blocks, holed one floor 4","[2, 0.3, 1, 0]",4,4,22.694,9.222,,22.694,,hidden_section_thickness_m
+F overlapping,overlap necking: spheres R20 d30,"[0, 0.05, 0, 0]",26.457513110645905,26.457513110645905,36.096,11.667,,36.096,11.667,
+F overlapping,overlap necking: spheres R20 d30,"[1, 0.05, 0, 0]",26.457513110645905,26.457513110645905,34.444,10.244,,34.444,10.244,
+F overlapping,overlap necking: spheres R20 d30,"[2, 0.3, 1, 0]",26.457513110645905,26.457513110645905,35.958,11.856,,35.958,11.856,
+F overlapping,"200 block + pin d3 sunk 5, 8 out","[0, 0.05, 0, 0]",3,3,50.750,16.000,,50.750,,hidden_section_thickness_m
+F overlapping,"200 block + pin d3 sunk 5, 8 out","[1, 0.05, 0, 0]",3,3,44.813,17.167,,44.813,17.167,
+F overlapping,"200 block + pin d3 sunk 5, 8 out","[2, 0.3, 1, 0]",3,3,45.707,18.363,,45.707,,hidden_section_thickness_m
+G hollow box,120x100x80 wall 6,"[0, 0.05, 0, 0]",6,6,6.316,2.540,,6.316,2.540,
+G hollow box,120x100x80 wall 6,"[1, 0.05, 0, 0]",6,6,5.654,2.344,spacing_m|thinnest_wall_estimate_change_voxels,5.654,2.344,spacing_m|thinnest_wall_estimate_change_voxels
+G hollow box,120x100x80 wall 6,"[2, 0.3, 1, 0]",6,6,5.185,2.083,spacing_m|thinnest_wall_estimate_change_voxels,5.185,2.083,spacing_m|thinnest_wall_estimate_change_voxels
+G hollow box,"120x100x80 wall 8, one 3","[0, 0.05, 0, 0]",3,3,3.200,1.600,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction,3.200,1.600,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction
+G hollow box,"120x100x80 wall 8, one 3","[1, 0.05, 0, 0]",3,3,3.075,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,3.075,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G hollow box,"120x100x80 wall 8, one 3","[2, 0.3, 1, 0]",3,3,3.216,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,3.216,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G open box,200x150x100 wall 5,"[0, 0.05, 0, 0]",5,5,4.651,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,4.651,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G open box,200x150x100 wall 5,"[1, 0.05, 0, 0]",5,5,4.558,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,4.558,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G open box,200x150x100 wall 5,"[2, 0.3, 1, 0]",5,5,4.294,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,4.294,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G thin window,"200x200x60 cavity, thin 20x20 floor2 patch in 10","[0, 0.05, 0, 0]",2,2,2.182,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,2.182,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G thin window,"200x200x60 cavity, thin 20x20 floor2 patch in 10","[1, 0.05, 0, 0]",2,2,9.465,3.796,spacing_m|thinnest_wall_estimate_change_voxels,9.465,,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m
+G thin window,"200x200x60 cavity, thin 20x20 floor2 patch in 10","[2, 0.3, 1, 0]",2,2,8.805,3.522,spacing_m|thinnest_wall_estimate_change_voxels,8.805,,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m
+G thin window,"200x200x60 cavity, d5 patch floor3 in 10","[0, 0.05, 0, 0]",3,3,9.783,2.182,spacing_m|thinnest_wall_estimate_change_voxels,9.783,,spacing_m|thinnest_wall_estimate_change_voxels
+G thin window,"200x200x60 cavity, d5 patch floor3 in 10","[1, 0.05, 0, 0]",3,3,9.350,3.996,spacing_m|thinnest_wall_estimate_change_voxels,9.350,,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m
+G thin window,"200x200x60 cavity, d5 patch floor3 in 10","[2, 0.3, 1, 0]",3,3,8.781,3.355,spacing_m|thinnest_wall_estimate_change_voxels,8.781,,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m
+G eccentric cavity sphere,R50 r35 e10 min5,"[0, 0.05, 0, 0]",5,5,4.654,1.625,spacing_m|thinnest_wall_estimate_change_voxels,4.561,1.626,spacing_m|thinnest_wall_estimate_change_voxels
+G eccentric cavity sphere,R50 r35 e10 min5,"[1, 0.05, 0, 0]",5,5,4.388,1.626,spacing_m|thinnest_wall_estimate_change_voxels,4.388,1.626,spacing_m|thinnest_wall_estimate_change_voxels
+G eccentric cavity sphere,R50 r35 e10 min5,"[2, 0.3, 1, 0]",5,5,4.345,1.621,spacing_m|thinnest_wall_estimate_change_voxels,4.345,1.621,spacing_m
+G eccentric cavity sphere,R40 r20 e15 min5,"[0, 0.05, 0, 0]",5,5,4.757,1.818,,4.757,1.818,
+G eccentric cavity sphere,R40 r20 e15 min5,"[1, 0.05, 0, 0]",5,5,4.704,1.882,,4.544,1.818,
+G eccentric cavity sphere,R40 r20 e15 min5,"[2, 0.3, 1, 0]",5,5,4.714,1.466,,4.871,1.944,
+G eccentric cavity sphere,R60 r50 e7 min3,"[0, 0.05, 0, 0]",3,3,2.926,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,2.926,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G eccentric cavity sphere,R60 r50 e7 min3,"[1, 0.05, 0, 0]",3,3,2.759,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,2.759,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G eccentric cavity sphere,R60 r50 e7 min3,"[2, 0.3, 1, 0]",3,3,2.647,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,2.647,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G eccentric cavity sphere,R50 r20 e25 min5,"[0, 0.05, 0, 0]",5,5,4.877,1.626,spacing_m,4.877,1.626,spacing_m|thinnest_wall_estimate_change_voxels
+G eccentric cavity sphere,R50 r20 e25 min5,"[1, 0.05, 0, 0]",5,5,4.388,1.626,spacing_m,4.388,1.626,spacing_m|thinnest_wall_estimate_change_voxels
+G eccentric cavity sphere,R50 r20 e25 min5,"[2, 0.3, 1, 0]",5,5,4.945,1.620,spacing_m|thinnest_wall_estimate_change_voxels,4.972,1.621,spacing_m|thinnest_wall_estimate_change_voxels
+G eccentric tube,R50 r35 e10 L80 min5,"[0, 0.05, 0, 0]",5,5,5.263,1.504,spacing_m|thinnest_wall_estimate_change_voxels,5.263,1.504,spacing_m|thinnest_wall_estimate_change_voxels
+G eccentric tube,R50 r35 e10 L80 min5,"[1, 0.05, 0, 0]",5,5,4.783,2.046,spacing_m|thinnest_wall_estimate_change_voxels,4.783,2.046,spacing_m|thinnest_wall_estimate_change_voxels
+G eccentric tube,R50 r35 e10 L80 min5,"[2, 0.3, 1, 0]",5,5,5.054,2.001,spacing_m|thinnest_wall_estimate_change_voxels,4.696,2.008,spacing_m|thinnest_wall_estimate_change_voxels
+G eccentric tube,R40 r20 e15 L60 min5,"[0, 0.05, 0, 0]",5,5,4.991,1.667,,4.991,1.667,
+G eccentric tube,R40 r20 e15 L60 min5,"[1, 0.05, 0, 0]",5,5,4.827,1.494,spacing_m,4.827,1.494,spacing_m
+G eccentric tube,R40 r20 e15 L60 min5,"[2, 0.3, 1, 0]",5,5,4.812,1.457,spacing_m,4.812,1.457,spacing_m
+G eccentric tube,R30 r10 e15 L40 min5,"[0, 0.05, 0, 0]",5,5,5.261,2.105,,5.261,2.105,
+G eccentric tube,R30 r10 e15 L40 min5,"[1, 0.05, 0, 0]",5,5,4.625,1.373,,4.500,1.407,
+G eccentric tube,R30 r10 e15 L40 min5,"[2, 0.3, 1, 0]",5,5,4.585,1.754,,4.585,1.754,
+G cube void sphere,"100 cube, void r30 gap 4 to face","[0, 0.05, 0, 0]",4,4,4.065,1.626,spacing_m,4.065,1.626,spacing_m
+G cube void sphere,"100 cube, void r30 gap 4 to face","[1, 0.05, 0, 0]",4,4,3.778,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,3.783,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G cube void sphere,"100 cube, void r30 gap 4 to face","[2, 0.3, 1, 0]",4,4,4.018,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,4.015,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+G cube void sphere,200x100x100 voids r15 gap 6,"[0, 0.05, 0, 0]",6,6,45.412,16.667,,45.412,,hidden_section_thickness_m
+G cube void sphere,200x100x100 voids r15 gap 6,"[1, 0.05, 0, 0]",6,6,47.606,2.570,spacing_m|thinnest_wall_estimate_change_voxels,38.760,,hidden_section_thickness_m
+G cube void sphere,200x100x100 voids r15 gap 6,"[2, 0.3, 1, 0]",6,6,48.030,2.956,spacing_m|hidden_section_thickness_m,33.133,,hidden_section_thickness_m
+G cube void sphere,200x200x80 pore r5 gap 4 to face,"[0, 0.05, 0, 0]",4,4,80.000,26.667,,80.000,26.667,
+G cube void sphere,200x200x80 pore r5 gap 4 to face,"[1, 0.05, 0, 0]",4,4,72.480,27.163,,65.304,3.854,spacing_m|thinnest_wall_estimate_change_voxels
+G cube void sphere,200x200x80 pore r5 gap 4 to face,"[2, 0.3, 1, 0]",4,4,76.053,24.241,,76.053,,hidden_section_thickness_m
+G cube void sphere,200x200x80 pore r3 gap 3 to face,"[0, 0.05, 0, 0]",3,3,80.000,26.667,,80.000,26.667,
+G cube void sphere,200x200x80 pore r3 gap 3 to face,"[1, 0.05, 0, 0]",3,3,71.110,27.091,,71.110,27.091,
+G cube void sphere,200x200x80 pore r3 gap 3 to face,"[2, 0.3, 1, 0]",3,3,69.485,22.067,,69.485,22.067,
+H filleted fin,100x80x40 fin5 H40 r4,"[0, 0.05, 0, 0]",5,5,4.800,1.600,,4.800,1.600,
+H filleted fin,100x80x40 fin5 H40 r4,"[1, 0.05, 0, 0]",5,5,4.596,1.912,spacing_m|thinnest_wall_estimate_change_voxels,4.596,1.912,spacing_m|thinnest_wall_estimate_change_voxels
+H filleted fin,100x80x40 fin5 H40 r4,"[2, 0.3, 1, 0]",5,5,4.749,2.033,spacing_m|thinnest_wall_estimate_change_voxels,4.749,2.033,spacing_m|thinnest_wall_estimate_change_voxels
+H filleted fin,150x100x60 fin4 H25 r6,"[0, 0.05, 0, 0]",4,4,4.386,1.754,spacing_m|thinnest_wall_estimate_change_voxels,4.386,1.754,spacing_m|thinnest_wall_estimate_change_voxels
+H filleted fin,150x100x60 fin4 H25 r6,"[1, 0.05, 0, 0]",4,4,4.066,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,4.066,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+H filleted fin,150x100x60 fin4 H25 r6,"[2, 0.3, 1, 0]",4,4,3.588,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,3.588,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+H filleted fin,200x200x80 fin3 H10 r2,"[0, 0.05, 0, 0]",3,3,3.727,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,3.727,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+H filleted fin,200x200x80 fin3 H10 r2,"[1, 0.05, 0, 0]",3,3,1.976,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,1.976,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+H filleted fin,200x200x80 fin3 H10 r2,"[2, 0.3, 1, 0]",3,3,78.412,4.287,spacing_m|thinnest_wall_estimate_change_voxels|thin_section_fraction,78.412,,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m|thin_section_fraction
+H filleted fin,120x60x30 fin8 H30 r10,"[0, 0.05, 0, 0]",8,8,8.333,3.333,,8.333,3.333,
+H filleted fin,120x60x30 fin8 H30 r10,"[1, 0.05, 0, 0]",8,8,7.125,2.829,,7.125,2.829,
+H filleted fin,120x60x30 fin8 H30 r10,"[2, 0.3, 1, 0]",8,8,7.377,2.826,,7.377,2.826,
+I small wall far,200x200x100 lug 30x10x10 with web 2 (slot),"[0, 0.05, 0, 0]",2,2,100.000,20.000,hidden_section_thickness_m,100.000,,hidden_section_thickness_m
+I small wall far,200x200x100 lug 30x10x10 with web 2 (slot),"[1, 0.05, 0, 0]",2,2,96.488,19.641,hidden_section_thickness_m,96.488,,hidden_section_thickness_m
+I small wall far,200x200x100 lug 30x10x10 with web 2 (slot),"[2, 0.3, 1, 0]",2,2,95.145,18.074,hidden_section_thickness_m,95.145,,hidden_section_thickness_m
+I small wall far,"200x200x100 lug 30x10x10, d6 cross hole edges 2","[0, 0.05, 0, 0]",2,2,100.000,20.000,hidden_section_thickness_m,9.459,,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m
+I small wall far,"200x200x100 lug 30x10x10, d6 cross hole edges 2","[1, 0.05, 0, 0]",2,2,96.362,19.157,hidden_section_thickness_m,96.362,,hidden_section_thickness_m
+I small wall far,"200x200x100 lug 30x10x10, d6 cross hole edges 2","[2, 0.3, 1, 0]",2,2,94.921,21.117,hidden_section_thickness_m,96.612,,hidden_section_thickness_m
+I small wall far,300x200x100 rib 3 x 15 x 12,"[0, 0.05, 0, 0]",3,3,93.333,37.500,,93.333,,hidden_section_thickness_m
+I small wall far,300x200x100 rib 3 x 15 x 12,"[1, 0.05, 0, 0]",3,3,90.234,36.189,,90.234,,hidden_section_thickness_m
+I small wall far,300x200x100 rib 3 x 15 x 12,"[2, 0.3, 1, 0]",3,3,93.724,29.601,,93.724,,hidden_section_thickness_m
+I small wall far,200 cube pin d5 L15 waist d3 groove,"[0, 0.05, 0, 0]",3,3,200.000,71.667,hidden_section_thickness_m,200.000,,hidden_section_thickness_m
+I small wall far,200 cube pin d5 L15 waist d3 groove,"[1, 0.05, 0, 0]",3,3,180.789,71.559,hidden_section_thickness_m,180.789,,hidden_section_thickness_m
+I small wall far,200 cube pin d5 L15 waist d3 groove,"[2, 0.3, 1, 0]",3,3,190.358,14.973,hidden_section_thickness_m,190.862,,hidden_section_thickness_m
+I small wall far,"300x300x100, hole d4 1.5 from edge face","[0, 0.05, 0, 0]",1.5,1.5,100.000,33.333,,100.000,,hidden_section_thickness_m
+I small wall far,"300x300x100, hole d4 1.5 from edge face","[1, 0.05, 0, 0]",1.5,1.5,91.532,35.756,,91.532,,hidden_section_thickness_m
+I small wall far,"300x300x100, hole d4 1.5 from edge face","[2, 0.3, 1, 0]",1.5,1.5,91.043,33.611,,91.043,33.611,
+I small wall far,300x200x50 O-groove floor 8 (w4 R20),"[0, 0.05, 0, 0]",8,8,34.741,2.353,spacing_m|thinnest_wall_estimate_change_voxels,8.465,3.315,
+I small wall far,300x200x50 O-groove floor 8 (w4 R20),"[1, 0.05, 0, 0]",8,8,48.165,4.799,spacing_m|thinnest_wall_estimate_change_voxels,48.165,,spacing_m|thinnest_wall_estimate_change_voxels
+I small wall far,300x200x50 O-groove floor 8 (w4 R20),"[2, 0.3, 1, 0]",8,8,48.427,4.654,spacing_m|thinnest_wall_estimate_change_voxels,48.427,,spacing_m|thinnest_wall_estimate_change_voxels
+J conical pit,100x100x40 cone 90deg tip gap 7,"[0, 0.05, 0, 0]",7,7,31.615,11.111,hidden_section_thickness_m,28.628,,hidden_section_thickness_m
+J conical pit,100x100x40 cone 90deg tip gap 7,"[1, 0.05, 0, 0]",7,7,35.373,2.990,hidden_section_thickness_m,29.810,,spacing_m|hidden_section_thickness_m
+J conical pit,100x100x40 cone 90deg tip gap 7,"[2, 0.3, 1, 0]",7,7,33.953,2.801,hidden_section_thickness_m,30.168,,hidden_section_thickness_m
+J ball nose pocket,150x100x40 ball r8 gap 5,"[0, 0.05, 0, 0]",5,5,39.236,1.370,spacing_m|thinnest_wall_estimate_change_voxels,5.409,1.531,
+J ball nose pocket,150x100x40 ball r8 gap 5,"[1, 0.05, 0, 0]",5,5,39.119,2.045,spacing_m|thinnest_wall_estimate_change_voxels,5.344,2.043,spacing_m|thinnest_wall_estimate_change_voxels
+J ball nose pocket,150x100x40 ball r8 gap 5,"[2, 0.3, 1, 0]",5,5,38.943,2.423,spacing_m|thinnest_wall_estimate_change_voxels,5.398,2.423,spacing_m|thinnest_wall_estimate_change_voxels
+J ball nose pocket,200x200x60 ball r5 gap 6,"[0, 0.05, 0, 0]",6,6,60.000,20.000,,60.000,,hidden_section_thickness_m
+J ball nose pocket,200x200x60 ball r5 gap 6,"[1, 0.05, 0, 0]",6,6,55.901,15.796,,56.941,,hidden_section_thickness_m
+J ball nose pocket,200x200x60 ball r5 gap 6,"[2, 0.3, 1, 0]",6,6,55.656,22.151,,53.948,20.702,
+J two tips,"100x100x60 drill tips facing, d12 118, gap 5","[0, 0.05, 0, 0]",5,5,49.197,12.000,hidden_section_thickness_m,49.197,,hidden_section_thickness_m
+J two tips,"100x100x60 drill tips facing, d12 118, gap 5","[1, 0.05, 0, 0]",5,5,43.319,17.136,,45.267,,hidden_section_thickness_m
+J two tips,"100x100x60 drill tips facing, d12 118, gap 5","[2, 0.3, 1, 0]",5,5,37.326,13.001,,37.326,,hidden_section_thickness_m
+J drill tip to bore,"150x100x60 d30 bore, radial drill d10 118 tip gap 4","[0, 0.05, 0, 0]",4,4,44.753,1.562,spacing_m|thinnest_wall_estimate_change_voxels,4.688,1.562,spacing_m
+J drill tip to bore,"150x100x60 d30 bore, radial drill d10 118 tip gap 4","[1, 0.05, 0, 0]",4,4,44.343,2.127,spacing_m|thinnest_wall_estimate_change_voxels,26.421,6.296,
+J drill tip to bore,"150x100x60 d30 bore, radial drill d10 118 tip gap 4","[2, 0.3, 1, 0]",4,4,44.406,2.194,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m,26.088,9.933,
+K plain,block 100x60x20,"[0, 0.05, 0, 0]",20,20,20.000,6.452,,20.000,6.452,
+K plain,block 100x60x20,"[1, 0.05, 0, 0]",20,20,18.886,5.725,,18.886,5.725,
+K plain,block 100x60x20,"[2, 0.3, 1, 0]",20,20,19.675,7.284,,19.675,7.284,
+K plain,cylinder d30 L80,"[0, 0.05, 0, 0]",30,30,27.560,8.889,,27.560,8.889,
+K plain,cylinder d30 L80,"[1, 0.05, 0, 0]",30,30,26.497,8.090,,26.497,8.090,
+K plain,cylinder d30 L80,"[2, 0.3, 1, 0]",30,30,26.143,10.153,,26.143,10.153,
+K plain,torus R40 r8,"[0, 0.05, 0, 0]",16,16,14.077,5.053,,14.077,5.053,
+K plain,torus R40 r8,"[1, 0.05, 0, 0]",16,16,13.066,5.216,,13.066,5.216,
+K plain,torus R40 r8,"[2, 0.3, 1, 0]",16,16,13.537,5.616,,13.537,5.616,
+K plain,plate 200x200x6 d20 holes 15 apart,"[0, 0.05, 0, 0]",6,6,6.000,1.980,,6.000,1.980,
+K plain,plate 200x200x6 d20 holes 15 apart,"[1, 0.05, 0, 0]",6,6,5.623,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,5.623,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+K plain,plate 200x200x6 d20 holes 15 apart,"[2, 0.3, 1, 0]",6,6,5.896,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall,5.896,,spacing_m|thinnest_wall_estimate_change_voxels|voxels_across_thinnest_wall
+K stepped shaft,"d40 L50, neck d12 L8, d30 L40","[0, 0.05, 0, 0]",12,12,29.209,1.176,hidden_section_thickness_m,10.535,3.332,
+K stepped shaft,"d40 L50, neck d12 L8, d30 L40","[1, 0.05, 0, 0]",12,12,29.388,1.315,spacing_m|hidden_section_thickness_m,10.589,4.201,
+K stepped shaft,"d40 L50, neck d12 L8, d30 L40","[2, 0.3, 1, 0]",12,12,29.308,0.963,spacing_m|hidden_section_thickness_m,11.382,4.083,
+K stepped shaft,"d60 L50, neck d20 L4, d60 L50","[0, 0.05, 0, 0]",20,20,51.916,5.998,hidden_section_thickness_m,51.916,,hidden_section_thickness_m
+K stepped shaft,"d60 L50, neck d20 L4, d60 L50","[1, 0.05, 0, 0]",20,20,47.864,13.945,,50.234,,hidden_section_thickness_m
+K stepped shaft,"d60 L50, neck d20 L4, d60 L50","[2, 0.3, 1, 0]",20,20,49.552,6.034,hidden_section_thickness_m,18.946,3.124,
+B drill point,80x80x30 d10 118deg tip8,"[0, 0.05, 0, 0]",8,8,26.805,2.759,hidden_section_thickness_m,26.805,,hidden_section_thickness_m
+B drill point,80x80x30 d10 118deg tip8,"[1, 0.05, 0, 0]",8,8,29.364,1.542,spacing_m|thinnest_wall_estimate_change_voxels,8.359,1.552,
+B drill point,80x80x30 d10 118deg tip8,"[2, 0.05, 2, 0]",8,8,29.321,1.635,spacing_m|thinnest_wall_estimate_change_voxels,28.444,,hidden_section_thickness_m
+B drill point,80x80x30 d10 118deg tip8,"[3, 0.3, 1, 5000]",8,8,29.030,2.820,hidden_section_thickness_m|coordinate_band_voxels,8.466,2.340,coordinate_band_voxels
+B drill point,100x100x40 d12 118deg tip12,"[0, 0.05, 0, 0]",12,12,38.125,1.250,hidden_section_thickness_m,14.013,5.556,
+B drill point,100x100x40 d12 118deg tip12,"[1, 0.05, 0, 0]",12,12,38.465,1.700,spacing_m|thinnest_wall_estimate_change_voxels,32.404,,hidden_section_thickness_m
+B drill point,100x100x40 d12 118deg tip12,"[2, 0.05, 2, 0]",12,12,37.592,1.922,spacing_m|hidden_section_thickness_m,12.441,4.674,
+B drill point,100x100x40 d12 118deg tip12,"[3, 0.3, 1, 5000]",12,12,37.710,2.172,hidden_section_thickness_m|coordinate_band_voxels,31.470,,hidden_section_thickness_m|coordinate_band_voxels
+B drill point,100x80x30 d6 118deg tip10,"[0, 0.05, 0, 0]",10,10,30.000,3.750,hidden_section_thickness_m,30.000,,hidden_section_thickness_m
+B drill point,100x80x30 d6 118deg tip10,"[1, 0.05, 0, 0]",10,10,27.994,4.855,hidden_section_thickness_m,10.373,2.301,thinnest_wall_estimate_change_voxels
+B drill point,100x80x30 d6 118deg tip10,"[2, 0.05, 2, 0]",10,10,29.054,11.609,hidden_section_thickness_m,29.380,,hidden_section_thickness_m
+B drill point,100x80x30 d6 118deg tip10,"[3, 0.3, 1, 5000]",10,10,28.452,10.645,hidden_section_thickness_m,28.765,,hidden_section_thickness_m
+B drill point,60x60x25 d8 118deg tip6,"[0, 0.05, 0, 0]",6,6,24.408,0.727,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m,6.085,1.333,
+B drill point,60x60x25 d8 118deg tip6,"[1, 0.05, 0, 0]",6,6,23.043,1.609,hidden_section_thickness_m,6.134,2.274,
+B drill point,60x60x25 d8 118deg tip6,"[2, 0.05, 2, 0]",6,6,24.576,1.040,spacing_m|thinnest_wall_estimate_change_voxels,6.285,1.040,spacing_m|thinnest_wall_estimate_change_voxels
+B drill point,60x60x25 d8 118deg tip6,"[3, 0.3, 1, 5000]",6,6,23.684,1.517,hidden_section_thickness_m|coordinate_band_voxels,18.059,,hidden_section_thickness_m|coordinate_band_voxels
+B drill point,100x100x50 d20 118deg tip15,"[0, 0.05, 0, 0]",15,15,38.164,1.290,spacing_m|hidden_section_thickness_m,15.625,6.452,
+B drill point,100x100x50 d20 118deg tip15,"[1, 0.05, 0, 0]",15,15,38.510,2.203,spacing_m|thinnest_wall_estimate_change_voxels,15.430,5.898,
+B drill point,100x100x50 d20 118deg tip15,"[2, 0.05, 2, 0]",15,15,36.813,2.311,hidden_section_thickness_m,25.766,10.014,
+B drill point,100x100x50 d20 118deg tip15,"[3, 0.3, 1, 5000]",15,15,38.521,1.986,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,24.978,6.681,
+B drill point,120x120x40 d10 118deg tip20,"[0, 0.05, 0, 0]",20,20,39.235,2.000,hidden_section_thickness_m,20.000,8.571,
+B drill point,120x120x40 d10 118deg tip20,"[1, 0.05, 0, 0]",20,20,37.920,8.962,hidden_section_thickness_m,37.691,,hidden_section_thickness_m
+B drill point,120x120x40 d10 118deg tip20,"[2, 0.05, 2, 0]",20,20,36.664,7.815,hidden_section_thickness_m,36.664,,hidden_section_thickness_m
+B drill point,120x120x40 d10 118deg tip20,"[3, 0.3, 1, 5000]",20,20,39.288,2.465,spacing_m|hidden_section_thickness_m|coordinate_band_voxels,37.219,,hidden_section_thickness_m
+B drill point,80x60x30 d12 140deg tip10,"[0, 0.05, 0, 0]",10,10,27.936,0.851,spacing_m|hidden_section_thickness_m,10.000,4.138,
+B drill point,80x60x30 d12 140deg tip10,"[1, 0.05, 0, 0]",10,10,27.392,1.387,spacing_m|thinnest_wall_estimate_change_voxels,20.358,,hidden_section_thickness_m
+B drill point,80x60x30 d12 140deg tip10,"[2, 0.05, 2, 0]",10,10,27.540,1.476,spacing_m|thinnest_wall_estimate_change_voxels,11.927,4.261,
+B drill point,80x60x30 d12 140deg tip10,"[3, 0.3, 1, 5000]",10,10,29.494,1.455,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,9.806,2.361,coordinate_band_voxels
+B drill point,100x100x30 d16 90deg tip8,"[0, 0.05, 0, 0]",8,8,30.000,1.091,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m,8.727,3.333,
+B drill point,100x100x30 d16 90deg tip8,"[1, 0.05, 0, 0]",8,8,28.659,3.515,hidden_section_thickness_m,27.612,,hidden_section_thickness_m
+B drill point,100x100x30 d16 90deg tip8,"[2, 0.05, 2, 0]",8,8,27.953,5.346,hidden_section_thickness_m,27.664,,hidden_section_thickness_m
+B drill point,100x100x30 d16 90deg tip8,"[3, 0.3, 1, 5000]",8,8,28.520,3.630,hidden_section_thickness_m|coordinate_band_voxels,28.722,,hidden_section_thickness_m|coordinate_band_voxels
+B drill point,120x100x30 d10 118deg tip18,"[0, 0.05, 0, 0]",18,18,30.000,4.800,hidden_section_thickness_m,30.000,,hidden_section_thickness_m
+B drill point,120x100x30 d10 118deg tip18,"[1, 0.05, 0, 0]",18,18,28.964,10.761,,28.964,10.761,
+B drill point,120x100x30 d10 118deg tip18,"[2, 0.05, 2, 0]",18,18,29.332,1.813,spacing_m|hidden_section_thickness_m,19.481,4.287,
+B drill point,120x100x30 d10 118deg tip18,"[3, 0.3, 1, 5000]",18,18,27.935,10.945,,27.935,10.945,
+B drill point,60x40x40 d10 118deg tip10,"[0, 0.05, 0, 0]",10,10,16.800,4.800,,16.800,4.800,
+B drill point,60x40x40 d10 118deg tip10,"[1, 0.05, 0, 0]",10,10,19.027,1.149,spacing_m|hidden_section_thickness_m,11.558,4.301,
+B drill point,60x40x40 d10 118deg tip10,"[2, 0.05, 2, 0]",10,10,18.869,1.147,spacing_m|hidden_section_thickness_m,10.643,3.363,
+B drill point,60x40x40 d10 118deg tip10,"[3, 0.3, 1, 5000]",10,10,15.998,5.008,,11.231,2.421,coordinate_band_voxels
+A flat hole,100x100x30 d4 floor6,"[0, 0.05, 0, 0]",6,6,30.000,10.000,,30.000,,hidden_section_thickness_m
+A flat hole,100x100x30 d4 floor6,"[1, 0.05, 0, 0]",6,6,27.104,10.187,,5.963,1.733,spacing_m|thinnest_wall_estimate_change_voxels
+A flat hole,100x100x30 d4 floor6,"[2, 0.05, 2, 0]",6,6,29.176,11.098,,6.086,1.940,spacing_m
+A flat hole,100x100x30 d4 floor6,"[3, 0.3, 1, 5000]",6,6,27.105,10.622,,5.689,2.109,coordinate_band_voxels
+A flat hole,100x100x30 d3 floor8,"[0, 0.05, 0, 0]",8,8,30.000,10.000,hidden_section_thickness_m,30.000,,hidden_section_thickness_m
+A flat hole,100x100x30 d3 floor8,"[1, 0.05, 0, 0]",8,8,27.625,10.786,,8.067,2.130,
+A flat hole,100x100x30 d3 floor8,"[2, 0.05, 2, 0]",8,8,28.324,6.247,hidden_section_thickness_m,27.783,,hidden_section_thickness_m
+A flat hole,100x100x30 d3 floor8,"[3, 0.3, 1, 5000]",8,8,26.895,10.650,,26.895,,hidden_section_thickness_m
+A flat hole,120x120x40 d3 floor10,"[0, 0.05, 0, 0]",10,10,40.000,15.000,,40.000,13.333,
+A flat hole,120x120x40 d3 floor10,"[1, 0.05, 0, 0]",10,10,37.497,8.668,hidden_section_thickness_m,37.497,,hidden_section_thickness_m
+A flat hole,120x120x40 d3 floor10,"[2, 0.05, 2, 0]",10,10,39.026,14.576,hidden_section_thickness_m,38.796,,hidden_section_thickness_m
+A flat hole,120x120x40 d3 floor10,"[3, 0.3, 1, 5000]",10,10,36.621,13.770,,39.550,,hidden_section_thickness_m
+A flat hole,100x100x40 d2 floor8,"[0, 0.05, 0, 0]",8,8,33.333,13.333,,33.333,,hidden_section_thickness_m
+A flat hole,100x100x40 d2 floor8,"[1, 0.05, 0, 0]",8,8,36.256,13.913,hidden_section_thickness_m,36.256,,hidden_section_thickness_m
+A flat hole,100x100x40 d2 floor8,"[2, 0.05, 2, 0]",8,8,36.562,14.149,,8.455,2.122,
+A flat hole,100x100x40 d2 floor8,"[3, 0.3, 1, 5000]",8,8,35.924,14.406,,35.924,,hidden_section_thickness_m
+A flat hole,80x80x30 d3 floor12,"[0, 0.05, 0, 0]",12,12,27.907,3.750,hidden_section_thickness_m,27.907,,hidden_section_thickness_m
+A flat hole,80x80x30 d3 floor12,"[1, 0.05, 0, 0]",12,12,26.261,10.390,,28.145,,hidden_section_thickness_m
+A flat hole,80x80x30 d3 floor12,"[2, 0.05, 2, 0]",12,12,26.371,10.271,,27.307,,hidden_section_thickness_m
+A flat hole,80x80x30 d3 floor12,"[3, 0.3, 1, 5000]",12,12,29.524,11.135,hidden_section_thickness_m,12.908,2.526,coordinate_band_voxels
+A flat hole,150x150x50 d4 floor12,"[0, 0.05, 0, 0]",12,12,50.000,18.750,hidden_section_thickness_m,50.000,,hidden_section_thickness_m
+A flat hole,150x150x50 d4 floor12,"[1, 0.05, 0, 0]",12,12,45.291,13.106,hidden_section_thickness_m,11.553,2.540,
+A flat hole,150x150x50 d4 floor12,"[2, 0.05, 2, 0]",12,12,47.442,10.136,hidden_section_thickness_m,47.442,,hidden_section_thickness_m
+A flat hole,150x150x50 d4 floor12,"[3, 0.3, 1, 5000]",12,12,48.012,12.252,hidden_section_thickness_m,47.578,,hidden_section_thickness_m
+A flat hole,100x100x30 d6 floor15,"[0, 0.05, 0, 0]",15,15,30.000,1.500,hidden_section_thickness_m,30.000,,hidden_section_thickness_m
+A flat hole,100x100x30 d6 floor15,"[1, 0.05, 0, 0]",15,15,28.112,7.352,hidden_section_thickness_m,15.243,3.154,
+A flat hole,100x100x30 d6 floor15,"[2, 0.05, 2, 0]",15,15,27.464,10.820,,14.497,3.930,
+A flat hole,100x100x30 d6 floor15,"[3, 0.3, 1, 5000]",15,15,27.746,6.685,hidden_section_thickness_m,14.668,3.159,coordinate_band_voxels
+A flat hole,60x60x25 d3 floor6,"[0, 0.05, 0, 0]",6,6,25.000,0.727,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m,5.952,1.212,
+A flat hole,60x60x25 d3 floor6,"[1, 0.05, 0, 0]",6,6,24.438,1.142,spacing_m|thinnest_wall_estimate_change_voxels,5.801,1.272,
+A flat hole,60x60x25 d3 floor6,"[2, 0.05, 2, 0]",6,6,20.680,4.496,hidden_section_thickness_m,5.929,1.270,
+A flat hole,60x60x25 d3 floor6,"[3, 0.3, 1, 5000]",6,6,24.524,1.124,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,5.711,1.197,coordinate_band_voxels
+D V notch over face,80x60x30 90deg gap10,"[0, 0.05, 0, 0]",10,10,24.972,3.750,,25.090,,hidden_section_thickness_m
+D V notch over face,80x60x30 90deg gap10,"[1, 0.05, 0, 0]",10,10,23.031,8.854,,23.031,8.854,
+D V notch over face,80x60x30 90deg gap10,"[2, 0.05, 2, 0]",10,10,23.934,1.415,spacing_m|thinnest_wall_estimate_change_voxels,10.241,3.999,
+D V notch over face,80x60x30 90deg gap10,"[3, 0.3, 1, 5000]",10,10,23.952,1.489,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,10.913,3.314,coordinate_band_voxels
+D V notch over face,100x60x40 120deg gap12,"[0, 0.05, 0, 0]",12,12,24.559,1.200,hidden_section_thickness_m,13.637,3.810,
+D V notch over face,100x60x40 120deg gap12,"[1, 0.05, 0, 0]",12,12,25.220,1.556,spacing_m|hidden_section_thickness_m,11.778,4.159,
+D V notch over face,100x60x40 120deg gap12,"[2, 0.05, 2, 0]",12,12,24.811,1.251,spacing_m|hidden_section_thickness_m,11.432,4.573,
+D V notch over face,100x60x40 120deg gap12,"[3, 0.3, 1, 5000]",12,12,24.973,1.592,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,12.150,4.673,
+D V notch over face,120x80x30 60deg gap15,"[0, 0.05, 0, 0]",15,15,29.758,1.200,hidden_section_thickness_m,17.113,3.810,
+D V notch over face,120x80x30 60deg gap15,"[1, 0.05, 0, 0]",15,15,29.343,1.603,spacing_m|hidden_section_thickness_m,14.920,5.700,
+D V notch over face,120x80x30 60deg gap15,"[2, 0.05, 2, 0]",15,15,29.083,2.027,spacing_m|thinnest_wall_estimate_change_voxels,16.261,6.033,
+D V notch over face,120x80x30 60deg gap15,"[3, 0.3, 1, 5000]",15,15,28.786,10.588,,28.786,10.588,
+D V notch over face,60x60x25 45deg gap8,"[0, 0.05, 0, 0]",8,8,21.550,0.781,hidden_section_thickness_m,20.624,,hidden_section_thickness_m
+D V notch over face,60x60x25 45deg gap8,"[1, 0.05, 0, 0]",8,8,21.449,1.131,spacing_m|thinnest_wall_estimate_change_voxels,7.905,1.131,spacing_m|thinnest_wall_estimate_change_voxels
+D V notch over face,60x60x25 45deg gap8,"[2, 0.05, 2, 0]",8,8,21.259,1.063,spacing_m|thinnest_wall_estimate_change_voxels,7.751,2.770,
+D V notch over face,60x60x25 45deg gap8,"[3, 0.3, 1, 5000]",8,8,19.422,7.622,,19.422,7.622,
+D V notch over face,100x100x30 75deg gap6,"[0, 0.05, 0, 0]",6,6,26.180,10.000,,26.180,10.000,
+D V notch over face,100x100x30 75deg gap6,"[1, 0.05, 0, 0]",6,6,28.455,1.695,spacing_m|thinnest_wall_estimate_change_voxels,6.553,1.695,spacing_m|thinnest_wall_estimate_change_voxels
+D V notch over face,100x100x30 75deg gap6,"[2, 0.05, 2, 0]",6,6,26.059,9.657,,26.059,9.657,
+D V notch over face,100x100x30 75deg gap6,"[3, 0.3, 1, 5000]",6,6,26.182,9.623,,26.182,9.623,
+D two notches,"80x60x40 depth both, gap10 halfwidth8","[0, 0.05, 0, 0]",10,10,37.951,6.667,hidden_section_thickness_m,40.000,,hidden_section_thickness_m
+D two notches,"80x60x40 depth both, gap10 halfwidth8","[1, 0.05, 0, 0]",10,10,39.138,1.870,hidden_section_thickness_m,39.138,,hidden_section_thickness_m
+D two notches,"80x60x40 depth both, gap10 halfwidth8","[2, 0.05, 2, 0]",10,10,36.106,11.839,,36.106,,hidden_section_thickness_m
+D two notches,"80x60x40 depth both, gap10 halfwidth8","[3, 0.3, 1, 5000]",10,10,38.970,1.868,hidden_section_thickness_m|coordinate_band_voxels,38.970,,hidden_section_thickness_m|coordinate_band_voxels
+D two notches,"100x80x40 depth both, gap16 halfwidth6","[0, 0.05, 0, 0]",16,16,40.000,14.545,,40.000,14.545,
+D two notches,"100x80x40 depth both, gap16 halfwidth6","[1, 0.05, 0, 0]",16,16,37.607,13.214,,37.607,13.214,
+D two notches,"100x80x40 depth both, gap16 halfwidth6","[2, 0.05, 2, 0]",16,16,39.965,12.391,,39.965,12.391,
+D two notches,"100x80x40 depth both, gap16 halfwidth6","[3, 0.3, 1, 5000]",16,16,38.214,14.497,,39.278,,hidden_section_thickness_m
+E crossing bores with gap,"100x100x60 d12,12 gap8","[0, 0.05, 0, 0]",8,8,38.776,1.364,spacing_m|thinnest_wall_estimate_change_voxels,8.066,3.125,
+E crossing bores with gap,"100x100x60 d12,12 gap8","[1, 0.05, 0, 0]",8,8,38.401,1.794,spacing_m|thinnest_wall_estimate_change_voxels,7.520,2.898,
+E crossing bores with gap,"100x100x60 d12,12 gap8","[2, 0.05, 2, 0]",8,8,38.592,1.785,spacing_m|thinnest_wall_estimate_change_voxels,8.152,2.736,
+E crossing bores with gap,"100x100x60 d12,12 gap8","[3, 0.3, 1, 5000]",8,8,38.261,1.844,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,7.399,2.765,coordinate_band_voxels
+E crossing bores with gap,"100x100x80 d20,20 gap12","[0, 0.05, 0, 0]",12,12,35.338,1.504,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m,14.702,4.167,
+E crossing bores with gap,"100x100x80 d20,20 gap12","[1, 0.05, 0, 0]",12,12,34.949,2.397,spacing_m|thinnest_wall_estimate_change_voxels,14.198,4.773,
+E crossing bores with gap,"100x100x80 d20,20 gap12","[2, 0.05, 2, 0]",12,12,34.947,2.507,spacing_m|thinnest_wall_estimate_change_voxels,15.114,4.478,
+E crossing bores with gap,"100x100x80 d20,20 gap12","[3, 0.3, 1, 5000]",12,12,35.085,1.858,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,11.451,4.399,
+E crossing bores with gap,"80x80x60 d10,10 gap6","[0, 0.05, 0, 0]",6,6,31.176,1.176,spacing_m|thinnest_wall_estimate_change_voxels,18.000,,hidden_section_thickness_m
+E crossing bores with gap,"80x80x60 d10,10 gap6","[1, 0.05, 0, 0]",6,6,30.514,1.691,spacing_m|thinnest_wall_estimate_change_voxels,6.181,2.365,
+E crossing bores with gap,"80x80x60 d10,10 gap6","[2, 0.05, 2, 0]",6,6,30.479,1.670,spacing_m|thinnest_wall_estimate_change_voxels,17.216,,hidden_section_thickness_m
+E crossing bores with gap,"80x80x60 d10,10 gap6","[3, 0.3, 1, 5000]",6,6,30.326,2.125,hidden_section_thickness_m|coordinate_band_voxels,6.022,1.826,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels
+E crossing bores with gap,"120x100x60 d8,20 gap10","[0, 0.05, 0, 0]",5,5,5.060,1.449,spacing_m|thinnest_wall_estimate_change_voxels,5.000,2.020,
+E crossing bores with gap,"120x100x60 d8,20 gap10","[1, 0.05, 0, 0]",5,5,5.021,2.410,spacing_m|thinnest_wall_estimate_change_voxels,5.021,2.410,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"120x100x60 d8,20 gap10","[2, 0.05, 2, 0]",5,5,44.555,2.416,spacing_m|thinnest_wall_estimate_change_voxels,44.555,,spacing_m|thinnest_wall_estimate_change_voxels
+E crossing bores with gap,"120x100x60 d8,20 gap10","[3, 0.3, 1, 5000]",5,5,44.490,2.467,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,44.490,,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels
+E crossing bores with gap,"100x100x100 d30,30 gap10","[0, 0.05, 0, 0]",10,10,31.962,1.626,spacing_m|thinnest_wall_estimate_change_voxels,10.690,2.985,
+E crossing bores with gap,"100x100x100 d30,30 gap10","[1, 0.05, 0, 0]",10,10,30.008,2.472,spacing_m|thinnest_wall_estimate_change_voxels,10.381,3.680,
+E crossing bores with gap,"100x100x100 d30,30 gap10","[2, 0.05, 2, 0]",10,10,30.344,2.147,spacing_m|thinnest_wall_estimate_change_voxels,9.738,3.722,
+E crossing bores with gap,"100x100x100 d30,30 gap10","[3, 0.3, 1, 5000]",10,10,30.778,2.568,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,9.472,2.868,coordinate_band_voxels
+E bore near face,100x60x40 d16 gap8,"[0, 0.05, 0, 0]",8,8,19.994,1.020,hidden_section_thickness_m,8.561,2.963,
+E bore near face,100x60x40 d16 gap8,"[1, 0.05, 0, 0]",8,8,19.469,1.516,spacing_m|thinnest_wall_estimate_change_voxels,8.004,2.429,
+E bore near face,100x60x40 d16 gap8,"[2, 0.05, 2, 0]",8,8,39.545,1.725,spacing_m|thinnest_wall_estimate_change_voxels,7.831,2.883,
+E bore near face,100x60x40 d16 gap8,"[3, 0.3, 1, 5000]",8,8,19.386,1.374,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,7.905,2.460,coordinate_band_voxels
+E bore near face,80x60x40 d10 gap6,"[0, 0.05, 0, 0]",6,6,6.082,0.938,spacing_m|thinnest_wall_estimate_change_voxels,6.652,2.553,
+E bore near face,80x60x40 d10 gap6,"[1, 0.05, 0, 0]",6,6,39.445,1.568,spacing_m|thinnest_wall_estimate_change_voxels,5.949,1.572,spacing_m|thinnest_wall_estimate_change_voxels
+E bore near face,80x60x40 d10 gap6,"[2, 0.05, 2, 0]",6,6,39.513,1.428,spacing_m|thinnest_wall_estimate_change_voxels,5.547,2.130,
+E bore near face,80x60x40 d10 gap6,"[3, 0.3, 1, 5000]",6,6,39.424,1.388,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,5.723,2.200,coordinate_band_voxels
+E bore near face,120x60x50 d8 gap8,"[0, 0.05, 0, 0]",8,8,50.000,1.154,spacing_m|thinnest_wall_estimate_change_voxels,8.000,2.667,
+E bore near face,120x60x50 d8 gap8,"[1, 0.05, 0, 0]",8,8,49.386,2.026,spacing_m|thinnest_wall_estimate_change_voxels,7.913,2.907,
+E bore near face,120x60x50 d8 gap8,"[2, 0.05, 2, 0]",8,8,49.598,2.025,spacing_m|thinnest_wall_estimate_change_voxels,7.939,2.585,
+E bore near face,120x60x50 d8 gap8,"[3, 0.3, 1, 5000]",8,8,49.283,1.688,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,7.847,3.021,coordinate_band_voxels
+E bore near face,60x60x60 d20 gap10,"[0, 0.05, 0, 0]",10,10,9.600,2.400,,10.000,3.333,
+E bore near face,60x60x60 d20 gap10,"[1, 0.05, 0, 0]",10,10,19.118,1.260,hidden_section_thickness_m,9.319,3.595,
+E bore near face,60x60x60 d20 gap10,"[2, 0.05, 2, 0]",10,10,19.458,1.474,spacing_m|thinnest_wall_estimate_change_voxels,9.347,3.605,
+E bore near face,60x60x60 d20 gap10,"[3, 0.3, 1, 5000]",10,10,19.151,1.549,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,10.101,3.154,coordinate_band_voxels
+E parallel bores,"100x60x40 d16,16 gap8","[0, 0.05, 0, 0]",8,8,25.527,1.010,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m,8.955,3.000,
+E parallel bores,"100x60x40 d16,16 gap8","[1, 0.05, 0, 0]",8,8,24.927,1.742,spacing_m|thinnest_wall_estimate_change_voxels,7.674,3.048,
+E parallel bores,"100x60x40 d16,16 gap8","[2, 0.05, 2, 0]",8,8,23.874,1.558,spacing_m|thinnest_wall_estimate_change_voxels,7.999,3.060,
+E parallel bores,"100x60x40 d16,16 gap8","[3, 0.3, 1, 5000]",8,8,24.413,1.411,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,8.176,3.126,coordinate_band_voxels
+E parallel bores,"120x60x40 d10,20 gap6","[0, 0.05, 0, 0]",6,6,40.000,1.071,spacing_m|thinnest_wall_estimate_change_voxels,6.412,2.449,
+E parallel bores,"120x60x40 d10,20 gap6","[1, 0.05, 0, 0]",6,6,39.300,1.829,spacing_m|thinnest_wall_estimate_change_voxels,5.802,2.017,
+E parallel bores,"120x60x40 d10,20 gap6","[2, 0.05, 2, 0]",6,6,39.418,1.805,spacing_m|thinnest_wall_estimate_change_voxels,5.824,1.805,spacing_m|thinnest_wall_estimate_change_voxels
+E parallel bores,"120x60x40 d10,20 gap6","[3, 0.3, 1, 5000]",6,6,39.355,1.450,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,5.478,2.093,coordinate_band_voxels
+G pore near face,80x80x60 pore r6 gap8,"[0, 0.05, 0, 0]",8,8,52.579,1.176,spacing_m|thinnest_wall_estimate_change_voxels,8.727,3.333,
+G pore near face,80x80x60 pore r6 gap8,"[1, 0.05, 0, 0]",8,8,51.682,1.714,spacing_m|thinnest_wall_estimate_change_voxels,8.302,1.966,
+G pore near face,80x80x60 pore r6 gap8,"[2, 0.05, 2, 0]",8,8,53.862,1.820,spacing_m|thinnest_wall_estimate_change_voxels,7.835,1.972,
+G pore near face,80x80x60 pore r6 gap8,"[3, 0.3, 1, 5000]",8,8,53.447,1.572,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,8.258,3.312,coordinate_band_voxels
+G pore near face,100x100x50 pore r5 gap10,"[0, 0.05, 0, 0]",10,10,45.876,1.282,spacing_m|hidden_section_thickness_m,11.405,4.444,
+G pore near face,100x100x50 pore r5 gap10,"[1, 0.05, 0, 0]",10,10,49.147,2.223,spacing_m|thinnest_wall_estimate_change_voxels,10.865,3.400,
+G pore near face,100x100x50 pore r5 gap10,"[2, 0.05, 2, 0]",10,10,47.391,2.101,spacing_m|thinnest_wall_estimate_change_voxels,9.810,2.101,spacing_m
+G pore near face,100x100x50 pore r5 gap10,"[3, 0.3, 1, 5000]",10,10,48.001,2.563,hidden_section_thickness_m|coordinate_band_voxels,29.837,,hidden_section_thickness_m|coordinate_band_voxels
+G pore near face,80x80x40 pore r3 gap6,"[0, 0.05, 0, 0]",6,6,38.655,1.026,spacing_m|thinnest_wall_estimate_change_voxels,6.154,1.553,
+G pore near face,80x80x40 pore r3 gap6,"[1, 0.05, 0, 0]",6,6,39.328,1.462,spacing_m|thinnest_wall_estimate_change_voxels,27.534,,hidden_section_thickness_m
+G pore near face,80x80x40 pore r3 gap6,"[2, 0.05, 2, 0]",6,6,39.102,1.651,spacing_m|hidden_section_thickness_m,5.481,1.954,
+G pore near face,80x80x40 pore r3 gap6,"[3, 0.3, 1, 5000]",6,6,37.365,3.322,hidden_section_thickness_m|coordinate_band_voxels,5.701,2.113,coordinate_band_voxels
+G pore near face,100x100x60 pore r10 gap10,"[0, 0.05, 0, 0]",10,10,44.429,1.364,spacing_m|hidden_section_thickness_m,10.286,3.448,
+G pore near face,100x100x60 pore r10 gap10,"[1, 0.05, 0, 0]",10,10,45.123,2.234,spacing_m|thinnest_wall_estimate_change_voxels,9.970,3.469,
+G pore near face,100x100x60 pore r10 gap10,"[2, 0.05, 2, 0]",10,10,43.678,1.829,spacing_m|thinnest_wall_estimate_change_voxels,9.416,3.720,
+G pore near face,100x100x60 pore r10 gap10,"[3, 0.3, 1, 5000]",10,10,44.715,2.212,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,9.969,3.951,
+G pore near face,60x60x40 pore r2 gap8,"[0, 0.05, 0, 0]",8,8,33.185,1.111,hidden_section_thickness_m,8.727,3.333,
+G pore near face,60x60x40 pore r2 gap8,"[1, 0.05, 0, 0]",8,8,37.950,2.076,hidden_section_thickness_m,7.574,3.114,
+G pore near face,60x60x40 pore r2 gap8,"[2, 0.05, 2, 0]",8,8,39.495,10.407,hidden_section_thickness_m,8.208,1.344,spacing_m
+G pore near face,60x60x40 pore r2 gap8,"[3, 0.3, 1, 5000]",8,8,39.876,13.519,hidden_section_thickness_m,8.436,2.633,coordinate_band_voxels
+G two pores,100x80x60 r8 gap8,"[0, 0.05, 0, 0]",8,8,36.325,1.270,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m,8.108,1.802,
+G two pores,100x80x60 r8 gap8,"[1, 0.05, 0, 0]",8,8,37.189,1.788,spacing_m|hidden_section_thickness_m,21.462,,hidden_section_thickness_m
+G two pores,100x80x60 r8 gap8,"[2, 0.05, 2, 0]",8,8,33.662,8.791,hidden_section_thickness_m,22.465,,hidden_section_thickness_m
+G two pores,100x80x60 r8 gap8,"[3, 0.3, 1, 5000]",8,8,34.062,8.425,hidden_section_thickness_m,22.353,,hidden_section_thickness_m
+G two pores,100x80x60 r5 gap10,"[0, 0.05, 0, 0]",10,10,37.073,3.529,hidden_section_thickness_m,23.077,,hidden_section_thickness_m
+G two pores,100x80x60 r5 gap10,"[1, 0.05, 0, 0]",10,10,31.865,13.118,,31.865,,hidden_section_thickness_m
+G two pores,100x80x60 r5 gap10,"[2, 0.05, 2, 0]",10,10,37.333,9.947,hidden_section_thickness_m,26.809,,hidden_section_thickness_m
+G two pores,100x80x60 r5 gap10,"[3, 0.3, 1, 5000]",10,10,37.314,8.646,hidden_section_thickness_m,37.314,,hidden_section_thickness_m
+G two pores,100x80x60 r12 gap6,"[0, 0.05, 0, 0]",6,6,32.910,2.105,hidden_section_thickness_m,17.454,,hidden_section_thickness_m
+G two pores,100x80x60 r12 gap6,"[1, 0.05, 0, 0]",6,6,33.148,1.572,spacing_m|thinnest_wall_estimate_change_voxels,5.821,2.336,
+G two pores,100x80x60 r12 gap6,"[2, 0.05, 2, 0]",6,6,33.573,2.017,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m,18.261,,hidden_section_thickness_m
+G two pores,100x80x60 r12 gap6,"[3, 0.3, 1, 5000]",6,6,32.489,1.978,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,18.174,,hidden_section_thickness_m
+G two pores,100x80x60 r4 gap8,"[0, 0.05, 0, 0]",8,8,43.820,1.270,spacing_m|hidden_section_thickness_m,25.000,,hidden_section_thickness_m
+G two pores,100x80x60 r4 gap8,"[1, 0.05, 0, 0]",8,8,39.398,10.431,hidden_section_thickness_m,27.118,5.582,
+G two pores,100x80x60 r4 gap8,"[2, 0.05, 2, 0]",8,8,34.706,10.559,,34.706,,hidden_section_thickness_m
+G two pores,100x80x60 r4 gap8,"[3, 0.3, 1, 5000]",8,8,37.861,6.173,hidden_section_thickness_m,37.861,,hidden_section_thickness_m
+C pad,100x100x40 pad8x8 H12,"[0, 0.05, 0, 0]",8,8,7.143,2.381,,7.143,2.381,
+C pad,100x100x40 pad8x8 H12,"[1, 0.05, 0, 0]",8,8,7.849,1.660,spacing_m|thinnest_wall_estimate_change_voxels,7.143,2.971,
+C pad,100x100x40 pad8x8 H12,"[2, 0.05, 2, 0]",8,8,39.379,1.963,spacing_m|thinnest_wall_estimate_change_voxels,7.473,2.836,
+C pad,100x100x40 pad8x8 H12,"[3, 0.3, 1, 5000]",8,8,7.402,1.982,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,7.849,2.565,coordinate_band_voxels
+C pad,80x80x30 pad6x6 H9,"[0, 0.05, 0, 0]",6,6,29.250,10.667,,29.250,,hidden_section_thickness_m
+C pad,80x80x30 pad6x6 H9,"[1, 0.05, 0, 0]",6,6,29.539,1.667,spacing_m|thinnest_wall_estimate_change_voxels,29.583,,hidden_section_thickness_m
+C pad,80x80x30 pad6x6 H9,"[2, 0.05, 2, 0]",6,6,27.606,10.623,,5.502,1.561,spacing_m|thinnest_wall_estimate_change_voxels
+C pad,80x80x30 pad6x6 H9,"[3, 0.3, 1, 5000]",6,6,26.102,10.466,,26.102,,hidden_section_thickness_m
+C pad,60x60x30 pad5x5 H5,"[0, 0.05, 0, 0]",5,5,29.167,12.000,,30.625,,hidden_section_thickness_m
+C pad,60x60x30 pad5x5 H5,"[1, 0.05, 0, 0]",5,5,27.532,10.297,,27.532,,hidden_section_thickness_m
+C pad,60x60x30 pad5x5 H5,"[2, 0.05, 2, 0]",5,5,28.060,8.771,,28.060,,hidden_section_thickness_m
+C pad,60x60x30 pad5x5 H5,"[3, 0.3, 1, 5000]",5,5,27.952,10.422,,27.952,,hidden_section_thickness_m
+C pad,150x150x50 pad10x10 H15,"[0, 0.05, 0, 0]",10,10,48.750,17.647,,48.750,,hidden_section_thickness_m
+C pad,150x150x50 pad10x10 H15,"[1, 0.05, 0, 0]",10,10,45.858,17.950,,45.858,,hidden_section_thickness_m
+C pad,150x150x50 pad10x10 H15,"[2, 0.05, 2, 0]",10,10,9.308,2.700,spacing_m|thinnest_wall_estimate_change_voxels,45.663,,hidden_section_thickness_m
+C pad,150x150x50 pad10x10 H15,"[3, 0.3, 1, 5000]",10,10,46.381,17.599,,46.381,,hidden_section_thickness_m
+C pad,100x100x40 pad6x20 H8,"[0, 0.05, 0, 0]",6,6,40.000,8.000,hidden_section_thickness_m,6.061,2.020,
+C pad,100x100x40 pad6x20 H8,"[1, 0.05, 0, 0]",6,6,37.541,7.827,hidden_section_thickness_m,37.541,,hidden_section_thickness_m
+C pad,100x100x40 pad6x20 H8,"[2, 0.05, 2, 0]",6,6,38.150,7.878,hidden_section_thickness_m,38.150,,hidden_section_thickness_m
+C pad,100x100x40 pad6x20 H8,"[3, 0.3, 1, 5000]",6,6,37.838,7.688,hidden_section_thickness_m,37.838,,hidden_section_thickness_m
+I small pin,100x100x40 pin d8 H12,"[0, 0.05, 0, 0]",8,8,39.000,14.286,,39.000,,hidden_section_thickness_m
+I small pin,100x100x40 pin d8 H12,"[1, 0.05, 0, 0]",8,8,36.668,14.936,,36.668,,hidden_section_thickness_m
+I small pin,100x100x40 pin d8 H12,"[2, 0.05, 2, 0]",8,8,35.041,14.016,,35.041,,hidden_section_thickness_m
+I small pin,100x100x40 pin d8 H12,"[3, 0.3, 1, 5000]",8,8,38.299,9.778,,36.336,,hidden_section_thickness_m
+I small pin,80x80x40 pin d6 H8,"[0, 0.05, 0, 0]",6,6,42.000,12.308,hidden_section_thickness_m,42.000,,hidden_section_thickness_m
+I small pin,80x80x40 pin d6 H8,"[1, 0.05, 0, 0]",6,6,36.538,14.903,,36.831,,hidden_section_thickness_m
+I small pin,80x80x40 pin d6 H8,"[2, 0.05, 2, 0]",6,6,39.406,1.701,spacing_m|thinnest_wall_estimate_change_voxels,36.875,,hidden_section_thickness_m
+I small pin,80x80x40 pin d6 H8,"[3, 0.3, 1, 5000]",6,6,35.662,14.045,,35.662,,hidden_section_thickness_m
+I small pin,80x80x30 pin d5 H6,"[0, 0.05, 0, 0]",5,5,31.500,10.000,,31.500,,hidden_section_thickness_m
+I small pin,80x80x30 pin d5 H6,"[1, 0.05, 0, 0]",5,5,27.472,10.600,,27.472,,hidden_section_thickness_m
+I small pin,80x80x30 pin d5 H6,"[2, 0.05, 2, 0]",5,5,27.179,10.842,,27.179,,hidden_section_thickness_m
+I small pin,80x80x30 pin d5 H6,"[3, 0.3, 1, 5000]",5,5,28.432,11.062,,28.432,,hidden_section_thickness_m
+I small pin,120x120x50 pin d10 H8,"[0, 0.05, 0, 0]",10,10,50.750,16.000,,50.750,,hidden_section_thickness_m
+I small pin,120x120x50 pin d10 H8,"[1, 0.05, 0, 0]",10,10,47.210,17.493,,47.210,,hidden_section_thickness_m
+I small pin,120x120x50 pin d10 H8,"[2, 0.05, 2, 0]",10,10,44.666,17.424,,44.666,,hidden_section_thickness_m
+I small pin,120x120x50 pin d10 H8,"[3, 0.3, 1, 5000]",10,10,48.553,18.429,,48.553,,hidden_section_thickness_m
+K neck,shaft d40 groove to d20 width6,"[0, 0.05, 0, 0]",20,20,35.880,7.167,hidden_section_thickness_m,35.880,,hidden_section_thickness_m
+K neck,shaft d40 groove to d20 width6,"[1, 0.05, 0, 0]",20,20,36.711,7.587,hidden_section_thickness_m,17.235,6.540,
+K neck,shaft d40 groove to d20 width6,"[2, 0.05, 2, 0]",20,20,36.864,7.800,hidden_section_thickness_m,17.206,6.912,
+K neck,shaft d40 groove to d20 width6,"[3, 0.3, 1, 5000]",20,20,37.596,6.307,hidden_section_thickness_m,36.413,,hidden_section_thickness_m
+K neck,shaft d40 groove to d16 width3,"[0, 0.05, 0, 0]",16,16,38.561,6.152,hidden_section_thickness_m,38.533,,hidden_section_thickness_m
+K neck,shaft d40 groove to d16 width3,"[1, 0.05, 0, 0]",16,16,37.791,6.349,hidden_section_thickness_m,37.751,,hidden_section_thickness_m
+K neck,shaft d40 groove to d16 width3,"[2, 0.05, 2, 0]",16,16,38.789,6.201,hidden_section_thickness_m,38.789,,hidden_section_thickness_m
+K neck,shaft d40 groove to d16 width3,"[3, 0.3, 1, 5000]",16,16,37.892,5.100,hidden_section_thickness_m,36.802,,hidden_section_thickness_m
+K neck,shaft d30 groove to d12 width2,"[0, 0.05, 0, 0]",12,12,28.986,2.998,hidden_section_thickness_m,28.986,,hidden_section_thickness_m
+K neck,shaft d30 groove to d12 width2,"[1, 0.05, 0, 0]",12,12,24.559,9.748,,28.215,,hidden_section_thickness_m
+K neck,shaft d30 groove to d12 width2,"[2, 0.05, 2, 0]",12,12,28.317,3.039,hidden_section_thickness_m,28.317,,hidden_section_thickness_m
+K neck,shaft d30 groove to d12 width2,"[3, 0.3, 1, 5000]",12,12,27.523,6.341,hidden_section_thickness_m,27.523,,hidden_section_thickness_m
+K neck,shaft d36 groove to d24 width4,"[0, 0.05, 0, 0]",24,24,33.072,11.200,,33.072,11.200,
+K neck,shaft d36 groove to d24 width4,"[1, 0.05, 0, 0]",24,24,33.571,11.663,,33.571,11.663,
+K neck,shaft d36 groove to d24 width4,"[2, 0.05, 2, 0]",24,24,33.946,8.382,hidden_section_thickness_m,33.946,,hidden_section_thickness_m
+K neck,shaft d36 groove to d24 width4,"[3, 0.3, 1, 5000]",24,24,32.571,11.480,,32.571,11.480,
+K neck,shaft d30 groove to d10 width1,"[0, 0.05, 0, 0]",10,10,29.385,1.499,hidden_section_thickness_m,29.385,,hidden_section_thickness_m
+K neck,shaft d30 groove to d10 width1,"[1, 0.05, 0, 0]",10,10,27.315,6.906,hidden_section_thickness_m,27.315,,hidden_section_thickness_m
+K neck,shaft d30 groove to d10 width1,"[2, 0.05, 2, 0]",10,10,28.479,3.035,hidden_section_thickness_m,28.479,,hidden_section_thickness_m
+K neck,shaft d30 groove to d10 width1,"[3, 0.3, 1, 5000]",10,10,29.097,1.517,hidden_section_thickness_m|coordinate_band_voxels,29.097,,hidden_section_thickness_m|coordinate_band_voxels
+K V-groove shaft,shaft d40 V 60deg to d20,"[0, 0.05, 0, 0]",20,20,36.747,12.206,,36.747,12.206,
+K V-groove shaft,shaft d40 V 60deg to d20,"[1, 0.05, 0, 0]",20,20,33.242,13.423,,33.242,13.423,
+K V-groove shaft,shaft d40 V 60deg to d20,"[2, 0.05, 2, 0]",20,20,36.945,13.128,,36.945,13.128,
+K V-groove shaft,shaft d40 V 60deg to d20,"[3, 0.3, 1, 5000]",20,20,35.565,11.080,,35.565,11.080,
+K V-groove shaft,shaft d40 V 90deg to d30,"[0, 0.05, 0, 0]",30,30,36.747,12.000,,36.747,12.000,
+K V-groove shaft,shaft d40 V 90deg to d30,"[1, 0.05, 0, 0]",30,30,36.100,12.262,,36.100,12.262,
+K V-groove shaft,shaft d40 V 90deg to d30,"[2, 0.05, 2, 0]",30,30,36.895,13.106,,36.895,13.106,
+K V-groove shaft,shaft d40 V 90deg to d30,"[3, 0.3, 1, 5000]",30,30,33.960,14.013,,33.960,14.013,
+K V-groove shaft,shaft d30 V 60deg to d16,"[0, 0.05, 0, 0]",16,16,27.560,8.808,,27.560,8.808,
+K V-groove shaft,shaft d30 V 60deg to d16,"[1, 0.05, 0, 0]",16,16,26.768,9.022,,26.768,9.022,
+K V-groove shaft,shaft d30 V 60deg to d16,"[2, 0.05, 2, 0]",16,16,26.944,10.033,,26.944,10.033,
+K V-groove shaft,shaft d30 V 60deg to d16,"[3, 0.3, 1, 5000]",16,16,24.718,9.624,,24.718,9.624,
+I short web,two 48x60x30 joined by web t8 long4 wide20,"[0, 0.05, 0, 0]",8,8,30.000,5.000,hidden_section_thickness_m,30.000,,hidden_section_thickness_m
+I short web,two 48x60x30 joined by web t8 long4 wide20,"[1, 0.05, 0, 0]",8,8,27.780,5.751,hidden_section_thickness_m,27.780,,hidden_section_thickness_m
+I short web,two 48x60x30 joined by web t8 long4 wide20,"[2, 0.05, 2, 0]",8,8,28.445,6.356,hidden_section_thickness_m,28.445,,hidden_section_thickness_m
+I short web,two 48x60x30 joined by web t8 long4 wide20,"[3, 0.3, 1, 5000]",8,8,28.134,5.924,hidden_section_thickness_m,28.134,,hidden_section_thickness_m
+I short web,two 37x60x30 joined by web t10 long6 wide10,"[0, 0.05, 0, 0]",10,10,30.000,1.000,hidden_section_thickness_m,10.000,4.000,
+I short web,two 37x60x30 joined by web t10 long6 wide10,"[1, 0.05, 0, 0]",10,10,28.833,3.964,hidden_section_thickness_m,8.892,3.444,
+I short web,two 37x60x30 joined by web t10 long6 wide10,"[2, 0.05, 2, 0]",10,10,28.821,3.914,hidden_section_thickness_m,9.106,2.638,
+I short web,two 37x60x30 joined by web t10 long6 wide10,"[3, 0.3, 1, 5000]",10,10,29.586,0.986,hidden_section_thickness_m|coordinate_band_voxels,9.413,3.138,coordinate_band_voxels
+I short web,two 38.5x60x24 joined by web t6 long3 wide6,"[0, 0.05, 0, 0]",6,6,24.000,4.000,hidden_section_thickness_m,24.000,,hidden_section_thickness_m
+I short web,two 38.5x60x24 joined by web t6 long3 wide6,"[1, 0.05, 0, 0]",6,6,23.537,1.448,spacing_m|hidden_section_thickness_m,23.537,,spacing_m|thinnest_wall_estimate_change_voxels|hidden_section_thickness_m
+I short web,two 38.5x60x24 joined by web t6 long3 wide6,"[2, 0.05, 2, 0]",6,6,22.680,5.064,hidden_section_thickness_m,22.680,,hidden_section_thickness_m
+I short web,two 38.5x60x24 joined by web t6 long3 wide6,"[3, 0.3, 1, 5000]",6,6,22.243,6.076,hidden_section_thickness_m,22.628,,hidden_section_thickness_m
+I short web,two 27.5x60x30 joined by web t12 long5 wide60,"[0, 0.05, 0, 0]",12,12,28.900,1.200,hidden_section_thickness_m,12.000,2.400,
+I short web,two 27.5x60x30 joined by web t12 long5 wide60,"[1, 0.05, 0, 0]",12,12,28.416,1.477,hidden_section_thickness_m,11.066,4.252,
+I short web,two 27.5x60x30 joined by web t12 long5 wide60,"[2, 0.05, 2, 0]",12,12,28.001,4.732,hidden_section_thickness_m,11.622,3.155,
+I short web,two 27.5x60x30 joined by web t12 long5 wide60,"[3, 0.3, 1, 5000]",12,12,28.388,1.223,spacing_m|hidden_section_thickness_m|coordinate_band_voxels,11.300,4.318,
+G ellipsoidal shell,"R30 cyl L50, blind bore r22 floor 6 end cone","[0, 0.05, 0, 0]",6,6,6.979,2.703,,6.979,2.703,
+G ellipsoidal shell,"R30 cyl L50, blind bore r22 floor 6 end cone","[1, 0.05, 0, 0]",6,6,7.107,2.488,,7.107,2.488,
+G ellipsoidal shell,"R30 cyl L50, blind bore r22 floor 6 end cone","[2, 0.05, 2, 0]",6,6,7.387,2.405,,7.387,2.405,
+G ellipsoidal shell,"R30 cyl L50, blind bore r22 floor 6 end cone","[3, 0.3, 1, 5000]",6,6,7.222,2.207,coordinate_band_voxels,7.222,2.207,coordinate_band_voxels
+F touching,"two blocks, d10 118 drill in one, tip gap 8","[0, 0.05, 0, 0]",8,8,20.000,0.916,spacing_m|hidden_section_thickness_m,9.236,3.529,
+F touching,"two blocks, d10 118 drill in one, tip gap 8","[1, 0.05, 0, 0]",8,8,19.465,2.089,hidden_section_thickness_m,19.491,,hidden_section_thickness_m
+F touching,"two blocks, d10 118 drill in one, tip gap 8","[2, 0.05, 2, 0]",8,8,19.433,1.495,spacing_m|thinnest_wall_estimate_change_voxels,19.196,,hidden_section_thickness_m
+F touching,"two blocks, d10 118 drill in one, tip gap 8","[3, 0.3, 1, 5000]",8,8,18.920,4.356,hidden_section_thickness_m,8.527,3.186,coordinate_band_voxels
+F overlapping,"two blocks overlapping 10, drill tip gap 8","[0, 0.05, 0, 0]",8,8,20.000,0.916,spacing_m|hidden_section_thickness_m,9.236,3.529,
+F overlapping,"two blocks overlapping 10, drill tip gap 8","[1, 0.05, 0, 0]",8,8,19.552,1.396,spacing_m|thinnest_wall_estimate_change_voxels,19.362,,hidden_section_thickness_m
+F overlapping,"two blocks overlapping 10, drill tip gap 8","[2, 0.05, 2, 0]",8,8,18.851,4.040,hidden_section_thickness_m,8.325,1.655,
+F overlapping,"two blocks overlapping 10, drill tip gap 8","[3, 0.3, 1, 5000]",8,8,19.383,4.444,hidden_section_thickness_m,19.186,,hidden_section_thickness_m|coordinate_band_voxels
+F two bodies gap,60 cube + pin d6 L10,"[0, 0.05, 0, 0]",6,6,5.514,1.035,spacing_m|thinnest_wall_estimate_change_voxels,5.514,1.035,spacing_m|thinnest_wall_estimate_change_voxels
+F two bodies gap,60 cube + pin d6 L10,"[1, 0.05, 0, 0]",6,6,5.408,1.230,spacing_m|thinnest_wall_estimate_change_voxels,5.408,1.230,spacing_m|thinnest_wall_estimate_change_voxels
+F two bodies gap,60 cube + pin d6 L10,"[2, 0.05, 2, 0]",6,6,5.455,1.469,spacing_m|thinnest_wall_estimate_change_voxels,5.455,1.469,spacing_m|thinnest_wall_estimate_change_voxels
+F two bodies gap,60 cube + pin d6 L10,"[3, 0.3, 1, 5000]",6,6,49.151,17.277,hidden_section_thickness_m|near_body_pairs,5.361,1.597,spacing_m|coordinate_band_voxels
+F two bodies gap,80x80x40 + 5 cube,"[0, 0.05, 0, 0]",5,5,5.220,2.105,,5.220,2.105,
+F two bodies gap,80x80x40 + 5 cube,"[1, 0.05, 0, 0]",5,5,37.393,6.929,,37.393,,hidden_section_thickness_m
+F two bodies gap,80x80x40 + 5 cube,"[2, 0.05, 2, 0]",5,5,39.132,13.462,near_body_pairs,39.132,,hidden_section_thickness_m|near_body_pairs
+F two bodies gap,80x80x40 + 5 cube,"[3, 0.3, 1, 5000]",5,5,37.150,13.871,near_body_pairs,37.150,,hidden_section_thickness_m|near_body_pairs
+L housing+tip,"open box 100x80x50 w10, d5 118 drill from outside into wall tip4","[0, 0.05, 0, 0]",4,4,10.119,1.194,spacing_m|thinnest_wall_estimate_change_voxels,4.294,1.653,
+L housing+tip,"open box 100x80x50 w10, d5 118 drill from outside into wall tip4","[5, 0.05, 1, 0]",4,4,9.334,2.983,,9.334,2.983,
+L housing+tip,"open box 100x80x50 w10, d5 118 drill from outside into wall tip4","[6, 0.3, 2, -3000]",4,4,9.338,1.575,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,5.174,1.575,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels
+L housing+tip,"open box 100x80x50 w10, d5 118 drill from outside into wall tip4","[7, 0.05, 0, 0]",4,4,9.481,2.009,spacing_m|thinnest_wall_estimate_change_voxels,5.086,2.009,spacing_m|thinnest_wall_estimate_change_voxels
+L housing+pit,"open box 100x80x50 w10, 3mm-dia 5-deep flat pit gap5","[0, 0.05, 0, 0]",5,5,10.119,1.194,spacing_m|thinnest_wall_estimate_change_voxels,5.509,1.538,
+L housing+pit,"open box 100x80x50 w10, 3mm-dia 5-deep flat pit gap5","[5, 0.05, 1, 0]",5,5,9.139,3.077,,9.139,,hidden_section_thickness_m
+L housing+pit,"open box 100x80x50 w10, 3mm-dia 5-deep flat pit gap5","[6, 0.3, 2, -3000]",5,5,9.249,2.815,,9.249,,hidden_section_thickness_m
+L housing+pit,"open box 100x80x50 w10, 3mm-dia 5-deep flat pit gap5","[7, 0.05, 0, 0]",5,5,9.289,2.769,,9.289,,hidden_section_thickness_m
+L housing+scratch,"open box 100x80x50 w10, V scratch 60deg gap5 L30","[0, 0.05, 0, 0]",5,5,9.108,1.928,,9.108,1.928,
+L housing+scratch,"open box 100x80x50 w10, V scratch 60deg gap5 L30","[5, 0.05, 1, 0]",5,5,8.986,1.948,spacing_m|thinnest_wall_estimate_change_voxels,4.927,1.948,spacing_m|thinnest_wall_estimate_change_voxels
+L housing+scratch,"open box 100x80x50 w10, V scratch 60deg gap5 L30","[6, 0.3, 2, -3000]",5,5,8.915,3.537,,8.915,3.537,
+L housing+scratch,"open box 100x80x50 w10, V scratch 60deg gap5 L30","[7, 0.05, 0, 0]",5,5,9.224,2.809,,9.224,2.809,
+L housing+pore,"open box 100x80x50 w12, pore r3 in wall gap 3/3","[0, 0.05, 0, 0]",3,3,11.905,1.194,spacing_m|thinnest_wall_estimate_change_voxels,3.117,1.194,spacing_m|thinnest_wall_estimate_change_voxels
+L housing+pore,"open box 100x80x50 w12, pore r3 in wall gap 3/3","[5, 0.05, 1, 0]",3,3,10.357,4.145,,10.357,,hidden_section_thickness_m
+L housing+pore,"open box 100x80x50 w12, pore r3 in wall gap 3/3","[6, 0.3, 2, -3000]",3,3,11.543,1.940,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,10.614,,hidden_section_thickness_m
+L housing+pore,"open box 100x80x50 w12, pore r3 in wall gap 3/3","[7, 0.05, 0, 0]",3,3,11.581,3.771,,11.581,,hidden_section_thickness_m
+L plate+pits,plate 120x120x12 with 3 drill pits d6 118 gap5,"[0, 0.05, 0, 0]",5,5,11.911,0.923,spacing_m|thinnest_wall_estimate_change_voxels,5.455,2.376,
+L plate+pits,plate 120x120x12 with 3 drill pits d6 118 gap5,"[5, 0.05, 1, 0]",5,5,11.344,1.717,spacing_m|thinnest_wall_estimate_change_voxels,5.471,1.717,spacing_m
+L plate+pits,plate 120x120x12 with 3 drill pits d6 118 gap5,"[6, 0.3, 2, -3000]",5,5,11.047,2.197,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,6.328,2.197,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels
+L plate+pits,plate 120x120x12 with 3 drill pits d6 118 gap5,"[7, 0.05, 0, 0]",5,5,11.229,2.060,spacing_m|thinnest_wall_estimate_change_voxels,5.201,2.060,spacing_m|thinnest_wall_estimate_change_voxels
+L plate+V groove,plate 120x80x12 long V groove 90deg gap 5,"[0, 0.05, 0, 0]",5,5,11.955,0.804,spacing_m|thinnest_wall_estimate_change_voxels,5.269,2.143,
+L plate+V groove,plate 120x80x12 long V groove 90deg gap 5,"[5, 0.05, 1, 0]",5,5,11.235,1.714,spacing_m|thinnest_wall_estimate_change_voxels,4.790,1.714,spacing_m|thinnest_wall_estimate_change_voxels
+L plate+V groove,plate 120x80x12 long V groove 90deg gap 5,"[6, 0.3, 2, -3000]",5,5,11.421,1.678,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,4.835,1.678,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels
+L plate+V groove,plate 120x80x12 long V groove 90deg gap 5,"[7, 0.05, 0, 0]",5,5,11.416,1.504,spacing_m|thinnest_wall_estimate_change_voxels,4.716,1.802,
+L plate+ball groove,plate 120x80x20 round groove r4 gap 8,"[0, 0.05, 0, 0]",8,8,20.000,0.945,spacing_m|hidden_section_thickness_m,8.093,3.265,
+L plate+ball groove,plate 120x80x20 round groove r4 gap 8,"[5, 0.05, 1, 0]",8,8,19.419,1.489,spacing_m|thinnest_wall_estimate_change_voxels,7.596,2.098,
+L plate+ball groove,plate 120x80x20 round groove r4 gap 8,"[6, 0.3, 2, -3000]",8,8,19.590,1.455,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,8.184,2.909,
+L plate+ball groove,plate 120x80x20 round groove r4 gap 8,"[7, 0.05, 0, 0]",8,8,19.289,1.894,spacing_m|thinnest_wall_estimate_change_voxels,7.663,2.909,
+L flange,"flange d100 t15 bore d30, 4 bolt holes d8 5 from rim","[0, 0.05, 0, 0]",5,5,15.000,0.870,spacing_m|thinnest_wall_estimate_change_voxels,5.454,2.083,
+L flange,"flange d100 t15 bore d30, 4 bolt holes d8 5 from rim","[5, 0.05, 1, 0]",5,5,14.532,1.438,spacing_m|thinnest_wall_estimate_change_voxels,4.747,1.439,spacing_m|thinnest_wall_estimate_change_voxels
+L flange,"flange d100 t15 bore d30, 4 bolt holes d8 5 from rim","[6, 0.3, 2, -3000]",5,5,14.658,1.454,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,4.768,1.454,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels
+L flange,"flange d100 t15 bore d30, 4 bolt holes d8 5 from rim","[7, 0.05, 0, 0]",5,5,14.637,1.104,spacing_m|thinnest_wall_estimate_change_voxels,5.069,1.648,
+L flange,"flange d100 t15 bore d30, radial blind M5 hole tip 6 from bore","[0, 0.05, 0, 0]",6,6,30.000,1.091,spacing_m|thinnest_wall_estimate_change_voxels,6.821,1.905,
+L flange,"flange d100 t15 bore d30, radial blind M5 hole tip 6 from bore","[5, 0.05, 1, 0]",6,6,29.393,1.475,spacing_m|hidden_section_thickness_m,7.045,1.967,
+L flange,"flange d100 t15 bore d30, radial blind M5 hole tip 6 from bore","[6, 0.3, 2, -3000]",6,6,29.378,1.382,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,11.926,2.907,
+L flange,"flange d100 t15 bore d30, radial blind M5 hole tip 6 from bore","[7, 0.05, 0, 0]",6,6,29.432,1.347,spacing_m|thinnest_wall_estimate_change_voxels,6.702,2.566,
+L stepped plate,80x60x20 with step to 8 (8 mm long only),"[0, 0.05, 0, 0]",8,8,8.000,1.000,,8.099,3.265,
+L stepped plate,80x60x20 with step to 8 (8 mm long only),"[5, 0.05, 1, 0]",8,8,19.480,1.246,spacing_m|thinnest_wall_estimate_change_voxels,7.504,2.902,
+L stepped plate,80x60x20 with step to 8 (8 mm long only),"[6, 0.3, 2, -3000]",8,8,19.554,1.280,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,7.644,2.390,
+L stepped plate,80x60x20 with step to 8 (8 mm long only),"[7, 0.05, 0, 0]",8,8,7.916,1.060,spacing_m|thinnest_wall_estimate_change_voxels,7.187,2.771,
+L stepped plate,80x60x20 with step to 8 (4 mm long only),"[0, 0.05, 0, 0]",8,8,20.000,0.745,spacing_m|hidden_section_thickness_m,8.000,2.667,
+L stepped plate,80x60x20 with step to 8 (4 mm long only),"[5, 0.05, 1, 0]",8,8,19.457,1.236,spacing_m|thinnest_wall_estimate_change_voxels,7.617,2.926,
+L stepped plate,80x60x20 with step to 8 (4 mm long only),"[6, 0.3, 2, -3000]",8,8,19.524,1.426,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,8.003,2.494,
+L stepped plate,80x60x20 with step to 8 (4 mm long only),"[7, 0.05, 0, 0]",8,8,19.511,1.144,spacing_m|thinnest_wall_estimate_change_voxels,7.264,2.799,
+L wedge to thin end,wedge 5->25 L60 + block,"[0, 0.05, 0, 0]",5,6.2,23.862,0.783,spacing_m|thinnest_wall_estimate_change_voxels,6.000,1.000,
+L wedge to thin end,wedge 5->25 L60 + block,"[5, 0.05, 1, 0]",5,6.2,23.405,1.381,spacing_m|thinnest_wall_estimate_change_voxels,5.653,2.246,
+L wedge to thin end,wedge 5->25 L60 + block,"[6, 0.3, 2, -3000]",5,6.2,24.146,1.103,spacing_m|thinnest_wall_estimate_change_voxels|coordinate_band_voxels,5.619,2.307,coordinate_band_voxels
+L wedge to thin end,wedge 5->25 L60 + block,"[7, 0.05, 0, 0]",5,6.2,24.497,1.233,spacing_m|thinnest_wall_estimate_change_voxels,5.960,2.205,
+L dumbbell,spheres r20 joined by cone neck d10,"[0, 0.05, 0, 0]",10,10,36.758,4.500,hidden_section_thickness_m,36.758,,hidden_section_thickness_m
+L dumbbell,spheres r20 joined by cone neck d10,"[5, 0.05, 1, 0]",10,10,37.405,3.694,hidden_section_thickness_m,37.183,,hidden_section_thickness_m
+L dumbbell,spheres r20 joined by cone neck d10,"[6, 0.3, 2, -3000]",10,10,37.030,3.628,hidden_section_thickness_m,38.317,,hidden_section_thickness_m|coordinate_band_voxels
+L dumbbell,spheres r20 joined by cone neck d10,"[7, 0.05, 0, 0]",10,10,37.843,4.166,hidden_section_thickness_m,9.682,1.186,thinnest_wall_estimate_change_voxels
