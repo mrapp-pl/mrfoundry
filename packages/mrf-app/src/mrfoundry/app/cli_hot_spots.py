@@ -50,9 +50,10 @@ after the zones and store nothing either:
   ``neck match:`` line gives both radii of a neck, the change of the widest way between its zones
   and its limit. From the size where the window asks, a ``note:`` with the indicative cost goes to
   stderr before the slow run.
-  When the grid at h/2 would exceed the cell limit, everything found at h is printed first and the
-  command then ends with an error (exit code 1). So it does without the check for an analysis of
-  the model in another size: the check compares its field with a grid of the model.
+  When the grid at h/2 would exceed the cell limit, there is no such note and no check: everything
+  found at h is printed and the command then ends with an error (exit code 1). So it does without
+  the check for an analysis of the model in another size: the check compares its field with a grid
+  of the model.
 * ``--riser-zone N`` (repeatable, no default) runs
   :func:`~mrfoundry.app.feeding_zone_extras_job.run_feeding_routes`: the feeding route of every
   other zone to the riser zones and the Heuvers check at its necks. A number that is not a zone
@@ -309,21 +310,27 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     convergence: HotSpotConvergence | None = None
     cell_limit_error: CellLimitError | None = None
     if args.convergence and other_size is None:
-        from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
+        from mrfoundry.app.feeding_zone_extras_job import (
+            convergence_cell_limit_error,
+            run_hot_spot_convergence,
+        )
         from mrfoundry.app.field_analysis import ShownAnalysis
 
         shown = ShownAnalysis.from_record(record, field)
-        cost = convergence_check_cost(shown.inside_count, cells_at_h=field.grid.cell_count)
-        _print_convergence_cost(cost, err)
-        try:
-            convergence = run_hot_spot_convergence(
-                shown,
-                mesh,
-                result.requested_min_prominence_m,
-                _no_stage,
-            )
-        except CellLimitError as exc:
-            cell_limit_error = exc  # reported after the results at h, which are complete
+        # Reported after the results at h, which are complete.
+        cell_limit_error = convergence_cell_limit_error(mesh, shown.spacing_m)
+        if cell_limit_error is None:
+            cost = convergence_check_cost(shown.inside_count, cells_at_h=field.grid.cell_count)
+            _print_convergence_cost(cost, err)
+            try:
+                convergence = run_hot_spot_convergence(
+                    shown,
+                    mesh,
+                    result.requested_min_prominence_m,
+                    _no_stage,
+                )
+            except CellLimitError as exc:
+                cell_limit_error = exc
 
     route_comparison: FeedingRouteComparison | None = None
     if convergence is not None and routes is not None:

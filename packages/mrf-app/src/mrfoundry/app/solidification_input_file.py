@@ -1,8 +1,9 @@
-"""Read the inputs of a solidification run from a TOML file.
+"""Read and write the inputs of a solidification run as a TOML file.
 
-:func:`read_solidification_input_file` reads and checks one file.
-:meth:`SolidificationInputFile.load_bodies` reads the models of the bodies that the file names, and
-:meth:`SolidificationInputFile.to_inputs` gives the
+:func:`read_solidification_input_file` reads and checks one file, and
+:func:`write_solidification_input_file` writes such a content to a file that reads back to the
+same values. :meth:`SolidificationInputFile.load_bodies` reads the models of the bodies that the
+file names, and :meth:`SolidificationInputFile.to_inputs` gives the
 :class:`~mrfoundry.workflow.SolidificationInputs` of
 :func:`~mrfoundry.workflow.run_solidification`. :func:`missing_inputs` names everything that is
 still missing, before any long work. ``mrf solidify`` uses them, and a window can.
@@ -71,16 +72,41 @@ choices, NaN and infinity, and the settings of the run. It stops at the first pr
 :class:`SolidificationInputFileError`, which names the file and the key; entries of a list are
 counted from 1. The workflow checks what the values mean. This module does not import Qt.
 
+Writing
+-------
+
+The writer reads its own text back before it touches the file, so it writes nothing that the
+reader refuses or reads as another value. Every number is written with all the digits it needs.
+
+A file is written as a whole: **the comments, the order of the keys and the layout of a file it
+replaces are lost.** A caller that replaces a file of the user has to say so first.
+
+A value that is not given is left out, never filled in. ``stop_when_solid``, ``open_casting_top``
+and the ``open_top`` of a body are left out as well when they have the value that the reader takes
+without them. A convection whose source is ``TODO(source)`` is written without ``source``, and a
+sourced value without keys with empty ``source_keys``, so both give the same warning as before.
+
+A body file in the folder of the input file, or below it, is written relative to that folder, with
+forward slashes, so the folder can be moved as a whole. Any other body file, also one on another
+drive, is written with its absolute path. The comparison is by the names in the two paths: links
+are not followed and ``..`` is not resolved, so a file that was read as ``../riser.stl`` is
+written like that again as long as the input file stays in its folder. Written to the folder above,
+it becomes ``old_folder/../riser.stl``, which needs the old folder to exist on Linux and macOS. A
+relative path in the content counts from the working directory, as everywhere in Python.
+
 ``mrf-solid`` is imported with a clear message when it is missing from the installation.
 """
 
 from __future__ import annotations
 
+import json
+import tomllib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Final
 
+from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.toml_table import TomlFileError, TomlTable
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.profile import ProfileResolver
@@ -120,6 +146,7 @@ __all__ = [
     "SolidificationInputFileError",
     "missing_inputs",
     "read_solidification_input_file",
+    "write_solidification_input_file",
 ]
 
 type SandThickness = float | tuple[tuple[float, float], ...]
@@ -155,7 +182,8 @@ _ANY_END_TIME_S: Final = 1.0
 
 
 class SolidificationInputFileError(TomlFileError):
-    """A solidification input file cannot be read, or a value in it is missing or not valid."""
+    """A solidification input file cannot be read or written, or a value in it is missing or not
+    valid."""
 
 
 @dataclass(frozen=True)
@@ -182,7 +210,8 @@ class LoadedBodies:
 class SolidificationInputFile:
     """The checked content of a solidification input file; ``None`` means not given.
 
-    ``path`` is the file. The other attributes are the keys of the file.
+    ``path`` is the file it was read from, or is to be written to. The other attributes
+    are the keys of the file.
     """
 
     path: Path
@@ -341,7 +370,11 @@ def read_solidification_input_file(path: Path) -> SolidificationInputFile:
         SolidificationInputFileError: The file cannot be read, is not valid TOML, or has a key or
             a value that is unknown or not valid.
     """
-    values = load_toml_file(path, SolidificationInputFileError)
+    return _content(path, load_toml_file(path, SolidificationInputFileError))
+
+
+def _content(path: Path, values: Mapping[str, object]) -> SolidificationInputFile:
+    """Check the parsed content of the file at ``path``."""
     root = TomlTable(path, "", values, SolidificationInputFileError)
     root.only_keys(*_ROOT_KEYS)
     _refuse_usual_mistakes(root, values)
@@ -410,6 +443,174 @@ def _refuse_root_keys(root: TomlTable, name: str, table: object) -> None:
                 "stands below a table heading, so it belongs to that table; move it "
                 "above the first line in brackets",
             )
+
+
+# --- writing --------------------------------------------------------------------------------
+
+_HEADER: Final = "# Inputs of a solidification run (mrFOUNDRY). Every quantity is in SI units."
+
+
+def write_solidification_input_file(content: SolidificationInputFile) -> None:
+    """Write ``content`` to ``content.path``, replacing the file.
+
+    :func:`read_solidification_input_file` then gives an equal content back; only a body path can
+    have another form (absolute or relative) when it and ``content.path`` differ in that, and it
+    still names the same file. Comments and the layout of a replaced file are lost (module
+    docstring). The file is replaced only once the new one is complete; an error leaves it as it
+    was.
+
+    Raises:
+        SolidificationInputFileError: The file cannot be written, or the format cannot hold a
+            value of ``content`` (for example NaN, a blank name, a source key with a blank or a
+            prescribed temperature on a side). Or ``content.path`` is the model of a body.
+    """
+    # Imported here: only the writer needs it, and it brings in the report.
+    from mrfoundry.app.report_export import write_report_bytes
+
+    path = content.path
+    text = _file_text(content)
+    try:
+        encoded = text.encode("utf-8")
+    except UnicodeEncodeError as error:  # half of a surrogate pair, as in an undecodable file name
+        line = text[: error.start].count("\n")
+        raise SolidificationInputFileError(
+            path, f"cannot be written as UTF-8 text: {text.split('\n')[line]!a}"
+        ) from error
+    _refuse_changes(content, _content(path, tomllib.loads(text)))
+    for number, body in enumerate(content.bodies, start=1):
+        if _is_same_file(path, body.path):
+            raise SolidificationInputFileError(
+                path,
+                f"bodies[{number}].file: is the input file itself, which would replace the model",
+            )
+    try:
+        write_report_bytes(path, encoded, error_prefix="")
+    except (OSError, ValueError) as error:  # ValueError: a NUL character in the path
+        reason = (error.strerror if isinstance(error, OSError) else None) or str(error)
+        raise SolidificationInputFileError(path, f"cannot write file: {reason}") from error
+
+
+def _is_same_file(first: Path, second: Path) -> bool:
+    """Whether both exist and are one file; false when that cannot be checked."""
+    try:
+        return path_exists(first) and path_exists(second) and first.samefile(second)
+    except OSError:  # a folder without access, or a name too long: the write reports its own path
+        return False
+
+
+def _refuse_changes(content: SolidificationInputFile, read: SolidificationInputFile) -> None:
+    """Raise for the first key that ``read``, the text read back, has with another value."""
+    before, after = (
+        replace(
+            given,
+            bodies=tuple(replace(body, path=body.path.absolute()) for body in given.bodies),
+        )
+        for given in (content, read)
+    )
+    for field in fields(content):
+        if getattr(before, field.name) != getattr(after, field.name):
+            raise SolidificationInputFileError(
+                content.path, f"{field.name}: would not be read back as it is"
+            )
+
+
+def _file_text(content: SolidificationInputFile) -> str:
+    """The TOML text of ``content``."""
+    lines = [_HEADER, ""]
+
+    def add(key: str, value: object) -> None:
+        if value is None:
+            return
+        try:
+            lines.append(f"{key} = {_value_text(value)}")
+        except (TypeError, ValueError) as error:  # ValueError: an int with too many digits
+            raise SolidificationInputFileError(content.path, f"{key}: {error}") from error
+
+    # ``or None`` leaves out what the reader takes without the key.
+    add("end_time_s", content.end_time_s)
+    add("stop_when_solid", None if content.stop_when_solid is True else content.stop_when_solid)
+    add("output_times_s", content.output_times_s or None)
+    add("safety_factor", content.safety_factor)
+    add("time_step_s", content.time_step_s)
+    add("alloy_id", content.alloy_id)
+    add("sand_material", content.sand_material)
+    add("mold_type", content.mold_type)
+    add("pour_temperature_k", content.pour_temperature_k)
+    add("mold_temperature_k", content.mold_temperature_k)
+    add("sand_thickness_m", content.sand_thickness_m)
+    add("spacing_m", content.spacing_m)
+    add("thinnest_wall_m", content.thinnest_wall_m)
+    add("open_casting_top", content.open_casting_top or None)
+    add("up", content.up)
+    add("mold_above_open_top_m", content.mold_above_open_top_m)
+
+    for body in content.bodies:
+        lines += ["", "[[bodies]]"]
+        add("name", body.name)
+        add("role", body.role)
+        add("file", _body_file(body.path, content.path.parent))
+        add("unit", body.unit)
+        add("material", body.material)
+        add("open_top", body.open_top or None)
+
+    if content.outer is not None:
+        outer = content.outer
+        conditions = {"outer.open_metal": outer.open_metal}
+        conditions |= {f"outer.sides.{side}": outer.sides.get(side) for side in Side}
+        if not any(conditions.values()):
+            lines += ["", "[outer]"]
+        for name, condition in conditions.items():
+            if condition is None:
+                continue
+            lines += ["", f"[{name}]"]
+            match condition:
+                case Adiabatic():
+                    add("kind", "adiabatic")
+                case SymmetryPlane():
+                    add("kind", "symmetry_plane")
+                case Convection():
+                    coefficient = condition.heat_transfer_coefficient_w_per_m2_k
+                    add("kind", "convection")
+                    add("heat_transfer_coefficient_w_per_m2_k", coefficient)
+                    add("environment_temperature_k", condition.environment_temperature_k)
+                    add("source", None if condition.source == TODO_SOURCE else condition.source)
+                case _:
+                    raise SolidificationInputFileError(
+                        content.path, f"{name}: the file cannot hold {condition!r}"
+                    )
+
+    for point in content.thermocouples:
+        lines += ["", "[[thermocouples]]"]
+        add("name", point.name)
+        add("position_m", point.position_m)
+    return "\n".join(lines) + "\n"
+
+
+def _body_file(path: Path, folder: Path) -> str:
+    """The ``file`` of a body: relative to ``folder`` for a file in or below it, else absolute."""
+    path, folder = path.absolute(), folder.absolute()
+    return (path.relative_to(folder) if path.is_relative_to(folder) else path).as_posix()
+
+
+def _value_text(value: object) -> str:
+    """``value`` in TOML. A number keeps all its digits (``nan`` and ``inf`` are TOML too)."""
+    match value:
+        case bool():  # before int, of which it is a subclass
+            return "true" if value else "false"
+        case str():
+            # The escapes of JSON, and DEL, which only TOML does not allow as it is.
+            return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+        case int():
+            return str(int(value))
+        case float():
+            return repr(float(value))  # the shortest text that reads back to the same float
+        case SourcedValue():
+            keys = _value_text(value.source_keys)
+            return f"{{ value = {_value_text(value.value)}, source_keys = {keys} }}"
+        case tuple() | list():
+            return f"[{', '.join(_value_text(item) for item in value)}]"
+        case _:
+            raise TypeError(f"{value!r} has no place in the input file")
 
 
 # --- parts of the file ----------------------------------------------------------------------

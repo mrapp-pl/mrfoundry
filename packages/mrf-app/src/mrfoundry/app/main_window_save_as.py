@@ -178,6 +178,7 @@ def _on_save_as_failed(
 ) -> None:
     """Ask about settings changed on both sides, or show why ``target`` was not written."""
     if not isinstance(error, SettingConflictError):
+        main_window_project.mark_analyses_unsaved(window)
         window._show_project_error(target, error, saving=True)
     elif main_window_project.ask_setting_conflicts(window, source, error.conflicts, target):
         window._retry_job = partial(_start_save_as, window, source, target, error.conflicts)

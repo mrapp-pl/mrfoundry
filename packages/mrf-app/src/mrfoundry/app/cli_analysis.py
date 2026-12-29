@@ -363,9 +363,9 @@ def _print_analysis_notes(
 
     ``args`` is the command line, ``None`` for one without grid options. With ``--spacing-mm``
     the grid comes from that value alone, so a thinnest wall helps only instead of it. The
-    exception is a section next to a thicker one that has enough voxels: a finer spacing often
-    does not remove that warning, and the thickness of the section does next to ``--spacing-mm``.
-    Without ``--spacing-mm`` such a section needs no hint: its thickness would change the grid,
+    exception is a section next to a thicker one, or a narrow place, that has enough voxels: a finer
+    spacing often does not remove that warning, and its thickness does next to ``--spacing-mm``.
+    Without ``--spacing-mm`` neither needs a hint: the thickness would change the grid,
     which the warning calls fine enough.
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
@@ -376,6 +376,7 @@ def _print_analysis_notes(
         UNRESOLVED_GAP_QUANTITY,
     )
     from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
     from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
@@ -388,6 +389,7 @@ def _print_analysis_notes(
     estimate_quantities = {
         WALL_ESTIMATE_QUANTITY,
         HIDDEN_SECTION_QUANTITY,
+        NARROW_PLACE_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
     }
     # Warnings that a finer spacing answers; some of them come without a hint of their own.
@@ -461,27 +463,37 @@ def _print_analysis_notes(
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
-        only_section = not quantities & coarse_grid_quantities  # only HIDDEN_SECTION_QUANTITY
-        if (
-            only_section
-            and not _spacing_given(args)
-            and any(w.message.endswith(SECTION_RESOLVED) for w in record.warnings)
-        ):
-            return
+        doubts = quantities & (estimate_quantities | coarse_grid_quantities)
+        if not _spacing_given(args):
+            # These two ask for nothing, so the hint is about the others, if there are any.
+            doubts -= {
+                w.quantity
+                for w in record.warnings
+                if w.message.endswith((SECTION_RESOLVED, PLACE_RESOLVED))
+            }
+            if not doubts:
+                return
         if at_cell_limit:
             remedy = (
                 f"{FINER_NOT_POSSIBLE} for this model; if you know its thinnest wall, give it "
                 "with --thinnest-wall-mm"
             )
+        elif not _spacing_given(args) and doubts == {NARROW_PLACE_QUANTITY}:
+            # A finer spacing often leaves the estimate as it is; the thickness sets the spacing.
+            remedy = "if that place matters, give its thickness with --thinnest-wall-mm"
         elif not _spacing_given(args):
             remedy = (
                 "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
                 "--spacing-mm"
             )
-        elif only_section:
+        elif not doubts & coarse_grid_quantities and not any(
+            w.quantity == NARROW_PLACE_QUANTITY and not w.message.endswith(PLACE_RESOLVED)
+            for w in record.warnings
+        ):
+            # Only a section, or a place that has enough voxels of the given spacing across it.
             remedy = (
-                "if the section next to a thicker one matters, keep --spacing-mm and add the "
-                "thickness of that section with --thinnest-wall-mm"
+                "if the thinner section or place matters, keep --spacing-mm and add its "
+                "thickness with --thinnest-wall-mm"
             )
         else:
             remedy = finer_spacing_or_wall_instead

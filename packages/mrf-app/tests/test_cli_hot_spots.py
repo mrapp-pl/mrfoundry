@@ -793,6 +793,41 @@ def test_the_command_prints_the_cost_note_once_before_a_large_check(
     assert "note: the convergence check" not in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("over_the_limit", [True, False])
+def test_the_command_prints_no_cost_of_a_check_over_the_cell_limit(
+    dumbbell: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    over_the_limit: bool,
+) -> None:
+    """Issue #3065: the note gave time and memory directly above the error about the limit."""
+    loaded = load_project(dumbbell)
+    spacing_m = loaded.project.analyses[-1].spacing_m
+    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    fine = generate_voxel_grid(mesh, [step / 2 for step in spacing_m])
+    limit = fine.grid.cell_count - (1 if over_the_limit else 0)
+    monkeypatch.setattr("mrfoundry.app.feeding_zone_extras_job.MAX_CELLS", limit)
+    large = convergence_check_cost(700_000, cells_at_h=3_000_000)
+    monkeypatch.setattr(
+        "mrfoundry.app.hot_spot_cost.convergence_check_cost", lambda *_args, **_options: large
+    )
+    code = cli.main(["hot-spots", str(dumbbell), "--convergence"])
+    captured = capsys.readouterr()
+    assert "zones: 2" in captured.out
+    if not over_the_limit:
+        assert code == cli.EXIT_OK
+        assert captured.err.startswith("note: the convergence check at h/2 ")
+        assert "convergence: spacing h" in captured.out
+        return
+    assert code == cli.EXIT_ERROR
+    assert "note: the convergence check" not in captured.err
+    assert "convergence: spacing h" not in captured.out
+    assert captured.err.splitlines()[-1].startswith(
+        "error: the convergence check needs a finer grid (h/2), which would exceed the cell "
+        f"limit: the grid would have {limit + 1} cells, more than max_cells={limit}; "
+    )
+
+
 def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     """Same threshold as the window's question (625 000 inside voxels or 2.5 million cells at h)."""
     small = io.StringIO()
