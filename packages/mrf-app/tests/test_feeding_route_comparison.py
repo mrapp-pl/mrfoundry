@@ -325,6 +325,77 @@ def test_the_warning_of_a_changed_route_names_the_zone_and_the_hot_spot_on_the_w
     assert "Większy niedobór pochodzi od gorącego węzła 1 po drodze" in line
 
 
+def test_the_warning_of_a_changed_route_names_its_cause(
+    window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.analysis.feeding_convergence import (
+        OneGridContact,
+        OneGridZone,
+        RouteChange,
+        RouteChangeCause,
+        RouteComparison,
+    )
+
+    _zones(window, tmp_path, _PLATE, 4.5, 13)
+    panel = _compared(window, 3)
+    result = _comparison(panel)
+    (changed,) = (route for route in result.routes if route.warning is not None)
+    assert changed.change == RouteChange(RouteChangeCause.EQUAL_WAYS)
+
+    # The panel writes its own sentence and does not read the English one of the analysis.
+    def unread(_self: object) -> str:
+        raise AssertionError("the panel reads the English text of the cause")
+
+    monkeypatch.setattr(RouteChange, "text", property(unread))
+    monkeypatch.setattr(RouteComparison, "cause", property(unread))
+
+    def line(change: RouteChange | None) -> str:
+        routes = tuple(
+            dataclasses.replace(route, change=change) if route is changed else route
+            for route in result.routes
+        )
+        panel.set_routes(panel.routes, dataclasses.replace(result, routes=routes))
+        return panel.route_comparison_warnings_label.text().splitlines()[-1]
+
+    cases = (
+        (
+            RouteChange(RouteChangeCause.EQUAL_WAYS),
+            "The route changed because two ways to the riser are nearly equally wide.",
+            "Droga zmieniła się, bo dwie drogi do nadlewu są prawie równie szerokie.",
+        ),
+        (
+            RouteChange(
+                RouteChangeCause.ONE_GRID_ZONES, zones=(OneGridZone(1, "h"), OneGridZone(5, "h/2"))
+            ),
+            "The route changed because not every zone on the two routes exists on both grids: "
+            "1 at h, [5 at h/2].",
+            "Droga zmieniła się, bo nie każda strefa na obu drogach istnieje na obu siatkach: "
+            "1 przy h, [5 przy h/2].",
+        ),
+        (
+            RouteChange(
+                RouteChangeCause.ONE_GRID_CONTACTS,
+                contacts=(OneGridContact((1, 4), "h"), OneGridContact((3, 4), "h/2")),
+            ),
+            "The route changed because not all neighboring zones on the two routes touch on both "
+            "grids: 1 and 4 only at h, 3 and 4 only at h/2.",
+            "Droga zmieniła się, bo nie wszystkie sąsiednie strefy na obu drogach stykają się na "
+            "obu siatkach: 1 i 4 tylko przy h, 3 i 4 tylko przy h/2.",
+        ),
+    )
+    for language, start, past in (
+        ("en", "The route changed", " The larger deficit comes from hot spot 1 on the way,"),
+        ("pl", "Droga zmieniła się", " Większy niedobór pochodzi od gorącego węzła 1 po drodze,"),
+    ):
+        window.set_language(language)
+        plain = line(None)
+        assert start not in plain
+        before, after = plain.split(past)
+        for change, english, polish in cases:
+            sentence = english if language == "en" else polish
+            assert line(change) == f"{before} {sentence}{past}{after}"
+
+
 def test_another_choice_of_risers_removes_the_routes_and_the_comparison(
     window: MainWindow, tmp_path: Path
 ) -> None:
