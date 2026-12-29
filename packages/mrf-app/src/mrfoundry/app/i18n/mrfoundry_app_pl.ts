@@ -130,8 +130,8 @@
         <translation>Wątki</translation>
     </message>
     <message>
-        <source>The distance field uses this number of threads; the other steps use one.</source>
-        <translation>Pole odległości używa tej liczby wątków; pozostałe kroki używają jednego.</translation>
+        <source>The distance field and the solidification simulation use this number of threads; the other steps use one.</source>
+        <translation>Pole odległości i symulacja krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.</translation>
     </message>
     <message>
         <source>&amp;All available threads</source>
@@ -548,6 +548,10 @@
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
     </message>
     <message>
+        <source>The import now turns triangles that face the wrong way, which it did not do when the analysis was stored, so the check can be about another shape: do not take its result for the hot spots, necks and feeding routes of the stored analysis.</source>
+        <translation>Import odwraca teraz trójkąty o złej orientacji, czego nie robił, gdy zapisywano analizę, więc sprawdzenie może dotyczyć innego kształtu: nie odnoś jego wyniku do gorących węzłów, przewężeń i dróg zasilania z zapisanej analizy.</translation>
+    </message>
+    <message>
         <source>The check calculates new distance fields with the current version, so its numbers cannot be compared with those of the stored field.</source>
         <translation>Sprawdzenie oblicza nowe pola odległości obecną wersją, więc jego liczb nie można porównywać z liczbami z zapisanego pola.</translation>
     </message>
@@ -602,6 +606,26 @@
     <message>
         <source>Result: no difference found, but not confirmed, like the hot spots on the two grids: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
         <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>The route changed because two ways to a riser are nearly equally wide.</source>
+        <translation>Droga zmieniła się, bo dwie drogi do nadlewu są prawie równie szerokie.</translation>
+    </message>
+    <message>
+        <source>{zone} only at h</source>
+        <translation>{zone} tylko przy h</translation>
+    </message>
+    <message>
+        <source>The route changed because not every zone of the two routes exists on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie każda strefa tych dwóch dróg istnieje na obu siatkach: {zones}.</translation>
+    </message>
+    <message>
+        <source>{a} and {b} only at {grid}</source>
+        <translation>{a} i {b} tylko przy {grid}</translation>
+    </message>
+    <message>
+        <source>The route changed because not all neighboring zones of the two routes touch on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie wszystkie sąsiednie strefy tych dwóch dróg stykają się na obu siatkach: {zones}.</translation>
     </message>
     <message>
         <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>
@@ -1047,6 +1071,14 @@
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne.</translation>
     </message>
     <message>
+        <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers.</source>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości.</translation>
+    </message>
+    <message>
+        <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers. Run the analysis again.</source>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
         <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
@@ -1261,6 +1293,14 @@
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>The metal is only about {thickness} mm thick at ({place}) mm, a narrow place found on the surface of the model and not on the voxel grid, so the thinnest-wall estimate is too large there. The voxels are small enough for that place, so nothing has to be done for the grid.</source>
+        <translation>Metal ma tylko około {thickness} mm grubości w punkcie ({place}) mm. To wąskie miejsce znaleziono na powierzchni modelu, a nie na siatce wokseli, więc szacunek najcieńszej ścianki jest tam za duży. Woksele są wystarczająco małe dla tego miejsca, więc siatka nie wymaga zmian.</translation>
+    </message>
+    <message>
+        <source>The metal is only about {thickness} mm thick at ({place}) mm, a narrow place found on the surface of the model and not on the voxel grid, so the thinnest-wall estimate is too large there. If that place matters, give its thickness as the thinnest wall.</source>
+        <translation>Metal ma tylko około {thickness} mm grubości w punkcie ({place}) mm. To wąskie miejsce znaleziono na powierzchni modelu, a nie na siatce wokseli, więc szacunek najcieńszej ścianki jest tam za duży. Jeśli to miejsce jest istotne, podaj jego grubość jako najcieńszą ściankę.</translation>
     </message>
     <message>
         <source>{share} % of the surface lies on sections thinner than {thickness} mm; at most {limit} % is tolerated.</source>
@@ -4637,6 +4677,10 @@ wall [mm]</source>
     <message>
         <source>The project was changed after the estimate. Estimate again before you start.</source>
         <translation>Projekt został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The number of threads was changed after the estimate. Estimate again before you start.</source>
+        <translation>Liczba wątków została zmieniona po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>Estimate the run first. Nothing is simulated yet.</source>

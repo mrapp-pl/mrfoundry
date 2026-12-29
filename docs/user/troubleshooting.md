@@ -197,7 +197,7 @@ line prints the reason itself after `error:`. The reason is one of:
 | `the length unit of STEP file <path> has an invalid conversion factor (... mm per file unit); it must be positive and finite` | The file declares its own length unit with a conversion factor that is zero, negative or not finite, so the size of the model is unknown. The message gives the factor. `--unit` does not help: for a STEP file it applies only when the file declares no unit. Check the length unit in CAD and export the file again. | `mrf-cad/src/mrfoundry/cad/step_read.py` (`_read_step_in_process`), `step_units.py` (`_declared_length_unit`) |
 | `STEP file has syntax errors (... first: ...); the geometry would be incomplete: <path>` | The file has a syntax error, for example a coordinate written as `NaN`, or an entity the model is built from is damaged or refers to a type OCCT does not know. The message names the line or the first such entity. Export the file again from CAD. (An annotation or a drawing text that OCCT does not know does not cause this message; it is left out and the part is read.) | `mrf-cad/src/mrfoundry/cad/step_damage.py` (`_reject_damaged_files`) |
 | `STEP file needs entities from its REFERENCE section (N found, first: ...); the reader does not follow such references, which usually point to another file, so export the model as one file: <path>` | The data of the file uses entities or values from outside its data section, usually from another STEP file, so they are not in this file. The file is refused whatever uses them, because a part of the model could be missing. The file itself need not be damaged. The message gives the first such name and the address it stands for. In CAD, export the model as one STEP file that holds all the data, then import that file. (An `ANCHOR` section, which gives names to faces and other entities, and a `REFERENCE` section that the data does not use do not cause a message; they are left out and the part is read.) | `mrf-cad/src/mrfoundry/cad/step_damage.py` (`_reject_damaged_files`), `step_sections.py` (`_outside_references`) |
-| `STEP file has invalid geometry (N found, first: ...); OCCT cannot read it: <path>` | The file has no syntax error, but OCCT would crash on its geometry: an edge does not end in a `VERTEX_POINT`, the point of a `VERTEX_POINT` is not a 3D point, or entities refer to each other in a circle (`reference cycle`). The message names the first entity or the cycle. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_damage.py` (`_reject_damaged_files`, `_vertex_problems`, `_shape_reference_cycle`) |
+| `STEP file has invalid geometry (N found, first: ...); OCCT cannot read it: <path>` | The file has no syntax error, but OCCT would crash on its geometry: an edge does not end in a `VERTEX_POINT`, the point of a `VERTEX_POINT` is not a 3D point, or entities refer to each other in a circle (`reference cycle`). (A property such as the density that only lists itself does not cause this message; the part is read.) The message names the first entity or the cycle. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_damage.py` (`_reject_damaged_files`, `_vertex_problems`, `_shape_reference_cycle`, `_self_listed_properties`) |
 | `STEP file has geometry OCCT could not transfer (N reported, first: ...); the geometry would be incomplete: <path>` | OCCT could not build a solid or a face of the model, for example because a surface has a negative radius or a point lies extremely far away, so a part of the model would be missing and its volume and modulus would be wrong. The message names the first entity and gives its position in the file. Check and repair that body in CAD, then export the file again. | `mrf-cad/src/mrfoundry/cad/step_read.py` (`_read_step_in_process`), `step_dropped_solids.py` (`_transfer_losses`) |
 | `STEP file has solids of a type OCCT does not translate (N found, first: ...); the geometry would be incomplete: <path>` | The file describes a solid by the way it is made, for example as a primitive (`BLOCK`), an extrusion or a revolution (`EXTRUDED_AREA_SOLID`, `REVOLVED_AREA_SOLID`) or a Boolean combination (`CSG_SOLID`), not by its faces. OCCT leaves such a solid out, so the file is refused, also when the same part is in the file with its faces too. The file itself need not be damaged. The message names the type of the first such solid and gives its position in the file. (A `BOOLEAN_RESULT` or `CSG_SOLID` made of primitives gives the syntax error message above instead.) Export the model from CAD as a boundary representation (B-rep), without the construction history, or export it as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_read.py` (`_read_step_in_process`), `step_dropped_solids.py` (`_dropped_solids`) |
 | `STEP file has components whose shape is in another file (N found, first: ...); their geometry is not in this file, so export the assembly as one file: <path>` | The file is an assembly, and at least one of its components is only a reference to another file. That component would be missing from the volume, so the file is refused. The message names the first such component and, when the file gives it, the name of the other file. In CAD, export the assembly as one STEP file that holds all parts (turn off an option such as external references or one file per part), then import that file. A component without a shape that refers to no file, or only to a text, a picture or a drawing known by its suffix, such as `.pdf` or `.dwg`, is no reason to refuse: the assembly is read without it and without a message. If the component named has no body at all, remove it or its link to the file in CAD before you export. | `mrf-cad/src/mrfoundry/cad/step_read.py` (`_read_step_in_process`), `step_missing_bodies.py` (`external_components`) |
@@ -220,8 +220,8 @@ line prints the reason itself after `error:`. The reason is one of:
 ### The model is 1000 times too large or too small
 
 - **You see:** in the Casting model panel "The model size is implausible for a casting; check the
-  length unit." On the command line: `warning: the model's bounding-box diagonal is ... m when
-  read in 'mm', outside the plausible range 0.001 m to 10 m; check the length unit of the file`.
+  length unit." On the command line: `warning: the model's bounding-box diagonal is ... mm when
+  read in 'mm', outside the plausible range 1 mm to 10000 mm; check the length unit of the file`.
 - **Cause:** an STL file has no unit, so the unit chosen in "STL unit" (or `--unit`; the default
   is mm) was wrong. The check accepts bounding-box diagonals from 1 mm to 10 m. That range is a
   software sanity limit, not a casting rule.
@@ -257,7 +257,10 @@ line prints the reason itself after `error:`. The reason is one of:
   bodies.
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
-are checked for watertightness one by one, so they do not cause this warning; an inverted one among
+are checked for watertightness one by one, so they do not cause this warning. An STL file rounds its
+coordinates, so touching bodies can cross in it by a tiny amount; that does not count as an overlap.
+A round body that lies on a flat face can still be reported as overlapping, and so can touching
+bodies in a text STL file with few decimals (four or fewer, in mm). An inverted body among
 them gives the "closed but its normals point inwards" warning below. The same holds for voids that
 meet, such as two cores that share a whole face. Overlapping bodies that share an edge, such as two
 bars of a frame that meet at a corner, are checked one by one, too, and give the warning about
@@ -304,7 +307,10 @@ column):
   metal, so analyze such a project again. If only some of the bodies are inverted, or if a cavity
   reaches out of its body, the cavity of an inverted body can still be filled with metal. A
   separate body that lies wholly inside a larger inverted one is taken for a cavity. In these
-  cases correct the orientation before you use the results.
+  cases correct the orientation before you use the results. The same text can appear when the model
+  holds flat remains without any volume, for example two equal triangles back to back. The tooltip of
+  the warnings and the command line then say that such a part is flat: its normals cannot be
+  corrected, so delete it in CAD and import the model again.
 - "Separate bodies of the model overlap; ..." The analysis uses the union of the bodies, but the volume of
   the surface counts the overlap more than once. There is one exception: a body whose normals point
   inwards counts as a void when about half of its triangles or more lie in another body. It is then
@@ -564,7 +570,11 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   says to save the project first (**File > Save**): another program may have replaced the file by an
   older one, and saving puts back the analyses that it lacks. Opening the project again without
   saving would then drop them. If the save fails too, for example because the file is in use, remove
-  the cause and save again before you open the project.
+  the cause and save again before you open the project. Until a save works, the app asks "Unsaved
+  changes" before it opens a project, creates a new one or closes; Discard drops the analyses that
+  the file lacks. It may not ask if you did something else with analyses before the failed save:
+  started or showed one, or ran **Find hot spots**, **Check convergence (h/2)** or **Feeding
+  routes**.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
@@ -710,6 +720,18 @@ now turns such triangles where it can. When it can, the desktop app and `mrf hot
 the stored advice to repair the orientation in CAD; the report still shows it. Follow the advice of
 the stored warnings to repair the orientation in CAD only when the new analysis gives it too: then
 the import could not turn them, and the results stay unreliable.
+
+The note "Stored before a check of the voxel grid was added, so a warning can be missing; the missing
+check does not change the numbers. Run the analysis again.", or the same as the first warning with
+the hot spots: the warnings about the voxel grid are stored with the analysis, and the program has
+learned to warn about more since. The missing check does not make the stored numbers wrong. Run
+**Analysis > Analyze** again (or `mrf analyze`) to see whether the new analysis has a warning that
+this one lacks. Its numbers can still differ a little or, with another automatic voxel spacing, more.
+The note names a current analysis only when that one has all checks. It is left out where another
+note about the version or the size of the analysis is shown, because one new analysis is enough for
+both. The Feeding zones panel and `mrf hot-spots` have no note about an older modulus method, so they
+can show this one while the Distance field panel, `mrf info` and the report show the one about the
+modulus method.
 
 `mrf info`, `mrf hot-spots` or the report says that a result comes from a newer version of
 mrFOUNDRY: a later version of the program saved the project. Update mrFOUNDRY. To run the analysis
@@ -868,9 +890,19 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   coordinates of the model are so large compared with the voxel spacing that rounding them, as an
   STL file does, may change which voxels lie inside the solid. Move the model nearer the origin in
   CAD, export it again and create the project again.
-- "A section of about T mm next to a thicker one is not counted as a wall ..." Give the thinnest
-  wall if that section matters. When the warning also says how much of the surface lies on such
-  sections, a share just above the limit is a close case, and a small thin place can be the reason.
+- "A section of about T mm next to a thicker one is not counted as a wall ..." Nothing has
+  to be done when the grid has enough voxels across that section; `mrf analyze` then says so.
+  Otherwise give the thinnest wall if that section matters. When the warning also says how much of
+  the surface lies on such sections, a share just above the limit is a close case, and a small thin
+  place can be the reason.
+- "The metal is only about T mm thick at (x; y; z) mm ..." The thinnest-wall estimate misses that
+  place, for example the metal under the tip of a drilled hole, between two crossing holes or in a
+  small pin. When the message says that the grid is fine enough there, nothing has to be done for the
+  grid. Otherwise look at the place in the model and give T as the thinnest wall if it matters:
+  with the automatic spacing the grid then gets finer, as far as the cell limit allows.
+  In both cases, look for other thin places before you trust the estimate: the message names one
+  place, not every one. A wall that tapers can be thinner beside the place, and where bodies overlap
+  a thinner place can go unnamed.
 
 All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnings),
 [report.md](../report.md).

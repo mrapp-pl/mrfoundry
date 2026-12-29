@@ -323,9 +323,12 @@ When the cell limit set the spacing, the hints say that a finer one is not possi
 With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
 for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
 all when both options were given. The exception is an estimate that is unreliable only because a
-section next to a thicker one is not counted as a wall, with no warning about too few voxels. A
-finer spacing often does not remove that warning, so the hint says to keep `--spacing-mm` and to add
-the thickness of that section with `--thinnest-wall-mm`, if the section matters.
+section next to a thicker one is not counted as a wall, or because of a narrow place that has
+enough voxels across it, with no warning about too few voxels. A finer spacing often does not remove
+that warning, so the hint says to keep `--spacing-mm` and to add the thickness of the
+section or place with `--thinnest-wall-mm`, if it matters. Without `--spacing-mm` a section or
+place with enough voxels across it brings no hint: the warning then says that the grid resolves the
+section, or is fine enough at the place.
 
 Other warnings come without a hint, even when a finer spacing would help; many of them name the
 remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives
@@ -337,7 +340,7 @@ $ mrf analyze gap.mrcast --spacing-mm 1000
 ...
 thinnest wall: not found
 ...
-warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 0.01 m (voxel 0.11 m); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
+warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 10 mm (voxel 110 mm); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
 warning: no voxel center lies inside the solid; the spacing is too coarse
 warning: the casting has no voxel; its modulus is undefined
 warning: the modulus may be too large: 100.0% of the casting surface has no voxel of a region within one voxel (at most 1% allowed), so its cooling area is not counted; give a finer voxel spacing
@@ -563,6 +566,10 @@ When the project also holds a current analysis with a distance field, these line
 note:` below name it instead of asking for a new one, for example
 `analysis note: computed with an older distance analysis (v5, current v6); analysis 1 is current`.
 Current means the same as for [`mrf hot-spots`](#mrf-hot-spots).
+An analysis from before a check of the voxel grid was added gets this line in the same place, but
+only when no other note asks for a new analysis or for an update of the program:
+`analysis note: stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers; run the analysis again (mrf analyze)`.
+This line names a current analysis only when that one has all checks.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
@@ -815,7 +822,7 @@ volumes: exact, from the part of every voxel that is metal
 k = r / M is a number for comparison only, not a classification
 warnings: 1
 total time: 0.012 s
-warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
+warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 8 mm, voxel 4 mm; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
 
 Each neck line says how much smaller and how much larger than the printed radius the true one can be
@@ -840,14 +847,16 @@ largest of each and `result: converged` or `result: not converged: the hot spots
 grid`. When the two grids agree but the one at h/2 has a warning, the line is `result: no difference
 found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
 resolves is missing on both. A warning that some metal could belong to several zones does not count
-here, nor does one about a section thinner than the estimated thinnest wall when the grid at h/2 has
-at least 4 voxels across that section. With warnings only about the grid at h the line stays
+here, nor does one about a section or a narrow place thinner than the estimated thinnest wall when the
+grid at h/2 has at least 4 voxels across it. With warnings only about the grid at h the line stays
 `result: converged` and ends with `(the
 grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
 start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
 separate bodies that have a gap between them in the model, a `result note:` line after the result
 says which grid does and that the result is about the joined shape: close the gap or resolve it
-with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. The necks count as well (`the necks depend on
+with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. For an
+analysis from before the import turned triangles of the model, a `result note:` line says not to take
+the result for the zones printed (see the warnings below). The necks count as well (`the necks depend on
 the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones
@@ -963,7 +972,10 @@ used, which the warning then names. For an analysis from before mrFOUNDRY
 turned triangles that face the wrong way at import, the same warning gives that as a second cause
 when the model has such triangles; the modulus of the casting can then be wrong too. When the
 volumes of the zones are counted in whole voxels because of that, the `volumes:` line and the
-warning about it give the reason: `the triangles were turned after the analysis was stored`. The
+warning about it give the reason: `the triangles were turned after the analysis was stored`. When
+none of this applies, but the analysis was stored before a check of the voxel grid was added, the
+first warning says that a warning can be missing and that the missing check does not change the
+numbers; it names a current analysis only when that one has all checks. The
 stored warnings that come from such triangles, with their advice to repair the model, are left out
 when reading the model again turns the triangles: the new analysis is enough. The warning that part
 of the surface has no voxel nearby stays, because thin walls can cause it too, but no longer advises
@@ -972,8 +984,12 @@ from before version 5 of the distance analysis, which measured to the voxel cent
 after the results, and again on stderr after the warnings. The `convergence note:` says that the
 convergence check calculates its own fields at h and h/2 with the current version, so its numbers
 cannot be compared with those of the stored field. The `padding note:`, where a warning advises to
-pad the necks, says that the padding can be too small. When a later version of the program stored
-the field, the first warning says that instead and advises to update mrFOUNDRY. Then come the
+pad the necks, says that the padding can be too small. When the import turns triangles of the model
+that it did not turn for the chosen analysis, the convergence check can look at another shape than
+that analysis, namely where bodies overlap or touch. A `result note:` after the `result:` line, and a `route result note:` after the `route
+result:` line, then say not to take the result for the hot spots, necks and feeding routes of the
+stored analysis; the same note comes on stderr after the warnings. When a later version of the
+program stored the field, the first warning says that instead and advises to update mrFOUNDRY. Then come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
 on the grid or an unlikely length unit), then those of reading the model again, then those of the
 hot spots and of the two checks. A warning with the same text is printed once. A stored import
@@ -1169,7 +1185,7 @@ give (the feed efficiency times the riser volume) with the shrinkage of the zone
 together, and prints the smallest riser volume that is enough. That line reads
 `none (no riser volume is enough)` when the feed efficiency is not above the shrinkage. A riser
 that is too small is a warning, so the exit code is still 0. The text of that warning comes from the
-rule and gives the volumes in m3:
+rule and gives the volumes in cm3:
 
 ```text
 $ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
@@ -1195,7 +1211,7 @@ feed volume required: 604.536 cm3
 minimum riser volume: 2500 cm3
 source keys: FakeMargin2000, FakeShrinkage2000
 warning: these 2 values were given without a source, so the result has low confidence: height-to-diameter ratio (--height-to-diameter-source), feed efficiency (--feed-efficiency-source); give the BibTeX key of the source with the option in parentheses
-warning: the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; the riser needs at least 0.0025 m3
+warning: the riser can give 313.609 cm3 but the fed zone and the riser need 604.536 cm3; the riser needs at least 2500 cm3
 ```
 
 The results go to stdout and the warnings to stderr. Zero, a negative number, NaN and infinity are
@@ -1518,7 +1534,9 @@ options:
   --max-minutes N       do not start a run that is estimated to take longer,
                         in minutes
   --max-memory-mb N     do not start a run that is estimated to need more
-                        memory, in MB (10^6 bytes)
+                        memory, in MB (10^6 bytes); making the voxel grid of
+                        thin walls can take nearly twice as much before the
+                        run is refused
   --threads N           processor threads of the run (default: 1); more do not
                         change the result and are faster only on an idle
                         computer
@@ -1610,6 +1628,12 @@ wrote cube.h5
   with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
   `--estimate-only` the command ends with exit code 2 before it reads a file. `--max-minutes` and
   `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`.
+  The estimate itself, also with `--estimate-only`, tries a few steps and takes up to the memory of
+  the run. On a terminal the command says how much before these steps. `--max-memory-mb` holds for
+  the estimate too: the command stops before it fills a grid or tries steps that take more. The limit
+  is not exact: while the grid of a casting with thin walls is made, the memory can reach nearly twice
+  the limit. Checks of the surface can add up to 0.3 GB, and the program itself up to about 0.4 GB, most of
+  it when the model is a STEP file.
 - **`result:`** is the first line after the run. It says `INCOMPLETE` when not all metal was solid at
   `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed
