@@ -1107,6 +1107,10 @@
         <translation>Żaden środek woksela nie leży wewnątrz bryły; rozmiar woksela jest zbyt duży.</translation>
     </message>
     <message>
+        <source>The thinnest-wall estimate is unreliable: the cell limit stopped the refinement of the voxel grid. Give the thinnest wall thickness explicitly.</source>
+        <translation>Szacunek najcieńszej ścianki jest niepewny: limit liczby komórek zatrzymał zagęszczanie siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined. Give the thinnest wall thickness or the voxel spacing explicitly.</source>
         <translation>Szacunek najcieńszej ścianki jest niepewny: nie ustalił się przy zagęszczaniu siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki albo rozmiar woksela.</translation>
     </message>

@@ -262,6 +262,7 @@ from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
     EDGE_GROWTH_RATE,
     EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
     HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
     VOXELS_ACROSS_WALL_QUANTITY,
@@ -1087,7 +1088,9 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
     estimate = refinement.selected.estimate
     assert estimate is not None  # _auto_spacing raises otherwise
     change = refinement.passes[refinement.selected.index].change_voxels
+    advice = EXPLICIT_INPUT_ADVICE
     if refinement.selected.limited:
+        advice = EXPLICIT_WALL_ADVICE
         stop = f"the cell limit of {max_cells} cells stopped the grid refinement"
     else:
         stop = f"it did not settle in {len(refinement.passes)} grid refinement passes"
@@ -1113,7 +1116,7 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
         quantity=WALL_ESTIMATE_QUANTITY,
         value=change,
         valid_range=ValidityRange(min=0.0, max=ESTIMATE_STABILITY_VOXELS, unit="1"),
-        message="; ".join(details) + f"; {EXPLICIT_INPUT_ADVICE}",
+        message="; ".join(details) + f"; {advice}",
     )
 
 
@@ -1335,6 +1338,8 @@ def generate_voxel_grid(
         # irrelevant, so the thin-section measure is left out.
         thin = None if source == "given" else min_voxels_across_wall * grid.max_spacing_m
         fill = fill_source.check(filled, thin)
+    # A grid at the cell limit cannot be refined, so no warning may advise that.
+    finer_possible = finer_spacing_possible(warnings)
     uncertainty: float | None = None
     if estimate is not None:
         source = "estimated"
@@ -1344,7 +1349,7 @@ def generate_voxel_grid(
             thickness, uncertainty = estimate.thickness_m, estimate.uncertainty_m
             # An unsettled automatic estimate already names a shallow hidden ridge.
             if not (stable is False and _hidden_ridge_open(estimate)):
-                warnings.extend(hidden_section_warnings(estimate))
+                warnings.extend(hidden_section_warnings(estimate, finer_possible=finer_possible))
             # A section without a ridge of its own; an unsettled estimate is already
             # reported as unreliable.
             if stable is not False and not any(
@@ -1355,11 +1360,12 @@ def generate_voxel_grid(
                     assert share.section_m is not None  # the share exceeds the tolerance
                     warnings.append(
                         thinner_section_warning(
-                            share.section_m, estimate, share_text=share.limit_text
+                            share.section_m,
+                            estimate,
+                            share_text=share.limit_text,
+                            finer_possible=finer_possible,
                         )
                     )
-    # A grid at the cell limit cannot be refined, so no warning may advise that.
-    finer_possible = finer_spacing_possible(warnings)
     count: float | None = None
     band_voxels = wall_count_band_voxels(grid)
     wall_too_coarse = False
@@ -1370,6 +1376,7 @@ def generate_voxel_grid(
             source,
             min_voxels=min_voxels_across_wall,
             band_voxels=band_voxels,
+            finer_possible=finer_possible,
         )
         count = check.value
         wall_too_coarse = check.has_warnings
