@@ -24,7 +24,9 @@ def test_the_package_re_exports_the_compiled_module() -> None:
         "ConductionStep",
         "TriangleBvh",
         "add",
+        "basin_passes",
         "cpp_standard",
+        "steepest_ascent",
     ]
 
 
