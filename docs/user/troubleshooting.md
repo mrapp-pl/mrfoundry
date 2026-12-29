@@ -322,7 +322,9 @@ column):
   instead of 16 s with 870,000, with up to twice the memory. With many long, narrow triangles it
   takes far longer still: 25 s with 15,000 triangles. A part can also be turned inside out, for
   example a sweep that twists over; its volume is then subtracted, and the analysis leaves that part
-  out, so the modulus is wrong. A finer voxel spacing does not bring it back. Join the parts into
+  out, so the modulus is wrong. A finer voxel spacing does not bring it back, and the automatic
+  spacing does not try. A warning then says how much of the cooling surface has no metal on either
+  side. Join the parts into
   one solid in CAD (a Boolean union, not only a common file), or repair the twisted part, and import
   the model again. The command line says how much volume counts wrongly. A crossing is not reported
   when it is smaller than 0.1 % of the volume of the body and also thinner than 0.5 % of its
@@ -800,10 +802,15 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   too large or too small. Repair the orientation in CAD, see
   [Other import warnings](#other-import-warnings). A finer spacing does not fill an overlap; it only
   brings back walls thinner than a voxel.
+- "Up to N % of the cooling surface of the solidification modulus has no voxel of the casting nearby
+  and is not counted, because it has no metal on either side, ..." A finer spacing does not
+  change this. If a part of the model is turned inside out, the modulus is wrong there: repair the
+  part in CAD, see [Other import warnings](#other-import-warnings). Where voids overlap, or a void
+  reaches the outside of its body, that surface does not cool the casting, and leaving it out is right.
 - "N % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid
   joins. ..." The program cannot tell a real narrow gap from two bodies that touch along a curved
   face, such as a round neck in its hole, so it gives two moduli. If the gap is real, the modulus
-  shown is right. If the bodies touch there, the one shown is too small: 18 % for a neck of 35 mm
+  shown is right, as far as the gap is concerned. If the bodies touch there, the one shown is too small: 18 % for a neck of 35 mm
   radius in a 50 mm plate. The other one leaves out that area. It is no limit: it is too large if
   some of the gaps are real, and too small if parts of them are wider than a voxel, as on a coarse
   STL file or a fine grid. Do not size a riser by either. Join the bodies into one in the CAD

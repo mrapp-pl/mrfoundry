@@ -61,6 +61,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
@@ -771,7 +772,7 @@ class FieldPanel(QDockWidget):
         if analysis.modulus is None or not has_volume(analysis.modulus):
             return []
         counted = volume_is_counted(analysis.modulus, analysis.warnings)
-        texts = modulus_texts(analysis.modulus, counted=counted)
+        texts = modulus_texts(analysis.modulus, counted=counted, warnings=analysis.warnings)
         if not counted:
             lines = [self.tr("Volume V: exact, from the part of every voxel that is metal")]
             if texts.interval is not None:
@@ -1302,6 +1303,17 @@ class FieldPanel(QDockWidget):
                 "The solidification modulus may be too large: up to {share} % of its cooling "
                 "surface has no voxel of the casting nearby and is not counted, so the modulus "
                 "can be up to {share} % lower. Give a finer voxel spacing."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if (
+            warning.quantity == MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "Up to {share} % of the cooling surface of the solidification modulus has no "
+                "voxel of the casting nearby and is not counted, because it has no metal on "
+                "either side, whatever the voxel spacing: a part of the model is turned inside "
+                "out, voids overlap, or a void reaches the outside of its body. The modulus is "
+                "wrong where a part is turned inside out. Repair such a part in CAD."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if (
             warning.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY

@@ -17,8 +17,8 @@ OTHER_MODULES = {"material_domain.py", "surface_attribution.py"}
 """Their warnings are not those of a generated grid: they come with the domain of the simulation and
 with the modulus. Every other module is read, so a check in a new one is found."""
 
-QUANTITIES_OF_VERSION = {
-    "1": {
+_FIRST = frozenset(
+    {
         "coordinate_band_voxels",
         "given_thinnest_wall_m",
         "hidden_section_thickness_m",
@@ -34,6 +34,12 @@ QUANTITIES_OF_VERSION = {
         "voxels_across_smallest_extent",
         "voxels_across_thinnest_wall",
     }
+)
+
+QUANTITIES_OF_VERSION = {
+    "1": _FIRST,
+    # The same quantities. Surface without metal no longer hides a lost or thin wall (issue #2751).
+    "2": _FIRST,
 }
 """What the checks of each version warn about. A new quantity here means a new version: add an
 entry and raise ``GRID_CHECKS_VERSION``, and leave the entries of the older versions alone."""

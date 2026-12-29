@@ -76,8 +76,9 @@ From an estimate on a grid with largest voxel edge ``h`` the next spacing is
   the grid or a gap that closed on it cannot be seen by the estimate, so only a finer
   grid can bring it back (issue #239: a 5 mm slot between two 30 mm arms closed on the
   11.4 mm grid that used to be accepted, with a distance-field maximum of 32.5 mm instead
-  of 15 mm). Where the triangles are not consistently oriented, the common face of two
-  overlapping bodies does not count here
+  of 15 mm). Surface with no metal on either side does not count, such as that of a part
+  turned inside out (issue #2751). Where the triangles are not consistently oriented, the
+  common face of two overlapping bodies does not count here
   (:func:`~mrfoundry.mesh.fill_check.finer_grid_finds_surface`): it is empty on both sides at
   any spacing, so the search ended at the cell limit (issue #2571: two overlapping blocks
   with a longest edge of 120 mm took 99 million cells). The fill check still reports it, and
@@ -755,6 +756,7 @@ class _FillSource:
     on_boundary: BoundaryTest | None
     structure: ShellStructure
     between_voids: BoundaryTest | None = None
+    has_material: BoundaryTest | None = None
 
     @cached_property
     def contacts(self) -> SurfaceContacts | None:
@@ -781,14 +783,25 @@ class _FillSource:
             inward = -weights[:, None] * normals / lengths[:, None]
         on_boundary: BoundaryTest | None = None
         between_voids: BoundaryTest | None = None
+        has_material: BoundaryTest | None = None
         if weights is None:
             on_boundary = ParitySurface(surface_mesh)
         else:
             crossed = crossed_shells(surface_mesh, structure)
             if len(structure.shells) > 1 or crossed.any():
                 boundary = MaterialBoundary(surface_mesh, structure, self_crossing=crossed)
-                on_boundary, between_voids = boundary, boundary.between_voids
-        return cls(triangles, weights, volume, inward, on_boundary, structure, between_voids)
+                on_boundary = boundary
+                between_voids, has_material = boundary.between_voids, boundary.has_material
+        return cls(
+            triangles,
+            weights,
+            volume,
+            inward,
+            on_boundary,
+            structure,
+            between_voids,
+            has_material,
+        )
 
     def fill(self, layout: GridLayout, largest_coordinate_m: float = 0.0) -> MaterialFill:
         return fill_material(
@@ -829,6 +842,7 @@ class _FillSource:
             inward_normals=self.inward_normals,
             on_boundary=self.on_boundary,
             between_voids=self.between_voids,
+            has_material=self.has_material,
             thin_section_m=thin_section_m,
         )
 
@@ -849,6 +863,7 @@ class _FillSource:
             inward_normals=self.inward_normals,
             on_boundary=self.on_boundary,
             between_voids=self.between_voids,
+            has_material=self.has_material,
             thin_section_m=thin_section_m,
         )
 
@@ -900,6 +915,7 @@ class _FillSource:
             (sample_m, sample_m, sample_m),
             on_boundary=self.on_boundary,
             between_voids=self.between_voids,
+            has_material=self.has_material,
             for_warning=True,
         )
         return None if share.within_tolerance else share
@@ -941,6 +957,7 @@ def _denser_spacing(
             spacings,
             on_boundary=fill_source.on_boundary,
             between_voids=fill_source.between_voids,
+            has_material=fill_source.has_material,
         )
         if share.within_tolerance:
             return spacing, True
