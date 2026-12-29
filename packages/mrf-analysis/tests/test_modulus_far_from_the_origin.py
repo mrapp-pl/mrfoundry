@@ -126,6 +126,26 @@ def test_a_shared_curved_surface_of_long_bars_counts_once(
     assert modulus.cooling_area_m2 == pytest.approx((side_mm2 + 2.0 * end_mm2) * 1e-6, rel=1e-4)
 
 
+@pytest.mark.parametrize("strip_first", [True, False])
+@pytest.mark.parametrize("angle_deg", [3.0, 23.0, 63.0])
+def test_a_narrow_face_flush_with_a_wide_one_counts_once(
+    tmp_path: Path, strip_first: bool, angle_deg: float
+) -> None:
+    # The wide search is made for the narrow triangles only: here one of each kind form the pair.
+    block = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [1000.0, 100.0, 20.0]])
+    strip = trimesh.creation.box(bounds=[[100.0, 0.0, 5.0], [900.0, 50.0, 5.05]])
+    parts = [strip, block] if strip_first else [block, strip]
+    mesh = _read_stl(tmp_path, parts, 1000.0, angle_deg)
+    extra_tilt = surface_attribution._extra_tilt_rad(mesh)
+    assert extra_tilt.min() == 0.0 < extra_tilt.max()
+
+    modulus = casting_modulus(generate_voxel_grid(mesh, 5e-3).grid, mesh)
+
+    # The block alone; a strip that counts twice adds 40 mm2. With the strip first, the samples of
+    # the wide face meet it only roughly: 12 mm2.
+    assert modulus.cooling_area_m2 == pytest.approx(244000e-6, abs=15e-6)
+
+
 def test_the_search_for_shared_surface_widens_only_far_from_the_origin() -> None:
     # A wider search takes longer, so a model near the origin keeps the narrow one.
     def extra_tilt(distance_m: float) -> float:
