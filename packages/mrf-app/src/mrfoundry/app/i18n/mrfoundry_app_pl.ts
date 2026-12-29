@@ -249,8 +249,8 @@
         <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
     </message>
     <message>
-        <source>The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, or a part runs through itself. In CAD, join voids that overlap into one, keep every void inside its body and repair parts that run through themselves. Then import the model again.</source>
-        <translation>Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę albo część przechodzi przez samą siebie. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by każda pustka leżała wewnątrz swojej bryły, i napraw części, które przechodzą przez same siebie. Potem zaimportuj model ponownie.</translation>
+        <source>The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void. In CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out. Then import the model again.</source>
+        <translation>Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę, część przechodzi przez samą siebie albo bryła jest wywrócona na drugą stronę i liczy się jak pustka. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by każda pustka leżała wewnątrz swojej bryły, napraw części, które przechodzą przez same siebie, i odwróć bryły wywrócone na drugą stronę. Potem zaimportuj model ponownie.</translation>
     </message>
     <message>
         <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>

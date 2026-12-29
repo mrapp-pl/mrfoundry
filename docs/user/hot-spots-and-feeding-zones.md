@@ -363,8 +363,8 @@ taken](#how-the-volume-is-taken).
 
 **Walls that the grid does not resolve.** "Size a riser from N mm or more, not from the solidification
 modulus V/A = M mm: more than 1 % of the cooling surface is on walls that the voxel grid does not
-resolve, and a thick part beside them freezes later than V/A says. Give a finer voxel spacing." M
-counts the metal and the surface of these walls. N is the largest of three values: the modulus
+resolve, and a thick part beside them freezes later than V/A says. Beside many such walls
+the first value can be too small as well. Give a finer voxel spacing." M counts the metal and the surface of these walls. N is the largest of three values: the modulus
 without that surface, the modulus of the thick part of the zone, and a third of the inscribed radius
 of the hot spot, which is the least that a compact thick part can have. N is still a value
 from a coarse grid. Beside many closely spaced ribs it can be less than half of the right value, and
