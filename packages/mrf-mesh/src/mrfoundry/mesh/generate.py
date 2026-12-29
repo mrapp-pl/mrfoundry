@@ -121,8 +121,9 @@ allow the rounding of the single-precision distance field
 exactly gives the same decision at any size of the model. When no pass is
 accepted, the passes stop after :data:`MAX_ESTIMATE_PASSES` or when the cell limit prevents
 a finer grid, and the last grid is returned with a warning (rule 11) that the estimate is
-unreliable and that the thinnest wall or the spacing should be given explicitly, plus a
-warning when that grid does not resolve the whole solid. A grid
+unreliable and that the thinnest wall or the spacing should be given explicitly (at the cell
+limit only the wall, as no spacing can be finer), plus a warning when that grid does not
+resolve the whole solid. A grid
 with fewer than ``N`` voxels across the estimate gets such a warning too, and so does an
 estimate with a hidden ridge that stayed rejected on a fine grid: that thinner section is
 not counted as a wall (see :mod:`mrfoundry.mesh.resolution`). A settled estimate ``t`` with
