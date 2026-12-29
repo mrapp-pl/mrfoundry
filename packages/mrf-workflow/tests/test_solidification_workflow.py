@@ -1771,9 +1771,9 @@ def test_a_thin_heated_layer_reaches_the_result() -> None:
 @pytest.mark.parametrize(
     ("low_m", "high_m", "quantity"),
     [
-        # Beside a cube of 40 mm: a fin of 0.5 mm, or a second cube 0.2 mm away.
+        # Beside a cube of 40 mm: a fin of 0.5 mm, or a second block 0.2 mm away.
         ((0.04, 0.0, 0.0213), (0.08, 0.04, 0.0218), "unresolved_surface_fraction"),
-        ((0.0402, 0.0, 0.0), (0.0802, 0.04, 0.04), "unresolved_gap_fraction"),
+        ((0.0402, 0.0, 0.0), (0.08, 0.04, 0.04), "unresolved_gap_fraction"),
     ],
     ids=["missing fin", "closed gap"],
 )
