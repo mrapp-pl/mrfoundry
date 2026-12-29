@@ -73,9 +73,9 @@ neck_radius_uncertainty_m`), or that this is not known.
 With a field of a distance analysis before version 5, a ``convergence note:`` line after the
 results of the check says that it calculates new fields, and a ``padding note:`` line after the
 routes that the padding of the necks can be too small. When the import turns triangles of the model
-that it did not turn for the chosen analysis, the check is about another shape than the zones
+that it did not turn for the chosen analysis, the check can be about another shape than the zones
 printed: a ``result note:`` line after ``result:`` and a ``route result note:`` line after
-``route result:`` say that the result does not hold for them. All these notes are repeated on stderr
+``route result:`` say not to take the result for them. All these notes are repeated on stderr
 after the warnings (:mod:`mrfoundry.app.analysis_version_text`).
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
