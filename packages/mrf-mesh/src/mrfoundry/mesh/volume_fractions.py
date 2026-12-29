@@ -71,10 +71,10 @@ of them strictly between, the count, and so the fraction, is known exactly. A ce
 or more shells cut in this way (for example where the surfaces of two overlapping bodies
 cross) has a fraction that the single fractions do not determine; the cell and its upper
 bound are reported (:attr:`CutCellFractions.undetermined_cells`), and its stored value is
-**provisionally the lower bound**. The value to use there is not decided: a rule for the
-value, or a boolean union of the bodies before the fractions, needs a decision. Until then
-the volume of crossing overlapping bodies is biased low (see
-:attr:`CutCellFractions.volume_m3`).
+**the lower bound**. So the volume of crossing overlapping bodies is biased low (see
+:attr:`CutCellFractions.volume_m3`). Where faces of the bodies coincide, the lower bound is the
+exact value. That does not hold for a void that overlaps another shell, so
+:attr:`CutCellFractions.void_undetermined` tells whether one reaches into such a cell.
 
 **Not handled here.** A mesh without consistent orientation has no material count (the
 mask then uses the parity rule) and is rejected.
@@ -169,8 +169,8 @@ class CutCellFractions:
     Attributes:
         fractions: Fraction of every voxel inside the material, shape ``layout.shape``,
             float64 in ``[0, 1]``: exactly 0 and 1 in the cells that the surface does not
-            cut (by more than the coordinate band). In the undetermined cells,
-            provisionally the lower bound (see the module docstring).
+            cut (by more than the coordinate band). In the undetermined cells, the lower
+            bound (see the module docstring).
         undetermined_cells: Flat indices (C order) of the cells whose fraction the shells'
             own fractions do not determine (see the module docstring); empty unless bodies
             overlap.
@@ -181,6 +181,8 @@ class CutCellFractions:
             uncertain as the fractions where there are undetermined cells.
         count_out_of_range: Whether a shell encloses part of the grid more than once or inside
             out, so that the fractions near it can be wrong (see the module docstring).
+        void_undetermined: Whether a void that overlaps another shell reaches into an
+            undetermined cell.
     """
 
     fractions: NDArray[np.float64]
@@ -189,6 +191,7 @@ class CutCellFractions:
     cell_volume_m3: float
     overlap_cells: float = 0.0
     count_out_of_range: bool = False
+    void_undetermined: bool = False
 
     @property
     def volume_m3(self) -> float:
@@ -196,12 +199,12 @@ class CutCellFractions:
 
         Exact up to rounding and the coordinate band when there are no undetermined cells.
         With undetermined cells (bodies whose surfaces cross in a cell) it is a lower
-        bound, not the volume: the undetermined cells hold their lower bound until the value
-        rule is decided. For a 64-sided riser cylinder (radius 15 mm, height 53.7 mm) set
-        10.3 mm into a 100 x 80 x 50 mm box, on the bounding-box aligned layout at 4, 2 and
-        1 mm voxels and three placements, it was 2.1e-5 to 2.4e-4 below the volume of the
-        union, far above the rounding. Callers that need the volume of such a model must not
-        take it as exact; :attr:`upper_volume_m3` bounds it from above.
+        bound, not the volume: the undetermined cells hold their lower bound. For a 64-sided
+        riser cylinder (radius 15 mm, height 53.7 mm) set 10.3 mm into a 100 x 80 x 50 mm
+        box, on the bounding-box aligned layout at 4, 2 and 1 mm voxels and three placements,
+        it was 2.1e-5 to 2.4e-4 below the volume of the union, far above the rounding. Callers
+        that need the volume of such a model must not take it as exact;
+        :attr:`upper_volume_m3` bounds it from above.
 
         Raises:
             ValueError: If the volume is not finite: it overflows float64, or a directly
@@ -535,6 +538,7 @@ def _combine_shells(
     count_sum = float(stacked.sum())
     del stacked
     rule = (overlapping_bodies > 1) | (overlapping_voids > 0)
+    with_void = overlapping_voids[rule] > 0
     del overlapping_bodies, overlapping_voids
     c0 = full_count[rule].astype(np.int64)
     nb = partial_bodies[rule].astype(np.int64)
@@ -569,14 +573,16 @@ def _combine_shells(
     lower[open_cells & (c0 < 0)] = 0.0
     fractions[rule] = lower
     rule_cells = np.flatnonzero(rule)
-    undetermined = rule_cells[open_cells & (upper > lower)]
+    unknown = open_cells & (upper > lower)
+    undetermined = rule_cells[unknown]
     return CutCellFractions(
         fractions=fractions,
         undetermined_cells=undetermined.astype(np.int64),
-        undetermined_upper=upper[open_cells & (upper > lower)],
+        undetermined_upper=upper[unknown],
         cell_volume_m3=cell_volume_m3,
         overlap_cells=count_sum - float(fractions.sum()),
         count_out_of_range=out_of_range,
+        void_undetermined=bool(np.any(unknown & with_void)),
     )
 
 

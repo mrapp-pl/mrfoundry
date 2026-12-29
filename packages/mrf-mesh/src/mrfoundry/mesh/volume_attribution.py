@@ -58,12 +58,10 @@ regions would mean nothing. ``VolumeAttribution.method`` says which one was used
 * ``open_surface``: the surface is not closed, or bodies that share edges cannot be told apart.
 * ``unknown_orientation``: the triangles are not consistently oriented, so the material count is
   not defined.
-* ``undetermined_cells``: the surfaces of two overlapping bodies pass through the same voxel, and
-  the fractions of the single bodies do not give the fraction of their union, only a lower and
-  an upper bound (:mod:`mrfoundry.mesh.volume_fractions`). **Which value to use there is not
-  decided yet** (issue #1070), so such a voxel leads to the voxel count.
-  :data:`_UNDETERMINED_WEIGHT` is the one place to change: a number instead of ``None`` takes the
-  value at that place between the bounds, 0.5 their midpoint, and there is no fallback then.
+* ``undetermined_cells``: a void that overlaps another void or reaches into another body passes
+  through the same voxel as another surface, and the fractions of the single shells do not give
+  the fraction of the metal, only a lower and an upper bound. Overlapping bodies without such a
+  void do not need the voxel count (next section).
 * ``count_out_of_range``: a body encloses part of the grid twice or inside out
   (:mod:`mrfoundry.mesh.volume_fractions`).
 * ``other_solid``: the surface reaches out of the grid, a voxel of the mask holds no metal, or a
@@ -74,17 +72,32 @@ regions would mean nothing. ``VolumeAttribution.method`` says which one was used
 
 Voids need no fallback, and an inverted body counts as a body.
 
-``undetermined_cells`` is common for a model drawn as several bodies. The surfaces need not cross:
+Bodies that overlap
+-------------------
+
+Where the surfaces of two overlapping bodies pass through the same voxel, their single fractions
+give only two bounds of the metal in it (:mod:`mrfoundry.mesh.volume_fractions`). The volume takes
+the **lower bound** (issue #1070). It is never too large, and it is exact where faces of the bodies
+coincide. What the upper bounds would add is reported per region
+(:meth:`VolumeAttribution.region_uncertain_share`): the volume is at most that much too small.
+
+Measured on the automatic grid, 60 random models of boxes for each kind, half of them turned: the
+volume was at most 0.6 % too small for a riser sunk into a plate, 0.2 % for two crossing bars and
+0.04 % for two bars that overlap lengthwise with flush sides. The voxel count that was used
+there before was between -4.7 and +13.2 % off. The middle between the bounds would be up to 5 %
+too large for the flush bars.
+
+Such voxels are common for a model drawn as several bodies. The surfaces need not cross:
 it is enough that both pass through one voxel. Measured, with the bodies along the axes and
 turned, at 8 to 3 mm voxels:
 
 * A riser that reaches into a block or into a lying cylinder, and a neck cut to the round of a
   cylinder: mostly or always, from a STEP file as from an STL file and along the axes too.
   The triangles of two round faces do not coincide even where the faces do.
-* Bodies that only touch need no fallback as long as their faces coincide: a riser that stands on
+* Bodies that only touch have none as long as their faces coincide: a riser that stands on
   a flat face, read from a STEP file. In a file that rounds its coordinates, as a binary STL
   file does to float32, a contact face that is tilted against the axes does not coincide: a riser
-  on a block, rounded to float32, fell back in 39 of 40 random orientations, never along the
+  on a block, rounded to float32, had some in 39 of 40 random orientations, never along the
   axes, and never without the rounding.
 
 Computed when needed
@@ -127,7 +140,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final
 
@@ -162,9 +175,6 @@ _TREE_VOXELS: Final = 1 << 20
 # Voxels far from the mask that are collected before their regions are looked up. A software
 # parameter for memory: each lookup builds the search trees again.
 _FAR_VOXELS: Final = 1 << 18
-# Where between its two bounds the fraction of an undetermined cell is taken, from 0 (lower) to
-# 1 (upper bound). None: not decided (issue #1070), the volume is a voxel count then.
-_UNDETERMINED_WEIGHT: Final[float | None] = None
 
 
 class VolumeMethod(StrEnum):
@@ -200,6 +210,9 @@ class VolumeAttribution:
         overlap_cells: Volume that the bodies of the surface count more than once, in voxels;
             ``None`` for a voxel count, which does not tell.
         cell_volume_m3: Volume of one voxel.
+        uncertain_by_label: How much larger the volume of a label can be, in voxels, where the
+            surfaces of overlapping bodies pass through the same voxel (module docstring, "Bodies
+            that overlap"); label 0 is the unattributed volume. Empty for a voxel count.
     """
 
     method: VolumeMethod
@@ -209,6 +222,17 @@ class VolumeAttribution:
     total_cells: float
     overlap_cells: float | None
     cell_volume_m3: float
+    uncertain_by_label: dict[int, float] = field(default_factory=dict)
+
+    def region_uncertain_share(self, region: int) -> float:
+        """By which share of the true volume that of a region can be too small at most, 0 to 1.
+
+        0 when the volume is exact, and for a voxel count, which does not tell.
+        """
+        uncertain = self.uncertain_by_label.get(region, 0.0)
+        if uncertain <= 0.0:
+            return 0.0
+        return uncertain / (self.cells_by_label.get(region, 0.0) + uncertain)
 
     def region_volume_m3(self, region: int) -> float:
         """Volume of a region, 0 for a label that has none.
@@ -301,9 +325,12 @@ def _body_parts(
 def _together(volumes: Sequence[VolumeAttribution]) -> VolumeAttribution:
     """The volumes of the bodies of one casting, all taken from the fractions, added up."""
     by_label: dict[int, float] = {}
+    uncertain: dict[int, float] = {}
     for volume in volumes:
         for label, cells in volume.cells_by_label.items():
             by_label[label] = by_label.get(label, 0.0) + cells
+        for label, cells in volume.uncertain_by_label.items():
+            uncertain[label] = uncertain.get(label, 0.0) + cells
     return VolumeAttribution(
         method=VolumeMethod.CUT_CELL_FRACTIONS,
         fallback=None,
@@ -312,6 +339,7 @@ def _together(volumes: Sequence[VolumeAttribution]) -> VolumeAttribution:
         total_cells=math.fsum(volume.total_cells for volume in volumes),
         overlap_cells=math.fsum(volume.overlap_cells or 0.0 for volume in volumes),
         cell_volume_m3=volumes[0].cell_volume_m3,
+        uncertain_by_label=dict(sorted(uncertain.items())),
     )
 
 
@@ -322,6 +350,8 @@ def _attribute(
 ) -> tuple[VolumeAttribution, ...]:
     """:func:`attribute_volumes` of labels already validated, without telling bodies apart."""
     sums = [_Cells.of_labels(labels) for labels in arrays]
+    # What the upper bounds of the voxels of overlapping bodies would add.
+    uncertain = [_Cells.of_labels(labels) for labels in arrays]
     tiles = _fraction_tiles(grid, surface)
     if isinstance(tiles, VolumeFallback):
         return tuple(count_volume(grid, labels, tiles) for labels in arrays)
@@ -330,14 +360,16 @@ def _attribute(
     overlap = 0.0
     for tile in tiles:
         columns, result = tile.columns, tile.result
-        if _UNDETERMINED_WEIGHT is not None:
-            result = _determined(result, _UNDETERMINED_WEIGHT)
         reason = _unusable_fractions(result, grid.mask[columns])
         if reason is not None:
             return tuple(count_volume(grid, labels, reason) for labels in arrays)
         for cells, labels in zip(sums, arrays, strict=True):
             left = _add_tile(cells, grid, labels, columns, result.fractions)
         far.append(left)  # the same voxels for every label array
+        if len(result.undetermined_cells):
+            excess = _excess(result)
+            for cells, labels in zip(uncertain, arrays, strict=True):
+                _add_far(cells, grid, labels, [_add_tile(cells, grid, labels, columns, excess)])
         overlap += result.overlap_cells
         far_count += len(far[-1][0])
         if far_count >= _FAR_VOXELS:
@@ -348,8 +380,10 @@ def _attribute(
         for cells, labels in zip(sums, arrays, strict=True):
             _add_far(cells, grid, labels, far)
     return tuple(
-        cells.attribution(VolumeMethod.CUT_CELL_FRACTIONS, None, overlap, grid.voxel_volume_m3)
-        for cells in sums
+        cells.attribution(
+            VolumeMethod.CUT_CELL_FRACTIONS, None, overlap, grid.voxel_volume_m3, more.by_label()
+        )
+        for cells, more in zip(sums, uncertain, strict=True)
     )
 
 
@@ -405,36 +439,25 @@ def _unusable_fractions(
     result: CutCellFractions, inside: NDArray[np.bool_]
 ) -> VolumeFallback | None:
     """Why the fractions of a tile cannot be used, or ``None`` (module docstring)."""
-    if len(result.undetermined_cells):
+    if result.void_undetermined:
         return VolumeFallback.UNDETERMINED_CELLS
     if result.count_out_of_range:
         return VolumeFallback.COUNT_OUT_OF_RANGE
-    # Exactly 0 and 1 are the cells that the surface does not cut.
-    if np.any(inside & (result.fractions == 0.0)) or np.any(~inside & (result.fractions == 1.0)):
+    # Exactly 0 and 1 are the cells that the surface does not cut. The lower bound of a cell that
+    # it does cut can be 0 too.
+    empty = result.fractions == 0.0
+    empty.flat[result.undetermined_cells] = False
+    if np.any(inside & empty) or np.any(~inside & (result.fractions == 1.0)):
         return VolumeFallback.OTHER_SOLID
     return None
 
 
-def _determined(result: CutCellFractions, weight: float) -> CutCellFractions:
-    """``result`` with the undetermined cells at ``weight`` between their two bounds.
-
-    What the cells gain is no longer counted as overlap of the bodies, so the volume and the
-    reference volume of the casting stay equal.
-    """
+def _excess(result: CutCellFractions) -> NDArray[np.float64]:
+    """How much larger the fraction of every voxel can be: 0 except in the undetermined cells."""
+    excess = np.zeros_like(result.fractions)
     cells = result.undetermined_cells
-    if not len(cells):
-        return result
-    fractions = result.fractions.copy()
-    lower = fractions.flat[cells]
-    gain = weight * (result.undetermined_upper - lower)
-    fractions.flat[cells] = lower + gain
-    return replace(
-        result,
-        fractions=fractions,
-        undetermined_cells=cells[:0],
-        undetermined_upper=result.undetermined_upper[:0],
-        overlap_cells=result.overlap_cells - float(gain.sum()),
-    )
+    excess.flat[cells] = result.undetermined_upper - result.fractions.flat[cells]
+    return excess
 
 
 class _Cells:
@@ -465,12 +488,9 @@ class _Cells:
         fallback: VolumeFallback | None,
         overlap_cells: float | None,
         cell_volume_m3: float,
+        uncertain_by_label: dict[int, float] | None = None,
     ) -> VolumeAttribution:
-        sums = self._sums
-        if self._bins is not None:
-            labels = np.flatnonzero(self._bins)
-            sums = dict(zip(labels.tolist(), self._bins[labels].tolist(), strict=True))
-        by_label = {label: cells for label, cells in sorted(sums.items()) if cells > 0.0}
+        by_label = self.by_label()
         unattributed = by_label.pop(0, 0.0)
         return VolumeAttribution(
             method=method,
@@ -480,7 +500,16 @@ class _Cells:
             total_cells=self._total,
             overlap_cells=overlap_cells,
             cell_volume_m3=cell_volume_m3,
+            uncertain_by_label=uncertain_by_label or {},
         )
+
+    def by_label(self) -> dict[int, float]:
+        """The volume of every label that has some, label 0 included."""
+        sums = self._sums
+        if self._bins is not None:
+            labels = np.flatnonzero(self._bins)
+            sums = dict(zip(labels.tolist(), self._bins[labels].tolist(), strict=True))
+        return {label: cells for label, cells in sorted(sums.items()) if cells > 0.0}
 
 
 def _add_far(

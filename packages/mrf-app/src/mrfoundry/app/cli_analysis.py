@@ -497,8 +497,12 @@ def _modulus_text(record: AnalysisRecord) -> str:
     return f"{texts.modulus_mm} mm {parts}"
 
 
-def volume_method_text(counted: bool, reason: VolumeFallback | None) -> str:
+def volume_method_text(
+    counted: bool, reason: VolumeFallback | None, *, lower_bound: bool = False
+) -> str:
     """How the volume of a modulus was taken, as the ``modulus volume:`` line says it."""
+    if not counted and lower_bound:
+        return "lower bound, from the part of every voxel that is metal (see the warnings)"
     if not counted:
         return "exact, from the part of every voxel that is metal"
     if reason is None:
@@ -516,12 +520,17 @@ def _print_modulus_volume(record: AnalysisRecord, out: TextIO, indent: str) -> N
         modulus_texts,
         volume_count_reason,
         volume_is_counted,
+        volume_is_lower_bound,
     )
 
     if record.modulus is None or not has_volume(record.modulus):
         return
     counted = volume_is_counted(record.modulus, record.warnings)
-    text = volume_method_text(counted, volume_count_reason(record.warnings))
+    text = volume_method_text(
+        counted,
+        volume_count_reason(record.warnings),
+        lower_bound=volume_is_lower_bound(record.warnings),
+    )
     print(f"{indent}modulus volume: {text}", file=out)
     interval = modulus_texts(record.modulus, counted=counted).interval
     if interval is not None:

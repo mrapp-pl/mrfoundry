@@ -83,6 +83,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    is_volume_lower_bound,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import advises_padding, measured_to_voxel_centers
@@ -652,7 +653,12 @@ class FeedingZonePanel(QDockWidget):
             return self.tr("No hot spots yet. Use Analysis > Find hot spots.")
         threshold = self.number(length_mm_text(analysis.min_prominence_m))
         seconds = self.number(f"{analysis.total_time_s:.2f}")
-        if analysis.volumes.fallback is None:
+        if any(map(is_volume_lower_bound, analysis.moduli)):
+            volumes = self.tr(
+                "Volumes of the zones are lower bounds where bodies of the model overlap (see the "
+                "warnings)."
+            )
+        elif analysis.volumes.fallback is None:
             volumes = self.tr("The volumes of the zones are exact.")
         else:
             volumes = self.tr(

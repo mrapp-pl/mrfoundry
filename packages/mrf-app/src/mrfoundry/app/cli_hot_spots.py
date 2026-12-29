@@ -213,6 +213,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
+    from mrfoundry.analysis.modulus import is_volume_lower_bound
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
         PADDING_NOTE,
@@ -362,7 +363,11 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=out,
         )
     counted = result.volumes.fallback is not None
-    volumes = volume_method_text(counted, result.volumes.fallback)
+    volumes = volume_method_text(
+        counted,
+        result.volumes.fallback,
+        lower_bound=any(map(is_volume_lower_bound, result.moduli)),
+    )
     if turned and result.volumes.fallback is VolumeFallback.OTHER_SOLID:
         volumes = f"{volume_method_text(counted, None)} ({TURNED_SURFACE_REASON})"
     print(f"volumes: {volumes}", file=out)

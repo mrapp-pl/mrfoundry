@@ -61,6 +61,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+    MODULUS_VOLUME_BOUND_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
@@ -88,6 +89,7 @@ from mrfoundry.app.modulus_text import (
     outdated_modulus_version,
     volume_count_reason,
     volume_is_counted,
+    volume_is_lower_bound,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
@@ -774,6 +776,13 @@ class FieldPanel(QDockWidget):
         texts = modulus_texts(analysis.modulus, counted=counted)
         if not counted:
             lines = [self.tr("Volume V: exact, from the part of every voxel that is metal")]
+            if volume_is_lower_bound(analysis.warnings):
+                lines = [
+                    self.tr(
+                        "Volume V: lower bound, from the part of every voxel that is metal (see "
+                        "the warnings)"
+                    )
+                ]
             if texts.interval is not None:
                 lines.append(
                     self.tr(
@@ -1298,6 +1307,13 @@ class FieldPanel(QDockWidget):
                 "surface has no voxel of the casting nearby and is not counted, so the modulus "
                 "can be up to {share} % lower. Give a finer voxel spacing."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == MODULUS_VOLUME_BOUND_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The solidification modulus can be up to {share} % too small, mostly much less: "
+                "bodies of the model overlap, and the volume where their surfaces meet is known "
+                "only between two bounds. Join the bodies into one in the CAD program for the "
+                "exact volume."
+            ).format(share=self.number(f"{100.0 * warning.value:.2f}"))
         if (
             warning.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY
             and warning.value is not None

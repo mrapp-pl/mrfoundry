@@ -50,14 +50,14 @@ Volume
 :mod:`mrfoundry.mesh.volume_attribution` describes how the volume is split among the regions,
 that the regions add up to the casting, and when the volume is counted in whole voxels
 instead. The result says which was used (``RegionModulus.volume_method``) and why
-(``volume_fallback``), and so do its provenance and a warning on every region. The case that
-matters in practice: **a model drawn as several bodies that overlap, with surfaces that pass
-through the same voxel** (a riser that reaches into the casting, a neck that ends in the round
-of a cylinder). The fraction to use in such a voxel is not decided (issue #1070), so the whole
-calculation keeps the voxel count, with the accuracy described under "Accuracy". This is common
-for such models, whatever the file format and the orientation; bodies whose contact faces
-coincide are the exception (:mod:`mrfoundry.mesh.volume_attribution`, "When the fractions cannot
-be used"). Bodies joined into one in the CAD program do not have it.
+(``volume_fallback``), and so do its provenance and a warning on every region.
+
+**A model drawn as several bodies that overlap, with surfaces that pass through the same voxel**
+(a riser that reaches into the casting) is common in practice. The metal in such a voxel is known
+only between two bounds, and the volume takes the lower one
+(:mod:`mrfoundry.mesh.volume_attribution`, "Bodies that overlap"). A warning gives the largest
+possible error (``volume_uncertain_share``) above :data:`MODULUS_VOLUME_BOUND_TOLERANCE`; the
+real error is mostly much smaller. Bodies joined into one in the CAD program do not have it.
 
 What the exact volume leaves is the place of the border between two regions. Measured on two
 cubes joined by a bar (issue #2481; 60 and 62 mm, 60 and 61 mm, automatic spacing and six others
@@ -104,6 +104,8 @@ Warnings (rule 11)
   the caller that looked for one), so a wrong volume would not be noticed.
 * The volume is counted in whole voxels (:data:`MODULUS_VOLUME_COUNTED_QUANTITIES`), with the
   reason and what to do about it.
+* The bodies of the model overlap, and the volume of the region can be too small by more than
+  :data:`MODULUS_VOLUME_BOUND_TOLERANCE` (:data:`MODULUS_VOLUME_BOUND_QUANTITY`).
 * Casting surface that has no labeled voxel near it (``unattributed_area_m2``, ``U``) is
   missing from the cooling areas, and it could matter for this region. Nothing says how much of
   ``U`` belongs to the region, so its modulus lies between ``V/(A + U)`` and ``V/A``, and the
@@ -251,6 +253,8 @@ __all__ = [
     "MODULUS_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY",
+    "MODULUS_VOLUME_BOUND_QUANTITY",
+    "MODULUS_VOLUME_BOUND_TOLERANCE",
     "MODULUS_VOLUME_COUNTED_QUANTITIES",
     "MODULUS_VOLUME_DEVIATION_QUANTITY",
     "MODULUS_VOLUME_DEVIATION_RTOL",
@@ -266,6 +270,7 @@ __all__ = [
     "attribute_surface",
     "attribute_volume",
     "casting_modulus",
+    "is_volume_lower_bound",
     "reference_volume_warning",
     "region_modulus",
     "region_reference_volume_m3",
@@ -277,7 +282,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "15"
+MODULUS_METHOD_VERSION: Final = "16"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -294,7 +299,8 @@ counts nearly equal copies of a face once, also where they are about the contact
 tilted by a hair; version 13 finds the contact of bodies far from the origin, too, where the
 coordinates of an STL file are coarser; version 14 leaves out the surface of a void inside another
 void; version 15 counts the shared curved surface of long, thin bodies once also where rounding
-tilts their narrow facets, if the facets of both line up."""
+tilts their narrow facets, if the facets of both line up; version 16 takes the volume of
+overlapping bodies from the volume fractions too (module docstring, "Volume")."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
@@ -371,6 +377,15 @@ _COUNTED_REASONS: Final[Mapping[VolumeFallback, str]] = {
 }
 """The reason and the advice of that warning."""
 
+MODULUS_VOLUME_BOUND_QUANTITY: Final = "modulus_volume_uncertain_share"
+"""Quantity of the warning that the volume of the region is a lower bound because bodies of the
+model overlap. Its value is the largest share of the true volume, and so of the modulus, that can
+be missing."""
+
+MODULUS_VOLUME_BOUND_TOLERANCE: Final = 1e-3
+"""Largest such share without a warning: a tenth of a percent, far below what the choice of a
+riser needs. A numerical acceptance criterion, not a physical constant."""
+
 MODULUS_SURFACE_QUANTITY: Final = "modulus_cooling_area"
 """Quantity of the warning that the region touches no casting surface."""
 
@@ -412,6 +427,9 @@ class RegionModulus:
             overlapping bodies share (module docstring, "Internal surface").
         volume_method: Whether ``volume_m3`` is the sum of the volume fractions or a voxel count.
         volume_fallback: Why it is a voxel count; ``None`` when it is not.
+        volume_uncertain_share: By which share of the true volume ``volume_m3`` can be too small
+            at most, because bodies of the model overlap; 0 when it is exact, and for a voxel
+            count, which does not tell.
         warnings: Warnings (rule 11).
     """
 
@@ -427,6 +445,7 @@ class RegionModulus:
     internal_area_m2: float = 0.0
     volume_method: VolumeMethod = VolumeMethod.CUT_CELL_FRACTIONS
     volume_fallback: VolumeFallback | None = None
+    volume_uncertain_share: float = 0.0
     warnings: tuple[RuleWarning, ...] = ()
 
     @property
@@ -454,8 +473,14 @@ class RegionModulus:
             "internal_area_m2": self.internal_area_m2,
             "volume_method": self.volume_method.value,
             "volume_fallback": None if self.volume_fallback is None else self.volume_fallback.value,
+            "volume_uncertain_share": self.volume_uncertain_share,
             "warnings": [warning_provenance(w) for w in self.warnings],
         }
+
+
+def is_volume_lower_bound(modulus: RegionModulus) -> bool:
+    """Whether the warning :data:`MODULUS_VOLUME_BOUND_QUANTITY` was given for ``modulus``."""
+    return any(warning.quantity == MODULUS_VOLUME_BOUND_QUANTITY for warning in modulus.warnings)
 
 
 def shape_factor_modulus_m(inscribed_radius_m: float, shape: Shape) -> float:
@@ -717,6 +742,9 @@ def _region_result(
             warnings.append(warning)
     if volumes.fallback is not None:
         warnings.append(_counted_volume_warning(volumes.fallback))
+    uncertain_share = volumes.region_uncertain_share(region)
+    if modulus is not None and uncertain_share > MODULUS_VOLUME_BOUND_TOLERANCE:
+        warnings.append(_volume_bound_warning(region, uncertain_share))
     surface_warning = _unattributed_surface_warning(
         region, modulus, cooling, attribution, volumes, finer_possible
     )
@@ -735,6 +763,7 @@ def _region_result(
         internal_area_m2=attribution.internal_area_m2,
         volume_method=volumes.method,
         volume_fallback=volumes.fallback,
+        volume_uncertain_share=uncertain_share,
         warnings=tuple(warnings),
     )
 
@@ -752,6 +781,23 @@ def _counted_volume_warning(reason: VolumeFallback) -> RuleWarning:
             f"the volume V of the modulus V/A is counted in whole voxels, so the modulus of a "
             f"feeding zone can be several percent too large or too small: "
             f"{_COUNTED_REASONS[reason]}"
+        ),
+    )
+
+
+def _volume_bound_warning(region: int, share: float) -> RuleWarning:
+    """The warning that the volume of the region is a lower bound (module docstring, "Volume")."""
+    share_text = percent_above_limit_text(share, MODULUS_VOLUME_BOUND_TOLERANCE)
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_VOLUME_BOUND_QUANTITY,
+        value=share,
+        valid_range=ValidityRange(min=0.0, max=MODULUS_VOLUME_BOUND_TOLERANCE, unit="1"),
+        message=(
+            f"the volume V of region {region}, and with it the modulus V/A, can be up to "
+            f"{share_text} too small, mostly much less: bodies of the model overlap, and the metal "
+            f"in a voxel that the surfaces of two bodies pass through is known only between two "
+            f"bounds; join the bodies into one in the CAD program for the exact volume"
         ),
     )
 
