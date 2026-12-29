@@ -14,13 +14,12 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.mesh.contact_area import ContactAreaFactors
-from mrfoundry.solid.conduction import AXES, ConductionProblem, OuterFaces
+from mrfoundry.solid.conduction import AXES, ConductionProblem
 
 if TYPE_CHECKING:
     from mrfoundry.solid.update_step import ThermalState
 
-__all__ = ["BoxHeat", "BoxSide", "CellBox", "SplitStep", "problem_around", "problem_of_part"]
+__all__ = ["BoxHeat", "BoxSide", "CellBox", "SplitStep", "problem_of_part"]
 
 type FloatArray = NDArray[np.float64]
 type Slices = tuple[slice, slice, slice]
@@ -122,6 +121,14 @@ class CellBox:
             inside &= (index >= low) & (index < high)
         return inside
 
+    def faces(self, axis: int) -> Slices:
+        """The faces along ``axis`` between two cells of the box, by the index of the lower one."""
+        x, y, z = (
+            slice(low, high - (a == axis))
+            for a, (low, high) in enumerate(zip(self.lower, self.upper, strict=True))
+        )
+        return x, y, z
+
     def no_heat(self, shape: tuple[int, int, int]) -> BoxHeat:
         """Zero heat through every side."""
         heat: list[FloatArray | None] = [None] * 6
@@ -162,7 +169,8 @@ def problem_of_part(
 ) -> ConductionProblem:
     """The problem of the cells of ``part`` alone, with the outer faces of the cells ``faces_of``.
 
-    No heat passes the sides of ``part`` that cut the grid.
+    No heat passes the sides of ``part`` that cut the grid. The factors of the contact areas are
+    left out: the step of the part gets the contact resistances of the whole.
     """
     shape = problem.shape
 
@@ -179,58 +187,9 @@ def problem_of_part(
             faces.append(
                 replace(group, cells=np.ravel_multi_index(moved(kept), part.shape).astype(np.intp))
             )
-    factors = problem.contact_area
-    if factors is not None:
-        cells, values = [], []
-        for axis in AXES:
-            own = factors.cells[axis]
-            both = part.holds(own, shape) & part.holds(own + _stride(shape, axis), shape)
-            cells.append(np.ravel_multi_index(moved(own[both]), part.shape).astype(np.int64))
-            values.append(factors.factors[axis][both])
-        factors = _factors(part.shape, cells, values)
     return replace(
         problem,
         material_ids=np.ascontiguousarray(problem.material_ids[part.slices]),
         outer_faces=tuple(faces),
-        contact_area=factors,
+        contact_area=None,
     )
-
-
-def problem_around(problem: ConductionProblem, box: CellBox) -> ConductionProblem:
-    """The problem without the cells of ``box``: no heat passes its sides."""
-    shape = problem.shape
-    ids = problem.material_ids.copy()
-    ids[box.slices] = 0
-    faces: list[OuterFaces] = []
-    for group in problem.outer_faces:
-        kept = group.cells[~box.holds(group.cells, shape)]
-        if kept.size:
-            faces.append(replace(group, cells=kept))
-    factors = problem.contact_area
-    if factors is not None:
-        cells, values = [], []
-        for axis in AXES:
-            own = factors.cells[axis]
-            free = ~(box.holds(own, shape) | _upper_in(box, own, shape, axis))
-            cells.append(own[free])
-            values.append(factors.factors[axis][free])
-        factors = _factors(shape, cells, values)
-    return replace(problem, material_ids=ids, outer_faces=tuple(faces), contact_area=factors)
-
-
-def _factors(
-    shape: tuple[int, int, int], cells: list[NDArray[np.int64]], values: list[FloatArray]
-) -> ContactAreaFactors:
-    (a, b, c), (u, v, w) = cells, values
-    return ContactAreaFactors(shape, (a, b, c), (u, v, w))
-
-
-def _upper_in(
-    box: CellBox, cells: NDArray[np.int64], shape: tuple[int, int, int], axis: int
-) -> NDArray[np.bool_]:
-    """Whether the cell on the upper side of each face along ``axis`` is in the box."""
-    return box.holds(cells + _stride(shape, axis), shape)
-
-
-def _stride(shape: tuple[int, int, int], axis: int) -> int:
-    return math.prod(shape[axis + 1 :])

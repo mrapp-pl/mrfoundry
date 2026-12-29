@@ -264,6 +264,18 @@ def test_no_long_steps_where_they_save_too_little() -> None:
         assert result.provenance["time_step"]["long_mold_steps"] is None
 
 
+def test_metal_from_side_to_side_of_the_grid_leaves_the_sand_beside_it_its_long_steps() -> None:
+    """A slice of a bar: along x every layer has metal, so the box spans the grid only there."""
+    ids = BLOCK.ids[8:18]
+    assert plan_long_steps(Case(ids, closed()).problem(), METAL_IDS) == LongStepPlan(
+        CellBox((0, 7, 7), (10, 17, 15)), 11
+    )
+
+
+def test_without_metal_there_is_no_plan() -> None:
+    assert plan_long_steps(BLOCK.problem(), (77,)) is None
+
+
 def test_the_sand_that_conducts_better_gets_a_smaller_ratio() -> None:
     plans = [
         plan_long_steps(CASES[n].problem(), METAL_IDS) for n in ("block", "well conducting sand")

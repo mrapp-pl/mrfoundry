@@ -397,4 +397,15 @@ def test_a_box_that_does_not_fit_is_refused() -> None:
     wrong = (heat[2], *heat[1:])
     with pytest.raises(ValueError, match="one value for each face"):
         NativeUpdateStep(problem).split(box).advance_box(old, new, 1e-3, wrong)
+    x_sides = next(side for side in heat if side is not None)
+    for shared in (
+        (x_sides, x_sides, *heat[2:]),
+        (old.temperature_k.reshape(-1)[: x_sides.size].reshape(x_sides.shape), *heat[1:]),
+    ):
+        for advance in ("advance_box", "advance_around"):
+            with pytest.raises(ValueError, match="must not share memory with the fields or each"):
+                getattr(NativeUpdateStep(problem).split(box), advance)(old, new, 1e-3, shared)
+    x_sides.flags.writeable = False
+    with pytest.raises(ValueError, match="must be writable"):
+        NativeUpdateStep(problem).split(box).advance_box(old, new, 1e-3, heat)
     assert np.all(np.isnan(new.temperature_k))

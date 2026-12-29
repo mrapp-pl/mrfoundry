@@ -812,10 +812,7 @@ class _Run:
         part *= share
         part += old[cells]
         state.enthalpy_j_per_m3[cells] = part
-        ids, temperature = self._problem.material_ids[cells], state.temperature_k[cells]
-        for number, table in self._problem.enthalpy_tables.items():
-            chosen = ids == number
-            temperature[chosen] = table.temperature_k(part[chosen])
+        state.temperature_k[cells] = self._problem.temperature_of_block_k(cells, part)
         return state, around_j
 
     def _store(self, time_s: float, state: ThermalState, outer_heat_j: float) -> None:

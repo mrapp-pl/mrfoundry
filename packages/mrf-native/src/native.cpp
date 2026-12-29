@@ -369,6 +369,13 @@ OutputArray output_field_argument(const ConductionStep& step, nb::handle value, 
     return array;
 }
 
+// Whether two ranges of memory overlap.
+bool share_memory(const double* begin, const double* end, const double* other_begin,
+                  const double* other_end) {
+    const std::less<const double*> before_in_memory;  // defined for any two pointers
+    return before_in_memory(begin, other_end) && before_in_memory(other_begin, end);
+}
+
 // The four fields of a step, held while the core uses their memory.
 struct Fields {
     Fields(const ConductionStep& step, nb::handle old_enthalpy, nb::handle old_temperature,
@@ -401,10 +408,21 @@ struct Fields {
     OutputArray enthalpy_out;
     OutputArray temperature_out;
 
+    // Whether one of the fields uses memory from `begin` to `end`.
+    [[nodiscard]] bool touches(const double* begin, const double* end) const {
+        for (const double* field : {before().enthalpy, before().temperature,
+                                    static_cast<const double*>(after().enthalpy),
+                                    static_cast<const double*>(after().temperature)}) {
+            if (share_memory(begin, end, field, field + enthalpy.size())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
 private:
     [[nodiscard]] bool overlaps(const double* a, const double* b) const {
-        const std::less<const double*> before_in_memory;  // defined for any two pointers
-        return before_in_memory(a, b + enthalpy.size()) && before_in_memory(b, a + enthalpy.size());
+        return share_memory(a, a + enthalpy.size(), b, b + enthalpy.size());
     }
 };
 
@@ -439,6 +457,8 @@ double advance_part(const ConductionStep& step, nb::handle old_enthalpy,
         throw std::invalid_argument("box_heat_j must have one entry for each side of the box");
     }
     std::array<OutputArray, 6> sides;
+    std::array<InputArray, 6> inputs;
+    std::array<const double*, 6> ends{};
     BoxHeat heat{};
     for (std::size_t side = 0; side < 6; ++side) {
         const nb::handle value = box_heat[side];
@@ -459,10 +479,28 @@ double advance_part(const ConductionStep& step, nb::handle old_enthalpy,
                 "its side of the box, got the shape " +
                 shape_text(array));
         }
-        if (!nb::try_cast(value, sides[side], false)) {
-            throw std::invalid_argument("the arrays of box_heat_j must be writable");
+        if constexpr (around) {
+            inputs[side] = array;
+            // The core only reads them for the cells around the box.
+            heat[side] = const_cast<double*>(static_cast<const double*>(array.data()));
+        } else {
+            if (!nb::try_cast(value, sides[side], false)) {
+                throw std::invalid_argument("the arrays of box_heat_j must be writable");
+            }
+            heat[side] = static_cast<double*>(sides[side].data());
         }
-        heat[side] = static_cast<double*>(sides[side].data());
+        const double* const begin = heat[side];
+        const double* const end = begin + array.size();
+        bool is_shared = fields.touches(begin, end);
+        for (std::size_t other = 0; other < side; ++other) {
+            is_shared = is_shared || (heat[other] != nullptr &&
+                                      share_memory(begin, end, heat[other], ends[other]));
+        }
+        if (is_shared) {
+            throw std::invalid_argument(
+                "the arrays of box_heat_j must not share memory with the fields or each other");
+        }
+        ends[side] = end;
     }
     const nb::gil_scoped_release release;
     if constexpr (around) {

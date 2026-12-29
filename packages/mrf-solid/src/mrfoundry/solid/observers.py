@@ -85,7 +85,8 @@ class ObservedStep:
 
     A run can take longer steps in the mold away from the metal (:mod:`mrfoundry.solid.long_steps`).
     The metal and the mold next to it always hold the values of ``old`` and ``new``. The other mold
-    cells do so only where ``is_complete`` is true, and only in ``new``.
+    cells do so only where ``is_complete`` is true, and only in ``new``. In a run that the caller
+    stops it can be false in the last step; the outputs of the run then have all values.
 
     Attributes:
         start_s: time at the start of the step.

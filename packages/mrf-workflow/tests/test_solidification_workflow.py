@@ -2123,6 +2123,33 @@ def test_the_memory_of_the_estimate_is_that_of_the_run(
     assert 0.96 * peak <= prepared.estimate.memory_bytes <= 1.04 * peak + unused
 
 
+@pytest.mark.parametrize("step", [NumpyUpdateStep, NativeUpdateStep])
+def test_the_memory_with_longer_steps_in_the_mold_is_that_of_the_estimate(
+    step: UpdateStepFactory,
+) -> None:
+    """In the estimate itself too: it must not need more than the run that it speaks about."""
+    given = inputs(
+        materials=by_id(alloy(), mold(c_p=1000.0), contact(1000.0)),
+        sand_thickness_m=0.15,
+        settings=RunSettings(end_time_s=310.0 / 12.0, output_times_s=(25.7,)),
+    )
+    tracemalloc.start()
+    try:
+        prepared = prepare_solidification(t0.cube(0.3).mesh, given, update_step=step)
+        prepare_peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.reset_peak()
+        result = prepared.run().result
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    record = result.provenance["time_step"]["long_mold_steps"]
+    assert record is not None
+    assert record["step_count"] > 0
+    cells = prepared.estimate.cells
+    assert peak / prepared.estimate.memory_bytes == pytest.approx(1.0, abs=0.08), peak / cells
+    assert prepare_peak <= 1.02 * prepared.estimate.memory_bytes, prepare_peak / cells
+
+
 def test_the_memory_of_the_estimate_counts_the_bodies_of_the_cells() -> None:
     # A plate with two risers; the box of the metal has 60 x 60 x 40 cells.
     plate = ((0.0, 0.0, 0.0), (0.6, 0.6, 0.2))

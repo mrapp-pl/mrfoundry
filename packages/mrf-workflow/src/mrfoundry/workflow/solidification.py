@@ -282,7 +282,9 @@ outputs. A numerical parameter.
 The peak lies inside a time step, where the solver holds the output states stored so far. Measured
 with ``tracemalloc`` on blocks of metal in sand of 512 000 to 1 000 000 cells, 3 % to 100 % of
 them metal, with 0 and 2 output times: 122 bytes per cell, 33 more per metal cell and 8 per cell
-and stored field describe all of them within 1 %. A step of the caller can take less or more."""
+and stored field describe all of them within 1 %. With longer steps in the mold the NumPy step took up
+to 9 % more, most where the box of the short steps is large. A step of the caller can take less or
+more."""
 
 NATIVE_RUN_BYTES_PER_CELL: Final = 75
 """The same with the native step. A numerical parameter.
@@ -1857,12 +1859,20 @@ class _TrialOver(Exception):
 class _Trial:
     """Times the first steps of a run, everything the solver does in a step included."""
 
-    def __init__(self, update_step: UpdateStepFactory, check_cancelled: CancelCheck | None) -> None:
+    def __init__(
+        self,
+        update_step: UpdateStepFactory,
+        check_cancelled: CancelCheck | None,
+        metal_ids: Collection[int],
+    ) -> None:
         self._factory = update_step
         self._check = check_cancelled
+        self._metal_ids = metal_ids
         self.starts: list[float] = []
         self.time_step_s = 0.0
         self.problem: ConductionProblem | None = None
+        self.limiting_id: int | None = None
+        self.plan: LongStepPlan | None = None
         self.step: UpdateStep | None = None
         self.split: SplitStep | None = None
         self.states: tuple[ThermalState, ThermalState] | None = None
@@ -1870,29 +1880,33 @@ class _Trial:
 
     def __call__(self, problem: ConductionProblem) -> UpdateStep:
         self.problem = problem
+        # Here and not after the trial, because the states of the trial are not there yet.
+        self.limiting_id = step_limit(problem).material_id
+        self.plan = plan_long_steps(problem, self._metal_ids)
         self.step = _CheckedStep(self._factory(problem), self._check)
         return _TimedStep(self.step, self)
 
     def seconds_per_step(self) -> float:
         return statistics.median(np.diff(self.starts).tolist())
 
-    def seconds_of_steps(self, plan: LongStepPlan | None, steps: int) -> float:
-        """The time of ``steps`` steps, with the long ones of ``plan``."""
+    def seconds_of_steps(self, steps: int) -> float:
+        """The time of ``steps`` steps, with the long ones that the run takes."""
         whole_s = self.seconds_per_step()
-        if plan is None or plan.count(steps).around == 0:
+        plan, step, split = self.plan, self.step, self.split
+        # Without a split, the settings or the step do without long steps.
+        if plan is None or split is None or plan.count(steps).around == 0:
             return steps * whole_s
-        assert self.problem is not None  # there is a plan only after the trial
-        assert self.step is not None
-        assert self.split is not None
+        assert self.problem is not None
+        assert step is not None
         assert self.states is not None
-        step, split = self.step, self.split
         old, new = self.states
         heat = plan.box.no_heat(self.problem.shape)
         # What the solver does after a step is the same after a short one, so only the steps
         # themselves differ.
         apart_s = _seconds(lambda: step.advance(old, new, self.time_step_s))
         box_s = _seconds(lambda: split.advance_box(old, new, self.time_step_s, heat))
-        around_s = _seconds(lambda: split.advance_around(old, new, self.time_step_s, heat))
+        no_heat = plan.box.no_heat(self.problem.shape)
+        around_s = _seconds(lambda: split.advance_around(old, new, self.time_step_s, no_heat))
         count = plan.count(steps)
         return (
             count.whole * whole_s
@@ -1941,7 +1955,8 @@ class _TimedStep:
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
         trial = self._trial
         trial.starts.append(time.perf_counter())
-        trial.states = (old, new)
+        if trial.split is not None:
+            trial.states = (old, new)
         if len(trial.starts) > TRIAL_STEPS:
             raise _TrialOver
         if len(trial.starts) == 1:
@@ -1980,7 +1995,7 @@ def _estimate(
     # The trial takes the memory of the run, so this comes first.
     _refuse_above(estimate, limits, inputs.settings)
 
-    trial = _Trial(update_step, check_cancelled)
+    trial = _Trial(update_step, check_cancelled, domain.domain.table.metal_ids)
     try:
         _simulate(
             domain,
@@ -1994,15 +2009,8 @@ def _estimate(
         trial.starts.append(time.perf_counter())  # a run of fewer steps than the trial
     except _TrialOver:
         pass
-    assert trial.problem is not None
-    limiting = step_limit(trial.problem).material_id
+    limiting = trial.limiting_id
     steps = _step_count(inputs.settings.end_time_s, trial.time_step_s)
-    # A plan is only there if the solver asked for the split, which it does for the same plan.
-    plan = (
-        None
-        if trial.split is None
-        else plan_long_steps(trial.problem, domain.domain.table.metal_ids)
-    )
     curves = len(inputs.thermocouples) + 1
     estimate = RunEstimate(
         cells=cells,
@@ -2011,7 +2019,7 @@ def _estimate(
         time_step_s=trial.time_step_s,
         time_steps=steps,
         limiting_material=None if limiting is None else domain.domain.table[limiting].material,
-        duration_s=trial.seconds_of_steps(plan, steps)
+        duration_s=trial.seconds_of_steps(steps)
         + steps * math.fsum(_observer_step_s(observer, domain.domain) for observer in observers),
     )
     _refuse_above(estimate, limits, inputs.settings)

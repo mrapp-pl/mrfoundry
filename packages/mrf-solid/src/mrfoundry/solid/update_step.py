@@ -16,20 +16,14 @@ method, or when it returns ``None``, all cells take the same steps.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.solid.cell_box import (
-    BoxHeat,
-    CellBox,
-    SplitStep,
-    problem_around,
-    problem_of_part,
-)
+from mrfoundry.solid.cell_box import BoxHeat, CellBox, SplitStep, problem_of_part
 from mrfoundry.solid.conduction import AXES, ConductionProblem, lower_cells, upper_cells
 
 __all__ = ["NumpyUpdateStep", "ThermalState", "UpdateStep", "UpdateStepFactory", "split_step"]
@@ -88,13 +82,18 @@ class NumpyUpdateStep:
 
     name = "mrfoundry.solid.update_step.NumpyUpdateStep 1"
 
-    def __init__(self, problem: ConductionProblem) -> None:
-        self._problem = problem
-        self._contact = [problem.contact_resistances_m2_k_per_w(axis) for axis in AXES]
+    def __init__(
+        self, problem: ConductionProblem, contact_m2_k_per_w: Sequence[FloatArray] | None = None
+    ) -> None:
+        self.problem = problem
+        self.contact_m2_k_per_w = contact_m2_k_per_w or [
+            problem.contact_resistances_m2_k_per_w(axis) for axis in AXES
+        ]
+        """The contact resistances along each axis; those of ``problem`` unless they are given."""
 
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
         """See :meth:`UpdateStep.advance`."""
-        problem = self._problem
+        problem = self.problem
         heat_rate_w, outer_w = self.heat_rates_w(old.temperature_k)
         new.enthalpy_j_per_m3[...] = (
             old.enthalpy_j_per_m3 + (time_step_s / problem.cell_volume_m3) * heat_rate_w
@@ -104,22 +103,24 @@ class NumpyUpdateStep:
 
     def split(self, box: CellBox) -> SplitStep:
         """The step apart for the cells of ``box`` and those around it."""
-        return _NumpySplitStep(self._problem, box)
+        return _NumpySplitStep(self, box)
 
     def heat_rates_w(
         self,
         temperature: FloatArray,
         see_faces: Callable[[int, FloatArray], None] | None = None,
+        counted: Sequence[NDArray[np.bool_]] | None = None,
     ) -> tuple[FloatArray, float]:
         """The heat rate into each cell, and that through all outer faces together.
 
         ``see_faces`` gets for each axis the heat rate through every face between two cells, from
-        the upper cell into the lower one.
+        the upper cell into the lower one, before it counts, and can change it. ``counted`` says for
+        each entry of the outer faces which of them count in the sum; all without it.
         """
-        problem = self._problem
+        problem = self.problem
         conductivity = problem.conductivity_w_per_m_k(temperature)
         heat_rate_w = np.zeros(problem.shape, dtype=np.float64)
-        for axis, contact in zip(AXES, self._contact, strict=True):
+        for axis, contact in zip(AXES, self.contact_m2_k_per_w, strict=True):
             low, high = lower_cells(axis), upper_cells(axis)
             conductance = problem.inner_conductances_w_per_k(conductivity, axis, contact)
             through_face = np.zeros_like(conductance)  # stays zero towards a cell outside
@@ -129,44 +130,48 @@ class NumpyUpdateStep:
                 out=through_face,
                 where=conductance > 0.0,
             )
-            heat_rate_w[low] += through_face
-            heat_rate_w[high] -= through_face
             if see_faces is not None:
                 see_faces(axis, through_face)
+            heat_rate_w[low] += through_face
+            heat_rate_w[high] -= through_face
 
         flat_rate, flat_temperature = heat_rate_w.reshape(-1), temperature.reshape(-1)
         outer_rates_w = []
         outer = problem.outer_conductances_w_per_k(conductivity)
-        for faces, conductance in zip(problem.outer_faces, outer, strict=True):
+        for number, (faces, conductance) in enumerate(zip(problem.outer_faces, outer, strict=True)):
             through_face = conductance * (faces.temperature_k - flat_temperature[faces.cells])
             flat_rate[faces.cells] += through_face
+            if counted is not None:
+                through_face = through_face[counted[number]]
             outer_rates_w.append(float(np.sum(through_face)))
         return heat_rate_w, math.fsum(outer_rates_w)
 
 
 class _NumpySplitStep:
-    """The reference step for a box and the cells around it: each is a problem of its own."""
+    """The reference step for a box and the cells around it.
 
-    def __init__(self, problem: ConductionProblem, box: CellBox) -> None:
-        self._shape = problem.shape
-        self._volume_m3 = problem.cell_volume_m3
+    It uses the contact resistances of the whole step, so that it needs little more memory.
+    """
+
+    def __init__(self, whole: NumpyUpdateStep, box: CellBox) -> None:
+        self._whole = whole
+        self._problem = problem = whole.problem
         self._box = box
         # The box with the layer around it, which only gives its temperatures.
-        self._with_layer = box.with_neighbors(problem.shape)
-        self._near = NumpyUpdateStep(problem_of_part(problem, self._with_layer, box))
-        self._inside = problem_of_part(problem, box, box)
-        self._around_problem = problem_around(problem, box)
-        self._around = NumpyUpdateStep(self._around_problem)
+        self._with_layer = layer = box.with_neighbors(problem.shape)
+        contact = [whole.contact_m2_k_per_w[axis][layer.faces(axis)] for axis in AXES]
+        self._near = NumpyUpdateStep(problem_of_part(problem, layer, box), contact)
+        self._own = tuple(
+            slice(low - start, high - start)
+            for low, high, start in zip(box.lower, box.upper, layer.lower, strict=True)
+        )
+        self._outer_around = [~box.holds(f.cells, problem.shape) for f in problem.outer_faces]
 
     def advance_box(
         self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
     ) -> float:
         """See :meth:`mrfoundry.solid.cell_box.SplitStep.advance_box`."""
-        first = self._with_layer.lower
-        own = tuple(
-            slice(low - start, high - start)
-            for low, high, start in zip(self._box.lower, self._box.upper, first, strict=True)
-        )
+        own = self._own
 
         def add_heat(axis: int, through_face: FloatArray) -> None:
             for is_upper in (False, True):
@@ -184,23 +189,40 @@ class _NumpySplitStep:
         part = np.ascontiguousarray(old.temperature_k[self._with_layer.slices])
         heat_rate_w, outer_w = self._near.heat_rates_w(part, add_heat)
         cells = self._box.slices
-        enthalpy = old.enthalpy_j_per_m3[cells] + (time_step_s / self._volume_m3) * heat_rate_w[own]
+        per_volume = time_step_s / self._problem.cell_volume_m3
+        enthalpy = old.enthalpy_j_per_m3[cells] + per_volume * heat_rate_w[own]
         new.enthalpy_j_per_m3[cells] = enthalpy
-        new.temperature_k[cells] = self._inside.temperature_k(enthalpy)
+        new.temperature_k[cells] = self._problem.temperature_of_block_k(cells, enthalpy)
         return time_step_s * outer_w
 
     def advance_around(
         self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
     ) -> float:
         """See :meth:`mrfoundry.solid.cell_box.SplitStep.advance_around`."""
-        heat_rate_w, outer_w = self._around.heat_rates_w(old.temperature_k)
-        enthalpy = old.enthalpy_j_per_m3 + (time_step_s / self._volume_m3) * heat_rate_w
-        for side in self._box.sides(self._shape):
+        problem, box = self._problem, self._box
+        sides = box.sides(problem.shape)
+
+        def close_sides(axis: int, through_face: FloatArray) -> None:
+            for side in sides:
+                if side.axis == axis:
+                    face = box.upper[axis] - 1 if side.is_upper else box.lower[axis] - 1
+                    through_face[tuple(face if a == axis else box.slices[a] for a in AXES)] = 0.0
+
+        # The rates of the cells of the box mean nothing and are not used.
+        heat_rate_w, outer_w = self._whole.heat_rates_w(
+            old.temperature_k, close_sides, self._outer_around
+        )
+        per_volume = time_step_s / problem.cell_volume_m3
+        enthalpy = new.enthalpy_j_per_m3
+        blocks = box.around(problem.shape)
+        for cells in blocks:
+            enthalpy[cells] = old.enthalpy_j_per_m3[cells] + per_volume * heat_rate_w[cells]
+        for side in sides:
             through_side = heat[side.number]
             assert through_side is not None
-            enthalpy[side.beyond] += np.expand_dims(through_side, side.axis) / self._volume_m3
-        temperature = self._around_problem.temperature_k(enthalpy)
-        for cells in self._box.around(self._shape):
-            new.enthalpy_j_per_m3[cells] = enthalpy[cells]
-            new.temperature_k[cells] = temperature[cells]
+            enthalpy[side.beyond] += (
+                np.expand_dims(through_side, side.axis) / problem.cell_volume_m3
+            )
+        for cells in blocks:
+            new.temperature_k[cells] = problem.temperature_of_block_k(cells, enthalpy[cells])
         return time_step_s * outer_w

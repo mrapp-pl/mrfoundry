@@ -230,6 +230,17 @@ class ConductionProblem:
             lambda number, cells: self.enthalpy_tables[number].temperature_k(flat[cells])
         )
 
+    def temperature_of_block_k(
+        self, block: tuple[slice, slice, slice], enthalpy_j_per_m3: FloatArray
+    ) -> FloatArray:
+        """The same for a block of cells alone, from the enthalpy of these cells."""
+        ids = self.material_ids[block]
+        result = np.zeros(ids.shape, dtype=np.float64)
+        for number, table in self.enthalpy_tables.items():
+            cells = ids == number
+            result[cells] = table.temperature_k(enthalpy_j_per_m3[cells])
+        return result
+
     def conductivity_w_per_m_k(self, temperature_k: FloatArray) -> FloatArray:
         """Conductivity of each cell; zero outside the domain."""
         flat = temperature_k.reshape(-1)

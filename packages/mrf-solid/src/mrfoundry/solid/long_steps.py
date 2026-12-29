@@ -166,13 +166,15 @@ def plan_long_steps(problem: ConductionProblem, metal_ids: Collection[int]) -> L
     if not np.isfinite(shortest_s):
         return None
     metal = np.isin(problem.material_ids, list(metal_ids))
+    if not metal.any():
+        return None
     # Per axis and index: whether there is metal, and the smallest limit in that layer of cells.
     layers = []
     for axis in AXES:
         others = tuple(other for other in AXES if other != axis)
         layers.append((np.any(metal, axis=others), np.min(limits_s, axis=others) / shortest_s))
-    # Above the largest limit of any layer the box is the whole grid.
-    largest = min(float(np.max(ratios)) for _, ratios in layers)
+    # Above the largest limit of every layer the box is the whole grid.
+    largest = max(float(np.max(ratios)) for _, ratios in layers)
     cells = limits_s.size
     best: LongStepPlan | None = None
     least = 1.0 - MIN_WORK_SAVED

@@ -173,7 +173,8 @@ class ConductionStep:
         """Like :meth:`advance`, for the cells of a box alone.
 
         The arrays are those of the whole grid. The layer of cells around the box gives its old
-        temperatures; nothing else outside the box is read, and nothing there is written.
+        temperatures, which are not checked; nothing else outside the box is read, and nothing
+        there is written.
 
         Args:
             box_lower: Index of the first cell of the box along x, y and z.
@@ -184,7 +185,7 @@ class ConductionStep:
 
         Raises:
             ValueError: As in :meth:`advance`, and for a box or a ``box_heat_j`` that does not fit
-                the grid.
+                the grid, or whose arrays share memory.
         """
 
     def advance_around(
