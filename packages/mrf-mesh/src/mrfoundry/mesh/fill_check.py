@@ -78,10 +78,10 @@ void it used to be taken on every point and made the fill check 2.5 to 4 times s
 of the pass (review of #306: the default path on a hollow sphere of 100 mm with a 6 mm wall took
 0.74 s on main, 3.62 s with the test on every point and 1.16 s now).
 
-The points of the fill check depend on the order in which the triangles and their corners are
-listed, and so can the automatic grid, which is chosen with them (issue #2702). Those of
-:func:`sections_thinner_than` with ``for_warning`` do not: on one grid, the same corners give
-the same share in every order.
+The points do not depend on the order in which the triangles and their corners are listed
+(:class:`OrderedTriangles`): the same surface gives the same measures, and so the same automatic
+grid, which is chosen with them (issue #2702). It can still give another grid when it is divided
+into other triangles.
 
 The surface, the gap and the thin-section measure can also be located on the model
 (:func:`locate_fill_check`, issue #1147): each sample point is attributed to the triangle it
@@ -138,6 +138,7 @@ __all__ = [
     "VOLUME_DEVIATION_RTOL",
     "FillCheck",
     "LocatedFillCheck",
+    "OrderedTriangles",
     "SectionShare",
     "check_fill",
     "fill_check_warnings",
@@ -357,18 +358,34 @@ def _surface_samples(
     return points, index.astype(np.int64)
 
 
-def _order_of_geometry(
-    triangles_m: NDArray[np.float64],
-) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
-    """The triangles in an order that their coordinates give, not the list.
+@dataclass(frozen=True)
+class OrderedTriangles:
+    """Triangles in an order that their coordinates give, not the list.
 
     Every triangle starts at its first corner by x, then y, then z, with its orientation
     kept, and the triangles are sorted by their corners. So the same triangles give the same
-    array however a file lists them.
+    array however a file lists them, and with it the same surface samples (issues #2618 and
+    #2702). The sort takes about 2 s for a million triangles, so a caller that samples one
+    surface several times makes it once.
 
-    Returns:
-        The triangles and the position of each in ``triangles_m``.
+    Attributes:
+        triangles_m: The triangles in that order, shape ``(n, 3, 3)``, in meters.
+        position: The position of each in the list.
     """
+
+    triangles_m: NDArray[np.float64]
+    position: NDArray[np.int64]
+
+    @classmethod
+    def of(cls, triangles_m: NDArray[np.float64]) -> OrderedTriangles:
+        """The order of a list of triangles, shape ``(n, 3, 3)``."""
+        return cls(*_order_of_geometry(triangles_m))
+
+
+def _order_of_geometry(
+    triangles_m: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """The arrays of :class:`OrderedTriangles`."""
     x, y, z = triangles_m[:, :, 0], triangles_m[:, :, 1], triangles_m[:, :, 2]
     first = np.lexsort((z, y, x), axis=1)[:, :1]
     turned = np.take_along_axis(triangles_m, ((first + np.arange(3)) % 3)[:, :, None], axis=1)
@@ -732,22 +749,37 @@ class _Samples:
 
     @classmethod
     def of(
-        cls, triangles_m: NDArray[np.float64], spacing_m: tuple[float, float, float]
+        cls,
+        triangles_m: NDArray[np.float64],
+        spacing_m: tuple[float, float, float],
+        ordered: OrderedTriangles | None = None,
     ) -> _Samples:
-        needed = _needed_samples(triangles_m, spacing_m)
+        """The samples, whatever the order of the triangles; ``ordered`` saves the sort."""
+        if ordered is None:
+            ordered = OrderedTriangles.of(triangles_m)
+        # Of the sorted triangles too: the sum of the areas rounds differently in another order,
+        # and one more sample moves every point.
+        needed = _needed_samples(ordered.triangles_m, spacing_m)
         count = min(max(needed, _MIN_SAMPLES), _MAX_SAMPLES)
-        points, index = _surface_samples(triangles_m, count)
-        return cls(points, index, max(1, count // needed))
+        return cls._spread(ordered, count, max(1, count // needed))
 
     @classmethod
     def for_warning(
-        cls, triangles_m: NDArray[np.float64], spacing_m: tuple[float, float, float]
+        cls,
+        triangles_m: NDArray[np.float64],
+        spacing_m: tuple[float, float, float],
+        ordered: OrderedTriangles | None = None,
     ) -> _Samples:
-        """At least :data:`_WARNING_SAMPLES` samples, whatever the order of the triangles."""
-        count = min(max(_needed_samples(triangles_m, spacing_m), _WARNING_SAMPLES), _MAX_SAMPLES)
-        ordered, position = _order_of_geometry(triangles_m)
-        points, index = _surface_samples(ordered, count)
-        return cls(points, position[index], 1)
+        """At least :data:`_WARNING_SAMPLES` samples; otherwise as :meth:`of`."""
+        if ordered is None:
+            ordered = OrderedTriangles.of(triangles_m)
+        needed = _needed_samples(ordered.triangles_m, spacing_m)
+        return cls._spread(ordered, min(max(needed, _WARNING_SAMPLES), _MAX_SAMPLES), 1)
+
+    @classmethod
+    def _spread(cls, ordered: OrderedTriangles, count: int, stride: int) -> _Samples:
+        points, index = _surface_samples(ordered.triangles_m, count)
+        return cls(points, ordered.position[index], stride)
 
 
 def check_fill(
@@ -760,6 +792,7 @@ def check_fill(
     on_boundary: BoundaryTest | None = None,
     between_voids: BoundaryTest | None = None,
     thin_section_m: float | None = None,
+    ordered: OrderedTriangles | None = None,
 ) -> FillCheck:
     """Compare a voxel grid with the closed surface mesh it was filled from.
 
@@ -783,15 +816,17 @@ def check_fill(
             of the total of the shares. ``None`` when none has.
         thin_section_m: Thickness below which a section has fewer voxels across it than
             required; ``None`` to leave the thin-section measure out.
+        ordered: The order of ``triangles_m``, when the caller has it; it saves time.
 
     Returns:
-        The measures of the module docstring.
+        The measures of the module docstring. The order in which the triangles and their
+        corners are listed does not matter, apart from the rounding of the last digits.
     """
     if mesh_volume_m3 is not None and not (math.isfinite(mesh_volume_m3) and mesh_volume_m3 > 0.0):
         raise ValueError(f"the mesh volume must be positive and finite, got {mesh_volume_m3!r}")
     if thin_section_m is not None and not (math.isfinite(thin_section_m) and thin_section_m > 0.0):
         raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
-    samples = _Samples.of(triangles_m, grid.spacing_m)
+    samples = _Samples.of(triangles_m, grid.spacing_m, ordered)
     boundary = _Boundary(samples.points, samples.index, on_boundary, between_voids)
     shares = _neighborhood_flags(
         grid, samples.points, boundary, material_known=inward_normals is not None
@@ -819,7 +854,10 @@ def check_fill(
 
 
 def finer_grid_finds_surface(
-    grid: VoxelGrid, triangles_m: NDArray[np.float64], separates: BoundaryTest
+    grid: VoxelGrid,
+    triangles_m: NDArray[np.float64],
+    separates: BoundaryTest,
+    ordered: OrderedTriangles | None = None,
 ) -> bool:
     """Whether a finer grid can bring back surface that has no inside voxel near it.
 
@@ -833,11 +871,12 @@ def finer_grid_finds_surface(
         triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
         separates: Which surface points separate the inside from the outside
             (:class:`~mrfoundry.geometry.shells.ParitySurface`).
+        ordered: As in :func:`check_fill`.
 
     Returns:
         Whether the share without those samples exceeds :data:`UNRESOLVED_SURFACE_TOLERANCE`.
     """
-    samples = _Samples.of(triangles_m, grid.spacing_m)
+    samples = _Samples.of(triangles_m, grid.spacing_m, ordered)
     surface = _Boundary(samples.points, samples.index, separates)
     lost = np.flatnonzero(_neighborhood_flags(grid, samples.points, surface).without_inside)
     share = np.count_nonzero(surface.of(lost)) / len(samples.points)
@@ -962,6 +1001,7 @@ def locate_fill_check(
     on_boundary: BoundaryTest | None = None,
     between_voids: BoundaryTest | None = None,
     thin_section_m: float | None = None,
+    ordered: OrderedTriangles | None = None,
 ) -> LocatedFillCheck:
     """The surface, gap and thin-section measures of :func:`check_fill`, per triangle.
 
@@ -972,6 +1012,7 @@ def locate_fill_check(
         on_boundary: As in :func:`check_fill`.
         between_voids: As in :func:`check_fill`.
         thin_section_m: As in :func:`check_fill`.
+        ordered: As in :func:`check_fill`.
 
     Returns:
         The sample counts and flags of each triangle; summed, the shares :func:`check_fill`
@@ -980,7 +1021,7 @@ def locate_fill_check(
     if thin_section_m is not None and not (math.isfinite(thin_section_m) and thin_section_m > 0.0):
         raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
     triangles = len(triangles_m)
-    samples = _Samples.of(triangles_m, grid.spacing_m)
+    samples = _Samples.of(triangles_m, grid.spacing_m, ordered)
     boundary = _Boundary(samples.points, samples.index, on_boundary, between_voids)
     flags = _neighborhood_flags(
         grid, samples.points, boundary, material_known=inward_normals is not None
@@ -1051,6 +1092,7 @@ def sections_thinner_than(
     on_boundary: BoundaryTest | None = None,
     between_voids: BoundaryTest | None = None,
     for_warning: bool = False,
+    ordered: OrderedTriangles | None = None,
 ) -> SectionShare:
     """The thin-section measure with any threshold, sampled as on a grid of ``spacing_m``.
 
@@ -1069,9 +1111,9 @@ def sections_thinner_than(
             when every point does.
         between_voids: As in :func:`check_fill`.
         for_warning: Whether the share only decides a warning. It then takes at least
-            :data:`_WARNING_SAMPLES` points, and the order in which the triangles and their
-            corners are listed does not matter (issue #2618). Without it the points are
+            :data:`_WARNING_SAMPLES` points (issue #2618). Without it the points are
             those of the fill check, from which the automatic grid is chosen.
+        ordered: As in :func:`check_fill`.
 
     Returns:
         The share and, above the tolerance, the section thickness at the tolerated share.
@@ -1079,7 +1121,7 @@ def sections_thinner_than(
     if not (math.isfinite(thickness_m) and thickness_m > 0.0):
         raise ValueError(f"thickness_m must be positive and finite, got {thickness_m!r}")
     sampled = _Samples.for_warning if for_warning else _Samples.of
-    samples = sampled(triangles_m, spacing_m)
+    samples = sampled(triangles_m, spacing_m, ordered)
     thin = _thin_sections(
         samples.points,
         inward_normals[samples.index],

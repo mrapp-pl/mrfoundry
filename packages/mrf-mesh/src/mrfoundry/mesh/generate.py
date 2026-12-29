@@ -243,6 +243,7 @@ from mrfoundry.mesh.fill_check import (
     BoundaryTest,
     FillCheck,
     LocatedFillCheck,
+    OrderedTriangles,
     SectionShare,
     _rounded_down,
     check_fill,
@@ -761,6 +762,11 @@ class _FillSource:
             return None
         return SurfaceContacts(self.triangles_m, self.inward_normals, self.on_boundary)
 
+    @cached_property
+    def ordered(self) -> OrderedTriangles:
+        """The triangles in the order of their coordinates, for the surface samples."""
+        return OrderedTriangles.of(self.triangles_m)
+
     @classmethod
     def of(cls, surface_mesh: SurfaceMesh) -> _FillSource:
         structure = find_shells(surface_mesh)
@@ -828,6 +834,7 @@ class _FillSource:
             on_boundary=self.on_boundary,
             between_voids=self.between_voids,
             thin_section_m=thin_section_m,
+            ordered=self.ordered,
         )
 
     def finer_grid_helps(self, grid: VoxelGrid, fill: FillCheck) -> bool:
@@ -837,7 +844,7 @@ class _FillSource:
         if self.face_weights is not None or not fill.gaps_resolved:
             return True
         assert self.on_boundary is not None  # the parity test, without face weights
-        return finer_grid_finds_surface(grid, self.triangles_m, self.on_boundary)
+        return finer_grid_finds_surface(grid, self.triangles_m, self.on_boundary, self.ordered)
 
     def locate(self, grid: VoxelGrid, thin_section_m: float | None) -> LocatedFillCheck:
         """The fill check located on the triangles; arguments as in :meth:`check`."""
@@ -848,6 +855,7 @@ class _FillSource:
             on_boundary=self.on_boundary,
             between_voids=self.between_voids,
             thin_section_m=thin_section_m,
+            ordered=self.ordered,
         )
 
     def thinner_section(
@@ -899,6 +907,7 @@ class _FillSource:
             on_boundary=self.on_boundary,
             between_voids=self.between_voids,
             for_warning=True,
+            ordered=self.ordered,
         )
         return None if share.within_tolerance else share
 
@@ -939,6 +948,7 @@ def _denser_spacing(
             spacings,
             on_boundary=fill_source.on_boundary,
             between_voids=fill_source.between_voids,
+            ordered=fill_source.ordered,
         )
         if share.within_tolerance:
             return spacing, True
