@@ -51,9 +51,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 study = importlib.import_module("solid_convergence_study")
 
 SAND_M: Final = 0.03
-CONTACTS: Final = (100.0, 300.0, 1000.0, math.inf)
+CONTACTS: Final = (300.0, 1000.0, math.inf)
 VOXELS_M: Final = (0.005, 0.0025)
-LIMIT_VOXELS_M: Final = (0.0025, 0.00125)
+LIMIT_VOXELS_M: Final = (0.0025, 0.005 / 3.0)
 """Voxel sizes that the time of a casting along the grid is extrapolated from."""
 
 SidePairs = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
@@ -147,8 +147,9 @@ def _limit_s(mesh: Callable[[], SurfaceMesh], contact: float) -> float:
         float(np.nanmax(times_s(domain_of(mesh(), voxel, ALL_SIDES), contact)))
         for voxel in LIMIT_VOXELS_M
     )
-    # On walls along the grid the error falls by a factor of 3 to 4 when the voxels are halved.
-    return fine + (fine - coarse) / 3.0
+    # On walls along the grid the error falls with about the square of the voxel size.
+    ratio = (LIMIT_VOXELS_M[0] / LIMIT_VOXELS_M[1]) ** 2
+    return fine + (fine - coarse) / (ratio - 1.0)
 
 
 def cube_mesh() -> SurfaceMesh:
@@ -162,9 +163,8 @@ def along_the_grid_s(mesh: Callable[[], SurfaceMesh]) -> Callable[[float], float
 
 
 ONE_LAYER: Final[SidePairs] = ((SAND_M, SAND_M), (SAND_M, SAND_M), (0.0, 0.0))
-PLATE: Final = t0.plate(0.04, 0.16, 0.16).mesh
+PLATE: Final = t0.plate(0.04, 0.12, 0.12).mesh
 CASES: Final[dict[str, Case]] = {
-    "plate, along the grid": Case(lambda _: PLATE, one_dimensional_s("plate"), middle=True),
     "plate, turned 0/30/0": Case(
         lambda _: turned(PLATE, 0, 30, 0), one_dimensional_s("plate"), middle=True
     ),

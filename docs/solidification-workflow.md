@@ -160,7 +160,7 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Thermocouple too near to another material to interpolate: it shows its voxel, in the sand up to hundreds of kelvin too low | `mrfoundry.solid.probes` | `thermocouple_near_contact` | `test_thermocouples_at_the_surface_of_the_casting_reach_the_result` |
 | Outer sides of the mold box warm up or cool before the metal is solid | `mrfoundry.solid.solver` | `outer_mold_temperature_rise_k` | `test_a_small_mold_box_reaches_the_result` |
 | Heat passes through a side of the mold box that is held at a temperature or cooled by convection before the metal is solid | `mrfoundry.solid.solver` | `outer_mold_heat_share` | `test_a_near_side_at_the_mold_temperature_reaches_the_result` |
-| Staircase area ratio of the metal surface | `mrfoundry.mesh.material_domain` | `voxel_interface_area_ratio` | `test_the_staircase_area_reaches_the_result` |
+| Voxel faces differ in area from the metal surface by more than 10 %, also with the correction for curved and oblique walls | `mrfoundry.mesh.material_domain` | `contact_area_ratio` | `test_a_ball_shown_too_coarsely_reaches_the_result` |
 | Liquidus or solidus of the alloy contradicts its solid fraction table | `mrfoundry.solid.run_setup` | `<alloy>.liquidus_temperature_k`, `<alloy>.solidus_temperature_k` | in the solver: `test_a_freezing_range_that_contradicts_the_table_warns` in `packages/mrf-solid/tests/test_solidification_solver.py`. An alloy with an enthalpy table is not checked: it has no solid fraction, and the two values alone set the solidification times |
 | Heat of an exothermic sleeve is left out | `mrfoundry.solid.run_setup` | `sleeve_reaction_heat` | `test_moisture_and_sleeves_reach_the_result` |
 | Heat to evaporate the moisture of the sand is left out | `mrfoundry.solid.run_setup` | `sand_moisture_evaporation_heat` | `test_moisture_and_sleeves_reach_the_result` |
@@ -228,5 +228,5 @@ The comparison is not in the results file, because it follows from the times the
 - Half a casting in a box with sand on all sides gives a time that is too short, because the cut face gives off heat to that sand: 28 % for a bar of 80 x 40 x 40 mm cut across its length, 40 to 50 % for a cube, little for a long bar. The program cannot tell that a model is a half, so it warns only when `outer.sides` has a `SymmetryPlane` for a side with sand. Give half a casting as described in "Half a casting".
 - A `SymmetryPlane` on a side with sand is right only when the mold holds the mirror image of the casting at the same distance on the other side of the plane.
 - Insulating and exothermic covers of an open riser are not modeled, and neither is radiation.
-- The staircase area ratio is reported but not corrected.
+- On curved and oblique walls the heat transfer coefficient is reduced to make up for the larger area of the voxel faces. The correction is an average over about 2 voxels, so it is less exact at edges, and it is missing where the triangles of a metal body are not consistently oriented (the run warns).
 - The results stay in memory; nothing is stored in the project.

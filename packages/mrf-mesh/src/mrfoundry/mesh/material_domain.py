@@ -415,7 +415,7 @@ of the contact area."""
 
 MAX_CONTACT_AREA_DIFFERENCE: Final = 0.1
 """Relative difference between these two areas up to which there is no warning. The sphere, the
-cylinders and the turned cubes of issue #2408 with 8 or more voxels across them stay below 0.08.
+cylinders and the turned cubes of issue #2408 with 7 to 16 voxels across them stay below 0.09.
 Provisional and not decided (ADR 0014): a software parameter, not a physical limit."""
 
 # Cells of the domain that are counted or painted at once: it bounds the temporary arrays

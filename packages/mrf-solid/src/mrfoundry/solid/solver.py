@@ -213,8 +213,8 @@ ASSUMPTIONS: Final = (
     "The gap that opens between casting and mold counts only through the heat transfer "
     "coefficient of the interface.",
     "Mold materials that touch each other are in perfect contact.",
-    "The voxel faces between metal and mold are used as they are; their area is larger than "
-    "that of an oblique or curved surface.",
+    "Curved and oblique walls are staircases of voxel faces with more area than the wall; the heat "
+    "transfer coefficient is reduced there to make up for it.",
 )
 """What the model leaves out, one sentence each. Every report of a run states them."""
 

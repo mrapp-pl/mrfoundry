@@ -1754,9 +1754,9 @@ def test_a_near_side_at_the_mold_temperature_reaches_the_result() -> None:
     assert "outer_mold_temperature_rise_k" not in found
 
 
-def test_the_staircase_area_reaches_the_result() -> None:
-    found = _warned(t0.sphere(0.03).mesh, spacing_m=0.005)
-    assert "voxel_interface_area_ratio" in found
+def test_a_ball_shown_too_coarsely_reaches_the_result() -> None:
+    assert "contact_area_ratio" not in _warned(t0.sphere(0.03).mesh, spacing_m=0.005)
+    assert "contact_area_ratio" in _warned(t0.sphere(0.015).mesh, spacing_m=0.005)
 
 
 def test_moisture_and_sleeves_reach_the_result() -> None:
