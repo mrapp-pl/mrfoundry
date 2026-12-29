@@ -15,9 +15,9 @@ An analysis can also come from an older voxel grid. Since version 17 of the grid
 (:data:`~mrfoundry.mesh.GENERATOR_VERSION`), since version 20 where bodies share an edge, and since
 version 24 where bodies touch in an STL file, the import turns single triangles that face the wrong
 way; before, the overlap of two bodies of such a model was empty in the grid (issue #2752). Only an
-analysis with the import warning about such triangles is concerned. Its stored warnings that come from those triangles advise to repair the
-model, which is needless when the import turns them today: :func:`without_unturned_triangles` leaves
-them out (issue #2774).
+analysis with the import warning about such triangles is concerned. Its stored warnings that come
+from those triangles advise to repair the model, which is needless when the import turns them today:
+:func:`without_unturned_triangles` leaves them out (issue #2774).
 
 An analysis can also have been calculated in another size (issue #2907): early versions read some
 STEP files in millimeters 1000 times too small. :func:`analyzed_in_another_size` compares the voxel
