@@ -17,6 +17,7 @@ from mrfoundry.solid import (
     NativeUpdateStep,
     NumpyUpdateStep,
     ThermalState,
+    conduction,
 )
 from mrfoundry.solid.conduction import AXES, ConductivityTable, OuterFaces, step_limit
 
@@ -98,6 +99,20 @@ def random_problem(
         outer_faces=tuple(faces),
         temperature_range_k=(LOW_K, HIGH_K),
     )
+
+
+@pytest.mark.parametrize("planes_at_once", [1, 2, 3, 5])
+def test_the_step_limit_does_not_depend_on_the_planes_at_once(
+    monkeypatch: pytest.MonkeyPatch, planes_at_once: int
+) -> None:
+    rng = np.random.default_rng(3081)
+    for _ in range(20):
+        nx, ny, nz = (int(n) for n in rng.integers(1, 9, 3))
+        problem = random_problem(rng, (nx, ny, nz))
+        monkeypatch.setattr(conduction, "_LIMIT_BLOCK_CELLS", nx * ny * nz)
+        whole = step_limit(problem)
+        monkeypatch.setattr(conduction, "_LIMIT_BLOCK_CELLS", planes_at_once * ny * nz)
+        assert step_limit(problem) == whole
 
 
 def random_state(rng: np.random.Generator, problem: ConductionProblem) -> ThermalState:

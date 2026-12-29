@@ -21,6 +21,7 @@ from mrfoundry.app.analysis_version_text import (
     outdated_analysis_version,
 )
 from mrfoundry.app.report_export import render_loaded_report_html
+from mrfoundry.mesh import GRID_CHECKS_VERSION
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, load_project
 
 if TYPE_CHECKING:
@@ -40,7 +41,7 @@ def _record(version: str) -> AnalysisRecord:
         input_model=AnalysisInputRef(
             path="input/part.stl", sha256="a" * 64, source_unit="mm", scale_to_m=1e-3
         ),
-        grid={"shape": [3, 3, 3]},
+        grid={"shape": [3, 3, 3], "generation": {"checks_version": GRID_CHECKS_VERSION}},
         spacing_m=(0.01, 0.01, 0.01),
         max_distance_m=0.05,
         min_voxels_across_wall=4.0,

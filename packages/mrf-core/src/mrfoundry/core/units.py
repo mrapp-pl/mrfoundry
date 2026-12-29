@@ -43,6 +43,7 @@ __all__ = [
     "VECTOR_COMPONENT_ZERO_BELOW",
     "LengthUnit",
     "cm2_to_m2",
+    "cm3_text",
     "cm3_to_m3",
     "cm_to_m",
     "degc_to_k",
@@ -65,6 +66,7 @@ __all__ = [
     "min_to_s",
     "mm2_to_m2",
     "mm3_to_m3",
+    "mm_text",
     "mm_to_m",
     "niyama_per_m_to_per_mm",
     "niyama_per_mm_to_per_m",
@@ -535,6 +537,17 @@ def format_significant(value: float, digits: int = 6) -> str:
     if not (PLAIN_DECIMAL_MIN <= abs(value) < PLAIN_DECIMAL_MAX):
         return text
     return format(Decimal(text), "f")
+
+
+def mm_text(length_m: float, digits: int = 6) -> str:
+    """A length in meters as the number of millimeters, for a message; without the unit."""
+    return format_significant(m_to_mm(length_m), digits)
+
+
+def cm3_text(volume_m3: float, digits: int = 6) -> str:
+    """A volume in cubic meters as the number of cubic centimeters, for a message; without the
+    unit."""
+    return format_significant(m3_to_cm3(volume_m3), digits)
 
 
 VECTOR_COMPONENT_ZERO_BELOW: Final = 1e-12

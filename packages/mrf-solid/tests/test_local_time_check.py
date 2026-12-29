@@ -261,7 +261,7 @@ def test_the_warning_counts_the_solid_cells_with_a_thin_zone() -> None:
     assert warning.value == 2.0
     assert warning.valid_range is not None
     assert warning.valid_range.min == 4.0
-    assert "2e-06 m3 of the solid metal (50.0%)" in warning.message
+    assert "2 cm3 of the solid metal (50.0%)" in warning.message
     assert "another voxel size" in warning.message
 
 
