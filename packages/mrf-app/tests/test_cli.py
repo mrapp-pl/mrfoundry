@@ -655,7 +655,8 @@ def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) 
 
 
 def test_the_lines_about_flat_walls_name_missing_walls_and_do_not_round_an_error_away() -> None:
-    from mrfoundry.app.cli_analysis import _flat_walls_lines, _percent
+    from mrfoundry.app.cli_analysis import _flat_walls_lines
+    from mrfoundry.app.flat_walls_text import percent_text
     from mrfoundry.geometry import t0
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
     from mrfoundry.mesh import generate_voxel_grid
@@ -679,10 +680,14 @@ def test_the_lines_about_flat_walls_name_missing_walls_and_do_not_round_an_error
     sphere = t0.sphere(0.03).mesh
     (line,) = _flat_walls_lines(generate_voxel_grid(sphere, 0.004).grid, sphere)
     assert line == f"{title}none found, so no thickness error is stated"
-    assert [_percent(0.0121, up=True), _percent(0.0121), _percent(0.121, up=True)] == [
-        "1.3 %",
-        "1.2 %",
-        "13 %",
+    assert [
+        percent_text(0.0121, up=True),
+        percent_text(0.0121),
+        percent_text(0.121, up=True),
+    ] == [
+        "1.3",
+        "1.2",
+        "13",
     ]
 
 

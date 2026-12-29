@@ -278,8 +278,9 @@ flat walls along the grid axes: largest thickness error 6.7 %: the wall from x =
 ...
 ```
 
-Only `mrf analyze` prints these lines. They are not stored, so `mrf info`, the app and the report do
-not show them.
+Of the commands only `mrf analyze` prints these lines. The desktop app shows the same figures in the
+[Distance field](desktop-app.md#distance-field) panel right after an analysis. They are not stored,
+so `mrf info`, the report and a stored analysis in the app do not have them.
 
 The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines

@@ -18,6 +18,7 @@ It also holds the fixtures shared by the test packages, such as ``qapp``, ``pdf_
 
 import gc
 import importlib.util
+import logging
 import os
 import sys
 import tempfile
@@ -318,6 +319,9 @@ def child_jobs_in_thread(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
 
         def __call__(self, stage: str) -> None:
             self._report_stage(stage)
+
+        def warning(self, text: str) -> None:
+            logging.getLogger("mrfoundry.app.solver_process").warning("%s", text)
 
         def wait_for_go_ahead(self) -> None:
             self._job._save_allowed = True

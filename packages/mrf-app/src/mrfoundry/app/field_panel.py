@@ -81,6 +81,7 @@ from mrfoundry.app.analysis_version_text import (
     turned_since_stored,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
+from mrfoundry.app.flat_walls_text import FlatWallText
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
     comparison_mm,
@@ -636,6 +637,7 @@ class FieldPanel(QDockWidget):
                 distance=self.mm(analysis.max_distance_m)
             )
         )
+        lines += self.flat_wall_texts(analysis)
         unturned = predates_triangle_repair(analysis.record)
         instead = self.current_analysis_text()
         size_notice = self.other_size_text()
@@ -874,6 +876,105 @@ class FieldPanel(QDockWidget):
         return self.tr("Thinnest wall (estimate): {thickness} mm").format(
             thickness=self.mm(analysis.thinnest_wall_m)
         )
+
+    def flat_wall_texts(self, analysis: ShownAnalysis) -> list[str]:
+        """Return the lines about the flat walls on the grid, with the figures of ``mrf analyze``.
+
+        They are information and not a warning: there is no limit for them. The share of the surface
+        is in the same line as the error, because curved and oblique walls are not compared.
+        Without figures one line says so. A panel that says nothing looks like a grid without an
+        error, above all when a click on the analysis that just ran replaces its figures.
+        """
+        walls = analysis.flat_walls
+        if analysis.flat_walls_failed:
+            return [
+                self.tr(
+                    "Flat walls along the grid axes: the thickness error could not be calculated"
+                )
+            ]
+        if walls is None:
+            return [
+                self.tr(
+                    "Flat walls along the grid axes: thickness error not known (calculated only "
+                    "during an analysis, not stored)"
+                )
+            ]
+        if walls.share_percent is None:
+            lines = [
+                self.tr(
+                    "Flat walls along the grid axes: none found, so no thickness error is stated"
+                )
+            ]
+        elif walls.worst is None:
+            lines = [
+                self.tr(
+                    "Flat walls along the grid axes: no thickness error on the grid; these walls "
+                    "make up about {share} % of the surface"
+                ).format(share=self.number(walls.share_percent))
+            ]
+        else:
+            worst = walls.worst
+            if worst.too_thin:
+                text = self.tr(
+                    "Flat walls along the grid axes: largest thickness error {error} %: the wall "
+                    "from {axis} = {start} to {end} mm is too thin on the grid ({thickness} mm "
+                    "thick, {grid} mm on the grid, voxels across it: {voxels}, area {area} cm²); "
+                    "these walls make up about {share} % of the surface"
+                )
+            else:
+                text = self.tr(
+                    "Flat walls along the grid axes: largest thickness error {error} %: the wall "
+                    "from {axis} = {start} to {end} mm is too thick on the grid ({thickness} mm "
+                    "thick, {grid} mm on the grid, voxels across it: {voxels}, area {area} cm²); "
+                    "these walls make up about {share} % of the surface"
+                )
+            lines = [
+                text.format(
+                    error=self.number(worst.error_percent),
+                    grid=self.number(worst.grid_thickness_mm),
+                    voxels=worst.voxels,
+                    share=self.number(walls.share_percent),
+                    **self._flat_wall_values(worst.wall),
+                )
+            ]
+        better = walls.better
+        if better is not None and better.error_percent is None:
+            lines.append(
+                self.tr(
+                    "An explicit voxel spacing of {spacing} mm would leave no error on these "
+                    "walls, with {factor} times as many voxels"
+                ).format(
+                    spacing=self.number(better.spacing_mm), factor=self.number(better.cell_factor)
+                )
+            )
+        elif better is not None and better.error_percent is not None:
+            lines.append(
+                self.tr(
+                    "An explicit voxel spacing of {spacing} mm would leave at most {error} % error "
+                    "on these walls, with {factor} times as many voxels"
+                ).format(
+                    spacing=self.number(better.spacing_mm),
+                    error=self.number(better.error_percent),
+                    factor=self.number(better.cell_factor),
+                )
+            )
+        if walls.largest_missing is not None:
+            lines.append(
+                self.tr(
+                    "Flat walls missing on the grid: {count}, the one with the largest area from "
+                    "{axis} = {start} to {end} mm ({thickness} mm thick, area {area} cm²)"
+                ).format(count=walls.missing_count, **self._flat_wall_values(walls.largest_missing))
+            )
+        return lines
+
+    def _flat_wall_values(self, wall: FlatWallText) -> dict[str, str]:
+        return {
+            "axis": wall.axis.upper(),  # as in the line about the slice
+            "start": self.number(wall.start_mm),
+            "end": self.number(wall.end_mm),
+            "thickness": self.number(wall.thickness_mm),
+            "area": self.number(wall.area_cm2),
+        }
 
     def warnings_text(self) -> str:
         """Return the analysis warnings, or a note that there are none.

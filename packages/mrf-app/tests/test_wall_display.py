@@ -317,7 +317,7 @@ def _l_of_two_plates_without_an_inside_voxel() -> ShownAnalysis:
         sides += [(i, i + corners, j), (j, i + corners, j + corners)]
     mesh = SurfaceMesh.from_arrays(np.array(vertices_m), np.array(front + back + sides))
     analysis = analyze_model(mesh, AnalysisResolution(spacing_mm=100.0), lambda _stage: None)
-    return ShownAnalysis.from_model_analysis(analysis)
+    return ShownAnalysis.from_model_analysis(analysis.result)
 
 
 @pytest.mark.gui

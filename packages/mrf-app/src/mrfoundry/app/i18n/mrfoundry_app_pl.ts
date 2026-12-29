@@ -995,6 +995,42 @@
         <translation>Największa odległość: {distance} mm</translation>
     </message>
     <message>
+        <source>Flat walls along the grid axes: thickness error not known (calculated only during an analysis, not stored)</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: błąd grubości nieznany (jest obliczany tylko podczas analizy i nie jest zapisywany)</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: the thickness error could not be calculated</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: nie udało się obliczyć błędu grubości</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: none found, so no thickness error is stated</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: nie znaleziono, więc błędu grubości nie podano</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: no thickness error on the grid; these walls make up about {share} % of the surface</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: brak błędu grubości na siatce; te ścianki stanowią około {share} % powierzchni</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: largest thickness error {error} %: the wall from {axis} = {start} to {end} mm is too thin on the grid ({thickness} mm thick, {grid} mm on the grid, voxels across it: {voxels}, area {area} cm²); these walls make up about {share} % of the surface</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: największy błąd grubości {error} %: ścianka od {axis} = {start} do {end} mm jest na siatce za cienka (grubość {thickness} mm, na siatce {grid} mm, liczba wokseli na jej grubości: {voxels}, pole {area} cm²); te ścianki stanowią około {share} % powierzchni</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: largest thickness error {error} %: the wall from {axis} = {start} to {end} mm is too thick on the grid ({thickness} mm thick, {grid} mm on the grid, voxels across it: {voxels}, area {area} cm²); these walls make up about {share} % of the surface</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: największy błąd grubości {error} %: ścianka od {axis} = {start} do {end} mm jest na siatce za gruba (grubość {thickness} mm, na siatce {grid} mm, liczba wokseli na jej grubości: {voxels}, pole {area} cm²); te ścianki stanowią około {share} % powierzchni</translation>
+    </message>
+    <message>
+        <source>An explicit voxel spacing of {spacing} mm would leave no error on these walls, with {factor} times as many voxels</source>
+        <translation>Rozmiar woksela {spacing} mm, podany jawnie, nie zostawiłby błędu na tych ściankach; wokseli byłoby {factor} razy tyle</translation>
+    </message>
+    <message>
+        <source>An explicit voxel spacing of {spacing} mm would leave at most {error} % error on these walls, with {factor} times as many voxels</source>
+        <translation>Rozmiar woksela {spacing} mm, podany jawnie, zostawiłby na tych ściankach błąd co najwyżej {error} %; wokseli byłoby {factor} razy tyle</translation>
+    </message>
+    <message>
+        <source>Flat walls missing on the grid: {count}, the one with the largest area from {axis} = {start} to {end} mm ({thickness} mm thick, area {area} cm²)</source>
+        <translation>Płaskie ścianki, których brakuje na siatce: {count}, ta o największym polu od {axis} = {start} do {end} mm (grubość {thickness} mm, pole {area} cm²)</translation>
+    </message>
+    <message>
         <source>Computed in {seconds} s</source>
         <translation>Obliczono w {seconds} s</translation>
     </message>
