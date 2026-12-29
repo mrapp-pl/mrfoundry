@@ -889,7 +889,9 @@ def _exact_head(mesh: SurfaceMesh, head: float, gate: float = 0.0) -> float:
             at.append(lower + step * (start + root))
             in_volume.append(weight * half * 2.0 * root)
             in_time.append(weight * half * 2.0)
-    areas = _cross_sections(mesh, np.array(at))
+    # In blocks: a fine pipe has 4000 levels and as many triangles.
+    blocks = np.split(np.array(at), range(128, len(at), 128))
+    areas = np.concatenate([_cross_sections(mesh, block) for block in blocks])
     return float((areas @ np.array(in_volume)) / (areas @ np.array(in_time))) ** 2
 
 
