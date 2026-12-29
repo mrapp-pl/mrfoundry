@@ -19,6 +19,7 @@ from mrfoundry.mesh import (
     GeneratedMaterialDomain,
     GridLayout,
     MaterialCategory,
+    body_contacts,
     generate_material_domain,
 )
 from mrfoundry.mesh import material_domain as md
@@ -165,6 +166,56 @@ def test_a_small_riser_on_one_facet_of_a_pipe(lift_mm: float, warns: bool) -> No
     riser = trimesh.creation.box(bounds=((foot, -0.004, -0.02), (foot + 0.05, 0.004, 0.02)))
     found = _found(_domain(_from("casting", CASTING, pipe), _from("riser", RISER, riser)))
     assert list(found) == ([md.BODY_GAP_CLOSED_QUANTITY] if warns else [])
+
+
+def _split(mesh: trimesh.Trimesh, times: int) -> trimesh.Trimesh:
+    for _ in range(times):
+        mesh = mesh.subdivide()
+    return mesh
+
+
+@pytest.mark.parametrize("facets", [(24, 30), (48, 64), (96, 128)])
+@pytest.mark.parametrize("times", [1, 2])
+def test_facets_cut_into_coplanar_triangles_give_no_warning(
+    facets: tuple[int, int], times: int
+) -> None:
+    # Most of the triangles have only neighbors in their own plane then.
+    hole = trimesh.creation.annulus(0.035, 0.065, 0.05, sections=facets[1])
+    neck = _cylinder(0.035, 0.05, facets[0], np.pi / facets[0])
+    casting = _from("casting", CASTING, _split(hole, times))
+    assert not _found(_domain(casting, _from("neck", RISER, _split(neck, times))))
+
+
+def test_a_sliver_between_two_facets_does_not_make_them_flat() -> None:
+    # A square in the plane z = 0 beside one that is turned by 20 degrees, with a sliver between.
+    slope = np.array([np.cos(np.radians(20)), 0.0, np.sin(np.radians(20))]) * 0.01
+    a, b, c, d = np.array([(-0.01, 0, 0), (0, 0, 0), (0, 0.01, 0), (-0.01, 0.01, 0)])
+    middle = (b + c) / 2
+    e, f = b + slope, c + slope
+    plain = np.array([(a, b, d), (b, c, d), (b, e, c), (e, f, c)])
+    with_sliver = np.array(
+        [(a, b, d), (b, c, d), (b, middle, c), (b, e, middle), (e, f, middle), (f, c, middle)]
+    )
+    expected = body_contacts._facet_slit_m(plain)
+    assert expected == pytest.approx(expected[0])
+    assert expected[0] > 0.5 * 0.01 * np.tan(np.radians(20) / 4)  # the height of the arc
+    assert body_contacts._facet_slit_m(with_sliver) == pytest.approx(expected[0])
+
+
+@pytest.mark.parametrize("angle_deg", [10.0, 20.0, 45.0])
+@pytest.mark.parametrize("gap_mm", [0.05, 0.4])
+def test_a_bevel_beside_a_flat_face_does_not_hide_a_gap(angle_deg: float, gap_mm: float) -> None:
+    drop = 0.005 * np.tan(np.radians(angle_deg))
+    corners = [(x, y, z) for x in (-0.04, 0.04) for y in (-0.04, 0.04) for z in (0.0, 0.04 - drop)]
+    corners += [(x, y, 0.04) for x in (-0.035, 0.035) for y in (-0.035, 0.035)]
+    casting = trimesh.convex.convex_hull(np.array(corners))
+    foot = 0.04 + gap_mm / 1e3
+    riser = trimesh.creation.box(bounds=((-0.02, -0.02, foot), (0.02, 0.02, 0.08)))
+    found = _found(_domain(_from("casting", CASTING, casting), _from("riser", RISER, riser)))
+    assert list(found) == [md.BODY_GAP_CLOSED_QUANTITY]
+    area = re.search(r"mm on ([\d.]+) of ([\d.]+) cm2", found[md.BODY_GAP_CLOSED_QUANTITY].message)
+    assert area is not None
+    assert area[1] == area[2]
 
 
 def test_a_fillet_beside_a_flat_face_does_not_hide_a_gap() -> None:
