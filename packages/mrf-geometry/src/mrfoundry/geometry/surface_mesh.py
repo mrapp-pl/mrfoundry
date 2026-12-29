@@ -235,11 +235,11 @@ class SurfaceMesh:
         if the check of the import has found them.
         """
         # Imported here: the shells module builds on SurfaceMesh.
-        from mrfoundry.geometry.shells import share_known_shells
+        from mrfoundry.geometry.shells import with_known_shells
 
-        imported = replace(self, source_unit=source_unit, provenance=provenance)
-        share_known_shells(self, imported)
-        return imported
+        return with_known_shells(
+            self, lambda: replace(self, source_unit=source_unit, provenance=provenance)
+        )
 
     def to_trimesh(self) -> trimesh.Trimesh:
         """Return a trimesh copy of this surface (in meters)."""

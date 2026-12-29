@@ -92,7 +92,7 @@ allocations on top of the mesh and its triangle coordinates,
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
@@ -244,13 +244,19 @@ def _known_shells(mesh: SurfaceMesh) -> ShellStructure | None:
     return _KNOWN.get(mesh) if _is_read_only(mesh) else None
 
 
-def share_known_shells(mesh: SurfaceMesh, other: SurfaceMesh) -> None:
-    """Keep the shells that are known of a mesh for another mesh with the same arrays, too."""
+def with_known_shells(mesh: SurfaceMesh, copied: Callable[[], SurfaceMesh]) -> SurfaceMesh:
+    """The mesh ``copied`` makes with the arrays of ``mesh``, with the shells known of ``mesh``.
+
+    They are looked up first, because a new mesh makes the arrays read-only again, and then it no
+    longer shows that they can have changed.
+    """
+    known = _known_shells(mesh)
+    other = copied()
     if other.vertices_m is not mesh.vertices_m or other.faces is not mesh.faces:
         raise ValueError("the two meshes do not share their arrays")
-    known = _known_shells(mesh)
     if known is not None:
         _KNOWN[other] = known
+    return other
 
 
 def _is_read_only(mesh: SurfaceMesh) -> bool:
