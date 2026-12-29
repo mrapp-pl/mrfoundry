@@ -565,6 +565,10 @@ When the project also holds a current analysis with a distance field, these line
 note:` below name it instead of asking for a new one, for example
 `analysis note: computed with an older distance analysis (v5, current v6); analysis 1 is current`.
 Current means the same as for [`mrf hot-spots`](#mrf-hot-spots).
+An analysis from before a check of the voxel grid was added gets this line in the same place, but
+only when no other note asks for a new analysis or for an update of the program:
+`analysis note: stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers; run the analysis again (mrf analyze)`.
+This line names a current analysis only when that one has all checks.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
@@ -849,7 +853,9 @@ grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings abo
 start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
 separate bodies that have a gap between them in the model, a `result note:` line after the result
 says which grid does and that the result is about the joined shape: close the gap or resolve it
-with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. The necks count as well (`the necks depend on
+with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. For an
+analysis from before the import turned triangles of the model, a `result note:` line says not to take
+the result for the zones printed (see the warnings below). The necks count as well (`the necks depend on
 the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones
@@ -965,7 +971,10 @@ used, which the warning then names. For an analysis from before mrFOUNDRY
 turned triangles that face the wrong way at import, the same warning gives that as a second cause
 when the model has such triangles; the modulus of the casting can then be wrong too. When the
 volumes of the zones are counted in whole voxels because of that, the `volumes:` line and the
-warning about it give the reason: `the triangles were turned after the analysis was stored`. The
+warning about it give the reason: `the triangles were turned after the analysis was stored`. When
+none of this applies, but the analysis was stored before a check of the voxel grid was added, the
+first warning says that a warning can be missing and that the missing check does not change the
+numbers; it names a current analysis only when that one has all checks. The
 stored warnings that come from such triangles, with their advice to repair the model, are left out
 when reading the model again turns the triangles: the new analysis is enough. The warning that part
 of the surface has no voxel nearby stays, because thin walls can cause it too, but no longer advises
@@ -974,8 +983,12 @@ from before version 5 of the distance analysis, which measured to the voxel cent
 after the results, and again on stderr after the warnings. The `convergence note:` says that the
 convergence check calculates its own fields at h and h/2 with the current version, so its numbers
 cannot be compared with those of the stored field. The `padding note:`, where a warning advises to
-pad the necks, says that the padding can be too small. When a later version of the program stored
-the field, the first warning says that instead and advises to update mrFOUNDRY. Then come the
+pad the necks, says that the padding can be too small. When the import turns triangles of the model
+that it did not turn for the chosen analysis, the convergence check can look at another shape than
+that analysis, namely where bodies overlap or touch. A `result note:` after the `result:` line, and a `route result note:` after the `route
+result:` line, then say not to take the result for the hot spots, necks and feeding routes of the
+stored analysis; the same note comes on stderr after the warnings. When a later version of the
+program stored the field, the first warning says that instead and advises to update mrFOUNDRY. Then come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
 on the grid or an unlikely length unit), then those of reading the model again, then those of the
 hot spots and of the two checks. A warning with the same text is printed once. A stored import

@@ -126,6 +126,12 @@ _PREDATES_TRIANGLE_REPAIR: ContextVar[Callable[[AnalysisRecord], bool] | None] =
     "mrf_report_predates_triangle_repair", default=None
 )
 
+# Tells whether a check of the voxel grid was added after an analysis was stored, or ``None`` (then
+# no note), as above.
+_PREDATES_GRID_CHECKS: ContextVar[Callable[[AnalysisRecord], bool] | None] = ContextVar(
+    "mrf_report_predates_grid_checks", default=None
+)
+
 # The number in the report of the analysis that the notes about an older one name, or ``None``
 # (then they ask for a new one). Which analysis is current is known to the caller, not here.
 _CURRENT_ANALYSIS_NUMBER: ContextVar[int | None] = ContextVar(
@@ -148,12 +154,13 @@ def render_project_file(
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
+    predates_grid_checks: Callable[[AnalysisRecord], bool] | None = None,
     current_analysis_number: int | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print``, the two current versions, ``predates_triangle_repair`` and
-    ``current_analysis_number`` are passed to :func:`render_html`.
+    ``for_print``, the two current versions, ``predates_triangle_repair``,
+    ``predates_grid_checks`` and ``current_analysis_number`` are passed to :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
     the same bytes, so a file replaced during the call cannot make them disagree.
@@ -178,6 +185,7 @@ def render_project_file(
         current_modulus_version=current_modulus_version,
         current_analysis_version=current_analysis_version,
         predates_triangle_repair=predates_triangle_repair,
+        predates_grid_checks=predates_grid_checks,
         current_analysis_number=current_analysis_number,
     )
 
@@ -190,6 +198,7 @@ def render_html(
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
+    predates_grid_checks: Callable[[AnalysisRecord], bool] | None = None,
     current_analysis_number: int | None = None,
 ) -> str:
     """Return the HTML report of ``loaded``.
@@ -212,6 +221,10 @@ def render_html(
     triangles that face the wrong way, on a model that has some; such an analysis gets a note to
     run it again. ``None`` (the default) adds no note.
 
+    ``predates_grid_checks`` tells whether a check of the voxel grid was added after an analysis was
+    stored, so that a warning can be missing. Such an analysis gets a note to run it again, unless a
+    note about another version is there. ``None`` (the default) adds no note.
+
     ``current_analysis_number`` is the number in the report of an analysis that is current. The
     notes about an older one then name it instead of asking to run the analysis again. ``None`` (the
     default) names none.
@@ -224,6 +237,7 @@ def render_html(
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
     analysis_token = _CURRENT_ANALYSIS_VERSION.set(current_analysis_version)
     repair_token = _PREDATES_TRIANGLE_REPAIR.set(predates_triangle_repair)
+    checks_token = _PREDATES_GRID_CHECKS.set(predates_grid_checks)
     number_token = _CURRENT_ANALYSIS_NUMBER.set(current_analysis_number)
     digests_token = _MEMBER_DIGESTS.set({})
     try:
@@ -231,6 +245,7 @@ def render_html(
     finally:
         _MEMBER_DIGESTS.reset(digests_token)
         _CURRENT_ANALYSIS_NUMBER.reset(number_token)
+        _PREDATES_GRID_CHECKS.reset(checks_token)
         _PREDATES_TRIANGLE_REPAIR.reset(repair_token)
         _CURRENT_ANALYSIS_VERSION.reset(analysis_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
@@ -412,6 +427,38 @@ def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     ]
 
 
+def _grid_checks_note(record: AnalysisRecord, loaded: LoadedProject) -> list[tuple[str, str]]:
+    """The note that a warning can be missing, when no note about another version is there.
+
+    It names the current analysis only when that one has all checks.
+    """
+    predates = _PREDATES_GRID_CHECKS.get()
+    modulus = _CURRENT_MODULUS_VERSION.get()
+    if (
+        predates is None
+        or not predates(record)
+        or _analysis_note(record)
+        or _triangle_repair_note(record)
+        or (
+            modulus is not None
+            and record.modulus is not None
+            and (record.modulus.is_older_than(modulus) or record.modulus.is_newer_than(modulus))
+        )
+    ):
+        return []
+    number = _CURRENT_ANALYSIS_NUMBER.get()
+    analyses = loaded.project.analyses
+    named = number is not None and not (number <= len(analyses) and predates(analyses[number - 1]))
+    return [
+        (
+            "Analysis note",
+            "stored before a check of the voxel grid was added, so a warning can be missing; the "
+            "missing check does not change the numbers; "
+            + (_new_analysis_advice() if named else "run the analysis again"),
+        )
+    ]
+
+
 def _assumed_unit_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     """The note for an old analysis of a STEP model that may have been read in the wrong size.
 
@@ -445,6 +492,7 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         *_assumed_unit_note(record),
         *_analysis_note(record),
         *_triangle_repair_note(record),
+        *_grid_checks_note(record, loaded),
         ("Run at (UTC)", _e(record.created_at.isoformat())),
         ("Input model", f"<code>{_e(record.input_model.path)}</code>"),
         ("Input model SHA-256", f"<code>{_e(record.input_model.sha256)}</code>"),

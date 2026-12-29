@@ -138,6 +138,22 @@ def test_the_note_about_turned_triangles_needs_the_check_of_the_caller(tmp_path:
     assert note not in render_project_file(path)
 
 
+def test_the_note_about_grid_checks_needs_the_check_of_the_caller(tmp_path: Path) -> None:
+    _sample_report(tmp_path)
+    path = tmp_path / "sample.mrcast"
+    note = "stored before a check of the voxel grid was added, so a warning can be missing"
+    report = render_project_file(path, predates_grid_checks=lambda record: True)
+    assert report.count(note) == 1
+    assert "does not change the numbers; run the analysis again<" in report
+    assert note not in render_project_file(path, predates_grid_checks=lambda record: False)
+    assert note not in render_project_file(path)
+    # A note about another version is enough.
+    for version in ("0", "99"):
+        assert note not in render_project_file(
+            path, predates_grid_checks=lambda record: True, current_analysis_version=version
+        )
+
+
 def test_the_notes_name_the_current_analysis_that_the_caller_gives(tmp_path: Path) -> None:
     _sample_report(tmp_path)
 
