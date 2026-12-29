@@ -42,6 +42,7 @@ from mrfoundry.app.analysis_resolution import (
 )
 from mrfoundry.app.analysis_version_text import (
     analyzed_in_another_size,
+    predates_grid_checks,
     surface_turned_since_stored,
 )
 from mrfoundry.app.analysis_worker import (
@@ -422,9 +423,11 @@ def update_current_analysis(window: "MainWindow") -> None:
     if loaded is None or index is None:
         changed = window.field_panel.set_current_analysis(None)
     else:
-        created_at = loaded.project.analyses[index].created_at
-        date = format_analysis_time(created_at, DATE_FORMAT)
-        changed = window.field_panel.set_current_analysis(index + 1, date)
+        current = loaded.project.analyses[index]
+        date = format_analysis_time(current.created_at, DATE_FORMAT)
+        changed = window.field_panel.set_current_analysis(
+            index + 1, date, checked=not predates_grid_checks(current)
+        )
     if changed:
         window.feeding_zone_panel.retranslate_ui()
 

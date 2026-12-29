@@ -15,7 +15,7 @@ from mrfoundry.app.main_window import MainWindow
 from mrfoundry.app.main_window_gating import show_gating_inputs, show_gating_result
 from mrfoundry.app.side_panel import BodyScrollArea, fit_width_to_body, set_scrollable_body
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _JOB_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
