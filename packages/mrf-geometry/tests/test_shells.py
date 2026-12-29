@@ -614,9 +614,45 @@ def test_a_flat_shell_that_crosses_a_body_is_not_called_a_void() -> None:
     mesh = _mesh(_box_100mm(), crossing)
     overlap = check_surface_mesh(mesh, source_unit="m")[-1]
     assert overlap.code is ImportWarningCode.OVERLAPPING_SHELLS
-    assert "1 of them is flat without any volume: delete it" in overlap.message
-    assert "void because" not in overlap.message
-    assert "first correct the bodies" not in overlap.message
+    assert overlap.message == (
+        "2 of the 2 closed shells of the surface (separate bodies) intersect or lie inside one "
+        "another; 1 of them is flat without any volume: delete it in CAD and import the model again"
+    )
+    # With two crossing bodies the advice for these stays.
+    second = _box([0.05, 0.05, 0.05], [0.2, 0.2, 0.2])
+    mesh = _mesh(_box_100mm(), second, crossing)
+    text = check_surface_mesh(mesh, source_unit="m")[-1].message
+    assert "1 of them is flat without any volume: delete it in CAD; the analysis uses" in text
+
+
+@pytest.mark.parametrize("role", [ShellRole.BODY, ShellRole.VOID])
+def test_the_rounded_volume_of_a_flat_shell_says_nothing_about_its_normals(
+    monkeypatch: pytest.MonkeyPatch, role: ShellRole
+) -> None:
+    second = _box([0.05, 0.05, 0.05], [0.2, 0.2, 0.2])
+    mesh = _mesh(_box_100mm(), second, _double_triangle([[1, 1, 1], [8, 1, 1], [1, 2, 2]]))
+    found = find_shells(mesh)
+    sheet = dataclasses.replace(found.shells[2], volume_m3=-1e-22, role=role)
+    rounded = dataclasses.replace(found, shells=(*found.shells[:2], sheet))
+    monkeypatch.setattr(shells_module, "find_shells", lambda mesh: rounded)
+    monkeypatch.setattr(shells_module, "overlapping_shells", lambda mesh, structure: (0, 1, 2))
+    text = check_surface_mesh(mesh, source_unit="m")[-1].message
+    assert "1 of them is flat" in text
+    assert "void because" not in text
+    assert "first correct the bodies" not in text
+
+
+def test_every_flat_shell_is_counted_whatever_the_rounding_of_its_volume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sheets = [_double_triangle([[8, 0, z], [12, 0, z], [8, 2, z + 1]]) for z in (0, 8)]
+    mesh = _mesh(_box_100mm(), *sheets)
+    found = find_shells(mesh)
+    above = dataclasses.replace(found.shells[1], volume_m3=1e-22)
+    rounded = dataclasses.replace(found, shells=(found.shells[0], above, found.shells[2]))
+    monkeypatch.setattr(shells_module, "find_shells", lambda mesh: rounded)
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.message.startswith("2 of the 3 closed shells of the surface are flat")
 
 
 def test_flat_shells_change_no_warning_code(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -627,7 +663,7 @@ def test_flat_shells_change_no_warning_code(monkeypatch: pytest.MonkeyPatch) -> 
         mesh = _mesh(_box_100mm(), part)
         found = _codes(mesh)
         with monkeypatch.context() as patch:
-            patch.setattr("mrfoundry.geometry.surface_mesh._is_flat", lambda mesh, shell: False)
+            patch.setattr("mrfoundry.geometry.surface_mesh._is_flat", lambda *_: False)
             assert _codes(mesh) == found
     # A sheet whose rounded volume is above zero gives no warning, as before.
     mesh = _mesh(_box_100mm(), beside)
