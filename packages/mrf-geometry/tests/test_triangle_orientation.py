@@ -205,7 +205,7 @@ def test_a_shell_inside_another_one_is_named_with_its_role(
     (warning,) = result.warnings()
     taken, other = ("a cavity", "a body") if sides < 3 else ("a body", "a cavity")
     assert (
-        "the shell of 0.02 x 0.02 x 0.02 m around (0.06, 0.04, 0.02) m lies inside another one "
+        "the shell of 20 x 20 x 20 mm around (60, 40, 20) mm lies inside another one "
         f"and was taken for {taken} (check that it is not {other})"
     ) in warning.message
 
@@ -252,7 +252,7 @@ def test_an_outer_shell_is_named_with_what_the_shells_inside_it_were_taken_for()
     assert (shell.cavities_inside, shell.bodies_inside) == (0, 1)
     (warning,) = result.warnings()
     assert (
-        "the shell of 0.12 x 0.12 x 0.12 m around (0.06, 0.06, 0.06) m contains other shells, "
+        "the shell of 120 x 120 x 120 mm around (60, 60, 60) mm contains other shells, "
         "which were taken for 1 body (check that no cavity was taken for a body"
     ) in warning.message
 
@@ -305,7 +305,8 @@ def test_no_role_changes_without_a_warning_that_names_the_shell(parts: tuple[Par
         for x, y, z in reversed_shells:
             if x > 0.2 and len(reversed_shells) > 1:
                 continue  # the shell apart: the other one explains the change of a role
-            assert f"around ({x:.4g}, {y:.4g}, {z:.4g}) m" in warning.message
+            center = ", ".join(f"{1000.0 * v:.4g}" for v in (x, y, z))
+            assert f"around ({center}) mm" in warning.message
 
 
 def test_a_shell_that_crosses_another_one_is_named() -> None:

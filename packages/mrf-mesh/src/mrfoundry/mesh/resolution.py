@@ -163,6 +163,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.units import format_significant, m_to_mm, mm_text
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.alignment import (
     COUNT_RTOL,
@@ -187,6 +188,7 @@ __all__ = [
     "MIN_VOXELS_ACROSS_WALL",
     "RIDGE_TOLERANCE_VOXELS",
     "RIDGE_WINDOW_MARGIN_VOXELS",
+    "SECTION_RESOLVED",
     "VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY",
     "VOXELS_ACROSS_WALL_QUANTITY",
     "WALL_ESTIMATE_BOUNDED_MIN_VOXELS",
@@ -195,6 +197,7 @@ __all__ = [
     "check_edt_float32_range",
     "estimate_thinnest_wall",
     "given_wall_exceeds_extent",
+    "hidden_section_warning_on",
     "hidden_section_warnings",
     "model_extent_warnings",
     "thinner_section_warning",
@@ -410,8 +413,8 @@ def voxels_across_wall(
         value=count,
         valid_range=voxels_across_wall_range(min_voxels),
         message=(
-            f"only {count_text} voxels across a {thickness_m:.6g} m wall "
-            f"(voxel {largest:.6g} m); at least {min_text} are needed "
+            f"only {count_text} voxels across a wall of {mm_text(thickness_m)} "
+            f"mm (voxel {mm_text(largest)} mm); at least {min_text} are needed "
             "for a reliable distance field"
         ),
     )
@@ -510,22 +513,24 @@ def model_extent_warnings(
     count_text, min_text = f"{count:.2f}", f"{min_voxels:g}"
     if too_few:
         count_text, min_text = _too_few_texts(count, min_voxels)
-    extent_text = f"{min_extent_m:.6g}"
+    extent_text = mm_text(min_extent_m)
     if wall_above:
         assert given_wall_m is not None  # wall_above implies a given wall
-        wall_text, extent_text = outside_limit_texts(given_wall_m, min_extent_m, side="above")
+        wall_text, extent_text = outside_limit_texts(
+            m_to_mm(given_wall_m), m_to_mm(min_extent_m), side="above"
+        )
     only = "only " if too_few else ""
     details = [
         f"{only}{count_text} voxels across the model, whose smallest bounding-box extent is "
-        f"{extent_text} m (voxel {largest:.6g} m)"
+        f"{extent_text} mm (voxel {mm_text(largest)} mm)"
     ]
     if wall_above:
         details.append(
-            f"the given thinnest wall of {wall_text} m is thicker than the model, so "
+            f"the given thinnest wall of {wall_text} mm is thicker than the model, so "
             "it cannot be its thinnest wall"
         )
     elif given_wall_m is not None:
-        details.append(f"the given thinnest wall is {given_wall_m:.6g} m")
+        details.append(f"the given thinnest wall is {mm_text(given_wall_m)} mm")
     if too_few:
         details.append(
             f"at least {min_text} voxels are needed across the model, so the distance "
@@ -1000,6 +1005,10 @@ EXPLICIT_INPUT_ADVICE = "give the thinnest wall thickness or the voxel spacing e
 EXPLICIT_WALL_ADVICE = "give the thinnest wall thickness explicitly"
 """The same on a grid at the cell limit: no voxel spacing given by hand can be finer there."""
 
+SECTION_RESOLVED = "the grid resolves that section and only the estimate is concerned"
+"""End of the warning about a thinner section that the grid resolves. It says nothing about the rest
+of the grid: another warning can still ask for a finer one."""
+
 
 def _input_advice(finer_possible: bool) -> str:
     return EXPLICIT_INPUT_ADVICE if finer_possible else EXPLICIT_WALL_ADVICE
@@ -1062,7 +1071,7 @@ def wall_resolution_check(
         valid_range=voxels_across_wall_range(min_voxels),
         message=(
             f"only about {count_text} voxels across the thinnest wall (estimated "
-            f"{thickness_m:.6g} m, voxel {largest:.6g} m); at least {min_text} are "
+            f"{mm_text(thickness_m)} mm, voxel {mm_text(largest)} mm); at least {min_text} are "
             "needed, so the distance field and the thinnest-wall estimate are unreliable; "
             f"{_input_advice(finer_possible)}"
         ),
@@ -1071,22 +1080,78 @@ def wall_resolution_check(
 
 
 def hidden_section_warnings(
-    estimate: WallEstimate, *, finer_possible: bool = True
+    estimate: WallEstimate,
+    *,
+    min_voxels: float = MIN_VOXELS_ACROSS_WALL,
+    finer_possible: bool = True,
 ) -> list[RuleWarning]:
     """Warning about a hidden ridge that the estimate does not count as a wall (rule 11).
 
     The estimate takes the ridges only, so a thinner section that ends in a thicker one
     within the ridge-test window is left out (see the module docstring); this says so.
-    ``finer_possible`` is as in :func:`wall_resolution_check`.
+    ``min_voxels`` and ``finer_possible`` are as in :func:`wall_resolution_check`.
     """
     hidden = estimate.hidden_thickness_m
     if hidden is None:
         return []
-    return [thinner_section_warning(hidden, estimate, finer_possible=finer_possible)]
+    return [
+        thinner_section_warning(
+            hidden, estimate, min_voxels=min_voxels, finer_possible=finer_possible
+        )
+    ]
+
+
+def _section_advice(
+    section_m: float, spacing_m: float, min_voxels: float, finer_possible: bool
+) -> str:
+    """The end of the message of :func:`thinner_section_warning`, after its last semicolon."""
+    count = section_m / spacing_m
+    if count < min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
+        return f"if that section is relevant, {_input_advice(finer_possible)}"
+    _, min_text = _too_few_texts(count, min_voxels)
+    return (
+        f"the grid has about {format_significant(count, 2)} voxels across that section (at "
+        f"least {min_text} are needed), so {SECTION_RESOLVED}"
+    )
+
+
+def hidden_section_warning_on(
+    warning: RuleWarning,
+    spacing_m: float | tuple[float, float, float],
+    *,
+    min_voxels: float = MIN_VOXELS_ACROSS_WALL,
+    finer_possible: bool = True,
+) -> RuleWarning:
+    """A warning of :func:`thinner_section_warning` for another grid than that of the estimate.
+
+    The section, the estimate and the share stay those of the first grid. Whether the grid resolves
+    the section is told for the other one.
+
+    Args:
+        warning: The warning of the grid that the estimate comes from.
+        spacing_m: Voxel edge length of the other grid, one value or one per axis (the largest is
+            used).
+        min_voxels: As in :func:`thinner_section_warning`.
+        finer_possible: As in :func:`wall_resolution_check`, for the other grid.
+
+    Raises:
+        ValueError: For a warning about another quantity or without a section.
+    """
+    if warning.quantity != HIDDEN_SECTION_QUANTITY or warning.value is None:
+        raise ValueError(f"not a warning about a hidden section: {warning.quantity!r}")
+    largest_m = float(np.max(np.asarray(spacing_m, dtype=np.float64)))
+    finding, _, _ = warning.message.rpartition("; ")
+    advice = _section_advice(warning.value, largest_m, min_voxels, finer_possible)
+    return warning.model_copy(update={"message": f"{finding}; {advice}"})
 
 
 def thinner_section_warning(
-    section_m: float, estimate: WallEstimate, *, share_text: str = "", finer_possible: bool = True
+    section_m: float,
+    estimate: WallEstimate,
+    *,
+    share_text: str = "",
+    min_voxels: float = MIN_VOXELS_ACROSS_WALL,
+    finer_possible: bool = True,
 ) -> RuleWarning:
     """Warning about a section thinner than the estimate that it does not count (rule 11).
 
@@ -1099,19 +1164,23 @@ def thinner_section_warning(
         estimate: The thinnest-wall estimate that leaves it out.
         share_text: How much of the surface is concerned, where it was measured, as a clause
             of the message.
+        min_voxels: Required voxels across a wall. With that many across the section the message
+            says that the grid resolves it, instead of asking for another input.
         finer_possible: As in :func:`wall_resolution_check`.
     """
     share_clause = f" ({share_text})" if share_text else ""
-    section_text, estimate_text = outside_limit_texts(section_m, estimate.thickness_m, side="below")
+    advice = _section_advice(section_m, estimate.spacing_m, min_voxels, finer_possible)
+    section_text, estimate_text = outside_limit_texts(
+        m_to_mm(section_m), m_to_mm(estimate.thickness_m), side="below"
+    )
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=HIDDEN_SECTION_QUANTITY,
         value=section_m,
         valid_range=ValidityRange(min=estimate.thickness_m, max=math.inf, unit="m"),
         message=(
-            f"a section of about {section_text} m next to a thicker one is not counted as "
-            f"a wall, so the thinnest-wall estimate ({estimate_text} m) may be "
-            f"too large{share_clause}; if that section is relevant, "
-            f"{_input_advice(finer_possible)}"
+            f"a section of about {section_text} mm next to a thicker one is not counted as "
+            f"a wall, so the thinnest-wall estimate ({estimate_text} mm) may be "
+            f"too large{share_clause}; {advice}"
         ),
     )

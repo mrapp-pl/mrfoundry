@@ -7,9 +7,14 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, voxels_across_wall
 from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
+    SECTION_RESOLVED,
     WallEstimate,
+    hidden_section_warning_on,
     hidden_section_warnings,
     model_extent_warnings,
     thinner_section_warning,
@@ -40,7 +45,7 @@ def _messages(thickness_m: float, min_voxels: float) -> list[str]:
 
 def test_a_given_wall_just_below_the_minimum_reads_below_it() -> None:
     (warning,) = voxels_across_wall(0.003996, VOXEL_M).warnings
-    assert warning.message.startswith("only 3.996 voxels across a 0.003996 m wall")
+    assert warning.message.startswith("only 3.996 voxels across a wall of 3.996 mm")
     assert "at least 4 are needed" in warning.message
 
 
@@ -118,8 +123,8 @@ def test_the_count_always_reads_below_the_minimum(min_voxels: float, shortfall: 
 def _wall_and_extent(given_wall_m: float, min_extent_m: float, spacing_m: float) -> tuple[str, str]:
     """The given wall and the smaller model extent as the message writes them."""
     (warning,) = model_extent_warnings(min_extent_m, spacing_m, given_wall_m=given_wall_m)
-    wall = re.search(r"given thinnest wall of (\S+) m is thicker than the model", warning.message)
-    extent = re.search(r"smallest bounding-box extent is (\S+) m", warning.message)
+    wall = re.search(r"given thinnest wall of (\S+) mm is thicker than the model", warning.message)
+    extent = re.search(r"smallest bounding-box extent is (\S+) mm", warning.message)
     assert wall is not None, warning.message
     assert extent is not None, warning.message
     return wall[1], extent[1]
@@ -129,11 +134,11 @@ def _wall_and_extent(given_wall_m: float, min_extent_m: float, spacing_m: float)
 @pytest.mark.parametrize(
     ("given_wall_m", "min_extent_m", "texts"),
     [
-        (0.4, 0.04, ("0.4", "0.04")),
-        (0.0400001, 0.04, ("0.0400001", "0.04")),
-        (0.04000004, 0.04, ("0.04000004", "0.04")),
+        (0.4, 0.04, ("400", "40")),
+        (0.0400001, 0.04, ("40.0001", "40")),
+        (0.04000004, 0.04, ("40.00004", "40")),
         # Six digits write this extent above the given wall.
-        (0.12345691, 0.12345678, ("0.123457", "0.1234568")),
+        (0.12345691, 0.12345678, ("123.457", "123.4568")),
     ],
 )
 def test_a_given_wall_above_the_extent_reads_above_it(
@@ -154,20 +159,20 @@ def test_the_given_wall_always_reads_above_the_extent(min_extent_m: float, exces
 def test_a_given_wall_within_the_rounding_of_the_extent_keeps_its_text() -> None:
     # The wall is not reported as thicker, only the voxel count is.
     (warning,) = model_extent_warnings(0.04, 0.02, given_wall_m=0.04 * (1.0 + 1e-12))
-    assert "the given thinnest wall is 0.04 m" in warning.message
-    assert "extent is 0.04 m" in warning.message
+    assert "the given thinnest wall is 40 mm" in warning.message
+    assert "extent is 40 mm" in warning.message
 
 
 @pytest.mark.parametrize(
     ("section_m", "thickness_m", "texts"),
     [
-        (0.008, 0.02, ("0.008", "0.02")),
-        (0.01999996, 0.02, ("0.01999996", "0.02")),
+        (0.008, 0.02, ("8", "20")),
+        (0.01999996, 0.02, ("19.99996", "20")),
         # Six digits write this estimate below the section.
-        (0.12345725, 0.12345749, ("0.123457", "0.1234575")),
+        (0.12345725, 0.12345749, ("123.457", "123.4575")),
         # Not thinner than the estimate: the usual digits.
-        (0.02, 0.02, ("0.02", "0.02")),
-        (0.02000004, 0.02, ("0.02", "0.02")),
+        (0.02, 0.02, ("20", "20")),
+        (0.02000004, 0.02, ("20", "20")),
     ],
 )
 def test_a_section_thinner_than_the_estimate_reads_thinner(
@@ -183,5 +188,53 @@ def test_a_section_thinner_than_the_estimate_reads_thinner(
     warning = thinner_section_warning(section_m, estimate)
     assert warning.value == section_m
     assert hidden_section_warnings(estimate) == [warning]
-    assert f"a section of about {texts[0]} m next to a thicker one" in warning.message
-    assert f"thinnest-wall estimate ({texts[1]} m) may be" in warning.message
+    assert f"a section of about {texts[0]} mm next to a thicker one" in warning.message
+    assert f"thinnest-wall estimate ({texts[1]} mm) may be" in warning.message
+
+
+@pytest.mark.parametrize(
+    ("voxels", "resolved"), [(3.9, False), (3.9999998, True), (4.0, True), (24.4, True)]
+)
+def test_a_section_with_enough_voxels_asks_for_nothing(voxels: float, resolved: bool) -> None:
+    # Issue #3044: the grid is fine enough there, so only the estimate is concerned.
+    estimate = WallEstimate(
+        max_distance_m=0.03,
+        spacing_m=0.002,
+        thickness_m=0.06,
+        hidden_max_distance_m=0.001 * voxels,
+        hidden_thickness_m=0.002 * voxels,
+    )
+    (warning,) = hidden_section_warnings(estimate)
+    assert warning.message.endswith(SECTION_RESOLVED) == resolved
+    assert (EXPLICIT_INPUT_ADVICE in warning.message) == (not resolved)
+    if voxels == 24.4:
+        assert "the grid has about 24 voxels across that section (at least 4 are" in warning.message
+    # A caller that asks for more voxels gets the advice again.
+    (stricter,) = hidden_section_warnings(estimate, min_voxels=25.0)
+    assert EXPLICIT_INPUT_ADVICE in stricter.message
+
+
+@pytest.mark.parametrize("share_text", ["", "at 3.1 % of the surface; more than 1 %"])
+def test_the_warning_for_another_grid_counts_its_voxels(share_text: str) -> None:
+    def warning(spacing_m: float, finer_possible: bool = True) -> RuleWarning:
+        estimate = WallEstimate(max_distance_m=0.02, spacing_m=spacing_m, thickness_m=0.04)
+        return thinner_section_warning(
+            0.02, estimate, share_text=share_text, finer_possible=finer_possible
+        )
+
+    first = warning(0.002)
+    assert "about 10 voxels across that section" in first.message
+    # The largest edge counts: 5 voxels, then 2.
+    assert hidden_section_warning_on(first, (0.004, 0.002, 0.002)) == warning(0.004)
+    coarse = hidden_section_warning_on(first, 0.01, finer_possible=False)
+    assert coarse == warning(0.01, finer_possible=False)
+    assert coarse.message.endswith(EXPLICIT_WALL_ADVICE)
+    assert SECTION_RESOLVED not in coarse.message
+    # And back from the advice to the note.
+    assert hidden_section_warning_on(coarse, 0.002) == first
+
+
+def test_only_a_warning_about_a_hidden_section_is_told_for_another_grid() -> None:
+    (other,) = voxels_across_wall(0.002, VOXEL_M).warnings
+    with pytest.raises(ValueError, match="not a warning about a hidden section"):
+        hidden_section_warning_on(other, VOXEL_M)
