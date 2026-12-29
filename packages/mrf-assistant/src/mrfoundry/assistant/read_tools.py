@@ -121,6 +121,7 @@ from mrfoundry.workflow import (
     calculate_gating,
     load_distance_field,
 )
+from mrfoundry.workflow import distance_analysis as workflow_distance_analysis
 from mrfoundry.workflow import gating as workflow_gating
 from mrfoundry.workflow import hot_spots as workflow_hot_spots
 from mrfoundry.workflow.gating import DENSITY_SOLID_QUANTITY
@@ -220,6 +221,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         mesh_resolution,
         mesh_surface_attribution,
         rules_gating,
+        workflow_distance_analysis,
         workflow_gating,
         workflow_hot_spots,
     )

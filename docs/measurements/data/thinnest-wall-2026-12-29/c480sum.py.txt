@@ -1,4 +1,4 @@
-exec(open('inv.py').read().split("print('--- first")[0].replace('print(','(lambda *a:None)('))
+exec(open("c480inv.py.txt").read().split("print('--- first")[0].replace('print(','(lambda *a:None)('))
 D=rows('D?.r'); print(len(D),[ (r['name'],r['pose'],r.get('error')) for r in D.values() if 'error' in r])
 N={**C,**D}
 for n,d in(('main',W),('C25',C),('C50',N)):

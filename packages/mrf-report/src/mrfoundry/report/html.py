@@ -945,7 +945,9 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
     mode = generation.get("spacing_mode") if isinstance(generation, dict) else None
     spacing = {"explicit": "explicit (given)", "auto": "automatic"}.get(str(mode), _NOT_RECORDED)
     first_m = record.first_grid_spacing_m
+    spacing_field = "grid.generation.spacing_mode"
     if first_m is not None:
+        spacing_field += ", grid.first_grid"
         spacing += f", refined once for the hot spots from a first grid of {_mm(first_m)}"
     return [
         (
@@ -954,7 +956,7 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
             wall,
             "thinnest_wall_source, thinnest_wall_uncertainty_m",
         ),
-        (who, "Voxel spacing source", spacing, "grid.generation.spacing_mode, grid.first_grid"),
+        (who, "Voxel spacing source", spacing, spacing_field),
         (
             who,
             "Voxels required across the wall",

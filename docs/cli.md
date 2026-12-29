@@ -216,13 +216,15 @@ spacing: 120 x 80 x 40 mm
 ...
 ```
 
-Without `--spacing-mm` the spacing is chosen from the thinnest wall. The hot spots often need a finer
-grid than the wall. So a grid with fewer than about 1 million cells is refined to that number. When hot
-spots stay unclear on it, the analysis is made once more on up to about 50 million cells, and the output
-has a line `finer grid:` with the voxels of the first one. A wall that needs
-more cells gets them. If `mrf` runs out of memory for the finer grid, the result is that of the first
-one, with a warning. (The operating system can also end the program; then there is no result.) After a finer grid, `mrf hot-spots --convergence` usually needs more cells
-than the limit: run a coarser analysis first, as its message says.
+Without `--spacing-mm` the spacing is chosen from the thinnest wall. The hot spots often need a
+finer grid than the wall. So a grid with fewer than about 1 million cells is refined to that number.
+When hot spots stay unclear on it, the analysis is made once more on up to about 50 million cells
+(not when the first grid has more than half of that already), and the output has a line
+`finer grid:` with the voxels of the first one. A wall that needs more cells gets them. If `mrf` runs out
+of memory for the finer grid, the result is that of the first one, with a warning. (The operating
+system can also end the program; then there is no result.) After a finer grid,
+`mrf hot-spots --convergence` usually needs more cells than the limit: run a coarser analysis first, as its message
+says.
 
 ```text
 $ mrf analyze block.mrcast

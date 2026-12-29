@@ -737,6 +737,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   "Analysis resolution". When the cell limit set the grid, the text is "The thinnest-wall estimate is
   unreliable: the cell limit stopped the refinement of the voxel grid. Give the thinnest wall
   thickness explicitly.", because a finer spacing is not possible there.
+- "There was not enough memory for the finer grid that unclear hot spots may need, ..." The analysis was
+  finished on its first grid. Close other programs and run it again, or check the hot spots with a finer
+  voxel spacing of your own that fits the memory.
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the

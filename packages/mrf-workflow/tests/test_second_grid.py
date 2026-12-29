@@ -1,6 +1,7 @@
 """A second, finer automatic grid where the first one leaves hot spots open."""
 
 import time
+import weakref
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -138,6 +139,26 @@ def test_too_little_memory_keeps_the_first_result(
             raise MemoryError
         return real(*args, **kwargs)
 
+    fields: list[weakref.ref[Any]] = []
+    analyze = getattr(distance_analysis, "analyze_distance_field")  # noqa: B009
+
+    def remembered(*args: Any, **kwargs: Any) -> Any:
+        analysis = analyze(*args, **kwargs)
+        fields.append(weakref.ref(analysis.field))
+        return analysis
+
+    monkeypatch.setattr(distance_analysis, "analyze_distance_field", remembered)
+    if step == "analyze_distance_field":
+        real = remembered
+
+    modulus = getattr(distance_analysis, "casting_modulus")  # noqa: B009
+
+    def with_one_field(*args: Any, **kwargs: Any) -> Any:
+        # The field of the finer grid is gone before the first result is finished.
+        assert sum(field() is not None for field in fields) == 1
+        return modulus(*args, **kwargs)
+
+    monkeypatch.setattr(distance_analysis, "casting_modulus", with_one_field)
     monkeypatch.setattr(distance_analysis, step, with_little_memory)
     result = analyze_casting_model(RESOLVED)
     assert result.first_grid is None

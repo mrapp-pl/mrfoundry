@@ -816,7 +816,8 @@ status bar and in the project list.
   limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
   model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
-  solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
+  solid; the thinnest-wall estimate is unreliable; the memory did not suffice for the finer grid that
+  unclear hot spots may need; part of the solid is not resolved by the voxel
   grid (the volume or surface check); a gap narrower than a voxel within one body is closed (the
   gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance

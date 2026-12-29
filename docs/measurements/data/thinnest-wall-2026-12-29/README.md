@@ -231,7 +231,8 @@ coarse grids have one hot spot, and the check refuses for another reason than th
 
 This is what the branch does now. The first grid has 1 million cells, or more where the wall needs them. When the hot spot search warns about
 maxima that the grid leaves open (`hot_spot_unresolved_prominence`), the analysis is made once more on up to 50 million cells. (There is no
-second grid when the first one has more than 25 million cells; none of the runs below had.) 25 million cells were measured first. When the warning
+second grid when the first one has more than 25 million cells; none of the 480 runs below had that and the warning; the housing
+below has.) 25 million cells were measured first. When the warning
 is still there, it stays. The numbers below are of the whole analysis with the hot spots, as built, each run in a process of its own, three at a
 time on 4 CPUs, with the cell limit of the program (100 million).
 
@@ -253,6 +254,10 @@ its finest grid without the warning, over all 6 poses.
 
 The 25 runs with 50 million cells ran while small tests used the computer, so their times are rather too long. The other 455 runs are the same in
 both columns. The silent misses hardly fall against main, 10 instead of 11, but they are the small ones now. The median run gets slower.
+
+The finest grids of the 25 refined runs have 50 million cells too, so for them the reference is not independent. Two other things support it: main has
+finer grids, up to 100 million cells, for three of these six castings (8, 5 and 6 hot spots, the same counts), and for the void in a block and the two
+cubes with a bar the counts of 2 and 3 are those of the design. For the crossing holes the 8 come from one grid of 25 million cells without the warning.
 
 Compared pose by pose with its own reference grid only, main is wrong in 22 runs and the branch with 25 million cells in 4 (2 of them silent). That count is too kind to the
 branch, because some reference grids carry the warning themselves.

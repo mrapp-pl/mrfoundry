@@ -1,4 +1,4 @@
-exec(open('csum2.py').read().split("D={")[0])
+exec(open("c480cmp.py.txt").read().split("D={")[0])
 import collections
 F={}
 for f in glob.glob('*.c')+glob.glob('z?.n')+glob.glob('x?.m'):

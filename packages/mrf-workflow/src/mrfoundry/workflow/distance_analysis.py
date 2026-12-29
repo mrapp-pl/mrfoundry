@@ -85,7 +85,7 @@ from mrfoundry.analysis.modulus import (
     region_reference_volume_m3,
     union_reference_volume_m3,
 )
-from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry.mirrored_model import ModelSide, mirrored_model
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import separate_bodies
@@ -371,6 +371,7 @@ def analyze_casting_model(
     warnings: list[RuleWarning] = []
     if spacing_m is None and analysis.grid.cell_count * MIN_REFINEMENT <= REFINED_GRID_CELLS:
         # Too little memory anywhere in here: the first result stays, with a warning.
+        finer: DistanceAnalysis | None = None
         try:
             with timed(STAGE_HOT_SPOT_CHECK):
                 open_zones = _zones_with_open_maxima(analysis.field)
@@ -382,6 +383,7 @@ def analyze_casting_model(
                     first_grid = FirstGrid(first.spacing_m, first.cell_count, open_zones)
                     analysis = finer
         except MemoryError:
+            finer = None  # free its field: the modulus of the first grid comes next
             warnings.append(_no_memory_for_finer_grid(analysis.grid.cell_count))
     if modulus is None:
         modulus = modulus_of(analysis)
@@ -433,7 +435,6 @@ def _no_memory_for_finer_grid(cell_count: int) -> RuleWarning:
         code=WarningCode.LOW_CONFIDENCE,
         quantity=FINER_GRID_MEMORY_QUANTITY,
         value=float(cell_count),
-        valid_range=ValidityRange(min=float(REFINED_GRID_CELLS), max=math.inf, unit="1"),
         message=(
             "there was not enough memory for the finer grid that unclear hot spots may need, so "
             "the hot spots of this analysis can be incomplete; close other programs and run the "
