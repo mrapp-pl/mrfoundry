@@ -43,6 +43,8 @@ std::int64_t add(std::int32_t a, std::int32_t b) {
     return static_cast<std::int64_t>(a) + static_cast<std::int64_t>(b);
 }
 
+using mrfoundry::native::BoxHeat;
+using mrfoundry::native::CellBox;
 using mrfoundry::native::ColumnPieces;
 using mrfoundry::native::ConductionStep;
 using mrfoundry::native::MaterialCurves;
@@ -367,34 +369,108 @@ OutputArray output_field_argument(const ConductionStep& step, nb::handle value, 
     return array;
 }
 
+// The four fields of a step, held while the core uses their memory.
+struct Fields {
+    Fields(const ConductionStep& step, nb::handle old_enthalpy, nb::handle old_temperature,
+           nb::handle new_enthalpy, nb::handle new_temperature)
+        : enthalpy(field_argument(step, old_enthalpy, "old_enthalpy_j_per_m3")),
+          temperature(field_argument(step, old_temperature, "old_temperature_k")),
+          enthalpy_out(output_field_argument(step, new_enthalpy, "new_enthalpy_j_per_m3")),
+          temperature_out(output_field_argument(step, new_temperature, "new_temperature_k")) {
+        if (overlaps(after().enthalpy, after().temperature) ||
+            overlaps(after().enthalpy, before().enthalpy) ||
+            overlaps(after().enthalpy, before().temperature) ||
+            overlaps(after().temperature, before().enthalpy) ||
+            overlaps(after().temperature, before().temperature)) {
+            throw std::invalid_argument(
+                "the new arrays must not share memory with the old ones or with each other");
+        }
+    }
+
+    [[nodiscard]] OldState before() const {
+        return {static_cast<const double*>(enthalpy.data()),
+                static_cast<const double*>(temperature.data())};
+    }
+    [[nodiscard]] NewState after() const {
+        return {static_cast<double*>(enthalpy_out.data()),
+                static_cast<double*>(temperature_out.data())};
+    }
+
+    InputArray enthalpy;
+    InputArray temperature;
+    OutputArray enthalpy_out;
+    OutputArray temperature_out;
+
+private:
+    [[nodiscard]] bool overlaps(const double* a, const double* b) const {
+        const std::less<const double*> before_in_memory;  // defined for any two pointers
+        return before_in_memory(a, b + enthalpy.size()) && before_in_memory(b, a + enthalpy.size());
+    }
+};
+
 double advance(const ConductionStep& step, nb::handle old_enthalpy, nb::handle old_temperature,
                nb::handle new_enthalpy, nb::handle new_temperature, double time_step_s,
                std::int64_t threads) {
-    const InputArray enthalpy = field_argument(step, old_enthalpy, "old_enthalpy_j_per_m3");
-    const InputArray temperature = field_argument(step, old_temperature, "old_temperature_k");
-    const OutputArray enthalpy_out =
-        output_field_argument(step, new_enthalpy, "new_enthalpy_j_per_m3");
-    const OutputArray temperature_out =
-        output_field_argument(step, new_temperature, "new_temperature_k");
-    const OldState before{static_cast<const double*>(enthalpy.data()),
-                          static_cast<const double*>(temperature.data())};
-    const NewState after{static_cast<double*>(enthalpy_out.data()),
-                         static_cast<double*>(temperature_out.data())};
+    const Fields fields(step, old_enthalpy, old_temperature, new_enthalpy, new_temperature);
+    const nb::gil_scoped_release release;
+    return step.advance(fields.before(), fields.after(), time_step_s, threads);
+}
 
-    const std::size_t cells = enthalpy.size();
-    const auto overlap = [cells](const double* a, const double* b) {
-        const std::less<const double*> before_in_memory;  // defined for any two pointers
-        return before_in_memory(a, b + cells) && before_in_memory(b, a + cells);
-    };
-    if (overlap(after.enthalpy, after.temperature) || overlap(after.enthalpy, before.enthalpy) ||
-        overlap(after.enthalpy, before.temperature) ||
-        overlap(after.temperature, before.enthalpy) ||
-        overlap(after.temperature, before.temperature)) {
-        throw std::invalid_argument(
-            "the new arrays must not share memory with the old ones or with each other");
+std::array<std::size_t, 3> corner_argument(const nb::tuple& corner, const char* name) {
+    const nb::tuple values = tuple_argument(corner, 3, name);
+    std::array<std::size_t, 3> result{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        // A negative index becomes a very large one, which is not in the grid.
+        result[axis] = static_cast<std::size_t>(scalar_argument<std::int64_t>(values[axis], name));
+    }
+    return result;
+}
+
+// Advances the cells of a box, or with `around` the others.
+template <bool around>
+double advance_part(const ConductionStep& step, nb::handle old_enthalpy,
+                    nb::handle old_temperature, nb::handle new_enthalpy,
+                    nb::handle new_temperature, double time_step_s, const nb::tuple& box_lower,
+                    const nb::tuple& box_upper, const nb::tuple& box_heat, std::int64_t threads) {
+    const Fields fields(step, old_enthalpy, old_temperature, new_enthalpy, new_temperature);
+    const CellBox box{corner_argument(box_lower, "box_lower"),
+                      corner_argument(box_upper, "box_upper")};
+    if (nb::len(box_heat) != 6) {
+        throw std::invalid_argument("box_heat_j must have one entry for each side of the box");
+    }
+    std::array<OutputArray, 6> sides;
+    BoxHeat heat{};
+    for (std::size_t side = 0; side < 6; ++side) {
+        const nb::handle value = box_heat[side];
+        if (value.is_none()) {
+            continue;
+        }
+        const InputArray array = array_argument(value, "box_heat_j");
+        if (array.dtype() != nb::dtype<double>()) {
+            throw nb::type_error("box_heat_j must have the dtype float64");
+        }
+        const std::size_t first = side / 2 == 0 ? 1 : 0;
+        const std::size_t second = side / 2 == 2 ? 1 : 2;
+        if (array.ndim() != 2 || array.shape(0) != box.end[first] - box.begin[first] ||
+            array.shape(1) != box.end[second] - box.begin[second] || !is_c_contiguous(array) ||
+            reinterpret_cast<std::uintptr_t>(array.data()) % alignof(double) != 0) {
+            throw std::invalid_argument(
+                "every array of box_heat_j must be C-contiguous with one value for each face of "
+                "its side of the box, got the shape " +
+                shape_text(array));
+        }
+        if (!nb::try_cast(value, sides[side], false)) {
+            throw std::invalid_argument("the arrays of box_heat_j must be writable");
+        }
+        heat[side] = static_cast<double*>(sides[side].data());
     }
     const nb::gil_scoped_release release;
-    return step.advance(before, after, time_step_s, threads);
+    if constexpr (around) {
+        return step.advance_around(fields.before(), fields.after(), time_step_s, box, heat,
+                                   threads);
+    } else {
+        return step.advance_box(fields.before(), fields.after(), time_step_s, box, heat, threads);
+    }
 }
 
 // --- the pieces of triangles in grid columns ----------------------------------------------
@@ -490,7 +566,18 @@ NB_MODULE(_native, m) {
              nb::arg("new_enthalpy_j_per_m3"), nb::arg("new_temperature_k"),
              nb::arg("time_step_s"), nb::kw_only(), nb::arg("threads") = 1,
              "Write the state one step later into the new arrays and return the heat in J that "
-             "entered through the outer faces.");
+             "entered through the outer faces.")
+        .def("advance_box", &advance_part<false>, nb::arg("old_enthalpy_j_per_m3"),
+             nb::arg("old_temperature_k"), nb::arg("new_enthalpy_j_per_m3"),
+             nb::arg("new_temperature_k"), nb::arg("time_step_s"), nb::arg("box_lower"),
+             nb::arg("box_upper"), nb::arg("box_heat_j"), nb::kw_only(), nb::arg("threads") = 1,
+             "The same for the cells of a box alone; adds the heat through its sides to "
+             "box_heat_j.")
+        .def("advance_around", &advance_part<true>, nb::arg("old_enthalpy_j_per_m3"),
+             nb::arg("old_temperature_k"), nb::arg("new_enthalpy_j_per_m3"),
+             nb::arg("new_temperature_k"), nb::arg("time_step_s"), nb::arg("box_lower"),
+             nb::arg("box_upper"), nb::arg("box_heat_j"), nb::kw_only(), nb::arg("threads") = 1,
+             "The same for the cells outside a box, which take box_heat_j through its sides.");
     nb::class_<ColumnPieces>(m, "ColumnPieces",
                              "The pieces of triangles in the columns of a voxel grid.")
         .def("__init__", &init_column_pieces, nb::arg("triangles"), nb::arg("column_x"),

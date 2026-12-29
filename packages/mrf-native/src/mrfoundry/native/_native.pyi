@@ -157,6 +157,56 @@ class ConductionStep:
                 then.
         """
 
+    def advance_box(
+        self,
+        old_enthalpy_j_per_m3: NDArray[np.float64],
+        old_temperature_k: NDArray[np.float64],
+        new_enthalpy_j_per_m3: NDArray[np.float64],
+        new_temperature_k: NDArray[np.float64],
+        time_step_s: float,
+        box_lower: tuple[int, int, int],
+        box_upper: tuple[int, int, int],
+        box_heat_j: tuple[NDArray[np.float64] | None, ...],
+        *,
+        threads: int = 1,
+    ) -> float:
+        """Like :meth:`advance`, for the cells of a box alone.
+
+        The arrays are those of the whole grid. The layer of cells around the box gives its old
+        temperatures; nothing else outside the box is read, and nothing there is written.
+
+        Args:
+            box_lower: Index of the first cell of the box along x, y and z.
+            box_upper: Index after the last one.
+            box_heat_j: The heat in J that leaves the box through its lower and upper side along
+                x, then y, then z, is added here: for each side one value per face, float64,
+                C-contiguous, over the other two axes. ``None`` for a side of the grid.
+
+        Raises:
+            ValueError: As in :meth:`advance`, and for a box or a ``box_heat_j`` that does not fit
+                the grid.
+        """
+
+    def advance_around(
+        self,
+        old_enthalpy_j_per_m3: NDArray[np.float64],
+        old_temperature_k: NDArray[np.float64],
+        new_enthalpy_j_per_m3: NDArray[np.float64],
+        new_temperature_k: NDArray[np.float64],
+        time_step_s: float,
+        box_lower: tuple[int, int, int],
+        box_upper: tuple[int, int, int],
+        box_heat_j: tuple[NDArray[np.float64] | None, ...],
+        *,
+        threads: int = 1,
+    ) -> float:
+        """Like :meth:`advance`, for the cells outside a box.
+
+        The cells beyond the sides of the box get ``box_heat_j`` instead of the heat that the box
+        would give them in this step. The cells of the box are neither read nor written.
+        The arguments are those of :meth:`advance_box`; ``box_heat_j`` is not changed.
+        """
+
 class ColumnPieces:
     """The pieces of triangles in the columns of a voxel grid.
 

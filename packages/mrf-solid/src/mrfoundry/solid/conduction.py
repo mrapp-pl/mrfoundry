@@ -278,6 +278,16 @@ class StepLimit:
 
 def step_limit(problem: ConductionProblem) -> StepLimit:
     """The step limit of ``problem`` (module docstring, "Step limit")."""
+    limit = cell_step_limits_s(problem).reshape(-1)
+    cell = int(np.argmin(limit))
+    if not np.isfinite(limit[cell]):
+        return StepLimit(float("inf"), None)
+    return StepLimit(float(limit[cell]), int(problem.material_ids.reshape(-1)[cell]))
+
+
+def cell_step_limits_s(problem: ConductionProblem) -> FloatArray:
+    """The longest step that each cell allows (module docstring, "Step limit"); infinite where no
+    heat can flow and outside the domain."""
     low_k, high_k = problem.temperature_range_k
     capacity = problem.per_cell(
         lambda number, _: problem.enthalpy_tables[number].minimum_heat_capacity_j_per_m3_k(
@@ -299,12 +309,9 @@ def step_limit(problem: ConductionProblem) -> StepLimit:
         problem.outer_faces, problem.outer_conductances_w_per_k(conductivity), strict=True
     ):
         flat[faces.cells] += conductance
-    if not np.any(flat > 0.0):
-        return StepLimit(float("inf"), None)
-    limit = np.full(flat.shape, np.inf)
-    np.divide(problem.cell_volume_m3 * capacity.reshape(-1), flat, out=limit, where=flat > 0.0)
-    cell = int(np.argmin(limit))
-    return StepLimit(float(limit[cell]), int(problem.material_ids.reshape(-1)[cell]))
+    limit = np.full(problem.shape, np.inf)
+    np.divide(problem.cell_volume_m3 * capacity, total, out=limit, where=total > 0.0)
+    return limit
 
 
 def lower_cells(axis: int) -> tuple[slice, ...]:

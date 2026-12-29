@@ -42,7 +42,9 @@ any of it is taken, of the body numbers of the metal cells, which the domain hol
 the observers. Each observer says how much it holds at most (:class:`EstimatedObserver`). The sum
 is as a rule somewhat too high, because the solver and the observers do not need their most at the
 same time. The *duration* is measured: the first :data:`TRIAL_STEPS` steps are computed without
-observers, timed and thrown away. An observer with a method ``step_duration_s(domain)``, such as
+observers, timed and thrown away. Where the run takes longer steps in the mold
+(:mod:`mrfoundry.solid.long_steps`), the two kinds of steps are timed as well and counted up to the
+end time. An observer with a method ``step_duration_s(domain)``, such as
 :class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
 others is not counted. The duration depends on the machine and on what else runs on it.
 
@@ -187,7 +189,10 @@ from mrfoundry.solid import (
     UpdateStepFactory,
     simulate_solidification,
 )
+from mrfoundry.solid.cell_box import BoxHeat, CellBox, SplitStep
 from mrfoundry.solid.conduction import step_limit
+from mrfoundry.solid.long_steps import LongStepPlan, plan_long_steps
+from mrfoundry.solid.update_step import split_step
 from mrfoundry.workflow.distance_analysis import (
     STAGE_MODEL_IMPORT,
     StageReporter,
@@ -318,6 +323,10 @@ _SIDES: Final = (
 TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
+
+TRIAL_PART_CALLS: Final = 3
+"""Calls that are timed for each kind of step where the run takes longer steps in the mold. A
+numerical parameter, for the same reason."""
 
 PROGRESS_INTERVAL_S: Final = 0.2
 """Shortest wall-clock time between two reports of the progress. A numerical parameter: short for
@@ -1816,6 +1825,30 @@ class _CheckedStep:
             self._check()
         return self._step.advance(old, new, time_step_s)
 
+    def split(self, box: CellBox) -> SplitStep | None:
+        split = split_step(self._step, box)
+        return None if split is None else _CheckedSplitStep(split, self._check)
+
+
+class _CheckedSplitStep:
+    """The step of a box and the cells around it, which can be cancelled before a short step."""
+
+    def __init__(self, step: SplitStep, check_cancelled: CancelCheck | None) -> None:
+        self._step = step
+        self._check = check_cancelled
+
+    def advance_box(
+        self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+    ) -> float:
+        if self._check is not None:
+            self._check()
+        return self._step.advance_box(old, new, time_step_s, heat)
+
+    def advance_around(
+        self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+    ) -> float:
+        return self._step.advance_around(old, new, time_step_s, heat)
+
 
 class _TrialOver(Exception):
     """Ends the trial once enough steps are timed."""
@@ -1830,14 +1863,52 @@ class _Trial:
         self.starts: list[float] = []
         self.time_step_s = 0.0
         self.problem: ConductionProblem | None = None
+        self.step: UpdateStep | None = None
+        self.split: SplitStep | None = None
+        self.states: tuple[ThermalState, ThermalState] | None = None
         self.input_warnings: tuple[RuleWarning, ...] = ()
 
     def __call__(self, problem: ConductionProblem) -> UpdateStep:
         self.problem = problem
-        return _TimedStep(_CheckedStep(self._factory(problem), self._check), self)
+        self.step = _CheckedStep(self._factory(problem), self._check)
+        return _TimedStep(self.step, self)
 
     def seconds_per_step(self) -> float:
         return statistics.median(np.diff(self.starts).tolist())
+
+    def seconds_of_steps(self, plan: LongStepPlan | None, steps: int) -> float:
+        """The time of ``steps`` steps, with the long ones of ``plan``."""
+        whole_s = self.seconds_per_step()
+        if plan is None or plan.count(steps).around == 0:
+            return steps * whole_s
+        assert self.problem is not None  # there is a plan only after the trial
+        assert self.step is not None
+        assert self.split is not None
+        assert self.states is not None
+        step, split = self.step, self.split
+        old, new = self.states
+        heat = plan.box.no_heat(self.problem.shape)
+        # What the solver does after a step is the same after a short one, so only the steps
+        # themselves differ.
+        apart_s = _seconds(lambda: step.advance(old, new, self.time_step_s))
+        box_s = _seconds(lambda: split.advance_box(old, new, self.time_step_s, heat))
+        around_s = _seconds(lambda: split.advance_around(old, new, self.time_step_s, heat))
+        count = plan.count(steps)
+        return (
+            count.whole * whole_s
+            + count.box * max(whole_s - apart_s + box_s, box_s)
+            + count.around * around_s
+        )
+
+
+def _seconds(function: Callable[[], object]) -> float:
+    """The median time of a few calls."""
+    times = []
+    for _ in range(TRIAL_PART_CALLS):
+        start = time.perf_counter()
+        function()
+        times.append(time.perf_counter() - start)
+    return statistics.median(times)
 
 
 class _InputWarnings:
@@ -1870,11 +1941,17 @@ class _TimedStep:
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
         trial = self._trial
         trial.starts.append(time.perf_counter())
+        trial.states = (old, new)
         if len(trial.starts) > TRIAL_STEPS:
             raise _TrialOver
         if len(trial.starts) == 1:
             trial.time_step_s = time_step_s
         return self._step.advance(old, new, time_step_s)
+
+    def split(self, box: CellBox) -> SplitStep | None:
+        # The trial ends long before the first long step, so the solver never uses it.
+        self._trial.split = split_step(self._step, box)
+        return self._trial.split
 
 
 def _estimate(
@@ -1920,6 +1997,12 @@ def _estimate(
     assert trial.problem is not None
     limiting = step_limit(trial.problem).material_id
     steps = _step_count(inputs.settings.end_time_s, trial.time_step_s)
+    # A plan is only there if the solver asked for the split, which it does for the same plan.
+    plan = (
+        None
+        if trial.split is None
+        else plan_long_steps(trial.problem, domain.domain.table.metal_ids)
+    )
     curves = len(inputs.thermocouples) + 1
     estimate = RunEstimate(
         cells=cells,
@@ -1928,11 +2011,8 @@ def _estimate(
         time_step_s=trial.time_step_s,
         time_steps=steps,
         limiting_material=None if limiting is None else domain.domain.table[limiting].material,
-        duration_s=steps
-        * (
-            trial.seconds_per_step()
-            + math.fsum(_observer_step_s(observer, domain.domain) for observer in observers)
-        ),
+        duration_s=trial.seconds_of_steps(plan, steps)
+        + steps * math.fsum(_observer_step_s(observer, domain.domain) for observer in observers),
     )
     _refuse_above(estimate, limits, inputs.settings)
     return estimate, trial.input_warnings

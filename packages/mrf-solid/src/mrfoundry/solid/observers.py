@@ -83,12 +83,17 @@ class ObservedStep:
     ``new`` of the last step holds its values until the ``finish`` of the observer returns.
     Values outside the domain have no meaning.
 
+    A run can take longer steps in the mold away from the metal (:mod:`mrfoundry.solid.long_steps`).
+    The metal and the mold next to it always hold the values of ``old`` and ``new``. The other mold
+    cells do so only where ``is_complete`` is true, and only in ``new``.
+
     Attributes:
         start_s: time at the start of the step.
         length_s: length of the step.
         end_s: time at its end, ``start_s + length_s`` up to rounding.
         old: the state at ``start_s``.
         new: the state at ``end_s``.
+        is_complete: whether ``new`` holds the values at ``end_s`` in every cell of the domain.
     """
 
     start_s: float
@@ -96,6 +101,7 @@ class ObservedStep:
     end_s: float
     old: ThermalState
     new: ThermalState
+    is_complete: bool = True
 
 
 @dataclass(frozen=True)
