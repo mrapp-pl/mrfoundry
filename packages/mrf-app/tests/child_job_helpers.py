@@ -20,6 +20,10 @@ from mrfoundry.workflow import (
 )
 
 
+def process_id(report: JobReport) -> int:
+    return os.getpid()
+
+
 def loaded_modules(report: JobReport) -> list[str]:
     return sorted(sys.modules)
 

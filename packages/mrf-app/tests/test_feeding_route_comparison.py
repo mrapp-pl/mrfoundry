@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _WAIT_TIMEOUT_S = 120.0
 _Boxes = tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...]
@@ -280,6 +280,7 @@ def test_the_app_compares_the_routes_as_the_command_does(
     assert _cells(panel.route_comparison_table) == shown
 
 
+@pytest.mark.real_child_process
 def test_equal_routes_are_not_confirmed_when_a_grid_has_a_warning(
     window: MainWindow, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -391,7 +392,6 @@ def test_risers_chosen_during_a_check_do_not_get_the_results_of_others(
     assert panel.route_comparison is None
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 @pytest.mark.parametrize("check_first", [True, False])
 def test_the_comparison_does_not_run_in_the_thread_of_the_window(
     window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check_first: bool

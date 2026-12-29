@@ -295,13 +295,19 @@ def dispose_window() -> Callable[["QApplication", "QWidget"], None]:
 
 
 @pytest.fixture
-def child_jobs_in_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+def child_jobs_in_thread(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Run the child process jobs of the window in its worker thread instead.
 
     A test can then replace a function that such a job calls, in
     :mod:`mrfoundry.app.child_jobs`; a child process would import the real one. Everything around
     the job stays real, but it cannot be canceled while it runs.
+
+    It also saves the start of a process for every job, which takes longer than most jobs of the
+    tests. A file that is about what the window shows uses it for all its tests; a test there that
+    needs the process, for example to cancel a job, is marked ``real_child_process``.
     """
+    if request.node.get_closest_marker("real_child_process") is not None:
+        return
     from mrfoundry.app import child_jobs
 
     class Report:

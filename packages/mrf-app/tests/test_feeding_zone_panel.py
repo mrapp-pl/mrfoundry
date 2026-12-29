@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.project import AnalysisWarning
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _WAIT_TIMEOUT_S = 120.0
 _SPACING_MM = 5.0
@@ -130,6 +130,7 @@ def test_stage_texts_exist_for_both_stages(window: MainWindow) -> None:
     assert window.stage_text(STAGE_ZONE_MODULI) != generic
 
 
+@pytest.mark.real_child_process
 def test_rows_markers_and_notes_after_the_job(analyzed: MainWindow) -> None:
     _find(analyzed)
     panel = _panel(analyzed)
@@ -213,7 +214,6 @@ def test_a_new_analysis_or_model_clears_panel_and_markers(analyzed: MainWindow) 
     assert not analyzed.find_hot_spots_action.isEnabled()
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_failed_job_shows_the_error_dialog_and_leaves_the_panel_empty(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -544,6 +544,7 @@ def test_buttons_follow_the_zones_the_selection_and_the_job(analyzed: MainWindow
     assert panel.routes_button.isEnabled()
 
 
+@pytest.mark.real_child_process
 def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     analyzed: MainWindow,
 ) -> None:
@@ -768,7 +769,6 @@ def _failed_convergence_dialogs(
     return shown
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_convergence_check_uses_the_chosen_number_of_threads(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -789,7 +789,6 @@ def test_the_convergence_check_uses_the_chosen_number_of_threads(
     assert _panel(analyzed).convergence is not None
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -810,7 +809,6 @@ def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check
     assert detail in shown[0][2]
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_other_convergence_errors_keep_the_general_error_text(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -826,7 +824,6 @@ def test_other_convergence_errors_keep_the_general_error_text(
     ]
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_cell_limit_text_of_the_convergence_check_is_translated(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1559,7 +1556,6 @@ def test_a_check_with_two_kinds_of_field_has_its_own_text(
     assert window.field_panel.warning_message(warning).startswith(start)
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_stored_warnings_come_first_and_the_same_text_once(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:

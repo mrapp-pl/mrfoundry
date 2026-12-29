@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.solidification_dialog import SolidificationDialog
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
 if _TESTS_DIRECTORY not in sys.path:
@@ -439,6 +439,7 @@ def test_a_run_shows_its_summary_all_warnings_and_its_file(
     assert opened == [bench.results]
 
 
+@pytest.mark.real_child_process
 def test_the_progress_is_shown_and_an_early_end_keeps_the_result(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -462,6 +463,7 @@ def test_the_progress_is_shown_and_an_early_end_keeps_the_result(
     assert "out.h5 was written" in dialog.message_label.text()
 
 
+@pytest.mark.real_child_process
 def test_a_cancel_asks_once_the_simulation_has_begun_and_leaves_no_file(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -486,6 +488,7 @@ def test_a_cancel_asks_once_the_simulation_has_begun_and_leaves_no_file(
     assert dialog.start_button.isEnabled()  # the estimate still holds
 
 
+@pytest.mark.real_child_process
 def test_a_cancel_of_the_preparation_does_not_ask(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -503,6 +506,7 @@ def test_a_cancel_of_the_preparation_does_not_ask(
     assert "Canceled." in dialog.message_label.text()
 
 
+@pytest.mark.real_child_process
 def test_a_cancel_during_the_save_comes_too_late(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -522,6 +526,7 @@ def test_a_cancel_during_the_save_comes_too_late(
     assert dialog.message_label.text() == "The results file out.h5 was written."
 
 
+@pytest.mark.real_child_process
 def test_the_window_does_not_close_during_a_job(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -565,6 +570,7 @@ def test_a_file_is_replaced_only_after_a_question(
     assert (bench.results.read_bytes() == OLD) is (answer == "No")
 
 
+@pytest.mark.real_child_process
 def test_a_file_made_during_the_run_is_kept_and_the_window_says_so(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -603,6 +609,7 @@ def test_a_changed_input_file_needs_a_new_estimate(
 @pytest.mark.parametrize(
     ("kind", "reason"), [("full", "not enough free disk space"), ("too large", "would need up to")]
 )
+@pytest.mark.real_child_process
 def test_a_failed_save_still_shows_the_summary(
     qapp: QApplication,
     dialog: SolidificationDialog,
@@ -633,6 +640,7 @@ def test_a_failed_save_still_shows_the_summary(
     assert not dialog.show_results_button.isEnabled()
 
 
+@pytest.mark.real_child_process
 def test_a_child_killed_during_the_save_leaves_it_open_whether_the_file_is_there(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -664,6 +672,7 @@ def test_a_run_does_not_start_when_the_project_goes_during_the_question(
     assert bench.results.read_bytes() == OLD
 
 
+@pytest.mark.real_child_process
 def test_a_job_that_ends_during_the_question_keeps_its_result(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -688,6 +697,7 @@ def test_a_job_that_ends_during_the_question_keeps_its_result(
     assert dialog.can_start
 
 
+@pytest.mark.real_child_process
 def test_a_second_run_begins_without_the_state_of_the_first(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -757,6 +767,7 @@ def test_a_missing_results_folder_is_named_before_the_run(
     assert "Nie znaleziono folderu gone, wybranego dla pliku" in dialog.message_label.text()
 
 
+@pytest.mark.real_child_process
 def test_a_results_folder_that_goes_during_the_run_is_named(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -797,6 +808,7 @@ def test_a_missing_project_is_named(
     assert "Nie znaleziono projektu cube.mrcast." in dialog.message_label.text()
 
 
+@pytest.mark.real_child_process
 def test_a_canceled_estimate_says_nothing_about_a_results_file(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any
 ) -> None:

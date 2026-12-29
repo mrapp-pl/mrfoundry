@@ -844,3 +844,14 @@ def test_child_jobs_can_be_imported_without_qt() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
     )
     assert completed.stdout.strip() == "[]"
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+def test_the_fixture_runs_a_job_in_this_process() -> None:
+    assert ChildJob(helpers.process_id, (), int)(_no_stage) == os.getpid()
+
+
+@pytest.mark.real_child_process
+@pytest.mark.usefixtures("child_jobs_in_thread")
+def test_the_marker_keeps_the_child_process() -> None:
+    assert ChildJob(helpers.process_id, (), int)(_no_stage) != os.getpid()
