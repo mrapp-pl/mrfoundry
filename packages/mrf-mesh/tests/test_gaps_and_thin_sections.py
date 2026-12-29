@@ -23,6 +23,7 @@ from mrfoundry.geometry.shells import find_shells, on_material_boundary
 from mrfoundry.mesh import (
     MIN_VOXELS_ACROSS_WALL,
     Alignment,
+    CellLimitError,
     GeneratedVoxelGrid,
     ReferencePlane,
     fill_check,
@@ -1020,12 +1021,16 @@ def test_a_proposal_the_alignment_cannot_take_is_not_an_error() -> None:
     assert not confirmed
 
 
-def test_the_warning_of_a_stopped_refinement_proposes_a_denser_grid() -> None:
-    # The cell limit stops the automatic spacing before the web has its voxels.
-    generated = generate_voxel_grid(_web(0.008, 0.012), max_cells=20_000)
-    edge = _proposed_edge_m(_thin_section_warning(generated))
-    assert edge == pytest.approx(0.002, rel=1e-5)
-    assert edge < generated.grid.max_spacing_m
+def test_the_warning_of_a_stopped_refinement_proposes_no_denser_grid() -> None:
+    # The cell limit stops the automatic spacing before the web has its voxels. The spacing of
+    # 2 mm that would give them is refused when it is given by hand (issue #2681).
+    web = _web(0.008, 0.012)
+    generated = generate_voxel_grid(web, max_cells=20_000)
+    assert "the cell limit does not allow a finer voxel spacing" in _thin_section_warning(generated)
+    assert generated.denser_spacing_m is None
+    assert generated.grid.max_spacing_m > 0.002
+    with pytest.raises(CellLimitError):
+        generate_voxel_grid(web, 0.002, max_cells=20_000)
 
 
 @pytest.mark.parametrize(

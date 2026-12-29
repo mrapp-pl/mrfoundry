@@ -179,7 +179,8 @@ def test_warnings_of_every_step_reach_the_record(warned: ToolContext, name: str)
     calculated = [logged_warning(warning) for warning in _expected(warned).warnings]
     assert imported
     assert calculated
-    assert list(record.warnings) == [*imported, *calculated, logged_warning(own)]
+    stored = logged_warning(own).model_copy(update={"from_project": True})
+    assert list(record.warnings) == [*imported, *calculated, stored]
 
 
 def test_zone_names_its_warnings(warned: ToolContext) -> None:

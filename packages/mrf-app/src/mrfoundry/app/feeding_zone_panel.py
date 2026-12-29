@@ -84,6 +84,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.analysis.stored_analysis import with_casting_named
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import advises_padding, measured_to_voxel_centers
 from mrfoundry.app.feeding_zone_rows import (
@@ -430,7 +431,9 @@ class FeedingZonePanel(QDockWidget):
         """
         self._analysis = analysis
         modulus = None if record is None else record.modulus
-        self._stored_warnings = tuple(without_old_volume_check(stored_warnings, modulus))
+        self._stored_warnings = with_casting_named(
+            without_old_volume_check(stored_warnings, modulus)
+        )
         self._old_field = measured_to_voxel_centers(record)
         self._convergence = None
         self._routes = None
@@ -1340,7 +1343,10 @@ class FeedingZonePanel(QDockWidget):
                 )
             )
         parts.append(
-            self.tr("The figures come from one computer only and are a rough guide. Continue?")
+            self.tr(
+                "Each figure comes from one computer only and is a rough guide: a slower computer "
+                "takes longer. Continue?"
+            )
         )
         return parts
 
