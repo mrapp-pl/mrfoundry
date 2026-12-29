@@ -48,7 +48,7 @@ the tool. The last line of every answer says that its sentences are not checked.
 """
 
 import re
-from collections.abc import Callable, Container, Iterator, Sequence
+from collections.abc import Callable, Container, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
@@ -473,17 +473,15 @@ def _typed_numbers(texts: Sequence[str]) -> frozenset[Decimal]:
     another unit than the shown one only adds digits: "1.2 cm" is not taken as 12 mm. For the same
     reason "1,250" counts as both numbers that it can mean. The newest text comes first.
     """
-
-    def numbers(text: str) -> Iterator[str]:
-        for match in _GROUPED_NUMBER_RE.finditer(text):
-            yield re.sub(r"\D", "", match[1]) + (match[3] or "")
-        for match in _TYPED_NUMBER_RE.finditer(text):
-            yield match[0]
-
-    found = (number for text in reversed(texts) for number in numbers(text))
-    return frozenset(
-        Decimal(number.replace(",", ".")) for number in islice(found, _MAX_TYPED_NUMBERS)
+    plain = (match[0] for text in reversed(texts) for match in _TYPED_NUMBER_RE.finditer(text))
+    grouped = (
+        re.sub(r"\D", "", match[1]) + (match[3] or "")
+        for text in reversed(texts)
+        for match in _GROUPED_NUMBER_RE.finditer(text)
     )
+    # Each with a limit of its own, so that neither pushes out the other.
+    found = (*islice(plain, _MAX_TYPED_NUMBERS), *islice(grouped, _MAX_TYPED_NUMBERS))
+    return frozenset(Decimal(number.replace(",", ".")) for number in found)
 
 
 class _Resolver:

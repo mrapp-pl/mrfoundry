@@ -1167,6 +1167,17 @@ def test_a_value_is_not_rounded_to_a_number_with_grouped_digits(number: str) -> 
     assert result.segments[0].text == "casting mass: 1250.4 kg"
 
 
+def test_a_table_of_grouped_digits_does_not_push_out_a_number() -> None:
+    table = "; ".join(f"2 {i:03}" for i in range(34))
+    result = resolve_answer(
+        "[[call-1:/casting_mass_kg]]",
+        log=_one("casting_mass_kg", 1250.4, "kg"),
+        wording=ENGLISH,
+        user_texts=["Is it more than 1250 kg?", f"And than these: {table}?"],
+    )
+    assert result.segments[0].text == "casting mass: 1250.4 kg"
+
+
 def test_a_number_with_a_comma_still_counts_as_a_decimal() -> None:
     result = resolve_answer(
         "[[call-1:/modulus_m]]",
