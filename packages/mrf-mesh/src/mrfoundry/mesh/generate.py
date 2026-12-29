@@ -134,6 +134,19 @@ the stated uncertainty ``u`` gets the same warning when more than the tolerated 
 the surface lies on sections thinner than ``t - u``
 (:func:`~mrfoundry.mesh.fill_check.sections_thinner_than`): the estimate shows no ridge there.
 
+More voxels than :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` across the wall do not
+change the search: it settles with that number, and then takes one step to ``t / N``. A search that
+aims at a larger ``N`` itself can end on a coarser grid, because its last try, on a coarser grid,
+confirms the estimate for one number and not for another.
+
+Finer than the wall needs. Four voxels across the wall settle its thickness, but the hot spots can
+need a finer grid. With ``refine_to_cells`` a settled grid of fewer cells is refined in one step to
+a grid of about that many. The thinnest wall is then the estimate of this finer grid, as for every
+grid that is returned: its error is smaller (3 % on average instead of 7 % in the 480 runs of
+``docs/measurements/data/thinnest-wall-2026-12-29``), and its stated uncertainty is that of its
+voxels. A thin wall that only the finer grid shows can have fewer than four voxels; the grid then
+has the warning about it and is not refined again. A search that did not settle keeps its grid.
+
 Sections without a ridge. On the grid of a settled pass a thinner section can have too few
 voxels to count as a hidden ridge, or none of its voxels is a local maximum. When the measure
 above finds one, of thickness ``t_1`` at the tolerated share, the passes go on once with
@@ -460,6 +473,8 @@ class GeneratedVoxelGrid:
         warnings: Resolution, estimate and cell-limit warnings (rule 11).
         wall_estimate: The estimate taken on :attr:`grid`, or ``None`` when the thickness
             was given or no voxel lies inside the solid.
+        refine_to_cells: The number of cells that the automatic spacing was refined to where
+            the wall needed fewer; ``None`` when that was not asked for.
         estimate_passes: The automatic-spacing passes, the last one being :attr:`grid`;
             empty for an explicit spacing or a given thickness.
         estimate_stable: Whether the automatic spacing settled; ``None`` when the spacing
@@ -509,6 +524,7 @@ class GeneratedVoxelGrid:
     surface_mesh: SurfaceMesh | None = dataclasses.field(default=None, compare=False, repr=False)
     denser_spacing_m: float | None = None
     denser_spacing_confirmed: bool | None = None
+    refine_to_cells: int | None = None
 
     @property
     def has_warnings(self) -> bool:
@@ -524,6 +540,7 @@ class GeneratedVoxelGrid:
             "requested_spacing_m": list(self.requested_spacing_m),
             "min_voxels_across_wall": self.min_voxels_across_wall,
             "max_cells": self.max_cells,
+            "refine_to_cells": self.refine_to_cells,
             "thinnest_wall_m": self.thinnest_wall_m,
             "thinnest_wall_source": self.thinnest_wall_source,
             "thinnest_wall_uncertainty_m": self.thinnest_wall_uncertainty_m,
@@ -1079,7 +1096,9 @@ def _auto_spacing(
         base = _auto_spacing(*common, MIN_VOXELS_ACROSS_WALL, padding_voxels, max_cells, parallel)
         if not base.stable:
             return base
-        return _refined_to(base, *common, min_voxels, padding_voxels, max_cells, parallel)
+        assert base.selected.estimate is not None  # a settled pass has an estimate
+        spacing = base.selected.estimate.thickness_m / min_voxels
+        return _refined_to(base, *common, spacing, padding_voxels, max_cells, parallel)
     extents = bounds[1] - bounds[0]
     # Together the two alignments can make the voxels half as long on the axis of a plane.
     planes_shape_voxels = alignment.bounding_box and bool(alignment.planes)
@@ -1237,19 +1256,18 @@ def _refined_to(
     fill_source: _FillSource,
     bounds: NDArray[np.float64],
     alignment: Alignment,
-    min_voxels: float,
+    spacing: float,
     padding_voxels: int,
     max_cells: int,
     parallel: int,
 ) -> _Refinement:
-    """The settled grid, or one finer grid with ``min_voxels`` voxels across the settled wall.
+    """The settled grid, or one finer grid of ``spacing`` with the estimate taken on it.
 
-    One step from the same wall whatever the number, so more voxels never give a coarser grid.
+    One step from the same settled grid whatever the spacing, so asking for more never gives a
+    coarser grid. A search that did not settle stays as it is, with its warning.
     """
     selected = settled.selected
-    assert selected.estimate is not None  # a settled pass has an estimate
-    spacing = selected.estimate.thickness_m / min_voxels
-    if selected.grid.max_spacing_m <= spacing * (1.0 + DISTANCE_FIELD_RTOL):
+    if not settled.stable or selected.grid.max_spacing_m <= spacing * (1.0 + DISTANCE_FIELD_RTOL):
         return settled
     layout, used = _fit_cell_limit(bounds, spacing, alignment, padding_voxels, max_cells)
     limited = used > spacing * (1.0 + COUNT_RTOL)
@@ -1262,7 +1280,6 @@ def _refined_to(
     if estimate is None:
         return settled
     fill = fill_source.check(filled, MIN_VOXELS_ACROSS_WALL * filled.grid.max_spacing_m)
-    index = len(settled.passes)
     record = EstimatePass(
         spacing_m=filled.grid.max_spacing_m,
         shape=filled.grid.shape,
@@ -1272,11 +1289,27 @@ def _refined_to(
         fill_check=fill,
         selected=True,
     )
+    index = len(settled.passes)
     return _Refinement(
         selected=_Pass(filled.grid, estimate, fill, spacing, used, limited, index),
         passes=(*(dataclasses.replace(p, selected=False) for p in settled.passes), record),
         stable=True,
     )
+
+
+def _spacing_for_cells(
+    bounds: NDArray[np.float64], alignment: Alignment, padding_voxels: int, cells: int
+) -> float | None:
+    """Spacing of a grid with about ``cells`` cells and no more, ``None`` when there is none."""
+    # The bounding box alone would have this many cells. With the padding there are more, and
+    # _fit_cell_limit goes back to the first grid that has few enough.
+    start = float(np.prod(np.cbrt(bounds[1] - bounds[0]))) / math.cbrt(cells)
+    if not (math.isfinite(start) and start > 0.0):
+        return None
+    try:
+        return _fit_cell_limit(bounds, start, alignment, padding_voxels, cells)[1]
+    except CellLimitError:
+        return None
 
 
 def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
@@ -1392,6 +1425,7 @@ def generate_voxel_grid(
     parallel: int = 1,
     locate_quality: bool = False,
     finer_possible: bool = True,
+    refine_to_cells: int | None = None,
 ) -> GeneratedVoxelGrid:
     """Generate a voxel grid of a closed surface mesh (see the module docstring).
 
@@ -1418,6 +1452,10 @@ def generate_voxel_grid(
             other field of the result is the same as without it.
         finer_possible: ``False`` when a limit of the caller allows no finer spacing than the
             given one: no warning then advises it, as when ``max_cells`` sets the spacing.
+        refine_to_cells: For the automatic spacing: refine a grid that needs fewer cells for its
+            thinnest wall up to about this many, padding included ("Finer than the wall needs"
+            in the module docstring). An integer, at least 1. It has no effect on a given spacing
+            and never takes the grid above ``max_cells``.
 
     Returns:
         The grid with its generation parameters, thinnest wall and warnings.
@@ -1462,6 +1500,10 @@ def generate_voxel_grid(
     parallel = _integer(parallel, "parallel")
     if parallel < 1:
         raise ValueError("parallel must be at least 1")
+    if refine_to_cells is not None:
+        refine_to_cells = _integer(refine_to_cells, "refine_to_cells")
+        if refine_to_cells < 1:
+            raise ValueError("refine_to_cells must be at least 1")
     fill_source = _FillSource.of(surface_mesh)
     corners = fill_source.triangles_m.reshape(-1, 3)
     bounds = np.stack([corners.min(axis=0), corners.max(axis=0)])
@@ -1474,6 +1516,11 @@ def generate_voxel_grid(
     stable: bool | None = None
     fill: FillCheck | None = None
     filled: MaterialFill | None = None
+
+    finest_m: float | None = None
+    if refine_to_cells is not None and spacing_m is None:
+        cells = min(refine_to_cells, max_cells)
+        finest_m = _spacing_for_cells(bounds, alignment, padding_voxels, cells)
 
     if spacing_m is not None:
         mode: SpacingMode = "explicit"
@@ -1504,6 +1551,8 @@ def generate_voxel_grid(
                 f"{min_voxels_across_wall!r} m is not a usable voxel spacing (it must be "
                 "positive and finite)"
             )
+        if finest_m is not None:
+            target = min(target, finest_m)
         requested = _isotropic(target)
         layout, used = _fit_cell_limit(bounds, target, alignment, padding_voxels, max_cells)
         if used > target * (1.0 + COUNT_RTOL):
@@ -1521,6 +1570,17 @@ def generate_voxel_grid(
             max_cells,
             parallel,
         )
+        if finest_m is not None and not refinement.selected.limited:
+            refinement = _refined_to(
+                refinement,
+                fill_source,
+                bounds,
+                alignment,
+                finest_m,
+                padding_voxels,
+                max_cells,
+                parallel,
+            )
         selected = refinement.selected
         grid, estimate, passes = selected.grid, selected.estimate, refinement.passes
         fill = selected.fill
@@ -1539,6 +1599,8 @@ def generate_voxel_grid(
         fill = fill_source.check(filled, thin)
     # A grid at the cell limit cannot be refined, so no warning may advise that.
     finer_possible = finer_possible and finer_spacing_possible(warnings)
+    if finest_m is not None and refine_to_cells is not None and refine_to_cells >= max_cells:
+        finer_possible = finer_possible and grid.max_spacing_m > finest_m * (1.0 + COUNT_RTOL)
     uncertainty: float | None = None
     if estimate is not None:
         source = "estimated"
@@ -1695,6 +1757,7 @@ def generate_voxel_grid(
         surface_mesh=surface_mesh,
         denser_spacing_m=denser,
         denser_spacing_confirmed=confirmed,
+        refine_to_cells=refine_to_cells,
     )
 
 

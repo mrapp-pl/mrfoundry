@@ -54,7 +54,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -110,6 +110,7 @@ from mrfoundry.workflow.model_import import (
 )
 
 __all__ = [
+    "ANALYSIS_GRID_CELLS",
     "ANALYSIS_STEP_NAME",
     "DISTANCE_FIELD_ARRAYS",
     "DISTANCE_REFERENCE_ARRAY",
@@ -129,6 +130,20 @@ __all__ = [
     "read_distance_field",
     "run_distance_analysis",
 ]
+
+ANALYSIS_GRID_CELLS: Final = 4_000_000
+"""Cells that the automatic grid of the analysis uses even where the thinnest wall needs fewer.
+
+A software parameter, not a physical constant: a compromise between hot spots found and run time.
+Against a grid of 8 million cells, 480 runs of 80 invented castings missed hot spots in 37 with four
+voxels across the wall alone, in 17 with 2 million cells and in 2 with 4 million
+(``docs/measurements/data/thinnest-wall-2026-12-29``). Castings with many hot spots of nearly the
+same size can need more; the warning about unresolved maxima then says so.
+
+It counts the cells around the casting. A solidification run has a budget of its own, which is
+smaller and holds the mold too, because its cost grows much faster with the cells: it does not use
+this number.
+"""
 
 ANALYSIS_STEP_NAME = "analysis"
 """Name of the provenance step recorded by :func:`run_distance_analysis`."""
@@ -245,7 +260,11 @@ def analyze_casting_model(
         report_stage(STAGE_GRID_GENERATION)
     start = time.perf_counter()
     generated = generate_voxel_grid(
-        mesh, spacing_m, thinnest_wall_m=thinnest_wall_m, parallel=parallel
+        mesh,
+        spacing_m,
+        thinnest_wall_m=thinnest_wall_m,
+        parallel=parallel,
+        refine_to_cells=ANALYSIS_GRID_CELLS,
     )
     grid_s = time.perf_counter() - start
     if report_stage is not None:
