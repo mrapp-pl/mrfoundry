@@ -104,6 +104,11 @@ high, as a second body: ``A`` is 800 cm2, as for the fused 100 x 100 x 150 mm bl
 bodies included, is described in :mod:`mrfoundry.mesh.surface_attribution`, "Internal
 surface".
 
+Two bodies that touch along a curved face get facets that do not match, and slits stay open between
+them. For a model from a STEP file the error of the facets is known, and gaps up to
+:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m` wide count as contact (issue #2673). For
+other models no gap does, and :mod:`mrfoundry.analysis.closed_gaps` gives a warning.
+
 Warnings (rule 11)
 ------------------
 
@@ -143,6 +148,11 @@ Warnings (rule 11)
   (:data:`MODULUS_FOR_RISER_UNKNOWN_QUANTITY`).
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
+* The region has surface in gaps between two bodies that count as contact (see "Internal
+  surface"), and with it the modulus would be lower by more than the tolerance
+  :data:`~mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE`. The warning gives the area and
+  that modulus (:data:`MODULUS_CONTACT_GAPS_QUANTITY`), also where no other surface is left and
+  the modulus is undefined.
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
   cooling surface (:func:`mrfoundry.mesh.surface_attribution.unknown_bodies_warning`).
 * The region has no voxel, or touches no casting surface: the modulus is undefined
@@ -241,9 +251,9 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.core.limit_text import percent_above_limit_text
-from mrfoundry.core.units import format_significant, m_to_mm
+from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_gap_m
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.fill_check import (
     FINER_NOT_POSSIBLE,
@@ -271,6 +281,7 @@ __all__ = [
     "CASTING_NAME",
     "CASTING_REGION",
     "MAX_SURFACE_SAMPLES",
+    "MODULUS_CONTACT_GAPS_QUANTITY",
     "MODULUS_FOR_RISER_UNKNOWN_QUANTITY",
     "MODULUS_METHOD",
     "MODULUS_METHOD_VERSION",
@@ -299,6 +310,7 @@ __all__ = [
     "region_modulus",
     "region_reference_volume_m3",
     "shape_factor_modulus_m",
+    "surface_contact_gap_m",
     "union_reference_volume_m3",
     "volume_deviation_warning",
     "with_least_riser_modulus",
@@ -395,6 +407,12 @@ MODULUS_FOR_RISER_UNKNOWN_QUANTITY: Final = "modulus_for_riser_unknown"
 feeding zone with too much metal that has no voxel (:func:`without_riser_modulus`). Its value is
 the share of that metal, and its range ends at
 :data:`~mrfoundry.mesh.fill_check.VOLUME_DEVIATION_RTOL`."""
+
+MODULUS_CONTACT_GAPS_QUANTITY: Final = "modulus_with_contact_gaps"
+"""Quantity of the warning that surface in gaps between two bodies counts as contact, because the
+gaps are no wider than the error of the tessellation. Its value is the modulus with that surface,
+which holds when the gaps are real, and the lower end of its range is the modulus of the result (no
+range where that is undefined, because the region has no other surface)."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
@@ -603,7 +621,9 @@ def region_modulus(
     _check_reference_volume(reference_volume_m3)
     label_array = checked_labels(grid, labels)
     if attribution is None:
-        attribution = attribute_labels(grid, label_array, surface)
+        attribution = attribute_labels(
+            grid, label_array, surface, contact_gap_m=surface_contact_gap_m(surface)
+        )
     if volumes is None:
         volumes = attribute_volume(grid, label_array, surface)
     count = int(np.count_nonzero(label_array == region))
@@ -668,7 +688,9 @@ def _region_moduli(
     numbers = [_region_number(region) for region in regions]
     label_array = checked_labels(grid, labels)
     if attribution is None:
-        attribution = attribute_labels(grid, label_array, surface)
+        attribution = attribute_labels(
+            grid, label_array, surface, contact_gap_m=surface_contact_gap_m(surface)
+        )
     if not numbers:
         return ()
     if volumes is None:
@@ -817,6 +839,9 @@ def _region_result(
     for warning in (coarse_samples_warning(attribution), unknown_bodies_warning(attribution)):
         if warning is not None:
             warnings.append(warning)
+    gap_warning = _contact_gap_warning(name, volume, cooling, attribution, region)
+    if count > 0 and gap_warning is not None:
+        warnings.append(gap_warning)
     if volumes.fallback is not None:
         warnings.append(_counted_volume_warning(volumes.fallback))
     warnings.extend(
@@ -843,6 +868,49 @@ def _region_result(
         volume_method=volumes.method,
         volume_fallback=volumes.fallback,
         warnings=tuple(warnings),
+    )
+
+
+def surface_contact_gap_m(surface: SurfaceMesh | ArrayLike) -> float:
+    """Width up to which a gap between two bodies of ``surface`` counts as contact for the modulus:
+    :func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`, and 0 for bare triangles."""
+    return contact_gap_m(surface) if isinstance(surface, SurfaceMesh) else 0.0
+
+
+def _contact_gap_warning(
+    name: str, volume_m3: float, cooling_m2: float, attribution: SurfaceAttribution, region: int
+) -> RuleWarning | None:
+    """The warning that surface in narrow gaps counts as contact (rule 11), or ``None``."""
+    gap_m2 = attribution.contact_gap_area_by_label_m2.get(region, 0.0)
+    if gap_m2 <= 0.0 or gap_m2 / (cooling_m2 + gap_m2) <= UNRESOLVED_SURFACE_TOLERANCE:
+        return None
+    open_m = volume_m3 / (cooling_m2 + gap_m2)
+    with_gaps = format_significant(m_to_mm(open_m), 4)
+    valid_range = None
+    result = (
+        f"it has no other surface, so its modulus is undefined; if the gaps are real, it is "
+        f"{with_gaps} mm"
+    )
+    if cooling_m2 > 0.0:
+        given_m = volume_m3 / cooling_m2
+        valid_range = ValidityRange(min=given_m, max=math.inf, unit="m")
+        given = format_significant(m_to_mm(given_m), 4)
+        result = (
+            f"if the gaps are real, the modulus of {given} mm is too large: with that surface it "
+            f"is {with_gaps} mm"
+        )
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=MODULUS_CONTACT_GAPS_QUANTITY,
+        value=open_m,
+        valid_range=valid_range,
+        message=(
+            f"{format_significant(m2_to_cm2(gap_m2), 3)} cm2 of the surface of {name} lies in gaps "
+            f"at most {format_significant(m_to_mm(attribution.contact_gap_m), 2)} mm wide between "
+            f"bodies, no wider than the error of the facets of this model; they count as contact, "
+            f"so this surface is not in the cooling area; {result}; bodies that touch are better "
+            f"joined into one in the CAD program"
+        ),
     )
 
 

@@ -102,6 +102,7 @@ from mrfoundry.analysis.modulus import (
     RegionModulus,
     _region_moduli,
     shape_factor_modulus_m,
+    surface_contact_gap_m,
     with_least_riser_modulus,
     without_riser_modulus,
 )
@@ -347,7 +348,9 @@ def attribute_zones_and_blocks(
     rest = max((spot.zone for spot in analysis.hot_spots), default=0) + 1
     blocks[(blocks == 0) & (analysis.zones != 0)] = rest
     labels = (analysis.zones, blocks)
-    zone_surface, block_surface = attribute_label_arrays(grid, labels, surface)
+    zone_surface, block_surface = attribute_label_arrays(
+        grid, labels, surface, contact_gap_m=surface_contact_gap_m(surface)
+    )
     zone_volumes, block_volumes = attribute_volumes(grid, labels, surface)
     return ZonesAndBlocks(blocks, zone_surface, block_surface, zone_volumes, block_volumes)
 

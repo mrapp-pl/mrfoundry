@@ -26,8 +26,9 @@ _DIGITS: Final = 4
 def separate_bodies_line(mesh: SurfaceMesh, warning_codes: Collection[str]) -> str | None:
     """The line for a model of more than one separate body, or ``None``.
 
-    Bodies that touch or overlap count as one. The shells are those kept with ``mesh``, so they are
-    not searched again.
+    Bodies that touch or overlap count as one, also where the tessellation of a STEP file left a gap
+    between them (:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`). The shells are those
+    kept with ``mesh``, so they are not searched again.
 
     Args:
         mesh: The casting model.
@@ -37,6 +38,7 @@ def separate_bodies_line(mesh: SurfaceMesh, warning_codes: Collection[str]) -> s
     from mrfoundry.geometry import ImportWarningCode
     from mrfoundry.geometry.separate_bodies import metal_bodies
     from mrfoundry.geometry.shells import count_shells, find_shells, overlapping_shells
+    from mrfoundry.geometry.surface_mesh import contact_gap_m
 
     # The shells are known, so most models end here at once.
     if count_shells(mesh) < 2 or not mesh.is_watertight:
@@ -44,7 +46,9 @@ def separate_bodies_line(mesh: SurfaceMesh, warning_codes: Collection[str]) -> s
     # The import has searched the overlaps and kept them with the shells.
     overlap = ImportWarningCode.OVERLAPPING_SHELLS in warning_codes
     bodies = metal_bodies(
-        mesh, overlapping=overlapping_shells(mesh, find_shells(mesh)) if overlap else ()
+        mesh,
+        overlapping=overlapping_shells(mesh, find_shells(mesh)) if overlap else (),
+        contact_gap_m=contact_gap_m(mesh),
     )
     if not bodies:
         return None

@@ -57,6 +57,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
@@ -1392,6 +1393,27 @@ class FieldPanel(QDockWidget):
                 share=share,
                 modulus=self.mm(given_m) if given_m is not None else "?",
                 joined=self.mm(warning.value),
+            )
+        if warning.quantity == MODULUS_CONTACT_GAPS_QUANTITY and warning.value:
+            given_m = warning.valid_min
+            if not given_m:
+                return self.tr(
+                    "All of the surface here lies in gaps between bodies that are no wider than "
+                    "the error of the facets of this model. They count as contact, so there is no "
+                    "cooling area and no modulus. If the gaps are real, the solidification modulus "
+                    "is {with_gaps} mm. Join bodies that touch into one in the CAD program."
+                ).format(with_gaps=self.mm(warning.value))
+            share = self.number(f"{100.0 * (1.0 - warning.value / given_m):.1f}")
+            return self.tr(
+                "{share} % of the surface lies in gaps between bodies that are no "
+                "wider than the error of the facets of this model. They count as contact, so this "
+                "surface is not in the cooling area. If the gaps are real, the solidification "
+                "modulus of {modulus} mm is too large: with that surface it is {with_gaps} mm. "
+                "Join bodies that touch into one in the CAD program."
+            ).format(
+                share=share,
+                modulus=self.mm(given_m),
+                with_gaps=self.mm(warning.value),
             )
         counted = volume_count_reason((warning,))
         if counted is not None:

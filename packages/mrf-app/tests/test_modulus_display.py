@@ -15,6 +15,7 @@ from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -540,6 +541,41 @@ def test_the_panel_gives_both_moduli_of_a_casting_with_closed_gaps(
     )
     expected = text.format(share="20.0", modulus=panel.mm(0.01), joined=panel.mm(0.0125))
     assert expected in panel.warnings_text()
+
+
+@pytest.mark.gui
+def test_the_panel_gives_both_moduli_of_a_casting_with_gaps_that_count_as_contact(
+    qapp: "QApplication", polish: None
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = FieldPanel()
+    warning = AnalysisWarning(
+        code="low_confidence",
+        message="x",
+        quantity=MODULUS_CONTACT_GAPS_QUANTITY,
+        value=0.01,
+        valid_min=0.0125,
+    )
+    panel.set_result(_shown(_record(warnings=[warning])))
+    text = _translated(
+        "{share} % of the surface lies in gaps between bodies that are no wider "
+        "than the error of the facets of this model. They count as contact, so this surface is "
+        "not in the cooling area. If the gaps are real, the solidification modulus of {modulus} "
+        "mm is too large: with that surface it is {with_gaps} mm. Join bodies that touch into "
+        "one in the CAD program."
+    )
+    expected = text.format(share="20.0", modulus=panel.mm(0.0125), with_gaps=panel.mm(0.01))
+    assert expected in panel.warnings_text()
+    # A region whose whole surface lies in such gaps has no modulus, so the warning has no range.
+    panel.set_result(_shown(_record(warnings=[warning.model_copy(update={"valid_min": None})])))
+    text = _translated(
+        "All of the surface here lies in gaps between bodies that are no wider than the error of "
+        "the facets of this model. They count as contact, so there is no cooling area and no "
+        "modulus. If the gaps are real, the solidification modulus is {with_gaps} mm. Join bodies "
+        "that touch into one in the CAD program."
+    )
+    assert text.format(with_gaps=panel.mm(0.01)) in panel.warnings_text()
 
 
 _DEVIATION_WARNING = (

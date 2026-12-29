@@ -288,6 +288,8 @@ def _body_parts(
     joined = joined_surface(given)
     if not arrays or joined is None or _reaches_out_of(grid, joined[0]):
         return ()
+    # Bodies with a gap that counts as contact for the cooling area stay apart here: each keeps
+    # its own metal in the voxels that they share.
     return body_parts(grid, arrays, joined[0])
 
 

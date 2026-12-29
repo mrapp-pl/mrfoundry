@@ -44,6 +44,9 @@ with two differences:
   voxel center happens to fall into the slit. Without those places 1 to 4 % of the cooling area was
   missing from the sum for a neck of 10 to 35 mm radius in its hole, at 1.25 and 0.6 mm voxels.
 
+Gaps that already count as contact in the cooling area
+(:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`) are left out: their surface is not in it.
+
 A face at a gap that two overlapping bodies share is missed: for each copy the other one is the
 nearest surface, and it does not face it. The other side of the gap counts.
 
@@ -71,6 +74,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.geometry.material_surface import MaterialSurface, material_surface
 from mrfoundry.geometry.shells import find_shells
+from mrfoundry.geometry.surface_mesh import contact_gap_m
 from mrfoundry.mesh.fill_check import (
     OPPOSITE_FACE_ANGLE_RAD,
     SAMPLES_PER_VOXEL_FACE,
@@ -147,6 +151,7 @@ def closed_gap_area_m2(
         return 0.0
     edge_m = min(grid.spacing_m)
     shell_of_face = structure.face_shell
+    contact_m = contact_gap_m(surface_mesh)
     pairs, areas, closed = [], [], []
     for found in _points_facing_shells(
         surface_mesh,
@@ -159,7 +164,7 @@ def closed_gap_area_m2(
     ):
         own, other = shell_of_face[found.face], shell_of_face[found.opposite]
         pairs.append(np.minimum(own, other) * len(structure.shells) + np.maximum(own, other))
-        areas.append(found.area_m2)
+        areas.append(np.where(found.distance_m > contact_m, found.area_m2, 0.0))
         # All of these points lie on the surface of the material.
         boundary = _Boundary(found.points, found.face, None)
         closed.append(_neighborhood_flags(grid, found.points, boundary).without_outside)
@@ -181,6 +186,8 @@ class _FacingPoints:
     """Triangle of the other shell nearest to it."""
     area_m2: NDArray[np.float64]
     """Area each point stands for."""
+    distance_m: NDArray[np.float64]
+    """Distance to that triangle."""
 
 
 def _points_facing_shells(
@@ -253,7 +260,9 @@ def _points_facing_shells(
                 (distance_m <= contact_m) | (np.abs(height_m) >= limit * distance_m)
             )
         if hit.any():
-            yield _FacingPoints(points[hit], face[hit], opposite[hit], area_m2[hit])
+            yield _FacingPoints(
+                points[hit], face[hit], opposite[hit], area_m2[hit], distance_m[hit]
+            )
 
 
 def _rows_by_shell(structure: ShellStructure, surface: MaterialSurface) -> list[NDArray[np.int64]]:
