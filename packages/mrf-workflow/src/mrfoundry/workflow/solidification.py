@@ -1173,9 +1173,9 @@ def prepare_solidification(
         for body in bodies
     ]
 
-    def fitting_m() -> float | None:
+    def fitting_m(which: Sequence[DomainBody] = domain_bodies) -> float | None:
         return fitting_spacing_m(
-            domain_bodies,
+            which,
             mesh.bounds_m,
             sand_thickness_m=given.sand_thickness_m,
             open_tops=open_tops,
@@ -1223,7 +1223,17 @@ def prepare_solidification(
         # Without the traceback, which would keep the arrays of the first attempt.
         too_large = error.with_traceback(None)
     if too_large is not None:
-        grid = _coarser_grid(mesh, grid, too_large, fitting_m(), limits)
+        metal = [body for body in domain_bodies if body.category.is_metal]
+        without_m = fitting_m(metal)
+        # A core or chill is cut off at the end of the mold, but its whole box has to fit.
+        long = [
+            body.name
+            for body in domain_bodies
+            if not body.category.is_metal
+            and without_m is not None
+            and ((with_m := fitting_m([*metal, body])) is None or with_m > without_m)
+        ]
+        grid = _coarser_grid(mesh, grid, too_large, fitting_m(), limits, long)
         domain = domain_on(grid)
     _require_free_open_tops(domain, inputs.outer)
     _require_contacts(domain.domain, given)
@@ -1300,9 +1310,14 @@ def _require_two_voxels_across_wall(grid: GeneratedVoxelGrid, reason: str, remed
     left_text, least_text = outside_limit_texts(
         left, MIN_VOXELS_LEFT_ACROSS_WALL, side="below", value_spec=".2g"
     )
+    estimated = ""
+    if grid.thinnest_wall_source == "estimated":
+        estimated = " (an estimate)"
+        remedy += ", and give thinnest_wall_m if you know the wall"
     raise CellLimitError(
         f"{reason}, and the finest spacing that fits, {grid.grid.max_spacing_m:.3g} m, leaves "
-        f"only {left_text} voxels across the thinnest wall of {wall_m:.3g} m, where an automatic "
+        f"only {left_text} voxels across the thinnest wall of {wall_m:.3g} m{estimated}, where an "
+        "automatic "
         f"spacing needs at least {least_text} (a spacing_m that you give is used all the same); "
         f"{remedy}"
     )
@@ -1314,17 +1329,24 @@ def _coarser_grid(
     error: CellLimitError,
     spacing_m: float | None,
     limits: RunLimits,
+    long_bodies: Sequence[str],
 ) -> GeneratedVoxelGrid:
     """The grid of ``spacing_m`` in place of ``first``, refused with ``error`` for the cell limit.
 
     The thinnest wall is the one found on ``first``: a coarser grid shows it less well. The
     warnings say that the limit set the spacing (rule 11), and those of the coarser grid advise no
     finer one.
+
+    ``long_bodies`` are the bodies other than metal without which a finer spacing would fit.
     """
     # What is too large stays in the message: it can be a body whose length unit is wrong.
     reason, _, remedy = str(error).partition("; ")
     remedy = remedy.replace("use a coarser spacing, less", "use less")
     remedy = remedy.removeprefix("use a coarser spacing, ")
+    names = ", ".join(repr(name) for name in long_bodies)
+    if long_bodies:
+        reason = f"the box of {names} is too large for max_cells={limits.max_cells}"
+        remedy = f"cut {names} to the region around the casting"
     if spacing_m is None:
         raise CellLimitError(f"{reason}, and no voxel spacing fits; {remedy}")
     wall_m = first.thinnest_wall_m
@@ -1335,8 +1357,15 @@ def _coarser_grid(
         max_cells=limits.max_cells,
         finer_possible=False,
     )
+    grid = replace(grid, thinnest_wall_source=first.thinnest_wall_source)
     _require_two_voxels_across_wall(grid, reason, remedy)
     limit = f"the cell limit of {limits.max_cells} cells for the casting with its mold"
+    because = "; "
+    if long_bodies:
+        because = (
+            f", because of the size of {names}: cut to the region around the casting for a finer "
+            "one; without that "
+        )
     wanted_m, used_m = max(first.requested_spacing_m), grid.grid.max_spacing_m
     limited = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
@@ -1344,8 +1373,8 @@ def _coarser_grid(
         value=used_m,
         valid_range=ValidityRange(min=0.0, max=wanted_m, unit="m"),
         message=(
-            f"{limit} forces a voxel spacing of {used_m:.6g} m instead of {wanted_m:.6g} m; "
-            "a finer one is not possible for this model"
+            f"{limit} forces a voxel spacing of {used_m:.6g} m instead of {wanted_m:.6g} m"
+            f"{because}a finer one is not possible for this model"
         ),
     )
     # The wall comes from the first grid, so whether it is reliable does too.
@@ -1360,7 +1389,6 @@ def _coarser_grid(
         grid,
         spacing_mode="auto",
         requested_spacing_m=first.requested_spacing_m,
-        thinnest_wall_source=first.thinnest_wall_source,
         thinnest_wall_uncertainty_m=first.thinnest_wall_uncertainty_m,
         warnings=(limited, *on_wall, *grid.warnings),
     )

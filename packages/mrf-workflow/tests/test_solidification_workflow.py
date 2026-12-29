@@ -2400,6 +2400,28 @@ def test_a_long_core_can_set_the_spacing(max_cells: int) -> None:
     assert automatic.domain.domain.spacing_m == given.domain.domain.spacing_m
 
 
+def test_a_core_that_makes_the_grid_coarser_is_named() -> None:
+    long = box((0.02, 0.02, -1.5), (0.08, 0.08, 1.5))
+    core = MoldAssemblyBody("long core", BodyRole.CORE, long, "fictitious_core")
+    materials = by_id(
+        *MATERIALS.values(), mold("fictitious_core"), contact(500.0, "fictitious_core")
+    )
+    changes: dict[str, Any] = {"bodies": [core], "materials": materials}
+    prepared = _automatic(PLATE.mesh, 60_000, **changes)
+    (limited,) = [w for w in prepared.warnings if w.quantity == "spacing_m"]
+    assert "because of the size of 'long core': cut to the region around" in limited.message
+    with pytest.raises(CellLimitError, match=r"'long core' is too large.*; cut 'long core' to"):
+        _automatic(PLATE.mesh, 20_000, **changes)
+
+
+def test_the_refusal_says_that_the_wall_is_an_estimate() -> None:
+    with pytest.raises(CellLimitError, match=r"an estimate.*; .* give thinnest_wall_m if"):
+        _automatic(PLATE.mesh, 1_000)
+    with pytest.raises(CellLimitError) as caught:
+        _automatic(PLATE.mesh, 1_000, thinnest_wall_m=0.02)
+    assert "estimate" not in str(caught.value)
+
+
 def test_a_spacing_with_exactly_two_voxels_is_named() -> None:
     with pytest.raises(CellLimitError, match=r"a spacing of 0\.0101 m would fit"):
         prepare_solidification(
@@ -2424,8 +2446,10 @@ def test_the_line_of_two_voxels_holds_where_the_casting_alone_reaches_the_limit(
 
 def test_the_run_at_the_cell_limit_advises_no_finer_grid() -> None:
     limits = RunLimits(max_cells=2_000)
-    run = run_solidification(PLATE.mesh, inputs(spacing_m=None), limits=limits)
+    settings = RunSettings(end_time_s=200.0, stop_when_solid=True)
+    run = run_solidification(PLATE.mesh, inputs(spacing_m=None, settings=settings), limits=limits)
     messages = [w.message for w in run.warnings]
+    assert "heated_mold_layer_voxels" in {w.quantity for w in run.warnings}
     assert any("a finer one is not possible" in message for message in messages)
     assert not any("Try voxels" in message for message in messages)
 
