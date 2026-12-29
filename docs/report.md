@@ -353,7 +353,10 @@ page = render_solidification_page(
   from a surface mesh.
 - A run does not know the warnings of reading the models of the risers, chills and other bodies. Put
   them into `run.warnings` first, as `mrf solidify` does.
-- Inputs that do not belong to the run are refused where the run records them.
+- Inputs that contradict the record of the run are refused. The surfaces of the bodies and the values
+  of the materials are not compared: the page shows those that the run recorded.
+- For a casting that is cut at a plane of symmetry, the page says that the volumes are those of the
+  part that was simulated.
 - The page can name the foundry profile, the project and the bodies. Look at it before you pass it on.
 
 ## PDF (draft)

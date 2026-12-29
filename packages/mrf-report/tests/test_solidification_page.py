@@ -33,6 +33,7 @@ from mrfoundry.solid import (
     PrescribedTemperature,
     RunSettings,
     Side,
+    SymmetryPlane,
     Thermocouple,
 )
 from mrfoundry.workflow import create_project_from_import, import_casting_model
@@ -68,6 +69,7 @@ UNITS = {
     "solid_fraction": "1",
     "thermal_conductivity_w_per_m_k": "W/(m*K)",
     "heat_transfer_coefficient_w_per_m2_k": "W/(m2*K)",
+    "moisture_mass_fraction": "1",
 }
 
 
@@ -132,13 +134,14 @@ def _alloy(*changes: dict[str, Any], model: str = "cp_latent") -> ResolvedMateri
 MELTING = _entry("melting_temperature_k", 800.0)
 
 
-def _mold(name: str = SAND, **density: Any) -> ResolvedMaterial:
+def _mold(name: str = SAND, *extra: dict[str, Any], **density: Any) -> ResolvedMaterial:
     return _material(
         name,
         [
             _entry("density_solid_kg_per_m3", 1000.0, at_temperature_k=300.0, **density),
             _entry("specific_heat_j_per_kg_k", _flat(100.0)),
             _entry("thermal_conductivity_w_per_m_k", _flat(10.0)),
+            *extra,
         ],
         kind="mold",
     )
@@ -494,8 +497,8 @@ def test_a_measurement_without_a_key_shows_its_record() -> None:
                 _entry("density_liquid_kg_per_m3", 900.0, at_temperature_k=900.0),
                 _entry("solidus_temperature_k", 750.0),
             ),
-            {"solidus_temperature_k"},
             set(),
+            {"solidus_temperature_k"},
         ),
         (
             _alloy(
@@ -523,12 +526,119 @@ def test_the_material_values_are_those_the_solver_used(
     shown = set(re.findall(r"<code>Fake_(\w+)</code>", table))
     given = {resolved.entry.prop for resolved in alloy.entries.values()}
     keys = {key.removeprefix("Fake_") for key in run.result.source_keys}
-    assert shown == given - not_used - only_checked
-    assert shown | only_checked == given & keys
+    checked = set(re.findall(r"\(only checked\)</td>.*?<code>Fake_(\w+)</code>", table))
+    assert checked == only_checked
+    assert shown == given - not_used
+    assert shown - checked == (given & keys) - only_checked
     # The rest is named, with the element of a composition.
-    noted = re.findall(r"Also given, but not calculated with: (.*?)\.</p>", table)
+    noted = re.findall(r"Also given, but not used: (.*?)\.</p>", table)
     names = set(re.findall(r"<code>(\w+)(?: C)?</code>", noted[0] if noted else ""))
-    assert names == not_used | only_checked
+    assert names == not_used
+
+
+def test_the_moisture_of_the_sand_is_shown_as_checked() -> None:
+    """A dry sand switches off a warning, so the solver counts its source."""
+    dry = _entry("moisture_mass_fraction", 0.0)
+    assembly = _assembly()
+    assembly["materials"][SAND] = _mold(SAND, dry)
+    assembly["materials"][IRON] = _mold(IRON, dry)
+    inputs = _inputs(**assembly, settings=RunSettings(end_time_s=1.0))
+    run = run_solidification(CUBE, inputs, now=NOW)
+    assert "Fake_moisture_mass_fraction" in run.source_keys
+    out = render_solidification_section(inputs, run)
+    assert _row(out, "moisture, mass fraction (only checked)")[0] == "0.0"
+    assert out.count("Also given, but not used: <code>moisture_mass_fraction</code>") == 1
+
+
+def test_a_foundry_value_and_a_draft_profile_are_named(
+    simple: tuple[SolidificationInputs, SolidificationRun],
+) -> None:
+    inputs, run = simple
+    recorded = run.result.provenance["materials"]
+    changed = [
+        {
+            **given,
+            "entries": [
+                {**entry, "layer": "user", "overrides": entry} for entry in given["entries"]
+            ],
+        }
+        for given in recorded
+    ]
+    run = dataclasses.replace(
+        run,
+        result=dataclasses.replace(
+            run.result, provenance={**run.result.provenance, "materials": changed}
+        ),
+        provenance={**run.provenance, "profile": {"id": "fake", "revision": 3, "draft": True}},
+    )
+    out = render_solidification_section(inputs, run)
+    entries = sum(len(given["entries"]) for given in recorded)
+    text = "data of the foundry or the user, in place of a public value"
+    assert out.count(text) == entries
+    assert _row(out, "Materials from")[0].endswith("foundry profile fake revision 3, a draft")
+
+
+def test_a_cut_casting_is_named_and_the_settings_are_shown(
+    simple: tuple[SolidificationInputs, SolidificationRun],
+) -> None:
+    middle = [(low + high) / 2 for low, high in zip(LOW, HIGH, strict=True)]
+    half = _box([middle[0], LOW[1], LOW[2]], HIGH)
+    inputs = _inputs(
+        settings=RunSettings(
+            end_time_s=100.0, output_times_s=(1.0, 90.0), time_step_s=0.05, stop_when_solid=True
+        ),
+        sand_thickness_m=((0.0, 0.02), (0.02, 0.02), (0.02, 0.02)),
+        outer=OuterConditions(sides={Side.X_MIN: SymmetryPlane()}),
+        thinnest_wall_m=0.02,
+        mold_type="green_sand",
+    )
+    run = run_solidification(half, inputs, now=NOW)
+    out = render_solidification_section(inputs, run)
+    note = "the volumes are those of the part that was simulated"
+    assert note in out
+    assert note not in render_solidification_section(*simple)
+    assert _row(out, "minimum x") == ["plane of symmetry", GIVEN]
+    assert _row(out, "Output times") == [
+        "1 s, 90 s (those after the end of the run were not reached)",
+        GIVEN,
+    ]
+    assert _row(out, "Time step asked for") == ["0.05 s", GIVEN]
+    assert _row(out, "Safety factor of the time step")[0].startswith("not used")
+    assert _row(out, "Thinnest wall given") == ["20 mm", GIVEN]
+    assert _row(out, "Thinnest wall of the casting") == ["20 mm (given)"]
+    assert _row(out, "Mold type") == ["green_sand", GIVEN]
+    assert _row(out, "Voxels that were solid and melted again") == [str(run.result.remelted_cells)]
+    remelted = dataclasses.replace(run, result=dataclasses.replace(run.result, remelted_cells=5))
+    out = render_solidification_section(inputs, remelted)
+    assert _row(out, "Voxels that were solid and melted again") == ["5"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "name"),
+    [
+        ({"up": (0.0, 0.0, -1.0)}, "up"),
+        ({"mold_above_open_top_m": 0.01}, "mold_above_open_top_m"),
+        ({"bodies": ()}, "open_top"),
+    ],
+)
+def test_the_inputs_of_another_open_top_are_refused(
+    full: tuple[SolidificationInputs, SolidificationRun], changes: dict[str, Any], name: str
+) -> None:
+    inputs, run = full
+    # The length of the direction does not matter.
+    render_solidification_section(dataclasses.replace(inputs, up=(0.0, 0.0, 3.0)), run)
+    with pytest.raises(ValueError, match=f"{name} differs"):
+        render_solidification_section(dataclasses.replace(inputs, **changes), run)
+
+
+def test_the_safety_factor_of_the_run_is_accepted_and_another_one_is_not() -> None:
+    inputs = _inputs(settings=RunSettings(end_time_s=1.0, safety_factor=0.3))
+    run = run_solidification(CUBE, inputs, now=NOW)
+    out = render_solidification_section(inputs, run)
+    assert _row(out, "Safety factor of the time step") == ["0.3", GIVEN]
+    other = dataclasses.replace(inputs, settings=RunSettings(end_time_s=1.0, safety_factor=0.4))
+    with pytest.raises(ValueError, match=r"settings\.safety_factor differs"):
+        render_solidification_section(other, run)
 
 
 def test_a_material_value_has_its_unit_range_and_origin(
@@ -606,7 +716,19 @@ def test_a_wall_that_was_not_found_and_a_step_without_a_limit_are_named(
         ({"mold_temperature_k": None}, "mold_temperature_k"),
         ({"spacing_m": None}, "spacing_m"),
         ({"materials": None}, "materials"),
+        ({"pour_temperature_k": SourcedValue(1000.0, ("Other2000",))}, "pour_temperature_k"),
+        ({"mold_type": "other"}, "mold_type"),
+        ({"thinnest_wall_m": 0.04}, "thinnest_wall_m"),
         ({"settings": RunSettings(end_time_s=2.0)}, "settings.end_time_s"),
+        ({"settings": RunSettings(end_time_s=500.0)}, "settings.stop_when_solid"),
+        (
+            {"settings": RunSettings(500.0, output_times_s=(1.0,), stop_when_solid=True)},
+            "settings.output_times_s",
+        ),
+        (
+            {"settings": RunSettings(500.0, time_step_s=0.01, stop_when_solid=True)},
+            "settings.time_step_s",
+        ),
         ({"outer": OuterConditions({Side.X_MIN: Adiabatic()})}, "outer"),
         ({"thermocouples": (Thermocouple("a", (0.0, 0.0, 0.0)),)}, "thermocouples"),
         ({"bodies": (MoldAssemblyBody("a", BodyRole.RISER, RISER_MESH),)}, "bodies"),
@@ -660,7 +782,10 @@ def test_the_model_file_comes_from_the_run_of_a_project(tmp_path: Path) -> None:
     ]
     given = _page(inputs, run, model_unit_assumed=False, model_sha256=imported.sha256)
     assert "assumed" not in _row(given, "Input length unit")[0]
-    assert "not known whether" in _row(_page(inputs, run), "Input length unit")[0]
+    assert "not stated here whether" in _row(_page(inputs, run), "Input length unit")[0]
+    assert _page(inputs, run, model_sha256=imported.sha256.upper()) == _page(inputs, run)
+    without = dataclasses.replace(inputs, alloy_id=None)
+    assert _row(_page(without, run), "Alloy") == [ALLOY, "from the project"]
     with pytest.raises(ValueError, match="another model file: sha256 differs"):
         _page(inputs, run, model_sha256="f" * 64)
 

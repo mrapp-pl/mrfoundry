@@ -83,6 +83,7 @@ PROPERTY_WORDS: Final[Mapping[str, str]] = {
     "specific_heat_j_per_kg_k": "specific heat",
     "thermal_conductivity_w_per_m_k": "thermal conductivity",
     "heat_transfer_coefficient_w_per_m2_k": "heat transfer coefficient",
+    "moisture_mass_fraction": "moisture, mass fraction",
 }
-"""The material properties that a run can calculate with, in the order they are shown, by their
-name in ``mrfoundry.core.materials.PROPERTY_CATALOG``."""
+"""The material properties that a run can calculate with or check, in the order they are shown,
+by their name in ``mrfoundry.core.materials.PROPERTY_CATALOG``."""

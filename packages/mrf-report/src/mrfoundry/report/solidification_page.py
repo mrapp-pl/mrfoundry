@@ -106,6 +106,9 @@ def render_solidification_page(
 def _model(run: SolidificationRun, **given: str | float | None) -> dict[str, Any]:
     """What the caller or the run knows about the model file; ``None`` for what neither does."""
     recorded = run.provenance["model"] or {}
+    sha256 = given["sha256"]
+    if isinstance(sha256, str) and recorded:  # some programs print a hash in capitals
+        given["sha256"] = sha256.lower()
     for name, value in given.items():
         if recorded and value is not None and value != recorded[name]:
             raise ValueError(f"the run was made with another model file: {name} differs")
@@ -121,7 +124,7 @@ def _model_rows(model: Mapping[str, Any], *, unit_assumed: bool | None) -> list[
     else:
         length_unit = _length_unit(unit, model["scale_to_m"], assumed=bool(unit_assumed))
     if unit is not None and unit_assumed is None:
-        length_unit += "; not known whether the unit was given or assumed"
+        length_unit += "; not stated here whether this unit was assumed"
     return [
         ("Model file", _NOT_KNOWN if path is None else f"<code>{_e(path)}</code>"),
         ("Model file SHA-256", _NOT_KNOWN if sha256 is None else f"<code>{_e(sha256)}</code>"),

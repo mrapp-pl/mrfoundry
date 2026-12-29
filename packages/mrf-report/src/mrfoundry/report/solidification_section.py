@@ -13,9 +13,9 @@ also in minutes. The temperatures in the tables of a material stay in K. Inputs 
 are shown exactly, results are rounded to six significant digits.
 
 A value without a source reads ``TODO(source)``, and one that is not known is named as not known.
-The properties that the solver calculates with are those of :func:`_is_used`; a test compares them
-with the source keys that the solver returns. Every text from the inputs, the warnings and the
-sources goes through :func:`~mrfoundry.report.html.escape_bidi_closed`.
+The properties that the solver calculates with or only checks are those of :func:`_use`; a test
+compares them with the source keys that the solver returns. Every text from the inputs, the warnings
+and the sources goes through :func:`~mrfoundry.report.html.escape_bidi_closed`.
 
 Importing this module loads the solver, so the package does not import it (#2690).
 """
@@ -61,8 +61,13 @@ _GIVEN: Final = "given for this run"
 _NOT_SOLID: Final = "<strong>not known: not all of it was solid at the end of the run</strong>"
 _NO_VOXEL: Final = "<strong>not known: the body has no voxel</strong>"
 
+_ONLY_CHECKED: Final = " (only checked)"
+
 _MINUTES_FROM_S: Final = 60.0
 """A shorter time is shown in seconds alone."""
+
+_ROUNDING_RTOL: Final = 1e-9
+"""Relative difference of two numbers that is only rounding. A numerical parameter."""
 
 _AXES: Final = ("x", "y", "z")
 
@@ -100,8 +105,9 @@ def render_solidification_section(inputs: SolidificationInputs, run: Solidificat
 
     Raises:
         ValueError: The run was not made with ``inputs``: its record has another value for one of
-            them. The record does not hold every input (for example the safety factor of the time
-            step), so not every mix-up is found: the caller must pass the inputs of the run.
+            them. The surfaces of the bodies and the values of the materials are not compared; the
+            section shows those of the record. So not every mix-up is found: the caller must pass
+            the inputs of the run.
     """
     _check_same_run(inputs, run)
     parts = [
@@ -132,6 +138,8 @@ def render_solidification_section(inputs: SolidificationInputs, run: Solidificat
         "<h3>Limits of the model</h3>",
         _bullets((*run.result.assumptions, *_LEFT_OUT)),
         "<h3>Source keys of the run</h3>",
+        '<p class="note">Those of the two temperatures and of the materials. The source of a '
+        "condition on an outer side is in the table of the conditions.</p>",
         f"<p>{_keys(run.source_keys)}</p>",
         "</section>",
     ]
@@ -187,9 +195,29 @@ def _check_same_run(inputs: SolidificationInputs, run: SolidificationRun) -> Non
         pairs.append((f"{name}_k", given is not None, used[name]["origin"] == "caller"))
         if given is not None:
             pairs.append((f"{name}_k", float(given.value), used[name]["value_k"]))
+            keys = [key for key in given.source_keys if not is_placeholder_key(key)]
+            pairs.append((f"{name}_k", list(dict.fromkeys(keys)), used[name]["source_keys"]))
+    if inputs.up is not None and used["up"] is not None:
+        pairs.append(("up", True, _same_direction(_plain(inputs.up), used["up"])))
+    # The end time shortens a longer step, and then the factor is not the one asked for.
+    step = run.result.time_step
+    if settings.time_step_s is not None:
+        asked_s = min(settings.time_step_s, settings.end_time_s)
+        pairs.append(("settings.time_step_s", asked_s, step.time_step_s))
+    elif settings.safety_factor is not None and step.time_step_s < settings.end_time_s:
+        same = math.isclose(settings.safety_factor, step.safety_factor, rel_tol=_ROUNDING_RTOL)
+        pairs.append(("settings.safety_factor", True, same))
     for name, value, recorded in pairs:
         if value != recorded:
             raise ValueError(f"the run was not made with these inputs: {name} differs")
+
+
+def _same_direction(given: Sequence[float], unit_vector: Sequence[float]) -> bool:
+    length = math.hypot(*given)
+    return all(
+        math.isclose(a / length, b, rel_tol=_ROUNDING_RTOL, abs_tol=_ROUNDING_RTOL)
+        for a, b in zip(given, unit_vector, strict=True)
+    )
 
 
 def _plain(value: Any) -> Any:
@@ -263,6 +291,12 @@ def _bodies_table(run: SolidificationRun) -> str:
         ),
         print_split=3,
     )
+    sides = run.result.provenance["outer"]["sides"].values()
+    if any(side["kind"] == "symmetry_plane" for side in sides):
+        table += (
+            '<p class="note">A side of the model is a plane of symmetry: the volumes are those of '
+            "the part that was simulated, not of the whole casting.</p>"
+        )
     if all(region.last_solidification_time_s is not None for region in run.regions):
         return table
     return (
@@ -319,7 +353,7 @@ def _inputs_table(inputs: SolidificationInputs, run: SolidificationRun) -> str:
         _optional(
             "Output times",
             settings.output_times_s or None,
-            lambda times: _listed(_time(float(at)) for at in times),
+            lambda times: _output_times(times, run.result.end_time_s),
             "not given: only the end of the run",
         ),
         _optional("Time step asked for", settings.time_step_s, _seconds, "not given"),
@@ -333,6 +367,12 @@ def _inputs_table(inputs: SolidificationInputs, run: SolidificationRun) -> str:
         ),
     ]
     return _header_table(("Input", "Value", "Source"), ((_e(row[0]), *row[1:]) for row in rows))
+
+
+def _output_times(times_s: Sequence[float], end_s: float) -> str:
+    """The times in seconds alone, because a list with minutes would read as more times."""
+    later = " (those after the end of the run were not reached)" if times_s[-1] > end_s else ""
+    return f"{_listed(_seconds(float(at)) for at in times_s)}{later}"
 
 
 def _optional(label: str, value: Any, show: Any, otherwise: str) -> _InputRow:
@@ -467,38 +507,51 @@ def _materials(run: SolidificationRun) -> str:
     """The values of every material of the run, from the record of the solver."""
     note = (
         '<p class="note">These are the materials that the run used, with the values it calculated '
-        "with. A table over temperature is interpolated between its points and never extrapolated."
-        "</p>"
+        "with. A value marked as only checked does not change the calculated times. A table over "
+        "temperature is interpolated between its points and never extrapolated.</p>"
     )
-    return note + "".join(_material(given) for given in run.result.provenance["materials"])
+    sands = {
+        entry.material for entry in run.result.domain.table.entries if entry.category == "sand"
+    }
+    return note + "".join(
+        _material(given, is_sand=given["id"] in sands)
+        for given in run.result.provenance["materials"]
+    )
 
 
-def _is_used(prop: str, material: Mapping[str, Any]) -> bool:
-    """Whether the solver calculates with this property.
+def _use(prop: str, material: Mapping[str, Any], *, is_sand: bool) -> str | None:
+    """How the solver uses this property: ``""`` when it calculates with it, a remark for the label
+    when it only checks it, ``None`` when it does not read it.
 
     The liquid density only converts a solid fraction by volume. The liquidus and the solidus set
     the solidification times of an alloy described by its enthalpy; for any other alloy they are
-    only compared with the temperatures at which it freezes.
+    only compared with the temperatures at which it freezes. The moisture of a sand only decides
+    about a warning.
     """
     if prop == "density_liquid_kg_per_m3":
-        return any(entry.get("basis") == "volume" for entry in material["entries"])
+        by_volume = any(entry.get("basis") == "volume" for entry in material["entries"])
+        return "" if by_volume else None
     if prop in ("liquidus_temperature_k", "solidus_temperature_k"):
-        return material.get("thermal_model") == "enthalpy"
-    return prop in PROPERTY_WORDS
+        return "" if material.get("thermal_model") == "enthalpy" else _ONLY_CHECKED
+    if prop == "moisture_mass_fraction":
+        return _ONLY_CHECKED if is_sand else None
+    return "" if prop in PROPERTY_WORDS else None
 
 
-def _material(material: Mapping[str, Any]) -> str:
+def _material(material: Mapping[str, Any], *, is_sand: bool) -> str:
     order = list(PROPERTY_WORDS)
-    used = sorted(
-        (entry for entry in material["entries"] if _is_used(entry["property"], material)),
-        key=lambda entry: order.index(entry["property"]),
-    )
-    others = [entry for entry in material["entries"] if entry not in used]
+    uses = [
+        (entry, _use(entry["property"], material, is_sand=is_sand)) for entry in material["entries"]
+    ]
+    others = [entry for entry, use in uses if use is None]
     table = _header_table(
         ("Property", "Value", "Source", "Validity range"),
         (
-            (_e(PROPERTY_WORDS[entry["property"]]), *_value(entry), _entry_range(entry))
-            for entry in used
+            (_e(PROPERTY_WORDS[entry["property"]] + use), *_value(entry), _entry_range(entry))
+            for entry, use in sorted(
+                ((entry, use) for entry, use in uses if use is not None),
+                key=lambda item: order.index(item[0]["property"]),
+            )
         ),
     )
     what = material["kind"]
@@ -507,7 +560,7 @@ def _material(material: Mapping[str, Any]) -> str:
     unused = ""
     if others:
         names = ", ".join(f"<code>{_e(_name(entry))}</code>" for entry in others)
-        unused = f'<p class="note">Also given, but not calculated with: {names}.</p>'
+        unused = f'<p class="note">Also given, but not used: {names}.</p>'
     return (
         f"<h4><code>{_e(material['id'])}</code>: {_e(what)}</h4>"
         f'<p class="note">{_e(material["description"])}</p>{table}{unused}'
