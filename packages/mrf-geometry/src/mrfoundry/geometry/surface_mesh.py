@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cached_property
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -41,6 +41,7 @@ __all__ = [
     "ImportWarningCode",
     "SurfaceMesh",
     "check_surface_mesh",
+    "contact_tolerance_m",
 ]
 
 PLAUSIBLE_DIAGONAL_RANGE_M: Final = ValidityRange(min=1e-3, max=10.0, unit="m")
@@ -49,6 +50,47 @@ PLAUSIBLE_DIAGONAL_RANGE_M: Final = ValidityRange(min=1e-3, max=10.0, unit="m")
 A software sanity limit, not a physical constant: a model outside this range was most
 likely imported with the wrong length unit (for example millimeters read as meters).
 """
+
+
+CONTACT_FRACTION: Final = 1e-6
+"""Contact tolerance (:func:`contact_tolerance_m`) of a model near the origin, as a fraction of its
+bounding-box diagonal: far below any wall a casting model has. A numerical tolerance, not a physical
+constant."""
+
+# Contact tolerance in float32 steps (2^-23) of the largest coordinate. An STL file rounds every
+# coordinate by up to half a step, so a corner moves by up to 0.87 steps and two faces that touched
+# come up to 1.7 steps apart. The value is about twice that: the bodies measured for issue #2825
+# needed 2 steps, up to 100 m from the origin. A numerical tolerance, not a physical constant.
+_CONTACT_FLOAT32_STEPS: Final = 4.0
+
+# Largest contact tolerance, as a fraction of the bounding-box diagonal: a model with exact
+# coordinates kilometers away keeps its walls and gaps. A model of 0.2 m reaches it about 400 m from
+# the origin, where the coordinates of an STL file are only good to about 0.05 mm. A numerical
+# tolerance, not a physical constant.
+_MAX_CONTACT_FRACTION: Final = 1e-3
+
+
+def contact_tolerance_m(points_m: NDArray[np.float64]) -> float:
+    """Distance below which two surfaces of a model count as touching.
+
+    :data:`CONTACT_FRACTION` of the bounding-box diagonal, or :data:`_CONTACT_FLOAT32_STEPS` steps
+    of the single-precision numbers of an STL file at the largest coordinate, where that is more:
+    for a model more than about two diagonals from the origin (issue #2825). It is about 5
+    micrometers at 10 m, and never more than :data:`_MAX_CONTACT_FRACTION` of the diagonal.
+
+    The precision of the source is not known here, so this holds for every model: also in one with
+    exact coordinates, a gap below the tolerance is closed. A text file with fewer digits than a
+    single-precision number has, such as seven significant digits, can round by more than this.
+
+    Args:
+        points_m: The vertices of the model, shape ``(..., 3)``.
+    """
+    points = points_m.reshape(-1, 3)
+    low, high = points.min(axis=0), points.max(axis=0)
+    step_m = float(np.finfo(np.float32).eps) * float(max(np.abs(low).max(), np.abs(high).max()))
+    diagonal_m = float(np.linalg.norm(high - low))
+    rounding_m = min(_CONTACT_FLOAT32_STEPS * step_m, _MAX_CONTACT_FRACTION * diagonal_m)
+    return max(CONTACT_FRACTION * diagonal_m, rounding_m)
 
 
 class ImportWarningCode(StrEnum):
@@ -132,6 +174,13 @@ class SurfaceMesh:
         _validate_arrays(self.vertices_m, self.faces)
         # The dataclass is frozen; make the arrays read-only too. The constructor takes
         # ownership of the arrays it is given.
+        self.vertices_m.setflags(write=False)
+        self.faces.setflags(write=False)
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # Deep copies and ordinary pickles lose the flag. Without it, results that are kept with the
+        # mesh are not used again (find_shells), as in the child processes of the app (#2894).
+        self.__dict__.update(state)
         self.vertices_m.setflags(write=False)
         self.faces.setflags(write=False)
 
@@ -219,6 +268,11 @@ class SurfaceMesh:
     def diagonal_m(self) -> float:
         """Length of the bounding-box diagonal."""
         return float(np.linalg.norm(self.extent_m))
+
+    @property
+    def contact_tolerance_m(self) -> float:
+        """Distance below which two surfaces count as touching (:func:`contact_tolerance_m`)."""
+        return contact_tolerance_m(self.vertices_m)
 
     @cached_property
     def is_watertight(self) -> bool:

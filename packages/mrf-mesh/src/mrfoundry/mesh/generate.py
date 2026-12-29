@@ -82,7 +82,7 @@ From an estimate on a grid with largest voxel edge ``h`` the next spacing is
   any spacing, so the search ended at the cell limit (issue #2571: two overlapping blocks
   with a longest edge of 120 mm took 99 million cells). The fill check still reports it, and
   the thinnest wall is then not determined. Two faces count as one within the offset of the
-  test points (``_INSIDE_OFFSET_FRACTION`` in :mod:`mrfoundry.geometry.shells`). Faces a
+  test points (:func:`~mrfoundry.geometry.surface_mesh.contact_tolerance_m`). Faces a
   little farther apart, by design or by rounding far from the origin, and thin overlaps are
   still searched for, up to the cell limit. The unresolved share itself does not tell whether
   to go on: a wall can stay lost for several passes, with a rising share, before one brings

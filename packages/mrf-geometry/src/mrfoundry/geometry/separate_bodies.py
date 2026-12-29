@@ -7,7 +7,7 @@ label exactly when they bound the same piece:
 
 1. **Shells that meet.** Two shells whose surfaces cross or touch, at a face, an edge or a
    point, are one body. Surfaces closer than the contact tolerance
-   (:data:`~mrfoundry.geometry.material_surface.CONTACT_FRACTION` of the bounding-box diagonal)
+   (:func:`~mrfoundry.geometry.surface_mesh.contact_tolerance_m`)
    count as touching, as in :mod:`.material_surface`.
 2. **Shells inside each other.** The groups of step 1 do not touch, so each lies wholly inside
    or wholly outside every shell of another group. A group with material around it belongs to
@@ -32,7 +32,6 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.geometry.material_surface import CONTACT_FRACTION
 from mrfoundry.geometry.shells import (
     ShellStructure,
     _box_pairs,
@@ -79,7 +78,7 @@ def separate_bodies(
         return np.zeros(len(mesh.faces), dtype=np.int64)
     triangles = mesh.triangles_m
     diagonal_m = mesh.diagonal_m
-    contact_m = CONTACT_FRACTION * diagonal_m
+    contact_m = mesh.contact_tolerance_m
     shells = [
         _ShellGeometry(
             mesh.vertices_m,
