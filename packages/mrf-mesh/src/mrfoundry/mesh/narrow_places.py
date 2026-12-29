@@ -24,18 +24,21 @@ around the edge or the corner.
 holds no other surface, no thinner place begins, and nearly all starts of a thick casting end here.
 Elsewhere it shrinks until it is free, and the start is kept when the ball then reaches an opposite
 face. From an edge or a corner a ball also turns while it shrinks, until it touches the surface at
-one more point, because the nearest face can lie at an angle to the mean normal. Where another part
-of the surface cuts the ball over the two ends of a line, that part takes the place of the end
+one more point, because the nearest face can lie at an angle to the mean normal; the line to that
+point also moves to where the two triangles are closest, as at two grooves that cross. Where another
+part of the surface cuts the ball over the two ends of a line, that part takes the place of the end
 nearer to it, and the line gets shorter: so the search slides to the narrowest place between two
 round faces, such as crossing bores. The starts are taken in batches, and a place found lowers the
 limit for the batches after it, so a large mesh with many narrow places costs little more than one
-without.
+without. A wide ball can meet another surface before that of a much thinner place beside it, so
+after every find the search is repeated for places half as thick.
 
 Every result passes the test of the ball, so a wrong start can miss a place but cannot invent one.
 
 **Limits.** The place has to be reachable from a start: between two round faces that both have few
 triangles, or under a corner whose nearest face lies more than about 60 degrees off its mean normal,
-it can be missed. A pin or a rib lower than it is wide is narrow only near its foot, where no start
+it can be missed. So can the crossing of two sharp, slender grooves, which lies between the samples
+of a long edge. A pin or a rib lower than it is wide is narrow only near its foot, where no start
 lies: it can go unnamed, and so do raised letters and small pips, which are no walls. The faces of a
 wall that tapers get a line where a start lies, not at the thin end. Where bodies overlap, the faces
 of one inside the other still cut the balls, so a thinner place there can go unnamed, or a thicker
@@ -209,16 +212,27 @@ def _closest_on(points: NDArray[np.float64], triangles: NDArray[np.float64]) -> 
 def _off_the_edge(
     points: NDArray[np.float64], triangles: NDArray[np.float64], length_m: NDArray[np.float64]
 ) -> NDArray[np.float64]:
-    """Points on triangles, moved a little toward the middle of their triangle.
+    """Points on triangles, moved a little away from the edges they lie on, into the triangle.
 
     The test of the material boundary steps off the triangle at a right angle. From the tip of a
-    sharp notch or core corner that step ends in the metal behind the other face.
+    sharp notch or core corner that step ends in the metal behind the other face. The way goes at a
+    right angle to the edge: toward the middle of a long triangle it would hardly leave the edge.
     """
-    way = triangles.mean(axis=1) - points
-    distance = np.linalg.norm(way, axis=1)
-    distance[distance == 0.0] = 1.0
-    share = np.minimum(0.5 * BALL_TOLERANCE * length_m / distance, 0.5)
-    moved: NDArray[np.float64] = points + share[:, None] * way
+    normal = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    step = 0.5 * BALL_TOLERANCE * length_m
+    way = np.zeros_like(points)
+    for k in range(3):
+        start, edge = triangles[:, k], triangles[:, (k + 1) % 3] - triangles[:, k]
+        aside = np.cross(normal, edge)
+        size = np.linalg.norm(aside, axis=1)
+        size[size == 0.0] = 1.0
+        aside /= size[:, None]
+        # Not beyond half the way to the opposite corner.
+        step = np.minimum(step, 0.5 * _dot(triangles[:, (k + 2) % 3] - start, aside))
+        way += (_dot(points - start, aside) < step)[:, None] * aside
+    size = np.linalg.norm(way, axis=1)
+    size[size == 0.0] = 1.0
+    moved: NDArray[np.float64] = points + (step / size)[:, None] * way
     return moved
 
 
@@ -407,10 +421,36 @@ def _shrinking(surface: _Surface, starts: _Starts, limit_m: float, least_m: floa
         old = radius[active]
         radius[active] = np.minimum(new, old)
         active = active[radius[active] < old * (1.0 - _SETTLED)]
-    line = end - starts.points
-    turned = _dot(line, starts.inward) > starts.least_cosine * np.linalg.norm(line, axis=1)
-    row = np.flatnonzero(turned)  # false without an end
-    return _Lines(starts.points[row], starts.triangle[row], end[row], triangle[row])
+    row = np.flatnonzero(np.isfinite(end[:, 0]))
+    starts = starts.of(row)
+    lines = _Lines(starts.points, starts.triangle, end[row], triangle[row])
+    parts = []
+    for one in (lines, _shortest(surface, lines)):
+        line = one.end - one.start
+        inside = _dot(line, starts.inward) > starts.least_cosine * np.linalg.norm(line, axis=1)
+        parts.append(one.of(inside))
+    return _Lines.join(parts)
+
+
+def _shortest(surface: _Surface, lines: _Lines) -> _Lines:
+    """The lines moved to the shortest distance between the two triangles they end on.
+
+    Two edges that cross each other are close at one point only, and no start needs to lie there.
+    """
+    start, end = lines.start.copy(), lines.end.copy()
+    first, second = surface.triangles[lines.start_triangle], surface.triangles[lines.end_triangle]
+    active = np.arange(len(start))
+    length = lines.length
+    for _ in range(_SLIDE_ROUNDS):
+        if len(active) == 0:
+            break
+        start[active] = _closest_on(end[active], first[active])
+        end[active] = _closest_on(start[active], second[active])
+        new = np.linalg.norm(end[active] - start[active], axis=1)
+        shorter = new < length[active] * (1.0 - _SETTLED)
+        length[active] = new
+        active = active[shorter]
+    return _Lines(start, lines.start_triangle, end, lines.end_triangle)
 
 
 def _free(surface: _Surface, lines: _Lines, limit_m: float, least_m: float) -> _Lines:
@@ -460,6 +500,24 @@ def narrowest_place(
     if not limit_m > 0.0:
         return None
     surface = _Surface(surface_mesh, threads)
+    place: NarrowPlace | None = None
+    found = _narrowest_below(surface, surface_mesh, limit_m, inward_normals, on_boundary)
+    while found is not None:
+        place = found
+        # A wide ball can meet another surface before the one of a much thinner place beside it.
+        limit_m = 0.5 * place.thickness_m
+        found = _narrowest_below(surface, surface_mesh, limit_m, inward_normals, on_boundary)
+    return place
+
+
+def _narrowest_below(
+    surface: _Surface,
+    surface_mesh: SurfaceMesh,
+    limit_m: float,
+    inward_normals: NDArray[np.float64],
+    on_boundary: BoundaryTest | None,
+) -> NarrowPlace | None:
+    """The narrowest place that balls as wide as the limit find."""
     starts = _starts(surface_mesh, inward_normals, limit_m)
     least_m = max(surface_mesh.contact_tolerance_m, limit_m * _SETTLED**2)
     order = np.random.default_rng(0).permutation(len(starts.points))

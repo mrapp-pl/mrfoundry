@@ -192,8 +192,12 @@ def test_a_small_square_pin_is_found_at_the_middle_of_its_faces(height_m: float)
     assert place.thickness_m == pytest.approx(0.01, rel=1e-6)
 
 
-def test_a_raised_mark_is_no_narrow_place() -> None:
-    assert place_in(on_a_block(0.002, 0.001), 0.03) is None
+@pytest.mark.parametrize("pose", POSES)
+def test_a_raised_mark_is_no_narrow_place(pose: tuple[float, float, float]) -> None:
+    mesh = on_a_block(0.002, 0.001)
+    turn = trimesh.transformations.euler_matrix(*pose)  # type: ignore[no-untyped-call]
+    turned_mesh = SurfaceMesh.from_arrays(mesh.vertices_m @ turn[:3, :3].T, mesh.faces)
+    assert place_in(turned_mesh, 0.03) is None
 
 
 def prism(
@@ -232,6 +236,61 @@ def test_the_metal_between_the_roots_of_two_grooves_that_do_not_face_each_other_
     assert place is not None
     assert place.thickness_m == pytest.approx(0.005, rel=1e-3)
     assert place.center_m[:2] == pytest.approx((0.042, 0.0515), abs=1e-5)
+
+
+def crossed_grooves(length_m: float, half_width_m: float, at_m: float) -> SurfaceMesh:
+    """A block, 60 x 50 mm in section, with a V groove along its upper face and one across its
+    lower face. Their roots pass each other 2 mm apart above ``at_m``."""
+    # Listed by hand: the section across the long groove at both ends and at the cross groove.
+    low, high = at_m - half_width_m, at_m + half_width_m
+    middle, root, tip = 0.03, 0.026, 0.024
+    left, right = middle - half_width_m, middle + half_width_m
+    points = [
+        *(
+            (x, y, z)
+            for x in (0.0, length_m)
+            for y, z in ((left, 0.05), (middle, root), (right, 0.05))
+        ),
+        *((x, y, 0.05) for x in (0.0, length_m) for y in (0.0, 0.06)),
+        *(
+            (x, y, z)
+            for y in (0.0, 0.06)
+            for x, z in ((0.0, 0.0), (low, 0.0), (at_m, tip), (high, 0.0), (length_m, 0.0))
+        ),
+    ]
+    a0, a1, a2, b0, b1, b2, c0, c1, d0, d1 = range(10)
+    e = list(range(10, 15))
+    f = list(range(15, 20))
+    faces = [
+        *((a0, b0, b1), (a0, b1, a1), (a1, b1, b2), (a1, b2, a2)),  # the long groove
+        *((c0, d0, b0), (c0, b0, a0), (a2, b2, d1), (a2, d1, c1)),  # the upper face
+        *((c0, a0, a1), (c0, a1, e[0]), (e[0], a1, f[0]), (f[0], a1, c1), (a1, a2, c1)),
+        *((d0, b1, b0), (d0, e[4], b1), (e[4], f[4], b1), (f[4], d1, b1), (b1, d1, b2)),
+        *((c0, e[0], e[1]), (c0, e[1], e[2]), (c0, e[2], d0), (d0, e[2], e[3]), (d0, e[3], e[4])),
+        *((c1, f[1], f[0]), (c1, f[2], f[1]), (c1, d1, f[2]), (d1, f[3], f[2]), (d1, f[4], f[3])),
+    ]
+    for k in range(4):  # the lower face and the cross groove
+        faces += [(e[k], f[k], f[k + 1]), (e[k], f[k + 1], e[k + 1])]
+    mesh = trimesh.Trimesh(points, faces, process=False)
+    assert mesh.is_watertight
+    assert mesh.volume > 0.0
+    return surface(mesh)
+
+
+@pytest.mark.parametrize("at_m", [0.05, 0.2, 0.31])
+def test_the_metal_between_two_crossing_grooves_is_found_beside_a_second_body(at_m: float) -> None:
+    # The triangles along the grooves are long and thin: toward their middle a step off the edge
+    # stays on the edge. The roots cross between two starts.
+    block = crossed_grooves(0.6, 0.01, at_m)
+    far = ball(0.02, 0.3)
+    far.apply_translation((0.0, 0.2, 0.0))
+    joined = SurfaceMesh.from_arrays(
+        np.concatenate([block.vertices_m, far.vertices]),
+        np.concatenate([block.faces, far.faces + len(block.vertices_m)]),
+    )
+    warning = warning_of(generate_voxel_grid(joined, 0.004))
+    assert warning is not None
+    assert warning.value == pytest.approx(0.002, rel=1e-3)
 
 
 @pytest.mark.parametrize(("lean_deg", "found"), [(5.0, True), (10.0, True), (15.0, False)])
@@ -281,6 +340,13 @@ def test_the_metal_between_two_crossing_bores_is_found(angle: float) -> None:
     assert place is not None
     # 3 mm between the round bores; the flat facets take away up to 0.22 mm more metal.
     assert 0.003 <= place.thickness_m <= 0.00325
+
+
+def test_a_wide_limit_does_not_hide_a_much_thinner_place() -> None:
+    # A ball of 30 mm first meets the lower face, 24 mm below the root of the long groove.
+    place = place_in(crossed_grooves(0.6, 0.01, 0.2), 0.03)
+    assert place is not None
+    assert place.thickness_m == pytest.approx(0.002, rel=1e-3)
 
 
 def closed_core_on_its_corner() -> SurfaceMesh:
