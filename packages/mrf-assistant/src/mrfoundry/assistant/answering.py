@@ -92,9 +92,10 @@ MAX_FILE_TEXT_LENGTH: Final = 500
 MAX_STORED_WARNING_LENGTH: Final = 2_000
 """A longer warning of the project is cut, for the same reason.
 
-The longest warnings that the program stores must fit, because their advice stands at the end: the
-one about separate bodies that nearly touch lists up to
-:data:`~mrfoundry.mesh.near_bodies.MAX_LISTED_PAIRS` pairs before it (issue #2989).
+The longest warnings that the program stores must fit, because their advice stands at the end
+(issue #2989). They have about 1600 characters: the one about separate bodies that nearly touch
+(:mod:`mrfoundry.mesh.near_bodies`) and the one about turned triangles
+(:mod:`mrfoundry.geometry.triangle_orientation`), each with as many places as it lists.
 """
 
 MAX_STORED_WARNINGS: Final = 20

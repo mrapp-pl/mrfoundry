@@ -758,17 +758,18 @@ def test_long_stored_warnings_are_cut_and_block_no_answer(fine: ToolContext, ans
 def test_the_longest_stored_warning_about_near_bodies_is_shown_with_its_advice(
     fine: ToolContext,
 ) -> None:
-    # Issue #2989: it was cut before the advice. More pairs than it lists, in every state, with
-    # long coordinates.
+    # Issue #2989: it was cut before the advice. More pairs than it lists, the listed ones in the
+    # longest state, with long coordinates.
     far = (-1234.567891, -1234.567891, -1234.567891)
+    count = 2 * MAX_LISTED_PAIRS
     pairs = tuple(
-        NearBodies((n, n + 1), int(n % 3 == 0), far, 0.00123456 + n * 1e-6, n % 3 == 1)
-        for n in range(1, 3 * MAX_LISTED_PAIRS)
+        NearBodies((n, n + 1), 0, far, 1.23456e-8 * n, n < count) for n in range(1, count + 1)
     )
     warning = near_bodies_warning(pairs, (0.00512345,) * 3)
     assert warning is not None
     assert f"and {len(pairs) - MAX_LISTED_PAIRS} more" in warning.message
     assert "merge them in CAD" in warning.message
+    assert len(warning.message) > 1_500
     stored = AnalysisWarning(code="out_of_range", message=warning.message)
     assert _warning_texts(_ask(_with_stored(fine, [stored]), _call("feeding_zones"), DONE)) == [
         f"Warning stored in the project: \u201c{warning.message}\u201d"
