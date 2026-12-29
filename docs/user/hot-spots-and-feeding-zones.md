@@ -151,10 +151,13 @@ Before modulus method version 14 the surface of one void inside the other counte
 radius drawn twice in a cube of 100 mm, one copy turned by 90°, gave a cooling area that was 16 % too
 large and a modulus that was too small.
 
-The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
-between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
-surface has no voxel near it and is missing from the cooling area, so the modulus is too large. The
-warning about surface without a zone (see [Warnings](#warnings)) says by how much at most.
+A wall thinner than a voxel can lie between the voxel centers. If it is part of a thicker body, its
+metal and its surface go to the zone of the nearest voxel, so the modulus counts the wall. Do not size
+a riser from that modulus: the thick part beside the wall freezes later than V/A says. The program
+warns when more than 1 % of the cooling surface lies on such walls, and gives the modulus without that
+surface, which is the one for the riser (see [Warnings](#warnings)). Before modulus method version 16
+the surface of such a wall was missing from the cooling area, and the modulus was too large, in our
+test cases up to about eight times. With a volume counted in whole voxels (below) it is still missing.
 
 **Models drawn as several bodies are often still counted in whole voxels**, for all zones and for
 the whole casting. It is enough that the surfaces of two bodies pass through the same voxel. That is
@@ -358,9 +361,17 @@ stored."; the new analysis that the first warning asks for is then enough. A fin
 makes the error smaller but does not remove it. See [How the volume is
 taken](#how-the-volume-is-taken).
 
+**Walls that the grid does not resolve.** "Size a riser from N mm or more, not from the solidification
+modulus V/A = M mm: P % of the cooling surface is on walls that the voxel grid does not resolve, and a
+thick part beside them freezes later than V/A says. Give a finer voxel spacing." M counts the metal and
+the surface of these walls, and N leaves their surface out. Size the riser from N, or from the modulus
+of the thick part when the zone warns about that too and it is larger. N can be several percent below
+the modulus of the thick part alone, so take it as the least value. The warning appears above 1 %.
+
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.
-Give a finer voxel spacing." The program cannot tell to which zone such surface belongs, so N is
+Give a finer voxel spacing." It comes with a volume counted in whole voxels and from analyses stored
+before modulus method version 16. The program cannot tell to which zone such surface belongs, so N is
 calculated for every zone as if all of it belonged to that zone. A zone far from the thin wall can
 therefore get the warning too, and a small zone gets a larger N than a big one. The warning appears
 above 1 %. If the triangles of the model are not consistently oriented, the message is different:

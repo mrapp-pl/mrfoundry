@@ -20,6 +20,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -136,6 +137,35 @@ def test_an_exact_volume_has_an_interval_and_no_deviation() -> None:
     ]
     expected = ModulusInterval(low_mm="18.57", high_mm="19.05", missing_percent="2.5")
     assert modulus_texts(lost, counted=False, warnings=both).interval == expected
+
+
+def _walls_warning(value: float | None) -> AnalysisWarning:
+    return AnalysisWarning(
+        code="out_of_range",
+        message="walls",
+        quantity=MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        value=value,
+    )
+
+
+def test_the_modulus_for_a_riser_stands_beside_the_modulus() -> None:
+    # Issue #2528: V/A counts the walls that the grid does not resolve, and a riser sized from it
+    # can be too small.
+    assert modulus_texts(CUBE_MODULUS).riser_modulus_mm is None
+    assert modulus_texts(CUBE_MODULUS, warnings=[_walls_warning(None)]).riser_modulus_mm is None
+    texts = modulus_texts(CUBE_MODULUS, counted=False, warnings=[_walls_warning(0.02)])
+    assert texts.riser_modulus_mm == "20"
+
+
+def test_the_report_has_the_modulus_for_a_riser_after_the_modulus() -> None:
+    from mrfoundry.report.html import _UNRESOLVED_WALLS_QUANTITY, _modulus_rows
+
+    assert _UNRESOLVED_WALLS_QUANTITY == MODULUS_UNRESOLVED_WALLS_QUANTITY
+    names = [name for name, _ in _modulus_rows(CUBE_MODULUS, [_walls_warning(0.02)])]
+    assert names[:2] == ["Solidification modulus", "Modulus for a riser"]
+    assert "20" in dict(_modulus_rows(CUBE_MODULUS, [_walls_warning(0.02)]))["Modulus for a riser"]
+    for warnings in ([], [_walls_warning(None)]):
+        assert "Modulus for a riser" not in dict(_modulus_rows(CUBE_MODULUS, warnings))
 
 
 def test_the_volume_method_follows_from_the_record_and_its_warnings() -> None:

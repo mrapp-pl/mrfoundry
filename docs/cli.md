@@ -229,9 +229,11 @@ shape-factor values `r/k` are only a comparison, not the modulus. The `modulus v
 how the volume was taken
 ([How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)):
 
-- `exact, from the part of every voxel that is metal`. Walls thinner than a voxel can still be
-  missing from the cooling area. A `modulus interval:` line then gives the two ends between which
-  the modulus lies, and how much of the surface is missing.
+- `exact, from the part of every voxel that is metal`. If more than 1 % of the cooling surface is on
+  walls that the grid does not resolve, the `modulus:` line ends with `for a riser ... mm or more, see
+  the warning`: a riser sized from V/A alone can be too small. An analysis stored before modulus
+  method version 16 has a `modulus interval:` line instead, with the two ends between which the
+  modulus lies.
 - `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
   line then gives the difference from the volume of the model, an error that the modulus carries. A
   warning says what to do.
@@ -885,8 +887,9 @@ modulus `M` of the zone, the cooling area and the contact area, the shape factor
 of warnings of the zone. A value that is missing is printed as `-`: zone 1 above has no prominence,
 and the same holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for
 comparison only, not a classification of the shape. A zone that warns about its thick part also has
-`M thick part = ... mm` after `M`, the modulus to use for its riser. A zone that warns about
-undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that could as
+`M thick part = ... mm` after `M`, the modulus to use for its riser. A zone with walls that the grid
+does not resolve has `M for a riser >= ... mm`, unless its thick part has a larger modulus: size the
+riser from that value and not from `M`. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that could as
 well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
 `--convergence`, `undecided:` lines give the same for the zones at h/2 when one warning stands for
 more than four of them. The `volumes:` line says whether the volumes are exact or counted in whole

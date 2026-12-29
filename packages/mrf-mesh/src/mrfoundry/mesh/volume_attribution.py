@@ -30,9 +30,9 @@ of the 26 voxels around it, or where none of them is in the mask, the nearest on
 * The surface rule stops at the voxels around a point, and reports what is farther away as
   unattributed. Here the search goes on, so that no volume is lost: in the tip of a sharp edge
   and in a wall thinner than a voxel there can be metal with no voxel of the mask next to it.
-  The surface there stays unattributed (issue #2528), so a modulus is then too large; the modulus
-  warns about unattributed surface above a tolerance. (Which of several equally near voxels is
-  taken there follows from the search tree. The same input gives the same result.)
+  The surface there goes to the same region as the metal (``far_area_by_label_m2`` in
+  :mod:`mrfoundry.mesh.surface_attribution`). (Which of several equally near voxels is taken there
+  follows from the search tree. The same input gives the same result.)
 * The nearest voxel is looked for in the whole mask, not only among labeled voxels. If it has no
   label itself (label 0, a part of the casting that belongs to no region), the volume is
   *unattributed*. Otherwise a region would get metal from the skin of its neighbor.

@@ -823,6 +823,9 @@ _FIRST_EXACT_VOLUME_VERSION = "8"
 _VOLUME_COUNTED_QUANTITY_PREFIX = "modulus_volume_counted_"
 # Mirrors mrfoundry.mesh.near_bodies.NEAR_BODIES_QUANTITY; a test in mrf-app keeps it equal.
 _NEAR_BODIES_QUANTITY = "near_body_pairs"
+# Mirrors mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY; a test in mrf-app keeps it
+# equal.
+_UNRESOLVED_WALLS_QUANTITY = "modulus_unresolved_walls"
 # The first modulus method version whose every analysis counts the overlap of bodies on the grid
 # once in the reference volume (issue #1941). Version 4 was in use before and after that change.
 _FIRST_UNION_REFERENCE_VERSION = "5"
@@ -1543,6 +1546,7 @@ def _modulus_rows(
     modulus: ModulusRecord | None, warnings: Iterable[AnalysisWarning]
 ) -> list[tuple[str, str]]:
     """Rows of the stored solidification modulus; every value is as stored, not recomputed."""
+    warnings = tuple(warnings)
     if modulus is None:
         return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
     current = _CURRENT_MODULUS_VERSION.get()
@@ -1561,11 +1565,18 @@ def _modulus_rows(
     volume_method: list[tuple[str, str]] = []
     if modulus.volume_m3 > 0.0:
         volume_method.append(("Modulus volume method", _modulus_volume_method(modulus, warnings)))
+    # Beside the modulus, because a riser sized from V/A alone can be too small (issue #2528).
+    riser = [
+        ("Modulus for a riser", f"{_mm(w.value)} or more, not V/A: see the warnings")
+        for w in warnings
+        if w.quantity == _UNRESOLVED_WALLS_QUANTITY and w.value is not None
+    ]
     return [
         (
             "Solidification modulus",
             "undefined" if modulus.modulus_m is None else _mm(modulus.modulus_m),
         ),
+        *riser,
         ("Modulus method", f"{_e(modulus.method)} v{_e(modulus.version)}, {_e(modulus.region)}"),
         *note,
         ("Modulus volume V", _volume(modulus.volume_m3)),

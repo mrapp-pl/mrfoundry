@@ -1027,6 +1027,10 @@
         <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
     <message>
+        <source>Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²); for a riser {riser} mm or more, see the warning</source>
+        <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²); dla nadlewu {riser} mm lub więcej, zobacz ostrzeżenie</translation>
+    </message>
+    <message>
         <source>Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)</source>
         <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
@@ -1545,6 +1549,10 @@
     <message>
         <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
         <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>Size no riser from the solidification modulus: too much of the cooling surface is on walls that the voxel grid does not resolve. Give a finer voxel spacing.</source>
+        <translation>Nie dobieraj nadlewu według modułu krzepnięcia: zbyt duża część powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>Size a riser from {without} mm or more, not from the solidification modulus V/A = {modulus} mm: {share} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. Give a finer voxel spacing.</source>

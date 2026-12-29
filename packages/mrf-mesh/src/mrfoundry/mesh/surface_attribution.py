@@ -34,7 +34,11 @@ warning.
 A sample point is attributed to the region of the nearest voxel center with a nonzero
 label among the 27 voxels around it. A point with no labeled voxel among them lies on a
 part of the solid the grid does not resolve (a wall thinner than a voxel, compare
-:mod:`mrfoundry.mesh.fill_check`); its area is left unattributed and reported.
+:mod:`mrfoundry.mesh.fill_check`). Its area is reported as unattributed, and
+``far_area_by_label_m2`` says to which region it goes when the volume has the metal of that part
+too: the region of the voxel of the mask that is nearest to the voxel holding the point, the same
+rule as for the metal (:mod:`mrfoundry.mesh.volume_attribution`, issue #2528). Area without metal
+on either side goes to no region.
 
 Separate bodies keep their own surface: only the voxels of the body that the point lies on are
 looked at (:mod:`mrfoundry.mesh.body_parts`, issue #2598).
@@ -43,9 +47,9 @@ A point in the layer of cells just beyond the grid (at most one voxel edge outsi
 each axis) counts as a point of the border voxel next to it: the faces of the casting can
 lie on the border of the grid (the default bounding-box alignment) or a fraction of a voxel
 beyond it. A point farther outside has no voxel of the grid among the 27 around it, so it is
-left unattributed: a surface mesh that does not match the grid (another unit, a shifted or
-transformed model) gives the unattributed-surface warning instead of a modulus that looks
-valid.
+left unattributed and goes to no region: a surface mesh that does not match the grid (another
+unit, a shifted or transformed model) gives the unattributed-surface warning instead of a modulus
+that looks valid.
 
 Internal surface
 ----------------

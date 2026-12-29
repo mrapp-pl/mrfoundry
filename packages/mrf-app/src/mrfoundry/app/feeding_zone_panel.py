@@ -133,6 +133,7 @@ without its title bar."""
 _ZONE_TABLE_ROWS_SHOWN = 6
 _NECK_TABLE_ROWS_SHOWN = 4
 _ZONE_COLUMNS = 10
+_ZONE_MODULUS_COLUMN = 5
 _NECK_COLUMNS = 6
 _ROUTE_COLUMNS = 6
 _ROUTE_TABLE_ROWS_SHOWN = 4
@@ -1590,12 +1591,15 @@ class FeedingZonePanel(QDockWidget):
         for row, zone_row in enumerate(zones):
             last = len(zone_row.cells()) - 1
             for column, text in enumerate(zone_row.cells()):
-                item = QTableWidgetItem(text)
+                # A riser sized from this modulus can be too small: the sign stands at the number.
+                larger = zone_row.thick_part_modulus_mm or zone_row.riser_modulus_mm
+                marked = column == _ZONE_MODULUS_COLUMN and larger is not None
+                item = QTableWidgetItem(f"{text} \u26a0" if marked else text)
                 alignment = Qt.AlignmentFlag.AlignVCenter | (
                     Qt.AlignmentFlag.AlignLeft if column <= 1 else Qt.AlignmentFlag.AlignRight
                 )
                 item.setTextAlignment(alignment)
-                if column == last and analysis is not None:
+                if (column == last or marked) and analysis is not None:
                     lines = [self._warning_line(w, None) for w in analysis.zones[row].warnings]
                     if lines:
                         # Rich text, so that Qt wraps the long lines.

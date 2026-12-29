@@ -26,7 +26,12 @@ from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
-from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
+from mrfoundry.workflow import (
+    STAGE_HOT_SPOTS,
+    STAGE_ZONE_MODULI,
+    analyze_casting_model,
+    analyze_hot_spots,
+)
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 if TYPE_CHECKING:
@@ -1454,12 +1459,28 @@ _BLOCK_AND_FIN = (
 )
 
 
+@pytest.fixture
+def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every volume counted in voxels, as for a model without usable volume fractions: surface with
+    no voxel near it stays missing from the modulus then."""
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
+
+
+@pytest.mark.usefixtures("counted_volume")
 def test_the_warning_of_a_casting_with_one_zone_is_listed_once(window: MainWindow) -> None:
     """Also when an earlier version stored it and called the casting "region 1" (issue #2641)."""
-    panel = _zones_of(window, _BLOCK_AND_FIN, 5.0)
-    assert panel.analysis is not None
-    assert len(panel.analysis.zones) == 1
-    stored = panel._stored_warnings
+    # Calculated here and not by the window, whose child process has the exact volume.
+    solid = t0.boxes_union_mesh(_BLOCK_AND_FIN)
+    mesh = SurfaceMesh.from_arrays(solid.vertices, solid.faces, merge_vertices=False)
+    casting = analyze_casting_model(mesh, 0.005)
+    analysis = analyze_hot_spots(casting, mesh)
+    assert len(analysis.zones) == 1
+    stored = casting.warnings
+    panel = _panel(window)
+    panel.set_analysis(analysis, stored)
     old = tuple(
         w.model_copy(update={"message": w.message.replace("of the casting has", "of region 1 has")})
         for w in stored
@@ -1468,8 +1489,23 @@ def test_the_warning_of_a_casting_with_one_zone_is_listed_once(window: MainWindo
     items = _warning_items(panel.warnings_label.text())
     assert len(items) == len(stored)
     assert not any("Zone 1" in item for item in items)
-    panel.set_analysis(panel.analysis, old)
+    panel.set_analysis(analysis, old)
     assert _warning_items(panel.warnings_label.text()) == items
+
+
+def test_a_modulus_that_is_too_small_for_a_riser_has_the_warning_sign(window: MainWindow) -> None:
+    # Issue #2528: V/A counts the fin, and the block freezes later than that.
+    block = ((0.0, 0.0, 0.0), (0.05, 0.06, 0.06))
+    fin = ((0.05, 0.0, 0.0306), (0.06, 0.06, 0.0316))
+    panel = _zones_of(window, (block, fin), 5.0)
+    item = panel.zone_table.item(0, 5)
+    assert item is not None
+    assert item.text().endswith(" \u26a0")
+    assert "Size a riser from " in item.toolTip()
+    panel = _zones_of(window, (block,), 5.0)
+    item = panel.zone_table.item(0, 5)
+    assert item is not None
+    assert "\u26a0" not in item.text()
 
 
 def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWindow) -> None:

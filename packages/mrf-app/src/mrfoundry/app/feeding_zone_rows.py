@@ -48,7 +48,10 @@ from mrfoundry.analysis.hot_spots import (
     ZoneConnection,
     zone_list_text,
 )
-from mrfoundry.analysis.modulus import MODULUS_VOLUME_DEVIATION_QUANTITY
+from mrfoundry.analysis.modulus import (
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.app.modulus_text import outdated_modulus_version
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
@@ -121,6 +124,9 @@ class ZoneRow:
         warning_count: Number of warnings of the zone.
         thick_part_modulus_mm: Modulus of the thick part of the zone when the zone warns about
             it, else ``None``. Not a cell of the table.
+        riser_modulus_mm: Modulus to size a riser from when the zone warns about walls that the
+            voxel grid does not resolve, else ``None``; also ``None`` when that of the thick part
+            is as large or larger. Not a cell of the table.
         undecided_percent: Share of the volume that could as well belong to other zones when the
             zone warns about it, else ``None``. Not a cell of the table.
         undecided_with: Those other zones, else empty. Not a cell of the table.
@@ -137,6 +143,7 @@ class ZoneRow:
     shape_factor: str
     warning_count: str
     thick_part_modulus_mm: str | None = None
+    riser_modulus_mm: str | None = None
     undecided_percent: str | None = None
     undecided_with: str = ""
 
@@ -255,6 +262,9 @@ def zone_row(
     """
     warned = {warning.quantity: warning.value for warning in zone.warnings}
     thick_part_m = warned.get(ZONE_BLOCK_MODULUS_QUANTITY)
+    riser_m = warned.get(MODULUS_UNRESOLVED_WALLS_QUANTITY)
+    if riser_m is not None and thick_part_m is not None and thick_part_m >= riser_m:
+        riser_m = None
     undecided = warned.get(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY)
     return ZoneRow(
         zone=str(zone.zone),
@@ -270,6 +280,9 @@ def zone_row(
         thick_part_modulus_mm=None
         if thick_part_m is None
         else length_mm_text(thick_part_m, decimal_point, missing),
+        riser_modulus_mm=None
+        if riser_m is None
+        else length_mm_text(riser_m, decimal_point, missing),
         undecided_percent=None
         if undecided is None
         else undecided_percent_text(undecided, decimal_point),

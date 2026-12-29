@@ -752,11 +752,21 @@ class FieldPanel(QDockWidget):
         """Return the solidification-modulus line: M = V/A of the whole casting."""
         if analysis.modulus is None:
             return self.tr("Solidification modulus: not computed (stored before it was added)")
-        texts = modulus_texts(analysis.modulus)
+        texts = modulus_texts(analysis.modulus, warnings=analysis.warnings)
         if texts.modulus_mm is None:
             return self.tr(
                 "Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)"
             ).format(volume=self.number(texts.volume_cm3), area=self.number(texts.area_cm2))
+        if texts.riser_modulus_mm is not None:
+            return self.tr(
+                "Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²); for a "
+                "riser {riser} mm or more, see the warning"
+            ).format(
+                modulus=self.number(texts.modulus_mm),
+                volume=self.number(texts.volume_cm3),
+                area=self.number(texts.area_cm2),
+                riser=self.number(texts.riser_modulus_mm),
+            )
         return self.tr(
             "Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)"
         ).format(
@@ -1321,6 +1331,11 @@ class FieldPanel(QDockWidget):
                 without=self.mm(warning.value),
                 modulus=self.mm(warning.valid_max),
                 share=self.number(f"{100.0 * (1.0 - warning.valid_max / warning.value):.1f}"),
+            )
+        if warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY:
+            return self.tr(
+                "Size no riser from the solidification modulus: too much of the cooling surface is "
+                "on walls that the voxel grid does not resolve. Give a finer voxel spacing."
             )
         if (
             warning.quantity == MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY

@@ -676,9 +676,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
   says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
-  metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
-  near it, which is missing from A. If so, the next line gives the two values between which the
-  modulus lies and the share of the surface that is missing. For the other models, mostly those
+  metal". If walls are thinner than a voxel, the line of the modulus also gives a larger value for a
+  riser, and a warning says why. An analysis stored before modulus method version 16 has a line with
+  the two values between which the modulus lies instead. For the other models, mostly those
   drawn as several bodies, V is "counted in whole voxels", and a warning gives the reason and what
   to do.
 - **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
