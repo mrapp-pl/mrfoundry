@@ -1203,7 +1203,8 @@ def _grid_volume(prepared: PreparedSolidification) -> str:
     # The grid ends outside all metal, and no other body takes a cell from the casting.
     (casting,) = (body for body in prepared.domain.bodies if body.name == CASTING_BODY_NAME)
     volume_m3 = casting.cell_count * prepared.domain.domain.cell_volume_m3
-    text = f"{format_quantity(m3_to_cm3(volume_m3))} cm3"
+    # Written as in the line "casting:" of the result, the model volume as mrf info writes it.
+    text = f"{format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS)} cm3"
     model_m3 = prepared.model_volume_m3
     if model_m3 is None or model_m3 <= 0.0:  # as mrf info withholds it
         return f"{text}; volume of the model not available (see the warnings)"

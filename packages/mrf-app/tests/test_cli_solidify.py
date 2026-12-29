@@ -706,9 +706,22 @@ def _import(bench: Bench, *solids: trimesh.Trimesh) -> None:
     bench.write(f'alloy_id = "{fake.ALLOY}"\n' + INPUTS)
 
 
-def test_the_volume_on_the_grid_stands_beside_that_of_mrf_info(bench: Bench) -> None:
-    # Voxels of 5 mm make the round bar larger or smaller than it is drawn.
-    _import(bench, trimesh.creation.cylinder(radius=11.0, height=40.0, sections=64))
+@pytest.mark.parametrize(
+    ("radius_mm", "height_mm", "spacing_m"), [(11.0, 40.0, 0.005), (143.0, 277.0, 0.03)]
+)
+def test_the_volume_on_the_grid_stands_beside_that_of_mrf_info(
+    bench: Bench, radius_mm: float, height_mm: float, spacing_m: float
+) -> None:
+    # The voxels make the round bar larger or smaller than it is drawn. The larger one holds more
+    # than 10000 cm3, where mrf info writes more digits than the result does.
+    _import(bench, trimesh.creation.cylinder(radius=radius_mm, height=height_mm, sections=64))
+    given = bench.inputs.read_text(encoding="utf-8")
+    assert "spacing_m = 0.005" in given
+    bench.write(
+        given.replace("spacing_m = 0.005", f"spacing_m = {spacing_m}").replace(
+            "end_time_s = 1000.0", "end_time_s = 10.0"
+        )
+    )
     lines = _lines(bench.solidify("--no-file", "--yes")[1])
     grid, text = lines["casting volume on the voxel grid"].split(" cm3, ")
     deviation, model = text.split(" % from the model volume of ")
