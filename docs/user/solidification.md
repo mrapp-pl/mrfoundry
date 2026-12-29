@@ -115,9 +115,10 @@ temperatures are shown, so check its points in the profile.
 
 The estimate itself can take a minute or two and a lot of memory, because it tries a few steps on the
 whole grid. For the largest grid that the program allows, about 100 million voxels, we measured 4.3 GB;
-the run needs about 7.5 GB there. A very short run can need as much for its estimate. In a terminal window the command says the most memory it can take before it starts these steps. On a
-computer with less memory add a limit in MB, for example `--max-memory-mb 4000`. If the grid or the run
-needs more, the command stops before it takes that memory and says how much it needs.
+the run needs about 7.5 GB there. A very short run can need as much for its estimate. In a terminal
+window the command says the most memory it can take before it starts these steps. On a computer with
+less memory add a limit in MB, for example `--max-memory-mb 4000`. If the grid or the run needs more,
+the command stops before it takes that memory and says how much it needs.
 
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
