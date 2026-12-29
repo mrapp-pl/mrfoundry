@@ -776,9 +776,10 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
         ),
         "overlapping_shells": (
             "Separate bodies of the model overlap; the analysis uses their union, but the volume "
-            "of the surface is not that of the union. If a body inside another one is meant as a "
-            "void, its normals must point into the void, or it is filled with metal; do not merge "
-            "it. Merge the other bodies in CAD if they form one casting."
+            "of the surface is not that of the union. A body whose normals point inwards can count "
+            "as a void and is then cut out of the metal: reverse its normals. If a body inside "
+            "another one is meant as a void, its normals must point into the void, or it is filled "
+            "with metal; do not merge it. Merge the other bodies in CAD if they form one casting."
         ),
         "self_crossing": (
             "The surface of the model runs through itself, so its volume is wrong: it counts "
