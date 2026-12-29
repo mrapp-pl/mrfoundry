@@ -137,8 +137,8 @@ The numbers a first session needs:
 
 - "Voxel spacing": the edge lengths of one voxel along x, y and z.
 - "Thinnest wall": the thickness of the thinnest wall, marked "(estimate)" when the app estimated
-  it (with its uncertainty after ±, unless the estimate is fewer than four voxels across) or
-  "(given)" when you entered it. "not found" or "not determined (part of the solid is not
+  it (with its uncertainty after ±, unless the estimate is fewer than four voxels across or a
+  warning names a thinner section that it does not count) or "(given)" when you entered it. "not found" or "not determined (part of the solid is not
   resolved)" means that the voxel grid gives no reliable figure.
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning.

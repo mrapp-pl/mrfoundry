@@ -141,6 +141,14 @@ otherwise the earlier one is, with the warning, because more voxels did not help
 overlapping bodies, whose edges look thin at any spacing). A 12 mm web 6 mm tall between two
 30 mm flanges is found this way.
 
+A thinner section that the estimate does not count is named by a warning, and the estimate then
+states no uncertainty (issue #1060). Three things show one: a hidden ridge, the measure above, and
+a wall that an earlier pass found with ``N`` voxels across it. The measure names a section between
+two nearly parallel faces whatever its share of the surface
+(:attr:`~mrfoundry.mesh.fill_check.SectionShare.narrowest_m`), such as the 9 mm between two
+spherical voids. Not seen is the metal between a flat face and a point, such as the tip of a
+drilled hole or of a notch, unless a pass had a ridge there: the tip has no area to sample.
+
 Measured accuracy with the default parameters, each number checked by the tests of
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
 four oblique orientations, get 5 to 6.6 voxels across the wall and an estimate within 0.75
@@ -247,6 +255,7 @@ from mrfoundry.mesh.alignment import (
 )
 from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError
 from mrfoundry.mesh.fill_check import (
+    SECTION_GROWTH_RATE,
     BoundaryTest,
     FillCheck,
     LocatedFillCheck,
@@ -273,7 +282,6 @@ from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
-    SECTION_GROWTH_RATE,
     VOXELS_ACROSS_WALL_QUANTITY,
     WallEstimate,
     estimate_thinnest_wall,
@@ -456,7 +464,8 @@ class GeneratedVoxelGrid:
             ``thinnest_wall_m`` (:attr:`~mrfoundry.mesh.WallEstimate.uncertainty_m`);
             ``None`` for a given thickness, without a value, or for an estimate of fewer
             than :data:`~mrfoundry.mesh.resolution.WALL_ESTIMATE_BOUNDED_MIN_VOXELS`
-            voxels (not stated).
+            voxels (not stated), or for one with a warning that names a thinner section it
+            does not count.
         located_fill_check: :attr:`fill_check` located on the triangles of the surface
             mesh, as :func:`locate_grid_quality` gives it; ``None`` unless
             :func:`generate_voxel_grid` was asked for it (``locate_quality=True``). Not part
@@ -760,6 +769,16 @@ def _next_spacing(
     return target
 
 
+def _unit_normals(triangles_m: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Unit normal of every triangle, zero for one without area, which carries no sample."""
+    edges = triangles_m[:, 1:] - triangles_m[:, :1]
+    normals = np.cross(edges[:, 0], edges[:, 1])
+    lengths = np.linalg.norm(normals, axis=1)
+    lengths[lengths == 0.0] = 1.0
+    unit: NDArray[np.float64] = normals / lengths[:, None]
+    return unit
+
+
 @dataclass(frozen=True)
 class _FillSource:
     """The surface mesh as the fill and the fill check need it."""
@@ -777,7 +796,20 @@ class _FillSource:
         """The surface for the edge test; ``None`` when the material side is not known."""
         if self.inward_normals is None:
             return None
-        return SurfaceContacts(self.triangles_m, self.inward_normals, self.on_boundary)
+        # From the ordered triangles: at a corner whose growth rate lies on a limit the rounding
+        # decides, and it must not depend on the list.
+        triangles, position = self.ordered.triangles_m, self.ordered.position
+        inward = _unit_normals(triangles)
+        given = self.inward_normals[position]
+        inward *= np.sign(np.einsum("ij,ij->i", inward, given))[:, None]
+        test = self.on_boundary
+        if test is None:
+            return SurfaceContacts(triangles, inward)
+
+        def on_boundary(points: NDArray[np.float64], index: NDArray[np.int64]) -> NDArray[np.bool_]:
+            return test(points, position[index])
+
+        return SurfaceContacts(triangles, inward, on_boundary)
 
     @cached_property
     def ordered(self) -> OrderedTriangles:
@@ -796,10 +828,7 @@ class _FillSource:
         inward: NDArray[np.float64] | None = None
         if weights is not None:
             # The material lies behind the normal times the weight (ShellStructure).
-            normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-            lengths = np.linalg.norm(normals, axis=1)
-            lengths[lengths == 0.0] = 1.0  # a triangle without area carries no sample
-            inward = -weights[:, None] * normals / lengths[:, None]
+            inward = -weights[:, None] * _unit_normals(triangles)
         on_boundary: BoundaryTest | None = None
         between_voids: BoundaryTest | None = None
         if weights is None:
@@ -912,7 +941,9 @@ class _FillSource:
 
         Returns:
             The share of the surface on sections thinner than ``t - u``, with the section
-            thickness at the tolerated share, or ``None`` when there is no such section, the
+            thickness at the tolerated share, or with a narrow place of a smaller share
+            (:attr:`~mrfoundry.mesh.fill_check.SectionShare.narrowest_m`), or ``None`` when
+            there is no such section, the
             estimate states no uncertainty (it then has too few voxels and is warned about) or
             the material side of the triangles is not known.
         """
@@ -933,7 +964,7 @@ class _FillSource:
             for_warning=True,
             ordered=self.ordered,
         )
-        return None if share.within_tolerance else share
+        return None if share.within_tolerance and share.narrowest_m is None else share
 
 
 def _denser_spacing(
@@ -987,6 +1018,28 @@ def _thinner(found: _Pass, before: _Pass) -> bool:
         return False
     uncertainty_m = before.estimate.uncertainty_m or 0.0
     return found.estimate.thickness_m < before.estimate.thickness_m - uncertainty_m
+
+
+def _thinner_earlier(
+    passes: tuple[EstimatePass, ...], estimate: WallEstimate, min_voxels: float
+) -> float | None:
+    """The thinnest wall that a pass found with ``min_voxels`` voxels across it, when it is
+    thinner than the estimate allows.
+
+    A narrow place under a pointed tip, such as the end of a drilled hole, is a ridge on some
+    grids only, so the pass that ends the search can miss it.
+    """
+    uncertainty_m = estimate.uncertainty_m
+    if uncertainty_m is None:
+        return None
+    enough = min_voxels * (1.0 - DISTANCE_FIELD_RTOL)
+    found = [
+        each.thinnest_wall_m
+        for each in passes
+        if each.thinnest_wall_m is not None and each.thinnest_wall_m >= enough * each.spacing_m
+    ]
+    thinnest_m = min(found, default=math.inf)
+    return thinnest_m if thinnest_m < estimate.thickness_m - uncertainty_m else None
 
 
 def _auto_spacing(
@@ -1415,19 +1468,23 @@ def generate_voxel_grid(
             # An unsettled automatic estimate already names a shallow hidden ridge.
             if not (stable is False and _hidden_ridge_open(estimate)):
                 warnings.extend(hidden_section_warnings(estimate))
-            # A section without a ridge of its own; an unsettled estimate is already
-            # reported as unreliable.
-            if stable is not False and not any(
+            # A section without a ridge of its own.
+            if not (stable is False and _hidden_ridge_open(estimate)) and not any(
                 w.quantity == HIDDEN_SECTION_QUANTITY for w in warnings
             ):
                 share = fill_source.thinner_section(grid, estimate, min_voxels_across_wall)
-                if share is not None:
-                    assert share.section_m is not None  # the share exceeds the tolerance
+                if share is not None and share.section_m is not None:
                     warnings.append(
                         thinner_section_warning(
                             share.section_m, estimate, share_text=share.limit_text
                         )
                     )
+                elif share is not None and share.narrowest_m is not None:
+                    warnings.append(thinner_section_warning(share.narrowest_m, estimate))
+                elif (
+                    earlier_m := _thinner_earlier(passes, estimate, min_voxels_across_wall)
+                ) is not None:
+                    warnings.append(thinner_section_warning(earlier_m, estimate))
             # A named thinner section that is not counted: the estimate can be too large by more
             # than the voxels tell, so it states no uncertainty (issue #1060).
             if (stable is False and _hidden_ridge_open(estimate)) or any(

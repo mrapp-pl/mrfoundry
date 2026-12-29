@@ -544,8 +544,8 @@ class AnalysisRecord(_FiniteFrozenModel):
         default=None,
         description=(
             "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a "
-            "given wall, for an estimate of fewer than four voxels (not stated), and in "
-            "analyses stored before it was recorded."
+            "given wall, for an estimate of fewer than four voxels or with a warning about a "
+            "thinner section (not stated), and in analyses stored before it was recorded."
         ),
     )
     voxels_across_thinnest_wall: _PositiveNumber | None = Field(

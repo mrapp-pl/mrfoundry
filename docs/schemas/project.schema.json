@@ -165,7 +165,7 @@
             }
           ],
           "default": null,
-          "description": "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a given wall, for an estimate of fewer than four voxels (not stated), and in analyses stored before it was recorded.",
+          "description": "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a given wall, for an estimate of fewer than four voxels or with a warning about a thinner section (not stated), and in analyses stored before it was recorded.",
           "title": "Thinnest Wall Uncertainty M"
         },
         "timings_s": {

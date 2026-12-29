@@ -134,11 +134,12 @@ tolerance does, so a finer grid rejects the wall more often (issue #2702: a 7 mm
 hole counted at 0.7 mm and not at 0.45 mm). The exact depth tells such a wall from the material
 at a corner: at the narrowest place it does not grow in any direction, so ``s`` is near 0. With
 the surface mesh at hand a hidden ridge of at least :data:`WALL_ESTIMATE_BOUNDED_MIN_VOXELS` voxels
-therefore counts as the thinnest wall where ``s`` is at most :data:`SECTION_GROWTH_RATE`.
+therefore counts as the thinnest wall where ``s`` is at most
+:data:`~mrfoundry.mesh.fill_check.SECTION_GROWTH_RATE`.
 
-What this does not cover. Where ``s`` is 1/3 or less, the ridge test on the grid alone
-decides, so a step or a false hidden ridge is kept and the automatic spacing can still run to
-the cell limit, with warnings. There are two such places:
+What this does not cover. Where ``s`` is above the limit of a wall and 1/3 or less, the ridge test
+on the grid alone decides, so a step or a false hidden ridge is kept and the automatic spacing can
+still run to the cell limit, with warnings. There are two such places:
 
 * Corners of three or more faces, even when all edges open by well over 45 degrees. ``s`` is
   0.25 at the three sharp corners of a right corner tetrahedron (three equal legs at right
@@ -146,7 +147,7 @@ the cell limit, with warnings. There are two such places:
   orientations ends at a limit of 1 million cells. ``s`` is 0.29 where the 45 degree edge of
   the 50 mm wedge ends in a face that rises by 0.5 mm per mm toward that edge; there 13 of 24
   do. At a corner of a regular tetrahedron ``s`` is 1/3 but for rounding, so the result can
-  depend on the last digits of the coordinates.
+  depend on the last digits of the coordinates, but not on the order of the triangles.
 * Edges whose faces open by 38.9 degrees or less.
 
 An edge below 45 degrees is a thin section for the thin-section measure of
@@ -155,8 +156,10 @@ limit, whatever the estimate. An estimate on a bare grid has no surface and keep
 artifacts.
 
 Limitations: only ridges count as walls, so the thin tip of a tapered fin or a fillet is
-not reported, nor is a wall shorter than about ``D + m h`` that ends in a thicker section
-(it is reported as a hidden ridge instead); walls thinner than about one voxel may not be
+not reported. On a bare grid neither is a wall shorter than about ``D + m h`` that ends in a
+thicker section (it is reported as a hidden ridge instead). A narrow place between two round
+surfaces, such as two spherical voids, is a saddle of the distance field and no ridge; the grid
+generator looks for it on the surface mesh. Walls thinner than about one voxel may not be
 seen at all.
 """
 
@@ -287,13 +290,6 @@ EDGE_GROWTH_RATE = RIDGE_TOLERANCE_VOXELS / RIDGE_WINDOW_MARGIN_VOXELS
 of an acute edge and no ridge point ("Acute edges" in the module docstring): the rate that
 uses up the tolerance of the ridge test within the margin of its window. It follows from
 those two parameters and is not a parameter of its own."""
-
-SECTION_GROWTH_RATE = 0.2
-"""Largest growth rate ``s`` at which a hidden ridge counts as a wall ("Waists" in the module
-docstring). A numerical criterion, not a physical constant, set between two measured groups
-(issue #2702): 0 to 0.037 at walls beside holes, short webs, ribs and bosses, and 0.25 to 0.33 at
-corners of tetrahedra and wedges with an oblique end. Between two flat faces ``s`` is the sine of
-half their opening, so the ridge of a rib with a draft of up to 11.5 degrees on each side counts."""
 
 type _Field = NDArray[np.float32] | NDArray[np.float64]
 

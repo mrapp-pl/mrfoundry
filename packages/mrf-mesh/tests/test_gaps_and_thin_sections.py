@@ -7,6 +7,7 @@ Both used to give a settled grid without a warning. The solids are those of the 
 issue #239, built as one watertight body with ``t0.boxes_union_mesh``.
 """
 
+import dataclasses
 import itertools
 import math
 import re
@@ -17,6 +18,7 @@ import numpy as np
 import pytest
 import trimesh
 from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.shells import find_shells, on_material_boundary
@@ -42,8 +44,17 @@ from mrfoundry.mesh.fill_check import (
     sections_thinner_than,
     thin_section_warnings,
 )
-from mrfoundry.mesh.generate import DEFAULT_ALIGNMENT, WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.generate import (
+    DEFAULT_ALIGNMENT,
+    WALL_ESTIMATE_QUANTITY,
+    EstimatePass,
+    _thinner_earlier,
+)
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
+    WallEstimate,
+)
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 ARM_M = 0.03
@@ -328,6 +339,58 @@ def test_a_section_that_does_not_count_is_named_and_leaves_no_uncertainty() -> N
     assert warning.valid_range is not None
     assert warning.valid_range.min == generated.thinnest_wall_m
     assert generated.thinnest_wall_uncertainty_m is None
+
+
+def _block_with_two_voids(gap_m: float, radius_m: float) -> SurfaceMesh:
+    """A block of 100 x 70 x 60 mm with two spherical voids, ``gap_m`` apart along x."""
+    block = trimesh.creation.box((0.1, 0.07, 0.06))
+    parts = [(np.asarray(block.vertices), np.asarray(block.faces))]
+    ball = trimesh.creation.icosphere(subdivisions=4, radius=radius_m)
+    for side in (-1.0, 1.0):
+        center = np.array([side * (0.5 * gap_m + radius_m), 0.0, 0.0])
+        parts.append((np.asarray(ball.vertices) + center, np.asarray(ball.faces)[:, ::-1]))
+    offsets = np.cumsum([0] + [len(vertices) for vertices, _ in parts[:-1]])
+    return SurfaceMesh.from_arrays(
+        np.vstack([vertices for vertices, _ in parts]),
+        np.vstack([faces + offset for (_, faces), offset in zip(parts, offsets, strict=True)]),
+    )
+
+
+def test_the_narrow_place_between_two_round_voids_is_named() -> None:
+    # It is no ridge of the distance field, and too little of the surface for the share.
+    generated = generate_voxel_grid(_block_with_two_voids(0.009, 0.012), max_cells=1_000_000)
+    assert generated.thinnest_wall_m is not None
+    assert generated.thinnest_wall_m > 0.012
+    assert generated.thinnest_wall_uncertainty_m is None
+    (warning,) = [w for w in generated.warnings if w.quantity == HIDDEN_SECTION_QUANTITY]
+    # Between the poles 9 mm; the samples lie beside them.
+    assert warning.value == pytest.approx(0.009, abs=0.0005)
+
+
+def test_the_narrowest_section_needs_nearly_parallel_faces() -> None:
+    # Half the opening of 20 degrees has a sine of 0.17, that of 30 degrees one of 0.26.
+    for angle_deg, found in ((20.0, True), (30.0, False)):
+        wedge = _prism(math.radians(angle_deg), 0.05, 0.05)
+        share = sections_thinner_than(
+            wedge.triangles_m, _inward_normals(wedge), 0.005, (0.001, 0.001, 0.001)
+        )
+        assert share.fraction > 0.0
+        assert (share.narrowest_m is not None) is found
+
+
+def test_a_wall_that_an_earlier_pass_found_is_not_forgotten() -> None:
+    some_pass = generate_voxel_grid(_web(0.02, 0.02)).estimate_passes[0]
+
+    def estimate_pass(spacing_m: float, wall_m: float | None) -> EstimatePass:
+        return dataclasses.replace(some_pass, spacing_m=spacing_m, thinnest_wall_m=wall_m)
+
+    estimate = WallEstimate(max_distance_m=0.01, spacing_m=0.002, thickness_m=0.02)
+    assert estimate.uncertainty_m == pytest.approx(0.004)
+    # Four voxels across 8 mm; 6 mm have only three, and 17 mm agree with the estimate.
+    passes = (estimate_pass(0.002, 0.008), estimate_pass(0.002, 0.006), estimate_pass(0.001, None))
+    assert _thinner_earlier(passes, estimate, 4.0) == 0.008
+    assert _thinner_earlier(passes[1:], estimate, 4.0) is None
+    assert _thinner_earlier((estimate_pass(0.001, 0.017),), estimate, 4.0) is None
 
 
 def test_the_thinner_section_share_follows_its_threshold() -> None:
@@ -701,7 +764,9 @@ def test_normals_that_may_be_a_right_angle_off_face_nothing() -> None:
         points = np.array([np.zeros(3), 0.001 * normal])
         normals = np.array([normal, -normal])
         for error_rad, faces in ((np.zeros(2), True), (lost, False)):
-            thin, _ = fill_check._section_thicknesses(points, normals, error_rad, pair, pair, 0.006)
+            thin, _, _ = fill_check._section_thicknesses(
+                points, normals, error_rad, pair, pair, 0.006
+            )
             assert thin.tolist() == [faces, faces]
 
 
@@ -717,7 +782,9 @@ def test_the_search_on_a_wedge_is_the_definition(angle_deg: float, float32: bool
     error_rad = fill_check._normal_error_rad(prism.triangles_m)[index]
     everything = np.arange(len(points))
     d = 0.03
-    thin, _ = fill_check._section_thicknesses(points, normals, error_rad, everything, everything, d)
+    thin, _, _ = fill_check._section_thicknesses(
+        points, normals, error_rad, everything, everything, d
+    )
     expected = []
     for i in everything:
         in_ball = np.linalg.norm(points - points[i] - 0.5 * d * normals[i], axis=1) < (
@@ -785,7 +852,9 @@ def test_the_thin_section_measure_is_its_definition(
     monkeypatch.setattr(fill_check, "_SECTION_PAIR_CHUNK", chunk)
     # Normals as exact as float64: the limit is the angle itself.
     exact = np.zeros(len(points))
-    thin, thickness = fill_check._section_thicknesses(points, normals, exact, everything, asked, d)
+    thin, thickness, _ = fill_check._section_thicknesses(
+        points, normals, exact, everything, asked, d
+    )
 
     expected_thin, expected, largest = [], [], []
     for i in asked:
@@ -871,7 +940,7 @@ def test_the_search_on_a_solid_is_the_definition(solid: t0.T0Solid) -> None:
     asked = everything[::10]
     d = 0.08
     error_rad = fill_check._normal_error_rad(triangles)[index]
-    thin, thickness = fill_check._section_thicknesses(
+    thin, thickness, _ = fill_check._section_thicknesses(
         points, normals, error_rad, everything, asked, d
     )
 
@@ -1103,3 +1172,21 @@ def test_without_a_thin_section_warning_the_result_proposes_no_edge(
     generation = generated.to_provenance()["generation"]
     assert generation["denser_spacing_m"] is None
     assert generation["denser_spacing_confirmed"] is None
+
+
+@pytest.mark.parametrize("pose", [7, 8, 9])
+def test_the_grid_of_a_regular_tetrahedron_does_not_depend_on_the_order(pose: int) -> None:
+    # The growth rate at its corners is exactly the limit of the edge test, 1/3.
+    corners_m = 0.0212 * np.array([(1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)])
+    turn = Rotation.random(random_state=100 + pose)
+    hull = trimesh.convex.convex_hull(turn.apply(corners_m))
+    mesh = SurfaceMesh.from_arrays(np.asarray(hull.vertices), np.asarray(hull.faces))
+    rng = np.random.default_rng(pose)
+    results = {
+        (generated.grid.shape, generated.thinnest_wall_m, generated.thinnest_wall_uncertainty_m)
+        for generated in (
+            generate_voxel_grid(each, max_cells=100_000)
+            for each in (mesh, *(_listed_anew(mesh, rng) for _ in range(5)))
+        )
+    }
+    assert len(results) == 1

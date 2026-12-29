@@ -330,6 +330,15 @@ class FillCheck:
         }
 
 
+SECTION_GROWTH_RATE = 0.2
+"""Largest growth rate ``s`` at which a hidden ridge counts as a wall ("Waists" in
+:mod:`mrfoundry.mesh.resolution`). A numerical criterion, not a physical constant, set between two
+measured groups (issue #2702): 0 to 0.037 at walls beside holes, short webs, ribs and bosses, and
+0.25 to 0.33 at corners of tetrahedra and wedges with an oblique end. Between two flat faces ``s``
+is the sine of half their opening, so the ridge of a rib with a draft of up to 11.5 degrees on each
+side counts. The same limit holds for the narrowest section of :class:`SectionShare`."""
+
+
 BoundaryTest = Callable[[NDArray[np.float64], NDArray[np.int64]], NDArray[np.bool_]]
 """Which surface points (given with the index of their triangle) lie on the boundary of
 the material, as :func:`~mrfoundry.geometry.shells.on_material_boundary` tells."""
@@ -536,11 +545,13 @@ def _neighborhood_flags(
 class _ThinSections:
     """The thin-section share and the section thickness at the tolerated share.
 
-    The share is that of the ``queried`` samples (indices) flagged in ``thin``.
+    The share is that of the ``queried`` samples (indices) flagged in ``thin``. The narrowest
+    section is that of :attr:`SectionShare.narrowest_m`.
     """
 
     share: float
     target_m: float | None
+    narrowest_m: float | None
     queried: NDArray[np.int64]
     thin: NDArray[np.bool_]
 
@@ -593,14 +604,14 @@ def _thin_sections(
     # Leaving the points off the boundary out only removes facing points and queries, so
     # when no queried point lies on a thin section with them in, none does without them:
     # the boundary test is needed only when some does.
-    thin, thickness = _section_thicknesses(
+    thin, thickness, facing = _section_thicknesses(
         points, inward, normal_error_rad, used, queried, thin_section_m
     )
     if len(thickness):
         on = used[boundary.of(used)]
         queried = queried[boundary.in_total(queried)]
         on_boundary = boundary.of(queried)
-        asked_thin, thickness = _section_thicknesses(
+        asked_thin, thickness, facing = _section_thicknesses(
             points, inward, normal_error_rad, on, queried[on_boundary], thin_section_m
         )
         thin = np.zeros(len(queried), dtype=bool)
@@ -608,7 +619,11 @@ def _thin_sections(
     allowed = math.floor(UNRESOLVED_SURFACE_TOLERANCE * len(queried))
     target = float(np.sort(thickness)[allowed]) if len(thickness) > allowed else None
     share = len(thickness) / len(queried) if len(queried) else 0.0
-    return _ThinSections(share, target, queried, thin)
+    # The two contacts of a ball push along the normals, so the growth rate between them is half
+    # the length of their sum (:mod:`mrfoundry.mesh.medial_growth`).
+    walls = thickness[np.sqrt(0.5 * np.maximum(1.0 - facing, 0.0)) <= SECTION_GROWTH_RATE]
+    narrowest = float(walls.min()) if len(walls) else None
+    return _ThinSections(share, target, narrowest, queried, thin)
 
 
 def _section_thicknesses(
@@ -618,13 +633,13 @@ def _section_thicknesses(
     facing: NDArray[np.int64],
     asked: NDArray[np.int64],
     thin_section_m: float,
-) -> tuple[NDArray[np.bool_], NDArray[np.float64]]:
+) -> tuple[NDArray[np.bool_], NDArray[np.float64], NDArray[np.float64]]:
     """Which asked points lie on a section thinner than the threshold, with the given
-    points as the facing surface (see :func:`_thin_sections`), and the section thickness
-    at each of those."""
+    points as the facing surface (see :func:`_thin_sections`), and at each of those
+    the section thickness and the cosine of the angle between the two faces (1 when parallel)."""
     thickness = np.zeros(len(asked))
     if len(facing) == 0 or len(asked) == 0:
-        return np.zeros(len(asked), dtype=bool), thickness[:0]
+        return np.zeros(len(asked), dtype=bool), thickness[:0], thickness[:0]
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
     ball_radius_m = 0.5 * thin_section_m
@@ -634,6 +649,7 @@ def _section_thicknesses(
     # through it.
     met = np.full(len(asked), -1, dtype=np.int64)
     met_diameter = np.full(len(asked), np.inf)
+    met_cosine = np.zeros(len(asked))
     groups = _facing_groups(inward, facing, normals, OPPOSITE_FACE_ANGLE_RAD)
     for stride, (members, queries) in itertools.product(_SEARCH_STRIDES, groups):
         candidates = members[::stride]
@@ -678,10 +694,11 @@ def _section_thicknesses(
             )
             first, pair = first[sooner], pair[sooner]
             met[first], met_diameter[first] = found[pair], diameter[pair]
+            met_cosine[first] = cosine[pair]
             height = -np.einsum("ij,ij->i", offset[pair], inward[found[pair]])
             thickness[first] = np.maximum(along[pair], 2.0 * height / (1.0 + cosine[pair]))
     thin: NDArray[np.bool_] = met >= 0
-    return thin, thickness[thin]
+    return thin, thickness[thin], met_cosine[thin]
 
 
 def _facing_groups(
@@ -1061,11 +1078,18 @@ class SectionShare:
         section_m: When the share exceeds :data:`UNRESOLVED_SURFACE_TOLERANCE`, the section
             thickness below which only the tolerated share of the surface lies; ``None``
             otherwise.
+        narrowest_m: The thinnest section found between two nearly parallel faces, where the
+            depth grows no faster than
+            :data:`SECTION_GROWTH_RATE`, whatever its share of the
+            surface; ``None`` when no sample lies on one. Between two round surfaces, such as two
+            spherical voids, the narrow place is no ridge of the distance field and takes little
+            of the surface, so neither the ridges nor the share show it.
     """
 
     thickness_m: float
     fraction: float
     section_m: float | None
+    narrowest_m: float | None = None
 
     @property
     def within_tolerance(self) -> bool:
@@ -1131,7 +1155,12 @@ def sections_thinner_than(
         samples.stride,
         _WARNING_SAMPLES if for_warning else _MAX_THIN_SECTION_QUERIES,
     )
-    return SectionShare(thickness_m=thickness_m, fraction=thin.share, section_m=thin.target_m)
+    return SectionShare(
+        thickness_m=thickness_m,
+        fraction=thin.share,
+        section_m=thin.target_m,
+        narrowest_m=thin.narrowest_m,
+    )
 
 
 def fill_check_warnings(check: FillCheck, *, finer_possible: bool = True) -> list[RuleWarning]:
