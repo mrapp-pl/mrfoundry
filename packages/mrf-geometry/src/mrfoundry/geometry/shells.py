@@ -1160,7 +1160,10 @@ def _enclosures(
 def _pierce_tolerance_m(mesh: SurfaceMesh) -> float:
     """Depth up to which two surfaces that cross count as touching; at most the contact tolerance.
 
-    The precision of the source is not known, so it holds for exact coordinates too.
+    The mesh does not say how precise its source was, so this holds for a STEP file, too. A real
+    overlap this shallow is then not reported, and its volume counts twice: about 1e-7 of the volume
+    for a model near the origin. Far from the origin the depth grows, to 0.01 mm at 42 m. The voxel
+    grid warns about the distance from the origin once the depth exceeds 1/1600 of a voxel.
     """
     largest_m = float(np.abs(mesh.bounds_m).max())
     rounding_m = _PIERCE_FLOAT32_STEPS * float(np.finfo(np.float32).eps) * largest_m
