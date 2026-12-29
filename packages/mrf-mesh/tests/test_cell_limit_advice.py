@@ -23,6 +23,7 @@ from mrfoundry.mesh.fill_check import (
     thin_section_warnings,
 )
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
@@ -174,16 +175,19 @@ SHORT_WEB = _mesh(
 
 
 @pytest.mark.parametrize(
-    ("mesh", "max_cells", "share"), [(LOW_BOSS, 50_000, False), (SHORT_WEB, 10_000, True)]
+    ("mesh", "max_cells", "quantity"),
+    [(LOW_BOSS, 50_000, HIDDEN_SECTION_QUANTITY), (SHORT_WEB, 10_000, NARROW_PLACE_QUANTITY)],
 )
 def test_a_section_that_is_not_counted_at_the_cell_limit_does_not_ask_for_a_finer_grid(
-    mesh: SurfaceMesh, max_cells: int, share: bool
+    mesh: SurfaceMesh, max_cells: int, quantity: str
 ) -> None:
     limited = generate_voxel_grid(mesh, max_cells=max_cells)
-    warnings = {w.quantity: w for w in limited.warnings}
-    assert set(warnings) == {CELL_LIMIT_QUANTITY, HIDDEN_SECTION_QUANTITY}
-    hidden = warnings[HIDDEN_SECTION_QUANTITY]
-    assert ("% of the surface" in hidden.message) == share
-    # 16 and 5 voxels across the section, so the warning asks for nothing (issue #3044).
-    assert hidden.message.endswith(SECTION_RESOLVED)
-    assert EXPLICIT_INPUT_ADVICE not in hidden.message
+    messages = {w.quantity: w.message for w in limited.warnings}
+    assert set(messages) == {CELL_LIMIT_QUANTITY, quantity}
+    advice = {
+        # 16 and 5 voxels across them, so the warnings ask for nothing (issue #3044).
+        HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED,
+        NARROW_PLACE_QUANTITY: PLACE_RESOLVED,
+    }
+    assert messages[quantity].endswith(advice[quantity])
+    assert _advises_finer(limited.warnings) == set()

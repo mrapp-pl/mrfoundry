@@ -895,6 +895,14 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   Otherwise give the thinnest wall if that section matters. When the warning also says how much of
   the surface lies on such sections, a share just above the limit is a close case, and a small thin
   place can be the reason.
+- "The metal is only about T mm thick at (x; y; z) mm ..." The thinnest-wall estimate misses that
+  place, for example the metal under the tip of a drilled hole, between two crossing holes or in a
+  small pin. When the message says that the grid is fine enough there, nothing has to be done for the
+  grid. Otherwise look at the place in the model and give T as the thinnest wall if it matters:
+  with the automatic spacing the grid then gets finer, as far as the cell limit allows.
+  In both cases, look for other thin places before you trust the estimate: the message names one
+  place, not every one. A wall that tapers can be thinner beside the place, and where bodies overlap
+  a thinner place can go unnamed.
 
 All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnings),
 [report.md](../report.md).

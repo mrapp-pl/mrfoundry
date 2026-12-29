@@ -184,6 +184,7 @@ from mrfoundry.mesh.generate import (
     finer_spacing_possible,
 )
 from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID, fitting_spacing_m
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, narrow_place_warning_on
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
@@ -1423,13 +1424,15 @@ def _finer_grid(
         finer_possible=source != "cell_limit",
         check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs),
     )
-    # A section that is not counted as a wall matters for the spacing only. On a fine grid that is
-    # every small difference in thickness, as of a draft.
+    # A section or a narrow place that the estimate leaves out matters for the spacing only. On a
+    # fine grid that is every small difference in thickness, as of a draft.
     enough_m = MIN_VOXELS_ACROSS_WALL * grid.grid.max_spacing_m
     warnings = tuple(
         w
         for w in grid.warnings
-        if w.quantity != HIDDEN_SECTION_QUANTITY or w.value is None or w.value < enough_m
+        if w.quantity not in (HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY)
+        or w.value is None
+        or w.value < enough_m
     )
     return replace(grid, spacing_mode="auto", warnings=warnings)
 
@@ -1490,16 +1493,16 @@ def _coarser_grid(
         ),
     )
     # The wall comes from the first grid, so whether it is reliable does too.
-    # Whether a hidden section is resolved is told for the grid that is used.
-    on_wall = [
-        hidden_section_warning_on(w, grid.grid.spacing_m, finer_possible=False)
-        if w.quantity == HIDDEN_SECTION_QUANTITY
-        else w.model_copy(
-            update={"message": w.message.replace(EXPLICIT_INPUT_ADVICE, EXPLICIT_WALL_ADVICE)}
-        )
-        for w in first.warnings
-        if w.quantity in (WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY)
-    ]
+    # Whether a hidden section or a narrow place is resolved is told for the grid that is used.
+    on_wall = []
+    for w in first.warnings:
+        if w.quantity == HIDDEN_SECTION_QUANTITY:
+            on_wall.append(hidden_section_warning_on(w, grid.grid.spacing_m, finer_possible=False))
+        elif w.quantity == NARROW_PLACE_QUANTITY:
+            on_wall.append(narrow_place_warning_on(w, grid.grid.max_spacing_m))
+        elif w.quantity == WALL_ESTIMATE_QUANTITY:
+            message = w.message.replace(EXPLICIT_INPUT_ADVICE, EXPLICIT_WALL_ADVICE)
+            on_wall.append(w.model_copy(update={"message": message}))
     return replace(
         grid,
         spacing_mode="auto",

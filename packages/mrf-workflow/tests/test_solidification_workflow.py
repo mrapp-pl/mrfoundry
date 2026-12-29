@@ -61,6 +61,7 @@ from mrfoundry.mesh import (
     voxelization,
 )
 from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.resolution import (
     EXPLICIT_WALL_ADVICE,
     MIN_VOXELS_ACROSS_WALL,
@@ -2404,6 +2405,13 @@ def test_the_cell_limit_holds_for_the_grid_and_the_domain() -> None:
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_cells=8**3 - 1))
 
 
+def _boxes(
+    *corners_m: tuple[tuple[float, float, float], tuple[float, float, float]],
+) -> SurfaceMesh:
+    union = t0.boxes_union_mesh(list(corners_m))
+    return SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+
+
 def _automatic(mesh: SurfaceMesh, max_cells: int, **changes: Any) -> PreparedSolidification:
     """Without the cell budget, so that only the thinnest wall and the limit count."""
     limits = RunLimits(max_cells=max_cells)
@@ -2474,6 +2482,32 @@ def test_a_small_difference_in_thickness_is_no_warning_on_the_grid_of_the_budget
     quantity = "hidden_section_thickness_m"
     assert quantity in {w.quantity for w in raw.warnings}
     assert quantity not in {w.quantity for w in prepared.warnings}
+
+
+def test_a_narrow_place_is_named_only_when_the_grid_of_the_budget_is_too_coarse_for_it() -> None:
+    ledge = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.07, 0.04, 0.02)))
+    # 80 x 80 x 40 mm with a V groove that leaves 3 mm of metal under its root. The faces of the two
+    # ends are a fan around the root.
+    profile = [(0.04, 0.003), (0.03, 0.04), (0.0, 0.04), (0.0, 0.0)]
+    profile += [(0.08, 0.0), (0.08, 0.04), (0.05, 0.04)]
+    count = len(profile)
+    vertices = [(x, y, z) for y in (0.0, 0.08) for x, z in profile]
+    fan = [(0, a, a + 1) for a in range(1, count - 1)]
+    faces = [*fan, *((count, count + c, count + b) for _, b, c in fan)]
+    for a in range(count):
+        b = (a + 1) % count
+        faces += [(a, b + count, b), (a, a + count, b + count)]
+    groove = SurfaceMesh.from_arrays(np.array(vertices), np.array(faces), merge_vertices=False)
+    for mesh, resolved in ((ledge, True), (groove, False)):
+        prepared = prepare_solidification(mesh, inputs(spacing_m=None))
+        assert prepared.spacing_source == "cell_budget"
+        spacing_m = prepared.domain.domain.spacing_m
+        raw = generate_voxel_grid(mesh, spacing_m)
+        (place,) = [w for w in raw.warnings if w.quantity == NARROW_PLACE_QUANTITY]
+        assert place.value is not None
+        assert (place.value >= MIN_VOXELS_ACROSS_WALL * max(spacing_m)) == resolved
+        named = NARROW_PLACE_QUANTITY in {w.quantity for w in prepared.warnings}
+        assert named != resolved
 
 
 def test_a_wall_that_only_the_grid_of_the_budget_shows_is_named() -> None:
@@ -2582,14 +2616,11 @@ def test_a_fin_lost_at_the_cell_limit_brings_no_advice_for_a_finer_grid() -> Non
 
 
 def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
-    union = t0.boxes_union_mesh(
-        [((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02))]
-    )
-    step = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
-    free = _automatic(step, 100_000_000)
-    # The 20 mm of the step have 16 voxels, then 4.5, then 3.
-    resolved = _automatic(step, 200_000, sand_thickness_m=0.1)
-    coarse = _automatic(step, 80_000, sand_thickness_m=0.1)
+    boss = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.02, 0.01, 0.04), (0.04, 0.03, 0.055)))
+    free = _automatic(boss, 100_000_000)
+    # The 20 mm of the boss have 16 voxels, then 4.4, then 3.
+    resolved = _automatic(boss, 200_000, sand_thickness_m=0.1)
+    coarse = _automatic(boss, 80_000, sand_thickness_m=0.1)
     for prepared, end in (
         (free, SECTION_RESOLVED),
         (resolved, SECTION_RESOLVED),
@@ -2603,6 +2634,35 @@ def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
         assert (voxels >= MIN_VOXELS_ACROSS_WALL) == (end == SECTION_RESOLVED)
         if end == SECTION_RESOLVED:
             assert f"about {voxels:.2g} voxels across that section" in hidden.message
+
+
+def test_the_warning_about_a_narrow_place_stays_on_the_coarser_grid() -> None:
+    step = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02)))
+    free = _automatic(step, 100_000_000)
+    # The 20 mm of the step have 16 voxels, then 4.5, then 3.
+    resolved = _automatic(step, 200_000, sand_thickness_m=0.1)
+    coarse = _automatic(step, 80_000, sand_thickness_m=0.1)
+    findings = set()
+    for prepared, end in (
+        (free, PLACE_RESOLVED),
+        (resolved, PLACE_RESOLVED),
+        (coarse, "if that place is relevant, give its thickness as the thinnest wall"),
+    ):
+        (place,) = [w for w in prepared.warnings if w.quantity == NARROW_PLACE_QUANTITY]
+        assert place.value == pytest.approx(0.02, rel=0.02)
+        finding, _, advice = place.message.rpartition("; ")
+        findings.add(finding)
+        assert advice.endswith(end)
+        # The voxels are counted on the grid that is used, not on the first one.
+        voxels = 0.02 / max(prepared.domain.domain.spacing_m)
+        assert (voxels >= MIN_VOXELS_ACROSS_WALL) == (end == PLACE_RESOLVED)
+        if end == PLACE_RESOLVED:
+            assert f"about {voxels:.2g} across that place" in advice
+    # It names a place of the model, whatever the grid.
+    assert len(findings) == 1
+    for prepared in (resolved, coarse):
+        assert prepared.spacing_source == "cell_limit"
+        assert not any("give a finer voxel spacing" in w.message for w in prepared.warnings)
 
 
 def test_a_body_in_the_wrong_unit_is_named_with_an_automatic_spacing() -> None:
