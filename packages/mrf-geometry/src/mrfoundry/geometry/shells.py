@@ -1239,7 +1239,8 @@ def _box_pair_cost(
 
     The pairs are counted among a sample of the boxes with at most ``_COST_ENTRIES`` cell entries,
     so the estimate takes a small part of the search: about 0.1 s for 200 000 boxes. Where a few
-    boxes fill most of the grid it can be wrong by a factor of 3.
+    boxes fill most of the grid it can be wrong by a factor of 3. A pair counts in every cell that
+    both boxes lie in, though it is compared in one: for long boxes the search takes less time.
     """
     lo = np.maximum(boxes_a[:, 0].min(axis=0), boxes_b[:, 0].min(axis=0)) - tolerance_m
     hi = np.minimum(boxes_a[:, 1].max(axis=0), boxes_b[:, 1].max(axis=0)) + tolerance_m
