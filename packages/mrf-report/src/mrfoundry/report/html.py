@@ -272,8 +272,8 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
 # ``AnalysisRecord`` in mrf-project). Shorten the list when a new schema stores one of them.
 _NOT_STORED_NOTE: Final = (
     "The report holds only what the project stores: hot spots, feeding zones, necks, feeding "
-    "routes, solidification times, riser sizes and gating results are not stored in the project "
-    "and are therefore not in this report."
+    "routes, solidification times, riser sizes, gating results and the casting yield are not "
+    "stored in the project and are therefore not in this report."
 )
 
 _DOCUMENT_END: Final = "</body></html>\n"

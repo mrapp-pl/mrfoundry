@@ -160,8 +160,8 @@ def test_the_notes_name_the_current_analysis_that_the_caller_gives(tmp_path: Pat
 def test_the_note_names_what_the_project_does_not_store(tmp_path: Path, for_print: bool) -> None:
     note = (
         "The report holds only what the project stores: hot spots, feeding zones, necks, feeding "
-        "routes, solidification times, riser sizes and gating results are not stored in the "
-        "project and are therefore not in this report."
+        "routes, solidification times, riser sizes, gating results and the casting yield are not "
+        "stored in the project and are therefore not in this report."
     )
     assert _sample_report(tmp_path, for_print=for_print).count(note) == 1
     assert note in " ".join(REPORT_DOC.read_text(encoding="utf-8").replace("\n> ", " ").split())
@@ -179,7 +179,7 @@ def test_the_project_has_no_place_for_what_the_note_names() -> None:
         "modified_at",
         "analyses",
     }
-    named = re.compile("hot_?spot|zone|neck|route|solidif|riser|gating|ingate")
+    named = re.compile("hot_?spot|zone|neck|route|solidif|riser|gating|ingate|yield")
     assert not [name for name in AnalysisRecord.model_fields if named.search(name)]
 
 

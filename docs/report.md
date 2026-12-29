@@ -37,8 +37,8 @@ recomputed, that lengths are in millimeters, areas in cm2 and volumes in cm3, an
 SI value is. It also says what is missing:
 
 > The report holds only what the project stores: hot spots, feeding zones, necks, feeding routes,
-> solidification times, riser sizes and gating results are not stored in the project and are
-> therefore not in this report.
+> solidification times, riser sizes, gating results and the casting yield are not stored in the
+> project and are therefore not in this report.
 
 It also names the three places that show stored values in SI, unconverted: the
 parameters of the workflow steps, the warnings (their messages and values) and the grid

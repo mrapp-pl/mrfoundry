@@ -163,6 +163,13 @@ def test_a_wall_without_an_uncertainty_keeps_the_digits_of_the_report(
     assert _text(assumption) == source
 
 
+def test_a_given_wall_is_never_rounded_to_an_uncertainty(tmp_path: Path) -> None:
+    # The program stores no uncertainty for a given wall, but the format allows one.
+    table, assumption = _report_cells(_project_file(tmp_path, 0.0809524, 0.0327273, "given"))
+    assert _text(table) == "80.9524 mm ± 32.7273 mm (given, 10 voxels across)"
+    assert _text(assumption) == "given"
+
+
 def test_there_is_one_rounding_rule(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(digits, "format_with_uncertainty_mm", lambda value, plus_minus: ("v", "u"))
     assert format_with_uncertainty_mm(0.04, 0.006) == ("v", "u")

@@ -390,7 +390,7 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # showed the note under the title as the only change.
 # Re-taken after the note under the title named what the project does not store (#3076): a diff of
 # the rendered fixture against main showed that note as the only change.
-_DEFAULT_REPORT_SHA256 = "c6db1ad8fc5ed9a8cf583c18cc58212eb2acd44895789040f5101611b5550844"
+_DEFAULT_REPORT_SHA256 = "8abeffcbce60bd48ee0967ba8b63b4c6196ce65a77d1d91f25fa471c13930ccd"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
