@@ -149,7 +149,6 @@ from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
 from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
 from mrfoundry.core.validity import RuleWarning, WarningCode
-from mrfoundry.geometry.material_surface import CONTACT_FRACTION
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.shells import find_shells
@@ -2159,7 +2158,7 @@ def _separate_risers_warnings(
         area_m2 = np.bincount(structure.face_shell, triangle_m2)
         volume_m3 = np.abs([shell.volume_m3 for shell in structure.shells])
         # The contact tolerance on each side: a plate as thin as twice that is a sheet.
-        is_metal = volume_m3 > CONTACT_FRACTION * mesh.diagonal_m * area_m2
+        is_metal = volume_m3 > mesh.contact_tolerance_m * area_m2
         if np.count_nonzero(is_metal) < 2:
             continue
         if not np.all(is_metal):
