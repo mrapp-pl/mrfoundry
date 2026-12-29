@@ -48,7 +48,7 @@ the tool. The last line of every answer says that its sentences are not checked.
 """
 
 import re
-from collections.abc import Callable, Container, Sequence
+from collections.abc import Callable, Container, Iterator, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
@@ -103,6 +103,11 @@ _LOG_RE: Final = re.compile(r"(?P<call>call-\d{1,9}):(?P<path>/[^:]*)(?::(?P<wha
 _BRACKET_RE: Final = re.compile(r"[^\n]{0,30}[\[\]][^\n]{0,30}")
 """A bracket that is left over, with the text around it."""
 _TYPED_NUMBER_RE: Final = re.compile(r"(?a:\d{1,20}(?:[.,]\d{1,20})?)")
+_GROUPED_NUMBER_RE: Final = re.compile(
+    r"(?a:(?<!\d)(\d{1,3}([ \u00a0\u2009\u202f.,'\u2019])\d{3}(?:\2\d{3}){0,5})(?!\d)"
+    r"([.,]\d{1,20})?)"
+)
+"""A number with its digits in groups of three: "1 250,5", "1,250.5" or "1'250"."""
 _MAX_TYPED_NUMBERS: Final = 100
 """So many numbers of the user are compared with a value."""
 _QUOTE_RE: Final = re.compile(r"quote:(?P<text>.*\S.*)")
@@ -465,10 +470,17 @@ def _typed_numbers(texts: Sequence[str]) -> frozenset[Decimal]:
     """Return the numbers in the texts of the user, whatever their unit.
 
     Asked "is it at least 12 mm?", the answer must not round 11.97 mm to 12.0 mm. A number of
-    another unit than the shown one only adds digits: "1.2 cm" is not taken as 12 mm. The newest
-    text comes first.
+    another unit than the shown one only adds digits: "1.2 cm" is not taken as 12 mm. For the same
+    reason "1,250" counts as both numbers that it can mean. The newest text comes first.
     """
-    found = (match[0] for text in reversed(texts) for match in _TYPED_NUMBER_RE.finditer(text))
+
+    def numbers(text: str) -> Iterator[str]:
+        for match in _GROUPED_NUMBER_RE.finditer(text):
+            yield re.sub(r"\D", "", match[1]) + (match[3] or "")
+        for match in _TYPED_NUMBER_RE.finditer(text):
+            yield match[0]
+
+    found = (number for text in reversed(texts) for number in numbers(text))
     return frozenset(
         Decimal(number.replace(",", ".")) for number in islice(found, _MAX_TYPED_NUMBERS)
     )
