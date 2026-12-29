@@ -195,6 +195,14 @@ def test_wall_uncertainty_is_shown_when_stored(tmp_path: Path) -> None:
     ) in report
 
 
+def test_an_estimated_wall_is_rounded_to_its_uncertainty(tmp_path: Path) -> None:
+    # Six digits ("32.7273 mm") suggested an accuracy that the estimate does not have (#3076).
+    report = _report(tmp_path, uncertainty_m=0.0327273)
+    span = '<span data-si="0.0327273 m" title="0.0327273 m">33 mm</span>'
+    assert f'<span data-si="0.04 m" title="0.04 m">40 mm</span> ± {span} (estimated, ' in report
+    assert f"<td>estimated, uncertainty ± {span}</td>" in report
+
+
 def test_wall_without_uncertainty_has_no_plus_minus(tmp_path: Path) -> None:
     report = _report(tmp_path)
     assert "±" not in report

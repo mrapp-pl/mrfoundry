@@ -388,7 +388,9 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # Re-taken after the units note named the workflow steps, the warnings and the grid provenance
 # as stored SI values shown unconverted (#1287): a diff of the rendered fixture against main
 # showed the note under the title as the only change.
-_DEFAULT_REPORT_SHA256 = "619ce18cab60214b4a357ab9a143f9a98059c7f182fccd61d12a71c7743bed9b"
+# Re-taken after the note under the title named what the project does not store (#3076): a diff of
+# the rendered fixture against main showed that note as the only change.
+_DEFAULT_REPORT_SHA256 = "c6db1ad8fc5ed9a8cf583c18cc58212eb2acd44895789040f5101611b5550844"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
