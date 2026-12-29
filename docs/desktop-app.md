@@ -463,6 +463,12 @@ that `mrf solidify` wrote. It asks for the file and shows it in a window of its 
 several of these windows can be open to compare runs. It needs no project. A file that cannot be read gives
 a message in that window.
 
+The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
+plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
+table. The player moves the marker in both. They work on a computer that cannot show the 3D view, too. A
+file without thermocouples says "The file has no thermocouples." there.
+[Solidification simulation](user/solidification.md#in-the-app) explains how to read the curves.
+
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no
 simulation can start, and the main window does not close.
