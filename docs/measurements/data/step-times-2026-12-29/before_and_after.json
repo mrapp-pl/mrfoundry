@@ -1,0 +1,8 @@
+[
+ {"model": "block_5e6", "job": "hot", "threads": 4, "before": [3.31, 3.11, 3.21], "after": [2.95, 3.06, 3.17]},
+ {"model": "large_step", "job": "hot", "threads": 4, "before": [24.47, 23.76, 24.04], "after": [21.89, 21.5, 22.84]},
+ {"model": "large_stl", "job": "hot", "threads": 4, "before": [84.54, 76.88, 82.55], "after": [36.71, 37.59, 37.47]},
+ {"model": "housing_81e6", "job": "hot", "threads": 4, "before": [30.94, 29.92, 30.17], "after": [28.07, 28.68, 28.77]},
+ {"model": "block_1e6", "job": "conv", "threads": 4, "before": [5.37, 5.21, 5.26], "after": [5.0, 5.21, 5.24]},
+ {"model": "large_step_1e6", "job": "conv", "threads": 1, "before": [41.46, 41.58, 40.59], "after": [40.9, 42.85, 41.59]}
+]
