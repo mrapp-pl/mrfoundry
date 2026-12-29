@@ -5,6 +5,7 @@ not cool. The reference is the same shape as one solid, a union of boxes.
 """
 
 import itertools
+import re
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -398,14 +399,15 @@ def test_lost_surface_and_surface_without_metal_each_have_a_warning_with_their_s
     assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY not in warnings
     walls = warnings[MODULUS_UNRESOLVED_WALLS_QUANTITY]
     bare = warnings[MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY]
-    assert walls.value is not None
     assert bare.value is not None
     assert modulus.modulus_m is not None
     # The fin, 30 mm wide and 16 mm long, without the 4 mm that lie within a voxel of the block, is
     # in the cooling area; the 40 mm of the void in the air are not.
     fin_m2 = 2 * 0.03 * 0.012 + 0.0005 * (0.03 + 2 * 0.012)
     void_m2 = 4 * 0.04 * 0.02 + 0.02**2
-    share = 1.0 - modulus.modulus_m / walls.value
+    percent = re.search(r"([0-9.]+)% of its cooling surface is on walls", walls.message)
+    assert percent is not None
+    share = float(percent[1]) / 100.0
     assert share == pytest.approx(fin_m2 / modulus.cooling_area_m2, rel=0.1)
     assert modulus.unattributed_area_m2 == pytest.approx(void_m2, rel=0.2)
     total_m2 = modulus.cooling_area_m2 + modulus.unattributed_area_m2
