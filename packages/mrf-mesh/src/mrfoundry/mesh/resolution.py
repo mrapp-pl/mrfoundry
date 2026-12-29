@@ -292,8 +292,8 @@ SECTION_GROWTH_RATE = 0.2
 """Largest growth rate ``s`` at which a hidden ridge counts as a wall ("Waists" in the module
 docstring). A numerical criterion, not a physical constant, set between two measured groups
 (issue #2702): 0 to 0.037 at walls beside holes, short webs, ribs and bosses, and 0.25 to 0.33 at
-corners of tetrahedra and wedges with an oblique end. Between two faces it is an opening of
-11.5 degrees."""
+corners of tetrahedra and wedges with an oblique end. Between two flat faces ``s`` is the sine of
+half their opening, so the ridge of a rib with a draft of up to 11.5 degrees on each side counts."""
 
 type _Field = NDArray[np.float32] | NDArray[np.float64]
 

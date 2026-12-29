@@ -35,7 +35,9 @@ given thickness, or the estimate taken on the very grid that is returned, with i
 uncertainty (:attr:`GeneratedVoxelGrid.thinnest_wall_uncertainty_m`, two voxels of that grid,
 see :mod:`mrfoundry.mesh.resolution`; a given thickness has none, and neither has an estimate
 of fewer than four voxels, which may come from a step of the voxelized surface and comes
-with the warning that the grid is too coarse). An estimate on a grid
+with the warning that the grid is too coarse, nor an estimate with a warning that names a
+thinner section it does not count: it can be too large by far more than two voxels, issue
+#1060). An estimate on a grid
 that does not resolve the whole solid is not a thinnest wall: a wall that vanished from the
 grid cannot be seen by it, so the thinnest wall is then *not determined* (``None``), and
 the fill-check warnings say why. The analysis
@@ -128,9 +130,16 @@ estimate with a hidden ridge that stayed rejected on a fine grid: that thinner s
 not counted as a wall (see :mod:`mrfoundry.mesh.resolution`). A settled estimate ``t`` with
 the stated uncertainty ``u`` gets the same warning when more than the tolerated share of
 the surface lies on sections thinner than ``t - u``
-(:func:`~mrfoundry.mesh.fill_check.sections_thinner_than`): such a section has no ridge at
-all, so no refinement shows it to the estimate (a 12 mm web 6 mm tall between two 30 mm
-flanges, or the 20 mm back wall of a C section where it joins the arms beside a slot).
+(:func:`~mrfoundry.mesh.fill_check.sections_thinner_than`): the estimate shows no ridge there.
+
+Sections without a ridge. On the grid of a settled pass a thinner section can have too few
+voxels to count as a hidden ridge, or none of its voxels is a local maximum. When the measure
+above finds one, of thickness ``t_1`` at the tolerated share, the passes go on once with
+``t_1 / (N +`` :data:`SECTION_EXTRA_VOXELS` ``)``, where that is a refinement of at least
+:data:`COARSEST_REPEAT_RATIO`. The finer grid is kept when its estimate is below ``t - u``;
+otherwise the earlier one is, with the warning, because more voxels did not help (two
+overlapping bodies, whose edges look thin at any spacing). A 12 mm web 6 mm tall between two
+30 mm flanges is found this way.
 
 Measured accuracy with the default parameters, each number checked by the tests of
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
@@ -141,15 +150,13 @@ an exact estimate; the cylinder and the sphere of 100 mm diameter get 7 voxels a
 estimate at most 0.6 voxels too small (a curved ridge is missed by voxel centers by up to
 ``sqrt(3) / 2 h``, so the bound tested for curved walls on any grid is 2 voxels, the
 stated uncertainty of an estimate of at least four voxels). A box of
-100 x 80 x 50 mm with a cylinder of 40 mm diameter and height on top is refined to 1.6 mm
-voxels and its cylinder is estimated as 38.5 mm, one voxel below 40 mm; with a 60 mm tall
+100 x 80 x 50 mm with a cylinder of 40 mm diameter and height on top gets 7.3 mm
+voxels and its cylinder is estimated as 40.8 mm, 0.1 voxels above 40 mm; with a 60 mm tall
 cylinder it is refined to 2.9 mm voxels and estimated as 38.3 mm, 0.6 voxels below. A 40 mm
-square boss 40 or 60 mm tall on the same box is found without a warning; one 35 mm tall
-stays hidden (its ridge ends in the block within the ridge-test window) and is reported by
-a warning instead. An open housing of 300 x 200 x 150 mm with 6 mm walls and a 100 mm
-boss, whose walls fall between the voxel centers of the first passes, and a 200 mm block
-with a 5 mm fin are refined until the thin wall is on the grid and estimated (see the
-tests).
+square boss 35, 40 or 60 mm tall on the same box is found without a warning. An open housing
+of 300 x 200 x 150 mm with 6 mm walls and a 100 mm boss, whose walls fall between the voxel
+centers of the first passes, and a 200 mm block with a 5 mm fin are refined until the thin
+wall is on the grid and estimated (see the tests).
 
 A 50 mm wedge of 45 degrees (right isosceles) settles without a warning and below 10,000
 cells in each of 24 random orientations; without the edge test 10 of them end at a limit of
@@ -974,6 +981,14 @@ def _denser_spacing(
     return _rounded_down(section_m / min_voxels), False
 
 
+def _thinner(found: _Pass, before: _Pass) -> bool:
+    """Whether a pass shows a wall thinner than an earlier estimate allows."""
+    if found.estimate is None or before.estimate is None:
+        return False
+    uncertainty_m = before.estimate.uncertainty_m or 0.0
+    return found.estimate.thickness_m < before.estimate.thickness_m - uncertainty_m
+
+
 def _auto_spacing(
     fill_source: _FillSource,
     bounds: NDArray[np.float64],
@@ -1008,6 +1023,9 @@ def _auto_spacing(
     # A settled pass finer than needed, kept while one coarser pass is tried.
     finer: _Pass | None = None
     selected: _Pass | None = None
+    # A settled pass whose estimate leaves out a thinner section, kept while finer grids are
+    # tried for that section ("Sections without a ridge" in the module docstring).
+    before_section: _Pass | None = None
     stable = False
     for index in range(MAX_ESTIMATE_PASSES):
         layout, used = _fit_cell_limit(bounds, spacing, alignment, padding_voxels, max_cells)
@@ -1055,15 +1073,21 @@ def _auto_spacing(
                 break
             spacing = used / HIDDEN_RIDGE_REFINEMENT_RATIO
             continue
-        if settled and not limited and index + 1 < MAX_ESTIMATE_PASSES:
-            assert estimate is not None  # a settled pass has an estimate
+        if settled and before_section is None and not limited and index + 1 < MAX_ESTIMATE_PASSES:
             section = fill_source.thinner_section(grid, estimate, min_voxels)
             if section is not None and section.section_m is not None:
                 needed = section.section_m / (min_voxels + SECTION_EXTRA_VOXELS)
                 if largest_edge(needed) < grid.max_spacing_m / COARSEST_REPEAT_RATIO:
-                    selected, reference, reference_grid = current, None, None
+                    before_section = selected = current
+                    reference, reference_grid = None, None
                     spacing, estimated_before = needed, True
                     continue
+        elif settled and before_section is not None and not _thinner(current, before_section):
+            # The finer grid does not show the section as a wall either: back to the earlier one.
+            current = before_section
+            assert current.estimate is not None  # a settled pass has an estimate
+            grid, estimate = current.grid, current.estimate
+            laid_out = (grid.shape, grid.spacing_m)
         if settled:
             target = _flat_wall_spacing(estimate, min_voxels)
             # A coarser grid would hide a hidden ridge again, so keep the grid that shows it.
@@ -1113,6 +1137,8 @@ def _auto_spacing(
             spacing = h / MIN_REFINEMENT_RATIO
         estimated_before = True
     assert selected is not None  # the loop runs at least once
+    if not stable and before_section is not None and not _thinner(selected, before_section):
+        selected, stable = before_section, True
     if selected.estimate is None:
         raise CellLimitError(
             "no voxel center lies inside the solid even at the finest spacing allowed by "
@@ -1402,9 +1428,11 @@ def generate_voxel_grid(
                             share.section_m, estimate, share_text=share.limit_text
                         )
                     )
-            # A thinner section that is not counted: the estimate can be too large by more than
-            # the voxels tell, so it states no uncertainty (issue #1060).
-            if any(w.quantity == HIDDEN_SECTION_QUANTITY for w in warnings[named_before:]):
+            # A named thinner section that is not counted: the estimate can be too large by more
+            # than the voxels tell, so it states no uncertainty (issue #1060).
+            if (stable is False and _hidden_ridge_open(estimate)) or any(
+                w.quantity == HIDDEN_SECTION_QUANTITY for w in warnings[named_before:]
+            ):
                 uncertainty = None
     # A grid at the cell limit cannot be refined, so no warning may advise that.
     finer_possible = finer_spacing_possible(warnings)

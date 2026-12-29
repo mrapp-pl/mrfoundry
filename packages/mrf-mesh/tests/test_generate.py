@@ -44,7 +44,6 @@ from mrfoundry.mesh.generate import (
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
-    HIDDEN_SECTION_QUANTITY,
     RIDGE_TOLERANCE_VOXELS,
     RIDGE_WINDOW_MARGIN_VOXELS,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
@@ -809,29 +808,20 @@ def test_a_boss_at_least_as_tall_as_wide_is_found_by_the_refinement(
     assert abs(generated.thinnest_wall_m - BOSS_THICKNESS_M) <= 1.5 * h
 
 
-# Height of a boss lower than its width (BOSS_THICKNESS_M) that the refinement does not
-# separate from the block. A boss exactly as tall as it is wide is found since the layout
-# ignores rounding noise in the spacing (issue #48): its second pass then gets 15 cells
-# over the 90 mm height instead of 16, and the refinement goes another way.
-HIDDEN_BOSS_HEIGHT_M = 0.035
-
-
-def test_a_boss_that_stays_hidden_is_warned_about() -> None:
-    # A boss lower than its width: the refined grid resolves its ridge but the ridge
-    # test still counts it as part of the block. The estimate is the block, with a warning
-    # that names the thinner section.
-    generated = generate_voxel_grid(_block_with_square_boss(HIDDEN_BOSS_HEIGHT_M))
-    (warning,) = generated.warnings
-    assert warning.quantity == HIDDEN_SECTION_QUANTITY
-    assert warning.value is not None
-    assert abs(warning.value - BOSS_THICKNESS_M) <= 2.0 * generated.grid.max_spacing_m
-    assert EXPLICIT_INPUT_ADVICE in warning.message
+def test_a_boss_lower_than_its_width_is_the_thinnest_wall() -> None:
+    # The ridge test alone counts it as part of the block: its window reaches into the block.
+    # The depth does not grow at the middle of the boss, so it counts (issue #2702).
+    generated = generate_voxel_grid(_block_with_square_boss(0.035))
+    assert generated.estimate_stable is True
+    assert not generated.warnings
+    assert generated.thinnest_wall_m is not None
+    assert abs(generated.thinnest_wall_m - BOSS_THICKNESS_M) <= generated.grid.max_spacing_m
 
 
 def test_an_estimate_that_cannot_settle_under_a_tight_cell_limit_warns() -> None:
-    generated = generate_voxel_grid(_block_with_square_boss(BOSS_THICKNESS_M), max_cells=20_000)
+    generated = generate_voxel_grid(_block_with_square_boss(BOSS_THICKNESS_M), max_cells=3_000)
     assert generated.estimate_stable is False
-    assert generated.grid.cell_count <= 20_000
+    assert generated.grid.cell_count <= 3_000
     quantities = [w.quantity for w in generated.warnings]
     assert "spacing_m" in quantities
     (unsettled,) = (w for w in generated.warnings if w.quantity == WALL_ESTIMATE_QUANTITY)
@@ -908,10 +898,10 @@ def test_the_cylinder_on_a_box_is_found_by_the_refinement() -> None:
     assert generated.estimate_stable is True
     assert not generated.warnings
     h = generated.grid.max_spacing_m
-    assert h == pytest.approx(0.0016, rel=1e-9)
+    assert h == pytest.approx(0.0073, abs=0.00005)
     assert generated.thinnest_wall_m is not None
-    assert generated.thinnest_wall_m == pytest.approx(0.0385, abs=0.00005)
-    assert (generated.thinnest_wall_m - BOSS_THICKNESS_M) / h == pytest.approx(-1.0, abs=0.05)
+    assert generated.thinnest_wall_m == pytest.approx(0.0408, abs=0.00005)
+    assert (generated.thinnest_wall_m - BOSS_THICKNESS_M) / h == pytest.approx(0.1, abs=0.05)
 
 
 def test_a_tall_cylinder_on_a_box_is_not_taken_from_a_coarser_grid() -> None:

@@ -12,6 +12,7 @@ import pytest
 import trimesh
 from scipy.spatial.transform import Rotation
 
+import mrfoundry.mesh.generate as generate
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     GeneratedVoxelGrid,
@@ -144,9 +145,9 @@ def _plate_through_block() -> SurfaceMesh:
 
 
 def _without_edge_test(monkeypatch: pytest.MonkeyPatch, mesh: SurfaceMesh) -> GeneratedVoxelGrid:
-    """The grid when the ridge test on the grid alone decides."""
+    """The grid when no point is left out as the flank of an edge."""
     with monkeypatch.context() as patch:
-        patch.setattr(_FillSource, "contacts", None)
+        patch.setattr(generate, "EDGE_GROWTH_RATE", math.inf)
         return generate_voxel_grid(mesh, max_cells=MAX_CELLS)
 
 
@@ -219,21 +220,15 @@ def test_a_drafted_rib_is_found_as_without_the_edge_test(
     generated = generate_voxel_grid(mesh, max_cells=MAX_CELLS)
     estimate = generated.wall_estimate
     assert estimate is not None
-    if draft_deg < 10.0:
-        assert generated.warnings == ()
-        rib_m = estimate.thickness_m
-    else:  # the rib ends in the block within the window: a hidden ridge, with a warning
-        assert estimate.hidden_thickness_m is not None
-        rib_m = estimate.hidden_thickness_m
-    assert 0.004 <= rib_m <= 0.006
+    assert generated.warnings == ()
+    assert 0.004 <= estimate.thickness_m <= 0.006
     assert generated == _without_edge_test(monkeypatch, mesh)
 
 
-def test_a_short_rib_stays_a_hidden_ridge(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_short_rib_is_the_thinnest_wall(monkeypatch: pytest.MonkeyPatch) -> None:
     mesh = _turned(_rib_on_block(0.003, 0.003, 0.0, half_block_m=0.02, length_m=0.04), 0)
     generated = generate_voxel_grid(mesh, max_cells=MAX_CELLS)
-    assert generated.wall_estimate is not None
-    assert generated.wall_estimate.hidden_thickness_m == pytest.approx(0.003, abs=0.001)
+    assert generated.thinnest_wall_m == pytest.approx(0.003, abs=0.001)
     assert generated == _without_edge_test(monkeypatch, mesh)
 
 

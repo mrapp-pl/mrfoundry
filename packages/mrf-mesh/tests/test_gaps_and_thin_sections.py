@@ -306,22 +306,28 @@ def test_the_thin_section_threshold_follows_the_section() -> None:
 # --- Review of pull request #306 -------------------------------------------------------
 
 
-def test_a_section_without_a_ridge_is_warned_about() -> None:
-    # A web shorter than it is thick: the distance field rises from it into both flanges,
-    # so it has no ridge, and the estimate gives the flange. It used to settle on 2.4 mm
-    # voxels with a thinnest wall of 30.6 mm and no warning; the web has enough voxels, so
-    # only the value is wrong, and the surface shows the thinner section.
+def test_a_section_without_a_ridge_is_found_on_a_finer_grid() -> None:
+    # A web shorter than it is thick: the distance field rises from it into both flanges.
+    # It used to settle on 2.4 mm voxels with a thinnest wall of 30.6 mm, the flange.
     thickness_m = 0.012
     generated = generate_voxel_grid(_web(thickness_m, 0.006))
     assert generated.estimate_stable is True
+    assert generated.warnings == ()
     assert generated.thinnest_wall_m is not None
-    assert generated.thinnest_wall_m > thickness_m + 2.0 * generated.grid.max_spacing_m
-    assert thickness_m / generated.grid.max_spacing_m >= MIN_VOXELS_ACROSS_WALL
+    assert abs(generated.thinnest_wall_m - thickness_m) <= generated.grid.max_spacing_m
+
+
+def test_a_section_that_does_not_count_is_named_and_leaves_no_uncertainty() -> None:
+    # On this given grid the web has too few voxels for a ridge of its own (issue #1060).
+    generated = generate_voxel_grid(_web(0.012, 0.006), 0.003)
+    assert generated.thinnest_wall_m is not None
+    assert generated.thinnest_wall_m > 0.025
     (warning,) = generated.warnings
     assert warning.quantity == HIDDEN_SECTION_QUANTITY
-    assert warning.value == pytest.approx(thickness_m, rel=1e-6)
+    assert warning.value == pytest.approx(0.012, rel=1e-6)
     assert warning.valid_range is not None
     assert warning.valid_range.min == generated.thinnest_wall_m
+    assert generated.thinnest_wall_uncertainty_m is None
 
 
 def test_the_thinner_section_share_follows_its_threshold() -> None:
