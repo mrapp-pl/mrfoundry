@@ -1228,7 +1228,7 @@ def prepare_solidification(
         if budget_m is not None and limit_m is not None:
             finest_m = max(budget_m, limit_m)
             if finest_m < grid.grid.max_spacing_m:
-                source = "cell_budget" if budget_m >= limit_m else "cell_limit"
+                source = "cell_budget" if budget_m > limit_m else "cell_limit"
                 grid = _finer_grid(mesh, inputs, limits, finest_m, source)
     elif source == "thinnest_wall":
         source = "cell_limit"
