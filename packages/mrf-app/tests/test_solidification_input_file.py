@@ -497,6 +497,9 @@ def test_a_relative_path_counts_from_the_working_directory(
         ({"sand_material": " "}, "sand_material: must not be empty"),
         ({"sand_material": "a\ud800"}, "cannot be written as UTF-8 text: 'sand_material = "),
         ({"sand_thickness_m": ((0.0, 1.0),)}, "sand_thickness_m: must be one number, or three"),
+        ({"spacing_m": np.float32(0.5)}, "spacing_m: np.float32(0.5) has no place in the input"),
+        ({"spacing_m": 10**400}, "spacing_m: is too large for a number"),
+        ({"spacing_m": 10**5000}, "spacing_m: "),
         ({"up": [0.0, 0.0, 1.0]}, "up: would not be read back as it is"),
         (
             {"pour_temperature_k": SourcedValue(1000.0, ("two words",))},
@@ -549,8 +552,33 @@ def test_a_failed_write_leaves_the_old_file(
     assert sorted(tmp_path.iterdir()) == before
 
 
+def test_a_body_that_cannot_be_checked_does_not_stop_the_write(tmp_path: Path) -> None:
+    content = _content(tmp_path, bodies=(_body(tmp_path / ("a" * 5000)),))
+    content.path.write_text("before", "utf-8")
+    _written(content)
+
+
 def test_a_file_in_a_missing_folder_is_named(tmp_path: Path) -> None:
     content = dataclasses.replace(_content(tmp_path), path=tmp_path / "missing" / "out.toml")
     with pytest.raises(SolidificationInputFileError, match="cannot write file") as caught:
         write_solidification_input_file(content)
     assert caught.value.path == content.path
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_model_of_a_body_is_not_replaced(tmp_path: Path, linked: bool) -> None:
+    model = tmp_path / "b.stl"
+    model.write_bytes(b"model")
+    path = model
+    if linked:
+        path = tmp_path / "out.toml"
+        try:
+            path.symlink_to(model)
+        except OSError:
+            pytest.skip("this account may not create symbolic links")
+    bodies = (_body(tmp_path / "a.stl"), _body(model))
+    content = dataclasses.replace(_content(tmp_path, bodies=bodies), path=path)
+    with pytest.raises(SolidificationInputFileError) as caught:
+        write_solidification_input_file(content)
+    assert caught.value.message.startswith("bodies[2].file: is the input file itself")
+    assert model.read_bytes() == b"model"

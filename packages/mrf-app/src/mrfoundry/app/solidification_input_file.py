@@ -90,8 +90,9 @@ A body file in the folder of the input file, or below it, is written relative to
 forward slashes, so the folder can be moved as a whole. Any other body file, also one on another
 drive, is written with its absolute path. The comparison is by the names in the two paths: links
 are not followed and ``..`` is not resolved, so a file that was read as ``../riser.stl`` is
-written like that again as long as the input file stays in its folder. A relative path in the
-content counts from the working directory, as everywhere in Python.
+written like that again as long as the input file stays in its folder. Written to the folder above,
+it becomes ``old_folder/../riser.stl``, which needs the old folder to exist on Linux and macOS. A
+relative path in the content counts from the working directory, as everywhere in Python.
 
 ``mrf-solid`` is imported with a clear message when it is missing from the installation.
 """
@@ -105,6 +106,7 @@ from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Final
 
+from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.toml_table import TomlFileError, TomlTable
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.profile import ProfileResolver
@@ -460,7 +462,7 @@ def write_solidification_input_file(content: SolidificationInputFile) -> None:
     Raises:
         SolidificationInputFileError: The file cannot be written, or the format cannot hold a
             value of ``content`` (for example NaN, a blank name, a source key with a blank or a
-            prescribed temperature on a side).
+            prescribed temperature on a side). Or ``content.path`` is the model of a body.
     """
     # Imported here: only the writer needs it, and it brings in the report.
     from mrfoundry.app.report_export import write_report_bytes
@@ -475,11 +477,25 @@ def write_solidification_input_file(content: SolidificationInputFile) -> None:
             path, f"cannot be written as UTF-8 text: {text.split('\n')[line]!a}"
         ) from error
     _refuse_changes(content, _content(path, tomllib.loads(text)))
+    for number, body in enumerate(content.bodies, start=1):
+        if _is_same_file(path, body.path):
+            raise SolidificationInputFileError(
+                path,
+                f"bodies[{number}].file: is the input file itself, which would replace the model",
+            )
     try:
         write_report_bytes(path, encoded, error_prefix="")
     except (OSError, ValueError) as error:  # ValueError: a NUL character in the path
         reason = (error.strerror if isinstance(error, OSError) else None) or str(error)
         raise SolidificationInputFileError(path, f"cannot write file: {reason}") from error
+
+
+def _is_same_file(first: Path, second: Path) -> bool:
+    """Whether both exist and are one file; false when that cannot be checked."""
+    try:
+        return path_exists(first) and path_exists(second) and first.samefile(second)
+    except OSError:  # a folder without access, or a name too long: the write reports its own path
+        return False
 
 
 def _refuse_changes(content: SolidificationInputFile, read: SolidificationInputFile) -> None:
@@ -503,8 +519,12 @@ def _file_text(content: SolidificationInputFile) -> str:
     lines = [_HEADER, ""]
 
     def add(key: str, value: object) -> None:
-        if value is not None:
+        if value is None:
+            return
+        try:
             lines.append(f"{key} = {_value_text(value)}")
+        except (TypeError, ValueError) as error:  # ValueError: an int with too many digits
+            raise SolidificationInputFileError(content.path, f"{key}: {error}") from error
 
     # ``or None`` leaves out what the reader takes without the key.
     add("end_time_s", content.end_time_s)
