@@ -22,6 +22,7 @@ from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.answering import (
     MAX_ANSWER_LINES,
     MAX_FILE_TEXT_LENGTH,
+    MAX_STORED_WARNING_LENGTH,
     MAX_STORED_WARNINGS,
     Answer,
     AnsweredQuestion,
@@ -59,6 +60,7 @@ from mrfoundry.assistant.tools import (
 from mrfoundry.assistant.wording_en import ENGLISH
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS, NearBodies, near_bodies_warning
 from mrfoundry.project import AnalysisWarning, load_project
 
 BOXES_MM = [
@@ -751,7 +753,28 @@ def test_warnings_that_look_the_same_are_shown_once(fine: ToolContext) -> None:
 def test_long_stored_warnings_are_cut_and_block_no_answer(fine: ToolContext, answer: str) -> None:
     context = _with_stored(fine, [AnalysisWarning(code="x", message="x" * 200_000)])
     assert _warning_texts(_ask(context, _call("feeding_zones"), AssistantMessage(answer))) == [
-        f"Warning stored in the project: \u201c{'x' * MAX_FILE_TEXT_LENGTH}\u2026\u201d"
+        f"Warning stored in the project: \u201c{'x' * MAX_STORED_WARNING_LENGTH}\u2026\u201d"
+    ]
+
+
+def test_the_longest_stored_warning_about_near_bodies_is_shown_with_its_advice(
+    fine: ToolContext,
+) -> None:
+    # Issue #2989: it was cut before the advice. More pairs than it lists, the listed ones in the
+    # longest state, with long coordinates.
+    far = (-1234.567891, -1234.567891, -1234.567891)
+    count = 2 * MAX_LISTED_PAIRS
+    pairs = tuple(
+        NearBodies((n, n + 1), 0, far, 1.23456e-8 * n, n < count) for n in range(1, count + 1)
+    )
+    warning = near_bodies_warning(pairs, (0.00512345,) * 3)
+    assert warning is not None
+    assert f"and {len(pairs) - MAX_LISTED_PAIRS} more" in warning.message
+    assert "merge them in CAD" in warning.message
+    assert len(warning.message) > 1_500
+    stored = AnalysisWarning(code="out_of_range", message=warning.message)
+    assert _warning_texts(_ask(_with_stored(fine, [stored]), _call("feeding_zones"), DONE)) == [
+        f"Warning stored in the project: \u201c{warning.message}\u201d"
     ]
 
 
