@@ -4,7 +4,7 @@ Study only: not meant for main, no change to the solver. Invented castings and m
 
 ## Result
 
-Up to 3 times faster at one thread looks realistic with an explicit solver, with times that differ by about 0.02 % at the last point to freeze and 0.05 % in the mean. No implicit step is needed for that. Two levers give it:
+At one thread, 3 to 5 times faster looks realistic with an explicit solver (estimate, see below), with times that differ by about 0.02 % at the last point to freeze and 0.05 % in the mean. No implicit step is needed for that. Two levers give it:
 
 1. **A longer time step.** Runs use half of the stable step (`DEFAULT_SAFETY_FACTOR` = 0.5).
 2. **Steps of different length.** The metal sets the step for all cells, but only 4 to 10 % of the cells are metal. The sand could take steps about 12 times as long (with this alloy and sand).
@@ -41,9 +41,9 @@ Against today's solver on the same grid. "Times" are the last solidification tim
 
 "Expected in C++" is the measured run without the time that the prototype spends in Python on copying and on the heat between the two regions. It is an estimate, not a measurement.
 
-Thin castings, with sand steps 11 times as long at today's factor 0.5: plate (1.5 M cells, whole run) 77 to 30 s, last time −0.05 %; cast bracket (1.7 M cells, first 60 s of the casting only) 75 to 36 s, 99 % of the cells within 0.14 %.
+Thin castings, with sand steps 11 times as long at today's factor 0.5: plate (1.5 M cells, whole run) 77 to 30 s, last time −0.05 % and the last point two voxels further; cast bracket (1.7 M cells, first 60 s of the casting only) 75 to 36 s, 99 % of the cells within 0.14 %.
 
-**Heat balance:** closed to rounding in every run on box, neck and flanged hub. The prototype takes the heat through the faces between both regions from the short steps and gives it to the sand in the long one. A run that stops within a long step holds a little heat that the sand has not received yet; a real implementation has to finish that step.
+**Heat balance:** closed to rounding in every run on box, neck and flanged hub at factor 0.5, where I checked it. The prototype takes the heat through the faces between both regions from the short steps and gives it to the sand in the long one. A run that stops within a long step holds a little heat that the sand has not received yet; a real implementation has to finish that step.
 
 **Memory:** 2 to 11 MB more in the prototype, for the second copy of the box around the metal.
 
@@ -55,11 +55,11 @@ Thin castings, with sand steps 11 times as long at today's factor 0.5: plate (1.
 - The factor 12 comes from this alloy and this sand. It follows the ratio of their diffusivities, so another alloy has another one.
 - The short steps cover the box around all metal, 7 to 22 % of the cells here. For a spread-out casting it is larger and the gain smaller. A region that follows the metal more closely would help.
 - Sand at a temperature sensor, chills, cores, open tops and outer conditions were not tested. The prototype refuses outer conditions.
-- Runs of the same case differed by up to about 15 % in time.
+- Runs of the same case differed by up to about 20 % in time.
 
 ## Implicit step
 
-Not prototyped. After the two levers, the short steps in the metal box take about a third to a half of the expected time, so an implicit step in the metal could save at most that part. It would need an iteration for the latent heat, and long steps make the time at which a cell freezes less exact.
+Not prototyped. After the two levers, the short steps in the metal box take about 40 to 60 % of the expected time, so an implicit step in the metal could save at most that part. It would need an iteration for the latent heat, and long steps make the time at which a cell freezes less exact.
 
 ## Files
 
