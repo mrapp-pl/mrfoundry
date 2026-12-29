@@ -143,7 +143,8 @@ the [Casting model panel](desktop-app.md) of the desktop app; the project stores
 The area counts every triangle of the surface. It is not printed when some of them lie inside the
 metal, or may do so, and the line then gives the reason, as the panel does:
 `surface area: not available (separate bodies touch or overlap)`, `... (the surface runs through
-itself)` or `... (could not check whether separate bodies touch)`.
+itself)` or `... (could not check whether separate bodies touch)`. Bodies that overlap or touch are
+not looked for when the surface is not watertight, so its area may count such triangles.
 There is no volume line when the surface is not watertight, and the line reads
 `volume: not available (see the warnings)` when an import warning says that the volume
 enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or

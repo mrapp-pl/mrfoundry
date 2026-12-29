@@ -168,6 +168,20 @@ def test_the_area_is_withheld_when_the_check_for_touching_bodies_stopped(
     assert printed[1] == _shown(model)["surface area"]
 
 
+def test_a_side_that_is_a_rounding_residue_is_zero_as_in_the_window(
+    qapp: QApplication, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    corners_mm = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 20.0, 1e-11), (0.0, 20.0, 0.0)]
+    sheet = trimesh.Trimesh(corners_mm, [(0, 1, 2), (0, 2, 3)], process=False)
+    model = tmp_path / "model.stl"
+    sheet.export(model, file_type="stl")
+    printed = _printed(
+        capsys, "import", str(model), "--unit", "mm", "-o", str(tmp_path / "model.mrcast")
+    )
+    assert printed == ["size: 10 x 20 x 0 mm", "surface area: 2 cm2"]
+    assert printed[0] == _shown(model)["size"]
+
+
 def test_the_import_command_does_not_load_qt(tmp_path: Path) -> None:
     model = tmp_path / "model.stl"
     _box().export(model, file_type="stl")
