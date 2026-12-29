@@ -1274,7 +1274,7 @@ def test_only_a_thin_wall_is_searched(thickness_m: float, monkeypatch: pytest.Mo
 
     monkeypatch.setattr(scipy.spatial, "cKDTree", counting)
     every = np.arange(4000)
-    thin, _ = fill_check._section_thicknesses(points, inward, np.zeros(4000), every, every, 0.02)
+    thin, _, _ = fill_check._section_thicknesses(points, inward, np.zeros(4000), every, every, 0.02)
     if thickness_m < 0.02:
         assert thin.mean() > 0.9  # a few samples have no other one opposite to them
         assert searched > 0

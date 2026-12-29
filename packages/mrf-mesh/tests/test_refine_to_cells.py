@@ -31,11 +31,15 @@ def test_a_small_grid_gets_the_cells(size_m: tuple[float, float, float]) -> None
     assert refined.spacing_mode == "auto"
     assert refined.thinnest_wall_source == "estimated"
     assert not refined.warnings
-    # The wall is the one of the returned grid, the last of the passes.
-    assert refined.wall_estimate is not None
-    assert refined.wall_estimate.spacing_m == refined.grid.max_spacing_m
-    assert [p.selected for p in refined.estimate_passes].index(True) == len(plain.estimate_passes)
-    assert refined.thinnest_wall_m == pytest.approx(min(size_m), abs=refined.grid.max_spacing_m)
+    # The wall is still the one of the grid that the search settled on.
+    assert refined.estimate_passes == plain.estimate_passes
+    assert refined.thinnest_wall_m == plain.thinnest_wall_m
+    assert refined.thinnest_wall_uncertainty_m == plain.thinnest_wall_uncertainty_m
+    assert refined.wall_estimate == plain.wall_estimate
+    assert refined.voxels_across_thinnest_wall is not None
+    assert refined.voxels_across_thinnest_wall == pytest.approx(
+        min(size_m) / refined.grid.max_spacing_m, rel=0.02
+    )
     assert refined.to_provenance()["generation"]["refine_to_cells"] == CELLS
 
 
@@ -81,6 +85,13 @@ def test_a_given_wall_is_refined_too_and_a_given_spacing_is_not() -> None:
     assert given.thinnest_wall_m == 0.03
     explicit = generate_voxel_grid(surface, 0.005, refine_to_cells=CELLS)
     assert np.array_equal(explicit.grid.mask, generate_voxel_grid(surface, 0.005).grid.mask)
+
+
+def test_a_wall_far_thicker_than_the_model_is_taken() -> None:
+    surface = _box(0.1, 0.07, 0.03)
+    absurd = generate_voxel_grid(surface, thinnest_wall_m=1e305, refine_to_cells=CELLS)
+    assert absurd.thinnest_wall_m == 1e305
+    assert absurd.has_warnings
 
 
 @pytest.mark.parametrize(("cells", "error"), [(0, ValueError), (1.5, TypeError), (True, TypeError)])
