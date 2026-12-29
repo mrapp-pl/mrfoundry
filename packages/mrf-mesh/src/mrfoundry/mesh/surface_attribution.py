@@ -110,8 +110,8 @@ bodies one copy counts at any distance (issue #2684). Only the cut surface is lo
 copies next to each other the first that is not inside another one always counts. The surface of a
 void inside another void has no metal on either side and is no cut surface (issue #2685). The
 triangles of earlier shells in the same plane as a triangle are found once, from the triangles,
-allowing for the tilt that rounding gives the normal of a long, narrow triangle and, far from the
-origin, for the facets of a shared curved surface that do not line up
+allowing for the tilt that rounding gives the normal of a long, narrow triangle and for the facets
+of a shared curved surface that do not line up
 (:data:`_COPLANAR_SEARCH_RADIUS`, :func:`_extra_tilt_rad`). Example: the riser of the example above
 reaching 50 mm into the cube, its four sides flush with those of the cube: ``A`` is again 800 cm2,
 not the 1000 cm2 of both outer surfaces.
@@ -256,7 +256,7 @@ _SMALLEST_SINE: Final = 1e-12
 # exact test on the points then decides. For narrower triangles and for models
 # farther away :func:`_extra_tilt_rad` adds to it. A software parameter.
 _COPLANAR_SEARCH_RADIUS: Final = 1e-3
-# Extra tilt of a triangle far from the origin, in contact tolerances over its smallest altitude.
+# Tilt of a triangle against a copy, in contact tolerances over its smallest altitude.
 # Two surfaces drawn over the same curve with facets that do not line up are both kept where the
 # gap between them is within the tolerance. The gap between a facet of width w and its arc is a
 # quarter of w times half the angle of the facet, so that half angle is at most 4 tolerances over w;
@@ -266,15 +266,6 @@ _TILT_CONTACTS: Final = 5.0
 # Largest extra tilt, in radians: it bounds the search where a triangle is a sliver. A software
 # parameter.
 _MAX_EXTRA_TILT_RAD: Final = 0.25
-# The same near the origin, where only rounding counts, in float32 steps (2^-23) of the largest
-# coordinate over the smallest altitude (issue #2976). An STL file rounds every coordinate by up to
-# half a step, so a corner moves by up to 0.87 steps, and the plane of a triangle tilts by up to two
-# such moves over the altitude. A numerical tolerance, not a physical constant.
-_TILT_FLOAT32_STEPS: Final = 2.0
-# Largest extra tilt near the origin, in radians: only triangles narrower than 200 steps tilt by
-# more (6 micrometers where the largest coordinate is 0.3 m, 0.1 mm where it is 5 m). A wider search
-# for them would slow down models with slivers. A software parameter.
-_MAX_ROUNDING_TILT_RAD: Final = 0.01
 
 
 def joined_surface(
@@ -945,28 +936,21 @@ def _extra_tilt_rad(mesh: SurfaceMesh) -> NDArray[np.float64]:
     """By how much more than :data:`_COPLANAR_SEARCH_RADIUS` the plane of each triangle may be
     tilted against that of a copy.
 
-    Far from the origin :data:`_TILT_CONTACTS`. In a model whose contact tolerance is that of one
-    near the origin only the tilt from rounding (:data:`_TILT_FLOAT32_STEPS`), less half the radius
-    for each of the two triangles: zero for all but narrow triangles, so that the search of most
-    models stays as narrow and as fast as without it.
+    That is :data:`_TILT_CONTACTS`. In a model whose contact tolerance is that of one near the
+    origin it is less half the radius for each of the two triangles: zero for all but narrow
+    triangles, so that the search of most models stays as narrow and as fast as without it.
     """
     corners = mesh.triangles_m
     contact_m = mesh.contact_tolerance_m
-    near_origin = contact_m <= CONTACT_FRACTION * mesh.diagonal_m
-    if near_origin:
-        step_m = float(np.finfo(np.float32).eps) * float(np.abs(corners).max(initial=0.0))
-        move_m, largest = _TILT_FLOAT32_STEPS * step_m, _MAX_ROUNDING_TILT_RAD
-    else:
-        move_m, largest = _TILT_CONTACTS * contact_m, _MAX_EXTRA_TILT_RAD
     edges = np.roll(corners, -1, axis=1) - corners
     longest = np.sqrt(np.einsum("ijk,ijk->ij", edges, edges).max(axis=1))
     # Twice the area; the smallest altitude is this over the longest edge.
     doubled = np.linalg.norm(np.cross(edges[:, 0], edges[:, 1]), axis=1)
     tilt = np.zeros(len(corners))
-    np.divide(move_m * longest, doubled, out=tilt, where=doubled > 0.0)
-    if near_origin:
+    np.divide(_TILT_CONTACTS * contact_m * longest, doubled, out=tilt, where=doubled > 0.0)
+    if contact_m <= CONTACT_FRACTION * mesh.diagonal_m:
         tilt = np.maximum(tilt - 0.5 * _COPLANAR_SEARCH_RADIUS, 0.0)
-    return np.minimum(tilt, largest)
+    return np.minimum(tilt, _MAX_EXTRA_TILT_RAD)
 
 
 def _coplanar_partners(
