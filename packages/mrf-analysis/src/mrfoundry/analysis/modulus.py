@@ -196,8 +196,8 @@ So the memory is about 4 bytes per grid cell, plus the block of ``_CHUNK`` sampl
 strips of long, thin triangles (some 20 MB), plus, for several bodies, the surface mesh rebuilt
 and cut where they meet, which grows with the triangles and with the pieces of faces that
 overlap in one plane, not with the samples (and the pairs of
-triangles of different shells in one plane, 8 bytes each, found and tested at most ``_CHUNK``
-pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
+triangles of different shells in one plane, 8 bytes each and some 40 during the search, found and
+tested at most ``_CHUNK`` pairs at a time). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
 0.55e6 cells): 14 MB; the same plate as two touching bodies of 150 x 300 x 4 voxels, so that the
 surface is cut: 32 MB. Two balls of 8,096 triangles each in one place, whose facets
 all cross: 240 MB.

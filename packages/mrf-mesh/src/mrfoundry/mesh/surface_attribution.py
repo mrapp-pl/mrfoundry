@@ -100,8 +100,8 @@ that comes first in the rebuilt mesh counts; the other copy is internal surface.
 cut where a copy ends (:meth:`~mrfoundry.geometry.material_surface.MaterialSurface.cut_at_copies`),
 so that none of them lies partly on one, and the area does not depend on the voxel size
 (issue #3014). Not cut are facets tilted against each other by more than 0.01, as those of two
-curved surfaces that do not line up; and copies about one contact tolerance apart can end up to
-that tolerance beside the cut. There the samples resolve the border. A sample
+curved surfaces that do not line up; and copies tilted by about one contact tolerance over their
+length can be cut in the wrong place. There the samples resolve the border. A sample
 point is such a second copy when it lies on the cut surface of an earlier shell whose material is
 on the same side, within :data:`_COINCIDENT_CONTACTS` contact tolerances across the surface (and
 :data:`_BESIDE_CONTACTS` along it). The first is some way above the offset of the
@@ -976,8 +976,8 @@ def _coplanar_partners(
     with, as offsets per piece and the partners (module docstring, "Internal surface").
 
     The partners are whole triangles, not pieces: where many faces overlap in one plane, the pairs
-    of two pieces are many times more. Below, "triangle" means the piece where it has a partner; its
-    plane, shell and tilt are those of the triangle it is ``part_of``.
+    of two pieces are many times more. The plane, the shell and the tilt of a piece are those of the
+    triangle it is ``part_of``; its corners and its box are its own.
 
     A partner lies in a shell with a lower index whose box meets the triangle's shell, has
     the material on the same side, the plane through each corner of the triangle parallel
