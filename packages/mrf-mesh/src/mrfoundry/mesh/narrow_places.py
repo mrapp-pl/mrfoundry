@@ -33,7 +33,8 @@ limit for the batches after it, so a large mesh with many narrow places costs li
 without. A wide ball can meet another surface before that of a much thinner place beside it, so
 after every find the search is repeated for places half as thick.
 
-Every result passes the test of the ball, so a wrong start can miss a place but cannot invent one.
+Every result passes the test of the ball, and the middle of its line lies in the metal, so a wrong
+start can miss a place but cannot invent one.
 
 **Limits.** The place has to be reachable from a start: between two round faces that both have few
 triangles, or under a corner whose nearest face lies more than about 60 degrees off its mean normal,
@@ -105,7 +106,14 @@ _BATCH_GROWTH: Final = 8
 before: a place found early lowers the limit for the rest."""
 
 _SHRINK_ROUNDS: Final = 12
+_STRAIGHT_ROUNDS: Final = 2
+"""Rounds before the ball at an edge or a corner turns to its last contact."""
+
 _SLIDE_ROUNDS: Final = 12
+_LEAST_SHARE: Final = 1e-3
+"""Metal thinner than this share of the limit asked about is a sliver of the model and no place of a
+casting. A numerical parameter."""
+
 _SETTLED: Final = 1e-3
 """Relative change below which a ball or a line counts as settled."""
 
@@ -239,13 +247,30 @@ def _off_the_edge(
 class _Surface:
     """The nearest surface point of many points at once."""
 
-    def __init__(self, mesh: SurfaceMesh, threads: int) -> None:
+    def __init__(
+        self, mesh: SurfaceMesh, inward_normals: NDArray[np.float64], threads: int
+    ) -> None:
         self.triangles = mesh.triangles_m
+        self.inward = inward_normals
         self._tree = TriangleBvh(mesh.vertices_m, mesh.faces)
         self._threads = threads
 
     def distance(self, points: NDArray[np.float64]) -> NDArray[np.float64]:
         return self._tree.nearest(points, threads=self._threads)[0]
+
+    def in_metal(self, point: NDArray[np.float64]) -> bool:
+        """Whether the surface, seen from the point, closes around it with the metal inside: the sum
+        of the solid angles of its triangles, seen from the metal side."""
+        corners = self.triangles - point
+        a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
+        size_a, size_b, size_c = (np.linalg.norm(one, axis=1) for one in (a, b, c))
+        normal = np.cross(b - a, c - a)
+        volume = np.abs(_dot(a, normal))
+        # The plane of the triangle has the point on its metal side, or on the other one.
+        volume *= np.sign(-_dot(a, self.inward))
+        below = size_a * size_b * size_c
+        below += _dot(a, b) * size_c + _dot(b, c) * size_a + _dot(c, a) * size_b
+        return float(np.arctan2(volume, below).sum()) > math.pi
 
     def nearest_triangle(
         self, points: NDArray[np.float64]
@@ -403,7 +428,11 @@ def _shrinking(surface: _Surface, starts: _Starts, limit_m: float, least_m: floa
     end = np.full_like(starts.points, np.nan)
     triangle = np.zeros(len(inward), dtype=np.int64)
     active = np.arange(len(inward))
+    contacts = []
     for step in range(_SHRINK_ROUNDS):
+        if step == _STRAIGHT_ROUNDS:
+            # A ball can turn into a face of its own edge and lose a contact that was right.
+            contacts.append((end.copy(), triangle.copy()))
         if len(active) == 0:
             break
         center = starts.points[active] + radius[active, None] * inward[active]
@@ -415,21 +444,38 @@ def _shrinking(surface: _Surface, starts: _Starts, limit_m: float, least_m: floa
         end[active], triangle[active] = touched[inside], index[inside]
         across = np.maximum(_dot(line, inward[active]), np.finfo(np.float64).tiny)
         new = 0.5 * length**2 / across
-        if step >= 2:  # by now the ball touches the face it will end on
+        if step >= _STRAIGHT_ROUNDS:  # by now the ball touches the face it will end on
             inward[active] = line / length[:, None]
             new = 0.5 * length
         old = radius[active]
         radius[active] = np.minimum(new, old)
         active = active[radius[active] < old * (1.0 - _SETTLED)]
-    row = np.flatnonzero(np.isfinite(end[:, 0]))
-    starts = starts.of(row)
-    lines = _Lines(starts.points, starts.triangle, end[row], triangle[row])
-    parts = []
-    for one in (lines, _shortest(surface, lines)):
-        line = one.end - one.start
-        inside = _dot(line, starts.inward) > starts.least_cosine * np.linalg.norm(line, axis=1)
-        parts.append(one.of(inside))
-    return _Lines.join(parts)
+    # The lines from corners stay as they are: the shortest line between two corners at the foot of
+    # a raised mark runs through that mark, and any other corner lies on edges that are searched.
+    on_edge = starts.least_cosine > 0.0
+    here = np.isfinite(end[:, 0])
+    before, before_triangle = contacts[0] if contacts else (end, triangle)
+    other = np.isfinite(before[:, 0]) & on_edge & (before != end).any(axis=1)
+    lines = _lines_from(starts, end, triangle, here)
+    earlier = _lines_from(starts, before, before_triangle, other)
+    parts = [(lines, here)]
+    parts.append((_shortest(surface, lines.of(on_edge[here])), here & on_edge))
+    parts += [(earlier, other), (_shortest(surface, earlier), other)]
+    kept = []
+    for one, of_start in parts:
+        line, some = one.end - one.start, starts.of(of_start)
+        into = _dot(line, some.inward) > some.least_cosine * np.linalg.norm(line, axis=1)
+        kept.append(one.of(into))
+    return _Lines.join(kept)
+
+
+def _lines_from(
+    starts: _Starts,
+    end: NDArray[np.float64],
+    triangle: NDArray[np.int64],
+    keep: NDArray[np.bool_],
+) -> _Lines:
+    return _Lines(starts.points[keep], starts.triangle[keep], end[keep], triangle[keep])
 
 
 def _shortest(surface: _Surface, lines: _Lines) -> _Lines:
@@ -450,6 +496,12 @@ def _shortest(surface: _Surface, lines: _Lines) -> _Lines:
         shorter = new < length[active] * (1.0 - _SETTLED)
         length[active] = new
         active = active[shorter]
+    # The ends have left the start and its contact, so the line can now run through the air.
+    line, least = end - start, _SETTLED * length
+    into = (_dot(line, surface.inward[lines.start_triangle]) > least) & (
+        _dot(line, surface.inward[lines.end_triangle]) < -least
+    )
+    start[~into], end[~into] = lines.start[~into], lines.end[~into]
     return _Lines(start, lines.start_triangle, end, lines.end_triangle)
 
 
@@ -499,14 +551,15 @@ def narrowest_place(
     """
     if not limit_m > 0.0:
         return None
-    surface = _Surface(surface_mesh, threads)
+    surface = _Surface(surface_mesh, inward_normals, threads)
+    floor_m = _LEAST_SHARE * limit_m
     place: NarrowPlace | None = None
-    found = _narrowest_below(surface, surface_mesh, limit_m, inward_normals, on_boundary)
+    found = _narrowest_below(surface, surface_mesh, limit_m, floor_m, on_boundary)
     while found is not None:
         place = found
         # A wide ball can meet another surface before the one of a much thinner place beside it.
         limit_m = 0.5 * place.thickness_m
-        found = _narrowest_below(surface, surface_mesh, limit_m, inward_normals, on_boundary)
+        found = _narrowest_below(surface, surface_mesh, limit_m, floor_m, on_boundary)
     return place
 
 
@@ -514,20 +567,20 @@ def _narrowest_below(
     surface: _Surface,
     surface_mesh: SurfaceMesh,
     limit_m: float,
-    inward_normals: NDArray[np.float64],
+    floor_m: float,
     on_boundary: BoundaryTest | None,
 ) -> NarrowPlace | None:
     """The narrowest place that balls as wide as the limit find."""
-    starts = _starts(surface_mesh, inward_normals, limit_m)
+    starts = _starts(surface_mesh, surface.inward, limit_m)
     least_m = max(surface_mesh.contact_tolerance_m, limit_m * _SETTLED**2)
     order = np.random.default_rng(0).permutation(len(starts.points))
     place: NarrowPlace | None = None
     first, size = 0, _FIRST_BATCH
-    while first < len(order) and limit_m > least_m:
+    while first < len(order) and limit_m > max(least_m, floor_m):
         # In the order of the mesh, whose neighbors lie side by side: the tree is faster so.
         batch = starts.of(np.sort(order[first : first + size]))
         first, size = first + size, size * _BATCH_GROWTH
-        found = _narrowest_of(surface, batch, limit_m, least_m, on_boundary)
+        found = _narrowest_of(surface, batch, limit_m, least_m, floor_m, on_boundary)
         if found is not None:
             place, limit_m = found, found.thickness_m
     return place
@@ -538,6 +591,7 @@ def _narrowest_of(
     starts: _Starts,
     limit_m: float,
     least_m: float,
+    floor_m: float,
     on_boundary: BoundaryTest | None,
 ) -> NarrowPlace | None:
     """The narrowest place that is thinner than the limit and found from some of the starts."""
@@ -550,7 +604,7 @@ def _narrowest_of(
             ]
         ),
         limit_m,
-        least_m,
+        max(least_m, floor_m),
     )
     order = np.argsort(lines.length, kind="stable")
     for first in range(0, len(order), _BOUNDARY_BATCH):
@@ -568,9 +622,10 @@ def _narrowest_of(
                     batch.end_triangle,
                 )
             )
-        if len(batch.start):
-            x, y, z = batch.center[0].tolist()
-            return NarrowPlace(float(batch.length[0]), (x, y, z))
+        for length, center in zip(batch.length.tolist(), batch.center, strict=True):
+            if surface.in_metal(center):
+                x, y, z = center.tolist()
+                return NarrowPlace(length, (x, y, z))
     return None
 
 

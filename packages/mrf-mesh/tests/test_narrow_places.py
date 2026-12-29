@@ -19,6 +19,9 @@ from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.narrow_places import (
     NARROW_PLACE_QUANTITY,
     NarrowPlace,
+    _Lines,
+    _shortest,
+    _Surface,
     narrow_place_warning,
     narrowest_place,
     read_narrow_place_message,
@@ -198,6 +201,12 @@ def test_a_raised_mark_is_no_narrow_place(pose: tuple[float, float, float]) -> N
     turn = trimesh.transformations.euler_matrix(*pose)  # type: ignore[no-untyped-call]
     turned_mesh = SurfaceMesh.from_arrays(mesh.vertices_m @ turn[:3, :3].T, mesh.faces)
     assert place_in(turned_mesh, 0.03) is None
+
+
+def test_a_round_raised_mark_is_no_narrow_place() -> None:
+    # 2 mm wide and 1 mm tall, on a turned plate.
+    profile = [(0.0, 0.0), (0.06, 0.0), (0.06, 0.05), (0.001, 0.05), (0.001, 0.051), (0.0, 0.051)]
+    assert place_in(turned(profile, 24), 0.03) is None
 
 
 def prism(
@@ -394,6 +403,31 @@ def test_the_result_does_not_depend_on_threads_and_hardly_on_the_order() -> None
     other = place_in(SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[order]), 0.02)
     assert other is not None
     assert other.thickness_m == pytest.approx(first.thickness_m, rel=0.02)
+
+
+def test_the_middle_of_a_place_lies_in_the_metal() -> None:
+    mesh = with_voids(trimesh.creation.box((0.1, 0.1, 0.1)), ball(0.02, 0.0))
+    seen = _Surface(mesh, inward(mesh), threads=1)
+    assert seen.in_metal(np.array([0.035, 0.001, 0.002]))
+    assert not seen.in_metal(np.array([0.001, 0.002, 0.003]))  # in the void
+    assert not seen.in_metal(np.array([0.0501, 0.001, 0.002]))  # outside
+
+
+def test_a_line_that_would_leave_the_metal_is_not_shortened() -> None:
+    # The second triangle stands over the first one, but its lowest corner lies beside the end of
+    # the first one and on its other side: that is the shortest distance, through the air.
+    corners = [(0.0, 0.0, 0.0), (0.0, 2.0, 0.0), (2.0, 0.0, 0.0)]
+    corners += [(2.3, 0.0, -0.1), (6.0, 0.0, 5.0), (6.0, 2.0, 5.0)]
+    mesh = SurfaceMesh.from_arrays(np.array(corners), np.array([(0, 1, 2), (3, 4, 5)]))
+    normals = np.array([(0.0, 0.0, 1.0), (5.1, 0.0, -3.7)])
+    normals[1] /= np.linalg.norm(normals[1])
+    seen = _Surface(mesh, normals, threads=1)
+    line = _Lines(
+        np.array([(0.5, 0.5, 0.0)]), np.array([0]), np.array([(6.0, 0.0, 5.0)]), np.array([1])
+    )
+    moved = _shortest(seen, line)
+    assert moved.start.tolist() == line.start.tolist()
+    assert moved.end.tolist() == line.end.tolist()
 
 
 def test_a_limit_of_nothing_finds_nothing() -> None:
