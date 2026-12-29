@@ -762,7 +762,7 @@ min prominence: 6.928 mm
 zones: 2
 zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
 zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 66 cm3, M = 6.408 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.809, warnings: 0
-radii: the true r of a zone can be up to 3.464 mm larger because of the voxel grid
+radii: the largest sphere at a zone can have a radius up to 3.464 mm larger than r because of the voxel grid
 necks: 1
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here)
 volumes: exact, from the part of every voxel that is metal
@@ -883,19 +883,20 @@ in assembly coordinates, a position takes more (`12021`, not `12020`).
 
 Per zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
 modulus `M` of the zone, the cooling area and the contact area, the shape factor `k` and the number
-of warnings of the zone. `r` is taken at a voxel center, so it can be up to half a voxel diagonal below
-the radius of the largest inscribed sphere, and never above it; the `radii:` line gives that limit in
-millimeters. Here `r` is 18 mm where the true radius is 20 mm. When the distances were not measured to
-the surface, the line says that the uncertainty is not known. A value that is missing is printed as `-`: zone 1 above has no prominence,
-and the same holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for
-comparison only, not a classification of the shape. A zone that warns about its thick part also has
-`M thick part = ... mm` after `M`, the modulus to use for its riser. A zone that warns about
-undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that could as
-well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
-`--convergence`, `undecided:` lines give the same for the zones at h/2 when one warning stands for
-more than four of them. The `volumes:` line says whether the volumes are exact or counted in whole
-voxels, as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it
-joins and the neck radius.
+of warnings of the zone. `r` is taken at a voxel center, so it can be up to half a voxel diagonal
+below the radius of the largest inscribed sphere of the triangle mesh, and never above it; the
+`radii:` line gives that limit in millimeters. Here `r` is 18 mm where the radius is 20 mm. When the
+distances were not measured to the surface, or by an earlier version that could measure them to
+another surface, the line says that the uncertainty is not known. A value that is missing is printed
+as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when they cannot be
+determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
+that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
+its riser. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the
+share of its volume that could as well belong to those zones
+([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
+give the same for the zones at h/2 when one warning stands for more than four of them. The
+`volumes:` line says whether the volumes are exact or counted in whole voxels, as the `modulus
+volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,

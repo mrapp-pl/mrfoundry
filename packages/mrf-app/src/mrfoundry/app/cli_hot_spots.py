@@ -324,6 +324,12 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         stored = without_past_import_warnings(stored, imported.warnings)
     turned = surface_turned_since_stored(record, imported)
     old_analysis = old_distance_analysis_warnings(record)
+    # The distances of such a field can be measured to another surface.
+    other_surface = (
+        bool(old_analysis or newer_distance_analysis_warnings(record))
+        or turned
+        or other_size is not None
+    )
     current_number: int | None = None
     found = with_turned_surface_reason(result.warnings) if turned else result.warnings
     old_modulus = outdated_modulus_version(record.modulus) is not None
@@ -359,7 +365,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     spacing_m = result.hot_spots.field.grid.spacing_m
     for row in zone_rows(result.zones, spacing_m, missing=MISSING_ASCII):
         print(_zone_line(row), file=out)
-    print(f"radii: {_radius_uncertainty(result.hot_spots.field)}", file=out)
+    print(
+        f"radii: {_radius_uncertainty(result.hot_spots.field, other_surface=other_surface)}",
+        file=out,
+    )
     print(f"necks: {len(result.necks)}", file=out)
     for neck, neck_row in zip(
         result.necks, neck_rows(result.necks, missing=MISSING_ASCII), strict=True
@@ -608,15 +617,18 @@ def _zones(zones: tuple[int, int]) -> str:
     return f"{zones[0]}-{zones[1]}"
 
 
-def _radius_uncertainty(field: DistanceField) -> str:
-    """How far the true radius r of a zone can be from the printed one."""
+def _radius_uncertainty(field: DistanceField, *, other_surface: bool = False) -> str:
+    """How far the radius of the largest sphere at a zone can be from the printed r."""
     from mrfoundry.analysis.hot_spots import max_radius_shortfall_m
 
     shortfall_m = max_radius_shortfall_m(field)
     if shortfall_m is None:
         return "uncertainty of r not known: the distances were not measured to the surface"
+    if other_surface:
+        return "uncertainty of r not known for this analysis: see the warnings"
     return (
-        f"the true r of a zone can be up to {_mm(shortfall_m)} mm larger because of the voxel grid"
+        f"the largest sphere at a zone can have a radius up to {_mm(shortfall_m)} mm larger than r "
+        "because of the voxel grid"
     )
 
 
