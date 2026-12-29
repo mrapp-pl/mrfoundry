@@ -275,7 +275,7 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
     known = _known_shells(mesh)
     if known is None:
         known = _find_shells(mesh)
-        # The arrays of an unpickled or copied mesh can be written to, and its shells then change.
+        # Someone can make the arrays writable, and the shells can then change.
         if _is_read_only(mesh):
             _KNOWN[mesh] = known
     return known

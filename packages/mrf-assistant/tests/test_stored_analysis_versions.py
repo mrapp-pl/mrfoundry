@@ -165,7 +165,12 @@ def test_the_warned_modulus_is_much_too_small(current: ToolContext, unturned: To
 def test_the_repair_that_the_import_makes_today_is_not_advised(unturned: ToolContext) -> None:
     stored = {warning.code for warning in _record(unturned).warnings}
     assert ImportWarningCode.INCONSISTENT_WINDING.value in stored
-    codes = {warning.code for warning in _warnings(unturned, "modulus_and_hot_spots")}
+    assert any(
+        "repair the orientation" in warning.message for warning in _record(unturned).warnings
+    )
+    warnings = _warnings(unturned, "modulus_and_hot_spots")
+    assert not any("repair the orientation" in warning.message for warning in warnings)
+    codes = {warning.code for warning in warnings}
     assert ImportWarningCode.TRIANGLES_TURNED.value in codes
     assert ImportWarningCode.INCONSISTENT_WINDING.value not in codes
 
