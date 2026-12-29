@@ -129,7 +129,7 @@ from mrfoundry.app.side_panel import (
     plain_tool_tip,
     set_scrollable_body,
 )
-from mrfoundry.core.constants import BIBTEX_KEY_PATTERN
+from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, is_placeholder_key
 from mrfoundry.core.profile import (
     POUR_TIME_UNIT,
     EffectiveHeadMethod,
@@ -561,6 +561,11 @@ class _SourceEntry(_TextEntry):
     def keys(self) -> tuple[str, ...]:
         parts = (part.strip() for part in self.edit.text().split(_KEY_SEPARATOR))
         return tuple(part for part in parts if part)
+
+    @property
+    def names_a_source(self) -> bool:
+        """Whether a key is given that does not only stand for "no source", such as ``TODO``."""
+        return not all(is_placeholder_key(key) for key in self.keys)
 
     @property
     def wrong_key(self) -> str | None:
@@ -1293,7 +1298,7 @@ class GatingInputPanel(QDockWidget):
             elif not math.isfinite(after.value - before.value):  # no table can hold the two
                 yield after, self.tr("Too far from the mass of the point before it.")
 
-        if self.verified.choice == _VERIFIED and not self.velocity_limit.source.keys:
+        if self.verified.choice == _VERIFIED and not self.velocity_limit.source.names_a_source:
             yield (
                 self.velocity_limit.source,
                 self.tr("Missing: a verified limit needs the key of its source."),

@@ -110,6 +110,7 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import AlloyFamily
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import MaterialDomain
@@ -492,7 +493,7 @@ class Niyama:
                     message=text,
                 )
             )
-        if "TODO(source)" in self._point.source:
+        if is_placeholder_key(self._point.source):
             warnings.append(
                 RuleWarning(
                     code=WarningCode.MISSING_SOURCE,

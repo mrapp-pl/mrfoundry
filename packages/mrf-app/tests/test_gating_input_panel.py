@@ -650,6 +650,23 @@ def test_a_negative_mass_of_a_chart_point_is_named(
     assert panel.inputs() is None
 
 
+def test_a_placeholder_source_key_is_saved_as_typed_but_is_no_source(
+    panel: GatingInputPanel, tmp_path: Path
+) -> None:
+    _enter_full(panel)
+    panel.density_solid.source.edit.setText("TODO, FakeSolid2000")
+    panel.gravity.source.edit.setText("unknown")
+    inputs = panel.inputs()
+    assert inputs is not None
+    assert inputs.density_solid_kg_per_m3.source_keys == ("FakeSolid2000",)
+    assert inputs.gravity_m_per_s2.source_keys == ()
+    path = tmp_path / "typed.toml"
+    assert panel.save_file(path)
+    saved = read_gating_input_file(path)
+    assert saved.density_solid_kg_per_m3.source_keys == ("TODO", "FakeSolid2000")
+    assert saved.gravity_m_per_s2.source_keys == ("unknown",)
+
+
 def test_values_that_do_not_fit_together_are_named(panel: GatingInputPanel) -> None:
     _enter_full(panel)
     first, second = panel.ingates.rows
@@ -672,6 +689,8 @@ def test_values_that_do_not_fit_together_are_named(panel: GatingInputPanel) -> N
     assert panel.loss_max.problem == ""
 
     panel.velocity_limit.source.edit.clear()
+    assert panel.velocity_limit.source.problem.startswith("Missing: a verified limit")
+    panel.velocity_limit.source.edit.setText("TODO")  # the rule would refuse it later
     assert panel.velocity_limit.source.problem.startswith("Missing: a verified limit")
     panel.verified.set_choice("not_verified")
     assert panel.velocity_limit.source.problem == ""
