@@ -388,8 +388,9 @@ def _self_listed_properties(
 
     Only an entity that is exactly a ``REPRESENTATION``, not a shape representation or another
     subtype, counts, and only if nothing but a ``PROPERTY_DEFINITION_REPRESENTATION`` refers to
-    it, so that no shape is built from it. Its last reference is its context, which must be
-    another entity. ``position`` gives the number of each instance in ``model``.
+    it, so that no shape is built from it. The last reference in its text, normally its context,
+    must be another entity; a property without a context (``$``) can therefore stay refused.
+    ``position`` gives the number of each instance in ``model``.
     """
     found = {
         name
