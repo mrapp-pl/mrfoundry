@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -392,7 +393,8 @@ def test_import_analyze_info_on_step(project_of: ProjectOf) -> None:
     assert record.thinnest_wall_m is not None
     uncertainty_m = record.thinnest_wall_uncertainty_m
     assert uncertainty_m is not None
-    (settled,) = [p for p in record.grid["generation"]["estimate_passes"] if p["selected"]]
+    grid: dict[str, Any] = dict(record.grid)
+    (settled,) = [p for p in grid["generation"]["estimate_passes"] if p["selected"]]
     assert settled["spacing_m"] > max(record.spacing_m)
     assert uncertainty_m == pytest.approx(2.0 * settled["spacing_m"])
     assert f" on voxels of {format_length_mm(settled['spacing_m'])} mm, " in wall
