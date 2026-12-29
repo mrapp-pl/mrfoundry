@@ -145,3 +145,29 @@ def test_voids_that_nearly_coincide_do_not_hide_a_lost_fin() -> None:
     share = as_two.fill_check.unresolved_surface_fraction
     assert share == pytest.approx(as_one.fill_check.unresolved_surface_fraction, rel=0.1)
     assert locate_grid_quality(two, as_two).unresolved_surface_fraction == share
+
+
+def test_faces_of_near_voids_in_a_second_body_stay_in_the_total() -> None:
+    # Two balls that do not touch, but whose boxes meet, partly inside a second body: their faces
+    # there have metal on both sides. Without them in the total the share of a fin that is lost
+    # was above the tolerance only because the voids are near each other.
+    def share(center_mm: float) -> float:
+        parts = [_box([0] * 3, [100] * 3), _box([2] * 3, [98, 98, 60])]
+        parts.append(_box([99, 10, 49.8], [127, 31, 50.2]))
+        for at in (100.0 - center_mm, center_mm):
+            ball = trimesh.creation.uv_sphere(radius=18.0, count=[32, 32])
+            center = np.array([at, at, 50.0])
+            parts.append((np.asarray(ball.vertices) + center, np.asarray(ball.faces)))
+        starts = np.cumsum([0] + [len(vertices) for vertices, _ in parts[:-1]])
+        faces = [f if k < 3 else f[:, ::-1] for k, (_, f) in enumerate(parts)]
+        mesh = SurfaceMesh.from_arrays(
+            np.vstack([vertices for vertices, _ in parts]) / 1000.0,
+            np.vstack([f + start for f, start in zip(faces, starts, strict=True)]),
+        )
+        check = generate_voxel_grid(mesh, SPACING_M).fill_check
+        assert check is not None
+        return check.unresolved_surface_fraction
+
+    boxes_meet, boxes_apart = share(64.0), share(72.0)
+
+    assert boxes_meet == pytest.approx(boxes_apart, rel=0.02)

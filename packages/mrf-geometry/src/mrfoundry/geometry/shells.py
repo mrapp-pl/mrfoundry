@@ -509,14 +509,6 @@ class MaterialBoundary:
             doubtful[k] |= np.count_nonzero(near) > 1  # it is near itself
         return doubtful
 
-    @property
-    def faces_near_voids(self) -> NDArray[np.bool_]:
-        """Per triangle, whether it belongs to a void behind whose faces can be a void too, of the
-        same shell or of another one. Only there can a face have no material on either side
-        although every shell is oriented and lies in its body."""
-        flags: NDArray[np.bool_] = self._doubtful_voids[self._structure.face_shell]
-        return flags
-
     @cached_property
     def _weights(self) -> NDArray[np.int8] | None:
         return self._structure.face_weights if self._tested else None
@@ -559,14 +551,7 @@ class MaterialBoundary:
         weights = self._weights
         if weights is None or len(points) == 0:
             return np.ones(len(points), dtype=bool)
-        triangles = self._mesh.vertices_m[self._mesh.faces[face_index]]
-        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-        lengths = np.linalg.norm(normals, axis=1)
-        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
-        # A ray that crosses a triangle against its normal adds its weight to the material
-        # count, so the material lies behind the normal times the weight.
-        away = weights[face_index][:, None] * normals / lengths[:, None]
-        off = points + self._mesh.contact_tolerance_m * away
+        off = self._off_the_material(points, face_index, weights)
         count = self._material_count(off)
         boundary: NDArray[np.bool_] = count <= 0
         # The other side of the triangle can lie in a void too: in a part that crosses this one, or
@@ -577,6 +562,46 @@ class MaterialBoundary:
             behind = 2.0 * points[doubtful] - off[doubtful]
             boundary[doubtful] = self._material_count(behind) > 0
         return boundary
+
+    def between_voids(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """Whether each point lies on a face of a void with no material on either side, because
+        the same void or another one lies behind it too. The arguments are those of a call.
+
+        Only voids that overlap or touch, or run through themselves, can have such faces. A face of
+        a void inside a second body has material on both sides and is none.
+        """
+        points = np.asarray(points_m, dtype=np.float64)
+        between = np.zeros(len(points), dtype=bool)
+        weights = self._weights
+        if weights is None:
+            return between
+        asked = np.flatnonzero(self._doubtful_voids[self._structure.face_shell[face_index]])
+        if len(asked) == 0:
+            return between
+        off = self._off_the_material(points[asked], face_index[asked], weights)
+        empty = self._material_count(off) <= 0
+        asked, off = asked[empty], off[empty]
+        between[asked] = self._material_count(2.0 * points[asked] - off) <= 0
+        return between
+
+    def _off_the_material(
+        self,
+        points: NDArray[np.float64],
+        face_index: NDArray[np.int64],
+        weights: NDArray[np.int8],
+    ) -> NDArray[np.float64]:
+        """The points moved off their triangles by the contact tolerance, away from the material."""
+        triangles = self._mesh.vertices_m[self._mesh.faces[face_index]]
+        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
+        # A ray that crosses a triangle against its normal adds its weight to the material
+        # count, so the material lies behind the normal times the weight.
+        away = weights[face_index][:, None] * normals / lengths[:, None]
+        off: NDArray[np.float64] = points + self._mesh.contact_tolerance_m * away
+        return off
 
     def _material_count(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
         count = np.zeros(len(points), dtype=np.int64)
