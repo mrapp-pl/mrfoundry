@@ -50,6 +50,7 @@ from mrfoundry.analysis.modulus import (
     casting_modulus,
 )
 from mrfoundry.analysis.stored_analysis import (
+    IMPORT_QUANTITY,
     predates_triangle_repair,
     turned_since_stored,
     without_unturned_triangles,
@@ -248,6 +249,19 @@ def _warnings(
         found += [item for item in new if (item.code, item.message, item.value) not in seen]
         seen.update((item.code, item.message, item.value) for item in new)
     return tuple(found)
+
+
+def _without_repeated_import(
+    stored: Iterable[AnalysisWarning], current: Iterable[ImportWarning]
+) -> tuple[AnalysisWarning, ...]:
+    """Return ``stored`` without the import warnings that reading the model now gives again.
+
+    A stored warning has the text of the version that stored it, whose advice can be out of date,
+    so the code tells which finding it is about. One whose code does not come again stays. Two
+    findings with one code are not told apart: when only one of them comes again, the other is lost.
+    """
+    codes = {warning.code.value for warning in current}
+    return tuple(w for w in stored if w.quantity != IMPORT_QUANTITY or w.code not in codes)
 
 
 # --- Summary of the model -----------------------------------------------------------------
@@ -566,6 +580,7 @@ def _hot_spots(
     context.raise_if_cancelled()
     result = analyze_hot_spots(field, imported.mesh)
     context.raise_if_cancelled()
+    stored = without_unturned_triangles(record.warnings, record, imported.warnings)
     about_version = _analysis_version_warnings(
         record, _stored_values_advice(number, record, context)
     )
@@ -576,7 +591,7 @@ def _hot_spots(
     warnings = _warnings(
         imported.warnings,
         *steps,
-        without_unturned_triangles(record.warnings, record, imported.warnings),
+        _without_repeated_import(stored, imported.warnings),
     )
     last = len(context.loaded.project.analyses)
     return (

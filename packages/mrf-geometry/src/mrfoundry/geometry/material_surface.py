@@ -87,8 +87,7 @@ _NOISE_ULPS: Final = 16.0
 # The result per mesh and deflection, for as long as the mesh lives; ``None`` when nothing is cut.
 # Cutting many bodies that lie in one place takes far longer than the rest of an analysis, and
 # its steps (distance field, cooling surface of the casting and of the zones) each need the
-# surface of the same mesh. The arrays of a mesh from ``from_arrays`` are read-only, and its shells
-# follow from it. Do not write into those of an unpickled or copied one, which are not.
+# surface of the same mesh. The arrays of a mesh are read-only, and its shells follow from it.
 _KNOWN: WeakKeyDictionary[SurfaceMesh, dict[float, MaterialSurface | None]] = WeakKeyDictionary()
 
 # With more segments than this in a piece, it is first cut in the middle of them: the time then
