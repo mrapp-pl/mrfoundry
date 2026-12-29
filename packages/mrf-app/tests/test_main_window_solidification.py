@@ -323,7 +323,7 @@ def run_threads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 
 def _store_threads(window: MainWindow, threads: int | None) -> None:
-    """Store a number as another window of the program does: this one is not told."""
+    """Store a number as another copy of the program does: this window is not told."""
     save_compute_settings(window._settings, ComputeSettings(threads=threads))
 
 
@@ -427,21 +427,58 @@ def test_another_number_of_threads_needs_a_new_estimate_and_keeps_the_result(
     assert run_threads == [1, 2]
 
 
+@pytest.mark.parametrize("during_the_question", [False, True])
 def test_a_number_of_threads_stored_elsewhere_after_the_estimate_is_found_at_the_start(
-    qapp: QApplication, window: MainWindow, bench: Any, run_threads: list[int]
+    qapp: QApplication,
+    window: MainWindow,
+    bench: Any,
+    run_threads: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+    during_the_question: bool,
 ) -> None:
+    asked: list[Path] = []
+
+    def replace_file(results: Path) -> bool:
+        asked.append(results)
+        _store_threads(window, 2)
+        return True
+
     dialog = _open(qapp, window, bench)
+    monkeypatch.setattr(dialog, "_may_replace", replace_file)
     dialog.set_inputs(bench.inputs)
     _store_threads(window, 1)
     assert _estimate(qapp, dialog) == 1
     dialog._results = bench.results
-    _store_threads(window, 2)
+    bench.results.write_bytes(b"an older file")
+    if not during_the_question:
+        _store_threads(window, 2)
 
     assert not dialog.start()
 
     assert not dialog.is_busy
+    assert bool(asked) == during_the_question  # no question for a run that cannot start
+    assert bench.results.read_bytes() == b"an older file"
     assert _THREADS_CHANGED in dialog.message_label.text()
     assert not dialog.start_button.isEnabled()
     assert _estimate(qapp, dialog) == 2
     _run(qapp, dialog, bench.results)
     assert run_threads == [2]
+
+
+def test_a_change_of_the_threads_is_not_named_after_a_later_canceled_estimate(
+    qapp: QApplication, window: MainWindow, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _store_threads(window, 1)
+    _estimate(qapp, dialog)
+    _store_threads(window, 2)
+    assert not dialog.start()
+    assert _THREADS_CHANGED in dialog.message_label.text()
+
+    _hold(qapp, dialog, bench, monkeypatch)
+    dialog.cancel()
+    helpers.wait_until(qapp, lambda: not dialog.is_busy)
+
+    assert _THREADS_CHANGED not in dialog.message_label.text()
+    assert "Estimate the run first." in dialog.message_label.text()

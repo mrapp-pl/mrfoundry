@@ -467,7 +467,12 @@ class SolidificationDialog(QWidget):
 
     def start(self) -> bool:
         """Start the run of the shown estimate, after the questions about the results file."""
-        if not self.can_start or (self._results is None and not self.choose_results()):
+        # Another copy of the program can have stored a number without a call of set_state().
+        self._drop_estimate_of_other_threads(self._threads().threads)
+        if not self.can_start:
+            self._update()
+            return False
+        if self._results is None and not self.choose_results():
             return False
         results = self._results
         assert results is not None  # chosen just now
@@ -479,7 +484,7 @@ class SolidificationDialog(QWidget):
                 return False
         if not self.can_start:  # the main window went on while a question was open
             return False
-        # Another window of the program can have stored a number without a call of set_state().
+        # Again: the number can have changed while a question was open.
         self._drop_estimate_of_other_threads(self._threads_of_job())
         if not self.can_start:
             self._update()
