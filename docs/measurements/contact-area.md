@@ -1,0 +1,109 @@
+# Contact area of curved and oblique walls
+
+A voxel grid shows a curved or oblique wall as a staircase, whose faces have more area than the wall. With the heat
+transfer coefficient h on every face too much heat passes, and the solidification time is too short on any grid (issue
+#2408). Since version 5 the solver multiplies h on each of these faces by a factor from the surface mesh. This page
+measures the times before and after. How the factor is made:
+[How the solidification solver works](../theory/solidification-solver.md#staircase-area-of-curved-walls).
+
+> **All materials on this page are fictitious.** The page says how well the solver solves its equations, not how well it
+> predicts a real casting.
+
+**In short**, for the curved and turned castings below with a contact resistance:
+
+| Voxel | Before | After | Along the grid, unchanged |
+|---:|---|---|---|
+| 5 mm | -17.2 to +8.9 % | +2.3 to +12.6 % | +2.2 to +15.3 % |
+| 2.5 mm | -20.3 to +1.3 % | 0.0 to +5.3 % | +0.6 to +4.4 % |
+| 1.67 mm | -20.0 to -1.6 % | -0.5 to +2.1 % | +0.3 to +2.0 % |
+
+- **Before, a finer grid did not help.** The error went to a limit that depends on h, -20 % for the ball at h = 100.
+- **After, the error shrinks with the voxels** and is about as large as on walls along the grid.
+- **On coarse grids some times get worse**, see [below](#what-gets-worse).
+
+## Errors before and after
+
+`before -> after`, in percent of the last solidification time. Plus means that the solver freezes too slowly. h is in
+W/(m2 K); "perfect" means no contact resistance, where the factor has nothing to act on.
+
+| Casting | Voxel, mm | h = 100 | h = 300 | h = 1000 | h = perfect |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| plate, along the grid | 5 | +2.2 -> +2.2 | +5.0 -> +5.0 | +8.4 -> +8.4 | +11.6 -> +11.6 |
+| plate, along the grid | 2.5 | +0.6 -> +0.6 | +1.3 -> +1.3 | +2.3 -> +2.3 | +3.3 -> +3.3 |
+| plate, along the grid | 1.67 | +0.3 -> +0.3 | +0.6 -> +0.6 | +1.0 -> +1.0 | +1.5 -> +1.5 |
+| plate, turned 0/30/0 | 5 | -11.1 -> +2.3 | -5.8 -> +3.3 | +0.0 -> +4.4 | +5.2 -> +5.2 |
+| plate, turned 0/30/0 | 2.5 | -11.9 -> +1.5 | -7.4 -> +1.8 | -2.7 -> +1.8 | +1.2 -> +1.2 |
+| plate, turned 0/30/0 | 1.67 | -12.5 -> +0.9 | -8.2 -> +1.0 | -3.6 -> +0.8 | +0.1 -> +0.1 |
+| plate, turned 20/30/10 | 5 | -15.3 -> +4.6 | -7.9 -> +5.5 | -0.2 -> +6.2 | +6.4 -> +6.4 |
+| plate, turned 20/30/10 | 2.5 | -17.8 -> +1.7 | -11.5 -> +1.7 | -5.0 -> +1.4 | +0.2 -> +0.2 |
+| plate, turned 20/30/10 | 1.67 | -18.1 -> +1.3 | -11.9 -> +1.3 | -5.5 -> +0.9 | -0.4 -> -0.4 |
+| endless cylinder | 5 | -7.2 -> +5.7 | -0.4 -> +8.0 | +7.0 -> +10.8 | +13.7 -> +13.7 |
+| endless cylinder | 2.5 | -8.6 -> +4.4 | -3.7 -> +4.8 | +1.3 -> +5.3 | +5.5 -> +5.5 |
+| endless cylinder | 1.67 | -12.8 -> -0.5 | -8.4 -> -0.3 | -4.1 -> -0.3 | -0.6 -> -0.6 |
+| ball | 5 | -17.2 -> +3.5 | -7.5 -> +6.6 | +4.1 -> +11.1 | +16.5 -> +16.5 |
+| ball | 2.5 | -20.3 -> +0.0 | -13.0 -> +1.1 | -4.9 -> +2.2 | +3.1 -> +3.1 |
+| ball | 1.67 | -20.0 -> +0.7 | -13.6 -> +0.8 | -6.6 -> +0.8 | +0.2 -> +0.2 |
+| cube, along the grid | 5 | +4.1 -> +4.1 | +9.2 -> +9.2 | +15.3 -> +15.3 | +21.2 -> +21.2 |
+| cube, along the grid | 2.5 | +1.1 -> +1.1 | +2.6 -> +2.6 | +4.4 -> +4.4 | +6.3 -> +6.3 |
+| cube, along the grid | 1.67 | +0.5 -> +0.5 | +1.1 -> +1.1 | +2.0 -> +2.0 | +2.8 -> +2.8 |
+| cube, turned 0/0/45 | 5 | -6.9 -> +5.7 | +0.7 -> +8.8 | +8.9 -> +12.6 | +16.3 -> +16.3 |
+| cube, turned 0/0/45 | 2.5 | -10.6 -> +1.5 | -5.3 -> +2.5 | +0.1 -> +3.7 | +4.9 -> +4.9 |
+| cube, turned 0/0/45 | 1.67 | -10.7 -> +1.5 | -6.1 -> +1.8 | -1.6 -> +2.1 | +2.2 -> +2.2 |
+| cube, turned 20/30/10 | 5 | -14.8 -> +3.1 | -6.2 -> +5.3 | +2.8 -> +8.1 | +10.8 -> +10.8 |
+| cube, turned 20/30/10 | 2.5 | -15.4 -> +2.8 | -8.9 -> +3.0 | -2.6 -> +3.1 | +2.6 -> +2.6 |
+| cube, turned 20/30/10 | 1.67 | -16.2 -> +1.7 | -9.9 -> +1.9 | -4.0 -> +1.7 | +0.6 -> +0.6 |
+| mixed, along the grid | 5 | +3.4 -> +3.4 | +6.9 -> +6.9 | +10.5 -> +10.5 | +13.8 -> +13.8 |
+| mixed, along the grid | 2.5 | +1.0 -> +1.0 | +1.9 -> +1.9 | +3.1 -> +3.1 | +4.1 -> +4.1 |
+| mixed, along the grid | 1.67 | +0.4 -> +0.4 | +0.9 -> +0.9 | +1.4 -> +1.4 | +1.8 -> +1.8 |
+| mixed, turned 20/30/10 | 5 | -10.6 -> +5.4 | -3.4 -> +6.4 | +3.1 -> +7.4 | +8.2 -> +8.2 |
+| mixed, turned 20/30/10 | 2.5 | -13.1 -> +2.7 | -6.9 -> +2.8 | -1.8 -> +2.6 | +1.9 -> +1.9 |
+| mixed, turned 20/30/10 | 1.67 | -14.0 -> +1.6 | -8.0 -> +1.7 | -2.9 -> +1.4 | +0.4 -> +0.4 |
+
+- **Cylinder and ball** have a diameter of 40 mm. Their reference is the one-dimensional program
+  `tools/radial_solidification.py`, which knows no voxels and shares no code with the solver.
+- **The plate** has 20 x 120 x 120 mm and **the cube** 40 mm. **The mixed casting** is a block of 50 mm with two walls
+  of 20 mm. The reference of the turned ones is the solver itself with the same casting along the grid, extrapolated
+  from 2.5 and 1.67 mm. It is not independent, but the solver is
+  [checked on such walls](solid-convergence.md) against the one-dimensional program.
+- The turns are in degrees about x, y and z.
+
+## What gets worse
+
+On a coarse grid the sand takes up heat too slowly, so the times are too long. The larger area made them too short.
+The two errors hid each other in part, and now only the first is left. The error got larger in 10 of 21 cases at 5 mm (by
+up to 8 percentage points: the cube turned by 45 degrees at h = 300, from +0.7 to +8.8 %), in 5 of 21 at 2.5 mm (by up
+to 4) and in 1 of 21 at 1.67 mm (by 0.5). The small errors before were chance: with finer voxels they grew.
+
+The errors left on coarse grids are too long times, as on walls along the grid. The run warns about them where the heated
+layer of the sand has fewer than 4 voxels.
+
+## Walls along the grid
+
+The factor is exactly 1 there, and the times keep every bit. A test compares them
+(`tools/tests/test_contact_area_study.py`). Runs of box-shaped castings with risers,
+open tops and half models gave the same times as before.
+
+Where a curved or oblique surface lies within about 2 voxels of such a wall, its faces do get factors below 1, for
+example around the foot of a round riser. The area of both surfaces together stays right.
+
+## Cost
+
+A ball of 200 mm with 82 000 triangles, on a machine with 4 threads:
+
+| Voxel, mm | Million cells | Whole domain, s | Factors, s | Peak of the factors, MB | Kept, MB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 0.3 | 1.2 | 0.1 | 36 | 0.2 |
+| 2 | 2.2 | 1.4 | 0.2 | 56 | 0.8 |
+| 1 | 17.6 | 3.1 | 0.8 | 102 | 3.0 |
+
+The time steps take as long as before: 309 steps at 2 mm took 7.5 to 8.8 s without and 7.8 to 9.0 s with factors on
+one thread, and 3.2 to 3.5 s and 3.1 to 3.3 s on four. The number of steps does not change.
+
+## How to run it
+
+```
+uv run python tools/contact_area_study.py errors
+uv run python tools/contact_area_study.py cost
+```
+
+The first takes about an hour, the second less than one minute. The numbers are from 2026-12-29.
