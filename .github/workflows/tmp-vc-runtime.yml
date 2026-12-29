@@ -88,12 +88,13 @@ jobs:
         run: |
           Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*' | ForEach-Object { Write-Host "VS|$($_.FullName)" }
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\redist" | Out-Null
-          if (Get-Command winget -ErrorAction SilentlyContinue) {
-            winget show --id Microsoft.VCRedist.2015+.x64 --versions --source winget --accept-source-agreements --disable-interactivity
-          } else { Write-Host "no winget" }
+          # Download only: the installers are read as archives and never run.
+          foreach ($version in '14.51.36247.0', '14.44.35211.0', '14.40.33810.0') {
+            winget download --id Microsoft.VCRedist.2015+.x64 --version $version --source winget --download-directory "$env:RUNNER_TEMP\redist\$version" --accept-source-agreements --accept-package-agreements --disable-interactivity | Select-String -Pattern 'http|hash|Found|download' | ForEach-Object { Write-Host "WINGET|$version|$_" }
+          }
           Invoke-WebRequest https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile "$env:RUNNER_TEMP\redist\vs17-latest.exe"
           Invoke-WebRequest https://aka.ms/vc14/vc_redist.x64.exe -OutFile "$env:RUNNER_TEMP\redist\vc14-latest.exe"
-          Get-ChildItem "$env:RUNNER_TEMP\redist" | ForEach-Object { $s = Get-AuthenticodeSignature $_; Write-Host "REDIST|$($_.Name)|$($_.VersionInfo.FileVersion)|$($s.Status)|$($s.SignerCertificate.Subject)" }
+          Get-ChildItem "$env:RUNNER_TEMP\redist" -Recurse -Filter *.exe | ForEach-Object { $s = Get-AuthenticodeSignature -LiteralPath $_.FullName; Write-Host "REDIST|$($_.Name)|$($_.VersionInfo.FileVersion)|$($s.Status)|$($s.SignerCertificate.Subject)" }
           uv run --no-sync --with asn1crypto python probe\.github\tmp-vc-runtime\probe.py facts dist\mrfoundry "$env:RUNNER_TEMP\redist"
 
       - name: Replace the DLLs with normal names

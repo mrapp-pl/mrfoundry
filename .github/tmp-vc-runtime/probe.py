@@ -190,7 +190,7 @@ def from_disk() -> list[Dll]:
     roots = [Path(r"C:\Windows\System32")]
     for vs in Path(r"C:\Program Files\Microsoft Visual Studio").glob("*/*/VC/Redist/MSVC"):
         roots += [p for p in vs.glob("*/x64/*") if p.is_dir()]
-    roots += [p for p in Path(sys.base_prefix).glob(".") if p.is_dir()]
+    roots.append(Path(sys.base_prefix))
     for root in roots:
         for file in root.glob("*.dll"):
             if RUNTIME.match(file.name):
