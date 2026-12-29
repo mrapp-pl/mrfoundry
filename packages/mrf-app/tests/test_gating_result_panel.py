@@ -199,6 +199,7 @@ def _open_ingates_too_narrow() -> Result[GatingCalculation]:
 _CASES: tuple[Callable[[], Result[GatingCalculation]], ...] = (
     _result,
     _without_sources,
+    _unverified_limit,
     _low_metal,
     _chart_too_small,
     _areas_too_large,
