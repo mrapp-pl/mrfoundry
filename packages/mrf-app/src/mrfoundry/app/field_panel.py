@@ -81,7 +81,7 @@ from mrfoundry.app.analysis_version_text import (
     turned_since_stored,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
-from mrfoundry.app.flat_walls_text import FlatWallsText, FlatWallText
+from mrfoundry.app.flat_walls_text import FlatWallText
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
     comparison_mm,
@@ -632,7 +632,7 @@ class FieldPanel(QDockWidget):
                 distance=self.mm(analysis.max_distance_m)
             )
         )
-        lines += self.flat_wall_texts(analysis.flat_walls)
+        lines += self.flat_wall_texts(analysis)
         unturned = predates_triangle_repair(analysis.record)
         instead = self.current_analysis_text()
         size_notice = self.other_size_text()
@@ -872,7 +872,7 @@ class FieldPanel(QDockWidget):
             thickness=self.mm(analysis.thinnest_wall_m)
         )
 
-    def flat_wall_texts(self, walls: FlatWallsText | None) -> list[str]:
+    def flat_wall_texts(self, analysis: ShownAnalysis) -> list[str]:
         """Return the lines about the flat walls on the grid, with the figures of ``mrf analyze``.
 
         They are information and not a warning: there is no limit for them. The share of the surface
@@ -880,6 +880,13 @@ class FieldPanel(QDockWidget):
         Without figures one line says so. A panel that says nothing looks like a grid without an
         error, above all when a click on the analysis that just ran replaces its figures.
         """
+        walls = analysis.flat_walls
+        if analysis.flat_walls_failed:
+            return [
+                self.tr(
+                    "Flat walls along the grid axes: the thickness error could not be calculated"
+                )
+            ]
         if walls is None:
             return [
                 self.tr(

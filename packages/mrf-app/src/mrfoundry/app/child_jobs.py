@@ -203,15 +203,18 @@ def flat_walls_of(analysis: DistanceAnalysis, warn: Callable[[str], None]) -> Fl
     """The figures about the flat walls on the grid of an analysis that just ran.
 
     They are only information next to the analysis, which is already calculated and, in a project,
-    stored. So an error here must not turn it into a failed one: ``warn`` gets it as a
-    text for the log, and there are no figures (``None``).
+    stored. So an error here must not turn it into a failed one: ``warn`` gets it as a text for the
+    log, and there are no figures (``None``).
     """
     mesh = analysis.field.surface_mesh
     if mesh is None:
         return None
     try:
         return flat_walls_text(analysis.grid, mesh)
-    except Exception:  # also a MemoryError
+    except MemoryError as error:  # without a traceback, which needs memory too
+        warn(f"no comparison of the flat walls with the voxel grid: MemoryError: {error}")
+        return None
+    except Exception:
         warn(f"no comparison of the flat walls with the voxel grid:\n{traceback.format_exc()}")
         return None
 
@@ -285,6 +288,8 @@ def _analyze_and_store_job(
         )
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
+    # After the save, so a cancel is refused meanwhile: the workflow gives the analysis only then.
+    # It is short next to the analysis.
     return run, flat_walls_of(run.analysis, report.warning)
 
 

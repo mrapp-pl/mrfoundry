@@ -213,7 +213,10 @@ def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
         return
     if isinstance(result, ModelAnalysis):
         shown = ShownAnalysis.from_model_analysis(result.result)
-        window._show_analysis(replace(shown, flat_walls=result.flat_walls), stored=False)
+        shown = replace(
+            shown, flat_walls=result.flat_walls, flat_walls_failed=result.flat_walls is None
+        )
+        window._show_analysis(shown, stored=False)
     main_window_camera.refit_untouched_view(window)
 
 
@@ -227,6 +230,7 @@ def _on_project_analyzed(window: "MainWindow", result: ProjectAnalysis) -> None:
         ShownAnalysis.from_record(record, result.run.analysis.field),
         overwritten=overwritten,
         flat_walls=result.flat_walls,
+        flat_walls_failed=result.flat_walls is None,
     )
     window._show_analysis(shown, stored=False)
     shown_mold = (window.mold_orientation, window.parting_plane)

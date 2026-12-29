@@ -106,6 +106,7 @@ class ShownAnalysis:
             was stored in it, so that ``record`` is not in the file.
         flat_walls: The figures about the flat walls on the grid. They are known only for an
             analysis that just ran: a stored one does not hold them, and then this is ``None``.
+        flat_walls_failed: Whether the analysis just ran, but these figures could not be calculated.
     """
 
     field: DistanceField
@@ -124,6 +125,7 @@ class ShownAnalysis:
     denser_spacing_confirmed: bool = False
     overwritten: bool = False
     flat_walls: FlatWallsText | None = None
+    flat_walls_failed: bool = False
 
     @classmethod
     def from_record(cls, record: AnalysisRecord, field: DistanceField) -> ShownAnalysis:

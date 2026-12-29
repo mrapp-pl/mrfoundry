@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pytest
 
 from mrfoundry.app import child_jobs, cli
@@ -51,6 +52,7 @@ _EXACT = (
 )
 _NONE = _TITLE + "none found, so no thickness error is stated"
 _NOT_KNOWN = _TITLE + "thickness error not known (calculated only during an analysis, not stored)"
+_FAILED = _TITLE + "the thickness error could not be calculated"
 _NO_ERROR_LEFT = (
     "An explicit voxel spacing of {spacing} mm would leave no error on these walls, with {factor} "
     "times as many voxels"
@@ -77,6 +79,20 @@ _UPRIGHT: Box = ((0.0, 0.0, 0.0), (0.0113, 0.06, 0.06))
 def _boxes(*boxes: Box) -> SurfaceMesh:
     mesh = t0.boxes_union_mesh(boxes)
     return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+
+
+def _sphere_with_a_bar() -> SurfaceMesh:
+    """A sphere and, apart from it, a small bar across the y axis."""
+    sphere = t0.sphere(0.03).mesh
+    bar = _boxes(((0.05, 0.0, 0.0), (0.06, 0.0093, 0.01)))
+    return SurfaceMesh.from_arrays(
+        np.vstack([sphere.vertices_m, bar.vertices_m]),
+        np.vstack([sphere.faces, bar.faces + len(sphere.vertices_m)]),
+        merge_vertices=False,
+    )
+
+
+_SPHERE_WITH_A_BAR = _sphere_with_a_bar()
 
 
 def _numbers(text: str, decimal_point: str = ".") -> list[str]:
@@ -120,6 +136,7 @@ def _panel_lines(info_text: str) -> list[str]:
         _EXACT,
         _NONE,
         _NOT_KNOWN,
+        _FAILED,
         _NO_ERROR_LEFT,
         _ERROR_LEFT,
         _MISSING,
@@ -150,6 +167,8 @@ def _assert_lines(lines: list[str], *templates: str) -> None:
             id="too thin",
         ),
         pytest.param(_boxes(_BASE, _SLIVER), 4.0, (_EXACT, _MISSING), id="missing wall"),
+        # The other walls of the bar lie on voxel faces, and the sphere has most of the surface.
+        pytest.param(_SPHERE_WITH_A_BAR, 4.0, (_THICK, _ERROR_LEFT), id="small share"),
         pytest.param(t0.sphere(0.03).mesh, 4.0, (_NONE,), id="no flat wall"),
     ],
 )
@@ -172,6 +191,8 @@ def test_the_panel_has_the_figures_of_the_command(
     _assert_lines(lines, *templates)
     command = _flat_walls_lines(ran.result.analysis.grid, mesh)
     assert _numbers("\n".join(lines), language[1]) == _numbers("\n".join(command))
+    axes = [re.findall(r"\b([xyzXYZ]) = ", text) for text in ("\n".join(lines), "\n".join(command))]
+    assert [axis.lower() for axis in axes[0]] == axes[1]
     assert panel.warnings_text() == without  # information, not a warning
 
 
@@ -260,7 +281,10 @@ def test_the_window_shows_them_without_a_project(window: "MainWindow", u_profile
 
 @pytest.mark.parametrize("in_child", [False, True], ids=["thread", "child"])
 def test_an_error_of_the_comparison_leaves_the_analysis(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, in_child: bool
+    qapp: "QApplication",
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    in_child: bool,
 ) -> None:
     def fail(*_args: object) -> None:
         raise MemoryError("no room for the walls")
@@ -276,5 +300,11 @@ def test_an_error_of_the_comparison_leaves_the_analysis(
         ran = analyze_model(mesh, resolution, lambda _stage: None)
 
     assert ran.flat_walls is None
+    shown = ShownAnalysis.from_model_analysis(ran.result)
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = FieldPanel()
+    panel.set_result(replace(shown, flat_walls_failed=True))
+    _assert_lines(_panel_lines(panel.info_text()), _FAILED)
     assert ran.result.analysis.max_distance_m > 0.0
     assert "MemoryError: no room for the walls" in caplog.text

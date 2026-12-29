@@ -999,6 +999,10 @@
         <translation>Płaskie ścianki równoległe do osi siatki: błąd grubości nieznany (jest obliczany tylko podczas analizy i nie jest zapisywany)</translation>
     </message>
     <message>
+        <source>Flat walls along the grid axes: the thickness error could not be calculated</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: nie udało się obliczyć błędu grubości</translation>
+    </message>
+    <message>
         <source>Flat walls along the grid axes: none found, so no thickness error is stated</source>
         <translation>Płaskie ścianki równoległe do osi siatki: nie znaleziono, więc błędu grubości nie podano</translation>
     </message>
@@ -1016,11 +1020,11 @@
     </message>
     <message>
         <source>An explicit voxel spacing of {spacing} mm would leave no error on these walls, with {factor} times as many voxels</source>
-        <translation>Podany rozmiar woksela {spacing} mm nie zostawiłby błędu na tych ściankach; wokseli byłoby {factor} razy tyle</translation>
+        <translation>Rozmiar woksela {spacing} mm, podany jawnie, nie zostawiłby błędu na tych ściankach; wokseli byłoby {factor} razy tyle</translation>
     </message>
     <message>
         <source>An explicit voxel spacing of {spacing} mm would leave at most {error} % error on these walls, with {factor} times as many voxels</source>
-        <translation>Podany rozmiar woksela {spacing} mm zostawiłby na tych ściankach błąd co najwyżej {error} %; wokseli byłoby {factor} razy tyle</translation>
+        <translation>Rozmiar woksela {spacing} mm, podany jawnie, zostawiłby na tych ściankach błąd co najwyżej {error} %; wokseli byłoby {factor} razy tyle</translation>
     </message>
     <message>
         <source>Flat walls missing on the grid: {count}, the one with the largest area from {axis} = {start} to {end} mm ({thickness} mm thick, area {area} cm²)</source>
