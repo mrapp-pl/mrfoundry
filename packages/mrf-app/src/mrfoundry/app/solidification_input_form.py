@@ -33,13 +33,11 @@ from typing import Final
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import QFileDialog, QLabel, QVBoxLayout, QWidget
 
-from mrfoundry.app.gating_input_panel import (
-    _Allowed,
-    _ChoiceEntry,
-    _Entry,
-    _in_layout_order,
-    _NumberEntry,
-)
+from mrfoundry.app.input_entries import Allowed as _Allowed
+from mrfoundry.app.input_entries import ChoiceEntry as _ChoiceEntry
+from mrfoundry.app.input_entries import Entry as _Entry
+from mrfoundry.app.input_entries import NumberEntry as _NumberEntry
+from mrfoundry.app.input_entries import in_layout_order as _in_layout_order
 from mrfoundry.app.model_readers import STEP_SUFFIXES, model_format_for
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.project_panel import MOLD_TOP_LABELS

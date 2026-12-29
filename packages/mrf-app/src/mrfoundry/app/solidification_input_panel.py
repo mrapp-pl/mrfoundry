@@ -40,17 +40,15 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.error_texts import describe_error, plain_box_text
 from mrfoundry.app.file_suffix import file_suffix
-from mrfoundry.app.gating_input_panel import (
-    _Entry,
-    _in_layout_order,
-    _is_same_file,
-    _leads_to_project_name,
-    _present_bytes,
-    _project_error,
-    _Replace,
-    _toml_comments,
-    _Unreadable,
-)
+from mrfoundry.app.input_entries import Entry as _Entry
+from mrfoundry.app.input_entries import in_layout_order as _in_layout_order
+from mrfoundry.app.input_file_replacement import Replace as _Replace
+from mrfoundry.app.input_file_replacement import Unreadable as _Unreadable
+from mrfoundry.app.input_file_replacement import is_same_file as _is_same_file
+from mrfoundry.app.input_file_replacement import leads_to_project_name as _leads_to_project_name
+from mrfoundry.app.input_file_replacement import present_bytes as _present_bytes
+from mrfoundry.app.input_file_replacement import project_error as _project_error
+from mrfoundry.app.input_file_replacement import toml_comments as _toml_comments
 from mrfoundry.app.side_panel import SelectableLabel, WrapAnywhereLabel, fit_width_to_body
 from mrfoundry.app.solidification_input_file import (
     SolidificationInputFile,
