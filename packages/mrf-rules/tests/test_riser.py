@@ -691,6 +691,32 @@ def test_feed_volume_insufficient_warns() -> None:
     assert "at least" in warning.message
 
 
+def test_the_volumes_of_the_warning_have_no_needless_digits() -> None:
+    # Issue #2990. By hand: 0.3 * pi/4 * 0.11^3 = 3.13609e-4 m3, 0.1 * (5e-3 + V_R) = 6.04536e-4 m3,
+    # 0.1 * 5e-3 / (0.3 - 0.1) = 2.5e-3 m3.
+    def message(riser_volume_m3: float) -> str:
+        return (
+            riser_feed_volume_check(
+                riser_volume_m3,
+                5e-3,
+                feed_efficiency=0.3,
+                feed_efficiency_source_keys=KEY,
+                shrinkage=0.1,
+                shrinkage_source_keys=OTHER_KEY,
+            )
+            .warnings[0]
+            .message
+        )
+
+    assert message(math.pi / 4 * 0.11**3) == (
+        "the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; "
+        "the riser needs at least 0.0025 m3"
+    )
+    # A riser just too small: the volume it needs does not read as the one it has.
+    assert "needs at least 0.0025 m3" in message(0.0025 * (1 - 1e-8))
+    assert "0.000749999" in message(0.0025 * (1 - 1e-8))
+
+
 def test_minimum_riser_volume_is_the_balance_point() -> None:
     first = riser_feed_volume_check(
         1e-4,

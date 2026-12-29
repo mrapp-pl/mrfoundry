@@ -1130,7 +1130,7 @@ feed volume required: 604.536 cm3
 minimum riser volume: 2500 cm3
 source keys: FakeMargin2000, FakeShrinkage2000
 warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
-warning: the riser can give 0.0003136094866446012 m3 but the fed zone and the riser need 0.0006045364955482005 m3; the riser needs at least 0.0025 m3
+warning: the riser can give 0.000313609 m3 but the fed zone and the riser need 0.000604536 m3; the riser needs at least 0.0025 m3
 warning: riser_feed_efficiency = 0.3 was given without a source (TODO(source)); the result has low confidence
 ```
 

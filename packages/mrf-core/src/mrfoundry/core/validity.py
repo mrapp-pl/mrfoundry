@@ -45,6 +45,7 @@ from pydantic import (
     model_validator,
 )
 
+from mrfoundry.core.limit_text import value_text
 from mrfoundry.core.units import is_si_unit
 
 __all__ = [
@@ -247,7 +248,8 @@ class ValidityRange(BaseModel):
             value=value,
             valid_range=self,
             message=(
-                f"{quantity} = {value}{suffix} is outside the validity range {self.format_bounds()}"
+                f"{quantity} = {value_text(value, self.min, self.max)}{suffix} is outside the "
+                f"validity range {self.format_bounds()}"
             ),
         )
 

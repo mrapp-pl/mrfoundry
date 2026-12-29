@@ -11,6 +11,7 @@ from mrfoundry.core.limit_text import (
     distinct_texts,
     outside_limit_texts,
     percent_above_limit_text,
+    value_text,
 )
 
 
@@ -168,6 +169,34 @@ def test_compared_numbers_have_as_many_digits_as_they_need(
     values: tuple[float, ...], texts: tuple[str, ...]
 ) -> None:
     assert distinct_texts(*values) == texts
+
+
+@pytest.mark.parametrize(
+    ("values", "text"),
+    [
+        ((1.0,), "1.0"),  # as Python writes it
+        ((1e-05,), "1e-05"),
+        ((25.123000000000005,), "25.123"),
+        ((0.1 + 0.2,), "0.3"),
+        ((0.6000004, 0.6), "0.6000004"),  # six digits would write the limit
+        ((0.1 + 0.2, 0.3), "0.30000000000000004"),
+        ((2.4051251060766923, 0.4, math.inf), "2.40513"),
+        ((math.nan, 0.0, 1.0), "nan"),
+        ((math.inf, 0.0, 1.0), "inf"),
+    ],
+)
+def test_a_value_has_no_needless_digits(values: tuple[float, ...], text: str) -> None:
+    assert value_text(*values) == text
+
+
+@given(st.floats(-1e6, 1e6), st.integers(-5, 5))
+def test_a_value_reads_on_its_side_of_a_limit_with_all_digits(limit: float, steps: int) -> None:
+    value = limit
+    for _ in range(abs(steps)):
+        value = math.nextafter(value, math.copysign(math.inf, steps))
+    text = Decimal(value_text(value, limit))
+    assert (value < limit) == (text < Decimal(repr(limit)))
+    assert (value > limit) == (text > Decimal(repr(limit)))
 
 
 @given(st.lists(st.floats(-1e6, 1e6), min_size=2, max_size=3), st.integers(1, 5))

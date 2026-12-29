@@ -17,7 +17,12 @@ from typing import Final, Literal
 
 from mrfoundry.core.units import format_significant
 
-__all__ = ["distinct_texts", "outside_limit_texts", "percent_above_limit_text"]
+__all__ = [
+    "distinct_texts",
+    "outside_limit_texts",
+    "percent_above_limit_text",
+    "value_text",
+]
 
 _SPEC: Final = re.compile(r"\.(\d+)([fg])")
 """The format specs the functions can extend: a precision and the type ``f`` or ``g``."""
@@ -60,6 +65,18 @@ def distinct_texts(*values: float) -> tuple[str, ...]:
         if len({Decimal(text) for text in texts}) >= len(set(values)):
             return texts
     return tuple(format_significant(value, _ALL_DIGITS) for value in values)
+
+
+def value_text(value: float, *limits: float) -> str:
+    """A number of a message, without the needless digits of a calculated one.
+
+    A number with at most six significant digits is written as Python does (``1.0``). A longer one
+    is rounded as by :func:`distinct_texts`, so it never reads as one of the ``limits`` or as on
+    their other side, also when they are written with all their digits. A number on a limit is
+    written in full.
+    """
+    text = distinct_texts(value, *limits)[0]
+    return str(value) if float(text) == value or value in limits else text
 
 
 def outside_limit_texts(

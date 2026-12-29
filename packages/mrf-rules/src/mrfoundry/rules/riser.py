@@ -42,6 +42,7 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from mrfoundry.core.limit_text import distinct_texts, value_text
 from mrfoundry.core.validity import (
     Result,
     RuleWarning,
@@ -660,11 +661,15 @@ def riser_feed_volume_check(
         # finite.
         if minimum is None:
             remedy = (
-                f"no riser volume is enough with feed_efficiency = {feed_efficiency} "
-                f"not above shrinkage = {shrinkage}"
+                "no riser volume is enough with feed_efficiency = "
+                f"{value_text(efficiency, beta)} not above shrinkage = "
+                f"{value_text(beta, efficiency)}"
             )
         else:
-            remedy = f"the riser needs at least {minimum} m3"
+            # Never as the volume it has, which is not enough.
+            minimum_text, _ = distinct_texts(minimum, riser_volume)
+            remedy = f"the riser needs at least {minimum_text} m3"
+        available_text, required_text = distinct_texts(available, required)
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -672,8 +677,8 @@ def riser_feed_volume_check(
                 value=available / required,
                 valid_range=FEED_VOLUME_RATIO_RANGE,
                 message=(
-                    f"the riser can give {available} m3 but the fed zone and the riser need "
-                    f"{required} m3; {remedy}"
+                    f"the riser can give {available_text} m3 but the fed zone and the riser "
+                    f"need {required_text} m3; {remedy}"
                 ),
             )
         )
