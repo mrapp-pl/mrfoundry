@@ -846,6 +846,20 @@ def test_a_run_above_a_limit_is_refused(bench: Bench) -> None:
     assert "bytes" not in large
 
 
+def test_a_terminal_hears_the_memory_of_the_estimate_before_it_is_taken(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines: list[str] = []
+    monkeypatch.setattr(cli_solidify, "print_progress", lambda text, err, **_: lines.append(text))
+    code, out, _ = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK
+    (line,) = [line for line in lines if "memory" in line]
+    assert lines[lines.index(line) - 1] == "estimating the run..."
+    said = float(line.split("up to ")[1].split(" MB")[0])
+    # The cooling curves are not counted yet: their length follows from the steps.
+    assert 0.0 < said <= float(_lines(out)["estimate memory"].split(" ")[0])
+
+
 @pytest.mark.parametrize(
     "options",
     [

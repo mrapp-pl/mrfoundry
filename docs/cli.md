@@ -1599,8 +1599,9 @@ wrote cube.h5
   with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
   `--estimate-only` the command ends with exit code 2 before it reads a file. `--max-minutes` and
   `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`.
-  The estimate itself can take up to about as much memory as the run, also with `--estimate-only`.
-  With `--max-memory-mb` the command stops before it takes more than that.
+  The estimate itself, also with `--estimate-only`, tries a few steps and takes up to the memory of
+  the run. On a terminal the command says how much before these steps. `--max-memory-mb` holds for
+  the estimate too: the command stops before it makes a grid or tries steps that could take more.
 - **`result:`** is the first line after the run. It says `INCOMPLETE` when not all metal was solid at
   `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed
