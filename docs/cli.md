@@ -825,7 +825,9 @@ grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings abo
 start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
 separate bodies that have a gap between them in the model, a `result note:` line after the result
 says which grid does and that the result is about the joined shape: close the gap or resolve it
-with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. The necks count as well (`the necks depend on
+with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. For an
+analysis from before the import turned triangles of the model, a `result note:` line says that the
+result does not hold for the zones printed (see the warnings below). The necks count as well (`the necks depend on
 the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones
@@ -950,7 +952,11 @@ from before version 5 of the distance analysis, which measured to the voxel cent
 after the results, and again on stderr after the warnings. The `convergence note:` says that the
 convergence check calculates its own fields at h and h/2 with the current version, so its numbers
 cannot be compared with those of the stored field. The `padding note:`, where a warning advises to
-pad the necks, says that the padding can be too small. When a later version of the program stored
+pad the necks, says that the padding can be too small. When the import turns triangles of the model
+that it did not turn for the chosen analysis, the convergence check looks at another shape than that
+analysis. A `result note:` after the `result:` line, and a `route result note:` after the `route
+result:` line, then say that the result does not hold for the hot spots, necks and feeding routes of
+the stored analysis; the same note comes on stderr after the warnings. When a later version of the program stored
 the field, the first warning says that instead and advises to update mrFOUNDRY. Then come the
 warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
 on the grid or an unlikely length unit), then those of reading the model again, then those of the
