@@ -204,13 +204,14 @@ def alloy(
     *extra: dict[str, Any],
     without: str | None = None,
     melting_k: float = 800.0,
+    latent_heat_j_per_kg: float = 5e4,
     family: str = "cast_steel",
 ) -> ResolvedMaterial:
     entries = [
         entry("density_solid_kg_per_m3", 1000.0, at_temperature_k=300.0),
         entry("specific_heat_j_per_kg_k", flat(100.0)),
         entry("thermal_conductivity_w_per_m_k", flat(10.0)),
-        entry("latent_heat_j_per_kg", 5e4),
+        entry("latent_heat_j_per_kg", latent_heat_j_per_kg),
         entry("melting_temperature_k", melting_k),
         *extra,
     ]
@@ -2084,8 +2085,10 @@ def test_the_memory_of_the_estimate_counts_the_observers(
         "both": [niyama, regions],
     }
     observers = by_name[name]
+    # Little latent heat: the metal is solid after a third of the steps, in the same memory.
+    quick = alloy(latent_heat_j_per_kg=2e3)
     given = inputs(
-        materials=by_id(alloy(), mold(c_p=10000.0), contact(1000.0)),
+        materials=by_id(quick, mold(c_p=10000.0), contact(1000.0)),
         spacing_m=0.005,
         sand_thickness_m=sand_m,
         settings=RunSettings(end_time_s=200.0, stop_when_solid=True),
