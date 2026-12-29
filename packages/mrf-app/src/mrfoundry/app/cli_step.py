@@ -8,7 +8,8 @@ Usage::
 STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
 has no such solid (an STL import, or a STEP import whose solid could not be stored) is an
 error, and so is a project whose STEP model can no longer be read or has another size than the
-solid made from it. The output must end in
+solid made from it. The volume of the solid is printed in cm3 with the digits of ``mrf import``
+(:func:`mrfoundry.app.mesh_numbers.format_quantity`). The output must end in
 ``.step`` or ``.stp``. It takes the STEP file with ``-o/--output``, like ``mrf import`` and
 ``mrf report``; the older second positional argument still works, and giving both or neither is
 a usage error (exit code 2).
@@ -25,7 +26,7 @@ from pathlib import Path
 from typing import TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
-from mrfoundry.core.units import format_significant
+from mrfoundry.core.units import m3_to_cm3
 
 __all__ = ["add_step_parser"]
 
@@ -84,7 +85,9 @@ def _export_step_command(args: argparse.Namespace, out: TextIO, _err: TextIO) ->
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:
     output = _export_step_output(args)
-    # Imported here: step_export loads OCP (about a second), which the other commands do not need.
+    # Imported here: step_export loads OCP (about a second) and mesh_numbers loads trimesh, which
+    # the other commands do not need.
+    from mrfoundry.app.mesh_numbers import format_quantity
     from mrfoundry.app.step_export import StepError, export_project_solid
 
     require_output_folder(output)
@@ -99,7 +102,7 @@ def _export_step(args: argparse.Namespace, out: TextIO) -> int:
     print(f"schema: {exported.schema}", file=out)
     print("validity check: passed", file=out)
     print("read-back check: passed", file=out)
-    print(f"volume: {format_significant(exported.volume_m3)} m3", file=out)
+    print(f"volume: {format_quantity(m3_to_cm3(exported.volume_m3))} cm3", file=out)
     return EXIT_OK
 
 
