@@ -436,7 +436,11 @@ def test_box_on_the_lattice_has_the_ratio_one(spacing_m: float | Triple) -> None
     area = 2 * (0.1 * 0.06 + 0.06 * 0.04 + 0.1 * 0.04)
     assert interface.voxel_area_m2 == pytest.approx(area)
     assert interface.surface_area_m2 == pytest.approx(area)
-    assert material_domain.INTERFACE_AREA_RATIO_QUANTITY not in _quantities(result)
+    # No face has a factor, so a run gives the same bits as without the correction.
+    assert interface.contact_area_m2 == interface.voxel_area_m2
+    assert result.contact_area is not None
+    assert [len(cells) for cells in result.contact_area.cells] == [0, 0, 0]
+    assert result.warnings == ()
 
 
 # The voxels of a convex body form one run in every row of cells, so its exposed voxel faces
@@ -478,12 +482,10 @@ def test_staircase_ratio_matches_the_projected_areas_at_any_spacing(
     for spacing_m in (0.0011, 0.0006):
         ratio, result = _ratio(mesh, spacing_m)
         assert ratio == pytest.approx(expected, rel=0.02)
-        (warning,) = result.warnings
-        assert warning.quantity == material_domain.INTERFACE_AREA_RATIO_QUANTITY
-        assert warning.value == pytest.approx(ratio)
-        # Every voxel face gets the full coefficient, so too much area is too much conductance.
-        assert "conductance" in warning.message
-        assert "too large" in warning.message
+        # The factors of the contact area take the staircase away, so there is no warning.
+        (interface,) = result.interfaces
+        assert interface.contact_area_m2 == pytest.approx(interface.surface_area_m2, rel=0.005)
+        assert result.warnings == ()
 
 
 def test_riser_on_a_casting_counts_only_the_surface_towards_the_mold() -> None:
@@ -694,7 +696,8 @@ def test_ratio_is_withheld_when_metal_bodies_cannot_be_told_apart() -> None:
         w for w in result.warnings if w.quantity == material_domain.BODY_ORIENTATION_QUANTITY
     ]
     assert "'riser'" in warning.message
-    assert "ratio" in warning.message
+    assert "does not correct the contact area" in warning.message
+    assert result.contact_area is None
     json.dumps(result.to_provenance(), allow_nan=False)
 
 
@@ -732,12 +735,12 @@ def test_large_surface_samples_give_a_warning(monkeypatch: pytest.MonkeyPatch) -
 
 
 def _interface_warnings(result: GeneratedMaterialDomain) -> list[RuleWarning]:
-    quantity = material_domain.INTERFACE_AREA_RATIO_QUANTITY
+    quantity = material_domain.CONTACT_AREA_RATIO_QUANTITY
     return [warning for warning in result.warnings if warning.quantity == quantity]
 
 
 @pytest.mark.parametrize("category", [RISER, GATING])
-def test_staircase_of_a_small_region_is_reported_by_name(category: MaterialCategory) -> None:
+def test_staircase_of_a_small_region_is_corrected(category: MaterialCategory) -> None:
     # A plate of 160 x 160 x 16 cells and a round part of 16 cells diameter and 24 cells
     # height. By hand: the round part shows 8 r l + pi r^2 of voxel faces on 2 pi r l + pi r^2,
     # 1.23 times its surface, but on all metal together this is less than one percent.
@@ -754,14 +757,14 @@ def test_staircase_of_a_small_region_is_reported_by_name(category: MaterialCateg
     voxel, surface = _totals(result)
     assert surface == pytest.approx(whole, rel=0.002)
     assert voxel / surface < 1.01
-    (warning,) = _interface_warnings(result)
-    assert warning.value == pytest.approx(ratio, rel=0.03)
-    assert category.value in warning.message
-    assert "casting" not in warning.message
+    (region,) = [i for i in result.interfaces if i.category is category]
+    assert region.area_ratio == pytest.approx(ratio, rel=0.03)
+    assert region.contact_area_m2 == pytest.approx(region.surface_area_m2, rel=0.01)
+    assert _interface_warnings(result) == []
 
 
-def test_small_deviation_without_a_contact_is_reported() -> None:
-    # Nothing blurs the surface of a single body, so half a percent must not pass. A block of
+def test_a_cut_edge_is_corrected() -> None:
+    # A block of
     # 40 x 40 x 40 cells with one edge cut off at 45 degrees, 8 cells along each face: the cut
     # face of 8 sqrt(2) x 40 cells shows sqrt(2) times its area.
     corners = [(0, 0), (40, 0), (40, 32), (32, 40), (0, 40)]
@@ -770,13 +773,13 @@ def test_small_deviation_without_a_contact_is_reported() -> None:
     sides = (40 + 40 + 32 + 32) * 40
     ratio = (ends + sides + 2 * 8 * 40) / (ends + sides + math.sqrt(2) * 8 * 40)
     assert 1.01 < ratio < 1.03
-    (warning,) = _interface_warnings(result)
-    assert warning.value == pytest.approx(ratio, rel=0.003)
+    (region,) = result.interfaces
+    assert region.area_ratio == pytest.approx(ratio, rel=0.003)
+    assert region.contact_area_m2 == pytest.approx(region.surface_area_m2, rel=0.002)
 
 
-def test_small_deviation_next_to_a_contact_is_reported() -> None:
-    # The same cut edge on a casting that carries a riser: a hand ratio of a few percent is
-    # more than the border between the regions can blur.
+def test_a_cut_edge_next_to_a_contact_is_corrected() -> None:
+    # The same cut edge on a casting that carries a riser along the grid.
     corners = [(0, 0), (40, 0), (40, 24), (24, 40), (0, 40)]
     casting = _body("casting", CASTING, _prism(corners, 0, 40))
     result = _domain(casting, _body("riser", RISER, _box((8, 8, 40), (16, 16, 52))))
@@ -784,42 +787,41 @@ def test_small_deviation_next_to_a_contact_is_reported() -> None:
     sides = (40 + 40 + 24 + 24) * 40
     ratio = (ends + sides + 2 * 16 * 40) / (ends + sides + math.sqrt(2) * 16 * 40)
     assert 1.03 < ratio < 1.05
-    (warning,) = _interface_warnings(result)
-    assert warning.value == pytest.approx(ratio, rel=0.01)
-    assert "casting" in warning.message
-    assert "riser" not in warning.message
+    of_casting, of_riser = result.interfaces
+    assert of_casting.area_ratio == pytest.approx(ratio, rel=0.01)
+    assert of_casting.contact_area_m2 == pytest.approx(of_casting.surface_area_m2, rel=0.003)
+    assert of_riser.contact_area_m2 == of_riser.voxel_area_m2
 
 
-def test_a_gap_the_grid_closes_makes_the_ratio_smaller_than_one() -> None:
+def test_a_gap_the_grid_closes_is_reported_by_the_name_of_the_region() -> None:
     # A casting of 20 x 20 x 19.9 cells and a riser of 12 x 12 x 10 cells 0.2 cells above it:
     # the surface of both holds a side of the gap, 144 faces, but the cells of the two bodies
     # touch, as 20 and 10 layers.
     casting = _body("casting", CASTING, _box((0, 0, 0), (20, 20, 19.9)))
     result = _domain(casting, _body("riser", RISER, _box((4, 4, 20.1), (16, 16, 30.1))))
-    warnings = _interface_warnings(result)
     ratios = [(2400 - 144) / (2 * 400 + 80 * 19.9), (144 + 480) / (2 * 144 + 480)]
-    assert [w.value for w in warnings] == pytest.approx(ratios, rel=0.01)
-    for warning in warnings:
-        assert "too small" in warning.message
-        assert "too large" not in warning.message
+    assert [i.area_ratio for i in result.interfaces] == pytest.approx(ratios, rel=0.01)
+    # The casting is within the 10 % that pass without a warning.
+    (warning,) = _interface_warnings(result)
+    assert warning.value == pytest.approx(ratios[1], rel=0.01)
+    assert "the riser" in warning.message
+    assert "too small" in warning.message
 
 
-def _uncertain(result: GeneratedMaterialDomain) -> list[RuleWarning]:
-    quantity = material_domain.INTERFACE_RATIO_UNCERTAINTY_QUANTITY
-    return [warning for warning in result.warnings if warning.quantity == quantity]
+def test_a_body_the_grid_shows_too_coarsely_is_reported() -> None:
+    # A ball of 6 cells across: with the factors its faces still have 1.13 times its surface.
+    result = _domain(_body("ball", CASTING, t0.sphere(3 * H, 5).mesh))
+    (warning,) = _interface_warnings(result)
+    assert warning.value == pytest.approx(1.13, abs=0.02)
+    assert "too large" in warning.message
 
 
 @pytest.mark.parametrize(
-    ("diameter", "length", "told"),
-    [(16, 12, True), (16, 10, None), (12, 8, None), (8, 12, True), (8, 8, None), (6, 6, False)],
+    ("diameter", "length"), [(16, 12), (16, 10), (12, 8), (8, 12), (8, 8), (6, 6)]
 )
-def test_staircase_of_a_short_round_gate_is_never_silent(
-    diameter: int, length: int, told: bool | None
-) -> None:
+def test_staircase_of_a_short_round_gate_is_corrected(diameter: int, length: int) -> None:
     # A round ingate between two blocks. Only its side meets the mold: 4 d l of voxel faces on
-    # pi d l, 4 / pi = 1.27 times the surface. The border at both ends blurs the surface of a
-    # short gate; the staircase is then not told as a number, but it is not left out either.
-    # ``told`` is None where either warning is right.
+    # pi d l, 4 / pi = 1.27 times the surface.
     gate = _cylinder(diameter / 2 * H, 0.0, length * H)
     low = _box((-20, -20, -20), (20, 20, 0))
     high = _box((-20, -20, length), (20, 20, length + 20))
@@ -831,25 +833,11 @@ def test_staircase_of_a_short_round_gate_is_never_silent(
     (interface,) = [i for i in result.interfaces if i.category is GATING]
     # The projection of so few cells is counted to a tenth.
     assert interface.voxel_area_m2 == pytest.approx(4 * diameter * length * H**2, rel=0.1)
-    differ, uncertain = _interface_warnings(result), _uncertain(result)
-    assert len(differ) + len(uncertain) == 1
-    assert "the gating" in (differ + uncertain)[0].message
-    if told is not None:
-        assert len(differ) == told
-    for warning in differ:
-        assert warning.value == pytest.approx(4 / math.pi, rel=0.1)
-        assert "too large" in warning.message
-    for warning in uncertain:
-        assert interface.area_ratio is not None
-        assert interface.surface_area_m2 is not None
-        assert warning.valid_range is not None
-        assert warning.valid_range.max == pytest.approx(abs(interface.area_ratio - 1.0))
-        relative = interface.surface_tolerance_m2 / interface.surface_area_m2
-        assert warning.value == pytest.approx(relative, abs=1e-5)
-        assert warning.valid_range.max < relative
+    assert interface.contact_area_m2 == pytest.approx(math.pi * diameter * length * H**2, rel=0.05)
+    assert _interface_warnings(result) == []
 
 
-def test_staircase_of_a_short_turned_gate_is_never_silent() -> None:
+def test_staircase_of_a_short_turned_gate_is_corrected() -> None:
     # A square ingate of 6 x 6 cells and 3 cells height on a casting, turned by 45 degrees: its
     # four sides show sqrt(2) times their area, its top is exact.
     half = 3 * H
@@ -864,24 +852,11 @@ def test_staircase_of_a_short_turned_gate_is_never_silent() -> None:
     assert interface.surface_area_m2 == pytest.approx(
         3 * (2 * half) ** 2, abs=interface.surface_tolerance_m2
     )
-    (warning,) = _interface_warnings(result) + _uncertain(result)
-    assert "the gating" in warning.message
+    assert interface.contact_area_m2 == pytest.approx(interface.surface_area_m2, rel=0.03)
+    assert _interface_warnings(result) == []
 
 
-def test_a_region_on_the_grid_planes_has_no_uncertain_ratio() -> None:
-    # The same square ingate along the grid has no staircase, so nothing can be hidden; half a
-    # cell off the grid planes its side area is no longer exact. The spacing differs per axis.
-    spacing = (0.004, 0.005, 0.01)
-    casting = _body("casting", CASTING, _box((0, 0, 0), (0.08, 0.1, 0.1), 1.0))
-    for shift, count in ((0.0, 0), (0.5, 1)):
-        x, y = 0.024 + shift * spacing[0], 0.03
-        gate = _box((x, y, 0.1), (x + 0.024, y + 0.03, 0.13), 1.0)
-        result = _domain(casting, _body("gate", GATING, gate), lattice=_lattice(spacing))
-        assert _interface_warnings(result) == []
-        assert len(_uncertain(result)) == count
-
-
-def test_float32_faces_lie_on_the_grid_planes() -> None:
+def test_float32_faces_along_the_grid_have_no_factor() -> None:
     # An STL file rounds 21 x 0.0051 m; the block still has no staircase.
     h = 0.0051
     boxes = [_box((0, 0, 0), (21, 21, 21), h), _box((5, 5, 21), (13, 13, 30), h)]
@@ -895,6 +870,8 @@ def test_float32_faces_lie_on_the_grid_planes() -> None:
         lattice=_lattice(h),
     )
     assert result.warnings == ()
+    assert result.contact_area is not None
+    assert [len(cells) for cells in result.contact_area.cells] == [0, 0, 0]
 
 
 def _prism(corners: list[tuple[int, int]], low: float, high: float) -> SurfaceMesh:

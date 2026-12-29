@@ -1459,6 +1459,10 @@
         <translation>Trójkąty bryły nie są zgodnie zorientowane, więc jej nachodzące na siebie części się znoszą. Jeśli jest to bryła metalu, nie jest znana także powierzchnia metalu od strony formy. Napraw model.</translation>
     </message>
     <message>
+        <source>The voxel faces between the metal and the mold have {ratio} times the area of the metal surface, also after the correction for curved and oblique walls. A solidification simulation takes the heat transfer coefficient there wrong by this factor. Give a finer voxel spacing.</source>
+        <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, także po poprawce dla ścian zakrzywionych i ukośnych. Symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
         <source>The voxel faces between the metal and the mold have {ratio} times the area of the metal surface, so a solidification simulation takes the heat transfer coefficient there wrong by this factor. A finer voxel spacing does not change the factor for an oblique or curved surface.</source>
         <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, więc symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Mniejszy rozmiar woksela nie zmienia tego czynnika dla powierzchni ukośnej lub zakrzywionej.</translation>
     </message>

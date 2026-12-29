@@ -161,8 +161,8 @@ Warnings (rule 11)
   metal body the surface areas and ratios are then not known (see above).
 * The voxel faces of a metal region, with the factors of their contact area, differ from its surface
   by more than :data:`MAX_CONTACT_AREA_DIFFERENCE` and the uncertainty of the surface (see above):
-  the grid closes a gap or does not resolve a part. Each region is tested on its own, because the
-  error of a small riser disappears in the area of the casting.
+  the grid closes a gap or shows a part of it too coarsely. Each region is tested on its own,
+  because the error of a small riser disappears in the area of the casting.
 * The voxel faces of an open top differ in area from its flat face by more than rounding.
 * A body other than sand, or a separate part of it, ends one or two layers of cells before the
   plane where metal is cut, with sand between them.
@@ -2569,7 +2569,9 @@ def _metal_interfaces(
                 surface_tolerance_m2=border.tolerance_m2(number),
                 mold_areas_m2=tuple((mold, area) for mold, area in areas if area > 0.0),
                 contact_area_m2=(
-                    None if lost is None else math.fsum(area for _, area in areas) - lost[number]
+                    None
+                    if lost is None
+                    else math.fsum(area for _, area in areas) - float(lost[number])
                 ),
             )
         )
@@ -2608,9 +2610,9 @@ def _contact_area_warnings(interfaces: Sequence[MetalInterface]) -> list[RuleWar
         message = (
             f"the voxel faces between the {region.category.value} and the mold have {ratio:.6g} "
             "times the area of its surface, also after the correction for curved and oblique "
-            "walls: the grid closes a gap or does not resolve a part. A run on this domain takes "
-            f"the contact conductance of that interface too {side} by this factor; the heat flow "
-            "changes by less, the more the sand limits it. Use a finer grid"
+            "walls: the grid closes a gap or shows a part of it too coarsely. A run on this domain "
+            f"takes the contact conductance of that interface too {side} by this factor; the heat "
+            "flow changes by less, the more the sand limits it. Use a finer grid"
         )
         warnings.append(
             RuleWarning(

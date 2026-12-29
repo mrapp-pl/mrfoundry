@@ -2493,7 +2493,7 @@ def test_the_run_warns_about_what_it_leaves_out() -> None:
 
 
 def test_the_warnings_of_the_domain_go_into_the_result() -> None:
-    surface = t0.sphere(radius_m=0.02).mesh
+    surface = t0.sphere(radius_m=0.009).mesh  # too small for this grid
     lattice = generate_voxel_grid(surface, spacing_m=0.005).grid
     generated = generate_material_domain(
         [DomainBody("ball", MaterialCategory.CASTING, "fictitious_alloy", surface)],

@@ -126,6 +126,7 @@ from mrfoundry.mesh.material_domain import (
     BODY_GAP_OPENED_QUANTITY,
     BODY_ORIENTATION_QUANTITY,
     BODY_WITHOUT_METAL_QUANTITY,
+    CONTACT_AREA_RATIO_QUANTITY,
     CUT_BODY_QUANTITY,
     CUT_GAP_QUANTITY,
     DISPUTED_CELLS_QUANTITY,
@@ -1642,6 +1643,14 @@ class FieldPanel(QDockWidget):
                 "cancel out. If it is a metal body, the surface of the metal towards the mold is "
                 "not known either. Repair the model."
             )
+        if warning.quantity == CONTACT_AREA_RATIO_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The voxel faces between the metal and the mold have {ratio} times the area of the "
+                "metal surface, also after the correction for curved and oblique walls. A "
+                "solidification simulation takes the heat transfer coefficient there wrong by "
+                "this factor. Give a finer voxel spacing."
+            ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
+        # Results of older versions still have this one and the one on its uncertainty below.
         if warning.quantity == INTERFACE_AREA_RATIO_QUANTITY and warning.value is not None:
             return self.tr(
                 "The voxel faces between the metal and the mold have {ratio} times the area of the "
