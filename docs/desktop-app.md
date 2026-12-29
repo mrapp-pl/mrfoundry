@@ -753,10 +753,11 @@ the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence o
 whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
-(zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
-warnings), the necks between touching zones (with how much smaller or larger the true radius can be
-because of the grid) and the warnings: those of the shown analysis, as in the Distance field panel,
-then those of the step, the same text once. A warning that the distance field is of an older
+(zone, hot spot position, r and how much larger the true radius can be because of the grid,
+prominence, V, M, cooling surface, contact area, k = r/M, warnings), a line that says why when it is
+not known how much larger, the necks between touching zones (with how much smaller or larger the
+true radius can be because of the grid) and the warnings: those of the shown analysis, as in the
+Distance field panel, then those of the step, the same text once. A warning that the distance field is of an older
 analysis version comes before them.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
@@ -771,7 +772,9 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   that no difference was found but the finer grid has warnings, that the hot spots depend on the grid, or that only the necks do. The next line says when a grid
   of the check joins separate bodies that have a gap between them in the model. For an analysis from
   before the import turned triangles of the model, a line says not to take the result for the zones
-  shown. From 625 000 voxels in the metal or 2.5 x 10^6 cells in the box around the
+  shown. Below the text a table gives every compared neck, also when no difference was found: its
+  radius at h and h/2, the change, its limit and whether the grids agree. From 625 000 voxels in
+  the metal or 2.5 x 10^6 cells in the box around the
   solid, both at h, a question "Check
   convergence (h/2)" asks first. The
   check [can be canceled](#canceling-a-job) while it runs.

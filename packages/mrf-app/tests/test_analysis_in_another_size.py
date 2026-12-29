@@ -504,6 +504,27 @@ def test_the_panels_say_it_and_ask_once_for_a_new_analysis(
 
 
 @pytest.mark.gui
+def test_the_uncertainty_of_r_is_not_known_in_another_size(
+    qapp: "QApplication",
+    open_window: OpenWindow,
+    make: Make,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Issue #3078: only the size tells it, because the versions are the present ones."""
+    project = make(_present)
+    out, _err = _run(capsys, "hot-spots", str(project))
+    assert "radii: uncertainty of r not known for this analysis: see the warnings" in out
+    window = open_window(project)
+    _show_hot_spots(qapp, window, 0)
+    panel = window.feeding_zone_panel
+    larger = panel.zone_table.item(0, 3)
+    assert larger is not None
+    assert larger.text() == "—"
+    note = panel.radius_note_label.text()
+    assert note.startswith("Uncertainty of r not known for this analysis: ")
+
+
+@pytest.mark.gui
 def test_the_panels_name_the_current_analysis(
     qapp: "QApplication", open_window: OpenWindow, repeated: Path
 ) -> None:
