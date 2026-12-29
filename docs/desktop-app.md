@@ -340,6 +340,8 @@ project file holds. If another program replaced it by an older state, only the w
 earlier analyses, and opening the project again without saving drops them without a question: the
 app does not count them as unsaved changes, because normally the file has them. **File > Save** adds
 the ones that the file lacks and keeps the new one, so save first, then open the project again.
+What kept the app from reading the file can also make the save fail. Then do not open the project
+again yet: remove the cause and save again.
 
 After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
 status bar then says what happened to the new analysis:

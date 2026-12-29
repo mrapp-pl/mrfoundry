@@ -558,7 +558,8 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   analysis again: open the project again to see it. If the window lists earlier analyses, the dialog
   says to save the project first (**File > Save**): another program may have replaced the file by an
   older one, and saving puts back the analyses that it lacks. Opening the project again without
-  saving would then drop them.
+  saving would then drop them. If the save fails too, for example because the file is in use, remove
+  the cause and save again before you open the project.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
