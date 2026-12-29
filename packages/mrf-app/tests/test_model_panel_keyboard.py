@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import QApplication, QLabel
 
-from mrfoundry.app import model_panel as model_panel_module
+from mrfoundry.app import mesh_numbers as mesh_numbers_module
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.touching_faces import TouchingFaces
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
@@ -27,7 +27,7 @@ pytestmark = pytest.mark.gui
 def _fake_meshes_are_one_body(monkeypatch: pytest.MonkeyPatch) -> None:
     """The fake meshes of these tests carry no triangles; they stand for a single body."""
     monkeypatch.setattr(
-        model_panel_module, "kept_touching_faces", lambda mesh: TouchingFaces.NOT_FOUND
+        mesh_numbers_module, "kept_touching_faces", lambda mesh: TouchingFaces.NOT_FOUND
     )
 
 

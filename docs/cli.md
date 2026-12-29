@@ -131,13 +131,20 @@ created block.mrcast
 project: block
 reader: stl
 source unit: mm
-size: 0.12 x 0.08 x 0.04 m
+size: 120 x 80 x 40 mm
 triangles: 12
 watertight: yes
-volume: 0.000384 m3
+surface area: 352 cm2
+volume: 384 cm3
 ```
 
-The size and volume are printed in meters and cubic meters, the units the project stores.
+The size is printed in mm, the surface area in cm2 and the volume in cm3, with the same digits as in
+the [Casting model panel](desktop-app.md) of the desktop app; the project stores them in SI units.
+The area counts every triangle of the surface. It is not printed when some of them lie inside the
+metal, or may do so, and the line then gives the reason, as the panel does:
+`surface area: not available (separate bodies touch or overlap)`, `... (the surface runs through
+itself)` or `... (could not check whether separate bodies touch)`. Bodies that overlap or touch are
+not looked for when the surface is not watertight, so its area may count such triangles.
 There is no volume line when the surface is not watertight, and the line reads
 `volume: not available (see the warnings)` when an import warning says that the volume
 enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
@@ -511,11 +518,12 @@ scale to m: 0.001
 mold top: not set
 parting plane: not set
 reader: stl
-source unit: mm
-size: 0.12 x 0.08 x 0.04 m
+source unit: mm, assumed
+size: 120 x 80 x 40 mm
 triangles: 12
 watertight: yes
-volume: 0.000384 m3
+surface area: 352 cm2
+volume: 384 cm3
 provenance: import at 2026-12-07T00:24:46.907844+00:00
 analyses: 0
 workflow step 1 import: done
@@ -836,7 +844,10 @@ here, nor does one about a section thinner than the estimated thinnest wall when
 at least 4 voxels across that section. With warnings only about the grid at h the line stays
 `result: converged` and ends with `(the
 grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
-start with `at h/2:`, because its zones have numbers of their own. The necks count as well (`the necks depend on
+start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
+separate bodies that have a gap between them in the model, a `result note:` line after the result
+says which grid does and that the result is about the joined shape: close the gap or resolve it
+with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. The necks count as well (`the necks depend on
 the grid`): each `neck match:` line gives the radius of a neck at h and at h/2 (`-` when the two zones do not touch on that grid), the change, its
 limit and the true radii that each grid allows. What is compared is the widest way between the two
 zones, through any zones; the line prints it when it is not the neck itself. Where several zones

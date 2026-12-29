@@ -237,8 +237,9 @@ line prints the reason itself after `error:`. The reason is one of:
   were not checked." The volume then reads "Volume: not available (the surface is not
   watertight)". The command line also gives the number of open edges.
 - **Cause:** holes, or edges that are not shared by exactly two triangles. A STEP file that stores a
-  part in two forms gives this too, although the model is sound: the import then also warns about two
-  shape representations in the same place, see [Other import warnings](#other-import-warnings).
+  part in two forms can give this too, although the model is sound, when one of the forms is not
+  closed or neither is a solid: the import then also warns about two shape representations in the
+  same place, see [Other import warnings](#other-import-warnings).
 - **What to do:** with that other warning, export the part again with only one of the two forms.
   Otherwise repair the model in CAD. The analysis cannot run on an open surface; the
   dialog "Analysis failed" gives the reason "The model is not a closed solid, so it cannot be
@@ -264,8 +265,12 @@ bodies that overlap. Some models are still reported only as not watertight, alth
 void is closed: the same body or void stored twice, an inverted body that shares a whole face with a
 correct one, overlapping bodies that share all edges around a face, such as two cylinders of
 different height on the same base circle, and a few models in which several bodies and several voids
-touch each other. Join such bodies, or such voids, into one in CAD. See
-[Warnings](../desktop-app.md#warnings).
+touch each other. Join such bodies, or such voids, into one in CAD.
+
+In a STEP file this concerns only bodies that are stored as loose surfaces, and voids of one solid.
+Each solid is checked on its own, so a solid that is stored twice, and two solids that share all
+edges around a face and overlap, give the "Separate bodies of the model overlap; ..." warning below,
+and the analysis runs. See [Warnings](../desktop-app.md#warnings).
 
 ### Other import warnings
 
@@ -566,6 +571,25 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   process stopped unexpectedly. ..."). The project file is complete, with or without the new result.
   Open the project again to see which, after saving it if the dialog says so, for the same reason as
   above; if the result is missing, close other programs and run the analysis again.
+
+### Analysis not run
+
+- **The dialog shows:** "Analysis not run": "The project file now holds another casting model than
+  the one shown, so the analysis was not stored. Reopen the project, then analyze again." If the
+  window lists analyses, it is: "The project file now holds another casting model than the one
+  shown, so the analysis was not stored. To keep the analyses listed in this window, first save the
+  project under another name (File > Save as), then analyze again. Opening the project again without
+  that drops them."
+- **Cause:** another program replaced the project file by a project of another casting model while
+  the window had it open. The app leaves that file as it is (`_project_replaced_text` in
+  `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** if the window lists analyses, only the window still holds them. Use **File > Save
+  as...** with a new file name: the new file holds them, and the window goes on with it. Right after
+  this save, "Analyses not merged" says that the analyses of the other casting model are not in the
+  new file; that is expected. Then analyze again. **File > Save** does not help, see [the next
+  entry](#save-says-the-file-holds-another-casting-model). Opening the project again without **Save
+  as...** shows the other casting model and drops the analyses of the window without a question.
+  Without analyses in the window, open the project again to work with the other casting model.
 
 ### Save says the file holds another casting model
 
@@ -937,6 +961,11 @@ in the log file; `mrf report` prints it after `error:`.
 - "The project file was replaced by another program. Reopen it, then export again." The file
   now holds another casting model than the window (`ProjectReplacedError`, app only; its details
   carry the message of [Save says the file holds another casting model](#save-says-the-file-holds-another-casting-model)).
+  If the window lists analyses, only the window still holds them, and the reason is: "The project
+  file was replaced by another program. To keep the analyses listed in this window, first save the
+  project under another name (File > Save as), then export again. Opening the project again without
+  that drops them." See also [Analysis not run](#analysis-not-run). "Cannot export STEP" gives the
+  same reasons.
 - "The PDF report needs fonts, and this Qt platform has none installed." (`PdfFontsMissingError`,
   `mrf-app/src/mrfoundry/app/report_pdf.py`).
 - `report file already exists: <path> (use --force)`. Only in `mrf report`; the save dialog of
