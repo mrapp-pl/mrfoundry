@@ -15,11 +15,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import trimesh
 
-from mrfoundry.app import analysis_worker, cli
+from mrfoundry.app import analysis_worker, background_jobs, child_jobs, cli
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.solver_process import JobCrashedError
 from mrfoundry.project import LoadedProject, load_project, save_project
-from mrfoundry.workflow import load_distance_field
+from mrfoundry.workflow import load_distance_field, run_distance_analysis
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -43,6 +44,48 @@ _LINE = "- {date}, voxel spacing {spacing} mm"
 _SETTINGS_TITLE = "Project settings changed"
 _SETTINGS_INTRO = "Another program changed the project file box.mrcast while it was open here."
 _LOST_TITLE = "Analysis not stored"
+
+_NOT_SHOWN = "Cannot show analysis"
+_MAYBE_STORED = "Analysis may not be stored"
+_SAVE_KEEPS = (
+    " Saving also keeps the earlier analyses listed in this window, should the file no longer "
+    "hold them."
+)
+_UNREAD_TEXTS = {
+    _NOT_SHOWN: (
+        "The analysis finished and was stored in the project {name}, but the project could not be "
+        "read back:\n{reason}\n"
+    ),
+    _MAYBE_STORED: (
+        "The analysis finished, but the program failed while it stored the result in the project "
+        "{name}:\n{reason}\n"
+    ),
+}
+_REOPEN = {
+    _NOT_SHOWN: "Open the project again to see the result.",
+    _MAYBE_STORED: "Open the project again to see whether the result was stored.",
+}
+_SAVE_AND_REOPEN = {
+    _NOT_SHOWN: "Save the project first, then open it again to see the result." + _SAVE_KEEPS,
+    _MAYBE_STORED: (
+        "Save the project first, then open it again to see whether the result was stored."
+        + _SAVE_KEEPS
+    ),
+}
+
+_SAVE_FAILED = "Cannot save project"
+_UNSAVED = "Unsaved changes"
+
+_NOT_RUN = "Analysis not run"
+_NO_REPORT = "Cannot export report"
+_NOT_MERGED = "Analyses not merged"
+_REPORT_NOT_WRITTEN = "The report {name} could not be written:\n{reason}"
+_OTHER_MODEL = (
+    "The project file now holds another casting model than the one shown, so the analysis was not "
+    "stored."
+)
+_FILE_REPLACED = "The project file was replaced by another program."
+_DROPS_THEM = "Opening the project again without that drops them."
 
 
 @pytest.fixture
@@ -153,6 +196,44 @@ def _rows(window: "MainWindow") -> int:
     return window.project_panel.analyses_list.topLevelItemCount()
 
 
+def _replace_by_another_model(project: Path) -> bytes:
+    """Another program writes a project of another casting model; return its bytes."""
+    stl = project.with_name("b.stl")
+    trimesh.creation.box(extents=(80.0, 50.0, 20.0)).export(stl, file_type="stl")
+    command = ["import", str(stl), "--unit", "mm", "-o", str(project), "--force"]
+    assert cli.main(command) == cli.EXIT_OK
+    return project.read_bytes()
+
+
+def _start_refused(window: "MainWindow", title: str, report: Path) -> None:
+    """Start the job that the replaced file refuses with the dialog ``title``."""
+    if title == _NOT_RUN:
+        assert window.start_analysis(_COARSE)
+    else:
+        assert window.export_report(report)
+    _finish_job(window)
+
+
+def _replaced_text(tr: Callable[[str], str], title: str, report: Path, *, analyses: bool) -> str:
+    """The text of the dialog ``title``, with or without analyses listed in the window."""
+    from PySide6.QtCore import QCoreApplication
+
+    keep = (
+        " To keep the analyses listed in this window, first save the project under another name "
+        "(File > Save as), then {again} again. " + _DROPS_THEM
+    )
+    if title == _NOT_RUN:
+        advice = (
+            keep.format(again="analyze")
+            if analyses
+            else (" Reopen the project, then analyze again.")
+        )
+        return tr(_OTHER_MODEL + advice)
+    advice = keep.format(again="export") if analyses else " Reopen it, then export again."
+    reason = QCoreApplication.translate("ErrorTexts", _FILE_REPLACED + advice)
+    return tr(_REPORT_NOT_WRITTEN).format(name=report.name, reason=reason)
+
+
 def _fail_to_write(monkeypatch: pytest.MonkeyPatch, project: Path) -> None:
     """Let the second write fail; the child process has stored the new analysis before it."""
 
@@ -160,6 +241,36 @@ def _fail_to_write(monkeypatch: pytest.MonkeyPatch, project: Path) -> None:
         raise OSError(errno.ENOSPC, "No space left on device", str(project))
 
     monkeypatch.setattr(analysis_worker, "save_project", disk_full)
+
+
+def _analyze_without_reading_back(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, title: str
+) -> Exception:
+    """Store a new analysis, then fail with the dialog ``title``; return the error."""
+    error: Exception
+    with monkeypatch.context() as patch:
+        if title == _NOT_SHOWN:
+            error = PermissionError(errno.EACCES, "in use")
+
+            def in_use(_path: Path) -> None:
+                raise error
+
+            patch.setattr(analysis_worker, "load_project", in_use)
+        else:
+            error = JobCrashedError("the computation stopped unexpectedly", -9)
+
+            def crash_after_the_save(*args: Any, **kwargs: Any) -> None:
+                run_distance_analysis(*args, **kwargs)
+                raise error
+
+            patch.setattr(child_jobs, "run_distance_analysis", crash_after_the_save)
+        results: list[bool] = []
+        window.analysis_finished.connect(results.append)
+        assert window.start_analysis(_FINE)
+        _finish_job(window)
+        window.analysis_finished.disconnect(results.append)
+    assert results == [False]
+    return error
 
 
 def test_analyze_puts_back_an_analysis_the_replaced_file_has_lost(
@@ -375,3 +486,226 @@ def test_the_new_analysis_is_in_the_file_before_the_second_write(
     assert _spacings_mm(stored) == [5.0, 4.0]
     assert stored.provenance.tool_versions == with_the_new_one.provenance.tool_versions
     assert stored.provenance.tool_versions != versions
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_the_advice_after_an_unread_result_keeps_the_earlier_analyses(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    title: str,
+) -> None:
+    """Issue #2956: opening the project again without saving drops them without a question."""
+    from mrfoundry.app.error_texts import describe_error
+
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+
+    error = _analyze_without_reading_back(window, monkeypatch, title)
+
+    text = tr(_UNREAD_TEXTS[title] + _SAVE_AND_REOPEN[title])
+    assert dialogs == [(tr(title), text.format(name=project.name, reason=describe_error(error)))]
+    assert _spacings_mm(load_project(project)) == [4.0]  # only the window holds the earlier one
+
+    _save(window)
+    window.maybe_save_changes(lambda: window.open_project(project))
+    _finish_job(window)
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+    assert _rows(window) == 2
+    assert len(dialogs) == 1
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_without_earlier_analyses_the_advice_is_only_to_open_the_project_again(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    title: str,
+) -> None:
+    from mrfoundry.app.error_texts import describe_error
+
+    error = _analyze_without_reading_back(window, monkeypatch, title)
+
+    text = tr(_UNREAD_TEXTS[title] + _REOPEN[title])
+    assert dialogs == [(tr(title), text.format(name=project.name, reason=describe_error(error)))]
+    window.maybe_save_changes(lambda: window.open_project(project))
+    _finish_job(window)
+    assert _rows(window) == 1
+
+
+def _save_fails(window: "MainWindow", monkeypatch: pytest.MonkeyPatch) -> None:
+    """File > Save while another program has the project file in use."""
+
+    def in_use(_path: Path) -> None:
+        raise PermissionError(errno.EACCES, "in use")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(background_jobs, "load_project", in_use)
+        _save(window)
+
+
+@pytest.fixture
+def questions(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The title of every question, which is answered with Cancel."""
+    from PySide6.QtWidgets import QMessageBox
+
+    asked: list[str] = []
+
+    def cancel(_parent: object, title: str, *_args: object) -> QMessageBox.StandardButton:
+        asked.append(title)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", cancel)
+    return asked
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_after_a_failed_save_the_window_asks_before_it_drops_the_earlier_analyses(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    questions: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+) -> None:
+    """Issue #3073: what kept the window from reading the file makes the advised save fail too."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    _analyze_without_reading_back(window, monkeypatch, title)
+    assert not window.is_modified  # normally the file has them
+
+    _save_fails(window, monkeypatch)
+
+    assert [shown for shown, _text in dialogs] == [title, _SAVE_FAILED]
+    assert _spacings_mm(load_project(project)) == [4.0]  # only the window holds the earlier one
+    assert window.is_modified
+
+    # Open, New project and closing the window ask; Cancel keeps the analysis in the window.
+    assert not window.open_recent_project(project)
+    model = project.with_name("box.stl")
+    monkeypatch.setattr(window, "ask_stl_unit", lambda _name: "mm")
+    monkeypatch.setattr(window, "ask_project_target", lambda _m: project.with_name("n.mrcast"))
+    assert not window.new_project_from_model(model)
+    assert not window.close()
+    assert questions == [_UNSAVED] * 3
+    assert not window.is_busy
+    assert _rows(window) == 1
+
+    _save_fails(window, monkeypatch)  # still asks after a second failed save
+    assert window.is_modified
+
+    _save(window)
+    assert not window.is_modified
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+    assert window.open_recent_project(project)
+    _finish_job(window)
+    assert questions == [_UNSAVED] * 3  # no question after a save that worked
+    assert _rows(window) == 2
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_after_a_failed_save_without_earlier_analyses_nothing_is_asked(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    questions: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+) -> None:
+    _analyze_without_reading_back(window, monkeypatch, title)
+    _save_fails(window, monkeypatch)
+
+    assert [shown for shown, _text in dialogs] == [title, _SAVE_FAILED]
+    assert not window.is_modified
+    assert window.open_recent_project(project)
+    _finish_job(window)
+    assert questions == []
+    assert _rows(window) == 1  # the new analysis, which the window had not read
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_another_failed_save_does_not_make_the_analyses_an_unsaved_change(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    replaced: bool,
+) -> None:
+    """Without an unread result, also after "Analysis not run", a failed save changes nothing."""
+    _analyze(window, _COARSE)
+    if replaced:
+        _replace_by_another_model(project)
+        _start_refused(window, _NOT_RUN, project.with_name("r.html"))
+        _save(window)
+    else:
+        _save_fails(window, monkeypatch)
+
+    assert [shown for shown, _text in dialogs] == [_NOT_RUN] * replaced + [_SAVE_FAILED]
+    assert not window.is_modified
+
+
+@pytest.mark.parametrize("title", [_NOT_RUN, _NO_REPORT])
+def test_the_advice_after_another_model_replaced_the_file_keeps_the_analyses(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    tr: Callable[[str], str],
+    title: str,
+) -> None:
+    """Issue #3063: opening the project again drops them without a question, and Save is refused."""
+    _analyze(window, _COARSE)
+    _analyze(window, _FINE)
+    other = _replace_by_another_model(project)
+    report = project.with_name("r.html")
+
+    _start_refused(window, title, report)
+
+    assert dialogs == [(tr(title), _replaced_text(tr, title, report, analyses=True))]
+    assert not report.exists()
+    assert _rows(window) == 2
+    assert not window.is_modified  # so opening the project again would not ask
+
+    # The advice of the dialog: save under another name, then do the step again.
+    kept = project.with_name("kept.mrcast")
+    assert window.save_project_as(kept)
+    _finish_job(window)
+    assert [shown for shown, _text in dialogs[1:]] == [tr(_NOT_MERGED)]
+    stored = load_project(kept)
+    assert _spacings_mm(stored) == [5.0, 4.0]
+    for record in stored.project.analyses:
+        assert load_distance_field(stored, record).grid.spacing_m == record.spacing_m
+    assert project.read_bytes() == other  # the file of the other program stays as it is
+
+    if title == _NOT_RUN:
+        _analyze(window, AnalysisResolution(spacing_mm=3.0))
+        assert _spacings_mm(load_project(kept)) == [5.0, 4.0, 3.0]
+    else:
+        _start_refused(window, title, report)  # not refused any more
+        assert report.exists()
+    assert len(dialogs) == 2
+
+
+@pytest.mark.parametrize("title", [_NOT_RUN, _NO_REPORT])
+def test_without_analyses_the_replaced_file_is_only_to_be_opened_again(
+    window: "MainWindow",
+    project: Path,
+    dialogs: list[tuple[str, str]],
+    tr: Callable[[str], str],
+    title: str,
+) -> None:
+    _replace_by_another_model(project)
+    report = project.with_name("r.html")
+
+    _start_refused(window, title, report)
+
+    assert dialogs == [(tr(title), _replaced_text(tr, title, report, analyses=False))]

@@ -4,6 +4,22 @@ The compiled module is ``mrfoundry.native._native``; this package re-exports its
 names so callers never import the private module.
 """
 
-from mrfoundry.native._native import ColumnPieces, ConductionStep, TriangleBvh, add, cpp_standard
+from mrfoundry.native._native import (
+    ColumnPieces,
+    ConductionStep,
+    TriangleBvh,
+    add,
+    basin_passes,
+    cpp_standard,
+    steepest_ascent,
+)
 
-__all__ = ["ColumnPieces", "ConductionStep", "TriangleBvh", "add", "cpp_standard"]
+__all__ = [
+    "ColumnPieces",
+    "ConductionStep",
+    "TriangleBvh",
+    "add",
+    "basin_passes",
+    "cpp_standard",
+    "steepest_ascent",
+]

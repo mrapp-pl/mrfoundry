@@ -46,8 +46,8 @@ def test_too_few_voxels_across_the_model_with_a_given_wall_above_it() -> None:
     assert warning.valid_range is not None
     assert warning.valid_range.min == MIN_VOXELS_ACROSS_WALL
     # The message carries the given wall, the smallest extent and the voxels across it.
-    assert "0.4 m" in warning.message
-    assert "0.04 m" in warning.message
+    assert "400 mm" in warning.message
+    assert "40 mm" in warning.message
     assert "0.50 voxels" in warning.message
     assert "thicker than the model" in warning.message
 
@@ -69,7 +69,7 @@ def test_a_given_wall_above_the_model_on_a_fine_grid() -> None:
     assert warning.valid_range.max == pytest.approx(0.04)
     assert warning.valid_range.unit == "m"
     assert "8.00 voxels" in warning.message
-    assert "0.04 m" in warning.message
+    assert "40 mm" in warning.message
 
 
 def test_a_given_wall_within_the_model_on_a_fine_grid_passes() -> None:
@@ -196,8 +196,8 @@ def test_a_given_wall_above_the_model_is_named_when_the_wall_check_also_warns() 
     assert warning.value == pytest.approx(BLOCK_THICKNESS_M / generated.grid.max_spacing_m)
     assert warning.value < generated.voxels_across_thinnest_wall
     assert "thicker than the model" in warning.message
-    assert "0.06 m" in warning.message
-    assert "0.04 m" in warning.message
+    assert "60 mm" in warning.message
+    assert "40 mm" in warning.message
 
 
 def test_a_coarse_explicit_grid_without_a_wall_warns_once() -> None:

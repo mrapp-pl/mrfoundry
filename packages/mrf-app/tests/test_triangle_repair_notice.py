@@ -1,5 +1,6 @@
 """An analysis from before the import turned triangles is not shown as current (issue #2752), and
-its warnings do not ask for a repair in CAD that a new analysis makes needless (issue #2774).
+its warnings do not ask for a repair in CAD that a new analysis makes needless (issue #2774). The
+result of the convergence check does not hold for it (issue #2908).
 
 The stored project is made as an older version made it: the import leaves the turned triangle, so
 the overlap of the two invented boxes is empty in the grid.
@@ -20,7 +21,9 @@ import trimesh
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.app import cli
 from mrfoundry.app.analysis_version_text import (
+    CONVERGENCE_NOTE,
     FIRST_TRIANGLE_REPAIR_GRID_VERSION,
+    TURNED_CONVERGENCE_NOTE,
     UNTURNED_TRIANGLES_QUANTITY,
     old_distance_analysis_warnings,
     predates_triangle_repair,
@@ -42,7 +45,7 @@ if TYPE_CHECKING:
 OLD_GRID = "16"
 """The last version of the grid before the import turned any triangle."""
 LAST_GRID = str(FIRST_TRIANGLE_REPAIR_GRID_VERSION - 1)
-"""The last version before the import turned triangles of bodies that share an edge."""
+"""The last version before the import turned triangles of bodies that touch in an STL file."""
 OLD_MODULUS = "9"
 """The newest modulus method that a version of the program had together with ``OLD_GRID``."""
 SPACING = ["--spacing-mm", "4"]
@@ -120,11 +123,14 @@ def _stored(folder: Path, *, turned: int) -> Path:
 
     ``turned`` triangles of one box face the wrong way.
     """
-    stl, project = _boxes(folder / "two.stl", turned=turned), folder / "two.mrcast"
+    return _stored_model(_boxes(folder / "two.stl", turned=turned), folder / "two.mrcast")
+
+
+def _stored_model(stl: Path, project: Path, spacing_mm: str = SPACING[1]) -> Path:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(model_readers, "orient_triangles", OrientedSurface)
         assert cli.main(["import", str(stl), "-o", str(project), "--unit", "mm"]) == cli.EXIT_OK
-        assert cli.main(["analyze", str(project), *SPACING]) == cli.EXIT_OK
+        assert cli.main(["analyze", str(project), "--spacing-mm", spacing_mm]) == cli.EXIT_OK
     _with_old_versions(project)
     return project
 
@@ -132,6 +138,38 @@ def _stored(folder: Path, *, turned: int) -> Path:
 @pytest.fixture(scope="module")
 def old(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return _stored(tmp_path_factory.mktemp("turned"), turned=1)
+
+
+def _block_with_arm(target: Path, *, turned: tuple[int, ...]) -> Path:
+    """A block and an arm that reaches into it: one hot spot, but two when the overlap is empty."""
+    block, arm = trimesh.creation.box((60.0, 40.0, 30.0)), trimesh.creation.box((60.0, 20.0, 12.0))
+    arm.apply_translation((50.0, 0.0, 0.0))
+    faces = np.array(arm.faces)
+    for face in turned:
+        faces[face] = faces[face, ::-1]
+    both = trimesh.util.concatenate([block, trimesh.Trimesh(arm.vertices, faces, process=False)])
+    assert isinstance(both, trimesh.Trimesh)
+    both.export(target)
+    return target
+
+
+@pytest.fixture(scope="module")
+def arms(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """The block with the arm, analyzed before the import turned triangles, by the version of the
+    distance analysis; ``sound`` ones have no triangle to turn (issue #2908)."""
+    folder = tmp_path_factory.mktemp("arms")
+    projects = {}
+    for name, turned in (("turned", (0, 5, 7)), ("sound", ())):
+        stl = _block_with_arm(folder / f"{name}.stl", turned=turned)
+        for version in ("5", "4"):
+            project = _stored_model(stl, folder / f"{name}_{version}.mrcast", "2")
+
+            def change(record: dict[str, Any], version: str = version) -> None:
+                record["version"] = version
+
+            _with_grid(project, OLD_GRID, change)
+            projects[f"{name} {version}"] = project
+    return projects
 
 
 @pytest.fixture(scope="module")
@@ -722,3 +760,108 @@ def test_the_mark_follows_a_language_switch(qapp: "QApplication", old: Path) -> 
     finally:
         qapp.removeTranslator(translator)
     assert shown() == english
+
+
+# -- the convergence check of such an analysis (issue #2908) ------------------------------
+
+
+TURNED_TEXT = f"{TURNED_CONVERGENCE_NOTE[0].upper()}{TURNED_CONVERGENCE_NOTE[1:]}."
+NEW_FIELDS_TEXT = f"{CONVERGENCE_NOTE[0].upper()}{CONVERGENCE_NOTE[1:]}."
+
+
+def _check(project: Path, capsys: pytest.CaptureFixture[str]) -> tuple[list[str], list[str]]:
+    capsys.readouterr()
+    command = ["hot-spots", str(project), "--convergence", "--riser-zone", "1"]
+    assert cli.main(command) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    return captured.out.splitlines(), captured.err.splitlines()
+
+
+def _after(lines: list[str], start: str) -> str:
+    """The line after the only one that starts with ``start``."""
+    (index,) = (i for i, line in enumerate(lines) if line.startswith(start))
+    return lines[index + 1]
+
+
+@pytest.mark.parametrize("version", ["5", "4"])
+def test_the_check_of_turned_triangles_says_that_its_result_is_about_another_shape(
+    arms: dict[str, Path], version: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, err = _check(arms[f"turned {version}"], capsys)
+    # The list has two hot spots, and the check calls the only one of today converged.
+    assert "zones: 2" in out
+    assert "hot spots: 1 at h, 1 at h/2, 1 matched" in out
+    assert any(line.startswith("result: converged") for line in out)
+    assert _after(out, "result: ") == f"result note: {TURNED_CONVERGENCE_NOTE}"
+    assert _after([*out, ""], "route result: ") == f"route result note: {TURNED_CONVERGENCE_NOTE}"
+    assert err.count(f"note: {TURNED_CONVERGENCE_NOTE}") == 1
+    # The note about a field of version 4 stays, also at the end.
+    assert (out[-1] == f"convergence note: {CONVERGENCE_NOTE}") == (version == "4")
+    assert err.count(f"note: {CONVERGENCE_NOTE}") == (version == "4")
+
+
+@pytest.mark.parametrize("version", ["5", "4"])
+def test_the_check_of_a_sound_old_analysis_has_no_note_about_the_shape(
+    arms: dict[str, Path], version: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, err = _check(arms[f"sound {version}"], capsys)
+    assert not [line for line in out + err if TURNED_CONVERGENCE_NOTE in line]
+    assert (out[-1] == f"convergence note: {CONVERGENCE_NOTE}") == (version == "4")
+
+
+def test_no_note_about_the_shape_without_the_check_or_with_a_new_analysis(
+    arms: dict[str, Path], unrepaired: Path, repeated: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert TURNED_CONVERGENCE_NOTE not in "".join(_run("hot-spots", arms["turned 5"], capsys))
+    for project in (repeated, unrepaired):  # the import still cannot turn those of the second
+        out, err = _check(project, capsys)
+        assert not [line for line in out + err if TURNED_CONVERGENCE_NOTE in line]
+
+
+def _checked_window(window: "MainWindow", qapp: "QApplication") -> tuple[list[str], list[str]]:
+    """The lines of the check and of the comparison of the routes to zone 1."""
+
+    def finish(started: bool) -> None:
+        assert started
+        deadline = time.monotonic() + 120.0
+        while window.is_busy:
+            assert time.monotonic() < deadline, "the background job did not finish"
+            qapp.processEvents()
+            time.sleep(0.001)
+
+    panel = window.feeding_zone_panel
+    finish(window.check_hot_spot_convergence())
+    panel.zone_table.selectRow(0)
+    finish(window.find_feeding_routes())
+    return panel.convergence_text().splitlines(), panel.route_comparison_text().splitlines()
+
+
+@pytest.mark.gui
+def test_the_panel_says_the_same_as_the_command(
+    qapp: "QApplication", open_window: Callable[[Path], "MainWindow"], arms: dict[str, Path]
+) -> None:
+    window = open_window(arms["turned 5"])
+    check, routes = _checked_window(window, qapp)
+    assert "position converged" in next(line for line in check if line.startswith("Result: "))
+    assert _after(check, "Result: ") == TURNED_TEXT
+    assert _after(routes, "Result: ") == TURNED_TEXT
+    assert NEW_FIELDS_TEXT not in check + routes
+    window.set_language("pl")
+    text = window.feeding_zone_panel.convergence_text()
+    assert "\nImport odwraca teraz trójkąty o złej orientacji" in text
+    window.set_language("en")  # the language is that of the application
+
+    check, routes = _checked_window(open_window(arms["turned 4"]), qapp)
+    for lines in (check, routes):
+        assert _after(lines, "Result: ") == TURNED_TEXT
+        assert NEW_FIELDS_TEXT in lines
+
+
+@pytest.mark.gui
+def test_the_panel_has_no_note_about_the_shape_for_a_sound_old_analysis(
+    qapp: "QApplication", open_window: Callable[[Path], "MainWindow"], arms: dict[str, Path]
+) -> None:
+    for version in ("5", "4"):
+        check, routes = _checked_window(open_window(arms[f"sound {version}"]), qapp)
+        assert TURNED_TEXT not in check + routes
+        assert (NEW_FIELDS_TEXT in check) == (version == "4")

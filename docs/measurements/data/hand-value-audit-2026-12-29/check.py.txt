@@ -81,7 +81,7 @@ for row in json.loads((cad / "castings.json").read_text()):
         }
         analyze, spots = step.get("analyze", ""), step.get("hot-spots", "")
         m = re.search(r"modulus: (\S+) mm \(V = (\S+) (\w+), A = (\S+) (\w+)\)", analyze)
-        volume = re.search(r"^volume: ([\d.e+-]+) m3", step["import"], re.M)
+        volume = re.search(r"^volume: ([\d.e+-]+) (c?m3)", step["import"], re.M)
         zones = re.findall(
             r"^zone \d+: .*?V = ([\d.]+) cm3, M = ([\d.]+) mm(?:, M thick part = ([\d.]+))?",
             spots,
@@ -92,7 +92,7 @@ for row in json.loads((cad / "castings.json").read_text()):
                 "casting": row["name"],
                 "file": kind,
                 "spacing_mm": (re.search(r"spacing: (\S+)", analyze) or [0, ""])[1],
-                "import_volume_%": percent(float(volume[1]) * 1e9, row["V"])
+                "import_volume_%": percent(float(volume[1]) * UNITS[volume[2]], row["V"])
                 if volume
                 else "withheld",
                 "V_%": percent(float(m[2]) * UNITS[m[3]], row["V"]) if m else "",

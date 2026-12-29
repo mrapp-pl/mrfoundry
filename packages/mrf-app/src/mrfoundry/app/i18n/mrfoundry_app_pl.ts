@@ -241,6 +241,10 @@
         <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
     </message>
     <message>
+        <source>The project file was replaced by another program. To keep the analyses listed in this window, first save the project under another name (File &gt; Save as), then export again. Opening the project again without that drops them.</source>
+        <translation>Plik projektu został podmieniony przez inny program. Aby zachować analizy wymienione w tym oknie, najpierw zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako), a potem wyeksportuj jeszcze raz. Ponowne otwarcie projektu bez tego je usunie.</translation>
+    </message>
+    <message>
         <source>The project file was replaced by another program. Reopen it, then export again.</source>
         <translation>Plik projektu został podmieniony przez inny program. Otwórz go ponownie, a potem wyeksportuj jeszcze raz.</translation>
     </message>
@@ -528,8 +532,24 @@
         <translation>Wynik: przewężenia zależą od siatki.</translation>
     </message>
     <message>
+        <source>Use the finer voxel spacing.</source>
+        <translation>Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>Both grids join separate bodies that have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: see the warnings about the bodies.</source>
+        <translation>Obie siatki łączą osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zlikwiduj szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenia o tych bryłach.</translation>
+    </message>
+    <message>
+        <source>The grid at {grid} joins separate bodies that have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: see the warning about the bodies.</source>
+        <translation>Siatka przy {grid} łączy osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zlikwiduj szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenie o tych bryłach.</translation>
+    </message>
+    <message>
         <source>Result: the hot spots depend on the grid.</source>
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
+    </message>
+    <message>
+        <source>The import now turns triangles that face the wrong way, which it did not do when the analysis was stored, so the check can be about another shape: do not take its result for the hot spots, necks and feeding routes of the stored analysis.</source>
+        <translation>Import odwraca teraz trójkąty o złej orientacji, czego nie robił, gdy zapisywano analizę, więc sprawdzenie może dotyczyć innego kształtu: nie odnoś jego wyniku do gorących węzłów, przewężeń i dróg zasilania z zapisanej analizy.</translation>
     </message>
     <message>
         <source>The check calculates new distance fields with the current version, so its numbers cannot be compared with those of the stored field.</source>
@@ -586,6 +606,26 @@
     <message>
         <source>Result: no difference found, but not confirmed, like the hot spots on the two grids: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit.</source>
         <translation>Wynik: nie znaleziono różnicy, ale nie jest to potwierdzone, tak jak gorące węzły na obu siatkach: każda strefa jest zasilana na obu siatkach albo na żadnej, a żaden największy niedobór nie zmienia się o więcej niż jego granica.</translation>
+    </message>
+    <message>
+        <source>The route changed because two ways to a riser are nearly equally wide.</source>
+        <translation>Droga zmieniła się, bo dwie drogi do nadlewu są prawie równie szerokie.</translation>
+    </message>
+    <message>
+        <source>{zone} only at h</source>
+        <translation>{zone} tylko przy h</translation>
+    </message>
+    <message>
+        <source>The route changed because not every zone of the two routes exists on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie każda strefa tych dwóch dróg istnieje na obu siatkach: {zones}.</translation>
+    </message>
+    <message>
+        <source>{a} and {b} only at {grid}</source>
+        <translation>{a} i {b} tylko przy {grid}</translation>
+    </message>
+    <message>
+        <source>The route changed because not all neighboring zones of the two routes touch on both grids: {zones}.</source>
+        <translation>Droga zmieniła się, bo nie wszystkie sąsiednie strefy tych dwóch dróg stykają się na obu siatkach: {zones}.</translation>
     </message>
     <message>
         <source>The larger deficit comes from hot spot {zone} on the way, so a riser there can be an alternative.</source>
@@ -1031,6 +1071,14 @@
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł, gorące węzły i przewężenia mogą być błędne.</translation>
     </message>
     <message>
+        <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers.</source>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości.</translation>
+    </message>
+    <message>
+        <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers. Run the analysis again.</source>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
         <translation>Analizę zapisano, zanim mrFOUNDRY zaczął odwracać przy imporcie trójkąty o złej orientacji, a model ma takie trójkąty: moduł, gorące węzły, strefy zasilania i ich moduły, przewężenia, drogi zasilania i zalecany naddatek technologiczny mogą być błędne. Uruchom analizę ponownie.</translation>
     </message>
@@ -1439,24 +1487,24 @@
         <translation>Nie sprawdzono zmiany zasilania między dwoma rozmiarami woksela (strefy: {count}).</translation>
     </message>
     <message>
-        <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>
-        <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid.</source>
+        <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki.</translation>
     </message>
     <message>
-        <source>A hot spot found at one voxel spacing has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel spacing.</source>
-        <translation>Gorący węzeł znaleziony przy jednym rozmiarze woksela nie ma odpowiednika przy drugim; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>A hot spot found at one voxel spacing has no counterpart at the other; the hot spots depend on the grid.</source>
+        <translation>Gorący węzeł znaleziony przy jednym rozmiarze woksela nie ma odpowiednika przy drugim; gorące węzły zależą od siatki.</translation>
     </message>
     <message>
-        <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid. Use the finer voxel spacing.</source>
-        <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki.</translation>
     </message>
     <message>
-        <source>When the voxel spacing is halved, the radius of a neck changes by {change} mm, more than the two voxel sizes allow; it depends on the grid. Use the finer voxel spacing.</source>
-        <translation>Po zmniejszeniu rozmiaru woksela o połowę promień przewężenia zmienia się o {change} mm, bardziej niż pozwalają oba rozmiary woksela; zależy on od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>When the voxel spacing is halved, the radius of a neck changes by {change} mm, more than the two voxel sizes allow; it depends on the grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę promień przewężenia zmienia się o {change} mm, bardziej niż pozwalają oba rozmiary woksela; zależy on od siatki.</translation>
     </message>
     <message>
-        <source>A neck with a radius of {radius} mm found at one voxel spacing does not exist at the other; the necks depend on the grid. Use the finer voxel spacing.</source>
-        <translation>Przewężenie o promieniu {radius} mm znalezione przy jednym rozmiarze woksela nie istnieje przy drugim; przewężenia zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>A neck with a radius of {radius} mm found at one voxel spacing does not exist at the other; the necks depend on the grid.</source>
+        <translation>Przewężenie o promieniu {radius} mm znalezione przy jednym rozmiarze woksela nie istnieje przy drugim; przewężenia zależą od siatki.</translation>
     </message>
     <message>
         <source>The change of the neck radius between the two voxel spacings was not checked (necks: {count}): the distances were not measured to the surface of the casting, so the uncertainty of the radius is not known.</source>
@@ -3434,6 +3482,30 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Zapisano raport: {file}</translation>
     </message>
     <message>
+        <source>Another program changed the project file {name} while it was open here. The report {report} was made from the file, so it differs from this window.</source>
+        <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Raport {report} powstał z pliku, więc różni się od tego okna.</translation>
+    </message>
+    <message>
+        <source>The report has the values of the file for these settings:</source>
+        <translation>Te ustawienia mają w raporcie wartości z pliku:</translation>
+    </message>
+    <message>
+        <source>The window keeps its values. File &gt; Save takes over a setting changed only in the file, and asks about one changed both in this window and in the file.</source>
+        <translation>Okno zachowuje swoje wartości. Plik &gt; Zapisz przejmuje ustawienie zmienione tylko w pliku, a o zmienione zarówno w tym oknie, jak i w pliku pyta.</translation>
+    </message>
+    <message>
+        <source>To get the mold top, parting plane or alloy of this window into the report, use File &gt; Save, set it again if the save took over the value of the file, save, and export the report again.</source>
+        <translation>Aby w raporcie znalazły się góra formy, płaszczyzna podziału lub stop z tego okna, użyj Plik &gt; Zapisz, ustaw je ponownie, jeśli zapis przejął wartość z pliku, zapisz i wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The report does not contain the analysis shown in the window, because it is no longer in the file. To get it into the report, use File &gt; Save, which stores it again, and then export the report again.</source>
+        <translation>Raport nie zawiera analizy pokazanej w oknie, bo nie ma jej już w pliku. Aby znalazła się w raporcie, użyj Plik &gt; Zapisz, co zapisze ją ponownie, a potem wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Report differs from the window</source>
+        <translation>Raport różni się od okna</translation>
+    </message>
+    <message>
         <source>Cannot save project</source>
         <translation>Nie można zapisać projektu</translation>
     </message>
@@ -3510,12 +3582,24 @@ Są już tylko w tym oknie. Aby je zapisać, zapisz projekt. Aby pracować dalej
         <translation>Analiza nie została uruchomiona</translation>
     </message>
     <message>
+        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. To keep the analyses listed in this window, first save the project under another name (File &gt; Save as), then analyze again. Opening the project again without that drops them.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Aby zachować analizy wymienione w tym oknie, najpierw zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako), a potem uruchom analizę jeszcze raz. Ponowne otwarcie projektu bez tego je usunie.</translation>
+    </message>
+    <message>
         <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
         <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
     </message>
     <message>
         <source>Analysis may not be stored</source>
         <translation>Analiza mogła nie zostać zapisana</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but the program failed while it stored the result in the project {name}:
+{reason}
+Save the project first, then open it again to see whether the result was stored. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Analiza się zakończyła, ale podczas zapisywania wyniku w projekcie {name} wystąpił błąd programu:
+{reason}
+Najpierw zapisz projekt, a potem otwórz go ponownie, aby sprawdzić, czy wynik został zapisany. Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
     </message>
     <message>
         <source>The analysis finished, but the program failed while it stored the result in the project {name}:
@@ -3546,6 +3630,14 @@ The result is lost.</source>
         <translation>Analiza zakończyła się, ale nie udało się jej zapisać w projekcie {name}:
 {reason}
 Wynik przepadł.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
+Save the project first, then open it again to see the result. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Najpierw zapisz projekt, a potem otwórz go ponownie, aby zobaczyć wynik. Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
     </message>
     <message>
         <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
@@ -4767,6 +4859,18 @@ wall [mm]</source>
         <translation>Grubość masy</translation>
     </message>
     <message>
+        <source>Direction that is up</source>
+        <translation>Kierunek do góry</translation>
+    </message>
+    <message>
+        <source>{direction}, from the input file</source>
+        <translation>{direction}, z pliku danych</translation>
+    </message>
+    <message>
+        <source>{direction}, the mold top of the project</source>
+        <translation>{direction}, góra formy z projektu</translation>
+    </message>
+    <message>
         <source>Mold above the open top</source>
         <translation>Forma nad otwartą górną powierzchnią</translation>
     </message>
@@ -5290,6 +5394,14 @@ wall [mm]</source>
     <message>
         <source>Frame {index} of {count}, t = {time} s</source>
         <translation>Klatka {index} z {count}, t = {time} s</translation>
+    </message>
+    <message>
+        <source>Metal voxels in this frame: no values.</source>
+        <translation>Woksele metalu w tej klatce: brak wartości.</translation>
+    </message>
+    <message>
+        <source>Metal voxels in this frame: lowest {low} {unit}, highest {high} {unit}</source>
+        <translation>Woksele metalu w tej klatce: od {low} {unit} do {high} {unit}</translation>
     </message>
     <message>
         <source>No values to show.</source>

@@ -101,6 +101,7 @@ if TYPE_CHECKING:
         SolidificationRun,
         SourcedValue,
     )
+    from mrfoundry.workflow.solidification import SpacingSource
 
 __all__ = [
     "add_solidify_parser",
@@ -141,6 +142,14 @@ _PROPERTIES: Final[Mapping[str, str]] = {
 
 _ONLY_CHECKED: Final = ("liquidus_temperature_k", "solidus_temperature_k")
 """Properties that a run only checks when the alloy has a ``solid_fraction`` table."""
+
+_SPACING_SOURCE_TEXTS: Final[Mapping[SpacingSource, str]] = {
+    "given": "",
+    "thinnest_wall": " (from the thinnest wall)",
+    "cell_budget": " (from the cell budget)",
+    "cell_limit": " (from the cell limit)",
+}
+"""What set the voxel size, after it in its line."""
 
 _LOST_FIELDS: Final = (
     "without a results file (-o) the curves of the thermocouples and the fields at output_times_s "
@@ -288,7 +297,10 @@ def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
         "--max-memory-mb",
         type=positive_length,
         metavar="N",
-        help="do not start a run that is estimated to need more memory, in MB (10^6 bytes)",
+        help=(
+            "do not start a run that is estimated to need more memory, in MB (10^6 bytes); making "
+            "the voxel grid of thin walls can take nearly twice as much before the run is refused"
+        ),
     )
     parser.add_argument(
         "--threads",
@@ -381,7 +393,8 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
             *input_lines(given, bodies.bodies, prepared.domain.open_tops),
             *material_lines(given, prepared.domain.domain, resolver.materials),
             f"casting size on the voxel grid: {_size(casting_size_m(prepared.domain.domain))}",
-            f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm",
+            f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm"
+            + _SPACING_SOURCE_TEXTS[prepared.spacing_source],
             *estimate_lines(
                 estimate_rows(prepared.estimate), may_end_earlier=given.stop_when_solid
             ),
@@ -438,6 +451,7 @@ def _prepare(
         MissingInputsError,
         RunLimits,
         RunRefusedError,
+        format_megabytes,
         prepare_solidification,
     )
 
@@ -461,6 +475,12 @@ def _prepare(
             update_step=partial(NativeUpdateStep, threads=args.threads),
             observers=() if regions is None else (regions,),
             report_stage=lambda stage: print_progress(_stage_text(stage), err),
+            report_trial=lambda estimate: print_progress(
+                "trying a few steps, which takes up to "
+                f"{format_megabytes(estimate.memory_bytes)[0]} MB of memory "
+                "(--max-memory-mb sets a limit)...",
+                err,
+            ),
         )
     except MissingInputsError as exc:
         raise ValueError(_missing_text(exc.missing, inputs_path, args)) from exc

@@ -321,6 +321,17 @@ def test_without_an_open_top_the_direction_that_is_up_is_not_named(bench: Bench)
     assert "input up" not in out
 
 
+def test_the_line_of_the_voxel_size_says_what_set_it(bench: Bench) -> None:
+    automatic = INPUTS.replace("spacing_m = 0.005\n", "")
+    assert automatic != INPUTS
+    bench.write(automatic)
+    code, out, err = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK, err
+    text = _lines(out)["voxel size"]
+    assert text.endswith(" mm (from the cell budget)")
+    assert "estimate duration" in _lines(out)
+
+
 # --- the values of the materials ----------------------------------------------------------
 
 TABLE_RANGE = "from 200 to 2500 K (-73.15 to 2226.85 degC)"
@@ -833,6 +844,20 @@ def test_a_run_above_a_limit_is_refused(bench: Bench) -> None:
     large = bench.error("-o", bench.results, "--yes", "--max-memory-mb", "0.1")
     assert "above the limit of 0.1 MB" in large
     assert "bytes" not in large
+
+
+def test_a_terminal_hears_the_memory_of_the_estimate_before_it_is_taken(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines: list[str] = []
+    monkeypatch.setattr(cli_solidify, "print_progress", lambda text, err, **_: lines.append(text))
+    code, out, _ = bench.solidify("--estimate-only")
+    assert code == cli.EXIT_OK
+    (line,) = [line for line in lines if "memory" in line]
+    assert lines[lines.index(line) - 1] == "estimating the run..."
+    said = float(line.split("up to ")[1].split(" MB")[0])
+    # The cooling curves are not counted yet: their length follows from the steps.
+    assert 0.0 < said <= float(_lines(out)["estimate memory"].split(" ")[0])
 
 
 @pytest.mark.parametrize(
