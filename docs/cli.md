@@ -1046,7 +1046,8 @@ for the BibTeX key of the source it comes from; repeat it for several keys. The 
 are on its `input` line, and the `source keys` line at the end lists all of them once;
 `(no key given)` stands where there is none. The command checks only the form of a key, not whether
 it exists in a bibliography. A value without a key is used, and one
-`warning:` lists all of them with their options and says that the result has low confidence. A source key for a value that is not given is a usage error.
+`warning:` lists all of them with their options and says that the result has low confidence. A
+source key for a value that is not given is a usage error.
 
 - `--margin-basis modulus`: the margin multiplies the modulus of the zone.
 - `--margin-basis time`: the margin multiplies the solidification time. This needs
@@ -1599,8 +1600,9 @@ wrote cube.h5
   after:` then says `not reached`, with the share of the metal that was not solid.
 - **The volume** is that of the voxels. It differs from the volume of the model when they are coarse.
 - **The warnings** go to stderr in full; the `warnings:` line counts them, those before the run
-  included. In the example the voxels
-  are far too coarse, and a warning says so: the times printed are then wrong, not only less exact.
+  included. The two temperatures share one line when both have no source; the results file has one
+  warning for each. In the example the voxels are far too coarse, and a warning says so: the times
+  printed are then wrong, not only less exact.
 - **The results file** (`-o`) holds the whole result as HDF5, described in
   [solidification-results-format.md](solidification-results-format.md). It holds every
   warning of the run. An existing file is
