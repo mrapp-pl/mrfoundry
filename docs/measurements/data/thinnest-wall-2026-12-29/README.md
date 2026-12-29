@@ -105,8 +105,8 @@ in 5 orders of their triangles.
 | branch, 6 | 10 | 16 | 1.16 M | 644 s |
 
 Five voxels looked good in the first runs only. Eight voxels miss 2 of the first 160, with 1.45 M cells instead of the 1.14 M of main. At least 12,
-16, 24 or 32 voxels across the smallest extent of the casting miss 11, 11, 11 and 9 of them. So no cheap minimum brings the number of main
-back. Main finds more because it goes to the cell limit at walls between holes.
+16, 24 or 32 voxels across the smallest extent of the casting miss 11, 11, 11 and 9 of them. So no minimum on the extent brings the
+number of main back; eight voxels across the wall do, for more cells (next table). Main finds more because it goes to the cell limit at walls between holes.
 
 ### Four, six, seven or eight voxels, 480 runs
 
