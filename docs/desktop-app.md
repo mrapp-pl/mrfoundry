@@ -342,8 +342,11 @@ project file holds. If another program replaced it by an older state, only the w
 earlier analyses, and opening the project again without saving drops them without a question: the
 app does not count them as unsaved changes, because normally the file has them. **File > Save** adds
 the ones that the file lacks and keeps the new one, so save first, then open the project again.
-What kept the app from reading the file can also make the save fail. Then do not open the project
-again yet: remove the cause and save again.
+What kept the app from reading the file can also make the save fail. The app then counts the earlier
+analyses as unsaved changes: until a save works, it asks "Unsaved changes" before it opens a project,
+creates a new one or closes. Choose Cancel there, remove the cause and save again; Discard drops the
+analyses that the file lacks. It does not ask if another analysis was started or shown, or hot spots
+were found, between the dialog and the failed save.
 
 After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses, and opening the project again drops them
